@@ -1310,6 +1310,145 @@ func (x *ForgeRun) GetUpdateBody() bool {
 	return false
 }
 
+// ForgeBranchStatus asks a node for a branch's pull requests and workflow runs
+// in one RPC (revision 95), avoiding two separate round-trips across peers.
+type ForgeBranchStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	MaxPrs        int64                  `protobuf:"varint,4,opt,name=max_prs,json=maxPrs,proto3" json:"max_prs,omitempty"`
+	MaxRuns       int64                  `protobuf:"varint,5,opt,name=max_runs,json=maxRuns,proto3" json:"max_runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeBranchStatus) Reset() {
+	*x = ForgeBranchStatus{}
+	mi := &file_mako_v2_forge_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeBranchStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeBranchStatus) ProtoMessage() {}
+
+func (x *ForgeBranchStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_forge_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeBranchStatus.ProtoReflect.Descriptor instead.
+func (*ForgeBranchStatus) Descriptor() ([]byte, []int) {
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ForgeBranchStatus) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ForgeBranchStatus) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *ForgeBranchStatus) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *ForgeBranchStatus) GetMaxPrs() int64 {
+	if x != nil {
+		return x.MaxPrs
+	}
+	return 0
+}
+
+func (x *ForgeBranchStatus) GetMaxRuns() int64 {
+	if x != nil {
+		return x.MaxRuns
+	}
+	return 0
+}
+
+// ForgeBranchStatusResult answers ForgeBranchStatus (revision 95).
+type ForgeBranchStatusResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Prs           *ForgeItems            `protobuf:"bytes,1,opt,name=prs,proto3" json:"prs,omitempty"`
+	Runs          *ForgeItems            `protobuf:"bytes,2,opt,name=runs,proto3" json:"runs,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeBranchStatusResult) Reset() {
+	*x = ForgeBranchStatusResult{}
+	mi := &file_mako_v2_forge_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeBranchStatusResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeBranchStatusResult) ProtoMessage() {}
+
+func (x *ForgeBranchStatusResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_forge_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeBranchStatusResult.ProtoReflect.Descriptor instead.
+func (*ForgeBranchStatusResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ForgeBranchStatusResult) GetPrs() *ForgeItems {
+	if x != nil {
+		return x.Prs
+	}
+	return nil
+}
+
+func (x *ForgeBranchStatusResult) GetRuns() *ForgeItems {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+func (x *ForgeBranchStatusResult) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -1448,7 +1587,17 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\tassignees\x18\x15 \x03(\tR\tassignees\x12#\n" +
 	"\rupdate_labels\x18\x16 \x01(\bR\fupdateLabels\x12\x1f\n" +
 	"\vupdate_body\x18\x17 \x01(\bR\n" +
-	"updateBodyB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"updateBody\"\x8c\x01\n" +
+	"\x11ForgeBranchStatus\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04root\x18\x02 \x01(\tR\x04root\x12\x16\n" +
+	"\x06branch\x18\x03 \x01(\tR\x06branch\x12\x17\n" +
+	"\amax_prs\x18\x04 \x01(\x03R\x06maxPrs\x12\x19\n" +
+	"\bmax_runs\x18\x05 \x01(\x03R\amaxRuns\"{\n" +
+	"\x17ForgeBranchStatusResult\x12%\n" +
+	"\x03prs\x18\x01 \x01(\v2\x13.mako.v2.ForgeItemsR\x03prs\x12'\n" +
+	"\x04runs\x18\x02 \x01(\v2\x13.mako.v2.ForgeItemsR\x04runs\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03urlB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once
@@ -1462,43 +1611,47 @@ func file_mako_v2_forge_proto_rawDescGZIP() []byte {
 	return file_mako_v2_forge_proto_rawDescData
 }
 
-var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_mako_v2_forge_proto_goTypes = []any{
-	(*ForgeList)(nil),             // 0: mako.v2.ForgeList
-	(*ForgeItems)(nil),            // 1: mako.v2.ForgeItems
-	(*ForgeItem)(nil),             // 2: mako.v2.ForgeItem
-	(*ForgeView)(nil),             // 3: mako.v2.ForgeView
-	(*ForgeDetail)(nil),           // 4: mako.v2.ForgeDetail
-	(*ForgeAsset)(nil),            // 5: mako.v2.ForgeAsset
-	(*ForgeComment)(nil),          // 6: mako.v2.ForgeComment
-	(*ForgeCheck)(nil),            // 7: mako.v2.ForgeCheck
-	(*ForgeStep)(nil),             // 8: mako.v2.ForgeStep
-	(*ForgeRun)(nil),              // 9: mako.v2.ForgeRun
-	nil,                           // 10: mako.v2.ForgeItem.LabelColorsEntry
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
-	(*GitFile)(nil),               // 12: mako.v2.GitFile
+	(*ForgeList)(nil),               // 0: mako.v2.ForgeList
+	(*ForgeItems)(nil),              // 1: mako.v2.ForgeItems
+	(*ForgeItem)(nil),               // 2: mako.v2.ForgeItem
+	(*ForgeView)(nil),               // 3: mako.v2.ForgeView
+	(*ForgeDetail)(nil),             // 4: mako.v2.ForgeDetail
+	(*ForgeAsset)(nil),              // 5: mako.v2.ForgeAsset
+	(*ForgeComment)(nil),            // 6: mako.v2.ForgeComment
+	(*ForgeCheck)(nil),              // 7: mako.v2.ForgeCheck
+	(*ForgeStep)(nil),               // 8: mako.v2.ForgeStep
+	(*ForgeRun)(nil),                // 9: mako.v2.ForgeRun
+	(*ForgeBranchStatus)(nil),       // 10: mako.v2.ForgeBranchStatus
+	(*ForgeBranchStatusResult)(nil), // 11: mako.v2.ForgeBranchStatusResult
+	nil,                             // 12: mako.v2.ForgeItem.LabelColorsEntry
+	(*timestamppb.Timestamp)(nil),   // 13: google.protobuf.Timestamp
+	(*GitFile)(nil),                 // 14: mako.v2.GitFile
 }
 var file_mako_v2_forge_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ForgeItems.items:type_name -> mako.v2.ForgeItem
-	11, // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
-	11, // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
-	10, // 3: mako.v2.ForgeItem.label_colors:type_name -> mako.v2.ForgeItem.LabelColorsEntry
+	13, // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
+	13, // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
+	12, // 3: mako.v2.ForgeItem.label_colors:type_name -> mako.v2.ForgeItem.LabelColorsEntry
 	2,  // 4: mako.v2.ForgeDetail.item:type_name -> mako.v2.ForgeItem
 	6,  // 5: mako.v2.ForgeDetail.comments:type_name -> mako.v2.ForgeComment
-	12, // 6: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
+	14, // 6: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
 	7,  // 7: mako.v2.ForgeDetail.checks:type_name -> mako.v2.ForgeCheck
 	5,  // 8: mako.v2.ForgeDetail.assets:type_name -> mako.v2.ForgeAsset
-	11, // 9: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
-	11, // 10: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
-	11, // 11: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
+	13, // 9: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
+	13, // 10: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
+	13, // 11: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
 	8,  // 12: mako.v2.ForgeCheck.steps:type_name -> mako.v2.ForgeStep
-	11, // 13: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
-	11, // 14: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	13, // 13: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
+	13, // 14: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
+	1,  // 15: mako.v2.ForgeBranchStatusResult.prs:type_name -> mako.v2.ForgeItems
+	1,  // 16: mako.v2.ForgeBranchStatusResult.runs:type_name -> mako.v2.ForgeItems
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_forge_proto_init() }
@@ -1513,7 +1666,7 @@ func file_mako_v2_forge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_forge_proto_rawDesc), len(file_mako_v2_forge_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

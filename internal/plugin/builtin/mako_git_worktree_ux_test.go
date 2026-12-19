@@ -112,30 +112,41 @@ const ctx = {
   reload() {},
   toast() {},
   git: {
-    status: async () => ({
-      root: "/repo",
-      branch: "feat/ux",
-      defaultBranch: "main",
-      ahead: 2,
-      behind: 1,
-      operation: "rebase",
-      files: [
-        { path: "a/one.ts", status: "modified", added: 3, removed: 1 },
-        { path: "a/two.ts", status: "added", added: 5, removed: 0 },
-        { path: "b/three.ts", status: "deleted", added: 0, removed: 4 },
-        { path: "c/conflict1.ts", status: "conflicted" },
-        { path: "c/conflict2.ts", status: "conflicted" },
-      ],
-      branches: ["main", "feat/ux", ...Array.from({ length: 60 }, (_, i) => "br-" + i)],
-      remoteBranches: ["origin/main", "origin/feat/ux", "origin/target-needle"],
-      stashes: [
-        { index: 0, message: "WIP stash 0", time: new Date().toISOString() },
-        { index: 1, message: "WIP stash 1", time: new Date().toISOString() },
-      ],
-      worktrees: [
-        { path: "/repo", branch: "feat/ux", head: "aaaa1111", main: true, dirty: true },
-        { path: "/repo-wt2", branch: "feat/wt2", head: "bbbb2222", main: false, dirty: false },
-      ],
+    snapshot: async (req) => ({
+      status: {
+        root: "/repo",
+        branch: "feat/ux",
+        defaultBranch: "main",
+        ahead: 2,
+        behind: 1,
+        operation: "rebase",
+        files: [
+          { path: "a/one.ts", status: "modified", added: 3, removed: 1 },
+          { path: "a/two.ts", status: "added", added: 5, removed: 0 },
+          { path: "b/three.ts", status: "deleted", added: 0, removed: 4 },
+          { path: "c/conflict1.ts", status: "conflicted" },
+          { path: "c/conflict2.ts", status: "conflicted" },
+        ],
+        branches: ["main", "feat/ux", ...Array.from({ length: 60 }, (_, i) => "br-" + i)],
+        remoteBranches: ["origin/main", "origin/feat/ux", "origin/target-needle"],
+        stashes: [
+          { index: 0, message: "WIP stash 0", time: new Date().toISOString() },
+          { index: 1, message: "WIP stash 1", time: new Date().toISOString() },
+        ],
+        worktrees: [
+          { path: "/repo", branch: "feat/ux", head: "aaaa1111", main: true, dirty: true },
+          { path: "/repo-wt2", branch: "feat/wt2", head: "bbbb2222", main: false, dirty: false },
+        ],
+      },
+      history: req && req.includeHistory ? {
+        commits: [
+          { hash: "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111", subject: "feat: head commit", author: "Alice", time: new Date().toISOString(), parents: ["bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"], refs: ["HEAD -> feat/ux"] },
+          { hash: "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222", subject: "fix: older commit", author: "Bob", time: new Date().toISOString(), parents: [], refs: ["origin/main"] },
+        ],
+        current: "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+        more: false,
+        fingerprint: "fp1",
+      } : null,
     }),
     history: async () => ({
       commits: [

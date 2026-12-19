@@ -58,7 +58,7 @@ var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 func startWasmRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, host runtimeHost) (_ pluginRuntime, err error) {
 	defer trapped(&err)
 	// Compiling/deserializing wasm is host work, not the plugin's CPU time.
-	b, _ := ctx.(*budget)
+	b := budgetOf(ctx)
 	if b != nil {
 		b.pause()
 	}
@@ -186,7 +186,7 @@ func (w *wasmComponentRuntime) hostImport(method string, args []wasmtime.Compone
 	if ctx == nil || w.host.p == nil || tokenFromContext(ctx) == nil {
 		return componentResult(hostapi.Classify(endedInvocation()), false)
 	}
-	if b, ok := ctx.(*budget); ok {
+	if b := budgetOf(ctx); b != nil {
 		b.pause()
 		defer b.resume()
 	}
@@ -484,7 +484,7 @@ func classifyWasmErr(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
-	if b, ok := ctx.(*budget); ok {
+	if b := budgetOf(ctx); b != nil {
 		if over := b.exceeded(); over != nil {
 			return &limitError{msg: over.Error()}
 		}

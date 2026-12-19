@@ -12,7 +12,7 @@ import { loadGuide, settleViewed } from "../review.js";
 import { attachStateSerializer, ephemeralOf, rememberLocale } from "../state.js";
 import { applyOpen, keepItem } from "./cache.js";
 import { FORGE_KINDS, errMsg, hasForge } from "./meta.js";
-import { QUIET_TTL_MS, loadStackPrs } from "./stack.js";
+import { QUIET_TTL_MS, loadStackPrs, needsStackPrs } from "./stack.js";
 
 // A list or an item is read again once it is this old.
 const LIST_TTL_MS = 30_000;
@@ -26,6 +26,44 @@ const CLICK_STALE_MS = 2 * 60_000;
 export interface ForgeLoaderRuntime {
   mako: Mako;
   pendingOpens: Map<string, { arg: string; at: number }>;
+}
+
+// needsForgeLoad reports whether a non-click loadForge() call currently has
+// any pending open command, stale forge list/item/stack, or missing PR guide
+// to process.
+export function needsForgeLoad(
+  s: PanelState,
+  ctx: ScopeContext,
+  runtime: ForgeLoaderRuntime,
+): boolean {
+  const key = (ctx && ctx.scopeKey) || (s && s.scopeKey) || "";
+  const asked = runtime.pendingOpens.get(key);
+  if (asked && Date.now() - asked.at < PENDING_TTL_MS) return true;
+  if (s.revalidateForge) return true;
+  if (!hasForge(s)) return false;
+  if (s.view === "history") {
+    const cur = s.lists && s.lists.run;
+    const age = cur && cur.filter === "all" ? Date.now() - cur.at : Infinity;
+    return age >= QUIET_TTL_MS;
+  }
+  const kind = FORGE_KINDS[s.view];
+  if (!kind) return false;
+  if (s.item && s.item.kind === kind) {
+    const age = s.item.detail ? Date.now() - s.item.at : Infinity;
+    if (age >= ITEM_TTL_MS || s.itemForce) return true;
+    if (kind === "pr") {
+      if (needsStackPrs(s)) return true;
+      const n = s.item.number;
+      const ep = ephemeralOf(s);
+      if (n > 0 && !(ep.guide && ep.guide.pr === n)) return true;
+    }
+    return false;
+  }
+  if (s.item) return true;
+  const filter: ForgeFilter = (kind === "run" || kind === "release") ? "all" : (s.filters && s.filters[kind]) || "open";
+  const cur = s.lists && s.lists[kind];
+  const age = cur && cur.filter === filter ? Date.now() - cur.at : Infinity;
+  return age >= LIST_TTL_MS || Boolean(s.listForce);
 }
 
 // loadForge reads what the panel's view shows of the forge as it goes
@@ -60,11 +98,16 @@ export async function loadForge(
     return;
   }
   if (s.item && s.item.kind === kind) {
-    await loadItem(s, ctx, Boolean(click));
     if (kind === "pr") {
-      // The stack it is one of is told from the open pull requests.
-      await loadStackPrs(s, ctx, Boolean(click));
+      // Load the PR detail and open PR stack list concurrently to avoid
+      // stacking two sequential forge round trips against the call wall limit.
+      await Promise.all([
+        loadItem(s, ctx, Boolean(click)),
+        loadStackPrs(s, ctx, Boolean(click)),
+      ]);
       await loadPrGuide(s, ctx, mako);
+    } else {
+      await loadItem(s, ctx, Boolean(click));
     }
   } else {
     if (s.item) s.item = null;

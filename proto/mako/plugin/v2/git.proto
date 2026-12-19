@@ -14,6 +14,14 @@ service GitService {
     option (gesture) = GESTURE_NONE;
   }
 
+  // Snapshot reads working tree status, optional fingerprint-deduplicated
+  // commit history, and optional scoped changes or branch commits in a single
+  // host call, preserving independent partial errors per section.
+  rpc Snapshot(GitServiceSnapshotRequest) returns (GitServiceSnapshotResponse) {
+    option (permission) = "git:read";
+    option (gesture) = GESTURE_NONE;
+  }
+
   rpc ScopedChanges(GitServiceScopedChangesRequest) returns (GitServiceScopedChangesResponse) {
     option (permission) = "git:read";
     option (gesture) = GESTURE_NONE;
@@ -63,6 +71,47 @@ message GitServiceStatusRequest {
   // base asks for changes since leaving this branch; "" compares against HEAD.
   string base = 2;
   bool fresh = 3;
+}
+
+// GitServiceSnapshotRequest bundles status, optional history, and optional
+// scoped changes or branch commits into one git:read call.
+message GitServiceSnapshotRequest {
+  GitTarget target = 1;
+  // base asks for status changes since leaving this branch; "" compares against HEAD.
+  string base = 2;
+  // fresh bypasses the host's cached status and scoped change snapshots.
+  bool fresh = 3;
+  // include_history asks for recent commit history.
+  bool include_history = 4;
+  // history_max caps commits returned, at most 500.
+  int32 history_max = 5;
+  // history_known is the fingerprint the caller already holds.
+  string history_known = 6;
+  // diff_scope optionally asks for "latest_turn" or "branch" scoped changes.
+  optional DiffScope diff_scope = 7;
+  // scope_base overrides the base branch for branch-scoped changes.
+  string scope_base = 8;
+  // session_id selects the session for latest_turn scoped changes.
+  string session_id = 9;
+  // checkpoint pins an explicit turn checkpoint SHA for latest_turn changes.
+  string checkpoint = 10;
+  // include_branch_commits asks for first-parent branch commits (base="auto").
+  bool include_branch_commits = 11;
+  // branch_commits_max caps branch commits returned, at most 500.
+  int32 branch_commits_max = 12;
+}
+
+// GitServiceSnapshotResponse returns each requested snapshot section with its
+// own error string so one failing section does not discard the others.
+message GitServiceSnapshotResponse {
+  GitServiceStatusResponse status = 1;
+  string status_error = 2;
+  GitServiceHistoryResponse history = 3;
+  string history_error = 4;
+  GitServiceScopedChangesResponse scoped = 5;
+  string scoped_error = 6;
+  GitServiceHistoryResponse branch_commits = 7;
+  string branch_commits_error = 8;
 }
 
 message GitServiceStatusResponse {

@@ -78,3 +78,42 @@ func TestBudgetReleaseCancelsDetachedContext(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetDeadlineAndClampCallTimeout(t *testing.T) {
+	b := newBudget(t.Context(), 5*time.Second, 30*time.Second)
+	defer b.release()
+
+	dl, ok := b.Deadline()
+	if !ok || dl.IsZero() {
+		t.Fatalf("budget.Deadline() = (%v, %v), want non-zero wall deadline", dl, ok)
+	}
+	if left := time.Until(dl); left < 25*time.Second || left > 31*time.Second {
+		t.Fatalf("budget deadline remaining = %v, want ~30s", left)
+	}
+
+	// budgetOf locates *budget even through derived contexts.
+	wrapped := context.WithValue(b, struct{}{}, "x")
+	if got := budgetOf(wrapped); got != b {
+		t.Fatalf("budgetOf(wrapped) = %v, want %v", got, b)
+	}
+
+	// Production budget (30s) reserves 2s headroom.
+	if got, ok := b.clampCallTimeout(20 * time.Second); !ok || got != 20*time.Second {
+		t.Fatalf("clampCallTimeout(20s) = (%v, %v), want (20s, true)", got, ok)
+	}
+	if got, ok := b.clampCallTimeout(60 * time.Second); !ok || got > 28*time.Second+50*time.Millisecond {
+		t.Fatalf("clampCallTimeout(60s) = (%v, %v), want <=28s", got, ok)
+	}
+
+	// Once remaining wall time falls inside the safety headroom, withBudgetCallTimeout
+	// fails fast with context.DeadlineExceeded instead of risking errWall.
+	short := newBudget(t.Context(), 5*time.Second, 400*time.Millisecond)
+	defer short.release()
+	short.wallDeadline = time.Now().Add(50 * time.Millisecond) // below 100ms (400ms/4) headroom
+	if _, _, err := withBudgetCallTimeout(short, 10*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("withBudgetCallTimeout inside headroom err = %v, want DeadlineExceeded", err)
+	}
+	if over := short.exceeded(); over != nil {
+		t.Fatalf("short budget should not have tripped errWall: %v", over)
+	}
+}

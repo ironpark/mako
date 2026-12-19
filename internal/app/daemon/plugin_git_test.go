@@ -923,3 +923,121 @@ func TestNeedsGitForgeHostOps(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonGitHostSnapshotLocalPeerAndLegacyFallback(t *testing.T) {
+	p := newBlockPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	repo, runGit := initTestGitRepo(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "checkout", "-q", "-b", "feat/snap")
+	if err := os.WriteFile(filepath.Join(repo, "feat.go"), []byte("package feat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "add", "feat.go")
+	runGit(repo, "commit", "-q", "-m", "feat commit")
+	if err := os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("uncommitted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtSibling := filepath.Join(t.TempDir(), "wt-snap-sib")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/sib", wtSibling, "main")
+
+	// 1. Local snapshot: status + history + branch scoped changes + worktrees, then fingerprint short-circuit.
+	localGH := p.server.pluginGitHost().(daemonGitHost)
+	var _ plugin.GitSnapshotHost = localGH
+	seedTestRecord(t, p.server, sessionstore.Record{ID: "srv-snap", Place: sessionstore.Place{Project: repo}})
+	snap1, err := localGH.Snapshot(ctx, plugin.GitTarget{Path: repo}, &protocol.GitSnapshot{
+		Path:             repo,
+		Worktrees:        true,
+		IncludeHistory:   true,
+		HistoryMax:       50,
+		DiffScope:        protocol.DiffScopeBranch,
+		ScopeBase:        "main",
+		BranchCommitsMax: 50,
+	})
+	if err != nil {
+		t.Fatalf("local Snapshot(1): %v", err)
+	}
+	if snap1.GetStatusError() != "" || snap1.GetHistoryError() != "" || snap1.GetScopedError() != "" {
+		t.Fatalf("local Snapshot(1) errors: status=%q history=%q scoped=%q", snap1.GetStatusError(), snap1.GetHistoryError(), snap1.GetScopedError())
+	}
+	if snap1.GetStatus().GetBranch() != "feat/snap" || len(snap1.GetStatus().GetWorktrees()) != 2 {
+		t.Fatalf("local Snapshot(1) status = %+v", snap1.GetStatus())
+	}
+	if len(snap1.GetHistory().GetCommits()) != 2 || snap1.GetHistory().GetFingerprint() == "" {
+		t.Fatalf("local Snapshot(1) history = %+v", snap1.GetHistory())
+	}
+	if snap1.GetScoped().GetResolvedBase() != "main" || len(snap1.GetScoped().GetFiles()) == 0 {
+		t.Fatalf("local Snapshot(1) scoped = %+v", snap1.GetScoped())
+	}
+
+	// History unchanged short-circuit + commits scope.
+	snap2, err := localGH.Snapshot(ctx, plugin.GitTarget{Path: repo}, &protocol.GitSnapshot{
+		Path:             repo,
+		IncludeHistory:   true,
+		HistoryMax:       50,
+		HistoryKnown:     snap1.GetHistory().GetFingerprint(),
+		DiffScope:        "commits",
+		ScopeBase:        "main",
+		BranchCommitsMax: 50,
+	})
+	if err != nil {
+		t.Fatalf("local Snapshot(2): %v", err)
+	}
+	if !snap2.GetHistory().GetUnchanged() {
+		t.Fatalf("local Snapshot(2) history expected unchanged, got %+v", snap2.GetHistory())
+	}
+	if len(snap2.GetBranchCommits().GetCommits()) != 1 || snap2.GetBranchCommits().GetCommits()[0].GetSubject() != "feat commit" {
+		t.Fatalf("local Snapshot(2) branchCommits = %+v", snap2.GetBranchCommits())
+	}
+
+	// 2. Peer single-RPC snapshot (RevisionGitSnapshot) + worktree filtering for subfolder-only permission.
+	remoteID := p.server.config().NodeID
+	phoneGH := p.phone.pluginGitHost().(daemonGitHost)
+	seedTestRecord(t, p.phone, sessionstore.Record{
+		ID:    "phone-allow-repo",
+		Def:   sessionstore.Definition{NodeID: remoteID},
+		Place: sessionstore.Place{Project: repo},
+	})
+	peerSnap, err := phoneGH.Snapshot(ctx, plugin.GitTarget{Node: remoteID, Path: repo}, &protocol.GitSnapshot{
+		Path:           repo,
+		Worktrees:      true,
+		IncludeHistory: true,
+		HistoryMax:     50,
+		DiffScope:      protocol.DiffScopeBranch,
+		ScopeBase:      "main",
+	})
+	if err != nil {
+		t.Fatalf("peer Snapshot: %v", err)
+	}
+	if peerSnap.GetStatus().GetBranch() != "feat/snap" || len(peerSnap.GetStatus().GetWorktrees()) != 2 || len(peerSnap.GetHistory().GetCommits()) != 2 || len(peerSnap.GetScoped().GetFiles()) == 0 {
+		t.Fatalf("peer Snapshot = %+v", peerSnap)
+	}
+
+	// 3. Legacy peer fallback (< RevisionGitSnapshot) returns identical sections via snapshotFallback.
+	fallbackSnap := phoneGH.snapshotFallback(ctx, plugin.GitTarget{Node: remoteID, Path: repo}, &protocol.GitSnapshot{
+		Path:             repo,
+		Worktrees:        true,
+		IncludeHistory:   true,
+		HistoryMax:       50,
+		DiffScope:        "commits",
+		ScopeBase:        "main",
+		BranchCommitsMax: 50,
+	})
+	if fallbackSnap.GetStatusError() != "" || fallbackSnap.GetHistoryError() != "" || fallbackSnap.GetBranchCommitsError() != "" {
+		t.Fatalf("legacy snapshotFallback errors: %+v", fallbackSnap)
+	}
+	if fallbackSnap.GetStatus().GetBranch() != "feat/snap" || len(fallbackSnap.GetHistory().GetCommits()) != 2 || len(fallbackSnap.GetBranchCommits().GetCommits()) != 1 {
+		t.Fatalf("legacy snapshotFallback = %+v", fallbackSnap)
+	}
+
+	// 4. Peer ForgeBranchStatus RPC round-trip (single RPC on RevisionGitSnapshot).
+	_, err = p.phone.pluginForgeHost().BranchStatus(ctx, plugin.GitTarget{Node: remoteID, Path: repo}, "feat/snap")
+	if err == nil || !strings.Contains(err.Error(), "not on a forge") {
+		t.Fatalf("peer ForgeBranchStatus err = %v, want non-forge remote error", err)
+	}
+}

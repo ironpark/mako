@@ -270,3 +270,35 @@ message GitDiffSearchResult {
   string checkpoint = 6;
   string disabled_reason = 7;
 }
+
+// GitSnapshot bundles a repository's working-tree status, optional worktrees,
+// fingerprint-deduplicated commit history, and optional scoped changes or
+// branch commits in a single RPC (revision 95).
+message GitSnapshot {
+  string node_id = 1;
+  string path = 2;
+  string base = 3;
+  bool worktrees = 4;
+  bool include_history = 5;
+  int64 history_max = 6;
+  string history_known = 7;
+  // diff_scope is "", "latest_turn", "branch", or "commits".
+  string diff_scope = 8;
+  string scope_base = 9;
+  string session_id = 10;
+  string checkpoint = 11;
+  int64 branch_commits_max = 12;
+}
+
+// GitSnapshotResult answers GitSnapshot with independent partial-error fields
+// so one slow or failing sub-query does not discard the rest (revision 95).
+message GitSnapshotResult {
+  GitChanges status = 1;
+  string status_error = 2;
+  GitHistory history = 3;
+  string history_error = 4;
+  GitScopedChangesResult scoped = 5;
+  string scoped_error = 6;
+  GitHistory branch_commits = 7;
+  string branch_commits_error = 8;
+}

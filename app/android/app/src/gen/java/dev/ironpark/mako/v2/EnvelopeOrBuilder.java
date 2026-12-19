@@ -3030,5 +3030,57 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.JSCacheResult getJsCacheResult();
 
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   * @return Whether the gitSnapshot field is set.
+   */
+  boolean hasGitSnapshot();
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   * @return The gitSnapshot.
+   */
+  dev.ironpark.mako.v2.GitSnapshot getGitSnapshot();
+
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   * @return Whether the gitSnapshotResult field is set.
+   */
+  boolean hasGitSnapshotResult();
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   * @return The gitSnapshotResult.
+   */
+  dev.ironpark.mako.v2.GitSnapshotResult getGitSnapshotResult();
+
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   * @return Whether the forgeBranchStatus field is set.
+   */
+  boolean hasForgeBranchStatus();
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   * @return The forgeBranchStatus.
+   */
+  dev.ironpark.mako.v2.ForgeBranchStatus getForgeBranchStatus();
+
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   * @return Whether the forgeBranchStatusResult field is set.
+   */
+  boolean hasForgeBranchStatusResult();
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   * @return The forgeBranchStatusResult.
+   */
+  dev.ironpark.mako.v2.ForgeBranchStatusResult getForgeBranchStatusResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,8 +42,9 @@ func (d *Daemon) pluginForgeHost() plugin.ForgeHost { return daemonForgeHost{d} 
 type daemonGitHost struct{ d *Daemon }
 
 var (
-	_ plugin.GitHost       = daemonGitHost{}
-	_ plugin.GitScopedHost = daemonGitHost{}
+	_ plugin.GitHost         = daemonGitHost{}
+	_ plugin.GitScopedHost   = daemonGitHost{}
+	_ plugin.GitSnapshotHost = daemonGitHost{}
 )
 
 type daemonForgeHost struct{ d *Daemon }
@@ -352,6 +354,133 @@ func (d *Daemon) peerSupportsRevision(nodeID string, minRev int64) bool {
 
 func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
 	return g.status(ctx, t, base, true)
+}
+
+func (g daemonGitHost) Snapshot(ctx context.Context, t plugin.GitTarget, r *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
+	req := proto.CloneOf(r)
+	if req == nil {
+		req = &protocol.GitSnapshot{}
+	}
+	req.Path = t.Path
+	var pathPrefix string
+	var restricted, scoped bool
+	if req.GetBase() != "" || req.GetDiffScope() == protocol.DiffScopeBranch || req.GetDiffScope() == protocol.DiffScopeLatestTurn {
+		eff, pref, restr, err := g.scopedReadPrefix(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		req.Path, pathPrefix, restricted, scoped = eff, pref, restr, true
+	}
+
+	var (
+		res *protocol.GitSnapshotResult
+		err error
+	)
+	switch {
+	case d.isLocalGitNode(t.Node):
+		res, err = d.gitSnapshotLocalIn(ctx, req, pathPrefix)
+	case d.isDirectSSH(t.Node):
+		res, err = onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitSnapshotResult, error) {
+			return sshdirect.GitSnapshotIn(ctx, host, ctrl, home, req, pathPrefix)
+		})
+	case d.peerSupportsRevision(t.Node, protocol.RevisionGitSnapshot):
+		req.NodeId = t.Node
+		res, err = forward[*protocol.GitSnapshotResult](ctx, d, protocol.TypeGitSnapshot, req)
+	default:
+		// Legacy peer (< RevisionGitSnapshot): fall back to parallel individual RPCs.
+		res = g.snapshotFallback(ctx, t, req)
+	}
+	if err != nil || res == nil {
+		return res, err
+	}
+	if restricted {
+		if res.Status != nil {
+			res.Status.Root = req.Path
+		}
+		if res.Scoped != nil {
+			res.Scoped.Root = req.Path
+		}
+	}
+	if ch := res.Status; ch != nil && len(ch.GetWorktrees()) > 0 {
+		wtRestricted := restricted
+		switch {
+		case !d.isLocalGitNode(t.Node) && !d.isDirectSSH(t.Node):
+			wtRestricted = wtRestricted || ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()})
+		case !scoped:
+			_, _, r, rerr := g.scopedReadPrefix(ctx, t)
+			wtRestricted = rerr != nil || r
+		}
+		if wtRestricted {
+			ch.Worktrees = filterWorktreesWithin(ch.GetWorktrees(), t.Path, d.isLocalGitNode(t.Node))
+		}
+	}
+	return res, nil
+}
+
+func (g daemonGitHost) snapshotFallback(ctx context.Context, t plugin.GitTarget, req *protocol.GitSnapshot) *protocol.GitSnapshotResult {
+	res := &protocol.GitSnapshotResult{}
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	wg.Go(func() {
+		ch, err := g.status(ctx, t, req.GetBase(), req.GetWorktrees())
+		mu.Lock()
+		if err != nil {
+			res.StatusError = err.Error()
+		} else {
+			res.Status = ch
+		}
+		mu.Unlock()
+	})
+	if req.GetIncludeHistory() {
+		wg.Go(func() {
+			hist, err := g.Log(ctx, t, int(req.GetHistoryMax()), req.GetHistoryKnown())
+			mu.Lock()
+			if err != nil {
+				res.HistoryError = err.Error()
+			} else {
+				res.History = hist
+			}
+			mu.Unlock()
+		})
+	}
+	switch strings.TrimSpace(req.GetDiffScope()) {
+	case protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch:
+		wg.Go(func() {
+			scoped, err := g.ScopedChanges(ctx, t, &protocol.GitScopedChanges{
+				Path:       t.Path,
+				DiffScope:  req.GetDiffScope(),
+				Base:       req.GetScopeBase(),
+				SessionId:  req.GetSessionId(),
+				Checkpoint: req.GetCheckpoint(),
+			})
+			mu.Lock()
+			if err != nil {
+				res.ScopedError = err.Error()
+			} else {
+				res.Scoped = scoped
+			}
+			mu.Unlock()
+		})
+	case "commits":
+		wg.Go(func() {
+			bc, err := g.LogWithBase(ctx, t, int(req.GetBranchCommitsMax()), "", cmp.Or(strings.TrimSpace(req.GetScopeBase()), "auto"))
+			mu.Lock()
+			if err != nil {
+				res.BranchCommitsError = err.Error()
+			} else {
+				res.BranchCommits = bc
+			}
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return res
 }
 
 // status reads the changes of the work tree at t, with its repository's
@@ -1333,16 +1462,45 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 	}
 	local := d.isLocalGitNode(t.Node)
 
-	useCurrent := branch == ""
-	if local && !useCurrent {
-		if cur := gitops.Branch(t.Path); cur != "" && cur == branch {
-			useCurrent = true
+	if local {
+		res, err := d.forgeBranchStatusLocal(ctx, &protocol.ForgeBranchStatus{
+			Root:    t.Path,
+			Branch:  branch,
+			MaxPrs:  maxBranchPRs,
+			MaxRuns: 20,
+		})
+		if err != nil {
+			return nil, err
 		}
+		out := buildForgeBranch(res.GetPrs(), res.GetRuns(), true, t.Path)
+		if out.URL == "" {
+			out.URL = res.GetUrl()
+		}
+		return out, nil
 	}
 
-	// Every pull request of the branch, the one picked for it first; a peer
-	// whose daemon does not list them all answers with that one alone.
+	if d.peerSupportsRevision(t.Node, protocol.RevisionGitSnapshot) {
+		res, err := forward[*protocol.ForgeBranchStatusResult](ctx, d, protocol.TypeForgeBranchStatus, &protocol.ForgeBranchStatus{
+			NodeId:  t.Node,
+			Root:    t.Path,
+			Branch:  branch,
+			MaxPrs:  maxBranchPRs,
+			MaxRuns: 20,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out := buildForgeBranch(res.GetPrs(), res.GetRuns(), false, t.Path)
+		if out.URL == "" {
+			out.URL = res.GetUrl()
+		}
+		return out, nil
+	}
+
+	// Legacy peer (< RevisionGitSnapshot): fall back to two parallel ForgeList RPCs.
+	useCurrent := branch == ""
 	prReq := &protocol.ForgeList{
+		NodeId:  t.Node,
 		Root:    t.Path,
 		Kind:    protocol.ForgePR,
 		Current: useCurrent,
@@ -1350,6 +1508,7 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		Max:     maxBranchPRs,
 	}
 	runsReq := &protocol.ForgeList{
+		NodeId:  t.Node,
 		Root:    t.Path,
 		Kind:    protocol.ForgeRuns,
 		Current: useCurrent,
@@ -1360,15 +1519,6 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 		prReq.State = "all"
 		runsReq.Branch = branch
 	}
-
-	fetchList := func(req *protocol.ForgeList) (*protocol.ForgeItems, error) {
-		if local {
-			return d.forgeListLocal(ctx, req)
-		}
-		req.NodeId = t.Node
-		return forward[*protocol.ForgeItems](ctx, d, protocol.TypeForgeList, req)
-	}
-
 	var (
 		prRes, runsRes *protocol.ForgeItems
 		prErr, runsErr error
@@ -1376,16 +1526,16 @@ func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, b
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		prRes, prErr = fetchList(prReq)
+		prRes, prErr = forward[*protocol.ForgeItems](ctx, d, protocol.TypeForgeList, prReq)
 	}()
-	runsRes, runsErr = fetchList(runsReq)
+	runsRes, runsErr = forward[*protocol.ForgeItems](ctx, d, protocol.TypeForgeList, runsReq)
 	<-done
 
 	if err := cmp.Or(prErr, runsErr); err != nil {
 		return nil, err
 	}
 
-	return buildForgeBranch(prRes, runsRes, local, t.Path), nil
+	return buildForgeBranch(prRes, runsRes, false, t.Path), nil
 }
 
 func buildForgeBranch(prRes, runsRes *protocol.ForgeItems, local bool, repoPath string) *plugin.ForgeBranch {

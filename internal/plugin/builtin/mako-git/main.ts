@@ -5,7 +5,7 @@ import { POLL_SECONDS, autoFixAvailable } from "./lib/autofix.js";
 import { BRANCH_PENDING_POLL_SECONDS, createPanelRuntime, hasPendingBranchChecks, loadPanel, setFolderCommitDraft } from "./lib/data.js";
 import { FORGE_KINDS, FORGE_POLL_SECONDS, REVALIDATE_SECONDS, hasForge } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
-import { NOTE_KEEP_SECONDS, initialState, isRepo } from "./lib/state.js";
+import { NOTE_KEEP_SECONDS, ephemeralOf, initialState, isRepo } from "./lib/state.js";
 import type { PanelState } from "./lib/types.js";
 import { renderLayout } from "./lib/view/layout.js";
 
@@ -60,6 +60,14 @@ const plugin: Plugin = {
       render: renderLayout,
       on: actions.on,
       async onEvent(state: PanelState, ctx: BlockContext, ev: PluginEvent): Promise<void> {
+        if (ev.topic === "git.changed") {
+          ephemeralOf(state).forgePhase = false;
+          return;
+        }
+        if (ev.topic === "settings.changed") {
+          ephemeralOf(state).settingsChanged = true;
+          return;
+        }
         if (ev.topic !== "job.started" && ev.topic !== "job.completed" && ev.topic !== "job.failed") return;
         const job = ev.payload;
         switch (job.kind) {

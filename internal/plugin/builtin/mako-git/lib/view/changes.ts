@@ -250,6 +250,11 @@ export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiN
     ], { key: "changes-not-repo-pad", variant: "section", gap: 0 });
   }
   if (!st) {
+    if (s.statusErr) {
+      return ui.card([
+        ui.text(sanitizeText(s.statusErr), { key: "changes-err", size: "small", tone: "danger" }),
+      ], { key: "changes-err-pad", variant: "section", gap: 0 });
+    }
     return ui.card([
       ui.progress(0, { key: "changes-loading", variant: "spinner", text: t("Loading…") }),
     ], { key: "changes-loading-pad", variant: "section", gap: 0 });

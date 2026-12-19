@@ -858,9 +858,9 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
 		protocol.TypeClaim, protocol.TypeDeviceConn, protocol.TypeDeviceListen, protocol.TypeDeviceAccept,
 		protocol.TypeGitStatus, protocol.TypeGitDiff, protocol.TypeFileOp, protocol.TypeGitLog,
-		protocol.TypeGitShow, protocol.TypeGitRun, protocol.TypeGitScopedChanges, protocol.TypeGitDiffSearch,
+		protocol.TypeGitShow, protocol.TypeGitRun, protocol.TypeGitScopedChanges, protocol.TypeGitDiffSearch, protocol.TypeGitSnapshot,
 		protocol.TypeRepoTrust,
-		protocol.TypeForgeList, protocol.TypeForgeView, protocol.TypeForgeRun,
+		protocol.TypeForgeList, protocol.TypeForgeView, protocol.TypeForgeRun, protocol.TypeForgeBranchStatus,
 		protocol.TypeReadChat, protocol.TypeReadProjectAgents,
 		protocol.TypeAnswerApproval,
 		protocol.TypeSend, protocol.TypeCaptureSession, protocol.TypeWaitSession,
@@ -1049,11 +1049,17 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 	case protocol.TypeGitDiffSearch:
 		return d.handleGitDiffSearch(ctx, stream, env)
 
+	case protocol.TypeGitSnapshot:
+		return d.handleGitSnapshot(ctx, stream, env)
+
 	case protocol.TypeRepoTrust:
 		return d.handleRepoTrust(ctx, stream, env)
 
 	case protocol.TypeForgeList:
 		return d.handleGitHubList(ctx, stream, env)
+
+	case protocol.TypeForgeBranchStatus:
+		return d.handleForgeBranchStatus(ctx, stream, env)
 
 	case protocol.TypeForgeView:
 		return d.handleGitHubView(ctx, stream, env)

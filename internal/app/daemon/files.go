@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -596,6 +597,97 @@ func (d *Daemon) gitShowLocal(ctx context.Context, r *protocol.GitShow) (*protoc
 	})
 }
 
+func (d *Daemon) handleGitSnapshot(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitSnapshotResult,
+		func(r *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+			if d.isDirectSSH(r.GetNodeId()) {
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
+				if err != nil {
+					return nil, err
+				}
+				return sshdirect.GitSnapshot(ctx, host, ctrl, home, r)
+			}
+			return d.gitSnapshotLocalIn(ctx, r, "")
+		})
+}
+
+func (d *Daemon) gitSnapshotLocalIn(ctx context.Context, r *protocol.GitSnapshot, pathPrefix string) (*protocol.GitSnapshotResult, error) {
+	if err := absolute(r.GetPath()); err != nil {
+		return nil, err
+	}
+	res := &protocol.GitSnapshotResult{}
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	wg.Go(func() {
+		ch, err := d.gitStatusLocalIn(ctx, &protocol.GitStatus{
+			Path:      r.GetPath(),
+			Base:      r.GetBase(),
+			Worktrees: r.GetWorktrees(),
+		}, pathPrefix)
+		mu.Lock()
+		if err != nil {
+			res.StatusError = err.Error()
+		} else {
+			res.Status = ch
+		}
+		mu.Unlock()
+	})
+	if r.GetIncludeHistory() {
+		wg.Go(func() {
+			hist, err := d.gitLogLocal(ctx, &protocol.GitLog{
+				Root:  r.GetPath(),
+				Max:   r.GetHistoryMax(),
+				Known: r.GetHistoryKnown(),
+			})
+			mu.Lock()
+			if err != nil {
+				res.HistoryError = err.Error()
+			} else {
+				res.History = hist
+			}
+			mu.Unlock()
+		})
+	}
+	switch strings.TrimSpace(r.GetDiffScope()) {
+	case protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch:
+		wg.Go(func() {
+			scoped, err := d.gitScopedChangesLocalIn(ctx, &protocol.GitScopedChanges{
+				Path:       r.GetPath(),
+				DiffScope:  r.GetDiffScope(),
+				Base:       r.GetScopeBase(),
+				SessionId:  r.GetSessionId(),
+				Checkpoint: r.GetCheckpoint(),
+			}, pathPrefix)
+			mu.Lock()
+			if err != nil {
+				res.ScopedError = err.Error()
+			} else {
+				res.Scoped = scoped
+			}
+			mu.Unlock()
+		})
+	case "commits":
+		wg.Go(func() {
+			bc, err := d.gitLogLocal(ctx, &protocol.GitLog{
+				Root: r.GetPath(),
+				Max:  r.GetBranchCommitsMax(),
+				Base: cmp.Or(strings.TrimSpace(r.GetScopeBase()), "auto"),
+			})
+			mu.Lock()
+			if err != nil {
+				res.BranchCommitsError = err.Error()
+			} else {
+				res.BranchCommits = bc
+			}
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return res, nil
+}
+
 func (d *Daemon) handleGitRun(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitResult,
 		func(r *protocol.GitRun) (*protocol.GitResult, error) {
@@ -732,6 +824,73 @@ func (d *Daemon) forgeListLocal(ctx context.Context, r *protocol.ForgeList) (*pr
 	return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.ForgeItems, error) {
 		return forge.List(ctx, r)
 	})
+}
+
+func (d *Daemon) handleForgeBranchStatus(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serve(d, ctx, stream, env, protocol.TypeForgeBranchStatusResult,
+		func(r *protocol.ForgeBranchStatus) (*protocol.ForgeBranchStatusResult, error) {
+			return d.forgeBranchStatusLocal(ctx, r)
+		})
+}
+
+func (d *Daemon) forgeBranchStatusLocal(ctx context.Context, r *protocol.ForgeBranchStatus) (*protocol.ForgeBranchStatusResult, error) {
+	branch := strings.TrimSpace(r.GetBranch())
+	useCurrent := branch == ""
+	if !useCurrent {
+		if cur := gitops.Branch(r.GetRoot()); cur != "" && cur == branch {
+			useCurrent = true
+		}
+	}
+	maxPRs := r.GetMaxPrs()
+	if maxPRs <= 0 {
+		maxPRs = maxBranchPRs
+	}
+	maxRuns := r.GetMaxRuns()
+	if maxRuns <= 0 {
+		maxRuns = 20
+	}
+	prReq := &protocol.ForgeList{
+		Root:    r.GetRoot(),
+		Kind:    protocol.ForgePR,
+		Current: useCurrent,
+		AllPrs:  true,
+		Max:     maxPRs,
+	}
+	runsReq := &protocol.ForgeList{
+		Root:    r.GetRoot(),
+		Kind:    protocol.ForgeRuns,
+		Current: useCurrent,
+		Max:     maxRuns,
+	}
+	if !useCurrent {
+		prReq.Branch = branch
+		prReq.State = "all"
+		runsReq.Branch = branch
+	}
+	var (
+		prRes, runsRes *protocol.ForgeItems
+		prErr, runsErr error
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		prRes, prErr = d.forgeListLocal(ctx, prReq)
+	}()
+	runsRes, runsErr = d.forgeListLocal(ctx, runsReq)
+	<-done
+	if err := cmp.Or(prErr, runsErr); err != nil {
+		return nil, err
+	}
+	res := &protocol.ForgeBranchStatusResult{
+		Prs:  prRes,
+		Runs: runsRes,
+	}
+	if cmp.Or(runsRes.GetForge(), prRes.GetForge()) != "" {
+		if host, path := gitops.RepoPath(gitops.FetchURL(r.GetRoot())); host != "" && path != "" {
+			res.Url = "https://" + host + "/" + path
+		}
+	}
+	return res, nil
 }
 
 func (d *Daemon) handleGitHubView(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

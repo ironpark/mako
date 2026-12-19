@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -1319,12 +1320,20 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 	if err != nil {
 		return nil, err
 	}
+	return parseGitLogOutput(string(out), limit, req.GetKnown(), base), nil
+}
+
+func parseGitLogOutput(out string, limit int, known, base string) *protocol.GitHistory {
 	hist := &protocol.GitHistory{}
-	for line := range strings.SplitSeq(string(out), "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if cur, ok := strings.CutPrefix(line, "CUR="); ok {
 			hist.Current = cur
 			hist.Fingerprint = cur
+			continue
+		}
+		if line == "UNCHANGED=1" {
+			hist.Unchanged = true
 			continue
 		}
 		if rb, ok := strings.CutPrefix(line, "RESOLVED_BASE="); ok {
@@ -1377,10 +1386,158 @@ git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 		}
 		hist.Commits = append(hist.Commits, c)
 	}
-	if req.GetKnown() != "" && req.GetKnown() == hist.Fingerprint && base == "" {
-		return &protocol.GitHistory{Fingerprint: hist.Fingerprint, Current: hist.Current, Unchanged: true}, nil
+	if hist.Unchanged || (known != "" && known == hist.Fingerprint && base == "") {
+		return &protocol.GitHistory{Fingerprint: hist.Fingerprint, Current: hist.Current, Unchanged: true}
 	}
-	return hist, nil
+	return hist
+}
+
+// GitSnapshot bundles status, optional worktrees, optional commit history, and
+// optional scoped changes or branch commits over direct SSH, combining the
+// common status + history read into a single SSH round-trip.
+func GitSnapshot(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+	return GitSnapshotIn(ctx, h, controlPath, remoteHome, req, "")
+}
+
+// GitSnapshotIn is GitSnapshot optionally restricted to a literal repo-relative
+// subfolder prefix for base-compared queries.
+func GitSnapshotIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitSnapshot, pathPrefix string) (*protocol.GitSnapshotResult, error) {
+	res := &protocol.GitSnapshotResult{}
+	base := strings.TrimSpace(req.GetBase())
+	histLimit := int(req.GetHistoryMax())
+	if histLimit <= 0 {
+		histLimit = 500
+	}
+	branchCommitsLimit := int(req.GetBranchCommitsMax())
+	if branchCommitsLimit <= 0 {
+		branchCommitsLimit = 100
+	}
+	diffScope := strings.TrimSpace(req.GetDiffScope())
+
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+
+	// Fast path: combine status + history into a single SSH round-trip when
+	// reading the default working tree (base == "").
+	combinedStatusHistory := base == "" && req.GetIncludeHistory()
+	if combinedStatusHistory {
+		wg.Go(func() {
+			target := sshremote.ExpandRemotePath(req.GetPath(), remoteHome)
+			known := req.GetHistoryKnown()
+			script := fmt.Sprintf(`%s; _d=%s; %s; _known=%s
+_r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1\n'; exit 0; }
+printf 'ROOT=%%s\n' "$_r"
+printf '===STATUS===\n'
+git -C "$_r" --no-optional-locks status --porcelain=v2 --branch -uall 2>/dev/null || true
+printf '===NUMSTAT===\n'
+git -C "$_r" --no-optional-locks diff --numstat HEAD 2>/dev/null || git -C "$_r" --no-optional-locks diff --numstat 2>/dev/null || true
+printf '===BRANCHES===\n'
+git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/heads 2>/dev/null || true
+printf '===REMOTES===\n'
+git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/remotes 2>/dev/null || true
+printf '===STASH===\n'
+git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>/dev/null || true
+printf '===HISTORY===\n'
+_cur="$(git -C "$_r" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
+printf 'CUR=%%s\n' "$_cur"
+if [ -n "$_known" ] && [ "$_cur" = "$_known" ]; then
+  printf 'UNCHANGED=1\n'
+else
+  git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' 2>/dev/null || true
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), sshremote.ShellQuote(known), histLimit+1)
+
+			out, err := sshremote.RunSSH(ctx, h, controlPath, script)
+			if err != nil {
+				mu.Lock()
+				res.StatusError = err.Error()
+				res.HistoryError = err.Error()
+				mu.Unlock()
+				return
+			}
+			statusPart, histPart, hasHist := strings.Cut(string(out), "===HISTORY===\n")
+			ch := ParseGitStatusOutput(statusPart)
+			if !ch.GetNotRepo() && req.GetWorktrees() {
+				ch.Worktrees, _ = gitWorktrees(ctx, h, controlPath, cmp.Or(ch.GetRoot(), target))
+			}
+			mu.Lock()
+			res.Status = ch
+			if hasHist && !ch.GetNotRepo() {
+				res.History = parseGitLogOutput(histPart, histLimit, known, "")
+			}
+			mu.Unlock()
+		})
+	} else {
+		wg.Go(func() {
+			ch, err := GitStatusIn(ctx, h, controlPath, remoteHome, &protocol.GitStatus{
+				Path:      req.GetPath(),
+				Base:      base,
+				Worktrees: req.GetWorktrees(),
+			}, pathPrefix)
+			mu.Lock()
+			if err != nil {
+				res.StatusError = err.Error()
+			} else {
+				res.Status = ch
+			}
+			mu.Unlock()
+		})
+		if req.GetIncludeHistory() {
+			wg.Go(func() {
+				hist, err := GitLog(ctx, h, controlPath, remoteHome, &protocol.GitLog{
+					Root:  req.GetPath(),
+					Max:   int64(histLimit),
+					Known: req.GetHistoryKnown(),
+				})
+				mu.Lock()
+				if err != nil {
+					res.HistoryError = err.Error()
+				} else {
+					res.History = hist
+				}
+				mu.Unlock()
+			})
+		}
+	}
+
+	switch diffScope {
+	case protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch:
+		wg.Go(func() {
+			scoped, err := GitScopedChangesIn(ctx, h, controlPath, remoteHome, &protocol.GitScopedChanges{
+				Path:       req.GetPath(),
+				DiffScope:  diffScope,
+				Base:       req.GetScopeBase(),
+				SessionId:  req.GetSessionId(),
+				Checkpoint: req.GetCheckpoint(),
+			}, pathPrefix)
+			mu.Lock()
+			if err != nil {
+				res.ScopedError = err.Error()
+			} else {
+				res.Scoped = scoped
+			}
+			mu.Unlock()
+		})
+	case "commits":
+		wg.Go(func() {
+			bc, err := GitLog(ctx, h, controlPath, remoteHome, &protocol.GitLog{
+				Root: req.GetPath(),
+				Max:  int64(branchCommitsLimit),
+				Base: cmp.Or(strings.TrimSpace(req.GetScopeBase()), "auto"),
+			})
+			mu.Lock()
+			if err != nil {
+				res.BranchCommitsError = err.Error()
+			} else {
+				res.BranchCommits = bc
+			}
+			mu.Unlock()
+		})
+	}
+
+	wg.Wait()
+	return res, nil
 }
 
 // GitScopedChanges reads scoped changes ("branch" or "latest_turn") on the remote SSH host.

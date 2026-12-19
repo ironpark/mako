@@ -1968,6 +1968,244 @@ func (x *GitDiffSearchResult) GetDisabledReason() string {
 	return ""
 }
 
+// GitSnapshot bundles a repository's working-tree status, optional worktrees,
+// fingerprint-deduplicated commit history, and optional scoped changes or
+// branch commits in a single RPC (revision 95).
+type GitSnapshot struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	NodeId         string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Path           string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Base           string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	Worktrees      bool                   `protobuf:"varint,4,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
+	IncludeHistory bool                   `protobuf:"varint,5,opt,name=include_history,json=includeHistory,proto3" json:"include_history,omitempty"`
+	HistoryMax     int64                  `protobuf:"varint,6,opt,name=history_max,json=historyMax,proto3" json:"history_max,omitempty"`
+	HistoryKnown   string                 `protobuf:"bytes,7,opt,name=history_known,json=historyKnown,proto3" json:"history_known,omitempty"`
+	// diff_scope is "", "latest_turn", "branch", or "commits".
+	DiffScope        string `protobuf:"bytes,8,opt,name=diff_scope,json=diffScope,proto3" json:"diff_scope,omitempty"`
+	ScopeBase        string `protobuf:"bytes,9,opt,name=scope_base,json=scopeBase,proto3" json:"scope_base,omitempty"`
+	SessionId        string `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Checkpoint       string `protobuf:"bytes,11,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	BranchCommitsMax int64  `protobuf:"varint,12,opt,name=branch_commits_max,json=branchCommitsMax,proto3" json:"branch_commits_max,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *GitSnapshot) Reset() {
+	*x = GitSnapshot{}
+	mi := &file_mako_v2_git_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitSnapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitSnapshot) ProtoMessage() {}
+
+func (x *GitSnapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitSnapshot.ProtoReflect.Descriptor instead.
+func (*GitSnapshot) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *GitSnapshot) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetWorktrees() bool {
+	if x != nil {
+		return x.Worktrees
+	}
+	return false
+}
+
+func (x *GitSnapshot) GetIncludeHistory() bool {
+	if x != nil {
+		return x.IncludeHistory
+	}
+	return false
+}
+
+func (x *GitSnapshot) GetHistoryMax() int64 {
+	if x != nil {
+		return x.HistoryMax
+	}
+	return 0
+}
+
+func (x *GitSnapshot) GetHistoryKnown() string {
+	if x != nil {
+		return x.HistoryKnown
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetDiffScope() string {
+	if x != nil {
+		return x.DiffScope
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetScopeBase() string {
+	if x != nil {
+		return x.ScopeBase
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetCheckpoint() string {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return ""
+}
+
+func (x *GitSnapshot) GetBranchCommitsMax() int64 {
+	if x != nil {
+		return x.BranchCommitsMax
+	}
+	return 0
+}
+
+// GitSnapshotResult answers GitSnapshot with independent partial-error fields
+// so one slow or failing sub-query does not discard the rest (revision 95).
+type GitSnapshotResult struct {
+	state              protoimpl.MessageState  `protogen:"open.v1"`
+	Status             *GitChanges             `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	StatusError        string                  `protobuf:"bytes,2,opt,name=status_error,json=statusError,proto3" json:"status_error,omitempty"`
+	History            *GitHistory             `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
+	HistoryError       string                  `protobuf:"bytes,4,opt,name=history_error,json=historyError,proto3" json:"history_error,omitempty"`
+	Scoped             *GitScopedChangesResult `protobuf:"bytes,5,opt,name=scoped,proto3" json:"scoped,omitempty"`
+	ScopedError        string                  `protobuf:"bytes,6,opt,name=scoped_error,json=scopedError,proto3" json:"scoped_error,omitempty"`
+	BranchCommits      *GitHistory             `protobuf:"bytes,7,opt,name=branch_commits,json=branchCommits,proto3" json:"branch_commits,omitempty"`
+	BranchCommitsError string                  `protobuf:"bytes,8,opt,name=branch_commits_error,json=branchCommitsError,proto3" json:"branch_commits_error,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *GitSnapshotResult) Reset() {
+	*x = GitSnapshotResult{}
+	mi := &file_mako_v2_git_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitSnapshotResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitSnapshotResult) ProtoMessage() {}
+
+func (x *GitSnapshotResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitSnapshotResult.ProtoReflect.Descriptor instead.
+func (*GitSnapshotResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *GitSnapshotResult) GetStatus() *GitChanges {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GitSnapshotResult) GetStatusError() string {
+	if x != nil {
+		return x.StatusError
+	}
+	return ""
+}
+
+func (x *GitSnapshotResult) GetHistory() *GitHistory {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
+func (x *GitSnapshotResult) GetHistoryError() string {
+	if x != nil {
+		return x.HistoryError
+	}
+	return ""
+}
+
+func (x *GitSnapshotResult) GetScoped() *GitScopedChangesResult {
+	if x != nil {
+		return x.Scoped
+	}
+	return nil
+}
+
+func (x *GitSnapshotResult) GetScopedError() string {
+	if x != nil {
+		return x.ScopedError
+	}
+	return ""
+}
+
+func (x *GitSnapshotResult) GetBranchCommits() *GitHistory {
+	if x != nil {
+		return x.BranchCommits
+	}
+	return nil
+}
+
+func (x *GitSnapshotResult) GetBranchCommitsError() string {
+	if x != nil {
+		return x.BranchCommitsError
+	}
+	return ""
+}
+
 var File_mako_v2_git_proto protoreflect.FileDescriptor
 
 const file_mako_v2_git_proto_rawDesc = "" +
@@ -2168,7 +2406,36 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\n" +
 	"checkpoint\x18\x06 \x01(\tR\n" +
 	"checkpoint\x12'\n" +
-	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReasonB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReason\"\x86\x03\n" +
+	"\vGitSnapshot\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12\x1c\n" +
+	"\tworktrees\x18\x04 \x01(\bR\tworktrees\x12'\n" +
+	"\x0finclude_history\x18\x05 \x01(\bR\x0eincludeHistory\x12\x1f\n" +
+	"\vhistory_max\x18\x06 \x01(\x03R\n" +
+	"historyMax\x12#\n" +
+	"\rhistory_known\x18\a \x01(\tR\fhistoryKnown\x12\x1d\n" +
+	"\n" +
+	"diff_scope\x18\b \x01(\tR\tdiffScope\x12\x1d\n" +
+	"\n" +
+	"scope_base\x18\t \x01(\tR\tscopeBase\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\n" +
+	" \x01(\tR\tsessionId\x12\x1e\n" +
+	"\n" +
+	"checkpoint\x18\v \x01(\tR\n" +
+	"checkpoint\x12,\n" +
+	"\x12branch_commits_max\x18\f \x01(\x03R\x10branchCommitsMax\"\x81\x03\n" +
+	"\x11GitSnapshotResult\x12+\n" +
+	"\x06status\x18\x01 \x01(\v2\x13.mako.v2.GitChangesR\x06status\x12!\n" +
+	"\fstatus_error\x18\x02 \x01(\tR\vstatusError\x12-\n" +
+	"\ahistory\x18\x03 \x01(\v2\x13.mako.v2.GitHistoryR\ahistory\x12#\n" +
+	"\rhistory_error\x18\x04 \x01(\tR\fhistoryError\x127\n" +
+	"\x06scoped\x18\x05 \x01(\v2\x1f.mako.v2.GitScopedChangesResultR\x06scoped\x12!\n" +
+	"\fscoped_error\x18\x06 \x01(\tR\vscopedError\x12:\n" +
+	"\x0ebranch_commits\x18\a \x01(\v2\x13.mako.v2.GitHistoryR\rbranchCommits\x120\n" +
+	"\x14branch_commits_error\x18\b \x01(\tR\x12branchCommitsErrorB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_git_proto_rawDescOnce sync.Once
@@ -2182,7 +2449,7 @@ func file_mako_v2_git_proto_rawDescGZIP() []byte {
 	return file_mako_v2_git_proto_rawDescData
 }
 
-var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_mako_v2_git_proto_goTypes = []any{
 	(*GitStatus)(nil),              // 0: mako.v2.GitStatus
 	(*GitChanges)(nil),             // 1: mako.v2.GitChanges
@@ -2204,30 +2471,36 @@ var file_mako_v2_git_proto_goTypes = []any{
 	(*GitDiffSearch)(nil),          // 17: mako.v2.GitDiffSearch
 	(*GitDiffSearchMatch)(nil),     // 18: mako.v2.GitDiffSearchMatch
 	(*GitDiffSearchResult)(nil),    // 19: mako.v2.GitDiffSearchResult
-	(*Worktree)(nil),               // 20: mako.v2.Worktree
-	(*timestamppb.Timestamp)(nil),  // 21: google.protobuf.Timestamp
+	(*GitSnapshot)(nil),            // 20: mako.v2.GitSnapshot
+	(*GitSnapshotResult)(nil),      // 21: mako.v2.GitSnapshotResult
+	(*Worktree)(nil),               // 22: mako.v2.Worktree
+	(*timestamppb.Timestamp)(nil),  // 23: google.protobuf.Timestamp
 }
 var file_mako_v2_git_proto_depIdxs = []int32{
 	4,  // 0: mako.v2.GitChanges.files:type_name -> mako.v2.GitFile
 	3,  // 1: mako.v2.GitChanges.stashes:type_name -> mako.v2.GitStash
-	20, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
+	22, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
 	2,  // 3: mako.v2.GitChanges.worktrees:type_name -> mako.v2.GitWorktreeListEntry
-	21, // 4: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
+	23, // 4: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
 	7,  // 5: mako.v2.Diff.lines:type_name -> mako.v2.DiffLine
 	10, // 6: mako.v2.GitHistory.commits:type_name -> mako.v2.GitCommit
-	21, // 7: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
+	23, // 7: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
 	10, // 8: mako.v2.GitCommitInfo.commit:type_name -> mako.v2.GitCommit
 	4,  // 9: mako.v2.GitCommitInfo.files:type_name -> mako.v2.GitFile
 	7,  // 10: mako.v2.GitRun.hunk:type_name -> mako.v2.DiffLine
-	20, // 11: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
+	22, // 11: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
 	4,  // 12: mako.v2.GitScopedChangesResult.files:type_name -> mako.v2.GitFile
-	21, // 13: mako.v2.GitScopedChangesResult.checkpoint_time:type_name -> google.protobuf.Timestamp
+	23, // 13: mako.v2.GitScopedChangesResult.checkpoint_time:type_name -> google.protobuf.Timestamp
 	18, // 14: mako.v2.GitDiffSearchResult.matches:type_name -> mako.v2.GitDiffSearchMatch
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	1,  // 15: mako.v2.GitSnapshotResult.status:type_name -> mako.v2.GitChanges
+	9,  // 16: mako.v2.GitSnapshotResult.history:type_name -> mako.v2.GitHistory
+	16, // 17: mako.v2.GitSnapshotResult.scoped:type_name -> mako.v2.GitScopedChangesResult
+	9,  // 18: mako.v2.GitSnapshotResult.branch_commits:type_name -> mako.v2.GitHistory
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_git_proto_init() }
@@ -2242,7 +2515,7 @@ func file_mako_v2_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_git_proto_rawDesc), len(file_mako_v2_git_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

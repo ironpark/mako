@@ -1174,3 +1174,265 @@ func TestGitHostStatusWorktreesAndNewRunOps(t *testing.T) {
 		t.Fatalf("runs = %+v, want reset and resolve_conflict", gotRuns)
 	}
 }
+
+func TestGitReadsClampToWallBudgetEvenWhenHostIgnoresCancel(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	fg.statusFn = func(context.Context, GitTarget, string) (*protocol.GitChanges, error) {
+		<-release // ignore ctx cancellation, e.g. go-git wt.Status or stalled remote RPC
+		return &protocol.GitChanges{Root: "/repo"}, nil
+	}
+	fg.logFn = func(context.Context, GitTarget, int, string) (*protocol.GitHistory, error) {
+		<-release
+		return &protocol.GitHistory{}, nil
+	}
+	fg.showFn = func(context.Context, GitTarget, string) (*protocol.GitCommitInfo, error) {
+		<-release
+		return &protocol.GitCommitInfo{}, nil
+	}
+
+	p, _ := newJobTestPlugin(t, Config{Git: fg})
+	h := &host{p}
+
+	b := newBudget(t.Context(), 5*time.Second, 320*time.Millisecond)
+	defer b.release()
+	ctx, revoke := p.bindInvocation(b, invocationContext{Gesture: true})
+	defer revoke()
+
+	// GitStatus must time out cleanly inside the wall headroom before errWall fires.
+	_, err := h.GitStatus(ctx, &hostapi.GitServiceStatusRequest{Target: &hostapi.GitTarget{Path: "/repo"}})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("GitStatus err = %v, want context.DeadlineExceeded", err)
+	}
+	if over := b.exceeded(); over != nil {
+		t.Fatalf("GitStatus tripped budget limit: %v", over)
+	}
+
+	// Subsequent chained calls (GitHistory, GitShowCommit) inside the remaining
+	// headroom fail fast immediately without tripping errWall.
+	if _, err := h.GitHistory(ctx, &hostapi.GitServiceHistoryRequest{Target: &hostapi.GitTarget{Path: "/repo"}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("chained GitHistory err = %v, want context.DeadlineExceeded", err)
+	}
+	if _, err := h.GitShowCommit(ctx, &hostapi.GitServiceShowCommitRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Hash: "abc1234"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("chained GitShowCommit err = %v, want context.DeadlineExceeded", err)
+	}
+	if over := b.exceeded(); over != nil {
+		t.Fatalf("chained git reads tripped budget limit: %v", over)
+	}
+}
+
+type fakeSnapshotGitHost struct {
+	*fakeGitHost
+	snapshotCalls atomic.Int32
+	snapshotFn    func(ctx context.Context, t GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error)
+	scopedFn      func(ctx context.Context, t GitTarget, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error)
+	logBaseFn     func(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error)
+}
+
+func (*fakeSnapshotGitHost) WatchesWorkTree() bool { return true }
+
+func (f *fakeSnapshotGitHost) Snapshot(ctx context.Context, t GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+	f.snapshotCalls.Add(1)
+	if f.snapshotFn != nil {
+		return f.snapshotFn(ctx, t, req)
+	}
+	return &protocol.GitSnapshotResult{
+		Status: &protocol.GitChanges{
+			Root:   t.Path,
+			Branch: "main",
+			Files:  []*protocol.GitFile{{Path: "snap.go", Status: "modified", Added: 3}},
+		},
+		History: &protocol.GitHistory{
+			Current:     "snap123",
+			Fingerprint: "snap-fp",
+			Commits:     []*protocol.GitCommit{{Hash: "snap123", Subject: "Snapshot commit"}},
+		},
+	}, nil
+}
+
+func (f *fakeSnapshotGitHost) ScopedChanges(ctx context.Context, t GitTarget, req *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
+	if f.scopedFn != nil {
+		return f.scopedFn(ctx, t, req)
+	}
+	return &protocol.GitScopedChangesResult{
+		Root:         t.Path,
+		Branch:       "feat",
+		DiffScope:    req.GetDiffScope(),
+		ResolvedBase: "main",
+		Files:        []*protocol.GitFile{{Path: "scoped.go", Status: "added", Added: 7}},
+	}, nil
+}
+
+func (f *fakeSnapshotGitHost) LogWithBase(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error) {
+	if f.logBaseFn != nil {
+		return f.logBaseFn(ctx, t, max, known, base)
+	}
+	return &protocol.GitHistory{
+		Current:      "bc123",
+		ResolvedBase: base,
+		Commits:      []*protocol.GitCommit{{Hash: "bc123", Subject: "Branch commit"}},
+	}, nil
+}
+
+func TestGitSnapshotFastPathCacheAndPartialErrors(t *testing.T) {
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	sg := &fakeSnapshotGitHost{fakeGitHost: fg}
+	sg.snapshotFn = func(_ context.Context, target GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+		res := &protocol.GitSnapshotResult{
+			Status: &protocol.GitChanges{
+				Root:   target.Path,
+				Branch: "feat/snap",
+				Files:  []*protocol.GitFile{{Path: "snap.go", Status: "modified", Added: 2}},
+			},
+		}
+		if req.GetIncludeHistory() {
+			res.History = &protocol.GitHistory{
+				Current:     "h1",
+				Fingerprint: "fp-snap-1",
+				Commits:     []*protocol.GitCommit{{Hash: "h1", Subject: "First"}},
+			}
+		}
+		if req.GetDiffScope() == protocol.DiffScopeBranch {
+			res.ScopedError = "branch base missing"
+		}
+		return res, nil
+	}
+
+	p, _ := newJobTestPlugin(t, Config{Git: sg})
+	p.gitWatchMu.Lock()
+	p.gitWatches = map[gitWatchKey]*watcherSubscription{
+		{instanceKey: "inst", node: protocol.LocalScopeNode, path: "/repo"}: {started: time.Now().Add(-5 * time.Second)},
+	}
+	p.gitWatchMu.Unlock()
+	h := &host{p}
+	b := newBudget(t.Context(), 5*time.Second, 5*time.Second)
+	defer b.release()
+	ctx, revoke := p.bindInvocation(b, invocationContext{Gesture: true})
+	defer revoke()
+
+	// 1. Single bundled Snapshot call returns status + history and preserves partial ScopedError.
+	branchScope := hostapi.DiffScope_DIFF_SCOPE_BRANCH
+	resp, err := h.GitSnapshot(ctx, &hostapi.GitServiceSnapshotRequest{
+		Target:         &hostapi.GitTarget{Path: "/repo"},
+		IncludeHistory: true,
+		HistoryMax:     100,
+		DiffScope:      &branchScope,
+		ScopeBase:      "main",
+	})
+	if err != nil {
+		t.Fatalf("GitSnapshot: %v", err)
+	}
+	if sg.snapshotCalls.Load() != 1 {
+		t.Fatalf("snapshotCalls = %d, want 1", sg.snapshotCalls.Load())
+	}
+	if resp.GetStatus().GetBranch() != "feat/snap" || len(resp.GetHistory().GetCommits()) != 1 {
+		t.Fatalf("unexpected snapshot status/history: %+v", resp)
+	}
+	if resp.GetScopedError() != "branch base missing" {
+		t.Fatalf("scopedError = %q, want 'branch base missing'", resp.GetScopedError())
+	}
+
+	// 2. Second non-fresh call with known fingerprint hits gitCache with 0 backend calls.
+	cached, err := h.GitSnapshot(ctx, &hostapi.GitServiceSnapshotRequest{
+		Target:         &hostapi.GitTarget{Path: "/repo"},
+		IncludeHistory: true,
+		HistoryMax:     100,
+		HistoryKnown:   "fp-snap-1",
+	})
+	if err != nil {
+		t.Fatalf("cached GitSnapshot: %v", err)
+	}
+	if sg.snapshotCalls.Load() != 1 {
+		t.Fatalf("cached snapshot hit backend: snapshotCalls = %d, want 1", sg.snapshotCalls.Load())
+	}
+	if cached.GetStatus().GetBranch() != "feat/snap" || !cached.GetHistory().GetUnchanged() {
+		t.Fatalf("unexpected cached snapshot: %+v", cached)
+	}
+
+	// 3. Fresh=true bypasses cache and calls Snapshot again.
+	if _, err := h.GitSnapshot(ctx, &hostapi.GitServiceSnapshotRequest{
+		Target: &hostapi.GitTarget{Path: "/repo"},
+		Fresh:  true,
+	}); err != nil {
+		t.Fatalf("fresh GitSnapshot: %v", err)
+	}
+	if sg.snapshotCalls.Load() != 2 {
+		t.Fatalf("fresh snapshotCalls = %d, want 2", sg.snapshotCalls.Load())
+	}
+
+	// 4. Combining DiffScope + IncludeBranchCommits falls back cleanly and returns both.
+	both, err := h.GitSnapshot(ctx, &hostapi.GitServiceSnapshotRequest{
+		Target:               &hostapi.GitTarget{Path: "/repo"},
+		Fresh:                true,
+		DiffScope:            &branchScope,
+		ScopeBase:            "main",
+		IncludeBranchCommits: true,
+	})
+	if err != nil {
+		t.Fatalf("combined GitSnapshot: %v", err)
+	}
+	if both.GetScoped().GetResolvedBase() != "main" || len(both.GetBranchCommits().GetCommits()) != 1 {
+		t.Fatalf("combined snapshot missing sections: scoped=%+v branchCommits=%+v", both.GetScoped(), both.GetBranchCommits())
+	}
+}
+
+func TestGitSnapshotFallbackAndWallBudgetClamp(t *testing.T) {
+	// Plain GitHost (without GitSnapshotHost): runs Status + Log in parallel and isolates partial errors.
+	fg := newFakeGitHost()
+	fg.allowed[GitTarget{Path: "/repo"}] = true
+	fg.logFn = func(context.Context, GitTarget, int, string) (*protocol.GitHistory, error) {
+		return nil, errors.New("history unavailable")
+	}
+
+	p, _ := newJobTestPlugin(t, Config{Git: fg})
+	h := &host{p}
+	b := newBudget(t.Context(), 5*time.Second, 5*time.Second)
+	defer b.release()
+	ctx, revoke := p.bindInvocation(b, invocationContext{Gesture: true})
+	defer revoke()
+
+	resp, err := h.GitSnapshot(ctx, &hostapi.GitServiceSnapshotRequest{
+		Target:         &hostapi.GitTarget{Path: "/repo"},
+		IncludeHistory: true,
+	})
+	if err != nil {
+		t.Fatalf("fallback GitSnapshot: %v", err)
+	}
+	if resp.GetStatus().GetBranch() != "main" {
+		t.Fatalf("fallback status = %+v, want branch=main", resp.GetStatus())
+	}
+	if !strings.Contains(resp.GetHistoryError(), "history unavailable") {
+		t.Fatalf("fallback historyError = %q, want 'history unavailable'", resp.GetHistoryError())
+	}
+
+	// Hanging GitSnapshotHost must clamp cleanly inside Limits.Wall without tripping errWall.
+	release := make(chan struct{})
+	defer close(release)
+	hg := &fakeSnapshotGitHost{
+		fakeGitHost: fg,
+		snapshotFn: func(context.Context, GitTarget, *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+			<-release
+			return &protocol.GitSnapshotResult{}, nil
+		},
+	}
+	p2, _ := newJobTestPlugin(t, Config{Git: hg})
+	h2 := &host{p2}
+	b2 := newBudget(t.Context(), 5*time.Second, 320*time.Millisecond)
+	defer b2.release()
+	ctx2, revoke2 := p2.bindInvocation(b2, invocationContext{Gesture: true})
+	defer revoke2()
+
+	if _, err := h2.GitSnapshot(ctx2, &hostapi.GitServiceSnapshotRequest{
+		Target:         &hostapi.GitTarget{Path: "/repo"},
+		IncludeHistory: true,
+	}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hanging GitSnapshot err = %v, want context.DeadlineExceeded", err)
+	}
+	if over := b2.exceeded(); over != nil {
+		t.Fatalf("hanging GitSnapshot tripped budget limit: %v", over)
+	}
+}

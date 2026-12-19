@@ -216,6 +216,13 @@ type GitScopedHost interface {
 	LogWithBase(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error)
 }
 
+// GitSnapshotHost is an optional capability on GitHost that bundles status,
+// commit history, and optional scoped changes or branch commits in a single
+// host/peer/SSH round-trip with independent partial errors per section.
+type GitSnapshotHost interface {
+	Snapshot(ctx context.Context, t GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error)
+}
+
 // LocalGit implements GitHost directly via gitops on this machine, polling
 // gitops.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}

@@ -19,6 +19,8 @@ var (
 	errWall = errors.New("the plugin's call took longer than a call may")
 )
 
+type budgetContextKey struct{}
+
 type budget struct {
 	parent context.Context
 	done   chan struct{}
@@ -27,6 +29,7 @@ type budget struct {
 	err          error
 	left         time.Duration // the CPU time left, when paused
 	started      time.Time     // when the clock last ran on
+	wallTotal    time.Duration // the call's configured wall limit
 	wallDeadline time.Time     // when the wall timer expires
 	paused       int           // the host calls under way
 	timer        *time.Timer
@@ -38,16 +41,73 @@ type budget struct {
 // of any, or when parent is.
 func newBudget(parent context.Context, cpu, wall time.Duration) *budget {
 	now := time.Now()
-	b := &budget{parent: parent, done: make(chan struct{}), left: cpu, started: now, wallDeadline: now.Add(wall)}
+	b := &budget{parent: parent, done: make(chan struct{}), left: cpu, started: now, wallTotal: wall, wallDeadline: now.Add(wall)}
 	b.timer = time.AfterFunc(cpu, func() { b.end(errCPU) })
 	b.wall = time.AfterFunc(wall, func() { b.end(errWall) })
 	b.stop = context.AfterFunc(parent, func() { b.end(parent.Err()) })
 	return b
 }
 
+// budgetOf extracts the enclosing *budget from ctx, even if wrapped.
+func budgetOf(ctx context.Context) *budget {
+	if ctx == nil {
+		return nil
+	}
+	if b, ok := ctx.(*budget); ok {
+		return b
+	}
+	if b, ok := ctx.Value(budgetContextKey{}).(*budget); ok {
+		return b
+	}
+	return nil
+}
+
 // wallLeft reports how much of the call's wall budget remains.
 func (b *budget) wallLeft() time.Duration {
 	return time.Until(b.wallDeadline)
+}
+
+// wallHeadroom returns the tail reserve kept inside b's wall limit so a slow
+// external host I/O call times out cleanly with context.DeadlineExceeded
+// BEFORE errWall fires, leaving room for JS promise settlement and host
+// applyEffects.
+func (b *budget) wallHeadroom() time.Duration {
+	return min(2*time.Second, max(b.wallTotal/4, 50*time.Millisecond))
+}
+
+// clampCallTimeout bounds want so a host call finishes strictly inside b's
+// wall limit with wallHeadroom left over. It returns (0, false) once remaining
+// wall time is already inside the safety headroom so callers fail fast instead
+// of starting new external I/O that would trip errWall and kill the plugin.
+func (b *budget) clampCallTimeout(want time.Duration) (time.Duration, bool) {
+	avail := b.wallLeft() - b.wallHeadroom()
+	if avail <= 0 {
+		return 0, false
+	}
+	if want <= 0 || avail < want {
+		return avail, true
+	}
+	return want, true
+}
+
+// withBudgetCallTimeout derives a child context bounded by want AND strictly
+// inside any enclosing plugin wall budget's safe headroom.
+func withBudgetCallTimeout(ctx context.Context, want time.Duration) (context.Context, context.CancelFunc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if b := budgetOf(ctx); b != nil {
+		clamped, ok := b.clampCallTimeout(want)
+		if !ok {
+			return nil, nil, context.DeadlineExceeded
+		}
+		want = clamped
+	}
+	if want <= 0 {
+		return ctx, func() {}, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, want)
+	return cctx, cancel, nil
 }
 
 func (b *budget) end(err error) {
@@ -106,9 +166,23 @@ func (b *budget) exceeded() error {
 	return nil
 }
 
-func (b *budget) Deadline() (time.Time, bool) { return time.Time{}, false }
-func (b *budget) Done() <-chan struct{}       { return b.done }
-func (b *budget) Value(key any) any           { return b.parent.Value(key) }
+func (b *budget) Deadline() (time.Time, bool) {
+	pd, pok := b.parent.Deadline()
+	if b.wallDeadline.IsZero() {
+		return pd, pok
+	}
+	if pok && pd.Before(b.wallDeadline) {
+		return pd, true
+	}
+	return b.wallDeadline, true
+}
+func (b *budget) Done() <-chan struct{} { return b.done }
+func (b *budget) Value(key any) any {
+	if key == (budgetContextKey{}) {
+		return b
+	}
+	return b.parent.Value(key)
+}
 
 func (b *budget) Err() error {
 	b.mu.Lock()

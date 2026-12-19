@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -33,13 +35,22 @@ const (
 	// comes back first.
 	stackRunTimeout = gitops.StackTimeout + 15*time.Second
 	// maxStackBranches bounds a stack's branches or pull requests.
-	maxStackBranches        = 16
-	maxConcurrentForgeCalls = 4
+	maxStackBranches          = 16
+	maxConcurrentForgeCalls   = 4
+	maxConcurrentGitReadCalls = 8
 )
 
 // gitWatchDebounce coalesces rapid filesystem notifications before reloading a
 // watched block instance. It is a var so unit tests can use a short window.
 var gitWatchDebounce = 300 * time.Millisecond
+
+// gitReadCallTimeout bounds a single git read host call (status, history,
+// scoped changes, show commit) so a stalled remote peer or slow repository
+// returns a clean timeout error before Limits.Wall kills the plugin.
+var gitReadCallTimeout = 15 * time.Second
+
+// bgGitReadCallTimeout bounds a single git read host call during background ticks.
+var bgGitReadCallTimeout = 6 * time.Second
 
 // forgeCallTimeout bounds a single forge host call so a stalled forge cannot
 // hang a plugin or block daemon shutdown. It is a var so tests can adjust it.
@@ -65,11 +76,23 @@ func callPluginForge[T any](ctx context.Context, p *plugin, fn func(context.Cont
 	return callForgeBounded(ctx, p.forgeSem, inv.Background, fn)
 }
 
-func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background bool, fn func(context.Context) (T, error)) (T, error) {
-	var zero T
-	if err := ctx.Err(); err != nil {
+func callPluginGitRead[T any](ctx context.Context, p *plugin, fn func(context.Context) (T, error)) (T, error) {
+	inv, err := p.hostInvocation(ctx)
+	if err != nil {
+		var zero T
 		return zero, err
 	}
+	timeout := gitReadCallTimeout
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	if inv.Background && bgGitReadCallTimeout > 0 && timeout > bgGitReadCallTimeout {
+		timeout = bgGitReadCallTimeout
+	}
+	return callBounded(ctx, p.gitSem, "git: too many stalled requests in flight", timeout, fn)
+}
+
+func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background bool, fn func(context.Context) (T, error)) (T, error) {
 	timeout := forgeCallTimeout
 	if timeout <= 0 {
 		timeout = 20 * time.Second
@@ -77,23 +100,31 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 	if background && bgForgeCallTimeout > 0 && timeout > bgForgeCallTimeout {
 		timeout = bgForgeCallTimeout
 	}
-	if b, ok := ctx.(*budget); ok {
-		left := b.wallLeft()
-		if left <= 50*time.Millisecond {
-			return zero, context.DeadlineExceeded
-		}
-		margin := min(2*time.Second, left/4)
-		if avail := left - margin; avail < timeout {
-			timeout = max(avail, 50*time.Millisecond)
-		}
+	v, err := callBounded(ctx, sem, "forge: too many stalled requests in flight", timeout, fn)
+	if err != nil {
+		var zero T
+		return zero, forgeHostError(err)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	return v, nil
+}
+
+func callBounded[T any](ctx context.Context, sem chan struct{}, busyMsg string, timeout time.Duration, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	callCtx, cancel, err := withBudgetCallTimeout(ctx, timeout)
+	if err != nil {
+		return zero, err
+	}
 	defer cancel()
 	if sem != nil {
 		select {
 		case sem <- struct{}{}:
 		default:
-			wait := min(50*time.Millisecond, timeout)
+			wait := 50 * time.Millisecond
+			if dl, ok := callCtx.Deadline(); ok {
+				if left := time.Until(dl); left < wait {
+					wait = max(left, time.Millisecond)
+				}
+			}
 			timer := time.NewTimer(wait)
 			select {
 			case sem <- struct{}{}:
@@ -102,7 +133,7 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 				timer.Stop()
 				return zero, callCtx.Err()
 			case <-timer.C:
-				return zero, hostErrorf(ErrQuotaExceeded, "forge: too many stalled requests in flight")
+				return zero, hostErrorf(ErrQuotaExceeded, "%s", busyMsg)
 			}
 		}
 	}
@@ -126,7 +157,7 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 	}()
 	select {
 	case res := <-ch:
-		return res.val, forgeHostError(res.err)
+		return res.val, res.err
 	case <-callCtx.Done():
 		return zero, callCtx.Err()
 	}
@@ -348,32 +379,9 @@ func toHostCommit(c *protocol.GitCommit) *hostapi.GitCommitEntry {
 	}
 }
 
-func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusRequest) (*hostapi.GitServiceStatusResponse, error) {
-	gh := h.p.m.cfg.Git
-	if gh == nil {
-		return nil, ErrGitUnavailable
-	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
-		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
-	}
-	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
-	if err != nil {
-		return nil, err
-	}
-	key := gitStatusKey{repo: cacheRepo(t), base: req.GetBase()}
-	inv, err := h.p.hostInvocation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !req.GetFresh() && !inv.Background {
-		if resp := h.p.gitCache.getStatus(key, h.p.watchedSince(key.repo)); resp != nil {
-			return resp, nil
-		}
-	}
-	stamp := h.p.gitCache.stamp(key.repo)
-	ch, err := gh.Status(ctx, t, req.GetBase())
-	if err != nil {
-		return nil, err
+func toHostGitStatusResponse(t GitTarget, base string, ch *protocol.GitChanges) *hostapi.GitServiceStatusResponse {
+	if ch == nil {
+		return nil
 	}
 	resp := &hostapi.GitServiceStatusResponse{
 		Root:           ch.GetRoot(),
@@ -386,10 +394,9 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		Branches:       slices.Clone(ch.GetBranches()),
 		RemoteBranches: slices.Clone(ch.GetRemoteBranches()),
 		Operation:      ch.GetOperation(),
-		Base:           req.GetBase(),
+		Base:           base,
 		DefaultBranch:  ch.GetDefaultBranch(),
 	}
-	defer h.p.gitCache.putStatus(key, stamp, resp)
 	for _, f := range ch.GetFiles() {
 		resp.Files = append(resp.Files, toHostFile(f))
 	}
@@ -424,7 +431,328 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 			Dirty:    wt.GetDirty(),
 		})
 	}
+	return resp
+}
+
+func toHostGitScopedResponse(diffScope hostapi.DiffScope, res *protocol.GitScopedChangesResult) *hostapi.GitServiceScopedChangesResponse {
+	if res == nil {
+		return nil
+	}
+	resp := &hostapi.GitServiceScopedChangesResponse{
+		Root:              res.GetRoot(),
+		Branch:            res.GetBranch(),
+		DiffScope:         diffScope,
+		ResolvedBase:      res.GetResolvedBase(),
+		Checkpoint:        res.GetCheckpoint(),
+		CheckpointTime:    formatProtoTime(res.GetCheckpointTime()),
+		ScopeWarning:      res.GetScopeWarning(),
+		DisabledReason:    res.GetDisabledReason(),
+		HasTurnCheckpoint: res.GetHasTurnCheckpoint(),
+		Upstream:          res.GetUpstream(),
+		Ahead:             clampInt32(res.GetAhead()),
+		Behind:            clampInt32(res.GetBehind()),
+		OnBaseBranch:      res.GetOnBaseBranch(),
+	}
+	for _, f := range res.GetFiles() {
+		resp.Files = append(resp.Files, toHostFile(f))
+	}
+	return resp
+}
+
+func toHostGitHistoryResponse(hist *protocol.GitHistory) *hostapi.GitServiceHistoryResponse {
+	if hist == nil {
+		return nil
+	}
+	resp := &hostapi.GitServiceHistoryResponse{
+		Current:        hist.GetCurrent(),
+		More:           hist.GetMore(),
+		Fingerprint:    hist.GetFingerprint(),
+		Unchanged:      hist.GetUnchanged(),
+		ResolvedBase:   hist.GetResolvedBase(),
+		OnBaseBranch:   hist.GetOnBaseBranch(),
+		DisabledReason: hist.GetDisabledReason(),
+	}
+	for _, c := range hist.GetCommits() {
+		resp.Commits = append(resp.Commits, toHostCommit(c))
+	}
+	return resp
+}
+
+func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusRequest) (*hostapi.GitServiceStatusResponse, error) {
+	gh := h.p.m.cfg.Git
+	if gh == nil {
+		return nil, ErrGitUnavailable
+	}
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
+	if err != nil {
+		return nil, err
+	}
+	key := gitStatusKey{repo: cacheRepo(t), base: req.GetBase()}
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !req.GetFresh() && !inv.Background {
+		if resp := h.p.gitCache.getStatus(key, h.p.watchedSince(key.repo)); resp != nil {
+			return resp, nil
+		}
+	}
+	stamp := h.p.gitCache.stamp(key.repo)
+	ch, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitChanges, error) {
+		return gh.Status(gctx, t, req.GetBase())
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp := toHostGitStatusResponse(t, req.GetBase(), ch)
+	h.p.gitCache.putStatus(key, stamp, resp)
 	return resp, nil
+}
+
+func (h *host) GitSnapshot(ctx context.Context, req *hostapi.GitServiceSnapshotRequest) (*hostapi.GitServiceSnapshotResponse, error) {
+	gh := h.p.m.cfg.Git
+	if gh == nil {
+		return nil, ErrGitUnavailable
+	}
+	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
+	}
+	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var diffScope string
+	var diffScopeEnum hostapi.DiffScope
+	if req.DiffScope != nil {
+		diffScopeEnum = req.GetDiffScope()
+		diffScope = enumText(diffScopeEnum, "DIFF_SCOPE_")
+		switch diffScope {
+		case protocol.DiffScopeLatestTurn:
+			if strings.TrimSpace(req.GetScopeBase()) != "" {
+				return nil, hostErrorf(ErrInvalidArgument, "conflicting selectors: scope_base cannot be combined with latest_turn")
+			}
+		case protocol.DiffScopeBranch:
+			if strings.TrimSpace(req.GetCheckpoint()) != "" || strings.TrimSpace(req.GetSessionId()) != "" {
+				return nil, hostErrorf(ErrInvalidArgument, "conflicting selectors: checkpoint/session_id cannot be combined with branch")
+			}
+		default:
+			return nil, hostErrorf(ErrInvalidArgument, "unknown diff_scope %q (want %q or %q)", diffScope, protocol.DiffScopeLatestTurn, protocol.DiffScopeBranch)
+		}
+	}
+
+	histMax := int(req.GetHistoryMax())
+	if histMax <= 0 || histMax > maxGitHistory {
+		histMax = maxGitHistory
+	}
+	bcMax := int(req.GetBranchCommitsMax())
+	if bcMax <= 0 || bcMax > maxGitHistory {
+		bcMax = 100
+	}
+
+	repo := cacheRepo(t)
+	watchedSince := h.p.watchedSince(repo)
+	statusKey := gitStatusKey{repo: repo, base: req.GetBase()}
+	scopedKey := gitScopedKey{
+		repo:       repo,
+		diffScope:  diffScope,
+		base:       req.GetScopeBase(),
+		checkpoint: req.GetCheckpoint(),
+		sessionID:  req.GetSessionId(),
+	}
+
+	out := &hostapi.GitServiceSnapshotResponse{}
+	needStatus := true
+	if !req.GetFresh() && !inv.Background {
+		if cached := h.p.gitCache.getStatus(statusKey, watchedSince); cached != nil {
+			out.Status = cached
+			needStatus = false
+		}
+	}
+	needHistory := req.GetIncludeHistory()
+	if needHistory {
+		if cached := h.p.gitCache.unchangedHistory(repo, "", req.GetHistoryKnown(), watchedSince); cached != nil {
+			out.History = cached
+			needHistory = false
+		}
+	}
+	needScoped := diffScope != ""
+	if needScoped && !req.GetFresh() && !inv.Background {
+		if cached := h.p.gitCache.getScoped(scopedKey, watchedSince); cached != nil {
+			out.Scoped = cached
+			needScoped = false
+		}
+	}
+	needBranchCommits := req.GetIncludeBranchCommits()
+
+	if !needStatus && !needHistory && !needScoped && !needBranchCommits {
+		return out, nil
+	}
+
+	stamp := h.p.gitCache.stamp(repo)
+
+	// Fast single-round-trip path when the backend supports GitSnapshotHost
+	// and status needs to be fetched (wire GitSnapshot carries one diff_scope).
+	if snapHost, ok := gh.(GitSnapshotHost); ok && needStatus && !(needScoped && needBranchCommits) {
+		protoScope := diffScope
+		if protoScope == "" && needBranchCommits {
+			protoScope = "commits"
+		}
+		var scopeBase string
+		if protoScope == protocol.DiffScopeBranch || protoScope == "commits" {
+			scopeBase = cmp.Or(req.GetScopeBase(), "auto")
+		}
+		protoReq := &protocol.GitSnapshot{
+			Path:             t.Path,
+			Base:             req.GetBase(),
+			Worktrees:        true,
+			IncludeHistory:   needHistory,
+			HistoryMax:       int64(histMax),
+			HistoryKnown:     req.GetHistoryKnown(),
+			DiffScope:        protoScope,
+			ScopeBase:        scopeBase,
+			SessionId:        req.GetSessionId(),
+			Checkpoint:       req.GetCheckpoint(),
+			BranchCommitsMax: int64(bcMax),
+		}
+		snap, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitSnapshotResult, error) {
+			return snapHost.Snapshot(gctx, t, protoReq)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if snap.GetStatusError() != "" {
+			out.StatusError = snap.GetStatusError()
+		} else if snap.GetStatus() != nil {
+			out.Status = toHostGitStatusResponse(t, req.GetBase(), snap.GetStatus())
+			h.p.gitCache.putStatus(statusKey, stamp, out.Status)
+		}
+		if needHistory {
+			if snap.GetHistoryError() != "" {
+				out.HistoryError = snap.GetHistoryError()
+			} else if snap.GetHistory() != nil {
+				hist := snap.GetHistory()
+				h.p.gitCache.putHistory(repo, "", stamp, hist.GetFingerprint(), hist.GetCurrent(), hist.GetResolvedBase(), hist.GetOnBaseBranch(), hist.GetDisabledReason())
+				out.History = toHostGitHistoryResponse(hist)
+			}
+		}
+		if needScoped {
+			if snap.GetScopedError() != "" {
+				out.ScopedError = snap.GetScopedError()
+			} else if snap.GetScoped() != nil {
+				out.Scoped = toHostGitScopedResponse(diffScopeEnum, snap.GetScoped())
+				h.p.gitCache.putScoped(scopedKey, stamp, out.Scoped)
+			}
+		}
+		if needBranchCommits {
+			if snap.GetBranchCommitsError() != "" {
+				out.BranchCommitsError = snap.GetBranchCommitsError()
+			} else if snap.GetBranchCommits() != nil {
+				out.BranchCommits = toHostGitHistoryResponse(snap.GetBranchCommits())
+			}
+		}
+		return out, nil
+	}
+
+	// Parallel fallback for cached-status partial reads or GitHost backends
+	// that do not implement GitSnapshotHost (such as test fakes).
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	if needStatus {
+		wg.Go(func() {
+			ch, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitChanges, error) {
+				return gh.Status(gctx, t, req.GetBase())
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				out.StatusError = err.Error()
+				return
+			}
+			out.Status = toHostGitStatusResponse(t, req.GetBase(), ch)
+			h.p.gitCache.putStatus(statusKey, stamp, out.Status)
+		})
+	}
+	if needHistory {
+		wg.Go(func() {
+			hist, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitHistory, error) {
+				return gh.Log(gctx, t, histMax, req.GetHistoryKnown())
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				out.HistoryError = err.Error()
+				return
+			}
+			h.p.gitCache.putHistory(repo, "", stamp, hist.GetFingerprint(), hist.GetCurrent(), hist.GetResolvedBase(), hist.GetOnBaseBranch(), hist.GetDisabledReason())
+			out.History = toHostGitHistoryResponse(hist)
+		})
+	}
+	if needScoped {
+		wg.Go(func() {
+			sh, ok := gh.(GitScopedHost)
+			if !ok {
+				mu.Lock()
+				out.Scoped = &hostapi.GitServiceScopedChangesResponse{
+					DiffScope:      diffScopeEnum,
+					DisabledReason: "Scoped diffs are not supported on this host.",
+				}
+				mu.Unlock()
+				return
+			}
+			res, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitScopedChangesResult, error) {
+				return sh.ScopedChanges(gctx, t, &protocol.GitScopedChanges{
+					Path:       t.Path,
+					DiffScope:  diffScope,
+					Base:       req.GetScopeBase(),
+					SessionId:  req.GetSessionId(),
+					Checkpoint: req.GetCheckpoint(),
+				})
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				out.ScopedError = err.Error()
+				return
+			}
+			out.Scoped = toHostGitScopedResponse(diffScopeEnum, res)
+			h.p.gitCache.putScoped(scopedKey, stamp, out.Scoped)
+		})
+	}
+	if needBranchCommits {
+		wg.Go(func() {
+			sh, ok := gh.(GitScopedHost)
+			if !ok {
+				mu.Lock()
+				out.BranchCommits = &hostapi.GitServiceHistoryResponse{
+					DisabledReason: "Scoped history is not supported on this host.",
+				}
+				mu.Unlock()
+				return
+			}
+			hist, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitHistory, error) {
+				return sh.LogWithBase(gctx, t, bcMax, "", cmp.Or(strings.TrimSpace(req.GetScopeBase()), "auto"))
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				out.BranchCommitsError = err.Error()
+				return
+			}
+			out.BranchCommits = toHostGitHistoryResponse(hist)
+		})
+	}
+	wg.Wait()
+	return out, nil
 }
 
 func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScopedChangesRequest) (*hostapi.GitServiceScopedChangesResponse, error) {
@@ -476,34 +804,19 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 			DisabledReason: "Scoped diffs are not supported on this host.",
 		}, nil
 	}
-	res, err := sh.ScopedChanges(ctx, t, &protocol.GitScopedChanges{
-		Path:       t.Path,
-		DiffScope:  diffScope,
-		Base:       req.GetBase(),
-		SessionId:  req.GetSessionId(),
-		Checkpoint: req.GetCheckpoint(),
+	res, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitScopedChangesResult, error) {
+		return sh.ScopedChanges(gctx, t, &protocol.GitScopedChanges{
+			Path:       t.Path,
+			DiffScope:  diffScope,
+			Base:       req.GetBase(),
+			SessionId:  req.GetSessionId(),
+			Checkpoint: req.GetCheckpoint(),
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
-	resp := &hostapi.GitServiceScopedChangesResponse{
-		Root:              res.GetRoot(),
-		Branch:            res.GetBranch(),
-		DiffScope:         req.GetDiffScope(),
-		ResolvedBase:      res.GetResolvedBase(),
-		Checkpoint:        res.GetCheckpoint(),
-		CheckpointTime:    formatProtoTime(res.GetCheckpointTime()),
-		ScopeWarning:      res.GetScopeWarning(),
-		DisabledReason:    res.GetDisabledReason(),
-		HasTurnCheckpoint: res.GetHasTurnCheckpoint(),
-		Upstream:          res.GetUpstream(),
-		Ahead:             clampInt32(res.GetAhead()),
-		Behind:            clampInt32(res.GetBehind()),
-		OnBaseBranch:      res.GetOnBaseBranch(),
-	}
-	for _, f := range res.GetFiles() {
-		resp.Files = append(resp.Files, toHostFile(f))
-	}
+	resp := toHostGitScopedResponse(req.GetDiffScope(), res)
 	h.p.gitCache.putScoped(key, stamp, resp)
 	return resp, nil
 }
@@ -538,27 +851,19 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 				DisabledReason: "Scoped history is not supported on this host.",
 			}, nil
 		}
-		hist, err = sh.LogWithBase(ctx, t, maxCommits, req.GetKnown(), base)
+		hist, err = callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitHistory, error) {
+			return sh.LogWithBase(gctx, t, maxCommits, req.GetKnown(), base)
+		})
 	} else {
-		hist, err = gh.Log(ctx, t, maxCommits, req.GetKnown())
+		hist, err = callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitHistory, error) {
+			return gh.Log(gctx, t, maxCommits, req.GetKnown())
+		})
 	}
 	if err != nil {
 		return nil, err
 	}
 	h.p.gitCache.putHistory(repo, base, stamp, hist.GetFingerprint(), hist.GetCurrent(), hist.GetResolvedBase(), hist.GetOnBaseBranch(), hist.GetDisabledReason())
-	resp := &hostapi.GitServiceHistoryResponse{
-		Current:        hist.GetCurrent(),
-		More:           hist.GetMore(),
-		Fingerprint:    hist.GetFingerprint(),
-		Unchanged:      hist.GetUnchanged(),
-		ResolvedBase:   hist.GetResolvedBase(),
-		OnBaseBranch:   hist.GetOnBaseBranch(),
-		DisabledReason: hist.GetDisabledReason(),
-	}
-	for _, c := range hist.GetCommits() {
-		resp.Commits = append(resp.Commits, toHostCommit(c))
-	}
-	return resp, nil
+	return toHostGitHistoryResponse(hist), nil
 }
 
 func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCommitRequest) (*hostapi.GitServiceShowCommitResponse, error) {
@@ -576,7 +881,9 @@ func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCom
 	if req.GetHash() == "" {
 		return nil, hostErrorf(ErrInvalidArgument, "commit hash is required")
 	}
-	info, err := gh.Show(ctx, t, req.GetHash())
+	info, err := callPluginGitRead(ctx, h.p, func(gctx context.Context) (*protocol.GitCommitInfo, error) {
+		return gh.Show(gctx, t, req.GetHash())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -624,33 +931,19 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 			Error:     "lightweight text model is unavailable",
 		}, nil
 	}
-	timeout := draftTextCallTimeout
-	if b, ok := ctx.(*budget); ok {
-		left := b.wallLeft()
-		if left <= 50*time.Millisecond {
-			return &hostapi.GitServiceDraftTextResponse{
-				Available: true,
-				Error:     context.DeadlineExceeded.Error(),
-			}, nil
-		}
-		margin := min(2*time.Second, left/4)
-		if avail := left - margin; avail < timeout {
-			timeout = max(avail, 50*time.Millisecond)
-		}
-	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	paths := make([]string, 0, len(req.GetPaths()))
 	for _, p := range req.GetPaths() {
 		if p = strings.TrimSpace(p); p != "" {
 			paths = append(paths, p)
 		}
 	}
-	res, err := drafter.DraftText(callCtx, t, GitDraftRequest{
-		Kind:  kind,
-		Base:  strings.TrimSpace(req.GetBase()),
-		Paths: paths,
-		Amend: req.GetAmend(),
+	res, err := callBounded(ctx, nil, "", draftTextCallTimeout, func(callCtx context.Context) (*GitDraftResult, error) {
+		return drafter.DraftText(callCtx, t, GitDraftRequest{
+			Kind:  kind,
+			Base:  strings.TrimSpace(req.GetBase()),
+			Paths: paths,
+			Amend: req.GetAmend(),
+		})
 	})
 	if err != nil {
 		return &hostapi.GitServiceDraftTextResponse{
@@ -1034,8 +1327,8 @@ func (h *host) GitAuthenticate(ctx context.Context, q *hostapi.AuthenticateReque
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	_, err = gh.Run(ctx, t, &protocol.GitRun{NodeId: t.Node, Root: t.Path, Op: protocol.GitOpAuth, Message: string(msg), Force: q.Save}, false)
+	_, err = callBounded(ctx, nil, "", 15*time.Second, func(callCtx context.Context) (string, error) {
+		return gh.Run(callCtx, t, &protocol.GitRun{NodeId: t.Node, Root: t.Path, Op: protocol.GitOpAuth, Message: string(msg), Force: q.Save}, false)
+	})
 	return &hostapi.AuthenticateResponse{}, err
 }

@@ -39,4 +39,4 @@ export {
 
 export { openPrs, prStack } from "./forge/stack.js";
 
-export { loadForge } from "./forge/loader.js";
+export { loadForge, needsForgeLoad } from "./forge/loader.js";

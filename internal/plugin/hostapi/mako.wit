@@ -929,6 +929,47 @@ interface types {
     fresh: bool,
   }
 
+  /// GitServiceSnapshotRequest bundles status, optional history, and optional
+  /// scoped changes or branch commits into one git:read call.
+  record git-service-snapshot-request {
+    target: option<git-target>,
+    /// base asks for status changes since leaving this branch; "" compares against HEAD.
+    base: string,
+    /// fresh bypasses the host's cached status and scoped change snapshots.
+    fresh: bool,
+    /// include_history asks for recent commit history.
+    include-history: bool,
+    /// history_max caps commits returned, at most 500.
+    history-max: s32,
+    /// history_known is the fingerprint the caller already holds.
+    history-known: string,
+    /// diff_scope optionally asks for "latest_turn" or "branch" scoped changes.
+    diff-scope: option<diff-scope>,
+    /// scope_base overrides the base branch for branch-scoped changes.
+    scope-base: string,
+    /// session_id selects the session for latest_turn scoped changes.
+    session-id: string,
+    /// checkpoint pins an explicit turn checkpoint SHA for latest_turn changes.
+    checkpoint: string,
+    /// include_branch_commits asks for first-parent branch commits (base="auto").
+    include-branch-commits: bool,
+    /// branch_commits_max caps branch commits returned, at most 500.
+    branch-commits-max: s32,
+  }
+
+  /// GitServiceSnapshotResponse returns each requested snapshot section with its
+  /// own error string so one failing section does not discard the others.
+  record git-service-snapshot-response {
+    status: option<git-service-status-response>,
+    status-error: string,
+    history: option<git-service-history-response>,
+    history-error: string,
+    scoped: option<git-service-scoped-changes-response>,
+    scoped-error: string,
+    branch-commits: option<git-service-history-response>,
+    branch-commits-error: string,
+  }
+
   record git-service-status-response {
     root: string,
     node: string,
@@ -2128,12 +2169,18 @@ interface events {
 }
 
 interface git {
-  use types.{git-service-status-request, git-service-status-response, git-service-scoped-changes-request, git-service-scoped-changes-response, git-service-history-request, git-service-history-response, git-service-show-commit-request, git-service-show-commit-response, git-service-run-request, git-service-run-response, authenticate-request, git-service-draft-text-request, git-service-draft-text-response, host-error};
+  use types.{git-service-status-request, git-service-status-response, git-service-snapshot-request, git-service-snapshot-response, git-service-scoped-changes-request, git-service-scoped-changes-response, git-service-history-request, git-service-history-response, git-service-show-commit-request, git-service-show-commit-response, git-service-run-request, git-service-run-response, authenticate-request, git-service-draft-text-request, git-service-draft-text-response, host-error};
 
   /// Status reads the working tree changes, branches, stashes, and operation
   /// state of a repository.
   /// Needs the permission git:read.
   status: func(req: git-service-status-request) -> result<git-service-status-response, host-error>;
+
+  /// Snapshot reads working tree status, optional fingerprint-deduplicated
+  /// commit history, and optional scoped changes or branch commits in a single
+  /// host call, preserving independent partial errors per section.
+  /// Needs the permission git:read.
+  snapshot: func(req: git-service-snapshot-request) -> result<git-service-snapshot-response, host-error>;
 
   /// Needs the permission git:read.
   scoped-changes: func(req: git-service-scoped-changes-request) -> result<git-service-scoped-changes-response, host-error>;

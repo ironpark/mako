@@ -19,6 +19,15 @@ export async function readStackPrs(s: PanelState, ctx: ScopeContext): Promise<St
   return entry;
 }
 
+// needsStackPrs reports whether a non-click loadStackPrs call would fetch open PRs.
+export function needsStackPrs(s: PanelState): boolean {
+  const shown = s.lists && s.lists.pr;
+  if (shown && shown.filter === "open" && !shown.err && Date.now() - shown.at < QUIET_TTL_MS) return false;
+  const cur = ephemeralOf(s).stackPrs;
+  const age = cur ? Date.now() - Math.max(cur.at || 0, cur.triedAt || 0) : Infinity;
+  return age >= QUIET_TTL_MS;
+}
+
 // loadStackPrs reads the open pull requests, which a pull request's stack is
 // told from, as seldom as another view's list: the list shown, when it
 // lists the open ones.

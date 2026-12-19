@@ -27,6 +27,8 @@ export function initialEphemeralState(): PanelEphemeralState {
   return {
     lightLoad: false,
     statusFresh: false,
+    forgePhase: false,
+    settingsChanged: false,
     historyStale: false,
     draftingCommit: false,
     commitMsgGen: 0,
@@ -343,6 +345,7 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   ep.draftingCommit = false;
   ep.commitMsgGen = (ep.commitMsgGen || 0) + 1;
   ep.commitDraftReqId = (ep.commitDraftReqId || 0) + 1;
+  ep.forgePhase = false;
   ep.historyStale = false;
   ep.keptItems = [];
   ep.stackPrs = null;

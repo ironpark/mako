@@ -132,6 +132,7 @@ export interface ScopedDatafsApi {
 /** Scoped Git helper bound to a ScopeContext's target folder/scope. */
 export interface ScopedGitApi {
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  snapshot(req?: GitServiceSnapshotRequest): Promise<GitServiceSnapshotResponse>;
   scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
   showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;
@@ -1355,6 +1356,14 @@ export interface GitApi {
    * Needs git:read.
    */
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  /**
+   * Snapshot reads working tree status, optional fingerprint-deduplicated
+   * commit history, and optional scoped changes or branch commits in a single
+   * host call, preserving independent partial errors per section.
+   *
+   * Needs git:read.
+   */
+  snapshot(req?: GitServiceSnapshotRequest): Promise<GitServiceSnapshotResponse>;
   /** Needs git:read. */
   scopedChanges(req: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   /**
@@ -2401,6 +2410,51 @@ export interface GitServiceStatusRequest {
   /** base asks for changes since leaving this branch; "" compares against HEAD. */
   base?: string;
   fresh?: boolean;
+}
+
+/**
+ * GitServiceSnapshotRequest bundles status, optional history, and optional
+ * scoped changes or branch commits into one git:read call.
+ */
+export interface GitServiceSnapshotRequest {
+  target?: GitTarget | null;
+  /** base asks for status changes since leaving this branch; "" compares against HEAD. */
+  base?: string;
+  /** fresh bypasses the host's cached status and scoped change snapshots. */
+  fresh?: boolean;
+  /** include_history asks for recent commit history. */
+  includeHistory?: boolean;
+  /** history_max caps commits returned, at most 500. */
+  historyMax?: number;
+  /** history_known is the fingerprint the caller already holds. */
+  historyKnown?: string;
+  /** diff_scope optionally asks for "latest_turn" or "branch" scoped changes. */
+  diffScope?: DiffScope;
+  /** scope_base overrides the base branch for branch-scoped changes. */
+  scopeBase?: string;
+  /** session_id selects the session for latest_turn scoped changes. */
+  sessionId?: string;
+  /** checkpoint pins an explicit turn checkpoint SHA for latest_turn changes. */
+  checkpoint?: string;
+  /** include_branch_commits asks for first-parent branch commits (base="auto"). */
+  includeBranchCommits?: boolean;
+  /** branch_commits_max caps branch commits returned, at most 500. */
+  branchCommitsMax?: number;
+}
+
+/**
+ * GitServiceSnapshotResponse returns each requested snapshot section with its
+ * own error string so one failing section does not discard the others.
+ */
+export interface GitServiceSnapshotResponse {
+  status?: GitServiceStatusResponse | null;
+  statusError?: string;
+  history?: GitServiceHistoryResponse | null;
+  historyError?: string;
+  scoped?: GitServiceScopedChangesResponse | null;
+  scopedError?: string;
+  branchCommits?: GitServiceHistoryResponse | null;
+  branchCommitsError?: string;
 }
 
 export interface GitServiceStatusResponse {

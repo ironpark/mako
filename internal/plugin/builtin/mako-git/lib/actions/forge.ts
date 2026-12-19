@@ -255,6 +255,7 @@ export function createForgeActions(runtime: PanelRuntime) {
       s.itemForce = true;
       s.forgeForce = true;
       // The branch's status is read with the work tree's: a full load.
+      ephemeralOf(s).forgePhase = false;
       ctx.reload();
     },
 
@@ -1057,6 +1058,7 @@ export function createForgeActions(runtime: PanelRuntime) {
       s.listForce = true;
       s.itemForce = true;
     }
+    ephemeralOf(s).forgePhase = false;
     ctx.reload();
   }
 

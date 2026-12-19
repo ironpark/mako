@@ -334,6 +334,7 @@ export interface ScopedDatafsApi {
 /** Scoped Git helper bound to a ScopeContext's target folder/scope. */
 export interface ScopedGitApi {
   status(req?: GitServiceStatusRequest): Promise<GitServiceStatusResponse>;
+  snapshot(req?: GitServiceSnapshotRequest): Promise<GitServiceSnapshotResponse>;
   scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
   showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;

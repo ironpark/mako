@@ -55,6 +55,8 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeGetTextModel, TypeTextModelStatus, TypeSetTextModel, TypeTestTextModel, TypeTextModelTestResult,
 		TypeGitScopedChanges, TypeGitScopedChangesResult,
 		TypeGitDiffSearch, TypeGitDiffSearchResult,
+		TypeGitSnapshot, TypeGitSnapshotResult,
+		TypeForgeBranchStatus, TypeForgeBranchStatusResult,
 		TypePromoteToWorktree, TypePromoteToWorktreeResult,
 		TypeShutdownDaemon, TypeShutdownDaemonResult,
 		TypeCaptureSession, TypeCapturedScreen, TypeWaitSession,

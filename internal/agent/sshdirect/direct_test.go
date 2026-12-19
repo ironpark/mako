@@ -195,6 +195,38 @@ func TestDirectOpsViaFakeSSH(t *testing.T) {
 		if err != nil || st.GetNotRepo() || len(st.GetFiles()) != 1 || st.GetFiles()[0].GetPath() != "a.txt" {
 			t.Fatalf("GitStatus = (%+v, %v)", st, err)
 		}
+		// Bundled GitSnapshot fetches status + history in one SSH call, and
+		// short-circuits unchanged history when history_known matches.
+		snap1, err := GitSnapshot(ctx, host, "", probe.Home, &protocol.GitSnapshot{
+			Path:           repo,
+			Worktrees:      true,
+			IncludeHistory: true,
+			HistoryMax:     20,
+		})
+		if err != nil {
+			t.Fatalf("GitSnapshot(1): %v", err)
+		}
+		if snap1.GetStatusError() != "" || snap1.GetHistoryError() != "" {
+			t.Fatalf("GitSnapshot(1) partial errors: status=%q history=%q", snap1.GetStatusError(), snap1.GetHistoryError())
+		}
+		if snap1.GetStatus().GetBranch() != "main" || len(snap1.GetStatus().GetFiles()) != 1 || len(snap1.GetStatus().GetWorktrees()) != 1 {
+			t.Fatalf("GitSnapshot(1) status = %+v", snap1.GetStatus())
+		}
+		if len(snap1.GetHistory().GetCommits()) != 1 || snap1.GetHistory().GetFingerprint() == "" {
+			t.Fatalf("GitSnapshot(1) history = %+v", snap1.GetHistory())
+		}
+		snap2, err := GitSnapshot(ctx, host, "", probe.Home, &protocol.GitSnapshot{
+			Path:           repo,
+			IncludeHistory: true,
+			HistoryMax:     20,
+			HistoryKnown:   snap1.GetHistory().GetFingerprint(),
+		})
+		if err != nil {
+			t.Fatalf("GitSnapshot(2): %v", err)
+		}
+		if !snap2.GetHistory().GetUnchanged() || len(snap2.GetHistory().GetCommits()) != 0 {
+			t.Fatalf("GitSnapshot(2) expected unchanged history, got %+v", snap2.GetHistory())
+		}
 		diff, err := GitDiff(ctx, host, "", probe.Home, &protocol.GitDiff{Root: repo, Path: "a.txt"})
 		if err != nil || len(diff.GetLines()) == 0 {
 			t.Fatalf("GitDiff = (%+v, %v)", diff, err)

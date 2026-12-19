@@ -145,6 +145,11 @@ type Handler interface {
 	// Status reads the working tree changes, branches, stashes, and operation
 	// state of a repository.
 	GitStatus(ctx context.Context, req *GitServiceStatusRequest) (*GitServiceStatusResponse, error)
+	// GitSnapshot carries out git.snapshot.
+	// Snapshot reads working tree status, optional fingerprint-deduplicated
+	// commit history, and optional scoped changes or branch commits in a single
+	// host call, preserving independent partial errors per section.
+	GitSnapshot(ctx context.Context, req *GitServiceSnapshotRequest) (*GitServiceSnapshotResponse, error)
 	// GitScopedChanges carries out git.scopedChanges.
 	GitScopedChanges(ctx context.Context, req *GitServiceScopedChangesRequest) (*GitServiceScopedChangesResponse, error)
 	// GitHistory carries out git.history.
@@ -309,6 +314,7 @@ var bindings = map[string]binding{
 	"events.disableSubscription": {Method: Method{Name: "events.disableSubscription", Permission: PermNone, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.EventsDisableSubscription)},
 	"events.listSubscriptions":   {Method: Method{Name: "events.listSubscriptions", Permission: PermNone, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.EventsListSubscriptions)},
 	"git.status":                 {Method: Method{Name: "git.status", Permission: PermGitRead, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.GitStatus)},
+	"git.snapshot":               {Method: Method{Name: "git.snapshot", Permission: PermGitRead, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.GitSnapshot)},
 	"git.scopedChanges":          {Method: Method{Name: "git.scopedChanges", Permission: PermGitRead, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.GitScopedChanges)},
 	"git.history":                {Method: Method{Name: "git.history", Permission: PermGitRead, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.GitHistory)},
 	"git.showCommit":             {Method: Method{Name: "git.showCommit", Permission: PermGitRead, Gesture: GesturePolicy_GESTURE_NONE}, invoke: bind(Handler.GitShowCommit)},

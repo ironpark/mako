@@ -74,7 +74,10 @@ func (h *host) DecisionEvaluate(ctx context.Context, req *hostapi.EvaluateReques
 		return nil, err
 	}
 	timeout := clampDecisionTimeout(req.GetTimeoutMs(), decisionEvalDefault, decisionEvalMax)
-	evalCtx, cancel := context.WithTimeout(ctx, timeout)
+	evalCtx, cancel, err := withBudgetCallTimeout(ctx, timeout)
+	if err != nil {
+		return nil, err
+	}
 	defer cancel()
 
 	start := time.Now()

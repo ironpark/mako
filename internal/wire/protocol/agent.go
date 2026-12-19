@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionJSCache
+const Revision = RevisionGitSnapshot
+
+// RevisionGitSnapshot adds bundled GitSnapshot / GitSnapshotResult and
+// single-RPC ForgeBranchStatus / ForgeBranchStatusResult (Envelope 302-305).
+const RevisionGitSnapshot = 95
 
 // RevisionJSCache adds local compiled JS cache inspection and clearing.
 const RevisionJSCache = 94

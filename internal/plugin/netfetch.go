@@ -162,7 +162,10 @@ func (f *fetcher) fetch(ctx context.Context, plugin string, g interface{ Has(str
 	if base, ok := f.testMap[host]; ok {
 		target.Scheme, target.Host = base.Scheme, base.Host
 	}
-	ctx, cancel := context.WithTimeout(ctx, f.lim.HTTPTimeout)
+	ctx, cancel, err := withBudgetCallTimeout(ctx, f.lim.HTTPTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, host, err)
+	}
 	defer cancel()
 	hreq, err := http.NewRequestWithContext(ctx, method, target.String(), strings.NewReader(req.GetBody()))
 	if err != nil {

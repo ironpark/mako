@@ -919,7 +919,10 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 	scope := protocol.FolderScope(protocol.LocalScopeNode, "/tmp/fake-repo")
 	w := r.watch(scope, "en", plugin.View{Standalone: false})
 	tree := w.until("initial forge & 1 conflict banner", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return findByKeySuffix(n, "forge-pr") != nil && findByKeySuffix(n, "op-msg") != nil
+		prBtn := findNode(n, func(x *protocol.UiNode) bool {
+			return x.GetKind() == "button" && strings.HasSuffix(x.GetId(), "forge-pr")
+		})
+		return prBtn != nil && findByKeySuffix(n, "op-msg") != nil
 	})
 
 	// 1. Singular conflict banner + separate non-truncated hint text.
@@ -2721,12 +2724,24 @@ repoState.root = "/repo-old";
 repoState.base = "old-base";
 repoState.fingerprint = "old-fp";
 repoState.history = { commits: [{ hash: "old1" }], current: "old1", more: false, fingerprint: "old-fp" };
+let switchReload = false;
 const switchCtx = {
   scopeKey: "folder:local/L3N3aXRjaA", node: "local", locale: "en",
+  reload() { switchReload = true; },
   git: {
-    status: async (req) => {
+    snapshot: async (req) => {
       statusCalls.push(req.base || "");
-      return { root: "/repo-new", branch: "main", files: [], branches: ["main"] };
+      let history = null;
+      if (req.includeHistory) {
+        histCalls.push(req.historyKnown || "");
+        history = req.historyKnown === "old-fp"
+          ? { unchanged: true }
+          : { commits: [{ hash: "new1" }], current: "new1", more: false, fingerprint: "new-fp" };
+      }
+      return {
+        status: { root: "/repo-new", branch: "main", files: [], branches: ["main"] },
+        history,
+      };
     },
     history: async (req) => {
       histCalls.push(req.known || "");
@@ -2739,7 +2754,10 @@ const switchCtx = {
   },
   storage: { getItem: async () => ({ found: false }) },
 };
-await loadPanel(repoState, switchCtx, runtime);
+do {
+  switchReload = false;
+  await loadPanel(repoState, switchCtx, runtime);
+} while (switchReload);
 
 // 6. confirmDialog while busy keeps dialog open and reports busy error.
 const busyState = JSON.parse(JSON.stringify(initialState()));
@@ -2879,7 +2897,7 @@ plugin.activate({
 });
 const ctx = {
   scopeKey: "folder:local/test", t: key => key, reload() {},
-  git: { status: async () => ({root: "/repo"}), history: async () => ({}), run: async () => ({jobId}) },
+  git: { snapshot: async () => ({status: {root: "/repo"}, history: {}}), history: async () => ({}), run: async () => ({jobId}) },
 };
 const s = panel.state;
 await panel.load(s, ctx);
@@ -2934,6 +2952,7 @@ let reloadCount = 0;
 let headSeq = 1;
 
 function makeCtx(standalone) {
+  let pendingReload = false;
   return {
     scope: "folder",
     scopeKey: "folder:local/lazy-hist",
@@ -2941,11 +2960,27 @@ function makeCtx(standalone) {
     locale: "en",
     view: { standalone: Boolean(standalone) },
     t: (k) => k,
-    reload() { reloadCount++; },
+    reload() { reloadCount++; pendingReload = true; },
+    consumeReload() { const v = pendingReload; pendingReload = false; return v; },
     git: {
-      status: async () => {
+      snapshot: async (req) => {
         statusCalls++;
-        return { root: "/repo", branch: "main", ahead: 1, behind: 0, files: [], branches: ["main"] };
+        let history = null;
+        if (req.includeHistory) {
+          historyCalls++;
+          const hash = "commit-" + headSeq;
+          history = {
+            commits: [{ hash, subject: "msg " + headSeq, author: "dev", time: new Date().toISOString(), parents: [], refs: ["HEAD -> main"] }],
+            current: hash,
+            more: false,
+            fingerprint: "fp-" + headSeq,
+            unchanged: req.historyKnown === "fp-" + headSeq,
+          };
+        }
+        return {
+          status: { root: "/repo", branch: "main", ahead: 1, behind: 0, files: [], branches: ["main"] },
+          history,
+        };
       },
       history: async (req) => {
         historyCalls++;
@@ -2976,22 +3011,31 @@ function makeCtx(standalone) {
   };
 }
 
+async function loadSettled(state, ctx) {
+  for (let i = 0; i < 4; i++) {
+    ctx.consumeReload();
+    await loadPanel(state, ctx, runtime);
+    if (!ctx.consumeReload()) return;
+  }
+  throw new Error("reload loop");
+}
+
 const s = JSON.parse(JSON.stringify(initialState()));
 const tabbedCtx = makeCtx(false);
 const standaloneCtx = makeCtx(true);
 
 // 1. Initial load on non-standalone changes tab loads history once (!s.history).
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterInit = { statusCalls, historyCalls, head: s.history?.current };
 
 // 2. Subsequent git.changed full load on non-standalone changes tab skips history RPC.
 headSeq = 2;
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterChangesReload = { statusCalls, historyCalls, head: s.history?.current };
 
 // 3. Full load while on PRs tab also skips history RPC.
 s.view = "prs";
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterPrsReload = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
 
 // 3b. On PRs tab, a HEAD-moving git op (e.g. amend/commit) with identical ahead/behind
@@ -3004,39 +3048,39 @@ actions.handleGitJob(s, tabbedCtx, {
   status: "completed",
   result: { kind: "git", value: { output: "[main abc1234] amended" } },
 });
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterPrsAmend = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
 
 // 4. Switching to History tab triggers lightReload and immediately loads stale history
-// WITHOUT re-calling ctx.git.status.
+// WITHOUT re-calling ctx.git.snapshot.
 const reloadsBeforeSwitch = reloadCount;
 actions.on.setView(s, tabbedCtx, "History");
 const reloadsAfterSwitch = reloadCount - reloadsBeforeSwitch;
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterHistoryTabSwitch = { statusCalls, historyCalls, head: s.history?.current, reloadsAfterSwitch };
 
 // 5. Switching back to PRs and then back to History without any git.changed skips redundant history RPC.
 actions.on.setView(s, tabbedCtx, "PRs");
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 actions.on.setView(s, tabbedCtx, "History");
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterCleanReturn = { statusCalls, historyCalls, head: s.history?.current };
 
 // 6. Full load while on History tab DOES fetch history.
 headSeq = 3;
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterHistoryFullReload = { statusCalls, historyCalls, head: s.history?.current };
 
 // 7. Standalone changes view DOES fetch history (history pane shown side-by-side).
 s.view = "changes";
 headSeq = 4;
-await loadPanel(s, standaloneCtx, runtime);
+await loadSettled(s, standaloneCtx);
 const afterStandaloneReload = { statusCalls, historyCalls, head: s.history?.current };
 
 // 8. Manual refresh (fresh = true) on non-standalone changes tab DOES fetch history.
 headSeq = 5;
 actions.on.refresh(s, tabbedCtx);
-await loadPanel(s, tabbedCtx, runtime);
+await loadSettled(s, tabbedCtx);
 const afterManualRefresh = { statusCalls, historyCalls, head: s.history?.current };
 
 export default JSON.stringify({
@@ -3260,5 +3304,304 @@ func TestMakoGitChangesLiveFilter(t *testing.T) {
 				t.Fatalf("wrong visibility of %s for query %q", name, step.query)
 			}
 		}
+	}
+}
+
+type hangingGitHost struct {
+	root    string
+	release <-chan struct{}
+}
+
+func (h hangingGitHost) Allowed(t plugin.GitTarget) bool { return t.Path == h.root }
+func (h hangingGitHost) Status(context.Context, plugin.GitTarget, string) (*protocol.GitChanges, error) {
+	<-h.release
+	return &protocol.GitChanges{Root: h.root}, nil
+}
+func (h hangingGitHost) Log(context.Context, plugin.GitTarget, int, string) (*protocol.GitHistory, error) {
+	<-h.release
+	return &protocol.GitHistory{}, nil
+}
+func (h hangingGitHost) Show(context.Context, plugin.GitTarget, string) (*protocol.GitCommitInfo, error) {
+	<-h.release
+	return &protocol.GitCommitInfo{}, nil
+}
+func (h hangingGitHost) Run(context.Context, plugin.GitTarget, *protocol.GitRun, bool) (string, error) {
+	return "", nil
+}
+func (h hangingGitHost) Watch(context.Context, plugin.GitTarget, func()) error {
+	return nil
+}
+
+// A hanging git backend (such as a stalled remote peer or slow worktree) must
+// time out inside Limits.Wall and render an error state instead of tripping
+// errWall and killing/restarting mako-git.
+func TestMakoGitSurvivesHangingGitHostWithoutWallKill(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+
+	repo := t.TempDir()
+	base := t.TempDir()
+	dir := filepath.Join(base, "plugins")
+	data := filepath.Join(base, "plugin-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	m := plugin.New(plugin.Config{
+		Dir:     dir,
+		DataDir: data,
+		Poll:    50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits:  plugin.Limits{CPU: 5 * time.Second, Wall: 1200 * time.Millisecond, Memory: 64 << 20, Updates: 20 * time.Millisecond},
+		Bundled: builtin.FS,
+		Git:     hangingGitHost{root: repo, release: release},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if t.Failed() {
+			t.Logf("plugin manager log:\n%s", logs.String())
+		}
+	})
+	r := &testRig{t: t, m: m, cancel: cancel, done: done, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	w := r.watch(scope, "en", plugin.View{})
+	w.until("panel rendered timeout error cleanly", func(n *protocol.UiNode, u *protocol.BlockUpdate) bool {
+		return n != nil && u.GetError() == "" && findNode(n, func(node *protocol.UiNode) bool {
+			return strings.Contains(strings.ToLower(node.GetText()), "deadline exceeded")
+		}) != nil
+	})
+
+	// mako-git must still be alive with zero wall-timeout kills.
+	var info *protocol.PluginInfo
+	for _, p := range m.List() {
+		if p.GetId() == "mako-git" {
+			info = p
+			break
+		}
+	}
+	if info == nil || info.GetState() == protocol.PluginFailed || strings.Contains(info.GetError(), "longer than a call may") {
+		t.Fatalf("mako-git was killed by hanging git host: state=%q err=%q", info.GetState(), info.GetError())
+	}
+}
+
+type twoPhaseGitHost struct {
+	mu            sync.Mutex
+	root          string
+	files         []*protocol.GitFile
+	snapshotCalls int
+	statusCalls   int
+	logCalls      int
+}
+
+func (h *twoPhaseGitHost) Allowed(t plugin.GitTarget) bool { return t.Path == h.root }
+func (h *twoPhaseGitHost) Snapshot(_ context.Context, _ plugin.GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.snapshotCalls++
+	res := &protocol.GitSnapshotResult{
+		Status: &protocol.GitChanges{
+			Root:     h.root,
+			Branch:   "feat/two-phase",
+			Branches: []string{"main", "feat/two-phase"},
+			Files:    append([]*protocol.GitFile(nil), h.files...),
+		},
+	}
+	if req.GetIncludeHistory() {
+		res.History = &protocol.GitHistory{
+			Current:     "deadbeef",
+			Fingerprint: "fp-two-phase",
+			Commits: []*protocol.GitCommit{
+				{Hash: "deadbeef", Author: "Ada", Subject: "Two-phase commit"},
+			},
+		}
+	}
+	return res, nil
+}
+func (h *twoPhaseGitHost) Status(_ context.Context, _ plugin.GitTarget, _ string) (*protocol.GitChanges, error) {
+	h.mu.Lock()
+	h.statusCalls++
+	h.mu.Unlock()
+	return &protocol.GitChanges{Root: h.root}, nil
+}
+func (h *twoPhaseGitHost) Log(_ context.Context, _ plugin.GitTarget, _ int, _ string) (*protocol.GitHistory, error) {
+	h.mu.Lock()
+	h.logCalls++
+	h.mu.Unlock()
+	return &protocol.GitHistory{}, nil
+}
+func (h *twoPhaseGitHost) Show(_ context.Context, _ plugin.GitTarget, hash string) (*protocol.GitCommitInfo, error) {
+	return &protocol.GitCommitInfo{Commit: &protocol.GitCommit{Hash: hash}}, nil
+}
+func (h *twoPhaseGitHost) Run(context.Context, plugin.GitTarget, *protocol.GitRun, bool) (string, error) {
+	return "", nil
+}
+func (h *twoPhaseGitHost) Watch(ctx context.Context, _ plugin.GitTarget, _ func()) error {
+	<-ctx.Done()
+	return nil
+}
+
+type gatingForgeHost struct {
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+	hang    bool
+	calls   int
+}
+
+func (f *gatingForgeHost) BranchStatus(ctx context.Context, _ plugin.GitTarget, _ string) (*plugin.ForgeBranch, error) {
+	f.mu.Lock()
+	f.calls++
+	hang := f.hang
+	entered := f.entered
+	release := f.release
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	select {
+	case <-release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &plugin.ForgeBranch{
+		Forge:    "github",
+		HasPR:    true,
+		PRNumber: 77,
+		PRTitle:  "Decoupled PR",
+		PRState:  "open",
+		PRChecks: "pass",
+	}, nil
+}
+func (f *gatingForgeHost) PullRequestDetail(context.Context, plugin.GitTarget, int32) (*plugin.ForgePRDetail, error) {
+	return &plugin.ForgePRDetail{}, nil
+}
+func (f *gatingForgeHost) FailedLogs(context.Context, plugin.GitTarget, int64, int32) (*plugin.ForgeFailedLogs, error) {
+	return &plugin.ForgeFailedLogs{}, nil
+}
+
+// Phase 1 must render Git changes via bundled GitSnapshot immediately while
+// Forge is still blocked; Phase 2 must then render PR info in its own fresh
+// wall budget, and a subsequent hanging Forge call must fail gracefully
+// without losing Git UI or tripping errWall.
+func TestMakoGitTwoPhaseRendersGitBeforeSlowForge(t *testing.T) {
+	repo := t.TempDir()
+	base := t.TempDir()
+	dir := filepath.Join(base, "plugins")
+	data := filepath.Join(base, "plugin-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gh := &twoPhaseGitHost{
+		root:  repo,
+		files: []*protocol.GitFile{{Path: "phase1.go", Status: "modified", Added: 4}},
+	}
+	fh := &gatingForgeHost{
+		entered: make(chan struct{}, 4),
+		release: make(chan struct{}),
+	}
+	logs := &syncBuffer{}
+	m := plugin.New(plugin.Config{
+		Dir:     dir,
+		DataDir: data,
+		Poll:    50 * time.Millisecond,
+		Log:     slog.New(slog.NewTextHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits:  plugin.Limits{CPU: 5 * time.Second, Wall: 1200 * time.Millisecond, Memory: 64 << 20, Updates: 20 * time.Millisecond},
+		Bundled: builtin.FS,
+		Git:     gh,
+		Forge:   fh,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if t.Failed() {
+			t.Logf("plugin manager log:\n%s", logs.String())
+		}
+	})
+	r := &testRig{t: t, m: m, cancel: cancel, done: done, logs: logs}
+	r.waitPlugin("mako-git", func(p *protocol.PluginInfo) bool {
+		return p.GetBundled() && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
+	})
+
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	w := r.watch(scope, "en", plugin.View{})
+
+	// 1. Phase 1 renders phase1.go immediately BEFORE Forge is unblocked.
+	tree := w.until("phase 1 git UI before forge completes", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return changeRow(n, "phase1.go") != nil
+	})
+	if prBtn := findNode(tree, func(x *protocol.UiNode) bool {
+		return x.GetKind() == "button" && strings.HasSuffix(x.GetId(), "forge-pr")
+	}); prBtn != nil {
+		t.Fatalf("expected PR button to be absent before Forge unblocks, got %+v", prBtn)
+	}
+	gh.mu.Lock()
+	snapCalls, stCalls, logCalls := gh.snapshotCalls, gh.statusCalls, gh.logCalls
+	gh.mu.Unlock()
+	if snapCalls < 1 || stCalls != 0 || logCalls != 0 {
+		t.Fatalf("expected bundled Snapshot call only, got snapshot=%d status=%d log=%d", snapCalls, stCalls, logCalls)
+	}
+
+	// Wait until Phase 2 has entered BranchStatus, then unblock it.
+	select {
+	case <-fh.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Phase 2 did not invoke Forge.BranchStatus")
+	}
+	close(fh.release)
+
+	// 2. Phase 2 renders the PR button cleanly.
+	tree = w.until("phase 2 PR button rendered", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		prBtn := findNode(n, func(x *protocol.UiNode) bool {
+			return x.GetKind() == "button" && strings.HasSuffix(x.GetId(), "forge-pr")
+		})
+		return prBtn != nil && strings.Contains(prBtn.GetText(), "#77")
+	})
+
+	// 3. Explicit refresh with a hanging Forge still updates Phase 1 Git UI
+	// immediately and survives Phase 2 timeout without killing mako-git.
+	gh.mu.Lock()
+	gh.files = []*protocol.GitFile{{Path: "phase1-after-refresh.go", Status: "added", Added: 9}}
+	gh.mu.Unlock()
+	fh.mu.Lock()
+	fh.hang = true
+	fh.mu.Unlock()
+
+	refreshItem := findByKeySuffix(tree, "op-refresh")
+	if refreshItem == nil {
+		t.Fatal("missing op-refresh menu item")
+	}
+	r.sendEvent(scope, refreshItem.GetId(), protocol.UiTap, "", nil)
+	w.until("phase 1 refreshed file rendered despite hanging forge", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return changeRow(n, "phase1-after-refresh.go") != nil
+	})
+	// Wait past Limits.Wall (1200ms) to prove Phase 2 timeout does not kill mako-git.
+	time.Sleep(1500 * time.Millisecond)
+	var info *protocol.PluginInfo
+	for _, p := range m.List() {
+		if p.GetId() == "mako-git" {
+			info = p
+			break
+		}
+	}
+	if info == nil || info.GetState() == protocol.PluginFailed || strings.Contains(info.GetError(), "longer than a call may") {
+		t.Fatalf("mako-git was killed by hanging forge in phase 2: state=%q err=%q", info.GetState(), info.GetError())
 	}
 }

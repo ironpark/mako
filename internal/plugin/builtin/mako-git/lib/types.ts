@@ -4,6 +4,7 @@
 
 import type {
   AgentProfile,
+  BlockContext,
   DagRow,
   FolderSession,
   ForgeAssetEntry,
@@ -40,6 +41,8 @@ import type {
   GitServiceScopedChangesResponse,
   GitServiceShowCommitRequest,
   GitServiceShowCommitResponse,
+  GitServiceSnapshotRequest,
+  GitServiceSnapshotResponse,
   GitServiceStatusRequest,
   GitServiceStatusResponse,
   GitStashEntry,
@@ -59,6 +62,7 @@ import type {
 
 export type {
   AgentProfile,
+  BlockContext,
   DagRow,
   FolderSession,
   ForgeAssetEntry,
@@ -94,6 +98,8 @@ export type {
   GitServiceScopedChangesResponse,
   GitServiceShowCommitRequest,
   GitServiceShowCommitResponse,
+  GitServiceSnapshotRequest,
+  GitServiceSnapshotResponse,
   GitServiceStatusRequest,
   GitServiceStatusResponse,
   GitStashEntry,
@@ -599,6 +605,8 @@ export type PanelDialog =
 export interface PanelEphemeralState {
   lightLoad: boolean;
   statusFresh: boolean;
+  forgePhase: boolean;
+  settingsChanged: boolean;
   historyStale: boolean;
   draftingCommit: boolean;
   commitMsgGen: number;

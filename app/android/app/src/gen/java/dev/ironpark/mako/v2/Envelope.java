@@ -262,6 +262,10 @@ public  final class Envelope extends
     CLIENT_ACTION_REGISTERED(299),
     JS_CACHE_REQUEST(300),
     JS_CACHE_RESULT(301),
+    GIT_SNAPSHOT(302),
+    GIT_SNAPSHOT_RESULT(303),
+    FORGE_BRANCH_STATUS(304),
+    FORGE_BRANCH_STATUS_RESULT(305),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -513,6 +517,10 @@ public  final class Envelope extends
         case 299: return CLIENT_ACTION_REGISTERED;
         case 300: return JS_CACHE_REQUEST;
         case 301: return JS_CACHE_RESULT;
+        case 302: return GIT_SNAPSHOT;
+        case 303: return GIT_SNAPSHOT_RESULT;
+        case 304: return FORGE_BRANCH_STATUS;
+        case 305: return FORGE_BRANCH_STATUS_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -13426,6 +13434,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int GIT_SNAPSHOT_FIELD_NUMBER = 302;
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitSnapshot() {
+    return bodyCase_ == 302;
+  }
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitSnapshot getGitSnapshot() {
+    if (bodyCase_ == 302) {
+       return (dev.ironpark.mako.v2.GitSnapshot) body_;
+    }
+    return dev.ironpark.mako.v2.GitSnapshot.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   */
+  private void setGitSnapshot(dev.ironpark.mako.v2.GitSnapshot value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 302;
+  }
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   */
+  private void mergeGitSnapshot(dev.ironpark.mako.v2.GitSnapshot value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 302 &&
+        body_ != dev.ironpark.mako.v2.GitSnapshot.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitSnapshot.newBuilder((dev.ironpark.mako.v2.GitSnapshot) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 302;
+  }
+  /**
+   * <pre>
+   * Bundled git snapshot and single-RPC branch forge status (revision 95).
+   * </pre>
+   *
+   * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+   */
+  private void clearGitSnapshot() {
+    if (bodyCase_ == 302) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int GIT_SNAPSHOT_RESULT_FIELD_NUMBER = 303;
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasGitSnapshotResult() {
+    return bodyCase_ == 303;
+  }
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitSnapshotResult getGitSnapshotResult() {
+    if (bodyCase_ == 303) {
+       return (dev.ironpark.mako.v2.GitSnapshotResult) body_;
+    }
+    return dev.ironpark.mako.v2.GitSnapshotResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   */
+  private void setGitSnapshotResult(dev.ironpark.mako.v2.GitSnapshotResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 303;
+  }
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   */
+  private void mergeGitSnapshotResult(dev.ironpark.mako.v2.GitSnapshotResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 303 &&
+        body_ != dev.ironpark.mako.v2.GitSnapshotResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.GitSnapshotResult.newBuilder((dev.ironpark.mako.v2.GitSnapshotResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 303;
+  }
+  /**
+   * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+   */
+  private void clearGitSnapshotResult() {
+    if (bodyCase_ == 303) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FORGE_BRANCH_STATUS_FIELD_NUMBER = 304;
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   */
+  @java.lang.Override
+  public boolean hasForgeBranchStatus() {
+    return bodyCase_ == 304;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForgeBranchStatus getForgeBranchStatus() {
+    if (bodyCase_ == 304) {
+       return (dev.ironpark.mako.v2.ForgeBranchStatus) body_;
+    }
+    return dev.ironpark.mako.v2.ForgeBranchStatus.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   */
+  private void setForgeBranchStatus(dev.ironpark.mako.v2.ForgeBranchStatus value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 304;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   */
+  private void mergeForgeBranchStatus(dev.ironpark.mako.v2.ForgeBranchStatus value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 304 &&
+        body_ != dev.ironpark.mako.v2.ForgeBranchStatus.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ForgeBranchStatus.newBuilder((dev.ironpark.mako.v2.ForgeBranchStatus) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 304;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+   */
+  private void clearForgeBranchStatus() {
+    if (bodyCase_ == 304) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FORGE_BRANCH_STATUS_RESULT_FIELD_NUMBER = 305;
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasForgeBranchStatusResult() {
+    return bodyCase_ == 305;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForgeBranchStatusResult getForgeBranchStatusResult() {
+    if (bodyCase_ == 305) {
+       return (dev.ironpark.mako.v2.ForgeBranchStatusResult) body_;
+    }
+    return dev.ironpark.mako.v2.ForgeBranchStatusResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   */
+  private void setForgeBranchStatusResult(dev.ironpark.mako.v2.ForgeBranchStatusResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 305;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   */
+  private void mergeForgeBranchStatusResult(dev.ironpark.mako.v2.ForgeBranchStatusResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 305 &&
+        body_ != dev.ironpark.mako.v2.ForgeBranchStatusResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ForgeBranchStatusResult.newBuilder((dev.ironpark.mako.v2.ForgeBranchStatusResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 305;
+  }
+  /**
+   * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+   */
+  private void clearForgeBranchStatusResult() {
+    if (bodyCase_ == 305) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -26159,6 +26387,222 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitSnapshot() {
+      return instance.hasGitSnapshot();
+    }
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitSnapshot getGitSnapshot() {
+      return instance.getGitSnapshot();
+    }
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    public Builder setGitSnapshot(dev.ironpark.mako.v2.GitSnapshot value) {
+      copyOnWrite();
+      instance.setGitSnapshot(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    public Builder setGitSnapshot(
+        dev.ironpark.mako.v2.GitSnapshot.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitSnapshot(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    public Builder mergeGitSnapshot(dev.ironpark.mako.v2.GitSnapshot value) {
+      copyOnWrite();
+      instance.mergeGitSnapshot(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Bundled git snapshot and single-RPC branch forge status (revision 95).
+     * </pre>
+     *
+     * <code>.mako.v2.GitSnapshot git_snapshot = 302 [json_name = "gitSnapshot"];</code>
+     */
+    public Builder clearGitSnapshot() {
+      copyOnWrite();
+      instance.clearGitSnapshot();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasGitSnapshotResult() {
+      return instance.hasGitSnapshotResult();
+    }
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitSnapshotResult getGitSnapshotResult() {
+      return instance.getGitSnapshotResult();
+    }
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    public Builder setGitSnapshotResult(dev.ironpark.mako.v2.GitSnapshotResult value) {
+      copyOnWrite();
+      instance.setGitSnapshotResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    public Builder setGitSnapshotResult(
+        dev.ironpark.mako.v2.GitSnapshotResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setGitSnapshotResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    public Builder mergeGitSnapshotResult(dev.ironpark.mako.v2.GitSnapshotResult value) {
+      copyOnWrite();
+      instance.mergeGitSnapshotResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.GitSnapshotResult git_snapshot_result = 303 [json_name = "gitSnapshotResult"];</code>
+     */
+    public Builder clearGitSnapshotResult() {
+      copyOnWrite();
+      instance.clearGitSnapshotResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    @java.lang.Override
+    public boolean hasForgeBranchStatus() {
+      return instance.hasForgeBranchStatus();
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForgeBranchStatus getForgeBranchStatus() {
+      return instance.getForgeBranchStatus();
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    public Builder setForgeBranchStatus(dev.ironpark.mako.v2.ForgeBranchStatus value) {
+      copyOnWrite();
+      instance.setForgeBranchStatus(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    public Builder setForgeBranchStatus(
+        dev.ironpark.mako.v2.ForgeBranchStatus.Builder builderForValue) {
+      copyOnWrite();
+      instance.setForgeBranchStatus(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    public Builder mergeForgeBranchStatus(dev.ironpark.mako.v2.ForgeBranchStatus value) {
+      copyOnWrite();
+      instance.mergeForgeBranchStatus(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatus forge_branch_status = 304 [json_name = "forgeBranchStatus"];</code>
+     */
+    public Builder clearForgeBranchStatus() {
+      copyOnWrite();
+      instance.clearForgeBranchStatus();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasForgeBranchStatusResult() {
+      return instance.hasForgeBranchStatusResult();
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForgeBranchStatusResult getForgeBranchStatusResult() {
+      return instance.getForgeBranchStatusResult();
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    public Builder setForgeBranchStatusResult(dev.ironpark.mako.v2.ForgeBranchStatusResult value) {
+      copyOnWrite();
+      instance.setForgeBranchStatusResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    public Builder setForgeBranchStatusResult(
+        dev.ironpark.mako.v2.ForgeBranchStatusResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setForgeBranchStatusResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    public Builder mergeForgeBranchStatusResult(dev.ironpark.mako.v2.ForgeBranchStatusResult value) {
+      copyOnWrite();
+      instance.mergeForgeBranchStatusResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForgeBranchStatusResult forge_branch_status_result = 305 [json_name = "forgeBranchStatusResult"];</code>
+     */
+    public Builder clearForgeBranchStatusResult() {
+      copyOnWrite();
+      instance.clearForgeBranchStatusResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -26415,9 +26859,13 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ClientActionRegistered.class,
             dev.ironpark.mako.v2.JSCacheRequest.class,
             dev.ironpark.mako.v2.JSCacheResult.class,
+            dev.ironpark.mako.v2.GitSnapshot.class,
+            dev.ironpark.mako.v2.GitSnapshotResult.class,
+            dev.ironpark.mako.v2.ForgeBranchStatus.class,
+            dev.ironpark.mako.v2.ForgeBranchStatusResult.class,
           };
           java.lang.String info =
-              "\u0000\u00ee\u0001\u0000\u0001\u012d\u00ee\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00f2\u0001\u0000\u0001\u0131\u00f2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -26450,7 +26898,7 @@ public  final class Envelope extends
               "\u0119<\u0000\u011a<\u0000\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f" +
               "<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000\u0124<\u0000\u0125<\u0000" +
               "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
-              "<\u0000\u012d<\u0000";
+              "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

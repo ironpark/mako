@@ -131,6 +131,8 @@ const records = {
   EffectsEnvelope: {reloads: ["BlockInstance", "list"], subscribes: ["BlockSubscription", "list"], logs: ["WriteRequest", "list"], },
   GitTarget: {},
   GitServiceStatusRequest: {target: ["GitTarget", ""], },
+  GitServiceSnapshotRequest: {target: ["GitTarget", ""], diffScope: ["DiffScope", ""], },
+  GitServiceSnapshotResponse: {status: ["GitServiceStatusResponse", ""], history: ["GitServiceHistoryResponse", ""], scoped: ["GitServiceScopedChangesResponse", ""], branchCommits: ["GitServiceHistoryResponse", ""], },
   GitServiceStatusResponse: {files: ["GitFileEntry", "list"], stashes: ["GitStashEntry", "list"], worktree: ["GitWorktreeInfo", ""], worktrees: ["GitWorktreeListEntry", "list"], },
   GitWorktreeListEntry: {},
   GitFileEntry: {status: ["GitFileStatus", ""], viewed: ["FileViewState", ""], },
@@ -376,6 +378,7 @@ export function hostApi(call, token) {
     }),
     git: Object.freeze({
       status: (req) => invoke(call, token, "git.status", "GitServiceStatusRequest", "GitServiceStatusResponse", req),
+      snapshot: (req) => invoke(call, token, "git.snapshot", "GitServiceSnapshotRequest", "GitServiceSnapshotResponse", req),
       scopedChanges: (req) => invoke(call, token, "git.scopedChanges", "GitServiceScopedChangesRequest", "GitServiceScopedChangesResponse", req),
       history: (req) => invoke(call, token, "git.history", "GitServiceHistoryRequest", "GitServiceHistoryResponse", req),
       showCommit: (req) => invoke(call, token, "git.showCommit", "GitServiceShowCommitRequest", "GitServiceShowCommitResponse", req),

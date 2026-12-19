@@ -121,7 +121,9 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
     // Refresh & base toggle --------------------------------------------------
     refresh(s: PanelState, ctx: GestureContext): void {
       s.fingerprint = "";
-      ephemeralOf(s).statusFresh = true;
+      const ep = ephemeralOf(s);
+      ep.statusFresh = true;
+      ep.forgePhase = false;
       s.forgeForce = true;
       s.listForce = true;
       s.itemForce = true;
@@ -130,7 +132,9 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
 
     refreshHistory(s: PanelState, ctx: GestureContext): void {
       s.fingerprint = "";
-      ephemeralOf(s).historyStale = true;
+      const ep = ephemeralOf(s);
+      ep.historyStale = true;
+      ep.forgePhase = false;
       ctx.reload();
     },
 
@@ -148,6 +152,7 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       s.scopedErr = "";
       s.allChanges = false;
       s.changesPage = 0;
+      ephemeralOf(s).forgePhase = false;
       ctx.reload();
     },
 
@@ -167,6 +172,7 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
         s.scoped = null;
         s.scopedErr = "";
       }
+      ephemeralOf(s).forgePhase = false;
       ctx.reload();
     },
 
@@ -178,6 +184,7 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       s.scopedErr = "";
       s.allChanges = false;
       s.changesPage = 0;
+      ephemeralOf(s).forgePhase = false;
       ctx.reload();
     },
 
@@ -188,7 +195,7 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       s.scopeCommit = { hash: h, info: null, loading: true, err: "" };
       s.allChanges = false;
       s.changesPage = 0;
-      ctx.reload();
+      lightReload(s, ctx);
     },
 
     async searchDiff(s: PanelState, ctx: GestureContext): Promise<void> {
@@ -723,7 +730,9 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       }
     }
     s.fingerprint = "";
-    ephemeralOf(s).historyStale = true;
+    const ep = ephemeralOf(s);
+    ep.historyStale = true;
+    ep.forgePhase = false;
     ctx.reload();
   }
 

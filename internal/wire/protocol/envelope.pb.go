@@ -278,6 +278,10 @@ type Envelope struct {
 	//	*Envelope_ClientActionRegistered
 	//	*Envelope_JsCacheRequest
 	//	*Envelope_JsCacheResult
+	//	*Envelope_GitSnapshot
+	//	*Envelope_GitSnapshotResult
+	//	*Envelope_ForgeBranchStatus
+	//	*Envelope_ForgeBranchStatusResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2458,6 +2462,42 @@ func (x *Envelope) GetJsCacheResult() *JSCacheResult {
 	return nil
 }
 
+func (x *Envelope) GetGitSnapshot() *GitSnapshot {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitSnapshot); ok {
+			return x.GitSnapshot
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetGitSnapshotResult() *GitSnapshotResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_GitSnapshotResult); ok {
+			return x.GitSnapshotResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForgeBranchStatus() *ForgeBranchStatus {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForgeBranchStatus); ok {
+			return x.ForgeBranchStatus
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForgeBranchStatusResult() *ForgeBranchStatusResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForgeBranchStatusResult); ok {
+			return x.ForgeBranchStatusResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3457,6 +3497,23 @@ type Envelope_JsCacheResult struct {
 	JsCacheResult *JSCacheResult `protobuf:"bytes,301,opt,name=js_cache_result,json=jsCacheResult,proto3,oneof"`
 }
 
+type Envelope_GitSnapshot struct {
+	// Bundled git snapshot and single-RPC branch forge status (revision 95).
+	GitSnapshot *GitSnapshot `protobuf:"bytes,302,opt,name=git_snapshot,json=gitSnapshot,proto3,oneof"`
+}
+
+type Envelope_GitSnapshotResult struct {
+	GitSnapshotResult *GitSnapshotResult `protobuf:"bytes,303,opt,name=git_snapshot_result,json=gitSnapshotResult,proto3,oneof"`
+}
+
+type Envelope_ForgeBranchStatus struct {
+	ForgeBranchStatus *ForgeBranchStatus `protobuf:"bytes,304,opt,name=forge_branch_status,json=forgeBranchStatus,proto3,oneof"`
+}
+
+type Envelope_ForgeBranchStatusResult struct {
+	ForgeBranchStatusResult *ForgeBranchStatusResult `protobuf:"bytes,305,opt,name=forge_branch_status_result,json=forgeBranchStatusResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3929,6 +3986,14 @@ func (*Envelope_JsCacheRequest) isEnvelope_Body() {}
 
 func (*Envelope_JsCacheResult) isEnvelope_Body() {}
 
+func (*Envelope_GitSnapshot) isEnvelope_Body() {}
+
+func (*Envelope_GitSnapshotResult) isEnvelope_Body() {}
+
+func (*Envelope_ForgeBranchStatus) isEnvelope_Body() {}
+
+func (*Envelope_ForgeBranchStatusResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3998,7 +4063,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xda{\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x96~\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4266,7 +4331,11 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x1ctrigger_client_action_result\x18\xaa\x02 \x01(\v2\".mako.v2.TriggerClientActionResultH\x00R\x19triggerClientActionResult\x12\\\n" +
 	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegistered\x12D\n" +
 	"\x10js_cache_request\x18\xac\x02 \x01(\v2\x17.mako.v2.JSCacheRequestH\x00R\x0ejsCacheRequest\x12A\n" +
-	"\x0fjs_cache_result\x18\xad\x02 \x01(\v2\x16.mako.v2.JSCacheResultH\x00R\rjsCacheResultB\x06\n" +
+	"\x0fjs_cache_result\x18\xad\x02 \x01(\v2\x16.mako.v2.JSCacheResultH\x00R\rjsCacheResult\x12:\n" +
+	"\fgit_snapshot\x18\xae\x02 \x01(\v2\x14.mako.v2.GitSnapshotH\x00R\vgitSnapshot\x12M\n" +
+	"\x13git_snapshot_result\x18\xaf\x02 \x01(\v2\x1a.mako.v2.GitSnapshotResultH\x00R\x11gitSnapshotResult\x12M\n" +
+	"\x13forge_branch_status\x18\xb0\x02 \x01(\v2\x1a.mako.v2.ForgeBranchStatusH\x00R\x11forgeBranchStatus\x12`\n" +
+	"\x1aforge_branch_status_result\x18\xb1\x02 \x01(\v2 .mako.v2.ForgeBranchStatusResultH\x00R\x17forgeBranchStatusResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4524,6 +4593,10 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*ClientActionRegistered)(nil),        // 234: mako.v2.ClientActionRegistered
 	(*JSCacheRequest)(nil),                // 235: mako.v2.JSCacheRequest
 	(*JSCacheResult)(nil),                 // 236: mako.v2.JSCacheResult
+	(*GitSnapshot)(nil),                   // 237: mako.v2.GitSnapshot
+	(*GitSnapshotResult)(nil),             // 238: mako.v2.GitSnapshotResult
+	(*ForgeBranchStatus)(nil),             // 239: mako.v2.ForgeBranchStatus
+	(*ForgeBranchStatusResult)(nil),       // 240: mako.v2.ForgeBranchStatusResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4762,11 +4835,15 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	234, // 233: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
 	235, // 234: mako.v2.Envelope.js_cache_request:type_name -> mako.v2.JSCacheRequest
 	236, // 235: mako.v2.Envelope.js_cache_result:type_name -> mako.v2.JSCacheResult
-	236, // [236:236] is the sub-list for method output_type
-	236, // [236:236] is the sub-list for method input_type
-	236, // [236:236] is the sub-list for extension type_name
-	236, // [236:236] is the sub-list for extension extendee
-	0,   // [0:236] is the sub-list for field type_name
+	237, // 236: mako.v2.Envelope.git_snapshot:type_name -> mako.v2.GitSnapshot
+	238, // 237: mako.v2.Envelope.git_snapshot_result:type_name -> mako.v2.GitSnapshotResult
+	239, // 238: mako.v2.Envelope.forge_branch_status:type_name -> mako.v2.ForgeBranchStatus
+	240, // 239: mako.v2.Envelope.forge_branch_status_result:type_name -> mako.v2.ForgeBranchStatusResult
+	240, // [240:240] is the sub-list for method output_type
+	240, // [240:240] is the sub-list for method input_type
+	240, // [240:240] is the sub-list for extension type_name
+	240, // [240:240] is the sub-list for extension extendee
+	0,   // [0:240] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -5036,6 +5113,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_ClientActionRegistered)(nil),
 		(*Envelope_JsCacheRequest)(nil),
 		(*Envelope_JsCacheResult)(nil),
+		(*Envelope_GitSnapshot)(nil),
+		(*Envelope_GitSnapshotResult)(nil),
+		(*Envelope_ForgeBranchStatus)(nil),
+		(*Envelope_ForgeBranchStatusResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

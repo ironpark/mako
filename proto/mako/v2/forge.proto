@@ -233,3 +233,20 @@ message ForgeRun {
   // non-empty, so a title-only edit keeps the description (revision 82).
   bool update_body = 23;
 }
+
+// ForgeBranchStatus asks a node for a branch's pull requests and workflow runs
+// in one RPC (revision 95), avoiding two separate round-trips across peers.
+message ForgeBranchStatus {
+  string node_id = 1;
+  string root = 2;
+  string branch = 3;
+  int64 max_prs = 4;
+  int64 max_runs = 5;
+}
+
+// ForgeBranchStatusResult answers ForgeBranchStatus (revision 95).
+message ForgeBranchStatusResult {
+  ForgeItems prs = 1;
+  ForgeItems runs = 2;
+  string url = 3;
+}

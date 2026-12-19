@@ -389,6 +389,12 @@ message Envelope {
     ClientActionRegistered client_action_registered = 299;
     JSCacheRequest js_cache_request = 300;
     JSCacheResult js_cache_result = 301;
+
+    // Bundled git snapshot and single-RPC branch forge status (revision 95).
+    GitSnapshot git_snapshot = 302;
+    GitSnapshotResult git_snapshot_result = 303;
+    ForgeBranchStatus forge_branch_status = 304;
+    ForgeBranchStatusResult forge_branch_status_result = 305;
   }
 }
 

@@ -370,10 +370,16 @@ const runtime = createPanelRuntime({
 let reads = 0;
 let secondaryChecks = "success";
 function folder(path) {
-  return {
+  let pendingReload = false;
+  const ctx = {
     scopeKey: path, node: "local",
+    reload() { pendingReload = true; },
+    consumeReload() { const v = pendingReload; pendingReload = false; return v; },
     git: {
-      status: async () => ({ root: path, branch: "main" }),
+      snapshot: async () => ({
+        status: { root: path, branch: "main" },
+        history: {},
+      }),
       history: async () => ({}),
     },
     forge: { branchStatus: async () => {
@@ -384,23 +390,39 @@ function folder(path) {
       ] };
     } },
   };
+  return ctx;
 }
 const scopeA = folder("folder:local/L2E");
 const scopeB = folder("folder:local/L2I");
 const stateA = initialState();
 const stateB = initialState();
 
+async function loadSettled(state, ctx) {
+  let phases = 0;
+  do {
+    ctx.consumeReload();
+    await loadPanel(state, ctx, runtime);
+    phases++;
+    if (phases > 4) throw Error("reload loop");
+  } while (ctx.consumeReload());
+  return phases;
+}
+
 // Read a fresh branch, then reload immediately before and at its cache expiry.
 async function checkTTL(state, ctx, ttl) {
   state.forgeForce = true;
-  await loadPanel(state, ctx, runtime);
+  await loadSettled(state, ctx);
   const initial = reads;
   now += ttl - 1;
-  await loadPanel(state, ctx, runtime);
+  const freshPhases = await loadSettled(state, ctx);
   if (reads !== initial) throw Error("early forge read for " + ttl);
+  if (!state.otherAutoFixEnabled && !state.autofix?.enabled && freshPhases !== 1) {
+    throw Error("expected single-phase load when forge is fresh and autofix is off, got " + freshPhases);
+  }
   now++;
-  await loadPanel(state, ctx, runtime);
+  const stalePhases = await loadSettled(state, ctx);
   if (reads !== initial + 1) throw Error("missing forge read at " + ttl);
+  if (stalePhases !== 2) throw Error("expected 2-phase load when forge is stale, got " + stalePhases);
 }
 await checkTTL(stateA, scopeA, 60000);
 secondaryChecks = "pending";
@@ -434,10 +456,15 @@ const fakeMako = {
     reload: () => {},
   },
 };
+let reloadPending = false;
 const scopeCtx = {
   scopeKey: "folder:local/L3JlcG8", node: "local", folder: "/repo",
+  reload: () => { reloadPending = true; },
   git: {
-    status: async () => ({ root: "/repo", node: "local", branch: "feat/multi", files: [], branches: ["main", "feat/multi"] }),
+    snapshot: async () => ({
+      status: { root: "/repo", node: "local", branch: "feat/multi", files: [], branches: ["main", "feat/multi"] },
+      history: { commits: [], current: "abc1234", fingerprint: "fp1", unchanged: false },
+    }),
     history: async () => ({ commits: [], current: "abc1234", fingerprint: "fp1", unchanged: false }),
   },
   forge: {
@@ -462,14 +489,23 @@ plugin.activate(fakeMako);
 const s = JSON.parse(JSON.stringify(registered.state));
 const other = JSON.parse(JSON.stringify(registered.state));
 
+async function loadSettled(state) {
+  for (let i = 0; i < 4; i++) {
+    reloadPending = false;
+    await registered.load(state, scopeCtx);
+    if (!reloadPending) return;
+  }
+  throw new Error("reload loop");
+}
+
 const beforeLoad = registered.refresh(s, scopeCtx);
-await registered.load(s, scopeCtx);
+await loadSettled(s);
 const whilePending = registered.refresh(s, scopeCtx);
 const otherRefresh = registered.refresh(other, scopeCtx);
 
 secondaryChecks = "success";
 s.forgeForce = true;
-await registered.load(s, scopeCtx);
+await loadSettled(s);
 const afterComplete = registered.refresh(s, scopeCtx);
 
 export default JSON.stringify({

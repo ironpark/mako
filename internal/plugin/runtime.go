@@ -124,7 +124,7 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 	// Making the runtime and loading mako's own modules is the host's
 	// work, not the plugin's: the first runtime of a process compiles
 	// QuickJS, which on a slow machine takes longer than a call may.
-	b, _ := ctx.(*budget)
+	b := budgetOf(ctx)
 	if b != nil {
 		b.pause()
 	}
@@ -212,7 +212,7 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 		}
 		defer func() { <-sem }()
 		// The host's time is not the plugin's.
-		if b, ok := ctx.(*budget); ok {
+		if b := budgetOf(ctx); b != nil {
 			b.pause()
 			defer b.resume()
 		}

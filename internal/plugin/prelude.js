@@ -344,6 +344,7 @@ function makeContext(ctxJson, token, effects, id, stateKey, values, gesture) {
   };
   const scopedGit = Object.freeze({
     status: (req) => host.git.status(withTarget(req)),
+    snapshot: (req) => host.git.snapshot(withTarget(req)),
     scopedChanges: (req) => host.git.scopedChanges(withTarget(req)),
     history: (req) => host.git.history(withTarget(req)),
     showCommit: (req) => host.git.showCommit(
