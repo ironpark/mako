@@ -85,8 +85,8 @@ gui-vet:
 
 vet: gui-vet
 	go vet ./...
-	go vet -tags e2e ./internal/e2e
-	go test -tags e2e -c -o $(if $(filter Windows_NT,$(OS)),NUL,/dev/null) ./internal/e2e
+	go vet -tags e2e ./e2e/gui
+	go test -tags e2e -c -o $(if $(filter Windows_NT,$(OS)),NUL,/dev/null) ./e2e/gui
 
 # proto lints the protocol's schema and generates its messages into
 # internal/protocol, and the Android app's; the generated code is

@@ -66,7 +66,7 @@ func TestSecretsNoPlaintext(t *testing.T) {
 	projDir := t.TempDir()
 
 	fake := filepath.Join(fakeBin, "secretagent")
-	if err := buildBinary(repoRootDir, "./e2e/testdata/secretagent", fake); err != nil {
+	if err := buildBinary(repoRootDir, "./e2e/core/testdata/secretagent", fake); err != nil {
 		t.Fatalf("build secretagent: %v", err)
 	}
 	for _, name := range []string{"claude", "codex", "agy"} {

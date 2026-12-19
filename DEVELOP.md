@@ -97,7 +97,9 @@ take it out before you commit.
 ├── app/
 │   ├── mobile/               Go mobile node built with gomobile
 │   └── android/              Android app (Kotlin wrapper around app/mobile)
-├── e2e/                      end-to-end CLI, daemon and mako-core test suites
+├── e2e/
+│   ├── core/                 end-to-end CLI, daemon and mako-core test suites
+│   └── gui/                  in-process ggui + daemon + plugin opaque-box suites (-tags e2e)
 ├── pkg/
 │   ├── crdt/                 HLC, LWW registers and sets, fractional ranks
 │   ├── fsutil/               atomic file writes (temp + fsync + rename)
@@ -162,7 +164,6 @@ take it out before you commit.
     │   ├── syntax/           tree-sitter compiled to wasm, under wasmtime
     │   ├── zed/              Zed extensions: store, manifests and languages
     │   └── zedhost/          Zed extensions' wasm components, under wasmtime's C API
-    ├── e2e/                  in-process ggtest GUI + daemon integration suites (-tags e2e)
     ├── mesh/
     │   ├── client/           front-end connection to its daemon, and attach
     │   ├── daemonctl/        local makod process inspection, start/stop/restart and logs
