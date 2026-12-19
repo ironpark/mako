@@ -2,6 +2,12 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.31.2] — 2026-12-20
+
+### Android
+
+- Fixed the Settings → App updates screen failing with an oversized response error (`update_too_large`) when checking for updates: the updater now queries GitHub's single-release `releases/latest` endpoint first (~90 KiB) instead of listing 30 releases (which exceeded the 2 MiB limit), falling back to a 10-release list (8 MiB limit) only if the latest release omits an Android APK.
+
 ## [v0.31.1] — 2026-12-20
 
 ### Reliability and UI
@@ -172,7 +178,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.2...HEAD
+[v0.31.2]: https://github.com/ironpark/mako/releases/tag/v0.31.2
 [v0.31.1]: https://github.com/ironpark/mako/releases/tag/v0.31.1
 [v0.31.0]: https://github.com/ironpark/mako/releases/tag/v0.31.0
 [v0.30.0]: https://github.com/ironpark/mako/releases/tag/v0.30.0
