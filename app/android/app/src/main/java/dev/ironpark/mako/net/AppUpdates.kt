@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -39,37 +40,45 @@ internal data class AndroidRelease(
     }
 }
 
+/** Parse a single GitHub release object, ignoring drafts, prereleases, and releases without a complete Android APK asset. */
+internal fun androidRelease(json: String): AndroidRelease? = androidReleaseFromObject(JSONObject(json))
+
 /** Ignore drafts, prereleases, and releases without a complete Android APK asset. */
 internal fun latestAndroidRelease(json: String): AndroidRelease? {
     val array = JSONArray(json)
     val found = mutableListOf<AndroidRelease>()
     for (index in 0 until array.length()) {
-        val release = array.getJSONObject(index)
-        val tag = release.optString("tag_name")
-        val isUnified = tag.startsWith("v")
-        val isLegacy = tag.startsWith("android-v")
-        if ((!isUnified && !isLegacy) || ReleaseVersion.parse(tag) == null || release.optBoolean("draft") || release.optBoolean("prerelease")) continue
-        val version = if (isLegacy) tag.removePrefix("android-v") else tag.removePrefix("v")
-        val expectedApk = if (isLegacy) "mako-$tag.apk" else "mako-$version-android.apk"
-        val assets = release.optJSONArray("assets") ?: continue
-        var apk: org.json.JSONObject? = null
-        var sums = ""
-        for (assetIndex in 0 until assets.length()) {
-            val asset = assets.getJSONObject(assetIndex)
-            when (asset.optString("name")) {
-                expectedApk -> if (asset.optString("state", "uploaded") == "uploaded") apk = asset
-                "SHA256SUMS" -> sums = asset.optString("browser_download_url")
-            }
-        }
-        val binary = apk ?: continue
-        val url = binary.optString("browser_download_url")
-        val page = release.optString("html_url")
-        val digest = binary.optString("digest").removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }.orEmpty()
-        if (!releaseAssetUrl(url) || !page.startsWith("https://github.com/ironpark/mako/releases/tag/") || (digest.isEmpty() && !releaseAssetUrl(sums))) continue
-        found += AndroidRelease(version, page, release.optString("body"), binary.optString("name"), url,
-            binary.optLong("size"), digest, sums.takeIf(::releaseAssetUrl).orEmpty())
+        androidReleaseFromObject(array.getJSONObject(index))?.let { found += it }
     }
     return found.maxByOrNull { ReleaseVersion.parse(it.version)!! }
+}
+
+private fun androidReleaseFromObject(release: JSONObject): AndroidRelease? {
+    val tag = release.optString("tag_name")
+    val isUnified = tag.startsWith("v")
+    val isLegacy = tag.startsWith("android-v")
+    if ((!isUnified && !isLegacy) || ReleaseVersion.parse(tag) == null || release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+    val version = if (isLegacy) tag.removePrefix("android-v") else tag.removePrefix("v")
+    val expectedApk = if (isLegacy) "mako-$tag.apk" else "mako-$version-android.apk"
+    val assets = release.optJSONArray("assets") ?: return null
+    var apk: JSONObject? = null
+    var sums = ""
+    for (assetIndex in 0 until assets.length()) {
+        val asset = assets.getJSONObject(assetIndex)
+        when (asset.optString("name")) {
+            expectedApk -> if (asset.optString("state", "uploaded") == "uploaded") apk = asset
+            "SHA256SUMS" -> sums = asset.optString("browser_download_url")
+        }
+    }
+    val binary = apk ?: return null
+    val url = binary.optString("browser_download_url")
+    val page = release.optString("html_url")
+    val digest = binary.optString("digest").removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }.orEmpty()
+    if (!releaseAssetUrl(url) || !page.startsWith("https://github.com/ironpark/mako/releases/tag/") || (digest.isEmpty() && !releaseAssetUrl(sums))) return null
+    return AndroidRelease(
+        version, page, release.optString("body"), binary.optString("name"), url,
+        binary.optLong("size"), digest, sums.takeIf(::releaseAssetUrl).orEmpty(),
+    )
 }
 
 private fun releaseAssetUrl(url: String): Boolean = url.startsWith("https://github.com/ironpark/mako/releases/download/")
@@ -87,7 +96,11 @@ internal interface AppUpdates {
 
 internal class GitHubAppUpdates(private val context: Context) : AppUpdates {
     override suspend fun latest(): AndroidRelease? = withContext(Dispatchers.IO) {
-        latestAndroidRelease(fetch("https://api.github.com/repos/ironpark/mako/releases?per_page=30", 2 * 1024 * 1024).toString(Charsets.UTF_8))
+        // Prefer the single-release /latest endpoint (~90 KiB) over listing 30 releases
+        // (which can exceed 2 MiB once each release carries desktop + Android assets).
+        // Fall back to a smaller recent list only when the latest release omits an APK.
+        androidRelease(fetch("https://api.github.com/repos/ironpark/mako/releases/latest", 2 * 1024 * 1024).toString(Charsets.UTF_8))
+            ?: latestAndroidRelease(fetch("https://api.github.com/repos/ironpark/mako/releases?per_page=10", 8 * 1024 * 1024).toString(Charsets.UTF_8))
     }
 
     override suspend fun download(release: AndroidRelease, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {

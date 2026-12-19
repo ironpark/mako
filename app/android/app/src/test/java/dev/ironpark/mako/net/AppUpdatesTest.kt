@@ -38,4 +38,21 @@ class AppUpdatesTest {
         assertEquals("mako-0.10.0-android.apk", selected.apkName)
         assertEquals("https://github.com/ironpark/mako/releases/download/v0.10.0/SHA256SUMS", selected.sumsUrl)
     }
+
+    @Test fun singleLatestReleaseObjectSelectionChecksAndroidAsset() {
+        val sha = "b".repeat(64)
+        val withApk = """
+            {"tag_name":"v0.31.1","draft":false,"prerelease":false,"html_url":"https://github.com/ironpark/mako/releases/tag/v0.31.1","body":"notes","assets":[{"name":"mako-0.31.1-android.apk","size":300,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v0.31.1/mako-0.31.1-android.apk","digest":"sha256:$sha"},{"name":"SHA256SUMS","size":64,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v0.31.1/SHA256SUMS"}]}
+        """.trimIndent()
+        val parsed = androidRelease(withApk)
+        assertNotNull(parsed)
+        assertEquals("0.31.1", parsed!!.version)
+        assertEquals("mako-0.31.1-android.apk", parsed.apkName)
+        assertEquals("https://github.com/ironpark/mako/releases/download/v0.31.1/SHA256SUMS", parsed.sumsUrl)
+
+        val desktopOnly = """
+            {"tag_name":"v0.31.2","draft":false,"prerelease":false,"html_url":"https://github.com/ironpark/mako/releases/tag/v0.31.2","body":"","assets":[{"name":"mako-0.31.2-macos-arm64.dmg","size":100,"browser_download_url":"https://github.com/ironpark/mako/releases/download/v0.31.2/mako-0.31.2-macos-arm64.dmg","digest":"sha256:$sha"}]}
+        """.trimIndent()
+        assertNull(androidRelease(desktopOnly))
+    }
 }
