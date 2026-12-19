@@ -40,6 +40,70 @@ func Get(dir string) (qngg.Cache, error) {
 	return c, nil
 }
 
+// Evict drops the in-memory cache handle for dir without deleting files on disk.
+func Evict(dir string) {
+	if dir == "" {
+		return
+	}
+	dir = filepath.Clean(dir)
+	mu.Lock()
+	delete(caches, dir)
+	mu.Unlock()
+}
+
+// Clear evicts the in-memory cache handle for dir and removes all cached
+// compiled QuickJS artifacts inside dir (including its .hmac-key so future
+// writes start with a fresh key). Returns the total bytes removed.
+func Clear(dir string) (int64, error) {
+	if dir == "" {
+		return 0, nil
+	}
+	dir = filepath.Clean(dir)
+	mu.Lock()
+	delete(caches, dir)
+	mu.Unlock()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	var freed int64
+	var firstErr error
+	for _, entry := range entries {
+		p := filepath.Join(dir, entry.Name())
+		freed += dirSize(p)
+		if err := os.RemoveAll(p); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return freed, firstErr
+}
+
+// Size reports the total bytes currently stored in dir (0 if missing).
+func Size(dir string) int64 {
+	if dir == "" {
+		return 0
+	}
+	return dirSize(filepath.Clean(dir))
+}
+
+func dirSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 func loadOrCreateHMACKey(dir string) []byte {
 	keyPath := filepath.Join(dir, ".hmac-key")
 	if b, err := os.ReadFile(keyPath); err == nil && len(b) == hmacKeyLen {

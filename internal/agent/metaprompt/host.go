@@ -1096,7 +1096,7 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, prog *qngg
 			return "", err
 		}
 	}
-	sem := make(chan struct{}, maxConcurrentHostCalls)
+	sem := make(chan struct{}, effectiveRuntimeLimits().MaxConcurrent)
 	if err := rt.SetFunc("__makoCall", func(call *qngg.FunctionCall) (*qngg.Value, error) {
 		args := call.Args()
 		var op, payload string

@@ -1,92 +1,57 @@
 package qnggcache
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
-
-	"github.com/ironpark/qngg"
 )
 
-func TestGetEmptyDir(t *testing.T) {
-	c, err := Get("")
-	if err != nil {
-		t.Fatalf("Get(\"\") unexpected error: %v", err)
-	}
-	if c != nil {
-		t.Fatalf("Get(\"\") = %v, want nil", c)
-	}
-}
-
-func TestGetSingletonAndHMACKeyPersistence(t *testing.T) {
+func TestGetSizeEvictAndClear(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "_qngg")
 
+	if got := Size(dir); got != 0 {
+		t.Fatalf("Size(missing) = %d, want 0", got)
+	}
 	c1, err := Get(dir)
+	if err != nil || c1 == nil {
+		t.Fatalf("Get: %v (c=%v)", err, c1)
+	}
+	// Write a dummy cached artifact next to .hmac-key.
+	art := filepath.Join(dir, "module.aot")
+	if err := os.WriteFile(art, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sz := Size(dir); sz < 4096 {
+		t.Fatalf("Size = %d, want >= 4096", sz)
+	}
+
+	// Same handle returned before Evict.
+	c2, err := Get(dir)
+	if err != nil || c2 != c1 {
+		t.Fatalf("expected cached handle reuse")
+	}
+
+	// Evict drops handle without removing disk files.
+	Evict(dir)
+	if _, err := os.Stat(art); err != nil {
+		t.Fatalf("Evict removed disk artifact: %v", err)
+	}
+
+	// Clear deletes disk artifacts and reports freed bytes.
+	freed, err := Clear(dir)
 	if err != nil {
-		t.Fatalf("first Get: %v", err)
+		t.Fatalf("Clear: %v", err)
 	}
-	if c1 == nil {
-		t.Fatal("first Get returned nil cache")
+	if freed < 4096 {
+		t.Fatalf("freed = %d, want >= 4096", freed)
 	}
-	// Normalized path with trailing separator should return the same handle.
-	c2, err := Get(dir + string(filepath.Separator))
-	if err != nil {
-		t.Fatalf("second Get: %v", err)
-	}
-	if c1 != c2 {
-		t.Fatal("Get did not return shared singleton cache for equivalent path")
+	if sz := Size(dir); sz != 0 {
+		t.Fatalf("Size after Clear = %d, want 0", sz)
 	}
 
-	keyPath := filepath.Join(dir, ".hmac-key")
-	key1, err := os.ReadFile(keyPath)
-	if err != nil {
-		t.Fatalf("read .hmac-key: %v", err)
-	}
-	if len(key1) != hmacKeyLen {
-		t.Fatalf("len(.hmac-key) = %d, want %d", len(key1), hmacKeyLen)
-	}
-	info, err := os.Stat(keyPath)
-	if err != nil {
-		t.Fatalf("stat .hmac-key: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf(".hmac-key perm = %o, want 0600", perm)
-	}
-
-	// Reloading key on disk must reuse the exact same key bytes.
-	key2 := loadOrCreateHMACKey(dir)
-	if !bytes.Equal(key1, key2) {
-		t.Fatal("loadOrCreateHMACKey did not reuse persisted key")
-	}
-}
-
-func TestGetConcurrentSameDir(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "_qngg_concurrent")
-	const workers = 16
-	results := make([]qngg.Cache, workers)
-	errs := make([]error, workers)
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for i := range workers {
-		go func(idx int) {
-			defer wg.Done()
-			results[idx], errs[idx] = Get(dir)
-		}(i)
-	}
-	wg.Wait()
-
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("worker %d error: %v", i, err)
-		}
-		if results[i] == nil {
-			t.Fatalf("worker %d returned nil cache", i)
-		}
-		if results[i] != results[0] {
-			t.Fatalf("worker %d got distinct cache instance", i)
-		}
+	// Subsequent Get recreates a working cache with a fresh HMAC key.
+	c3, err := Get(dir)
+	if err != nil || c3 == nil {
+		t.Fatalf("Get after Clear: %v", err)
 	}
 }

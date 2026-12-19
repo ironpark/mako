@@ -607,12 +607,13 @@ globals (bounded async pacing is exposed via `mako.sleep(ms)` and
 `mako.waitFor(fn, opts)`, both paused from JS CPU accounting and bound to the
 wall-clock timeout), and enforces:
 
-- **Code size**: max 64 KiB; **Heap / stack**: 64 MiB / 1 MiB.
-- **Dual execution budget**: 5s JS CPU budget (paused while awaiting Go host
+- **Code size**: max 64 KiB; **Heap / stack**: 128 MiB / 2 MiB (configurable
+  under **Settings ▸ Developer ▸ JavaScript runtimes**).
+- **Dual execution budget**: 10s JS CPU budget (paused while awaiting Go host
   calls) + 30s default wall-clock timeout (overridable via `timeout_ms`,
   clamped to `1000..180000` ms).
-- **Host call caps**: max 64 host calls per script, max 8 concurrent host calls
-  via `Promise.all`, max 2 concurrent scripts per session.
+- **Host call caps**: max 64 host calls per script, max 16 concurrent host calls
+  via `Promise.all` / `mako.map`, max 2 concurrent scripts per session.
 - **Output caps**: max 100 log lines / 16 KiB, max 128 KiB returned JSON.
 - **Security parity**: every host call goes through the same daemon handlers,
   sandbox floor propagation (`launchgate`), direct-child stop rules, out-of-band

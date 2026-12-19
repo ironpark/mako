@@ -113,6 +113,67 @@ type Config struct {
 	// Limits configures optional node-local resource caps (maximum concurrent
 	// sessions and maximum detached session output log size). Never synced over P2P.
 	Limits Limits `json:"limits,omitzero"`
+	// JSRuntime configures optional node-local QuickJS execution budgets and
+	// compiled artifact cache epoch for plugins, Code Mode, and Meta Prompts.
+	// Never synced over P2P.
+	JSRuntime JSRuntimeConfig `json:"js_runtime,omitzero"`
+}
+
+// JSRuntimeBudget overrides resource limits for one embedded QuickJS runtime.
+// Zero fields use that runtime's built-in defaults.
+type JSRuntimeBudget struct {
+	MemoryMiB          int `json:"memory_mib,omitempty"`
+	StackKiB           int `json:"stack_kib,omitempty"`
+	CPUTimeoutSec      int `json:"cpu_timeout_sec,omitempty"`
+	WallTimeoutSec     int `json:"wall_timeout_sec,omitempty"`
+	MaxConcurrentCalls int `json:"max_concurrent_calls,omitempty"`
+}
+
+// Validate checks that any non-zero budget values are within safe bounds.
+func (b JSRuntimeBudget) Validate(prefix string) error {
+	if b.MemoryMiB != 0 && (b.MemoryMiB < 8 || b.MemoryMiB > 1024) {
+		return fmt.Errorf("%s.memory_mib must be 0 or 8..1024 (got %d)", prefix, b.MemoryMiB)
+	}
+	if b.StackKiB != 0 && (b.StackKiB < 128 || b.StackKiB > 16384) {
+		return fmt.Errorf("%s.stack_kib must be 0 or 128..16384 (got %d)", prefix, b.StackKiB)
+	}
+	if b.CPUTimeoutSec != 0 && (b.CPUTimeoutSec < 1 || b.CPUTimeoutSec > 120) {
+		return fmt.Errorf("%s.cpu_timeout_sec must be 0 or 1..120 (got %d)", prefix, b.CPUTimeoutSec)
+	}
+	if b.WallTimeoutSec != 0 && (b.WallTimeoutSec < 1 || b.WallTimeoutSec > 600) {
+		return fmt.Errorf("%s.wall_timeout_sec must be 0 or 1..600 (got %d)", prefix, b.WallTimeoutSec)
+	}
+	if b.MaxConcurrentCalls != 0 && (b.MaxConcurrentCalls < 1 || b.MaxConcurrentCalls > 64) {
+		return fmt.Errorf("%s.max_concurrent_calls must be 0 or 1..64 (got %d)", prefix, b.MaxConcurrentCalls)
+	}
+	return nil
+}
+
+// JSRuntimeConfig configures node-local QuickJS budgets and cache invalidation.
+type JSRuntimeConfig struct {
+	Plugin     JSRuntimeBudget `json:"plugin,omitzero"`
+	CodeMode   JSRuntimeBudget `json:"code_mode,omitzero"`
+	MetaPrompt JSRuntimeBudget `json:"meta_prompt,omitzero"`
+	// CacheEpoch is bumped when the user clears the compiled QuickJS cache so
+	// running makod instances evict any in-memory cache handles live.
+	CacheEpoch int64 `json:"cache_epoch,omitempty"`
+}
+
+// Validate checks all runtime budget overrides.
+func (j JSRuntimeConfig) Validate() error {
+	if err := j.Plugin.Validate("js_runtime.plugin"); err != nil {
+		return err
+	}
+	if err := j.CodeMode.Validate("js_runtime.code_mode"); err != nil {
+		return err
+	}
+	if err := j.MetaPrompt.Validate("js_runtime.meta_prompt"); err != nil {
+		return err
+	}
+	if j.CacheEpoch < 0 {
+		return fmt.Errorf("js_runtime.cache_epoch must be >= 0 (got %d)", j.CacheEpoch)
+	}
+	return nil
 }
 
 // Limits configures node-local daemon resource guardrails. Never synced over P2P.

@@ -700,13 +700,7 @@ func (d *Daemon) codemodeRunner() *codemode.Runner {
 	if d.projectAgents.codemode != nil {
 		return d.projectAgents.codemode
 	}
-	var cacheDir string
-	if dir := d.customActionsDir(); dir != "" {
-		cacheDir = filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
-	}
-	d.projectAgents.codemode = codemode.NewRunner(codemode.Config{
-		CacheDir: cacheDir,
-	})
+	d.projectAgents.codemode = codemode.NewRunner(d.codeModeRunnerConfig())
 	return d.projectAgents.codemode
 }
 

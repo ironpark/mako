@@ -202,6 +202,7 @@ type Daemon struct {
 	// tracking in-flight and orphaned worktree promotions (Invariants I4, I5, I6).
 	promotions *PromotionLedger
 	pprof      pprofServer
+	jsRuntime  jsRuntimeState
 	// secretRefs reads the secret references of the configuration's
 	// environments; see secret_refs.go.
 	secretRefs secretref.Resolver
@@ -619,6 +620,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.openTargets.closeAndWait()
 	d.syncPprof()
 	defer d.pprof.close()
+	d.syncJSRuntime()
 	d.ln, err = transport.Listen(socket)
 	if err != nil {
 		d.setSocketPath("")

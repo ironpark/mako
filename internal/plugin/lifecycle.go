@@ -95,9 +95,10 @@ func (p *plugin) wasmCacheDir() string {
 // their own, so that one that does not parse is refused before it replaces the
 // one running.
 func (p *plugin) check(v *version) error {
-	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
+	lim := p.m.runtimeLimits()
+	b := newBudget(p.m.ctx, lim.CPU, lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, runtimeHost{})
+	rt, err := startPluginRuntime(b, v, lim, p.wasmCacheDir(), p.bundled, runtimeHost{})
 	if err != nil {
 		return classify(b, err)
 	}
@@ -177,7 +178,7 @@ func (p *plugin) ensure() error {
 	v := p.current()
 	b, finish := p.newInvocationBudget("activate", false)
 	gen := p.openRuntimeData()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, runtimeHost{p: p, gen: gen})
+	rt, err := startPluginRuntime(b, v, p.m.runtimeLimits(), p.wasmCacheDir(), p.bundled, runtimeHost{p: p, gen: gen})
 	if err == nil {
 		p.rt = rt
 		var out string

@@ -16,15 +16,62 @@ import (
 	"github.com/ironpark/mako/internal/sys/qnggcache"
 )
 
-// scriptTimeout bounds how long a meta prompt's JavaScript CPU execution runs.
-var scriptTimeout = 5 * time.Second
+// Default JS runtime budgets for Meta Prompts v2.
+const (
+	DefaultScriptTimeout          = 10 * time.Second
+	DefaultScriptMemory           = 128 << 20 // 128 MiB
+	DefaultScriptStack            = 2 << 20   // 2 MiB
+	DefaultHostWallTimeout        = 5 * time.Minute
+	DefaultMaxConcurrentHostCalls = 16
+)
 
-// scriptMemory bounds the heap a meta prompt's JavaScript has, in bytes.
-const scriptMemory = 64 << 20
+// RuntimeLimits configures Meta Prompt QuickJS execution budgets. Zero values
+// fall back to the Default* constants.
+type RuntimeLimits struct {
+	Memory        int
+	Stack         int
+	CPU           time.Duration
+	Wall          time.Duration
+	MaxConcurrent int
+}
 
-// maxConcurrentHostCalls bounds how many async Go host calls (qngg.Async) a
-// single meta prompt may run in parallel via Promise.all.
-const maxConcurrentHostCalls = 16
+// scriptTimeout is a package-level default (also overridden directly by tests).
+var scriptTimeout = DefaultScriptTimeout
+
+var (
+	runtimeLimitsMu sync.RWMutex
+	runtimeLimits   RuntimeLimits
+)
+
+// SetRuntimeLimits overrides the effective JS runtime budgets for subsequent
+// meta prompt runs. Zero fields revert to their defaults.
+func SetRuntimeLimits(l RuntimeLimits) {
+	runtimeLimitsMu.Lock()
+	runtimeLimits = l
+	runtimeLimitsMu.Unlock()
+}
+
+func effectiveRuntimeLimits() RuntimeLimits {
+	runtimeLimitsMu.RLock()
+	l := runtimeLimits
+	runtimeLimitsMu.RUnlock()
+	if l.Memory <= 0 {
+		l.Memory = DefaultScriptMemory
+	}
+	if l.Stack <= 0 {
+		l.Stack = DefaultScriptStack
+	}
+	if l.CPU <= 0 {
+		l.CPU = scriptTimeout
+	}
+	if l.Wall <= 0 {
+		l.Wall = DefaultHostWallTimeout
+	}
+	if l.MaxConcurrent <= 0 {
+		l.MaxConcurrent = DefaultMaxConcurrentHostCalls
+	}
+	return l
+}
 
 var (
 	cacheDirMu sync.RWMutex
@@ -56,8 +103,10 @@ func getJSCache() (qngg.Cache, error) {
 }
 
 func newJSRuntime(withAOT bool) (*qngg.Runtime, error) {
+	lim := effectiveRuntimeLimits()
 	opts := []qngg.Option{
-		qngg.WithMemoryLimit(scriptMemory),
+		qngg.WithMemoryLimit(lim.Memory),
+		qngg.WithMaxStackSize(lim.Stack),
 	}
 	if cache, err := getJSCache(); err != nil {
 		return nil, err
@@ -263,11 +312,12 @@ func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builti
 			return "", err
 		}
 	}
-	wallTimeout := scriptTimeout
+	lim := effectiveRuntimeLimits()
+	wallTimeout := lim.CPU
 	if host != nil {
-		wallTimeout = hostWallTimeout
+		wallTimeout = lim.Wall
 	}
-	budget := newBudget(ctx, scriptTimeout, wallTimeout)
+	budget := newBudget(ctx, lim.CPU, wallTimeout)
 	defer budget.release()
 	return evalMetaPromptJS(budget, m, comp.Program, prog, raw, typed, builtins, host)
 }

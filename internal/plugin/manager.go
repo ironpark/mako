@@ -58,9 +58,9 @@ type Limits struct {
 
 // DefaultLimits are the limits a plugin runs under.
 var DefaultLimits = Limits{
-	Memory:        32 << 20,
-	Stack:         512 << 10,
-	CPU:           2 * time.Second,
+	Memory:        64 << 20,
+	Stack:         1 << 20,
+	CPU:           5 * time.Second,
 	Wall:          30 * time.Second,
 	Idle:          5 * time.Minute,
 	Failures:      3,
@@ -180,12 +180,13 @@ type Config struct {
 
 // Manager runs the plugins of a folder.
 type Manager struct {
-	cfg   Config
-	lim   Limits
-	net   *fetcher
-	ctx   context.Context
-	stop  context.CancelFunc
-	grant *grantStore
+	cfg     Config
+	lim     Limits
+	liveLim atomic.Pointer[Limits]
+	net     *fetcher
+	ctx     context.Context
+	stop    context.CancelFunc
+	grant   *grantStore
 	// installs is Config.Installs, or none.
 	installs Installs
 	// scanMu keeps the folder's readings, and its changes by Replace and
@@ -254,6 +255,45 @@ func New(cfg Config) *Manager {
 		plugins:   map[string]*plugin{},
 		syncClock: newSyncClock(cfg.NodeID),
 	}
+}
+
+// runtimeLimits returns the current effective Limits (falling back to m.lim).
+func (m *Manager) runtimeLimits() Limits {
+	if p := m.liveLim.Load(); p != nil {
+		return *p
+	}
+	return m.lim
+}
+
+// SetRuntimeLimits updates the JS runtime execution budgets (memory, stack,
+// CPU timeout, wall timeout) applied to subsequent plugin invocations and
+// runtime startups. Zero values fall back to DefaultLimits.
+func (m *Manager) SetRuntimeLimits(memory, stack int, cpu, wall time.Duration) {
+	if m == nil {
+		return
+	}
+	next := m.lim
+	if memory > 0 {
+		next.Memory = memory
+	} else {
+		next.Memory = DefaultLimits.Memory
+	}
+	if stack > 0 {
+		next.Stack = stack
+	} else {
+		next.Stack = DefaultLimits.Stack
+	}
+	if cpu > 0 {
+		next.CPU = cpu
+	} else {
+		next.CPU = DefaultLimits.CPU
+	}
+	if wall > 0 {
+		next.Wall = wall
+	} else {
+		next.Wall = DefaultLimits.Wall
+	}
+	m.liveLim.Store(&next)
 }
 
 // Run reads the folder for plugins, and again every Poll, until ctx ends;

@@ -95,11 +95,18 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 4. PprofAddr
+	// 4. PprofAddr & JSRuntime
 	if _, err := ValidatePprofAddr(cfg.PprofAddr); err != nil {
 		diags = append(diags, CheckDiagnostic{
 			Field:   "pprof_addr",
 			Line:    findJSONKeyLine(data, "pprof_addr"),
+			Message: err.Error(),
+		})
+	}
+	if err := cfg.JSRuntime.Validate(); err != nil {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "js_runtime",
+			Line:    findJSONKeyLine(data, "js_runtime"),
 			Message: err.Error(),
 		})
 	}

@@ -267,7 +267,7 @@ const { finish: __makoFinish, stringify: __makoStringify } = (() => {
     if (!Number.isFinite(concurrency) || concurrency < 1) {
       throw new RangeError("mako.map concurrency must be >= 1");
     }
-    concurrency = Math.min(Math.trunc(concurrency), 8, items.length);
+    concurrency = Math.min(Math.trunc(concurrency), 16, items.length);
     const results = new Array(items.length);
     let nextIndex = 0;
     async function worker() {

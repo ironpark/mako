@@ -83,8 +83,9 @@ non-empty `output` as a summary notification instead of submitting a user turn.
 
 ## 4. Sandbox, Dry-Run & Repository Trust
 
-- **Sandbox limits**: QuickJS (`qngg`), no direct OS/network access, 5s CPU
-  budget (excluding `await mako.*` host wait), 64 MiB heap, 5m wall timeout.
+- **Sandbox limits**: QuickJS (`qngg`), no direct OS/network access, 10s CPU
+  budget (excluding `await mako.*` host wait), 128 MiB heap, 2 MiB stack, 5m
+  wall timeout, 16 concurrent host calls (overridable in Developer settings).
 - **Dry-run previews (`--dry-run` / Settings ▸ Meta Prompts preview)**:
   - Read-only host calls (`mako.agents`, `mako.git.*`, `mako.fs.*`,
     `mako.session.*`, `mako.status`, and nested `mako.use`) run live.

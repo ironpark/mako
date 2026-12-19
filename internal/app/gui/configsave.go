@@ -575,6 +575,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("limits") {
 		dst.Limits = cp.Limits
 	}
+	if ok("js_runtime") {
+		dst.JSRuntime = cp.JSRuntime
+	}
 }
 
 func (m *model) syncNonFormSignalsFromCfg(cfg *config.Config) {

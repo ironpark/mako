@@ -42,6 +42,7 @@ var knownSections = []string{
 	"agent_mcp_mode",
 	"pprof_addr",
 	"limits",
+	"js_runtime",
 }
 
 var knownSectionRank = func() map[string]int {
@@ -501,6 +502,17 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.Limits = l
+	case "js_runtime":
+		var j JSRuntimeConfig
+		if err := json.Unmarshal(val, &j); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		if err := j.Validate(); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.JSRuntime = j
 	}
 }
 
@@ -820,6 +832,10 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V Limits `json:"limits,omitzero"`
 		}{c.Limits})
+	case "js_runtime":
+		return marshalWrappedField(struct {
+			V JSRuntimeConfig `json:"js_runtime,omitzero"`
+		}{c.JSRuntime})
 	default:
 		return nil, false, fmt.Errorf("unknown config section %q", sec)
 	}

@@ -23,14 +23,14 @@ var preludeJS string
 
 // Default resource bounds for ephemeral Code Mode script executions.
 const (
-	DefaultMemoryLimit                    = 64 << 20 // 64 MiB
-	DefaultStackLimit                     = 1 << 20  // 1 MiB
-	DefaultCPUBudget                      = 5 * time.Second
+	DefaultMemoryLimit                    = 128 << 20 // 128 MiB
+	DefaultStackLimit                     = 2 << 20   // 2 MiB
+	DefaultCPUBudget                      = 10 * time.Second
 	DefaultWallTimeout                    = 30 * time.Second
 	MinWallTimeout                        = 1 * time.Second
 	DefaultMaxWallTimeout                 = 180 * time.Second
 	DefaultMaxHostCalls                   = 64
-	DefaultMaxConcurrentHostCalls         = 8
+	DefaultMaxConcurrentHostCalls         = 16
 	DefaultMaxConcurrentScriptsPerSession = 2
 	DefaultMaxCodeBytes                   = 64 << 10  // 64 KiB
 	DefaultMaxReturnBytes                 = 128 << 10 // 128 KiB

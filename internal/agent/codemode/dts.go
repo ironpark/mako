@@ -167,7 +167,7 @@ func renderOverviewDTS(specs []MethodSpec, self SelfInfo) string {
 	b.WriteString("  function waitFor<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, opts?: { timeoutMs?: number; intervalMs?: number }): Promise<T>;\n")
 	b.WriteString("  /** Retry fn(attempt) on transient errors with exponential backoff (attempts 1..10, default 3). */\n")
 	b.WriteString("  function retry<T>(fn: (attempt: number) => Promise<T> | T, opts?: { attempts?: number; delayMs?: number; backoff?: number }): Promise<T>;\n")
-	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..8, default 4), preserving order. */\n")
+	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..16, default 4), preserving order. */\n")
 	b.WriteString("  function map<T, R>(items: readonly T[], fn: (item: T, index: number) => Promise<R> | R, opts?: { concurrency?: number }): Promise<R[]>;\n")
 	b.WriteString("  function attachImage(handle: MakoImageHandle): void;\n")
 
@@ -258,7 +258,7 @@ func renderFullDTS(specs []MethodSpec, self SelfInfo) string {
 	b.WriteString("  function waitFor<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, opts?: { timeoutMs?: number; intervalMs?: number }): Promise<T>;\n")
 	b.WriteString("  /** Retry fn(attempt) on transient errors with exponential backoff (attempts 1..10, default 3). */\n")
 	b.WriteString("  function retry<T>(fn: (attempt: number) => Promise<T> | T, opts?: { attempts?: number; delayMs?: number; backoff?: number }): Promise<T>;\n")
-	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..8, default 4), preserving order. */\n")
+	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..16, default 4), preserving order. */\n")
 	b.WriteString("  function map<T, R>(items: readonly T[], fn: (item: T, index: number) => Promise<R> | R, opts?: { concurrency?: number }): Promise<R[]>;\n")
 	b.WriteString("  function attachImage(handle: MakoImageHandle): void;\n")
 	for _, g := range groups {

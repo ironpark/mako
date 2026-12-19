@@ -218,6 +218,9 @@ func developerSettings(m *model) ggui.Widget {
 		section(T("Daemon profiling"),
 			daemonPprofCard(m),
 		),
+		section(T("JavaScript runtimes"),
+			jsRuntimeSettingsCard(m),
+		),
 		section(T("Terminal streams"),
 			card(
 				row(T("Record terminal streams"), T("Keep every byte the terminals of this window receive, by agent and the system of the session's node, to train compression dictionaries on. Recording stops at 10 GB."),

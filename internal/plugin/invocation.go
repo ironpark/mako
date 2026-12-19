@@ -166,9 +166,10 @@ func (p *plugin) newInvocationBudget(method string, gesture bool) (*budget, func
 		record.MountGen = in.mountGen
 	}
 	p.mu.Unlock()
-	record.ExpiresAt = time.Now().Add(p.m.lim.Wall)
+	lim := p.m.runtimeLimits()
+	record.ExpiresAt = time.Now().Add(lim.Wall)
 	ctx, revoke := p.bindInvocation(p.m.ctx, record)
-	b := newBudget(ctx, p.m.lim.CPU, p.m.lim.Wall)
+	b := newBudget(ctx, lim.CPU, lim.Wall)
 	return b, func() {
 		revoke()
 		b.release()
