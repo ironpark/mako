@@ -590,6 +590,9 @@ type Labels struct {
 
 // Layout sets each text at its place and size.
 func (l *Labels) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	// SVG font sizes share the shapes' coordinate system. l.Scale already
+	// includes image zoom, so inherited UI and chat text scaling would skew them.
+	env = env.With(ggui.TextScaleKey, 1.0)
 	l.laid, l.at, l.measured = l.laid[:0], l.at[:0], l.measured[:0]
 	for _, t := range l.Texts {
 		w := widget.Text(t.text).Size(t.size * l.Scale).Color(t.color).NoWrap().LineHeight(1)

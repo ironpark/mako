@@ -2,9 +2,11 @@ package svgdraw
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/svgx"
 )
 
@@ -59,5 +61,28 @@ func TestABadgeIsDrawnWithItsText(t *testing.T) {
 	img, ok := Draw([]byte(badge))
 	if !ok || img.Pixels == nil || img.Size.W != 88 || len(img.Labels) != 3 {
 		t.Fatalf("image %+v", img)
+	}
+}
+
+func TestSVGLabelsFollowImageZoomOnly(t *testing.T) {
+	pic, ok := Draw([]byte(badge))
+	if !ok || len(pic.Labels) == 0 {
+		t.Fatal("expected badge text")
+	}
+	layout := func(zoom, textScale float64) Labels {
+		l := Labels{Texts: pic.Labels, Origin: pic.Origin, Scale: zoom}
+		l.Layout(ggui.Tight(ggui.Sz(pic.Size.W*zoom, pic.Size.H*zoom)), ggui.Env{}.With(ggui.TextScaleKey, textScale))
+		return l
+	}
+	base := layout(1, 1)
+	for _, scale := range []float64{0.5, 1.25, 2, 2 * 24.0 / 14} {
+		got := layout(1, scale)
+		if !slices.Equal(got.measured, base.measured) || !slices.Equal(got.at, base.at) {
+			t.Errorf("text scale %g changed SVG label sizes or anchors: %v at %v, want %v at %v", scale, got.measured, got.at, base.measured, base.at)
+		}
+	}
+	zoomed := layout(2, 0.5)
+	if zoomed.measured[0].W <= base.measured[0].W {
+		t.Fatal("image zoom did not enlarge label")
 	}
 }
