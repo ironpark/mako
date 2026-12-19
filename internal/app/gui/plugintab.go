@@ -2,7 +2,6 @@ package gui
 
 import (
 	"cmp"
-	"context"
 	"image/color"
 	"maps"
 	"slices"
@@ -289,72 +288,21 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 			return a == b
 		})
 		initTab := signal.Peek(tabSig)
-		var initEntry *cachedBlockState
-		if initTab.Block != "" {
-			initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
-			if initEntry == nil || initEntry.form == nil {
-				m.saveCachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key, blockFeed{Scope: initTab.Scope}, blockview.NewForm())
-				initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
-			}
-		} else {
-			initEntry = &cachedBlockState{form: blockview.NewForm()}
-		}
-		initFeed := initEntry.feed
-		if initFeed.Scope != initTab.Scope {
-			initFeed = blockFeed{Scope: initTab.Scope}
-		}
+		initEntry, initFeed := m.initCachedBlockStream(initTab.Block, initTab.Scope, initTab.Key)
 		entry := ggui.State(initEntry)
 		formOf := func() *blockview.Form { return signal.Get(entry).form }
 		feed := ggui.State(initFeed)
 
 		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			pt := read.Get(tabSig)
-			if pt.Block == "" {
-				return nil
-			}
-			cached := m.acquireCachedBlockInstance(pt.Block, pt.Scope, pt.Key)
-			signal.Set(entry, cached)
-			if signal.Peek(feed).Scope != pt.Scope || cached.feed.Update != signal.Peek(feed).Update {
-				if cached.feed.Scope == pt.Scope {
-					signal.Set(feed, cached.feed)
-				} else {
-					signal.Set(feed, blockFeed{Scope: pt.Scope})
-				}
-			}
-			release := func() { m.releaseCachedBlock(cached) }
-			locale := m.activeLocale()
-			gen := blockTreeGen.Add(1)
-			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
-				return release
-			}
-			post := m.post
-			if post == nil {
-				post = func(fn func()) { fn() }
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			go m.followBlockInstance(ctx, pt.Block, pt.Scope, locale, true, pt.Key, pt.Params, func(u *protocol.BlockUpdate) {
-				post(func() {
-					if ctx.Err() != nil {
-						return
-					}
-					recordBlockTreeInstance(m, pt.Block, pt.Scope, pt.Key, u.GetTree(), gen)
-					var next blockFeed
-					signal.Update(feed, func(f blockFeed) blockFeed {
-						next = blockFeed{Update: u, Scope: pt.Scope, Seq: f.Seq + 1}
-						return next
-					})
-					if u.GetGone() {
-						m.deleteCachedBlockInstance(pt.Block, pt.Scope, pt.Key)
-					} else {
-						cached.keepFeed(next)
-					}
-				})
-			})
-			return func() {
-				cancel()
-				clearBlockTreeInstance(m, pt.Block, pt.Scope, pt.Key, gen)
-				release()
-			}
+			return m.mountCachedBlockStream(blockStreamTarget{
+				Block:      pt.Block,
+				Scope:      pt.Scope,
+				CacheInst:  pt.Key,
+				ViewerInst: pt.Key,
+				Params:     pt.Params,
+				Standalone: true,
+			}, entry, feed)
 		})
 
 		return ggui.Reactive(func() ggui.Widget {

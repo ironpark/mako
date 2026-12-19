@@ -220,7 +220,16 @@ func sessionProjectRootFor(s *protocol.SessionInfo, local bool) string {
 // session is from another project, it falls back to the sidebar's selected
 // project/sub-project.
 func (m *model) filesRoot() fileRoot {
-	sel := m.layout.activeTab()
+	return m.filesRootIn(nil)
+}
+
+// filesRootIn resolves the active folder for sw (or the main window when sw ==
+// nil): an open doc/diff/plugin/web tab's root, else the active session's root
+// (when compatible with the active sidebar scope), else the selected sidebar
+// project/folder, else the active session's root.
+func (m *model) filesRootIn(sw *spaceWindowState) fileRoot {
+	wc := m.activeWorkspaceContext(sw)
+	sel := wc.tabID
 	switch tabKindOf(sel) {
 	case tabKindDoc:
 		return signal.Get(m.layout.Docs)[sel].Root
@@ -235,17 +244,18 @@ func (m *model) filesRoot() fileRoot {
 			return r
 		}
 	}
-	curScope := signal.Get(m.chrome.Scope)
-	defs := signal.Get(m.Spaces).Projects
-	if s, ok := sessionIn(m.sessions.list(), sel); ok {
-		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {
+	sessions := m.sessions.list()
+	if s, ok := sessionIn(sessions, sel); ok {
+		if !wc.scopedHere || wc.curScope.holds(sessionScope(wc.spaces.Projects, s)) {
 			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 		}
 	}
-	if node, dir, ok := m.scopeLocation(); ok && dir != "" {
-		return fileRoot{Node: node, Path: dir}
+	if wc.scopedHere {
+		if node, dir, ok := m.scopeKeyLocation(wc.curScope, wc.spaces); ok && dir != "" {
+			return fileRoot{Node: node, Path: dir}
+		}
 	}
-	if s, ok := sessionIn(m.sessions.list(), sel); ok {
+	if s, ok := sessionIn(sessions, sel); ok {
 		return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 	}
 	return fileRoot{}

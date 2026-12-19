@@ -105,10 +105,53 @@ func projectRootsAt(defs []project, nodes []*protocol.Node, own fileRoot, pl pla
 	return out
 }
 
+// workspaceContext captures the active tab, sidebar scope, and space set for
+// either the main window (sw == nil) or a detached Space window (sw != nil),
+// so built-in panels and scoped plugin blocks resolve identical context.
+type workspaceContext struct {
+	tabID      string
+	curScope   scopeKey
+	scopedHere bool
+	spaces     spaceSet
+}
+
+func (m *model) activeTabIDIn(sw *spaceWindowState) string {
+	if sw != nil {
+		return m.spaceWindowActiveTab(sw)
+	}
+	return m.activeTabID()
+}
+
+func (m *model) activeWorkspaceContext(sw *spaceWindowState) workspaceContext {
+	p := m.spaces()
+	if sw != nil {
+		cur := signal.Get(sw.scope)
+		return workspaceContext{
+			tabID:      m.spaceWindowActiveTab(sw),
+			curScope:   cur,
+			scopedHere: cur.Section != "",
+			spaces:     p,
+		}
+	}
+	mainScope := signal.Get(m.chrome.Scope)
+	return workspaceContext{
+		tabID:      m.activeTabID(),
+		curScope:   mainScope.scopeKey,
+		scopedHere: mainScope.Section != "" && (mainScope.Space == "" || mainScope.Space == p.spaceID(p.Space)),
+		spaces:     p,
+	}
+}
+
 // panelRoots are the folders the Files, Git and forge tabs show now; the
 // model keeps them as m.Roots.
 func (m *model) panelRoots() panelRoots {
-	own := m.filesRoot()
+	return m.panelRootsIn(nil)
+}
+
+// panelRootsIn resolves the multi-root project folder set for sw (or the main
+// window when sw == nil).
+func (m *model) panelRootsIn(sw *spaceWindowState) panelRoots {
+	own := m.filesRootIn(sw)
 	defs := signal.Get(m.Spaces).Projects
 	local := m.remoteID(own.Node) == ""
 	var pl placement
@@ -116,7 +159,8 @@ func (m *model) panelRoots() panelRoots {
 	// The selected session places the folder only when the folder is its:
 	// a scope's folder, or a tab's, is placed by where it is, or it would
 	// take the session's root and show twice.
-	if s, ok := sessionIn(m.sessions.list(), m.layout.activeTab()); ok && s.GetNodeId() == own.Node &&
+	tabID := m.activeTabIDIn(sw)
+	if s, ok := sessionIn(m.sessions.list(), tabID); ok && s.GetNodeId() == own.Node &&
 		(s.GetProject() == own.Path || m.sessionRoot(s) == own.Path) {
 		pl = placeSession(defs, s) // its repository places a worktree
 		keepOwn = s.GetWorktree().GetPath() != "" && sameRealOrClean(own.Path, s.GetWorktree().GetPath(), local)
@@ -148,6 +192,16 @@ func (m *model) repoFolder() fileRoot {
 		return pick.At
 	}
 	return roots.own()
+}
+
+// repoFolderIn resolves the active repository folder for sw (or the main
+// window when sw == nil), honoring multi-root projects and linked worktrees
+// identically across main and Space windows.
+func (m *model) repoFolderIn(sw *spaceWindowState) fileRoot {
+	if sw == nil {
+		return m.repoFolder()
+	}
+	return m.panelRootsIn(sw).own()
 }
 
 // repoPick is a folder picked for the Git and forge tabs, At, while they

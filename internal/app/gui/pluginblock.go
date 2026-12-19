@@ -421,16 +421,9 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 		return ""
 
 	case protocol.ScopeProject:
-		p := m.spaces()
-		tabID := m.activeTabID()
-		mainScope := signal.Get(m.chrome.Scope)
-		curScope := mainScope.scopeKey
-		scopedHere := curScope.Section != "" && (mainScope.Space == "" || mainScope.Space == p.spaceID(p.Space))
-		if sw != nil {
-			tabID = m.spaceWindowActiveTab(sw)
-			curScope = signal.Get(sw.scope)
-			scopedHere = curScope.Section != ""
-		}
+		wc := m.activeWorkspaceContext(sw)
+		p := wc.spaces
+		tabID := wc.tabID
 		docs, diffs := signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs)
 		sessions := m.sessions.list()
 
@@ -455,14 +448,14 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			}
 		}
 		if cur, ok := sessionIn(sessions, tabID); ok {
-			if !scopedHere || curScope.holds(sessionScope(p.Projects, cur)) {
+			if !wc.scopedHere || wc.curScope.holds(sessionScope(p.Projects, cur)) {
 				if pl := placeSession(p.Projects, cur); pl.At >= 0 {
 					return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
 				}
 			}
 		}
-		if scopedHere {
-			if i := projectByID(p.Projects, curScope.Section); i >= 0 {
+		if wc.scopedHere {
+			if i := projectByID(p.Projects, wc.curScope.Section); i >= 0 {
 				return protocol.ScopeProject + ":" + p.Projects[i].ID
 			}
 		}
@@ -474,10 +467,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 		return ""
 
 	case protocol.ScopeSession:
-		tabID := m.activeTabID()
-		if sw != nil {
-			tabID = m.spaceWindowActiveTab(sw)
-		}
+		tabID := m.activeTabIDIn(sw)
 		sessions := m.sessions.list()
 		if isSessionTab(tabID) {
 			if _, ok := sessionIn(sessions, tabID); ok {
@@ -487,42 +477,13 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 		return ""
 
 	case protocol.ScopeFolder:
-		if sw != nil {
-			tabID := m.spaceWindowActiveTab(sw)
-			switch tabKindOf(tabID) {
-			case tabKindDoc:
-				if r := signal.Get(m.layout.Docs)[tabID].Root; r.Path != "" {
-					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
-				}
-			case tabKindDiff:
-				if r := signal.Get(m.layout.Diffs)[tabID].Root; r.Path != "" {
-					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
-				}
-			case tabKindPlugin:
-				if pt, ok := signal.Get(m.layout.PluginTabs)[tabID]; ok {
-					if pt.Root.Path != "" {
-						return protocol.FolderScope(m.remoteID(pt.Root.Node), pt.Root.Path)
-					}
-					if strings.HasPrefix(pt.Scope, protocol.ScopeFolder+":") {
-						return pt.Scope
-					}
-				}
-			case tabKindWeb:
-				if wt, ok := signal.Get(m.layout.WebTabs)[tabID]; ok && wt.Root.Path != "" {
-					return protocol.FolderScope(m.remoteID(wt.Root.Node), wt.Root.Path)
-				}
+		tabID := m.activeTabIDIn(sw)
+		if tabKindOf(tabID) == tabKindPlugin {
+			if pt, ok := signal.Get(m.layout.PluginTabs)[tabID]; ok && pt.Root.Path == "" && strings.HasPrefix(pt.Scope, protocol.ScopeFolder+":") {
+				return pt.Scope
 			}
-			if cur, ok := sessionIn(m.sessions.list(), tabID); ok {
-				if dir := m.sessionRoot(cur); dir != "" {
-					return protocol.FolderScope(m.remoteID(cur.GetNodeId()), dir)
-				}
-			}
-			if node, dir, ok := m.scopeKeyLocation(signal.Get(sw.scope), m.spaces()); ok && dir != "" {
-				return protocol.FolderScope(m.remoteID(node), dir)
-			}
-			return ""
 		}
-		r := m.repoFolder()
+		r := m.repoFolderIn(sw)
 		if r.Path == "" {
 			return ""
 		}
@@ -720,6 +681,97 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 	).Gap(4).Align(widget.AlignCenter)
 }
 
+// blockStreamTarget describes one mounted WatchBlock subscription managed by
+// mountCachedBlockStream (shared by layout panels and custom plugin tabs).
+type blockStreamTarget struct {
+	Block      string
+	Scope      string
+	CacheInst  string // cache key instance ("" for layout panels, tab key for plugin tabs)
+	ViewerInst string // WatchBlock viewer instance (e.g. gitViewerInstance(sw) or tab key)
+	Params     string
+	Standalone bool
+	BlockScope string // manifest scope kind ("", "space", "project", "session", "folder")
+}
+
+// initCachedBlockStream returns the initial cache entry and feed for a mounted
+// block view, seeding a fresh blockview.Form if none is cached yet.
+func (m *model) initCachedBlockStream(block, scope, cacheInst string) (*cachedBlockState, blockFeed) {
+	var initEntry *cachedBlockState
+	if block != "" {
+		initEntry = m.cachedBlockInstance(block, scope, cacheInst)
+		if initEntry == nil || initEntry.form == nil {
+			m.saveCachedBlockInstance(block, scope, cacheInst, blockFeed{Scope: scope}, blockview.NewForm())
+			initEntry = m.cachedBlockInstance(block, scope, cacheInst)
+		}
+	} else {
+		initEntry = &cachedBlockState{form: blockview.NewForm()}
+	}
+	initFeed := initEntry.feed
+	if initFeed.Scope != scope {
+		initFeed = blockFeed{Scope: scope}
+	}
+	return initEntry, initFeed
+}
+
+// mountCachedBlockStream pins the cache entry for target, synchronizes entry
+// and feed, starts followBlockInstance, and returns a cleanup that cancels the
+// stream, clears its tree registration, and releases the cache pin.
+func (m *model) mountCachedBlockStream(target blockStreamTarget, entry *ggui.StateValue[*cachedBlockState], feed *ggui.StateValue[blockFeed]) ggui.Cleanup {
+	if target.Block == "" {
+		return nil
+	}
+	cached := m.acquireCachedBlockInstance(target.Block, target.Scope, target.CacheInst)
+	signal.Set(entry, cached)
+	if cur := signal.Peek(feed); cur.Scope != target.Scope || (cached.feed.Scope == target.Scope && cached.feed.Update != cur.Update) {
+		if cached.feed.Scope == target.Scope {
+			signal.Set(feed, cached.feed)
+		} else {
+			signal.Set(feed, blockFeed{Scope: target.Scope})
+		}
+	}
+	release := func() { m.releaseCachedBlock(cached) }
+	if isScoped(target.BlockScope) && target.Scope == "" {
+		clearBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, 0)
+		return release
+	}
+	gen := blockTreeGen.Add(1)
+	if cur := signal.Peek(feed); cur.Scope == target.Scope && cur.Update != nil && cur.Update.GetTree() != nil {
+		recordBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, cur.Update.GetTree(), gen)
+	}
+	if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
+		return release
+	}
+	post := m.post
+	if post == nil {
+		post = func(fn func()) { fn() }
+	}
+	locale := m.activeLocale()
+	ctx, cancel := context.WithCancel(context.Background())
+	go m.followBlockInstance(ctx, target.Block, target.Scope, locale, target.Standalone, target.ViewerInst, target.Params, func(u *protocol.BlockUpdate) {
+		post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			recordBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, u.GetTree(), gen)
+			var next blockFeed
+			signal.Update(feed, func(f blockFeed) blockFeed {
+				next = blockFeed{Update: u, Scope: target.Scope, Seq: f.Seq + 1}
+				return next
+			})
+			if u.GetGone() {
+				m.deleteCachedBlockInstance(target.Block, target.Scope, target.CacheInst)
+			} else {
+				cached.keepFeed(next)
+			}
+		})
+	})
+	return func() {
+		cancel()
+		clearBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, gen)
+		release()
+	}
+}
+
 // treeBlockView follows a plugin or agent UI tree block and returns a blockView
 // integrated with layout chrome: Body has no outer card frame, a leading
 // variant:"toolbar" row is lifted into Tools, Accessory holds the scope chip
@@ -740,15 +792,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	// the entry of the scope it shows and, switching scope, swaps to the
 	// other entry by reference: the scope left keeps its form untouched.
 	initScope := signal.Peek(resolved)
-	initEntry := m.cachedBlock(name, initScope)
-	if initEntry == nil || initEntry.form == nil {
-		m.saveCachedBlock(name, initScope, blockFeed{Scope: initScope}, blockview.NewForm())
-		initEntry = m.cachedBlock(name, initScope)
-	}
-	initFeed := initEntry.feed
-	if initFeed.Scope != initScope {
-		initFeed = blockFeed{Scope: initScope}
-	}
+	initEntry, initFeed := m.initCachedBlockStream(name, initScope, "")
 	entry := ggui.State(initEntry)
 	formOf := func() *blockview.Form { return signal.Get(entry).form }
 	feed := ggui.State(initFeed)
@@ -781,58 +825,14 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	body := ggui.Component(func(build ggui.Build) ggui.Widget {
 		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			scopeKey := read.Get(resolved)
-			locale := m.activeLocale()
-			isSolo := read.Get(solo)
-			params := read.Get(viewerParams)
-			gen := blockTreeGen.Add(1)
-			cached := m.acquireCachedBlock(name, scopeKey)
-			signal.Set(entry, cached)
-			if signal.Peek(feed).Scope != scopeKey {
-				if cached.feed.Scope == scopeKey {
-					signal.Set(feed, cached.feed)
-				} else {
-					signal.Set(feed, blockFeed{Scope: scopeKey})
-				}
-			}
-			release := func() { m.releaseCachedBlock(cached) }
-			if isScoped(blockScope) && scopeKey == "" {
-				clearBlockTree(m, name, scopeKey, 0)
-				return release // empty-scope: do not open a stream
-			}
-			if cur := signal.Peek(feed); cur.Scope == scopeKey && cur.Update != nil && cur.Update.GetTree() != nil {
-				recordBlockTree(m, name, scopeKey, cur.Update.GetTree(), gen)
-			}
-			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
-				return release // not started, as under a test without a watch hook
-			}
-			post := m.post
-			if post == nil {
-				post = func(fn func()) { fn() }
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			go m.followBlockInstance(ctx, name, scopeKey, locale, isSolo, viewerInst, params, func(u *protocol.BlockUpdate) {
-				post(func() {
-					if ctx.Err() != nil {
-						return
-					}
-					recordBlockTree(m, name, scopeKey, u.GetTree(), gen)
-					var next blockFeed
-					signal.Update(feed, func(f blockFeed) blockFeed {
-						next = blockFeed{Update: u, Scope: scopeKey, Seq: f.Seq + 1}
-						return next
-					})
-					if u.GetGone() {
-						m.deleteCachedBlock(name, scopeKey)
-					} else {
-						cached.keepFeed(next)
-					}
-				})
-			})
-			return func() {
-				cancel()
-				clearBlockTree(m, name, scopeKey, gen)
-				release()
-			}
+			return m.mountCachedBlockStream(blockStreamTarget{
+				Block:      name,
+				Scope:      scopeKey,
+				ViewerInst: viewerInst,
+				Params:     read.Get(viewerParams),
+				Standalone: read.Get(solo),
+				BlockScope: blockScope,
+			}, entry, feed)
 		})
 		return ggui.Reactive(func() ggui.Widget {
 			scopeKey := signal.Get(resolved)
