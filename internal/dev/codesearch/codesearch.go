@@ -248,6 +248,7 @@ func (p *Pool) ClearCache() (removed int, freedBytes int64, err error) {
 		name := e.Name()
 		isIdx := strings.HasSuffix(name, ".idx") ||
 			strings.HasSuffix(name, ".idx.lock") ||
+			strings.HasSuffix(name, ".idx.head") ||
 			(strings.HasPrefix(name, ".ggrep-idx-") && strings.HasSuffix(name, ".tmp"))
 		if !isIdx {
 			continue

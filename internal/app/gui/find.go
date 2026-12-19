@@ -488,12 +488,8 @@ type chatFinder struct {
 
 	pending *chatMatch // scrolled to, to select once its turn is painted
 	tries   int
-	// jump is a turn gone to by its key, jumped to again until it is
-	// painted, as the scroll goes to an estimate of where it is.
-	jump      string
-	jumpTries int
-	marks     map[string]rowMark // where each turn was last painted
-	serial    int                // counts the paints of the feed
+	marks   map[string]rowMark // where each turn was last painted
+	serial  int                // counts the paints of the feed
 }
 
 // rowMark is where a turn was painted, and in which paint of the feed.
@@ -549,8 +545,8 @@ func (c *chatFinder) end() {
 }
 
 // jumpTo takes the feed to the turn key, its top at the top.
+// ScrollController.JumpToKey converges across virtualized frames on its own.
 func (c *chatFinder) jumpTo(key string) {
-	c.jump, c.jumpTries = key, 0
 	c.scroll.JumpToKey(key)
 }
 
@@ -561,16 +557,11 @@ func (c *chatFinder) mark(key string, row ggui.Widget) ggui.Widget {
 
 // painted runs after each paint of the feed: once the turn a match is in
 // has been painted, the match is selected in it and brought into view.
+// Do not re-issue ScrollController.JumpToKey from Paint: ScrollController
+// defers its offset step via host.Post guarded by placeSeq, so calling
+// JumpToKey mid-Paint would cancel the in-flight jump.
 func (c *chatFinder) painted(dst *ggui.Canvas) {
 	defer func() { c.serial++ }()
-	if c.jump != "" {
-		if mk, ok := c.marks[c.jump]; (ok && mk.serial == c.serial) || c.jumpTries >= 6 {
-			c.jump = ""
-		} else {
-			c.jumpTries++
-			c.scroll.JumpToKey(c.jump)
-		}
-	}
 	p := c.pending
 	if p == nil {
 		return
@@ -583,11 +574,8 @@ func (c *chatFinder) painted(dst *ggui.Canvas) {
 			return
 		}
 	}
-	// Not painted yet, as the scroll goes to an estimate of where it is:
-	// a few frames more.
-	if c.tries++; c.tries < 6 {
-		c.scroll.JumpToKey(p.key)
-	} else {
+	// Wait while ScrollController.JumpToKey converges across frames.
+	if c.tries++; c.tries >= 10 {
 		c.pending = nil
 	}
 }

@@ -265,9 +265,9 @@ func (s *diffScrollState) painted(dst *ggui.Canvas) {
 		dst.RequestReveal(ggui.Rct(mk.at.Origin.Sub(ggui.Pt(0, room)), ggui.Sz(mk.at.Size.W, mk.at.Size.H+2*room)))
 		return
 	}
-	if s.jumpTries++; s.jumpTries < 6 {
-		s.scroll.JumpToKey(s.jumpKey)
-	} else {
+	// Wait while ScrollController.JumpToKey converges across frames;
+	// calling JumpToKey mid-Paint would cancel its deferred offset step.
+	if s.jumpTries++; s.jumpTries >= 10 {
 		s.jumpKey = ""
 	}
 }
