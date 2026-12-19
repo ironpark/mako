@@ -804,6 +804,13 @@ func (h *daemonMetaPromptHost) FSGlob(_ context.Context, pattern string) ([]stri
 	return metaprompt.GlobSandboxed(h.workDir, pattern)
 }
 
+func (h *daemonMetaPromptHost) FSGrep(ctx context.Context, req metaprompt.FSGrepRequest) (metaprompt.FSGrepResult, error) {
+	if h.workDir == "" {
+		return metaprompt.FSGrepResult{}, errors.New("mako.fs.grep requires a project directory")
+	}
+	return metaprompt.GrepSandboxed(ctx, h.workDir, req, h.d.codeSearchPool())
+}
+
 // --- Session host methods ---
 
 func (h *daemonMetaPromptHost) SessionInfo(_ context.Context) (metaprompt.SessionContext, error) {

@@ -56,6 +56,7 @@ A frozen `mako` object is available inside scripts, `{{...}}`, `{@const}`,
 - `await mako.git.log(opts?)` -> `[{ hash, shortHash, author, date, subject }]`. Pass a limit number or `{ limit, base, path }` (default 10, max 100).
 - `await mako.fs.read(path, opts?)` -> file text confined to the project root sandbox (pass `maxBytes` number or `{ maxBytes }`, default 256 KiB, max 1 MiB; symlinks escaping root and special files are blocked).
 - `await mako.fs.glob(pattern)` -> sorted array of project-relative regular file paths matching glob including `**` (max 500 results).
+- `await mako.fs.grep(patternOrOpts, opts?)` -> `{ matches, files, count, truncated, cached }` fast cached code search across the project root powered by `ggrep` (persistent mmap trigram index; pass `(pattern, opts?)` or `{ pattern, paths, types, typesNot, globs, fixedStrings, ignoreCase, caseSensitive, wordRegexp, hidden, noIgnore, context, before, after, maxMatches, maxPerFile, filesOnly }`; `.git` and paths outside the project root are blocked).
 - `await mako.session.info()` -> `{ sessionId, nodeId, agent, profile, model, project, branch }`
 - `await mako.session.recent(limit?)` -> recent turns `[{ role, text }]` (default 6, max 30).
 

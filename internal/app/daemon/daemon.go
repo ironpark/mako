@@ -34,6 +34,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/customactions"
+	"github.com/ironpark/mako/internal/dev/codesearch"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -188,8 +189,10 @@ type Daemon struct {
 	usage            *usage.Collector        // global account quota collector; see account_usage.go
 	analytics        *usage.AnalyticsScanner // time-bucketed usage analytics scanner; see account_usage.go
 	agentUI          *agentstore.Store       // the blocks agents show; see agent_ui.go
-	uiWatched        onceSet                 // the sessions whose end closes their blocks
-	mcp              *mcpresolver.Resolver   // nil without a configuration directory
+	codeSearchMu     sync.Mutex
+	codeSearch       *codesearch.Pool      // shared cached ggrep index pool for Code Mode & Meta Prompts
+	uiWatched        onceSet               // the sessions whose end closes their blocks
+	mcp              *mcpresolver.Resolver // nil without a configuration directory
 	projectAgents    projectAgents
 
 	// repoTrust keeps the command files of repositories the user trusts,
@@ -518,6 +521,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// are detached: a session one of them opens is detached with the rest.
 	defer d.sessionSSHAgents.closeAll()
 	defer d.forwards.closeAll()
+	defer d.closeCodeSearch()
 	defer d.requests.closeAndWait()
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err

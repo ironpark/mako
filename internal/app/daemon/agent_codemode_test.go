@@ -760,3 +760,107 @@ func TestAgentCodeModeRunScriptFileAndSecurity(t *testing.T) {
 	expectRejected("symlink to .env", runMakoScriptArgs{File: "scripts/sneaky.ts"})
 	expectRejected("oversized script", runMakoScriptArgs{File: "scripts/huge.ts"})
 }
+
+func TestCodeModeFSGrepCachedExplorationAndSandbox(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	defer d.closeCodeSearch()
+	_ = d.updateConfigFile(func(c *config.Config) { c.AgentMCPMode = agentspec.MCPModeCode })
+	d.syncProjectAgents()
+	mcpClient := projectMCPClient(t, d, parent)
+	ctx := context.Background()
+
+	projectDir := parent.Info().GetProject()
+	pkgDir := filepath.Join(projectDir, "pkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "alpha.go"), []byte("package pkg\n\n// TODO: cached grep target\nfunc Alpha() string { return \"alpha\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "notes.md"), []byte("# Notes\nTODO: markdown note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. search_mako_api advertises mako.fs.grep with full TypeScript types.
+	apiRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolSearchMakoAPI,
+		Arguments: searchMakoAPIArgs{
+			Namespace: "fs",
+			Detail:    "full",
+		},
+	})
+	if err != nil || apiRes.IsError {
+		t.Fatalf("search_mako_api(fs) failed: err=%v res=%+v", err, apiRes)
+	}
+	var searchOut codemode.SearchResult
+	if err := json.Unmarshal([]byte(apiRes.Content[0].(*sdk.TextContent).Text), &searchOut); err != nil {
+		t.Fatalf("unmarshal SearchResult: %v", err)
+	}
+	if searchOut.MethodCount != 1 || !strings.Contains(searchOut.Declarations, "function grep(") || !strings.Contains(searchOut.Declarations, "cached: boolean") {
+		t.Fatalf("unexpected fs declarations:\n%s", searchOut.Declarations)
+	}
+
+	// 2. Multi-step Code Mode script calls mako.fs.grep with types + files_only and gets cached hits.
+	rawRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{
+			Code: `
+				const goHits = await mako.fs.grep({ pattern: "TODO", types: ["go"], context: 1 });
+				const allFiles = await mako.fs.grep({ pattern: "TODO", files_only: true });
+				return {
+					goCount: goHits.count,
+					goPath: goHits.matches[0]?.path,
+					goLine: goHits.matches[0]?.line,
+					goAfter: goHits.matches[0]?.after?.length ?? 0,
+					goCached: goHits.cached,
+					allFiles: allFiles.files,
+					allCached: allFiles.cached,
+				};
+			`,
+		},
+	})
+	if err != nil || rawRes.IsError {
+		t.Fatalf("run_mako_script(fs.grep) failed: err=%v res=%+v", err, rawRes)
+	}
+	var runOut codemode.RunResult
+	if err := json.Unmarshal([]byte(rawRes.Content[0].(*sdk.TextContent).Text), &runOut); err != nil {
+		t.Fatalf("unmarshal RunResult: %v", err)
+	}
+	var out struct {
+		GoCount   int      `json:"goCount"`
+		GoPath    string   `json:"goPath"`
+		GoLine    int      `json:"goLine"`
+		GoAfter   int      `json:"goAfter"`
+		GoCached  bool     `json:"goCached"`
+		AllFiles  []string `json:"allFiles"`
+		AllCached bool     `json:"allCached"`
+	}
+	if err := json.Unmarshal(runOut.Value, &out); err != nil {
+		t.Fatalf("unmarshal fs.grep output: %v (%s)", err, string(runOut.Value))
+	}
+	if out.GoCount != 1 || out.GoPath != "pkg/alpha.go" || out.GoLine != 3 || out.GoAfter != 1 || !out.GoCached || !out.AllCached ||
+		!slices.Equal(out.AllFiles, []string{"pkg/alpha.go", "pkg/notes.md"}) {
+		t.Fatalf("unexpected mako.fs.grep result: %+v", out)
+	}
+
+	// 3. Sandbox escape path is rejected cleanly with permission_denied.
+	escRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{
+			Code: `return await mako.fs.grep({ pattern: "root", paths: ["../"] });`,
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected transport error on escape test: %v", err)
+	}
+	if !escRes.IsError {
+		t.Fatalf("expected sandbox escape error, got ok: %+v", escRes)
+	}
+	var escOut codemode.RunResult
+	if err := json.Unmarshal([]byte(escRes.Content[0].(*sdk.TextContent).Text), &escOut); err != nil {
+		t.Fatalf("unmarshal escape RunResult: %v", err)
+	}
+	if escOut.Error == nil || escOut.Error.Kind != codemode.ErrPermissionDeniedKind {
+		t.Fatalf("escape error = %+v, want ErrPermissionDeniedKind", escOut.Error)
+	}
+}

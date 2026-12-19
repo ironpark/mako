@@ -147,6 +147,7 @@ func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []
 				placeholderOption{Name: `await mako.git.log()`, About: T("Read recent Git commits"), Color: localColor},
 				placeholderOption{Name: `await mako.fs.read("")`, About: T("Read a project file"), Color: localColor},
 				placeholderOption{Name: `await mako.fs.glob("*")`, About: T("List project files matching a glob"), Color: localColor},
+				placeholderOption{Name: `await mako.fs.grep("")`, About: T("Search project files with cached grep"), Color: localColor},
 				placeholderOption{Name: `await mako.session.info()`, About: T("Inspect the current session"), Color: localColor},
 				placeholderOption{Name: `await mako.use("", {})`, About: T("Compose another meta prompt"), Color: localColor},
 				placeholderOption{Name: `mako.status("")`, About: T("Stream a live progress message"), Color: localColor},

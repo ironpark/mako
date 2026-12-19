@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ironpark/qngg"
+
+	"github.com/ironpark/mako/internal/dev/codesearch"
 )
 
 const (
@@ -31,6 +33,11 @@ const (
 	DefaultFSReadMaxBytes = 256 << 10
 	MaxFSReadBytes        = 1 << 20
 	MaxFSGlobResults      = 500
+
+	// DefaultFSGrepMaxMatches and MaxFSGrepMatches bound mako.fs.grep calls.
+	DefaultFSGrepMaxMatches = codesearch.DefaultMaxMatches
+	MaxFSGrepMatches        = codesearch.MaxMatchesLimit
+	MaxFSGrepContext        = codesearch.MaxContextLines
 
 	// DefaultSessionRecentLimit and MaxSessionRecentLimit bound mako.session.recent calls.
 	DefaultSessionRecentLimit = 6
@@ -297,6 +304,62 @@ type SessionTurn struct {
 	Text string `json:"text"`
 }
 
+// FSGrepRequest configures mako.fs.grep.
+type FSGrepRequest struct {
+	Pattern       string   `json:"pattern"`
+	Paths         []string `json:"paths,omitempty"`
+	Types         []string `json:"types,omitempty"`
+	TypesNot      []string `json:"typesNot,omitempty"`
+	Globs         []string `json:"globs,omitempty"`
+	FixedStrings  bool     `json:"fixedStrings,omitempty"`
+	IgnoreCase    bool     `json:"ignoreCase,omitempty"`
+	CaseSensitive bool     `json:"caseSensitive,omitempty"`
+	WordRegexp    bool     `json:"wordRegexp,omitempty"`
+	Hidden        bool     `json:"hidden,omitempty"`
+	NoIgnore      bool     `json:"noIgnore,omitempty"`
+	Context       int      `json:"context,omitempty"`
+	Before        int      `json:"before,omitempty"`
+	After         int      `json:"after,omitempty"`
+	MaxMatches    int      `json:"maxMatches,omitempty"`
+	MaxPerFile    int      `json:"maxPerFile,omitempty"`
+	FilesOnly     bool     `json:"filesOnly,omitempty"`
+}
+
+// ToCodesearch converts FSGrepRequest into a codesearch.Request.
+func (r FSGrepRequest) ToCodesearch() codesearch.Request {
+	return codesearch.Request{
+		Pattern:       r.Pattern,
+		Paths:         r.Paths,
+		Types:         r.Types,
+		TypesNot:      r.TypesNot,
+		Globs:         r.Globs,
+		FixedStrings:  r.FixedStrings,
+		IgnoreCase:    r.IgnoreCase,
+		CaseSensitive: r.CaseSensitive,
+		WordRegexp:    r.WordRegexp,
+		Hidden:        r.Hidden,
+		NoIgnore:      r.NoIgnore,
+		Context:       r.Context,
+		Before:        r.Before,
+		After:         r.After,
+		MaxMatches:    r.MaxMatches,
+		MaxPerFile:    r.MaxPerFile,
+		FilesOnly:     r.FilesOnly,
+	}
+}
+
+// FSGrepContextLine is a non-matching context line around an FSGrepMatch.
+type FSGrepContextLine = codesearch.ContextLine
+
+// FSGrepSpan is a byte offset span within FSGrepMatch.Text.
+type FSGrepSpan = codesearch.Span
+
+// FSGrepMatch is a single matching line returned by mako.fs.grep.
+type FSGrepMatch = codesearch.Match
+
+// FSGrepResult is the structured result returned by mako.fs.grep.
+type FSGrepResult = codesearch.Result
+
 // Host connects meta prompt JavaScript (`mako.*`) to a live Mako node.
 type Host interface {
 	Agents(ctx context.Context, agentName string, refresh bool) (AgentCatalog, error)
@@ -310,6 +373,7 @@ type Host interface {
 
 	FSRead(ctx context.Context, path string, maxBytes int) (string, error)
 	FSGlob(ctx context.Context, pattern string) ([]string, error)
+	FSGrep(ctx context.Context, req FSGrepRequest) (FSGrepResult, error)
 
 	SessionInfo(ctx context.Context) (SessionContext, error)
 	SessionRecent(ctx context.Context, limit int) ([]SessionTurn, error)
@@ -950,6 +1014,24 @@ const makoPreludeJS = `const [mako, __makoReportErr, __makoFinish] = (() => {
       }
       return JSON.parse(await __callHost("fs.glob", JSON.stringify({ pattern })));
     },
+    async grep(patternOrOpts, opts) {
+      let req;
+      if (typeof patternOrOpts === "string") {
+        if (opts !== undefined && opts !== null) {
+          if (typeof opts !== "object" || Array.isArray(opts)) {
+            throw new TypeError("mako.fs.grep expects an options object");
+          }
+          req = Object.assign({}, opts, { pattern: patternOrOpts });
+        } else {
+          req = { pattern: patternOrOpts };
+        }
+      } else if (patternOrOpts && typeof patternOrOpts === "object" && !Array.isArray(patternOrOpts)) {
+        req = Object.assign({}, patternOrOpts);
+      } else {
+        throw new TypeError("mako.fs.grep expects a pattern string or options object");
+      }
+      return JSON.parse(await __callHost("fs.grep", JSON.stringify(req)));
+    },
   });
 
   const session = Object.freeze({
@@ -1375,6 +1457,45 @@ func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]
 			res = []string{}
 		} else if len(res) > MaxFSGlobResults {
 			res = res[:MaxFSGlobResults]
+		}
+		return json.Marshal(res)
+	case "fs.grep":
+		var req FSGrepRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, fmt.Errorf("mako.fs.grep: %w", err)
+		}
+		if req.Pattern == "" {
+			return nil, errors.New("mako.fs.grep: pattern is required")
+		}
+		if req.MaxMatches <= 0 {
+			req.MaxMatches = DefaultFSGrepMaxMatches
+		} else if req.MaxMatches > MaxFSGrepMatches {
+			req.MaxMatches = MaxFSGrepMatches
+		}
+		if req.Context < 0 {
+			req.Context = 0
+		} else if req.Context > MaxFSGrepContext {
+			req.Context = MaxFSGrepContext
+		}
+		if req.Before < 0 {
+			req.Before = 0
+		} else if req.Before > MaxFSGrepContext {
+			req.Before = MaxFSGrepContext
+		}
+		if req.After < 0 {
+			req.After = 0
+		} else if req.After > MaxFSGrepContext {
+			req.After = MaxFSGrepContext
+		}
+		res, err := host.FSGrep(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if res.Matches == nil {
+			res.Matches = []FSGrepMatch{}
+		}
+		if res.Files == nil {
+			res.Files = []string{}
 		}
 		return json.Marshal(res)
 	case "session.info":

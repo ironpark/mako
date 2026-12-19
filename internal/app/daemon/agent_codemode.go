@@ -14,6 +14,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/codemode"
+	"github.com/ironpark/mako/internal/dev/codesearch"
 	"github.com/ironpark/mako/internal/plugin"
 )
 
@@ -599,6 +600,18 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 
+		// --- fs (Code Mode cached code exploration) ---
+		makeAgentTool("fs", "grep", "",
+			"Fast cached project code search powered by ggrep (SIMD regex/literal search with persistent mmap trigram index).",
+			toolSpecOpts{
+				readOnly: true,
+				notes:    "Confined to the session's project directory (.git always excluded). Uses smart-case by default; pass types, paths, or negative globs to stay on the cached trigram index.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in codesearch.Request) (codesearch.Result, error) {
+				return d.mcpFSGrep(ctx, peer, in)
+			},
+		),
+
 		// --- plugins (Code Mode bridge) ---
 		makeAgentTool("plugins", "list", "",
 			"List plugin tools enabled and usable in this session's scope.",
@@ -620,6 +633,49 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 	}
+}
+
+func (d *Daemon) codeSearchPool() *codesearch.Pool {
+	d.codeSearchMu.Lock()
+	defer d.codeSearchMu.Unlock()
+	if d.codeSearch != nil {
+		return d.codeSearch
+	}
+	cacheDir := ""
+	if d.dir != "" {
+		cacheDir = filepath.Join(d.dir, "cache", "ggrep")
+	}
+	d.codeSearch = codesearch.NewPool(codesearch.PoolConfig{CacheDir: cacheDir})
+	return d.codeSearch
+}
+
+func (d *Daemon) closeCodeSearch() {
+	d.codeSearchMu.Lock()
+	pool := d.codeSearch
+	d.codeSearch = nil
+	d.codeSearchMu.Unlock()
+	if pool != nil {
+		_ = pool.Close()
+	}
+}
+
+func (d *Daemon) mcpFSGrep(ctx context.Context, peer *agentPeer, in codesearch.Request) (codesearch.Result, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return codesearch.Result{}, err
+	}
+	projectDir := strings.TrimSpace(s.Info().GetProject())
+	if projectDir == "" {
+		return codesearch.Result{}, errors.New("session has no project directory")
+	}
+	res, err := d.codeSearchPool().Search(ctx, projectDir, in)
+	if err != nil {
+		if errors.Is(err, codesearch.ErrPathDenied) {
+			return codesearch.Result{}, fmt.Errorf("%w: %v", codemode.ErrPermissionDenied, err)
+		}
+		return codesearch.Result{}, err
+	}
+	return res, nil
 }
 
 func (d *Daemon) mcpSendMessage(ctx context.Context, peer *agentPeer, in sendMessageArgs) (agentMessage, error) {
@@ -753,7 +809,7 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        toolRunMakoScript,
-		Description: "Run an async JavaScript/TypeScript script (inline `code` or a `.js`/`.ts` `file` in the project directory, with optional `args` exposed as `mako.args`) against `mako.*` (agents, messages, layout, ui, browser, meta, clients, secrets, plugins). Full JS/TS syntax is supported—helper `function`/`async function` declarations, `class`, TS types, `try/catch`, loops, `Map`/`Set`, and `return`. Prefer composing multi-step pipelines in one script instead of one-call turns: chain steps with top-level `await`, fan out with `Promise.all` or `mako.map()`, retry transient steps with `mako.retry()`, wait for page/UI state with `mako.sleep()` or `mako.waitFor()`, filter/summarize large outputs in JS, and `return` compact JSON. `console.log()` / `mako.log()` lines are returned even on error. Screenshots from `mako.browser.screenshot()` attach as images automatically when returned or passed to `mako.attachImage(handle)`. Use `search_mako_api` to inspect available methods.",
+		Description: "Run an async JavaScript/TypeScript script (inline `code` or a `.js`/`.ts` `file` in the project directory, with optional `args` exposed as `mako.args`) against `mako.*` (agents, messages, fs, layout, ui, browser, meta, clients, secrets, plugins). Full JS/TS syntax is supported—helper `function`/`async function` declarations, `class`, TS types, `try/catch`, loops, `Map`/`Set`, and `return`. Prefer composing multi-step pipelines in one script instead of one-call turns: explore code quickly with cached `mako.fs.grep()`, chain steps with top-level `await`, fan out with `Promise.all` or `mako.map()`, retry transient steps with `mako.retry()`, wait for page/UI state with `mako.sleep()` or `mako.waitFor()`, filter/summarize large outputs in JS, and `return` compact JSON. `console.log()` / `mako.log()` lines are returned even on error. Screenshots from `mako.browser.screenshot()` attach as images automatically when returned or passed to `mako.attachImage(handle)`. Use `search_mako_api` to inspect available methods.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in runMakoScriptArgs) (*sdk.CallToolResult, any, error) {
 		if _, err := d.projectCaller(peer); err != nil {
 			return nil, nil, err

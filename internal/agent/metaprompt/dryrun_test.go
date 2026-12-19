@@ -31,6 +31,7 @@ func TestDryRunHostNilBase(t *testing.T) {
 		"const log = await mako.git.log();\n" +
 		"const f = await mako.fs.read('a.go');\n" +
 		"const g = await mako.fs.glob('*.go');\n" +
+		"const gr = await mako.fs.grep('TODO');\n" +
 		"const info = await mako.session.info();\n" +
 		"const rec = await mako.session.recent();\n" +
 		"mako.status('working');\n" +
@@ -42,7 +43,7 @@ func TestDryRunHostNilBase(t *testing.T) {
 		"const tr = await mako.tool('custom', { a: 1 });\n" +
 		"const u = await mako.use('sub', { x: 1 });\n" +
 		"```\n" +
-		"{{agents.agents.length}}|{{st.clean}}|{{diff}}|{{log.length}}|{{f}}|{{g.length}}|{{info.sessionId}}|{{rec.length}}|{{sp.sessionId}}|{{ans}}|{{pick}}|{{yes}}|{{score.label}}|{{tr.dryRun}}|{{u}}"
+		"{{agents.agents.length}}|{{st.clean}}|{{diff}}|{{log.length}}|{{f}}|{{g.length}}|{{gr.count}}|{{info.sessionId}}|{{rec.length}}|{{sp.sessionId}}|{{ans}}|{{pick}}|{{yes}}|{{score.label}}|{{tr.dryRun}}|{{u}}"
 
 	m, err := Parse("dry-nil", []byte(src))
 	if err != nil {
@@ -53,13 +54,13 @@ func TestDryRunHostNilBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandWith: %v", err)
 	}
-	want := "0|true||0||0||0|dry-run-session|[dry-run ask]|alpha|true|Low|true|[dry-run use: sub]"
+	want := "0|true||0||0|0||0|dry-run-session|[dry-run ask]|alpha|true|Low|true|[dry-run use: sub]"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 	trace := dry.Trace()
-	if len(trace) != 16 {
-		t.Fatalf("trace len = %d, want 16: %+v", len(trace), trace)
+	if len(trace) != 17 {
+		t.Fatalf("trace len = %d, want 17: %+v", len(trace), trace)
 	}
 	for i, tr := range trace {
 		if !tr.Stubbed {
@@ -72,18 +73,20 @@ func TestDryRunHostDelegatesReadOnlyAndStubsSideEffects(t *testing.T) {
 	base := &fakeHost{
 		gitStatus: GitStatus{Branch: "main", Clean: true},
 		fsFiles:   map[string]string{"go.mod": "module example"},
+		grepOut:   FSGrepResult{Matches: []FSGrepMatch{{Path: "go.mod", Line: 1, Text: "module example"}}, Files: []string{"go.mod"}, Count: 1, Cached: true},
 	}
 	dry := NewDryRunHost(base)
 
 	src := "```js run\n" +
 		"const st = await mako.git.status();\n" +
 		"const mod = await mako.fs.read('go.mod');\n" +
+		"const hits = await mako.fs.grep('module', { paths: ['go.mod'] });\n" +
 		"const sp = await mako.spawn('claude', 'run');\n" +
 		"const ans = await mako.ask('hi');\n" +
 		"const toolRes = await mako.tool('danger', {});\n" +
 		"const u = await mako.use('nested');\n" +
 		"```\n" +
-		"{{st.branch}}|{{mod}}|{{sp.sessionId}}|{{ans}}|{{toolRes.dryRun}}|{{u}}"
+		"{{st.branch}}|{{mod}}|{{hits.count}}|{{sp.sessionId}}|{{ans}}|{{toolRes.dryRun}}|{{u}}"
 
 	m, err := Parse("dry-base", []byte(src))
 	if err != nil {
@@ -93,7 +96,7 @@ func TestDryRunHostDelegatesReadOnlyAndStubsSideEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandWith: %v", err)
 	}
-	if got != "main|module example|dry-run-session|[dry-run ask]|true|[dry-run use: nested]" {
+	if got != "main|module example|1|dry-run-session|[dry-run ask]|true|[dry-run use: nested]" {
 		t.Fatalf("got %q", got)
 	}
 	if len(base.spawns) != 0 || len(base.asks) != 0 || len(base.tools) != 0 || len(base.useCalls) != 0 {
@@ -101,13 +104,13 @@ func TestDryRunHostDelegatesReadOnlyAndStubsSideEffects(t *testing.T) {
 			len(base.spawns), len(base.asks), len(base.tools), len(base.useCalls))
 	}
 	trace := dry.Trace()
-	if len(trace) != 6 {
+	if len(trace) != 7 {
 		t.Fatalf("trace len = %d", len(trace))
 	}
-	if trace[0].Stubbed || trace[1].Stubbed {
-		t.Fatalf("read-only calls should not be stubbed: %+v", trace[:2])
+	if trace[0].Stubbed || trace[1].Stubbed || trace[2].Stubbed || trace[2].Method != "mako.fs.grep" {
+		t.Fatalf("read-only calls should not be stubbed: %+v", trace[:3])
 	}
-	for _, tr := range trace[2:] {
+	for _, tr := range trace[3:] {
 		if !tr.Stubbed {
 			t.Fatalf("side-effectful/non-aware call %s should be stubbed", tr.Method)
 		}

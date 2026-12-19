@@ -652,6 +652,7 @@ export default {
 			"const log = await mako.git.log(5);\n" +
 			"const content = await mako.fs.read('hello.txt');\n" +
 			"const files = await mako.fs.glob('**/*.go');\n" +
+			"const grepRes = await mako.fs.grep('second line', { fixedStrings: true });\n" +
 			"const sess = await mako.session.info();\n" +
 			"const toolRes = await mako.tool('metatest:greet', { who: 'v2' });\n" +
 			"const cat = await mako.agents();\n" +
@@ -662,6 +663,8 @@ export default {
 			"  commits: log.map(c => c.subject),\n" +
 			"  readOK: content.includes('second line'),\n" +
 			"  glob: files,\n" +
+			"  grepFiles: grepRes.files,\n" +
+			"  grepCached: grepRes.cached,\n" +
 			"  agent: sess.agent,\n" +
 			"  tool: toolRes.greeting,\n" +
 			"  allowMP: cl.allowMetaPrompt,\n" +
@@ -676,17 +679,19 @@ export default {
 		t.Fatalf("mode = %q, want workflow", ev.GetMode())
 	}
 	var got struct {
-		Branch  string   `json:"branch"`
-		Clean   bool     `json:"clean"`
-		Changed []string `json:"changed"`
-		HasDiff bool     `json:"hasDiff"`
-		Commits []string `json:"commits"`
-		ReadOK  bool     `json:"readOK"`
-		Glob    []string `json:"glob"`
-		Agent   string   `json:"agent"`
-		Tool    string   `json:"tool"`
-		AllowMP bool     `json:"allowMP"`
-		Profs   []string `json:"profs"`
+		Branch     string   `json:"branch"`
+		Clean      bool     `json:"clean"`
+		Changed    []string `json:"changed"`
+		HasDiff    bool     `json:"hasDiff"`
+		Commits    []string `json:"commits"`
+		ReadOK     bool     `json:"readOK"`
+		Glob       []string `json:"glob"`
+		GrepFiles  []string `json:"grepFiles"`
+		GrepCached bool     `json:"grepCached"`
+		Agent      string   `json:"agent"`
+		Tool       string   `json:"tool"`
+		AllowMP    bool     `json:"allowMP"`
+		Profs      []string `json:"profs"`
 	}
 	if err := json.Unmarshal([]byte(ev.GetOutput()), &got); err != nil {
 		t.Fatalf("unmarshal host-all output %q: %v", ev.GetOutput(), err)
@@ -694,6 +699,7 @@ export default {
 	if got.Branch != "main" || got.Clean || !slices.Equal(got.Changed, []string{"hello.txt"}) ||
 		!got.HasDiff || !slices.Equal(got.Commits, []string{"initial commit"}) ||
 		!got.ReadOK || !slices.Equal(got.Glob, []string{"sub/code.go"}) ||
+		!slices.Equal(got.GrepFiles, []string{"hello.txt"}) || !got.GrepCached ||
 		got.Agent != "claude" || got.Tool != "hi v2" || got.AllowMP ||
 		!slices.Equal(got.Profs, []string{"manual-only=false", "auto=true"}) {
 		t.Fatalf("unexpected host-all result: %+v", got)
@@ -727,6 +733,13 @@ export default {
 		Source:     []byte("```js\nawait mako.fs.read('../etc/passwd');\n```\n"),
 	}, nil); err == nil {
 		t.Fatal("expected sandbox escape rejection in mako.fs.read")
+	}
+	if _, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: repo,
+		Name:       "fs-grep-escape",
+		Source:     []byte("```js\nawait mako.fs.grep('root', { paths: ['../etc'] });\n```\n"),
+	}, nil); err == nil {
+		t.Fatal("expected sandbox escape rejection in mako.fs.grep")
 	}
 
 	// 4. Dry-Run stubs side-effectful calls, runs read-only git/fs, records Trace, and does NOT emit events.

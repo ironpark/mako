@@ -1,6 +1,7 @@
 package metaprompt
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,32 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/ironpark/mako/internal/dev/codesearch"
 )
+
+var (
+	defaultGrepPoolOnce sync.Once
+	defaultGrepPool     *codesearch.Pool
+)
+
+func sharedGrepPool() *codesearch.Pool {
+	defaultGrepPoolOnce.Do(func() {
+		defaultGrepPool = codesearch.NewPool(codesearch.PoolConfig{})
+	})
+	return defaultGrepPool
+}
+
+// GrepSandboxed searches files inside root using github.com/ironpark/ggrep with
+// the persistent trigram index cache enabled. When pool is nil, a shared
+// package-level pool is used.
+func GrepSandboxed(ctx context.Context, root string, req FSGrepRequest, pool *codesearch.Pool) (FSGrepResult, error) {
+	if pool == nil {
+		pool = sharedGrepPool()
+	}
+	return pool.Search(ctx, root, req.ToCodesearch())
+}
 
 // foldCase matches repotrust's convention for case-insensitive macOS/Windows filesystems.
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"

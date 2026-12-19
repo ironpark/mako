@@ -587,9 +587,12 @@ Mode changes apply live to running sessions via `notifications/tools/list_change
 
 ### `mako.*` namespaces & multimodal attachments
 
-All built-in MCP tools and enabled plugin tools map onto `mako.*` through a
-single unified daemon registry (`agents.*`, `messages.*`, `layout.*`, `ui.*`,
-`browser.*`, `meta.*`, `clients.*`, `secrets.request`, `plugins.{list,call}`).
+All built-in MCP tools, Code Mode exploration helpers, and enabled plugin tools
+map onto `mako.*` through a single unified daemon registry (`agents.*`,
+`messages.*`, `fs.grep`, `layout.*`, `ui.*`, `browser.*`, `meta.*`,
+`clients.*`, `secrets.request`, `plugins.{list,call}`). `mako.fs.grep` runs
+fast cached code search inside the session's project directory via `ggrep`
+(persistent mmap trigram index, `.git` and out-of-root paths excluded).
 
 `mako.browser.screenshot()` keeps raw PNG bytes on the Go host side (capped at
 4 images / 16 MiB per run) and returns a lightweight handle

@@ -1859,6 +1859,7 @@ var catalogKo = gguii18n.Catalog{
 		"Read recent Git commits":                                          "최근 Git 커밋 로그 조회",
 		"Read a project file":                                              "프로젝트 파일 읽기",
 		"List project files matching a glob":                               "글롭 패턴과 일치하는 프로젝트 파일 나열",
+		"Search project files with cached grep":                            "캐시된 grep으로 프로젝트 파일 검색",
 		"Inspect the current session":                                      "현재 세션 정보 조회",
 		"Compose another meta prompt":                                      "다른 메타 프롬프트 합성",
 		"Stream a live progress message":                                   "실시간 진행 상태 메시지 전송",

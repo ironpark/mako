@@ -29,8 +29,11 @@ type fakeHost struct {
 
 	fsReads []fsReadCall
 	fsGlobs []string
+	fsGreps []FSGrepRequest
 	fsFiles map[string]string
 	globOut []string
+	grepOut FSGrepResult
+	grepFn  func(context.Context, FSGrepRequest) (FSGrepResult, error)
 
 	sessionInfo   SessionContext
 	sessionLimits []int
@@ -174,6 +177,18 @@ func (f *fakeHost) FSGlob(_ context.Context, pattern string) ([]string, error) {
 	return out, nil
 }
 
+func (f *fakeHost) FSGrep(ctx context.Context, req FSGrepRequest) (FSGrepResult, error) {
+	f.mu.Lock()
+	f.fsGreps = append(f.fsGreps, req)
+	fn := f.grepFn
+	out := f.grepOut
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, req)
+	}
+	return out, nil
+}
+
 func (f *fakeHost) SessionInfo(_ context.Context) (SessionContext, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -233,6 +248,9 @@ args:
 		"const content = await mako.fs.read('README.md', 1024);\n" +
 		"const content2 = await mako.fs.read('README.md', { maxBytes: 99999999 });\n" +
 		"const files = await mako.fs.glob('**/*.go');\n" +
+		"const g1 = await mako.fs.grep('TODO');\n" +
+		"const g2 = await mako.fs.grep('TODO', { types: ['go'], maxMatches: 99999, context: 99 });\n" +
+		"const g3 = await mako.fs.grep({ pattern: 'FIXME', filesOnly: true });\n" +
 		"const sess = await mako.session.info();\n" +
 		"const recent = await mako.session.recent(999);\n" +
 		"const recentDefault = await mako.session.recent();\n" +
@@ -243,7 +261,7 @@ args:
 		"```\n" +
 		"AllowMP={{catalog.agents[0].allowMetaPrompt}}:{{catalog.agents[0].profiles[0].allowMetaPrompt}}\n" +
 		"Git={{st.branch}}:{{st.files[0].path}}:{{diff}}:{{commits[0].shortHash}}\n" +
-		"FS={{content}}:{{content2}}:{{files.join(',')}}\n" +
+		"FS={{content}}:{{content2}}:{{files.join(',')}}:{{g1.count}}:{{g2.cached}}:{{g3.files.join(',')}}\n" +
 		"Sess={{sess.sessionId}}:{{recent[0].role}}:{{recentDefault.length}}\n" +
 		"Tool={{toolRes.tool}}:{{toolRes.ok}}\n" +
 		"UseJS={{usedJS}}\n" +
@@ -275,6 +293,12 @@ args:
 		gitCommits: []GitCommit{{Hash: "abcdef123456", ShortHash: "abcdef1", Subject: "init"}},
 		fsFiles:    map[string]string{"README.md": "hello"},
 		globOut:    []string{"a.go", "b.go"},
+		grepOut: FSGrepResult{
+			Matches: []FSGrepMatch{{Path: "a.go", Line: 3, Text: "// TODO"}},
+			Files:   []string{"a.go"},
+			Count:   1,
+			Cached:  true,
+		},
 		sessionInfo: SessionContext{
 			SessionID: "s-42",
 			NodeID:    "n1",
@@ -290,7 +314,7 @@ args:
 	want := strings.Join([]string{
 		"AllowMP=true:true",
 		"Git=feat/v2:a.go:+added:abcdef1",
-		"FS=hello:hello:a.go,b.go",
+		"FS=hello:hello:a.go,b.go:1:true:a.go",
 		"Sess=s-42:user:1",
 		"Tool=lint:true",
 		"UseJS=used:helper(ship)",
@@ -310,6 +334,12 @@ args:
 	}
 	if len(host.fsReads) != 2 || host.fsReads[0].MaxBytes != 1024 || host.fsReads[1].MaxBytes != MaxFSReadBytes {
 		t.Fatalf("fsReads = %+v", host.fsReads)
+	}
+	if len(host.fsGreps) != 3 ||
+		host.fsGreps[0].Pattern != "TODO" || host.fsGreps[0].MaxMatches != DefaultFSGrepMaxMatches ||
+		host.fsGreps[1].MaxMatches != MaxFSGrepMatches || host.fsGreps[1].Context != MaxFSGrepContext || !slices.Equal(host.fsGreps[1].Types, []string{"go"}) ||
+		host.fsGreps[2].Pattern != "FIXME" || !host.fsGreps[2].FilesOnly {
+		t.Fatalf("fsGreps = %+v", host.fsGreps)
 	}
 	if !slices.Equal(host.sessionLimits, []int{MaxSessionRecentLimit, DefaultSessionRecentLimit}) {
 		t.Fatalf("sessionLimits = %v", host.sessionLimits)

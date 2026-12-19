@@ -248,6 +248,29 @@ func (d *DryRunHost) FSGlob(ctx context.Context, pattern string) ([]string, erro
 	return res, err
 }
 
+func (d *DryRunHost) FSGrep(ctx context.Context, req FSGrepRequest) (FSGrepResult, error) {
+	start := time.Now()
+	summary := req.Pattern
+	if len(req.Paths) > 0 {
+		summary += " in " + strings.Join(req.Paths, ",")
+	}
+	if len(req.Types) > 0 {
+		summary += " types=" + strings.Join(req.Types, ",")
+	}
+	idx := d.reserve("mako.fs.grep", summary, d.base == nil)
+	if d.base == nil {
+		d.finish(idx, start)
+		return FSGrepResult{Matches: []FSGrepMatch{}, Files: []string{}}, nil
+	}
+	res, err := d.base.FSGrep(ctx, req)
+	if err == nil {
+		d.finishWithSummary(idx, fmt.Sprintf("%s (%d hits)", summary, res.Count), start)
+	} else {
+		d.finish(idx, start)
+	}
+	return res, err
+}
+
 func (d *DryRunHost) SessionInfo(ctx context.Context) (SessionContext, error) {
 	start := time.Now()
 	idx := d.reserve("mako.session.info", "", d.base == nil)
