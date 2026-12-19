@@ -93,6 +93,7 @@ type strictGUIPrefs struct {
 	UIScale                 int                         `json:"ui_scale,omitempty"`
 	UIFont                  string                      `json:"ui_font,omitempty"`
 	CodeFont                string                      `json:"code_font,omitempty"`
+	ChatFontSize            float64                     `json:"chat_font_size,omitempty"`
 	ChatMaxWidth            int                         `json:"chat_max_width,omitempty"`
 	CompactChat             bool                        `json:"compact_chat,omitempty"`
 	ToolActivity            string                      `json:"tool_activity,omitempty"`
@@ -279,6 +280,13 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 			Field:   "sleep_after",
 			Line:    findKeyLine(data, "sleep_after"),
 			Message: fmt.Sprintf("sleep_after (%d) cannot be negative", gp.SleepAfter),
+		})
+	}
+	if gp.ChatFontSize < 0 {
+		diags = append(diags, Diagnostic{
+			Field:   "chat_font_size",
+			Line:    findKeyLine(data, "chat_font_size"),
+			Message: fmt.Sprintf("chat_font_size (%v) cannot be negative", gp.ChatFontSize),
 		})
 	}
 	if gp.FontSize < 0 {

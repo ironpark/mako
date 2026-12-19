@@ -45,6 +45,7 @@ func TestUIScaleAndFontPrefsPersistenceAndNormalize(t *testing.T) {
 
 	p := defaultPrefs()
 	p.UIScale = 125
+	p.ChatFontSize = 18
 	p.UIFont = "  Inter  "
 	p.TerminalFont = "  JetBrains Mono  "
 	p = p.normalized()
@@ -55,6 +56,9 @@ func TestUIScaleAndFontPrefsPersistenceAndNormalize(t *testing.T) {
 		t.Fatalf("savePrefs: %v", err)
 	}
 	loaded := loadPrefs()
+	if loaded.ChatFontSize != 18 || loaded.FontSize != p.FontSize {
+		t.Fatalf("loaded chat size %v, terminal size %v", loaded.ChatFontSize, loaded.FontSize)
+	}
 	if loaded.UIScale != 125 || loaded.UIFont != "Inter" || loaded.TerminalFont != "JetBrains Mono" {
 		t.Fatalf("loaded = (%d, %q, %q), want (125, Inter, JetBrains Mono)", loaded.UIScale, loaded.UIFont, loaded.TerminalFont)
 	}
@@ -277,6 +281,9 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 
 	// Verify Appearance controls exist in the accessibility tree.
 	sem := p.Semantics()
+	if _, ok := p.Find("Chat font size"); !ok {
+		t.Fatal("missing chat font size control")
+	}
 	if _, ok := sem.Find(ggui.RoleSlider, "UI scale"); !ok {
 		t.Fatal("missing UI scale slider in Appearance settings")
 	}

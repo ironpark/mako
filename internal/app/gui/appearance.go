@@ -39,6 +39,7 @@ func appearanceSettings(m *model) ggui.Widget {
 			turn.Update(m.Prefs, func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() })
 		},
 	)
+	chatSize := prefField(m, func(p *prefs) *float64 { return &p.ChatFontSize })
 	chatWidth := ggui.Bind(
 		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).ChatMaxWidth) },
 		func(turn ggui.UI, v float64) {
@@ -111,6 +112,12 @@ func appearanceSettings(m *model) ggui.Widget {
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
 				row(T("Tool activity"), T("Choose how much tool activity appears in chat. Change it temporarily from the chat menu."),
 					widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(200)),
+				row(T("Chat font size"), T("Base text size for conversations and the message box, before UI scaling."),
+					widget.Row(
+						widget.Box(ui.NumberInput(chatSize).Range(minFontSize, maxFontSize).Step(1).Name(T("Chat font size"))).Width(140),
+						ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(chatSize, defaultChatFontSize) }).Ghost().
+							BindDisabled(ggui.Map(chatSize, func(v float64) bool { return v == defaultChatFontSize })),
+					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Maximum chat width"), T("Limit the width of the conversation and message box in pixels, including side margins."),
 					widget.Row(
 						widget.Box(ui.NumberInput(chatWidth).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(140),

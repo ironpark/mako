@@ -814,6 +814,51 @@ func TestChatStartsBelowItsFloatingControls(t *testing.T) {
 	}
 }
 
+func TestChatFontSizeRelayout(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.layout.Selected, "s")
+	state := m.chatState("s")
+	state.loading = true
+	signal.Set(state.draft, "keep this draft")
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
+		Messages: []*protocol.ChatMessage{{Role: "user", Text: "Question"}, {Role: "assistant", Text: "Answer"}}}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return ggui.Provide(ggui.TextScaleKey, 1.25, chatView(m, "s", 1)) }, ggui.Sz(900, 700))
+	defer p.Close()
+	heights := func() [3]float64 {
+		p.Frame()
+		p.Frame()
+		var h [3]float64
+		for i, name := range []string{"Question", "Answer", T("Message")} {
+			role := ggui.RoleText
+			if i == 2 {
+				role = ggui.RoleTextField
+			}
+			n, ok := p.Semantics().Find(role, name)
+			if !ok {
+				t.Fatalf("missing %s: %s", name, p.Semantics().String())
+			}
+			h[i] = n.Rect.Size.H
+		}
+		return h
+	}
+	before := heights()
+	signal.Update(m.Prefs, func(v prefs) prefs { v.ChatFontSize = 21; return v })
+	after := heights()
+	for i, h := range before {
+		if after[i] <= h {
+			t.Fatalf("expected larger question, answer and composer: %v -> %v", before, after)
+		}
+	}
+	signal.Update(m.Prefs, func(v prefs) prefs { v.ChatFontSize = defaultChatFontSize; return v })
+	if reset := heights(); reset != before || m.composerDraft("s") != "keep this draft" {
+		t.Fatalf("reset heights %v, want %v, draft %q", reset, before, m.composerDraft("s"))
+	}
+}
+
 func TestChatMaxWidthRelayout(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")

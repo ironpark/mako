@@ -2814,6 +2814,8 @@ var catalogKo = gguii18n.Catalog{
 		"Copy link":             "링크 복사",
 		"Copy email address":    "이메일 주소 복사",
 
+		"Chat font size": "채팅 글꼴 크기",
+		"Base text size for conversations and the message box, before UI scaling.": "전체 UI 배율을 적용하기 전 대화 내용과 메시지 입력창의 기본 글꼴 크기입니다.",
 		"Maximum chat width": "채팅 최대 너비",
 		"Limit the width of the conversation and message box in pixels, including side margins.": "좌우 여백을 포함한 대화와 입력창의 최대 너비를 픽셀 단위로 설정합니다.",
 

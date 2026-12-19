@@ -27,11 +27,12 @@ type prefs struct {
 	// CodeFont is the monospaced font of code: editors, diffs, code blocks
 	// and what tools print, and ggui's default monospaced font; empty is
 	// the platform's.
-	CodeFont             string `json:"code_font,omitempty"`
-	ChatMaxWidth         int    `json:"chat_max_width,omitempty"`
-	ToolActivity         string `json:"tool_activity,omitempty"`
-	CompactChat          bool   `json:"compact_chat,omitempty"`
-	AlwaysShowScrollbars bool   `json:"always_show_scrollbars,omitempty"`
+	CodeFont             string  `json:"code_font,omitempty"`
+	ChatFontSize         float64 `json:"chat_font_size,omitempty"`
+	ChatMaxWidth         int     `json:"chat_max_width,omitempty"`
+	ToolActivity         string  `json:"tool_activity,omitempty"`
+	CompactChat          bool    `json:"compact_chat,omitempty"`
+	AlwaysShowScrollbars bool    `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
 	// bottom-right. UsageDisplay is "used" (default) or "remaining".
@@ -199,6 +200,7 @@ func defaultPrefs() prefs {
 		Theme:           "system",
 		Language:        "system",
 		UIScale:         defaultUIScale,
+		ChatFontSize:    defaultChatFontSize,
 		ChatMaxWidth:    defaultChatMaxWidth,
 		ToolActivity:    activityBalanced,
 		UsageOverlay:    true,
@@ -250,6 +252,7 @@ const (
 
 	minUIScale, maxUIScale       = 50, 200
 	defaultUIScale, uiScaleStep  = 100, 10
+	defaultChatFontSize          = 14
 	minFontSize, maxFontSize     = 9, 24
 	minLineHeight, maxLineHeight = 1.0, 2.0
 	minScrollback, maxScrollback = 0, 100000
@@ -271,6 +274,10 @@ func (p prefs) normalized() prefs {
 	if !slices.Contains(activityLevels, p.ToolActivity) {
 		p.ToolActivity = d.ToolActivity
 	}
+	if p.ChatFontSize == 0 {
+		p.ChatFontSize = d.ChatFontSize
+	}
+	p.ChatFontSize = min(max(p.ChatFontSize, minFontSize), maxFontSize)
 	if p.ChatMaxWidth == 0 {
 		p.ChatMaxWidth = d.ChatMaxWidth
 	}

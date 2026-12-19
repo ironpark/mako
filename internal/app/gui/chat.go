@@ -772,6 +772,15 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	return ggui.Provide(chatWidthKey, width, chat)
 }
 
+// Scale text in place so a font change keeps the scroll position, draft
+// and focus, and preserves relative sizes in Markdown and tool output.
+func chatText(m *model, child ggui.Widget) ggui.Widget {
+	size := ggui.Map(m.Prefs, func(p prefs) float64 { return p.ChatFontSize })
+	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+		return env.With(ggui.TextScaleKey, env.TextScale()*signal.Get(size)/defaultChatFontSize)
+	}, child)
+}
+
 // chatFeed is a conversation's turns of state, under head, in the lane: at
 // the latest it stays there as the agent writes on; scrolled back, it
 // stays where the reader is. A long conversation has thousands of turns:
@@ -797,7 +806,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		}
 		return find.mark(key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
-	content := &lane{child: widget.Box(widget.Column(head, list).Stretch()).Pad(18, 0)}
+	content := &lane{child: widget.Box(widget.Column(head, chatText(m, list)).Stretch()).Pad(18, 0)}
 	scroll = skin.Scroll(surface.Widget(content)).FollowEnd()
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
