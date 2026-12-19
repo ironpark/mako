@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/ironpark/qngg"
 )
 
 func TestGetSizeEvictAndClear(t *testing.T) {
@@ -57,5 +60,89 @@ func TestGetSizeEvictAndClear(t *testing.T) {
 	c3, err := Get(dir)
 	if err != nil || c3 == nil || c3 == before {
 		t.Fatalf("Get after Clear: %v", err)
+	}
+	Evict(dir)
+}
+
+type blockingCache struct {
+	started chan struct{}
+	release chan struct{}
+	puts    int
+}
+
+func (b *blockingCache) Get(qngg.CacheKey) ([]byte, bool) { return nil, false }
+func (b *blockingCache) Put(qngg.CacheKey, []byte) {
+	b.puts++
+	close(b.started)
+	<-b.release
+}
+
+func TestEvictAndClearFenceLateAndInFlightWrites(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "_qngg")
+	c, err := Get(dir)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+
+	var key qngg.CacheKey
+	key[0] = 0x42
+	c.Put(key, []byte("artifact"))
+	if got, ok := c.Get(key); !ok || string(got) != "artifact" {
+		t.Fatalf("Get before Evict = (%q, %v), want (%q, true)", got, ok, "artifact")
+	}
+
+	Evict(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("RemoveAll(%s): %v", dir, err)
+	}
+
+	// Late Put/Get through the evicted handle must be fenced without recreating dir.
+	c.Put(key, []byte("stale"))
+	if _, ok := c.Get(key); ok {
+		t.Fatal("evicted handle unexpectedly returned a cache hit")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("late Put on evicted handle recreated %s (stat err=%v)", dir, err)
+	}
+
+	// Evict must wait for an in-flight Put to finish before returning.
+	blockedDir := filepath.Join(t.TempDir(), "_qngg-inflight")
+	inner := &blockingCache{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	mc := &managedCache{inner: inner}
+	mu.Lock()
+	caches[blockedDir] = mc
+	mu.Unlock()
+
+	putDone := make(chan struct{})
+	go func() {
+		defer close(putDone)
+		mc.Put(key, []byte("in-flight"))
+	}()
+	<-inner.started
+
+	evictDone := make(chan struct{})
+	go func() {
+		defer close(evictDone)
+		Evict(blockedDir)
+	}()
+	select {
+	case <-evictDone:
+		t.Fatal("Evict returned while Put was still in flight")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(inner.release)
+	<-putDone
+	select {
+	case <-evictDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Evict did not return after in-flight Put finished")
+	}
+	mc.Put(key, []byte("after-evict"))
+	if inner.puts != 1 {
+		t.Fatalf("inner puts = %d, want 1", inner.puts)
 	}
 }

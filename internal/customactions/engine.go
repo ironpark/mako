@@ -237,6 +237,9 @@ func (e *Engine) Close() {
 	if oldGen != nil {
 		oldGen.close()
 	}
+	if e.cacheDir != "" {
+		qnggcache.Evict(e.cacheDir)
+	}
 	e.prompts.cancelAll()
 }
 

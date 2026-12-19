@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/qngg/aot"
 )
 
@@ -134,7 +135,10 @@ func TestMetaPromptCacheDir(t *testing.T) {
 	dir := t.TempDir()
 	prev := getCacheDir()
 	SetCacheDir(dir)
-	t.Cleanup(func() { SetCacheDir(prev) })
+	t.Cleanup(func() {
+		SetCacheDir(prev)
+		qnggcache.Evict(dir)
+	})
 
 	m, err := Parse("cached", []byte("```js\n1 + 2\n```\n"))
 	if err != nil {
@@ -258,7 +262,10 @@ func TestMetaPromptAOTHotLoopAndRegex(t *testing.T) {
 	dir := t.TempDir()
 	prevDir := getCacheDir()
 	SetCacheDir(dir)
-	t.Cleanup(func() { SetCacheDir(prevDir) })
+	t.Cleanup(func() {
+		SetCacheDir(prevDir)
+		qnggcache.Evict(dir)
+	})
 	// RegExp compilation can write to the cache after the runtime closes.
 	defer func() {
 		if err := aot.FlushRegExpJIT(t.Context()); err != nil {

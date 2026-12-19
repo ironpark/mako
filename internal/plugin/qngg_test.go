@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -209,6 +210,7 @@ func TestJSRuntimeCacheDir(t *testing.T) {
 	base := t.TempDir()
 	pluginCacheDir := filepath.Join(base, ".compiled", "cache-plugin")
 	sharedCacheDir := jsCacheDir(pluginCacheDir)
+	t.Cleanup(func() { qnggcache.Evict(sharedCacheDir) })
 
 	v := &version{
 		man: &Manifest{
@@ -434,6 +436,7 @@ func TestJSRuntimeAOTTierUpAndLimits(t *testing.T) {
 	base := t.TempDir()
 	pluginCacheDir := filepath.Join(base, ".compiled", "aot-plugin")
 	sharedCacheDir := jsCacheDir(pluginCacheDir)
+	t.Cleanup(func() { qnggcache.Evict(sharedCacheDir) })
 
 	// Hot numeric function (>300 calls triggers Tier 1 + Tier 1.5 speculation)
 	// and hot RegExp (>10 matches triggers RegExp Wasm JIT), plus a hot

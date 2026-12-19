@@ -22,11 +22,14 @@ func Clear(dir string) (int64, error) {
 	dir = filepath.Clean(dir)
 	mu.Lock()
 	defer mu.Unlock()
+	if c, ok := caches[dir]; ok {
+		delete(caches, dir)
+		c.close()
+	}
 	size, err := Size(dir)
 	if err != nil {
 		return 0, err
 	}
-	delete(caches, dir)
 	if err := os.RemoveAll(dir); err != nil {
 		return 0, err
 	}

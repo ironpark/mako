@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/sys/keychain"
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -332,6 +333,11 @@ func (m *Manager) shutdown() {
 	m.stop()
 	m.workerMu.Unlock()
 	m.wg.Wait()
+	if m.cfg.DataDir != "" {
+		// Fence any background qngg/aot RegExp JIT writes targeting this
+		// manager's compiled cache directory before Run returns.
+		qnggcache.Evict(qnggcache.Dir(filepath.Join(m.cfg.DataDir, ".compiled")))
+	}
 }
 
 // scan reads the folder: a plugin new to it is started, one whose files

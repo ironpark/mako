@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/qngg/typescript"
 )
 
@@ -92,6 +93,7 @@ func newTestRunner(t *testing.T, cfg Config) *Runner {
 	t.Helper()
 	if cfg.CacheDir == "" {
 		cfg.CacheDir = t.TempDir()
+		t.Cleanup(func() { qnggcache.Evict(cfg.CacheDir) })
 	}
 	return NewRunner(cfg)
 }
@@ -838,8 +840,10 @@ func FuzzCodeModeRunner(f *testing.F) {
 	f.Add(`return mako.self.session_id;`)
 	f.Add(`return await mako.util.echo({ text: "hi" });`)
 
+	cacheDir := f.TempDir()
+	f.Cleanup(func() { qnggcache.Evict(cacheDir) })
 	r := NewRunner(Config{
-		CacheDir:           f.TempDir(),
+		CacheDir:           cacheDir,
 		MemoryLimit:        16 << 20,
 		CPUBudget:          100 * time.Millisecond,
 		DefaultWallTimeout: 300 * time.Millisecond,

@@ -16,8 +16,41 @@ const hmacKeyLen = 32
 
 var (
 	mu     sync.Mutex
-	caches = map[string]qngg.Cache{}
+	caches = map[string]*managedCache{}
 )
+
+// managedCache wraps a qngg.Cache so Evict and Clear can fence in-flight and
+// late writes from asynchronous background compilers (such as qngg/aot's
+// RegExp JIT worker pool) before callers remove the backing directory.
+type managedCache struct {
+	mu     sync.RWMutex
+	closed bool
+	inner  qngg.Cache
+}
+
+func (c *managedCache) Get(key qngg.CacheKey) ([]byte, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return nil, false
+	}
+	return c.inner.Get(key)
+}
+
+func (c *managedCache) Put(key qngg.CacheKey, artifact []byte) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return
+	}
+	c.inner.Put(key, artifact)
+}
+
+func (c *managedCache) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+}
 
 // Get returns the shared qngg.Cache backed by dir, creating dir and its
 // 32-byte .hmac-key file on first use. An empty dir returns (nil, nil).
@@ -32,23 +65,29 @@ func Get(dir string) (qngg.Cache, error) {
 	if c, ok := caches[dir]; ok {
 		return c, nil
 	}
-	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateHMACKey(dir)))
+	inner, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateHMACKey(dir)))
 	if err != nil {
 		return nil, err
 	}
+	c := &managedCache{inner: inner}
 	caches[dir] = c
 	return c, nil
 }
 
-// Evict drops the in-memory cache handle for dir without deleting files on disk.
+// Evict drops the in-memory cache handle for dir without deleting files on
+// disk, waiting for any in-flight operations on that handle to finish and
+// preventing subsequent reads or writes through the evicted handle.
 func Evict(dir string) {
 	if dir == "" {
 		return
 	}
 	dir = filepath.Clean(dir)
 	mu.Lock()
-	delete(caches, dir)
-	mu.Unlock()
+	defer mu.Unlock()
+	if c, ok := caches[dir]; ok {
+		delete(caches, dir)
+		c.close()
+	}
 }
 
 func loadOrCreateHMACKey(dir string) []byte {
