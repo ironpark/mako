@@ -36,8 +36,8 @@ using `send_message`.
 The mako window is laid out by a window layout document, a JSON tree whose
 format is in [protocol.md](protocol.md#layout-documents), shared by the
 user's nodes. Five more tools read and change it. Their names follow the
-server's others, a verb and its object, rather than the `layout.get` of
-[plugins-plan.md](plans/plugins-plan.md): an agent's tool names take no dots.
+server's others, a verb and its object, without dots (`get_layout`,
+`set_layout`, etc.).
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -451,8 +451,7 @@ conversation, or a node that did not answer.
 An agent of another node is read from its node's state and with a
 `read_chat` request routed to that node, which answers it as it answers
 the window of a node it lets in. The view's shape follows the session and
-chat state of the Agent Host Protocol (see
-[agent-host-protocol-plan.md](plans/agent-host-protocol-plan.md)).
+chat state of the Agent Host Protocol (see [ahp.md](ahp.md)).
 
 ## Session lifecycle
 

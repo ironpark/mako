@@ -32,11 +32,10 @@ import (
 // the fake op on the daemon's PATH reads as the canary.
 const canaryRef = "op://e2e-vault/canary-item/password"
 
-// TestSecretsNoPlaintext is docs/plans/secrets-plan.md's Phase 4 check against
-// a real makod: a distinctive canary secret, given the two ways the plan
-// adds, is never left in plain text, nor base64 or URL-encoded, in what
-// the agents are handed, what the daemon logs or sends, or any file under
-// the node's configuration, run, state and home folders.
+// TestSecretsNoPlaintext checks both secret paths against a real makod:
+// a distinctive canary secret is never left in plain text, nor base64 or
+// URL-encoded, in what the agents are handed, what the daemon logs or sends,
+// or any file under the node's configuration, run, state and home folders.
 //
 //  1. request_secret: a front-end that takes secrets answers the agent's
 //     two requests with the canary sealed to each approval's key, once

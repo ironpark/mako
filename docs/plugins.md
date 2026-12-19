@@ -7,8 +7,7 @@ WebAssembly (`.wasm`), run by the node's daemon in a sandbox of its
 own; it reaches anything outside only through the Host API, and only as
 far as the user allowed. The window draws what a plugin's blocks describe,
 with its own components, in its own theme, inside a frame naming the
-plugin. The design, and what is still to come, is in
-[plugins-plan.md](plans/plugins-plan.md); the wire format of the blocks is in
+plugin. The wire format of the blocks is in
 [protocol.md](protocol.md#plugin-blocks).
 
 ## Contents

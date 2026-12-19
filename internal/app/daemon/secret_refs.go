@@ -25,11 +25,11 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// External secret references (docs/plans/secrets-plan.md, part 2): an agent's,
-// a profile's, the shell's or an MCP server's command env may name a
-// secret as op://… or keychain://… in place of its value. The daemon reads
-// one only where a local process it starts takes it, and only for the
-// command the user last saved (secretref.Grants).
+// External secret references: an agent's, a profile's, the shell's or an
+// MCP server's command env may name a secret as op://… or keychain://… in
+// place of its value. The daemon reads one only where a local process it
+// starts takes it, and only for the command the user last saved
+// (secretref.Grants).
 
 // agentMCPExecArg, as the hook program's first argument, runs it as the
 // launcher of an MCP server whose environment names secret references:
