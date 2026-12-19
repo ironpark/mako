@@ -293,7 +293,6 @@ var rawDefs = []methodDef{
 			return ok && ev.GetDone()
 		},
 	},
-	{req: protocol.TypeMigrateMetaPrompts, resps: []protocol.Type{protocol.TypeMetaPromptMigrationResult}, mode: ModeUnary, minRev: protocol.RevisionMetaPrompts, category: "meta", summary: "Migrate legacy v1 prompt templates to Meta Prompts v2"},
 
 	// Plugins, blocks, panels, CRDT sync
 	{req: protocol.TypeListPlugins, resps: []protocol.Type{protocol.TypePlugins}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", localOnly: true, summary: "List installed plugins and their runtime status on the local node"},

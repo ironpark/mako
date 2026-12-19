@@ -19,7 +19,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -174,8 +173,8 @@ func TestMetaPromptsThreeTierResolutionAndCRUD(t *testing.T) {
 	if got := byName[metaprompt.MetaName]; got == nil || got.GetScope() != "user" || !got.GetOverridesBuiltin() {
 		t.Fatalf("winning meta = %+v", got)
 	}
-	if got := byName[metaprompt.MigrateName]; got == nil || got.GetScope() != "builtin" {
-		t.Fatalf("builtin migrate = %+v", got)
+	if got := byName[metaprompt.PluginName]; got == nil || got.GetScope() != "builtin" {
+		t.Fatalf("builtin plugin = %+v", got)
 	}
 
 	// List with include_shadowed returns shadowed lower tiers with ShadowedBy set.
@@ -218,7 +217,7 @@ func TestMetaPromptsThreeTierResolutionAndCRUD(t *testing.T) {
 	// Deleting builtin is rejected.
 	if _, err := c.DeleteMetaPrompt(ctx, &protocol.DeleteMetaPrompt{
 		Scope: "builtin",
-		Name:  metaprompt.MigrateName,
+		Name:  metaprompt.PluginName,
 	}); err == nil {
 		t.Fatal("expected error deleting builtin")
 	}
@@ -801,87 +800,6 @@ export default {
 	})
 }
 
-func TestMetaPromptsAutoMigrationAndRPC(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("MAKO_HOME", home)
-
-	// Populate legacy ~/.mako/templates/ and a legacy api=1 plugin BEFORE daemon starts.
-	legacyDir := filepath.Join(home, "templates")
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// 1) Deterministically migratable v1 template (type: choice -> select).
-	v1Simple := "---\ndescription: Tone test\nargs:\n  - name: tone\n    type: choice\n    options: [kind, blunt]\n    default: kind\n---\nBe {{tone}}.\n"
-	if err := os.WriteFile(filepath.Join(legacyDir, "tone.md"), []byte(v1Simple), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// 2) Unmigratable v1 template (top-level return inside js run).
-	v1NeedsAgent := "```js run\nreturn 'early';\n```\nBody\n"
-	if err := os.WriteFile(filepath.Join(legacyDir, "complex.md"), []byte(v1NeedsAgent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// 3) Legacy api=1 plugin.
-	legacyPlugDir := filepath.Join(home, "plugins", "old-plug")
-	if err := os.MkdirAll(legacyPlugDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyPlugDir, "plugin.toml"), []byte("id = \"old-plug\"\nversion = \"0.1.0\"\napi = 1\nentry = \"main.js\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := config.Default()
-	cfg.P2P.Disabled = true
-	cfg.Discovery = config.Discovery{}
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	dctx, dcancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- d.Run(dctx) }()
-	t.Cleanup(func() {
-		dcancel()
-		<-done
-	})
-	<-d.Ready()
-
-	c, err := client.Dial(t.Context(), d.Socket())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
-	// Startup auto-migration should have migrated tone.md into meta-prompts/tone.md!
-	migratedBytes, err := os.ReadFile(filepath.Join(home, "meta-prompts", "tone.md"))
-	if err != nil {
-		t.Fatalf("expected tone.md auto-migrated on startup: %v", err)
-	}
-	if !strings.Contains(string(migratedBytes), "type: select") {
-		t.Fatalf("migrated tone.md did not upgrade choice -> select: %q", string(migratedBytes))
-	}
-
-	// ListMetaPrompts with include_migration reports NeedsAgent items (complex + old-plug).
-	list, err := c.ListMetaPrompts(t.Context(), &protocol.ListMetaPrompts{IncludeMigration: true})
-	if err != nil {
-		t.Fatalf("ListMetaPrompts include_migration: %v", err)
-	}
-	var sawComplex, sawOldPlug bool
-	for _, mi := range list.GetMigrationItems() {
-		if mi.GetKind() == string(migrate.KindMetaPrompt) && mi.GetName() == "complex" && mi.GetStatus() == string(migrate.StatusNeedsAgent) {
-			sawComplex = true
-		}
-		if mi.GetKind() == string(migrate.KindPlugin) && mi.GetName() == "old-plug" && mi.GetStatus() == string(migrate.StatusNeedsAgent) {
-			sawOldPlug = true
-		}
-	}
-	if !sawComplex || !sawOldPlug {
-		t.Fatalf("expected NeedsAgent migration items (complex=%v, old-plug=%v), got: %+v", sawComplex, sawOldPlug, list.GetMigrationItems())
-	}
-
-	// MigrateMetaPrompts RPC with dry_run works cleanly.
-	migRes, err := c.MigrateMetaPrompts(t.Context(), &protocol.MigrateMetaPrompts{DryRun: true})
-	if err != nil || len(migRes.GetItems()) < 2 {
-		t.Fatalf("MigrateMetaPrompts dry_run: %+v err=%v", migRes, err)
-	}
-}
-
 func TestMetaPromptsRemotePeerForwardingAndAuth(t *testing.T) {
 	a := meshDaemon(t, "a")
 	b := meshDaemon(t, "b", p2pAddr(a))
@@ -960,7 +878,7 @@ func TestMetaPromptsRemotePeerForwardingAndAuth(t *testing.T) {
 		t.Fatalf("remote DeleteMetaPrompt: %v", err)
 	}
 
-	// Untrusted / non-mutual peer calling dispatch with fromPeer=true MUST be rejected on all 5 handlers!
+	// Untrusted / non-mutual peer calling dispatch with fromPeer=true MUST be rejected on all 4 handlers!
 	for _, tc := range []struct {
 		typ protocol.Type
 		msg proto.Message
@@ -969,7 +887,6 @@ func TestMetaPromptsRemotePeerForwardingAndAuth(t *testing.T) {
 		{protocol.TypeSaveMetaPrompt, &protocol.SaveMetaPrompt{Name: "x", Content: []byte("hi")}},
 		{protocol.TypeDeleteMetaPrompt, &protocol.DeleteMetaPrompt{Scope: "user", Name: "x"}},
 		{protocol.TypeRunMetaPrompt, &protocol.RunMetaPrompt{Name: "x"}},
-		{protocol.TypeMigrateMetaPrompts, &protocol.MigrateMetaPrompts{}},
 	} {
 		env, err := protocol.Encode(tc.typ, "1", tc.msg)
 		if err != nil {

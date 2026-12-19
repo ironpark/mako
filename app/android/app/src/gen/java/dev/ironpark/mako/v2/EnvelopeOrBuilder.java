@@ -2241,7 +2241,7 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -2250,7 +2250,7 @@ public interface EnvelopeOrBuilder extends
   boolean hasListMetaPrompts();
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -2334,28 +2334,6 @@ public interface EnvelopeOrBuilder extends
    * @return The metaPromptEvent.
    */
   dev.ironpark.mako.v2.MetaPromptEvent getMetaPromptEvent();
-
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   * @return Whether the migrateMetaPrompts field is set.
-   */
-  boolean hasMigrateMetaPrompts();
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   * @return The migrateMetaPrompts.
-   */
-  dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts();
-
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   * @return Whether the metaPromptMigrationResult field is set.
-   */
-  boolean hasMetaPromptMigrationResult();
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   * @return The metaPromptMigrationResult.
-   */
-  dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult();
 
   /**
    * <pre>

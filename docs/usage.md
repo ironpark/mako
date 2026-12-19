@@ -464,8 +464,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   [Meta Prompts (v2)](#meta-prompts) by name (with `project`/`user`/`builtin`
   scope badges, tags, and domain argument completion); Tab completes it, and
   Enter executes it on `makod` with live progress streaming. `//meta` and a
-  description has the agent author one for you; `//migrate` upgrades legacy v1
-  templates and `api = 1` plugins; `//plugin` builds a Plugin API v2 plugin.
+  description has the agent author one for you; `//plugin` builds a Plugin API v2 plugin.
 
 ## The Android app
 
@@ -1174,7 +1173,7 @@ allowlist decides which routers may carry the mesh's traffic at all.
 ### Meta prompts
 
 Meta Prompts (v2) are managed in **Settings ▸ Meta Prompts** or via the
-`mako meta` CLI (`mako meta list`, `show`, `check`, `run`, `migrate`), and are
+`mako meta` CLI (`mako meta list`, `show`, `check`, `run`), and are
 owned and executed by `makod`. They are resolved across three scopes in strict
 priority order:
 
@@ -1183,7 +1182,7 @@ priority order:
    `mako repo-trust allow`).
 2. **User**: `~/.mako/meta-prompts/<name>.md` (synced across mutually trusted
    peers via CRDT).
-3. **Built-in**: embedded in Mako (`//meta`, `//migrate`, `//plugin`).
+3. **Built-in**: embedded in Mako (`//meta`, `//plugin`).
 
 A higher-priority file of the same name overrides a lower-priority one; in
 **Settings ▸ Meta Prompts**, **Copy to edit** copies a built-in to user scope,
@@ -1201,11 +1200,6 @@ Built-in meta prompts:
   //meta review a Go file for data races, with how strict as a select
   ```
 
-- **`//migrate`**: inspects legacy v1 prompt templates (`~/.mako/templates/`)
-  and `api = 1` plugins (`~/.mako/plugins/`) via `list_meta_prompts` and
-  upgrades any items that require agent-assisted migration (also triggered via
-  **Migrate with Agent** in Settings, `mako meta migrate --with-agent`, or
-  `mako plugins migrate --with-agent`).
 - **`//plugin`**: builds and installs a Plugin API v2 plugin from your
   description.
 
@@ -1221,7 +1215,7 @@ A Meta Prompt is a Markdown file named for how it is called: `review.md` is
 `//review`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Meta prompts
 are resolved across three scopes in priority order: project
 (`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`), and
-built-in (`//meta`, `//migrate`, `//plugin`).
+built-in (`//meta`, `//plugin`).
 
 YAML front matter declares metadata and typed arguments; the body uses
 Svelte-style markup with values in double braces `{{...}}` so single braces in

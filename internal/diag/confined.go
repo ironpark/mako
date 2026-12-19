@@ -241,33 +241,3 @@ func readConfinedDirEntries(dirRoot *os.Root) ([]os.DirEntry, error) {
 	defer f.Close()
 	return f.ReadDir(-1)
 }
-
-func dirTreeHasNoSymlinks(dirRoot *os.Root, maxDepth int) bool {
-	if dirRoot == nil || maxDepth < 0 {
-		return false
-	}
-	entries, err := readConfinedDirEntries(dirRoot)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		lfi, err := dirRoot.Lstat(entry.Name())
-		if err != nil || lfi.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-		if lfi.IsDir() {
-			sub, err := openConfinedSubdir(dirRoot, entry.Name())
-			if err != nil {
-				return false
-			}
-			clean := dirTreeHasNoSymlinks(sub, maxDepth-1)
-			_ = sub.Close()
-			if !clean {
-				return false
-			}
-		} else if !lfi.Mode().IsRegular() {
-			return false
-		}
-	}
-	return true
-}

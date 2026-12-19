@@ -223,8 +223,6 @@ type Envelope struct {
 	//	*Envelope_MetaPromptDeleted
 	//	*Envelope_RunMetaPrompt
 	//	*Envelope_MetaPromptEvent
-	//	*Envelope_MigrateMetaPrompts
-	//	*Envelope_MetaPromptMigrationResult
 	//	*Envelope_ListWorktreeLeftovers
 	//	*Envelope_WorktreeLeftovers
 	//	*Envelope_ResolveWorktreeLeftover
@@ -1963,24 +1961,6 @@ func (x *Envelope) GetMetaPromptEvent() *MetaPromptEvent {
 	return nil
 }
 
-func (x *Envelope) GetMigrateMetaPrompts() *MigrateMetaPrompts {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_MigrateMetaPrompts); ok {
-			return x.MigrateMetaPrompts
-		}
-	}
-	return nil
-}
-
-func (x *Envelope) GetMetaPromptMigrationResult() *MetaPromptMigrationResult {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_MetaPromptMigrationResult); ok {
-			return x.MetaPromptMigrationResult
-		}
-	}
-	return nil
-}
-
 func (x *Envelope) GetListWorktreeLeftovers() *ListWorktreeLeftovers {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_ListWorktreeLeftovers); ok {
@@ -3193,7 +3173,7 @@ type Envelope_BranchSessionResult struct {
 }
 
 type Envelope_ListMetaPrompts struct {
-	// Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+	// Meta Prompts v2 storage and streaming execution (revision 79).
 	ListMetaPrompts *ListMetaPrompts `protobuf:"bytes,219,opt,name=list_meta_prompts,json=listMetaPrompts,proto3,oneof"`
 }
 
@@ -3223,14 +3203,6 @@ type Envelope_RunMetaPrompt struct {
 
 type Envelope_MetaPromptEvent struct {
 	MetaPromptEvent *MetaPromptEvent `protobuf:"bytes,226,opt,name=meta_prompt_event,json=metaPromptEvent,proto3,oneof"`
-}
-
-type Envelope_MigrateMetaPrompts struct {
-	MigrateMetaPrompts *MigrateMetaPrompts `protobuf:"bytes,227,opt,name=migrate_meta_prompts,json=migrateMetaPrompts,proto3,oneof"`
-}
-
-type Envelope_MetaPromptMigrationResult struct {
-	MetaPromptMigrationResult *MetaPromptMigrationResult `protobuf:"bytes,228,opt,name=meta_prompt_migration_result,json=metaPromptMigrationResult,proto3,oneof"`
 }
 
 type Envelope_ListWorktreeLeftovers struct {
@@ -3819,10 +3791,6 @@ func (*Envelope_RunMetaPrompt) isEnvelope_Body() {}
 
 func (*Envelope_MetaPromptEvent) isEnvelope_Body() {}
 
-func (*Envelope_MigrateMetaPrompts) isEnvelope_Body() {}
-
-func (*Envelope_MetaPromptMigrationResult) isEnvelope_Body() {}
-
 func (*Envelope_ListWorktreeLeftovers) isEnvelope_Body() {}
 
 func (*Envelope_WorktreeLeftovers) isEnvelope_Body() {}
@@ -3998,7 +3966,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xc7{\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xd1z\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4209,9 +4177,7 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x12delete_meta_prompt\x18\xdf\x01 \x01(\v2\x19.mako.v2.DeleteMetaPromptH\x00R\x10deleteMetaPrompt\x12M\n" +
 	"\x13meta_prompt_deleted\x18\xe0\x01 \x01(\v2\x1a.mako.v2.MetaPromptDeletedH\x00R\x11metaPromptDeleted\x12A\n" +
 	"\x0frun_meta_prompt\x18\xe1\x01 \x01(\v2\x16.mako.v2.RunMetaPromptH\x00R\rrunMetaPrompt\x12G\n" +
-	"\x11meta_prompt_event\x18\xe2\x01 \x01(\v2\x18.mako.v2.MetaPromptEventH\x00R\x0fmetaPromptEvent\x12P\n" +
-	"\x14migrate_meta_prompts\x18\xe3\x01 \x01(\v2\x1b.mako.v2.MigrateMetaPromptsH\x00R\x12migrateMetaPrompts\x12f\n" +
-	"\x1cmeta_prompt_migration_result\x18\xe4\x01 \x01(\v2\".mako.v2.MetaPromptMigrationResultH\x00R\x19metaPromptMigrationResult\x12Y\n" +
+	"\x11meta_prompt_event\x18\xe2\x01 \x01(\v2\x18.mako.v2.MetaPromptEventH\x00R\x0fmetaPromptEvent\x12Y\n" +
 	"\x17list_worktree_leftovers\x18\xe5\x01 \x01(\v2\x1e.mako.v2.ListWorktreeLeftoversH\x00R\x15listWorktreeLeftovers\x12L\n" +
 	"\x12worktree_leftovers\x18\xe6\x01 \x01(\v2\x1a.mako.v2.WorktreeLeftoversH\x00R\x11worktreeLeftovers\x12_\n" +
 	"\x19resolve_worktree_leftover\x18\xe7\x01 \x01(\v2 .mako.v2.ResolveWorktreeLeftoverH\x00R\x17resolveWorktreeLeftover\x12r\n" +
@@ -4267,7 +4233,7 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x15trigger_client_action\x18\xa9\x02 \x01(\v2\x1c.mako.v2.TriggerClientActionH\x00R\x13triggerClientAction\x12f\n" +
 	"\x1ctrigger_client_action_result\x18\xaa\x02 \x01(\v2\".mako.v2.TriggerClientActionResultH\x00R\x19triggerClientActionResult\x12\\\n" +
 	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegisteredB\x06\n" +
-	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
+	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
@@ -4469,61 +4435,59 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*MetaPromptDeleted)(nil),             // 179: mako.v2.MetaPromptDeleted
 	(*RunMetaPrompt)(nil),                 // 180: mako.v2.RunMetaPrompt
 	(*MetaPromptEvent)(nil),               // 181: mako.v2.MetaPromptEvent
-	(*MigrateMetaPrompts)(nil),            // 182: mako.v2.MigrateMetaPrompts
-	(*MetaPromptMigrationResult)(nil),     // 183: mako.v2.MetaPromptMigrationResult
-	(*ListWorktreeLeftovers)(nil),         // 184: mako.v2.ListWorktreeLeftovers
-	(*WorktreeLeftovers)(nil),             // 185: mako.v2.WorktreeLeftovers
-	(*ResolveWorktreeLeftover)(nil),       // 186: mako.v2.ResolveWorktreeLeftover
-	(*ResolveWorktreeLeftoverResult)(nil), // 187: mako.v2.ResolveWorktreeLeftoverResult
-	(*ReadUsageAnalytics)(nil),            // 188: mako.v2.ReadUsageAnalytics
-	(*UsageAnalytics)(nil),                // 189: mako.v2.UsageAnalytics
-	(*ListCoreProcesses)(nil),             // 190: mako.v2.ListCoreProcesses
-	(*CoreProcesses)(nil),                 // 191: mako.v2.CoreProcesses
-	(*KillCoreProcess)(nil),               // 192: mako.v2.KillCoreProcess
-	(*KillCoreProcessResult)(nil),         // 193: mako.v2.KillCoreProcessResult
-	(*WatchMessages)(nil),                 // 194: mako.v2.WatchMessages
-	(*SessionMessages)(nil),               // 195: mako.v2.SessionMessages
-	(*SendAgentMessage)(nil),              // 196: mako.v2.SendAgentMessage
-	(*ListSessionProcesses)(nil),          // 197: mako.v2.ListSessionProcesses
-	(*SessionProcesses)(nil),              // 198: mako.v2.SessionProcesses
-	(*KillSessionProcess)(nil),            // 199: mako.v2.KillSessionProcess
-	(*KillSessionProcessResult)(nil),      // 200: mako.v2.KillSessionProcessResult
-	(*OpenTarget)(nil),                    // 201: mako.v2.OpenTarget
-	(*OpenTargetResult)(nil),              // 202: mako.v2.OpenTargetResult
-	(*WatchOpenTargets)(nil),              // 203: mako.v2.WatchOpenTargets
-	(*OpenTargetEvent)(nil),               // 204: mako.v2.OpenTargetEvent
-	(*RunDoctor)(nil),                     // 205: mako.v2.RunDoctor
-	(*DoctorReport)(nil),                  // 206: mako.v2.DoctorReport
-	(*ExportDiagnosticBundle)(nil),        // 207: mako.v2.ExportDiagnosticBundle
-	(*DiagnosticBundleResult)(nil),        // 208: mako.v2.DiagnosticBundleResult
-	(*ListExternalACPSessions)(nil),       // 209: mako.v2.ListExternalACPSessions
-	(*ExternalACPSessions)(nil),           // 210: mako.v2.ExternalACPSessions
-	(*ImportExternalACPSession)(nil),      // 211: mako.v2.ImportExternalACPSession
-	(*ImportedExternalACPSession)(nil),    // 212: mako.v2.ImportedExternalACPSession
-	(*ForwardDial)(nil),                   // 213: mako.v2.ForwardDial
-	(*ForwardConnected)(nil),              // 214: mako.v2.ForwardConnected
-	(*RemoteForwardListen)(nil),           // 215: mako.v2.RemoteForwardListen
-	(*RemoteForwardEvent)(nil),            // 216: mako.v2.RemoteForwardEvent
-	(*RemoteForwardAccept)(nil),           // 217: mako.v2.RemoteForwardAccept
-	(*DetectSessionPorts)(nil),            // 218: mako.v2.DetectSessionPorts
-	(*DetectedSessionPorts)(nil),          // 219: mako.v2.DetectedSessionPorts
-	(*ForwardSSHAgent)(nil),               // 220: mako.v2.ForwardSSHAgent
-	(*ListCustomActions)(nil),             // 221: mako.v2.ListCustomActions
-	(*CustomActions)(nil),                 // 222: mako.v2.CustomActions
-	(*RunCustomAction)(nil),               // 223: mako.v2.RunCustomAction
-	(*CustomActionResult)(nil),            // 224: mako.v2.CustomActionResult
-	(*WatchActionPrompts)(nil),            // 225: mako.v2.WatchActionPrompts
-	(*ActionPromptEvent)(nil),             // 226: mako.v2.ActionPromptEvent
-	(*AnswerActionPrompt)(nil),            // 227: mako.v2.AnswerActionPrompt
-	(*AnswerActionPromptResult)(nil),      // 228: mako.v2.AnswerActionPromptResult
-	(*WatchClientActions)(nil),            // 229: mako.v2.WatchClientActions
-	(*ClientActionRequest)(nil),           // 230: mako.v2.ClientActionRequest
-	(*ClientActionReply)(nil),             // 231: mako.v2.ClientActionReply
-	(*ListConnectedClients)(nil),          // 232: mako.v2.ListConnectedClients
-	(*ConnectedClients)(nil),              // 233: mako.v2.ConnectedClients
-	(*TriggerClientAction)(nil),           // 234: mako.v2.TriggerClientAction
-	(*TriggerClientActionResult)(nil),     // 235: mako.v2.TriggerClientActionResult
-	(*ClientActionRegistered)(nil),        // 236: mako.v2.ClientActionRegistered
+	(*ListWorktreeLeftovers)(nil),         // 182: mako.v2.ListWorktreeLeftovers
+	(*WorktreeLeftovers)(nil),             // 183: mako.v2.WorktreeLeftovers
+	(*ResolveWorktreeLeftover)(nil),       // 184: mako.v2.ResolveWorktreeLeftover
+	(*ResolveWorktreeLeftoverResult)(nil), // 185: mako.v2.ResolveWorktreeLeftoverResult
+	(*ReadUsageAnalytics)(nil),            // 186: mako.v2.ReadUsageAnalytics
+	(*UsageAnalytics)(nil),                // 187: mako.v2.UsageAnalytics
+	(*ListCoreProcesses)(nil),             // 188: mako.v2.ListCoreProcesses
+	(*CoreProcesses)(nil),                 // 189: mako.v2.CoreProcesses
+	(*KillCoreProcess)(nil),               // 190: mako.v2.KillCoreProcess
+	(*KillCoreProcessResult)(nil),         // 191: mako.v2.KillCoreProcessResult
+	(*WatchMessages)(nil),                 // 192: mako.v2.WatchMessages
+	(*SessionMessages)(nil),               // 193: mako.v2.SessionMessages
+	(*SendAgentMessage)(nil),              // 194: mako.v2.SendAgentMessage
+	(*ListSessionProcesses)(nil),          // 195: mako.v2.ListSessionProcesses
+	(*SessionProcesses)(nil),              // 196: mako.v2.SessionProcesses
+	(*KillSessionProcess)(nil),            // 197: mako.v2.KillSessionProcess
+	(*KillSessionProcessResult)(nil),      // 198: mako.v2.KillSessionProcessResult
+	(*OpenTarget)(nil),                    // 199: mako.v2.OpenTarget
+	(*OpenTargetResult)(nil),              // 200: mako.v2.OpenTargetResult
+	(*WatchOpenTargets)(nil),              // 201: mako.v2.WatchOpenTargets
+	(*OpenTargetEvent)(nil),               // 202: mako.v2.OpenTargetEvent
+	(*RunDoctor)(nil),                     // 203: mako.v2.RunDoctor
+	(*DoctorReport)(nil),                  // 204: mako.v2.DoctorReport
+	(*ExportDiagnosticBundle)(nil),        // 205: mako.v2.ExportDiagnosticBundle
+	(*DiagnosticBundleResult)(nil),        // 206: mako.v2.DiagnosticBundleResult
+	(*ListExternalACPSessions)(nil),       // 207: mako.v2.ListExternalACPSessions
+	(*ExternalACPSessions)(nil),           // 208: mako.v2.ExternalACPSessions
+	(*ImportExternalACPSession)(nil),      // 209: mako.v2.ImportExternalACPSession
+	(*ImportedExternalACPSession)(nil),    // 210: mako.v2.ImportedExternalACPSession
+	(*ForwardDial)(nil),                   // 211: mako.v2.ForwardDial
+	(*ForwardConnected)(nil),              // 212: mako.v2.ForwardConnected
+	(*RemoteForwardListen)(nil),           // 213: mako.v2.RemoteForwardListen
+	(*RemoteForwardEvent)(nil),            // 214: mako.v2.RemoteForwardEvent
+	(*RemoteForwardAccept)(nil),           // 215: mako.v2.RemoteForwardAccept
+	(*DetectSessionPorts)(nil),            // 216: mako.v2.DetectSessionPorts
+	(*DetectedSessionPorts)(nil),          // 217: mako.v2.DetectedSessionPorts
+	(*ForwardSSHAgent)(nil),               // 218: mako.v2.ForwardSSHAgent
+	(*ListCustomActions)(nil),             // 219: mako.v2.ListCustomActions
+	(*CustomActions)(nil),                 // 220: mako.v2.CustomActions
+	(*RunCustomAction)(nil),               // 221: mako.v2.RunCustomAction
+	(*CustomActionResult)(nil),            // 222: mako.v2.CustomActionResult
+	(*WatchActionPrompts)(nil),            // 223: mako.v2.WatchActionPrompts
+	(*ActionPromptEvent)(nil),             // 224: mako.v2.ActionPromptEvent
+	(*AnswerActionPrompt)(nil),            // 225: mako.v2.AnswerActionPrompt
+	(*AnswerActionPromptResult)(nil),      // 226: mako.v2.AnswerActionPromptResult
+	(*WatchClientActions)(nil),            // 227: mako.v2.WatchClientActions
+	(*ClientActionRequest)(nil),           // 228: mako.v2.ClientActionRequest
+	(*ClientActionReply)(nil),             // 229: mako.v2.ClientActionReply
+	(*ListConnectedClients)(nil),          // 230: mako.v2.ListConnectedClients
+	(*ConnectedClients)(nil),              // 231: mako.v2.ConnectedClients
+	(*TriggerClientAction)(nil),           // 232: mako.v2.TriggerClientAction
+	(*TriggerClientActionResult)(nil),     // 233: mako.v2.TriggerClientActionResult
+	(*ClientActionRegistered)(nil),        // 234: mako.v2.ClientActionRegistered
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4707,66 +4671,64 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	179, // 178: mako.v2.Envelope.meta_prompt_deleted:type_name -> mako.v2.MetaPromptDeleted
 	180, // 179: mako.v2.Envelope.run_meta_prompt:type_name -> mako.v2.RunMetaPrompt
 	181, // 180: mako.v2.Envelope.meta_prompt_event:type_name -> mako.v2.MetaPromptEvent
-	182, // 181: mako.v2.Envelope.migrate_meta_prompts:type_name -> mako.v2.MigrateMetaPrompts
-	183, // 182: mako.v2.Envelope.meta_prompt_migration_result:type_name -> mako.v2.MetaPromptMigrationResult
-	184, // 183: mako.v2.Envelope.list_worktree_leftovers:type_name -> mako.v2.ListWorktreeLeftovers
-	185, // 184: mako.v2.Envelope.worktree_leftovers:type_name -> mako.v2.WorktreeLeftovers
-	186, // 185: mako.v2.Envelope.resolve_worktree_leftover:type_name -> mako.v2.ResolveWorktreeLeftover
-	187, // 186: mako.v2.Envelope.resolve_worktree_leftover_result:type_name -> mako.v2.ResolveWorktreeLeftoverResult
-	188, // 187: mako.v2.Envelope.read_usage_analytics:type_name -> mako.v2.ReadUsageAnalytics
-	189, // 188: mako.v2.Envelope.usage_analytics:type_name -> mako.v2.UsageAnalytics
-	190, // 189: mako.v2.Envelope.list_core_processes:type_name -> mako.v2.ListCoreProcesses
-	191, // 190: mako.v2.Envelope.core_processes:type_name -> mako.v2.CoreProcesses
-	192, // 191: mako.v2.Envelope.kill_core_process:type_name -> mako.v2.KillCoreProcess
-	193, // 192: mako.v2.Envelope.kill_core_process_result:type_name -> mako.v2.KillCoreProcessResult
-	194, // 193: mako.v2.Envelope.watch_messages:type_name -> mako.v2.WatchMessages
-	195, // 194: mako.v2.Envelope.session_messages:type_name -> mako.v2.SessionMessages
-	196, // 195: mako.v2.Envelope.send_agent_message:type_name -> mako.v2.SendAgentMessage
-	197, // 196: mako.v2.Envelope.list_session_processes:type_name -> mako.v2.ListSessionProcesses
-	198, // 197: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
-	199, // 198: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
-	200, // 199: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
-	201, // 200: mako.v2.Envelope.open_target:type_name -> mako.v2.OpenTarget
-	202, // 201: mako.v2.Envelope.open_target_result:type_name -> mako.v2.OpenTargetResult
-	203, // 202: mako.v2.Envelope.watch_open_targets:type_name -> mako.v2.WatchOpenTargets
-	204, // 203: mako.v2.Envelope.open_target_event:type_name -> mako.v2.OpenTargetEvent
-	205, // 204: mako.v2.Envelope.run_doctor:type_name -> mako.v2.RunDoctor
-	206, // 205: mako.v2.Envelope.doctor_report:type_name -> mako.v2.DoctorReport
-	207, // 206: mako.v2.Envelope.export_diagnostic_bundle:type_name -> mako.v2.ExportDiagnosticBundle
-	208, // 207: mako.v2.Envelope.diagnostic_bundle_result:type_name -> mako.v2.DiagnosticBundleResult
-	209, // 208: mako.v2.Envelope.list_external_acp_sessions:type_name -> mako.v2.ListExternalACPSessions
-	210, // 209: mako.v2.Envelope.external_acp_sessions:type_name -> mako.v2.ExternalACPSessions
-	211, // 210: mako.v2.Envelope.import_external_acp_session:type_name -> mako.v2.ImportExternalACPSession
-	212, // 211: mako.v2.Envelope.imported_external_acp_session:type_name -> mako.v2.ImportedExternalACPSession
-	213, // 212: mako.v2.Envelope.forward_dial:type_name -> mako.v2.ForwardDial
-	214, // 213: mako.v2.Envelope.forward_connected:type_name -> mako.v2.ForwardConnected
-	215, // 214: mako.v2.Envelope.remote_forward_listen:type_name -> mako.v2.RemoteForwardListen
-	216, // 215: mako.v2.Envelope.remote_forward_event:type_name -> mako.v2.RemoteForwardEvent
-	217, // 216: mako.v2.Envelope.remote_forward_accept:type_name -> mako.v2.RemoteForwardAccept
-	218, // 217: mako.v2.Envelope.detect_session_ports:type_name -> mako.v2.DetectSessionPorts
-	219, // 218: mako.v2.Envelope.detected_session_ports:type_name -> mako.v2.DetectedSessionPorts
-	220, // 219: mako.v2.Envelope.forward_ssh_agent:type_name -> mako.v2.ForwardSSHAgent
-	221, // 220: mako.v2.Envelope.list_custom_actions:type_name -> mako.v2.ListCustomActions
-	222, // 221: mako.v2.Envelope.custom_actions:type_name -> mako.v2.CustomActions
-	223, // 222: mako.v2.Envelope.run_custom_action:type_name -> mako.v2.RunCustomAction
-	224, // 223: mako.v2.Envelope.custom_action_result:type_name -> mako.v2.CustomActionResult
-	225, // 224: mako.v2.Envelope.watch_action_prompts:type_name -> mako.v2.WatchActionPrompts
-	226, // 225: mako.v2.Envelope.action_prompt_event:type_name -> mako.v2.ActionPromptEvent
-	227, // 226: mako.v2.Envelope.answer_action_prompt:type_name -> mako.v2.AnswerActionPrompt
-	228, // 227: mako.v2.Envelope.answer_action_prompt_result:type_name -> mako.v2.AnswerActionPromptResult
-	229, // 228: mako.v2.Envelope.watch_client_actions:type_name -> mako.v2.WatchClientActions
-	230, // 229: mako.v2.Envelope.client_action_request:type_name -> mako.v2.ClientActionRequest
-	231, // 230: mako.v2.Envelope.client_action_reply:type_name -> mako.v2.ClientActionReply
-	232, // 231: mako.v2.Envelope.list_connected_clients:type_name -> mako.v2.ListConnectedClients
-	233, // 232: mako.v2.Envelope.connected_clients:type_name -> mako.v2.ConnectedClients
-	234, // 233: mako.v2.Envelope.trigger_client_action:type_name -> mako.v2.TriggerClientAction
-	235, // 234: mako.v2.Envelope.trigger_client_action_result:type_name -> mako.v2.TriggerClientActionResult
-	236, // 235: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
-	236, // [236:236] is the sub-list for method output_type
-	236, // [236:236] is the sub-list for method input_type
-	236, // [236:236] is the sub-list for extension type_name
-	236, // [236:236] is the sub-list for extension extendee
-	0,   // [0:236] is the sub-list for field type_name
+	182, // 181: mako.v2.Envelope.list_worktree_leftovers:type_name -> mako.v2.ListWorktreeLeftovers
+	183, // 182: mako.v2.Envelope.worktree_leftovers:type_name -> mako.v2.WorktreeLeftovers
+	184, // 183: mako.v2.Envelope.resolve_worktree_leftover:type_name -> mako.v2.ResolveWorktreeLeftover
+	185, // 184: mako.v2.Envelope.resolve_worktree_leftover_result:type_name -> mako.v2.ResolveWorktreeLeftoverResult
+	186, // 185: mako.v2.Envelope.read_usage_analytics:type_name -> mako.v2.ReadUsageAnalytics
+	187, // 186: mako.v2.Envelope.usage_analytics:type_name -> mako.v2.UsageAnalytics
+	188, // 187: mako.v2.Envelope.list_core_processes:type_name -> mako.v2.ListCoreProcesses
+	189, // 188: mako.v2.Envelope.core_processes:type_name -> mako.v2.CoreProcesses
+	190, // 189: mako.v2.Envelope.kill_core_process:type_name -> mako.v2.KillCoreProcess
+	191, // 190: mako.v2.Envelope.kill_core_process_result:type_name -> mako.v2.KillCoreProcessResult
+	192, // 191: mako.v2.Envelope.watch_messages:type_name -> mako.v2.WatchMessages
+	193, // 192: mako.v2.Envelope.session_messages:type_name -> mako.v2.SessionMessages
+	194, // 193: mako.v2.Envelope.send_agent_message:type_name -> mako.v2.SendAgentMessage
+	195, // 194: mako.v2.Envelope.list_session_processes:type_name -> mako.v2.ListSessionProcesses
+	196, // 195: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
+	197, // 196: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
+	198, // 197: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
+	199, // 198: mako.v2.Envelope.open_target:type_name -> mako.v2.OpenTarget
+	200, // 199: mako.v2.Envelope.open_target_result:type_name -> mako.v2.OpenTargetResult
+	201, // 200: mako.v2.Envelope.watch_open_targets:type_name -> mako.v2.WatchOpenTargets
+	202, // 201: mako.v2.Envelope.open_target_event:type_name -> mako.v2.OpenTargetEvent
+	203, // 202: mako.v2.Envelope.run_doctor:type_name -> mako.v2.RunDoctor
+	204, // 203: mako.v2.Envelope.doctor_report:type_name -> mako.v2.DoctorReport
+	205, // 204: mako.v2.Envelope.export_diagnostic_bundle:type_name -> mako.v2.ExportDiagnosticBundle
+	206, // 205: mako.v2.Envelope.diagnostic_bundle_result:type_name -> mako.v2.DiagnosticBundleResult
+	207, // 206: mako.v2.Envelope.list_external_acp_sessions:type_name -> mako.v2.ListExternalACPSessions
+	208, // 207: mako.v2.Envelope.external_acp_sessions:type_name -> mako.v2.ExternalACPSessions
+	209, // 208: mako.v2.Envelope.import_external_acp_session:type_name -> mako.v2.ImportExternalACPSession
+	210, // 209: mako.v2.Envelope.imported_external_acp_session:type_name -> mako.v2.ImportedExternalACPSession
+	211, // 210: mako.v2.Envelope.forward_dial:type_name -> mako.v2.ForwardDial
+	212, // 211: mako.v2.Envelope.forward_connected:type_name -> mako.v2.ForwardConnected
+	213, // 212: mako.v2.Envelope.remote_forward_listen:type_name -> mako.v2.RemoteForwardListen
+	214, // 213: mako.v2.Envelope.remote_forward_event:type_name -> mako.v2.RemoteForwardEvent
+	215, // 214: mako.v2.Envelope.remote_forward_accept:type_name -> mako.v2.RemoteForwardAccept
+	216, // 215: mako.v2.Envelope.detect_session_ports:type_name -> mako.v2.DetectSessionPorts
+	217, // 216: mako.v2.Envelope.detected_session_ports:type_name -> mako.v2.DetectedSessionPorts
+	218, // 217: mako.v2.Envelope.forward_ssh_agent:type_name -> mako.v2.ForwardSSHAgent
+	219, // 218: mako.v2.Envelope.list_custom_actions:type_name -> mako.v2.ListCustomActions
+	220, // 219: mako.v2.Envelope.custom_actions:type_name -> mako.v2.CustomActions
+	221, // 220: mako.v2.Envelope.run_custom_action:type_name -> mako.v2.RunCustomAction
+	222, // 221: mako.v2.Envelope.custom_action_result:type_name -> mako.v2.CustomActionResult
+	223, // 222: mako.v2.Envelope.watch_action_prompts:type_name -> mako.v2.WatchActionPrompts
+	224, // 223: mako.v2.Envelope.action_prompt_event:type_name -> mako.v2.ActionPromptEvent
+	225, // 224: mako.v2.Envelope.answer_action_prompt:type_name -> mako.v2.AnswerActionPrompt
+	226, // 225: mako.v2.Envelope.answer_action_prompt_result:type_name -> mako.v2.AnswerActionPromptResult
+	227, // 226: mako.v2.Envelope.watch_client_actions:type_name -> mako.v2.WatchClientActions
+	228, // 227: mako.v2.Envelope.client_action_request:type_name -> mako.v2.ClientActionRequest
+	229, // 228: mako.v2.Envelope.client_action_reply:type_name -> mako.v2.ClientActionReply
+	230, // 229: mako.v2.Envelope.list_connected_clients:type_name -> mako.v2.ListConnectedClients
+	231, // 230: mako.v2.Envelope.connected_clients:type_name -> mako.v2.ConnectedClients
+	232, // 231: mako.v2.Envelope.trigger_client_action:type_name -> mako.v2.TriggerClientAction
+	233, // 232: mako.v2.Envelope.trigger_client_action_result:type_name -> mako.v2.TriggerClientActionResult
+	234, // 233: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
+	234, // [234:234] is the sub-list for method output_type
+	234, // [234:234] is the sub-list for method input_type
+	234, // [234:234] is the sub-list for extension type_name
+	234, // [234:234] is the sub-list for extension extendee
+	0,   // [0:234] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4981,8 +4943,6 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_MetaPromptDeleted)(nil),
 		(*Envelope_RunMetaPrompt)(nil),
 		(*Envelope_MetaPromptEvent)(nil),
-		(*Envelope_MigrateMetaPrompts)(nil),
-		(*Envelope_MetaPromptMigrationResult)(nil),
 		(*Envelope_ListWorktreeLeftovers)(nil),
 		(*Envelope_WorktreeLeftovers)(nil),
 		(*Envelope_ResolveWorktreeLeftover)(nil),

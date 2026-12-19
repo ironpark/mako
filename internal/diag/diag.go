@@ -22,7 +22,6 @@ import (
 	"time"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	metaspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
@@ -1492,8 +1491,8 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 			Group:   GroupPluginsPrompts,
 			Title:   "Plugins health",
 			Status:  protocol.DoctorStatusWarn,
-			Summary: fmt.Sprintf("%d legacy API v1 plugin(s) require migration: %s", len(legacyPlugins), strings.Join(legacyPlugins, ", ")),
-			Fix:     "Run 'mako plugins migrate' to upgrade legacy api = 1 plugins to API v2",
+			Summary: fmt.Sprintf("%d unsupported API v1 plugin(s) installed: %s", len(legacyPlugins), strings.Join(legacyPlugins, ", ")),
+			Fix:     "Update plugin.toml to Plugin API v2 or remove unsupported plugins",
 		})
 	default:
 		out = append(out, &protocol.DoctorCheck{
@@ -1505,16 +1504,13 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 		})
 	}
 
-	// Meta prompts & legacy v1 templates check (strictly through confined makoRoot).
-	var brokenMeta, legacyMeta []string
+	// Meta prompts check (strictly through confined makoRoot).
+	var brokenMeta []string
 	validMetaCount := 0
-	metaDirSafe := true
-	templatesDirSafe := false
 
 	if makoRoot != nil {
 		if lfi, lerr := makoRoot.Lstat("meta-prompts"); lerr == nil {
 			if lfi.Mode()&os.ModeSymlink != 0 {
-				metaDirSafe = false
 				brokenMeta = append(brokenMeta, "meta-prompts (symbolic link rejected)")
 			} else if lfi.IsDir() {
 				if metaRoot, merr := openConfinedSubdir(makoRoot, "meta-prompts"); merr == nil {
@@ -1548,32 +1544,9 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 				}
 			}
 		}
-		if lfi, lerr := makoRoot.Lstat("templates"); lerr == nil {
-			if lfi.Mode()&os.ModeSymlink != 0 {
-				brokenMeta = append(brokenMeta, "templates (symbolic link rejected)")
-			} else if lfi.IsDir() {
-				if tmplRoot, terr := openConfinedSubdir(makoRoot, "templates"); terr == nil {
-					templatesDirSafe = dirTreeHasNoSymlinks(tmplRoot, 3)
-					_ = tmplRoot.Close()
-				}
-			}
-		}
 	}
 
-	if makoRoot != nil && metaDirSafe && templatesDirSafe {
-		legacyTemplatesDir := filepath.Join(makoDir, "templates")
-		metaPromptsDir := filepath.Join(makoDir, "meta-prompts")
-		if rep, merr := migrate.MigrateUserDir(legacyTemplatesDir, metaPromptsDir, "", migrate.Options{DryRun: true}); merr == nil {
-			for _, item := range rep.Items {
-				if item.Kind == migrate.KindMetaPrompt && (item.Status == migrate.StatusMigrated || item.Status == migrate.StatusNeedsAgent) {
-					legacyMeta = appendUnique(legacyMeta, item.Name)
-				}
-			}
-		}
-	}
-
-	switch {
-	case len(brokenMeta) > 0:
+	if len(brokenMeta) > 0 {
 		out = append(out, &protocol.DoctorCheck{
 			Id:      "metaprompts.health",
 			Group:   GroupPluginsPrompts,
@@ -1582,16 +1555,7 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 			Summary: fmt.Sprintf("%d invalid meta prompt(s): %s", len(brokenMeta), strings.Join(brokenMeta, "; ")),
 			Fix:     "Run 'mako meta check' to inspect and fix invalid meta prompts",
 		})
-	case len(legacyMeta) > 0:
-		out = append(out, &protocol.DoctorCheck{
-			Id:      "metaprompts.health",
-			Group:   GroupPluginsPrompts,
-			Title:   "Meta Prompts health",
-			Status:  protocol.DoctorStatusWarn,
-			Summary: fmt.Sprintf("%d legacy v1 template(s) pending migration: %s", len(legacyMeta), strings.Join(legacyMeta, ", ")),
-			Fix:     "Run 'mako meta migrate' to upgrade legacy v1 prompt templates to Meta Prompts v2",
-		})
-	default:
+	} else {
 		out = append(out, &protocol.DoctorCheck{
 			Id:      "metaprompts.health",
 			Group:   GroupPluginsPrompts,
@@ -1602,13 +1566,6 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 	}
 
 	return out
-}
-
-func appendUnique(list []string, v string) []string {
-	if slices.Contains(list, v) {
-		return list
-	}
-	return append(list, v)
 }
 
 func defaultSSHProbe(ctx context.Context, host config.SSHHost) SSHProbeOutcome {

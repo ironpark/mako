@@ -1151,7 +1151,6 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeSaveMetaPrompt:          {body: &protocol.SaveMetaPrompt{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeDeleteMetaPrompt:        {body: &protocol.DeleteMetaPrompt{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeRunMetaPrompt:           {body: &protocol.RunMetaPrompt{SessionId: " " + sshID + " "}, expectDeny: true},
-		protocol.TypeMigrateMetaPrompts:      {body: &protocol.MigrateMetaPrompts{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeListCustomActions:       {body: &protocol.ListCustomActions{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeRunCustomAction:         {body: &protocol.RunCustomAction{SessionId: " " + sshID + " ", ActionId: "x"}, expectDeny: true},
 		protocol.TypeWatchActionPrompts:      {body: &protocol.WatchActionPrompts{NodeId: sshNode}, expectDeny: true},

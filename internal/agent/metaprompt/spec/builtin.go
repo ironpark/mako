@@ -15,10 +15,6 @@ const (
 	// (v2) from a description and save it via save_meta_prompt: //meta.
 	MetaName = "meta"
 
-	// MigrateName is the built-in meta prompt that helps migrate legacy v1
-	// prompt templates and api = 1 plugins to v2: //migrate.
-	MigrateName = "migrate"
-
 	// PluginName is the built-in meta prompt that has the agent build a Mako
 	// Plugin API v2 plugin into the node's plugins directory: //plugin.
 	PluginName = "plugin"
@@ -29,9 +25,8 @@ var builtinFiles embed.FS
 
 // builtinSources are the built-in meta prompts' files, by name.
 var builtinSources = map[string]string{
-	MetaName:    "builtin/meta.md",
-	MigrateName: "builtin/migrate.md",
-	PluginName:  "builtin/plugin.md",
+	MetaName:   "builtin/meta.md",
+	PluginName: "builtin/plugin.md",
 }
 
 // BuiltinNames returns the sorted names of all built-in meta prompts.

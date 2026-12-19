@@ -381,12 +381,12 @@ func TestMultiValueHyphenatedHoleUsesJoin(t *testing.T) {
 
 func TestBuiltinsValidAndReferenceComplete(t *testing.T) {
 	names := BuiltinNames()
-	if want := []string{MetaName, MigrateName, PluginName}; !slices.Equal(names, want) {
+	if want := []string{MetaName, PluginName}; !slices.Equal(names, want) {
 		t.Fatalf("BuiltinNames() = %v, want %v", names, want)
 	}
 	built := BuiltinMetaPrompts()
-	if len(built) != 3 {
-		t.Fatalf("BuiltinMetaPrompts() returned %d items, want 3", len(built))
+	if len(built) != 2 {
+		t.Fatalf("BuiltinMetaPrompts() returned %d items, want 2", len(built))
 	}
 	for _, b := range built {
 		if !b.Builtin || b.Scope != ScopeBuiltin || b.Path != "" {
@@ -409,36 +409,6 @@ func TestBuiltinsValidAndReferenceComplete(t *testing.T) {
 	meta := BuiltinMetaPrompt(MetaName)
 	if len(meta.Args) != 1 || meta.Args[0].Name != "text" || meta.Args[0].Type != Text || !meta.Args[0].Required || !meta.Args[0].Rest {
 		t.Fatalf("//meta args unexpected: %+v", meta.Args)
-	}
-
-	// Verify //migrate args (target has rest: false so both positional and named binding work).
-	mig := BuiltinMetaPrompt(MigrateName)
-	if len(mig.Args) != 2 || mig.Args[0].Name != "kind" || mig.Args[0].Type != Select || !slices.Equal(mig.Args[0].Options, []string{"auto", "meta-prompt", "plugin"}) {
-		t.Fatalf("//migrate kind arg unexpected: %+v", mig.Args)
-	}
-	if mig.Args[0].Default == nil || *mig.Args[0].Default != "auto" {
-		t.Fatalf("//migrate kind default unexpected: %+v", mig.Args[0].Default)
-	}
-	if mig.Args[1].Name != "target" || mig.Args[1].Type != String || mig.Args[1].Rest || mig.Args[1].Required {
-		t.Fatalf("//migrate target arg unexpected: %+v", mig.Args[1])
-	}
-	for _, call := range []string{"meta-prompt review", "kind=meta-prompt target=review"} {
-		bound, err := mig.BindArgs(call)
-		if err != nil {
-			t.Fatalf("//migrate BindArgs(%q): %v", call, err)
-		}
-		if bound["kind"] != "meta-prompt" || bound["target"] != "review" {
-			t.Fatalf("//migrate BindArgs(%q) = %#v", call, bound)
-		}
-	}
-	migSrc := string(BuiltinSource(MigrateName))
-	for _, guard := range []string{
-		`{#if kind === "auto" || kind === "meta-prompt"}`,
-		`{#if kind === "auto" || kind === "plugin"}`,
-	} {
-		if !strings.Contains(migSrc, guard) {
-			t.Errorf("//migrate source missing section guard %q", guard)
-		}
 	}
 
 	// Verify //plugin has no legacy choice/save_template references.

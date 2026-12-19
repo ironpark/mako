@@ -520,12 +520,11 @@ form through the window, filled in and sent as the user would
 (`internal/app/gui/preview_agentui.go`).
 
 Meta Prompts v2 (`internal/agent/metaprompt`, with pure-Go parsing and built-ins
-in `internal/agent/metaprompt/spec` and deterministic v1→v2 migration in
-`internal/agent/metaprompt/migrate`) are owned and executed by `makod`
+in `internal/agent/metaprompt/spec`) are owned and executed by `makod`
 (`internal/app/daemon/metaprompts.go`) across three scopes in priority order:
 project (`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`,
 synced via `AgentSyncState.meta_prompts`), and embedded built-ins (`//meta`,
-`//migrate`, `//plugin`). Project meta prompts that use scripts, expressions,
+`//plugin`). Project meta prompts that use scripts, expressions,
 control flow, or `{@use}` composition are gated by `internal/sys/repotrust`.
 The built-in `//meta` has the agent call `list_meta_prompts` and
 `save_meta_prompt` (`internal/app/daemon/agent_metaprompts.go`), which validates

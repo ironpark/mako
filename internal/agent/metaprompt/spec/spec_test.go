@@ -444,7 +444,7 @@ func TestLoadAndBuiltinOverrides(t *testing.T) {
 	for _, m := range all {
 		names = append(names, m.Name)
 	}
-	wantNames := []string{"custom", MetaName, MigrateName, PluginName}
+	wantNames := []string{"custom", MetaName, PluginName}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("LoadAllStatic names = %v, want %v", names, wantNames)
 	}

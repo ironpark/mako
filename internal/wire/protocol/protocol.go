@@ -185,8 +185,6 @@ const (
 	TypeMetaPromptDeleted             Type = "meta_prompt_deleted"
 	TypeRunMetaPrompt                 Type = "run_meta_prompt"
 	TypeMetaPromptEvent               Type = "meta_prompt_event"
-	TypeMigrateMetaPrompts            Type = "migrate_meta_prompts"
-	TypeMetaPromptMigrationResult     Type = "meta_prompt_migration_result"
 	TypeGetTextModel                  Type = "get_text_model"
 	TypeTextModelStatus               Type = "text_model_status"
 	TypeSetTextModel                  Type = "set_text_model"

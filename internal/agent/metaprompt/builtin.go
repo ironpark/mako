@@ -15,10 +15,6 @@ const (
 	// save_meta_prompt: //meta.
 	MetaName = spec.MetaName
 
-	// MigrateName is the built-in meta prompt that migrates legacy v1 templates
-	// and api=1 plugins to v2: //migrate.
-	MigrateName = spec.MigrateName
-
 	// PluginName is the built-in meta prompt that builds a Mako Plugin API v2
 	// plugin from a description: //plugin.
 	PluginName = spec.PluginName

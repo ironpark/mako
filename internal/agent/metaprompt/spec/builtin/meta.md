@@ -82,7 +82,7 @@ A Meta Prompt is a Markdown file named for how it is called: `review.md` is
 `//review`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Meta prompts
 are resolved across three scopes in priority order: project
 (`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`), and
-built-in (`//meta`, `//migrate`, `//plugin`).
+built-in (`//meta`, `//plugin`).
 
 YAML front matter declares metadata and typed arguments; the body uses
 Svelte-style markup with values in double braces `{{...}}` so single braces in

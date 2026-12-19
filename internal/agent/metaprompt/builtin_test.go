@@ -27,10 +27,6 @@ func TestBuiltinsRead(t *testing.T) {
 	if meta == nil || len(meta.Args) != 1 || meta.Args[0].Name != "text" || meta.Args[0].Type != Text || !meta.Args[0].Required || !meta.Args[0].Rest {
 		t.Fatalf("//%s takes %+v", MetaName, meta)
 	}
-	mig := BuiltinMetaPrompt(MigrateName)
-	if mig == nil || len(mig.Args) != 2 || mig.Args[0].Name != "kind" || mig.Args[0].Type != Select || mig.Args[1].Name != "target" || mig.Args[1].Rest {
-		t.Fatalf("//%s takes %+v", MigrateName, mig)
-	}
 	pm := BuiltinMetaPrompt(PluginName)
 	if pm == nil || len(pm.Args) != 1 || pm.Args[0].Name != "text" || pm.Args[0].Type != Text || !pm.Args[0].Required || !pm.Args[0].Rest {
 		t.Fatalf("//%s takes %+v", PluginName, pm)
@@ -61,46 +57,6 @@ func TestMetaBuiltinExpands(t *testing.T) {
 	}
 	if _, err := m.BindArgs(""); err == nil {
 		t.Fatal("//meta accepted empty description")
-	}
-}
-
-func TestMigrateBuiltinExpands(t *testing.T) {
-	m := BuiltinMetaPrompt(MigrateName)
-	if m == nil {
-		t.Fatal("missing //migrate built-in")
-	}
-	got, err := m.Expand(t.Context(), "", map[string]string{"agent": "claude"})
-	if err != nil {
-		t.Fatalf("Expand default //migrate: %v", err)
-	}
-	for _, want := range []string{"list_meta_prompts", "save_meta_prompt", "list_blocks", "Plugin API v2"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("//migrate auto output missing %q", want)
-		}
-	}
-
-	gotPlugin, err := m.Expand(t.Context(), "plugin my-plugin", map[string]string{"agent": "claude"})
-	if err != nil {
-		t.Fatalf("Expand //migrate plugin: %v", err)
-	}
-	if !strings.Contains(gotPlugin, "my-plugin") || !strings.Contains(gotPlugin, "Plugin API v2") {
-		t.Errorf("//migrate plugin output missing target or plugin section:\n%s", gotPlugin)
-	}
-	if strings.Contains(gotPlugin, "Migrating v1 Prompt Templates") {
-		t.Errorf("//migrate plugin output should not include meta-prompt migration section:\n%s", gotPlugin)
-	}
-
-	for _, callArgs := range []string{"meta-prompt review", "kind=meta-prompt target=review"} {
-		gotMP, err := m.Expand(t.Context(), callArgs, map[string]string{"agent": "claude"})
-		if err != nil {
-			t.Fatalf("Expand //migrate %s: %v", callArgs, err)
-		}
-		if !strings.Contains(gotMP, "Focus specifically on target: `review`.") || !strings.Contains(gotMP, "Migrating v1 Prompt Templates") {
-			t.Errorf("//migrate %s output missing target or meta-prompt section:\n%s", callArgs, gotMP)
-		}
-		if strings.Contains(gotMP, "Migrating `api = 1` Plugins") {
-			t.Errorf("//migrate %s output should not include plugin migration section:\n%s", callArgs, gotMP)
-		}
 	}
 }
 
@@ -143,7 +99,7 @@ func TestUserFileOverridesBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := LoadAll(dir)
-	if strings.Join(names(got), " ") != "a "+MetaName+"* "+MigrateName+"* "+PluginName+"*" {
+	if strings.Join(names(got), " ") != "a "+MetaName+"* "+PluginName+"*" {
 		t.Fatalf("listed %v", names(got))
 	}
 	if f, err := Find(dir, MetaName); err != nil || !f.Builtin || f.Scope != ScopeBuiltin {
@@ -157,7 +113,7 @@ func TestUserFileOverridesBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, broken := LoadAll(dir)
-	if strings.Join(names(got), " ") != "a "+MigrateName+"* "+PluginName+"*" || len(broken) != 1 {
+	if strings.Join(names(got), " ") != "a "+PluginName+"*" || len(broken) != 1 {
 		t.Fatalf("with a broken copy: %v %v", names(got), broken)
 	}
 	if _, err := Find(dir, MetaName); err == nil {
@@ -168,7 +124,7 @@ func TestUserFileOverridesBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = LoadAll(dir)
-	if strings.Join(names(got), " ") != "a "+MetaName+" "+MigrateName+"* "+PluginName+"*" {
+	if strings.Join(names(got), " ") != "a "+MetaName+" "+PluginName+"*" {
 		t.Fatalf("with a copy: %v", names(got))
 	}
 	if f, err := Find(dir, MetaName); err != nil || f.Builtin || f.Body != "Mine" {

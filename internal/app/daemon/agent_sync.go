@@ -19,7 +19,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -868,12 +867,8 @@ func (d *Daemon) applySyncedMetaPrompts(mpRegs map[string]*protocol.BytesReg) bo
 			continue
 		}
 		if err := metaprompt.Validate(name, val); err != nil {
-			res := migrate.MigrateContent(name, val, metaprompt.Validate)
-			if res.Status != migrate.StatusMigrated {
-				d.log.Warn("synced meta prompt rejected: invalid or unmigratable v1 content", "file", file, "err", err)
-				continue
-			}
-			val = res.Content
+			d.log.Warn("synced meta prompt rejected: invalid meta prompt content", "file", file, "err", err)
+			continue
 		}
 		if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, val) {
 			continue

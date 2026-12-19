@@ -1,11 +1,9 @@
 package metaprompt
 
 import (
-	"bytes"
 	"context"
 	"testing"
 
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
 
@@ -75,58 +73,6 @@ func FuzzParseAndCompileMetaPrompt(f *testing.F) {
 			}
 			if allOptional {
 				_, _ = m.Expand(context.Background(), "", map[string]string{"agent": "claude"})
-			}
-		}
-	})
-}
-
-func FuzzMigrateWithFullValidate(f *testing.F) {
-	seeds := []string{
-		"---\ndescription: Simple\nargs:\n  - name: mode\n    type: choice\n    options: [a, b]\n---\nMode: {{mode}}\n",
-		"---\ndescription: Default {type:choice} example\nargs:\n  - { name: m, description: \"한글\", type: \"choice\", options: [x, y] }\n---\n{{m}}\n",
-		"```js run\nglobalThis.x = await mako.prompt(\"claude\", \"hi\");\n```\n{{globalThis.x}}\n",
-		"```js run\nglobalThis.c = 0;\nglobalThis.c++;\n```\n{{globalThis.c}}\n",
-		"```js run\nif (true) { globalThis.y = 1; }\n```\n{{y}}\n",
-		"```js run\nconst a = (await mako.agents()).agents.filter(x => x.allowTemplate);\n```\n",
-		"```js run\nconst a = { allowTemplate: 7 };\n```\n{{a.allowTemplate}}\n",
-		"```js run\nconst f = (mako) => mako.prompt('a', 'b');\n```\n",
-		"```ts run\nconst n: number = 1;\nglobalThis.y = n + 1;\n```\n{{y}}\n",
-		"{#raw}\n```js run\nglobalThis.x = mako.prompt('a', 'b');\n```\n{/raw}\n",
-		"```js run\nconst broken = (((;\n```\n",
-		"---\nunclosed\ntype: choice\n",
-	}
-	for _, s := range seeds {
-		f.Add("fuzz", []byte(s))
-	}
-
-	f.Fuzz(func(t *testing.T, name string, data []byte) {
-		if len(data) > 8192 {
-			return
-		}
-		if !ValidName(name) {
-			name = "fuzz"
-		}
-
-		res := migrate.MigrateContent(name, data, Validate)
-		if res.Status != migrate.StatusMigrated && res.Status != migrate.StatusNeedsAgent {
-			t.Fatalf("unexpected status %q", res.Status)
-		}
-		if res.Status == migrate.StatusMigrated {
-			if len(res.Diagnostics) != 0 {
-				t.Fatalf("StatusMigrated must have empty Diagnostics, got %v", res.Diagnostics)
-			}
-			if _, err := Parse(name, res.Content); err != nil {
-				t.Fatalf("StatusMigrated but Parse failed: %v\ninput=%q\noutput=%q", err, string(data), string(res.Content))
-			}
-			res2 := migrate.MigrateContent(name, res.Content, Validate)
-			if res2.Status != migrate.StatusMigrated {
-				t.Fatalf("second MigrateContent pass failed: status=%q diags=%v\npass1=%q", res2.Status, res2.Diagnostics, string(res.Content))
-			}
-			if res2.Changed {
-				t.Fatalf("second MigrateContent pass reported Changed=true\npass1=%q\npass2=%q", string(res.Content), string(res2.Content))
-			}
-			if !bytes.Equal(res2.Content, res.Content) {
-				t.Fatalf("migration not idempotent:\npass1=%q\npass2=%q", string(res.Content), string(res2.Content))
 			}
 		}
 	})

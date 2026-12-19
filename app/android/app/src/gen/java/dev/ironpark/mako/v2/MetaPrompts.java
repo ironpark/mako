@@ -20,7 +20,6 @@ public  final class MetaPrompts extends
     MetaPromptsOrBuilder {
   private MetaPrompts() {
     items_ = emptyProtobufList();
-    migrationItems_ = emptyProtobufList();
   }
   public static final int ITEMS_FIELD_NUMBER = 1;
   private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.MetaPromptInfo> items_;
@@ -114,100 +113,6 @@ public  final class MetaPrompts extends
   private void removeItems(int index) {
     ensureItemsIsMutable();
     items_.remove(index);
-  }
-
-  public static final int MIGRATION_ITEMS_FIELD_NUMBER = 2;
-  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.MigrationItemInfo> migrationItems_;
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  @java.lang.Override
-  public java.util.List<dev.ironpark.mako.v2.MigrationItemInfo> getMigrationItemsList() {
-    return migrationItems_;
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  public java.util.List<? extends dev.ironpark.mako.v2.MigrationItemInfoOrBuilder> 
-      getMigrationItemsOrBuilderList() {
-    return migrationItems_;
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  @java.lang.Override
-  public int getMigrationItemsCount() {
-    return migrationItems_.size();
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  @java.lang.Override
-  public dev.ironpark.mako.v2.MigrationItemInfo getMigrationItems(int index) {
-    return migrationItems_.get(index);
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  public dev.ironpark.mako.v2.MigrationItemInfoOrBuilder getMigrationItemsOrBuilder(
-      int index) {
-    return migrationItems_.get(index);
-  }
-  private void ensureMigrationItemsIsMutable() {
-    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.MigrationItemInfo> tmp = migrationItems_;
-    if (!tmp.isModifiable()) {
-      migrationItems_ =
-          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
-     }
-  }
-
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void setMigrationItems(
-      int index, dev.ironpark.mako.v2.MigrationItemInfo value) {
-    java.util.Objects.requireNonNull(value);
-    ensureMigrationItemsIsMutable();
-    migrationItems_.set(index, value);
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void addMigrationItems(dev.ironpark.mako.v2.MigrationItemInfo value) {
-    java.util.Objects.requireNonNull(value);
-    ensureMigrationItemsIsMutable();
-    migrationItems_.add(value);
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void addMigrationItems(
-      int index, dev.ironpark.mako.v2.MigrationItemInfo value) {
-    java.util.Objects.requireNonNull(value);
-    ensureMigrationItemsIsMutable();
-    migrationItems_.add(index, value);
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void addAllMigrationItems(
-      java.lang.Iterable<? extends dev.ironpark.mako.v2.MigrationItemInfo> values) {
-    ensureMigrationItemsIsMutable();
-    com.google.protobuf.AbstractMessageLite.addAll(
-        values, migrationItems_);
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void clearMigrationItems() {
-    migrationItems_ = emptyProtobufList();
-  }
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  private void removeMigrationItems(int index) {
-    ensureMigrationItemsIsMutable();
-    migrationItems_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.MetaPrompts parseFrom(
@@ -413,108 +318,6 @@ public  final class MetaPrompts extends
       return this;
     }
 
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    @java.lang.Override
-    public java.util.List<dev.ironpark.mako.v2.MigrationItemInfo> getMigrationItemsList() {
-      return java.util.Collections.unmodifiableList(
-          instance.getMigrationItemsList());
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    @java.lang.Override
-    public int getMigrationItemsCount() {
-      return instance.getMigrationItemsCount();
-    }/**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    @java.lang.Override
-    public dev.ironpark.mako.v2.MigrationItemInfo getMigrationItems(int index) {
-      return instance.getMigrationItems(index);
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder setMigrationItems(
-        int index, dev.ironpark.mako.v2.MigrationItemInfo value) {
-      copyOnWrite();
-      instance.setMigrationItems(index, value);
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder setMigrationItems(
-        int index, dev.ironpark.mako.v2.MigrationItemInfo.Builder builderForValue) {
-      copyOnWrite();
-      instance.setMigrationItems(index,
-          builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder addMigrationItems(dev.ironpark.mako.v2.MigrationItemInfo value) {
-      copyOnWrite();
-      instance.addMigrationItems(value);
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder addMigrationItems(
-        int index, dev.ironpark.mako.v2.MigrationItemInfo value) {
-      copyOnWrite();
-      instance.addMigrationItems(index, value);
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder addMigrationItems(
-        dev.ironpark.mako.v2.MigrationItemInfo.Builder builderForValue) {
-      copyOnWrite();
-      instance.addMigrationItems(builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder addMigrationItems(
-        int index, dev.ironpark.mako.v2.MigrationItemInfo.Builder builderForValue) {
-      copyOnWrite();
-      instance.addMigrationItems(index,
-          builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder addAllMigrationItems(
-        java.lang.Iterable<? extends dev.ironpark.mako.v2.MigrationItemInfo> values) {
-      copyOnWrite();
-      instance.addAllMigrationItems(values);
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder clearMigrationItems() {
-      copyOnWrite();
-      instance.clearMigrationItems();
-      return this;
-    }
-    /**
-     * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-     */
-    public Builder removeMigrationItems(int index) {
-      copyOnWrite();
-      instance.removeMigrationItems(index);
-      return this;
-    }
-
     // @@protoc_insertion_point(builder_scope:mako.v2.MetaPrompts)
   }
   @java.lang.Override
@@ -533,12 +336,9 @@ public  final class MetaPrompts extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "items_",
             dev.ironpark.mako.v2.MetaPromptInfo.class,
-            "migrationItems_",
-            dev.ironpark.mako.v2.MigrationItemInfo.class,
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0002\u0000\u0001\u001b\u0002\u001b" +
-              "";
+              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0001\u0000\u0001\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

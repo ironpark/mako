@@ -29,9 +29,7 @@ import (
 // ListMetaPrompts, SaveMetaPrompt, DeleteMetaPrompt, and dry-run RunMetaPrompt
 // RPCs. It edits front matter (name, description, agents, tags, mode, typed
 // arguments) and body markup/scripts, offers debounced dry-run previews with
-// host call traces, lists built-in meta prompts with Copy to edit, and surfaces
-// 1-click "Migrate with Agent" actions for legacy v1 templates that need
-// agent-assisted migration.
+// host call traces, and lists built-in meta prompts with Copy to edit.
 
 // metaPromptDraft is one editable meta prompt on the Settings page.
 type metaPromptDraft struct {
@@ -103,21 +101,20 @@ var metaPromptModeLabels = map[string]string{
 
 // metaPromptPage holds the state of Settings ▸ Meta Prompts while mounted.
 type metaPromptPage struct {
-	m              *model
-	drafts         *ggui.StateValue[[]metaPromptDraft]
-	builtins       []builtinLine
-	broken         *ggui.StateValue[[]brokenMetaPrompt]
-	migrationItems *ggui.StateValue[[]*protocol.MigrationItemInfo]
-	loading        *ggui.StateValue[bool]
-	loadErr        *ggui.StateValue[string]
-	open           *ggui.StateValue[int]  // the draft or built-in unfolded, 0 for none
-	help           *ggui.StateValue[bool] // language reference dialog open
-	onChange       func()
-	hl             *highlighter
-	palette        func() skin.Palette
-	wake           func()
-	nextID         int
-	reloadGen      uint64
+	m         *model
+	drafts    *ggui.StateValue[[]metaPromptDraft]
+	builtins  []builtinLine
+	broken    *ggui.StateValue[[]brokenMetaPrompt]
+	loading   *ggui.StateValue[bool]
+	loadErr   *ggui.StateValue[string]
+	open      *ggui.StateValue[int]  // the draft or built-in unfolded, 0 for none
+	help      *ggui.StateValue[bool] // language reference dialog open
+	onChange  func()
+	hl        *highlighter
+	palette   func() skin.Palette
+	wake      func()
+	nextID    int
+	reloadGen uint64
 }
 
 // builtinLine is a built-in meta prompt listed on the Settings page.
@@ -128,14 +125,13 @@ type builtinLine struct {
 
 func newMetaPromptPage(m *model) *metaPromptPage {
 	pg := &metaPromptPage{
-		m:              m,
-		drafts:         ggui.State[[]metaPromptDraft](nil),
-		broken:         ggui.State[[]brokenMetaPrompt](nil).WithEqual(deepEqual),
-		migrationItems: ggui.State[[]*protocol.MigrationItemInfo](nil).WithEqual(deepEqual),
-		loading:        ggui.State(false),
-		loadErr:        ggui.State(""),
-		open:           ggui.State(0),
-		help:           ggui.State(false),
+		m:       m,
+		drafts:  ggui.State[[]metaPromptDraft](nil),
+		broken:  ggui.State[[]brokenMetaPrompt](nil).WithEqual(deepEqual),
+		loading: ggui.State(false),
+		loadErr: ggui.State(""),
+		open:    ggui.State(0),
+		help:    ggui.State(false),
 	}
 	if m != nil {
 		pg.onChange = m.invalidateSessionMetaPrompts
@@ -216,10 +212,9 @@ func (pg *metaPromptPage) load(dropUnsaved bool) {
 	gen := pg.reloadGen
 	projectDir := pg.activeProjectDir()
 	req := &protocol.ListMetaPrompts{
-		ProjectDir:       projectDir,
-		IncludeContent:   true,
-		IncludeShadowed:  true,
-		IncludeMigration: true,
+		ProjectDir:      projectDir,
+		IncludeContent:  true,
+		IncludeShadowed: true,
 	}
 	signal.Set(pg.loading, true)
 	signal.Set(pg.loadErr, "")
@@ -279,7 +274,6 @@ func (pg *metaPromptPage) load(dropUnsaved bool) {
 		}
 		signal.Set(pg.drafts, drafts)
 		signal.Set(pg.broken, broken)
-		signal.Set(pg.migrationItems, res.GetMigrationItems())
 	}
 	if pg.m.post == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -705,48 +699,6 @@ func metaPromptSettings(m *model) ggui.Widget {
 		return o
 	})
 
-	migrationBanner := ggui.View(pg.migrationItems, func(items []*protocol.MigrationItemInfo) ggui.Widget {
-		var needing []*protocol.MigrationItemInfo
-		for _, it := range items {
-			if it.GetKind() == "meta-prompt" && it.GetStatus() == "needs_agent" {
-				needing = append(needing, it)
-			}
-		}
-		if len(needing) == 0 {
-			return widget.EmptyBox()
-		}
-		rows := []ggui.Widget{
-			widget.Box(widget.Row(
-				icon("sparkles").Size(16).Color(skin.DotWaiting),
-				widget.Expanded(widget.Column(
-					widget.Text(T("Legacy templates need agent migration")).Size(13.5).Weight(ggui.WeightMedium),
-					muted(widget.Text(T("These v1 prompt templates could not be converted deterministically. Let an agent upgrade them to Meta Prompts v2 and propose saving the result.")).Size(12)),
-				).Gap(3).Stretch()),
-				ui.Button(T("Migrate all with Agent"), func(ggui.UI) {
-					m.startMigrationWithAgent("meta-prompt", "")
-				}).Outline(),
-			).Gap(12).Align(widget.AlignCenter)).Pad(12, 16),
-		}
-		for _, item := range needing {
-			it := item
-			var diagLines []ggui.Widget
-			diagLines = append(diagLines, widget.Row(
-				widget.Text("//"+it.GetName()).Size(13).Font(ggui.DefaultMonoFont()).Weight(ggui.WeightMedium),
-				muted(widget.Text(prettyPath(it.GetPath())).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()),
-			).Gap(8).Align(widget.AlignCenter))
-			for _, diag := range it.GetDiagnostics() {
-				diagLines = append(diagLines, widget.Text("• "+diag).Size(12).Color(uitheme.Destructive))
-			}
-			rows = append(rows, widget.Box(widget.Row(
-				widget.Expanded(widget.Column(diagLines...).Gap(3).Stretch()),
-				ui.Button(T("Migrate with Agent"), func(ggui.UI) {
-					m.startMigrationWithAgent("meta-prompt", it.GetName())
-				}).Name(Tf("Migrate %s with Agent", it.GetName())),
-			).Gap(12).Align(widget.AlignCenter)).Pad(10, 16))
-		}
-		return card(rows...)
-	})
-
 	broken := ggui.View(pg.broken, func(broken []brokenMetaPrompt) ggui.Widget {
 		if len(broken) == 0 {
 			return widget.EmptyBox()
@@ -826,7 +778,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 		T("Meta Prompts"),
 		T("Prompts and workflows invoked in Chat with //name, resolved across project, user, and built-in scopes. Use {{name}} for arguments or built-in variables (agent, profile, model, project, branch, repo, date), Svelte-style control flow, {@use}, and sandboxed JavaScript."),
 		widget.Stack(
-			widget.Column(migrationBanner, loadErrBanner, list).Gap(16).Stretch(),
+			widget.Column(loadErrBanner, list).Gap(16).Stretch(),
 			metaPromptReference(m, pg.help),
 		),
 	)

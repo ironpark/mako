@@ -410,7 +410,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 			"List resolved Mako Meta Prompts (v2) across project, user, and builtin scopes.",
 			toolSpecOpts{
 				readOnly: true,
-				desc:     "List resolved Meta Prompts (v2) available in this session across project, user, and builtin scopes. Set include_migration=true to also inspect legacy v1 templates and api=1 plugins that require agent-assisted migration, including their original source and validation diagnostics.",
+				desc:     "List resolved Meta Prompts (v2) available in this session across project, user, and builtin scopes.",
 			},
 			func(_ context.Context, d *Daemon, peer *agentPeer, in listMetaPromptsArgs) (listMetaPromptsResult, error) {
 				return d.mcpListMetaPrompts(peer, in)

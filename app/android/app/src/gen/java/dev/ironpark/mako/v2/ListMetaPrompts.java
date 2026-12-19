@@ -217,32 +217,6 @@ public  final class ListMetaPrompts extends
     includeShadowed_ = false;
   }
 
-  public static final int INCLUDE_MIGRATION_FIELD_NUMBER = 6;
-  private boolean includeMigration_;
-  /**
-   * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-   * @return The includeMigration.
-   */
-  @java.lang.Override
-  public boolean getIncludeMigration() {
-    return includeMigration_;
-  }
-  /**
-   * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-   * @param value The includeMigration to set.
-   */
-  private void setIncludeMigration(boolean value) {
-    
-    includeMigration_ = value;
-  }
-  /**
-   * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-   */
-  private void clearIncludeMigration() {
-
-    includeMigration_ = false;
-  }
-
   public static dev.ironpark.mako.v2.ListMetaPrompts parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -548,34 +522,6 @@ public  final class ListMetaPrompts extends
       return this;
     }
 
-    /**
-     * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-     * @return The includeMigration.
-     */
-    @java.lang.Override
-    public boolean getIncludeMigration() {
-      return instance.getIncludeMigration();
-    }
-    /**
-     * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-     * @param value The includeMigration to set.
-     * @return This builder for chaining.
-     */
-    public Builder setIncludeMigration(boolean value) {
-      copyOnWrite();
-      instance.setIncludeMigration(value);
-      return this;
-    }
-    /**
-     * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-     * @return This builder for chaining.
-     */
-    public Builder clearIncludeMigration() {
-      copyOnWrite();
-      instance.clearIncludeMigration();
-      return this;
-    }
-
     // @@protoc_insertion_point(builder_scope:mako.v2.ListMetaPrompts)
   }
   @java.lang.Override
@@ -597,11 +543,10 @@ public  final class ListMetaPrompts extends
             "projectDir_",
             "includeContent_",
             "includeShadowed_",
-            "includeMigration_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0007\u0005\u0007\u0006\u0007";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0007\u0005\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -336,7 +336,7 @@ func TestDocumentNormalizesLegacyAllowTemplateOnLoadAndSave(t *testing.T) {
 	}
 }
 
-func TestMetaPromptsDirAndTemplatesLegacyDir(t *testing.T) {
+func TestMetaPromptsDir(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MAKO_HOME", dir)
 
@@ -346,12 +346,5 @@ func TestMetaPromptsDirAndTemplatesLegacyDir(t *testing.T) {
 	}
 	if mpDir != filepath.Join(dir, "meta-prompts") {
 		t.Fatalf("MetaPromptsDir() = %q, want %q", mpDir, filepath.Join(dir, "meta-prompts"))
-	}
-	legacyDir, err := TemplatesLegacyDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if legacyDir != filepath.Join(dir, "templates") {
-		t.Fatalf("TemplatesLegacyDir() = %q, want %q", legacyDir, filepath.Join(dir, "templates"))
 	}
 }

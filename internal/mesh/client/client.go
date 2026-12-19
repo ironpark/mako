@@ -922,11 +922,6 @@ func (c *Client) RunMetaPrompt(ctx context.Context, req *protocol.RunMetaPrompt,
 	}
 }
 
-// MigrateMetaPrompts runs deterministic v1 template migration on a node.
-func (c *Client) MigrateMetaPrompts(ctx context.Context, req *protocol.MigrateMetaPrompts) (*protocol.MetaPromptMigrationResult, error) {
-	return request[*protocol.MetaPromptMigrationResult](ctx, c, protocol.TypeMigrateMetaPrompts, req)
-}
-
 // TestSSHHost probes an SSH host from the daemon without leaving a persistent
 // ControlMaster behind.
 func (c *Client) TestSSHHost(ctx context.Context, req *protocol.TestSSHHost) (*protocol.SSHHostTestResult, error) {

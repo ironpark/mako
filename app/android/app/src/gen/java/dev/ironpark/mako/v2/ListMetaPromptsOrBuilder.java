@@ -57,10 +57,4 @@ public interface ListMetaPromptsOrBuilder extends
    * @return The includeShadowed.
    */
   boolean getIncludeShadowed();
-
-  /**
-   * <code>bool include_migration = 6 [json_name = "includeMigration"];</code>
-   * @return The includeMigration.
-   */
-  boolean getIncludeMigration();
 }

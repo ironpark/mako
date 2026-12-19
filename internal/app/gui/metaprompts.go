@@ -20,7 +20,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -1581,104 +1580,4 @@ func metaPromptArgPill(a *spec.Arg, boundVal string, isBound, isActive bool) ggu
 	}
 	return widget.Box(widget.Text(label).Size(11.5).Font(ggui.DefaultMonoFont()).Color(fg).NoWrap()).
 		Pad(2, 6).Radius(5).Fill(fill).Border(1, border)
-}
-
-// pickMigrationAgent chooses the best available non-shell agent on the local
-// node that supports the built-in //migrate meta prompt. Returns "" when no
-// compatible agent is enabled.
-func (m *model) pickMigrationAgent() string {
-	targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), m.sessions.selfID(), m.sessions.peekAgents()))
-	if len(targets) == 0 {
-		return ""
-	}
-	migrateMP := spec.BuiltinMetaPrompt(spec.MigrateName)
-	allowed := func(target string) bool {
-		if migrateMP == nil {
-			return true
-		}
-		ag, prof := agentspec.SplitTarget(target)
-		return migrateMP.For(ag, prof)
-	}
-	for _, pref := range []string{signal.Peek(m.Prefs).DefaultAgent, m.sessions.lastLaunchedAgent()} {
-		if pref != "" && slices.Contains(targets, pref) && allowed(pref) {
-			return pref
-		}
-	}
-	for _, target := range targets {
-		if allowed(target) {
-			return target
-		}
-	}
-	return ""
-}
-
-// startMigrationWithAgent opens a new agent session on the local node, switches
-// to workspace Chat view, and executes the built-in //migrate source with
-// kind=<kind> target=<target>. Passing the built-in source directly bypasses
-// project-level .mako/meta-prompts/migrate.md overrides and repotrust prompts.
-func (m *model) startMigrationWithAgent(kind, target string) {
-	if m == nil {
-		return
-	}
-	agentTarget := m.pickMigrationAgent()
-	if agentTarget == "" {
-		targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), m.sessions.selfID(), m.sessions.peekAgents()))
-		if len(targets) > 0 {
-			m.toast(ui.Toast(T("No compatible agent available"), T("Enable an agent supported by //migrate in Settings ▸ Agents before running migration.")).Destructive())
-		} else {
-			m.toast(ui.Toast(T("No agent available"), T("Configure an agent in Settings ▸ Agents before running migration.")).Destructive())
-		}
-		return
-	}
-	if m.link == nil || !m.link.isLinked() {
-		m.toast(ui.Toast(T("Could not start migration"), T("Daemon link is unavailable")).Destructive())
-		return
-	}
-	src := spec.BuiltinSource(spec.MigrateName)
-	if len(src) == 0 {
-		m.toast(ui.Toast(T("Could not start migration"), T("Built-in migration meta prompt is unavailable.")).Destructive())
-		return
-	}
-	project := strings.TrimSpace(signal.Peek(m.Prefs).DefaultProject)
-	if project == "" {
-		if dirs := signal.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
-			project = dirs[0]
-		}
-	}
-	args := "kind=" + formatArgWord(kind)
-	if target != "" {
-		args += " target=" + formatArgWord(target)
-	}
-	req := &protocol.RunMetaPrompt{
-		Name:   spec.MigrateName,
-		Source: src,
-		Args:   args,
-	}
-	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.MetaPromptEvent, error) {
-		return c.RunMetaPrompt(ctx, req, nil)
-	}, func(ev *protocol.MetaPromptEvent, err error) {
-		if err != nil {
-			m.toast(ui.Toast(T("Could not start migration"), err.Error()).Destructive())
-			return
-		}
-		if ev.GetUntrustedFile() != nil {
-			m.toast(ui.Toast(T("Could not start migration"), T("Built-in migration meta prompt was unexpectedly blocked by repository trust.")).Destructive())
-			return
-		}
-		prompt := strings.TrimSpace(ev.GetOutput())
-		if prompt == "" {
-			m.toast(ui.Toast(T("Could not start migration"), T("Migration prompt expanded to empty output.")).Destructive())
-			return
-		}
-		if !strings.HasPrefix(prompt, "/") {
-			prompt = metaPromptMark(spec.MigrateName) + "\n" + prompt
-		}
-		signal.Set(m.settings.Page, "workspace")
-		m.startSession("", newSession{
-			NodeID:  m.sessions.selfID(),
-			Agent:   agentTarget,
-			Project: project,
-			Prompt:  prompt,
-		})
-	})
 }

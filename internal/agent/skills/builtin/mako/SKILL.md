@@ -11,19 +11,17 @@ description: >-
 # Mako Unified Skill
 
 Use this skill whenever working with Mako's project management, agent CLIs,
-multi-agent orchestration, plugin development, or Meta Prompt v2 authoring and
-migration.
+multi-agent orchestration, plugin development, or Meta Prompt v2 authoring.
 
 Load only the reference file(s) relevant to the current task:
 
 | Area | Reference File | When to read |
 |---|---|---|
 | **Projects, Agent CLIs & MCP** | `cli/projects-and-agents.md` | Adding local folders or Git URLs as Mako projects (`mako-project`, `mako projects`), installing/checking external agent skills & hooks (`mako skill setup|status|remove`), messaging/watching agents (`mako-msg`), calling plugin tools (`mako-plugin`), managing meta prompts (`mako meta`), or using Mako MCP tools (`spawn_agent`, `rename_session`, `patch_layout`, `show_ui`, `save_meta_prompt`, `list_meta_prompts`). |
-| **Plugin Authoring** | `plugins/authoring.md` | Writing or migrating an `api = 2` manifest, implementing blocks and jobs, using gesture-bound Host APIs, or building a `mako:plugin@2.0.0` component. |
+| **Plugin Authoring** | `plugins/authoring.md` | Writing an `api = 2` manifest, implementing blocks and jobs, using gesture-bound Host APIs, or building a `mako:plugin@2.0.0` component. |
 | **Plugin UI Components** | `plugins/ui-components.md` | Building plugin UI trees (`toolbar`, `menu`/`contextMenu`, `checkbox`, `dialog`, `tree`, `dag`, `graph`, `charts`, `split`, `wrap`/`grid`, validation rules & pitfalls). |
 | **Meta Prompt Syntax** | `meta-prompts/syntax.md` | Creating or refining `//name` Meta Prompts v2 (frontmatter schema, domain arg types, 3-tier scope resolution, Svelte markup, `{#if}`, `{#each}`, exhaustive `{#match}`, `{@use}`, `{#raw}`, `save_meta_prompt` / `list_meta_prompts`). |
 | **Meta Prompt Scripting** | `meta-prompts/scripting.md` | Writing shared-scope JS blocks (`js`, `js run`), `mode: workflow`, Host API (`mako.git`, `mako.fs`, `mako.session`, `mako.use`, `mako.status`, `mako.tool`, `mako.ask`, `mako.spawn`, `mako.decide`), dry-run, and project `repotrust`. |
-| **v1 -> v2 Migration** | `meta-prompts/migration.md` | Upgrading legacy v1 prompt templates (`~/.mako/templates/`) to Meta Prompts v2 (`//migrate`, `mako meta migrate`) and legacy `api = 1` plugins to Plugin API v2 (`mako plugins migrate`). |
 
 ## Quick Commands (Available in Every Mako Agent Session)
 

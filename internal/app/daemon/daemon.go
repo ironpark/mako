@@ -90,34 +90,32 @@ type Daemon struct {
 	sandboxedWorktreesBroken    bool
 	worktreeHooks               worktreeHookManager
 
-	sessions        *registry
-	cpuMeter        cpuMeter // what each process ListSessionProcesses listed had used, to measure from
-	codexOnce       sync.Once
-	codex           *codexbridge.Manager
-	acpOnce         sync.Once
-	acp             *acpbridge.Manager
-	acpImportMu     sync.Mutex
-	ompRPCBridges   map[string]*ompRPCBridge // guarded by auxMu
-	goalActions     goalActionGuard
-	sideQuestions   sideQuestionGuard
-	requests        requestStreams // the request streams being served
-	cleanupMu       sync.Mutex
-	cleanups        map[*session.Session]chan struct{}
-	conversations   conversations
-	approvals       approvals
-	turns           turnCheckpoints    // whether each session's turn has its checkpoint; see checkpoints.go
-	layouts         windowLayouts      // the window layouts' changes staged here, and what is node-local of them; see layouts.go
-	clientActions   clientRegistry     // connected UI clients and opt-in remote actions; see client_actions.go
-	metaPromptAsks  metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
-	metaMigrateMu   sync.Mutex         // guards one-time v1 template migration per target directory
-	metaMigratedDir string             // last meta-prompts directory auto-migrated
-	secretAsks      secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
-	secrets         sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
-	reqEnv          sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
-	openTargets     openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
-	routines        routineRunner      // the routines' files and the runs they start; see routines.go
-	peers           *peerTable
-	ssh             *sshManager
+	sessions       *registry
+	cpuMeter       cpuMeter // what each process ListSessionProcesses listed had used, to measure from
+	codexOnce      sync.Once
+	codex          *codexbridge.Manager
+	acpOnce        sync.Once
+	acp            *acpbridge.Manager
+	acpImportMu    sync.Mutex
+	ompRPCBridges  map[string]*ompRPCBridge // guarded by auxMu
+	goalActions    goalActionGuard
+	sideQuestions  sideQuestionGuard
+	requests       requestStreams // the request streams being served
+	cleanupMu      sync.Mutex
+	cleanups       map[*session.Session]chan struct{}
+	conversations  conversations
+	approvals      approvals
+	turns          turnCheckpoints    // whether each session's turn has its checkpoint; see checkpoints.go
+	layouts        windowLayouts      // the window layouts' changes staged here, and what is node-local of them; see layouts.go
+	clientActions  clientRegistry     // connected UI clients and opt-in remote actions; see client_actions.go
+	metaPromptAsks metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
+	secretAsks     secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
+	secrets        sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
+	reqEnv         sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
+	openTargets    openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
+	routines       routineRunner      // the routines' files and the runs they start; see routines.go
+	peers          *peerTable
+	ssh            *sshManager
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
@@ -584,7 +582,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.refreshSidecars()
 	pluginsDone := d.startPlugins(ctx, dir)
 	d.startCustomActions(ctx)
-	d.ensureMetaPromptsMigrated()
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
 	defer func() {
@@ -878,7 +875,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeSubscribeSession, protocol.TypeSessionAction,
 		protocol.TypeRunAgentPrompt,
 		protocol.TypeListMetaPrompts, protocol.TypeSaveMetaPrompt, protocol.TypeDeleteMetaPrompt,
-		protocol.TypeRunMetaPrompt, protocol.TypeMigrateMetaPrompts,
+		protocol.TypeRunMetaPrompt,
 		protocol.TypeListCustomActions, protocol.TypeRunCustomAction,
 		protocol.TypeWatchActionPrompts, protocol.TypeAnswerActionPrompt,
 		protocol.TypeSearch,
@@ -1166,8 +1163,6 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleDeleteMetaPrompt(ctx, stream, env, fromPeer)
 	case protocol.TypeRunMetaPrompt:
 		return d.handleRunMetaPrompt(ctx, stream, env, fromPeer)
-	case protocol.TypeMigrateMetaPrompts:
-		return d.handleMigrateMetaPrompts(ctx, stream, env, fromPeer)
 	case protocol.TypeListCustomActions:
 		return d.handleListCustomActions(ctx, stream, env, fromPeer)
 	case protocol.TypeRunCustomAction:

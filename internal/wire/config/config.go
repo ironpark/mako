@@ -666,10 +666,7 @@ func ExtensionsWorkDir() (string, error) { return subdir("extension-work") }
 // MetaPromptsDir is where the user's meta prompts are kept.
 func MetaPromptsDir() (string, error) { return subdir("meta-prompts") }
 
-// TemplatesLegacyDir returns the legacy prompt templates directory for
-// read-only migration helpers.
-func TemplatesLegacyDir() (string, error) { return subdir("templates") }
-func SkillsDir() (string, error)          { return subdir("skills") }
+func SkillsDir() (string, error) { return subdir("skills") }
 
 func subdir(name string) (string, error) {
 	dir, err := Dir()

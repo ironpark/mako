@@ -298,8 +298,6 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "meta.go", fn: "metaShowCmd", cmdPath: []string{"meta", "show"}},
 		{file: "meta.go", fn: "metaCheckCmd", cmdPath: []string{"meta", "check"}},
 		{file: "meta.go", fn: "metaRunCmd", cmdPath: []string{"meta", "run"}},
-		{file: "meta.go", fn: "metaMigrateCmd", cmdPath: []string{"meta", "migrate"}},
-		{file: "plugins.go", fn: "migratePluginsCmd", cmdPath: []string{"plugins", "migrate"}},
 		{file: "publish.go", fn: "indexPackage", cmdPath: []string{"plugins", "index"}},
 		{file: "acp.go", fn: "acpPresetsCmd", cmdPath: []string{"acp", "presets"}},
 		{file: "acp.go", fn: "acpSessionsCmd", cmdPath: []string{"acp", "sessions"}},
@@ -497,7 +495,7 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          []string{"meta"},
 			cur:           "",
 			wantDirective: directiveNone,
-			wantExact:     []string{"check", "list", "migrate", "run", "show"},
+			wantExact:     []string{"check", "list", "run", "show"},
 		},
 		{
 			name:          "terminfo subcommands",
@@ -549,24 +547,10 @@ func TestCompleteEngine(t *testing.T) {
 			wantExact:     []string{"--dry-run", "--json", "--project", "--session"},
 		},
 		{
-			name:          "meta migrate flags",
-			prev:          []string{"meta", "migrate"},
-			cur:           "--",
-			wantDirective: directiveNone,
-			wantExact:     []string{"--dry-run", "--force", "--json", "--with-agent", "--yes"},
-		},
-		{
 			name:          "meta check file completion",
 			prev:          []string{"meta", "check"},
 			cur:           "",
 			wantDirective: directiveFiles,
-		},
-		{
-			name:          "plugins migrate flags",
-			prev:          []string{"plugins", "migrate", "old-clock"},
-			cur:           "--",
-			wantDirective: directiveNone,
-			wantExact:     []string{"--json", "--with-agent"},
 		},
 		{
 			name:           "global -node gpu then space suggests commands",

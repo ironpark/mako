@@ -214,8 +214,6 @@ Meta prompts (reusable //name prompts and workflows across project, user, and bu
                                      validate meta prompts (front matter, syntax, and QuickJS)
   mako meta run <name> [args...] [--dry-run] [--project <dir>] [--session <id>] [--json]
                                      run a meta prompt, streaming progress to stderr
-  mako meta migrate [--dry-run] [--force] [--with-agent <agent[:profile]>] [--yes] [--json]
-                                     migrate legacy v1 prompt templates to Meta Prompts v2
 
 Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directory):
   mako plugins [--json]             list this node's plugins and how they stand
@@ -225,8 +223,6 @@ Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directo
   mako plugins enable|disable|reload <id>
   mako plugins run <id> <command>   run a plugin's command
   mako plugins tools [id]           list tools contributed by plugins
-  mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]
-                                     list legacy api = 1 plugins or start an agent migration session
   mako plugins set <id> <key> [value] [--scope <scope>]
                                      set a plugin's setting (no value unsets it)
   mako plugins allow-agent <id> once|always
@@ -589,9 +585,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "action":
 		return actionCmd(ctx, c, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	case "meta":
-		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
+		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	case "plugins":
-		return plugins(ctx, c, nodeID, args[1:])
+		return plugins(ctx, c, args[1:])
 	case "projects":
 		return projectsCmd(ctx, c, cfg, nodeID, args[1:])
 	case "client":

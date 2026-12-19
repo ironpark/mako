@@ -328,24 +328,8 @@ func TestListMetaPromptsMCPWithMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, "proj-helper.md"), []byte("---\ndescription: Helper\n---\nHelp!\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Add a legacy unmigratable v1 template and legacy api=1 plugin.
-	legacyDir := l.d.templatesLegacyDir()
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	unmigratable := "```js run\nreturn 'boom';\n```\nBody\n"
-	if err := os.WriteFile(filepath.Join(legacyDir, "broken-v1.md"), []byte(unmigratable), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plugDir := filepath.Join(l.d.pluginsDirForMigrate(), "v1-plug")
-	if err := os.MkdirAll(plugDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(plugDir, "plugin.toml"), []byte("id = \"v1-plug\"\nversion = \"0.1.0\"\napi = 1\nentry = \"main.js\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
-	out, why := l.call(t, toolListMetaPrompts, listMetaPromptsArgs{IncludeMigration: true})
+	out, why := l.call(t, toolListMetaPrompts, listMetaPromptsArgs{})
 	if why != "" {
 		t.Fatalf("list_meta_prompts failed: %s", why)
 	}
@@ -355,24 +339,16 @@ func TestListMetaPromptsMCPWithMigration(t *testing.T) {
 		t.Fatalf("unmarshal result: %v", err)
 	}
 
-	var sawProj, sawBuiltin, sawBrokenV1, sawV1Plug bool
+	var sawProj, sawBuiltin bool
 	for _, it := range res.Items {
 		if it.Name == "proj-helper" && it.Scope == "project" {
 			sawProj = true
 		}
-		if it.Name == metaprompt.MigrateName && it.Scope == "builtin" {
+		if it.Name == metaprompt.PluginName && it.Scope == "builtin" {
 			sawBuiltin = true
 		}
 	}
-	for _, mi := range res.MigrationItems {
-		if mi.Kind == "meta-prompt" && mi.Name == "broken-v1" && mi.Status == "needs_agent" && mi.Original == unmigratable && len(mi.Diagnostics) > 0 {
-			sawBrokenV1 = true
-		}
-		if mi.Kind == "plugin" && mi.Name == "v1-plug" && mi.Status == "needs_agent" && len(mi.Diagnostics) > 0 {
-			sawV1Plug = true
-		}
-	}
-	if !sawProj || !sawBuiltin || !sawBrokenV1 || !sawV1Plug {
-		t.Fatalf("list_meta_prompts missing expected items (proj=%v builtin=%v brokenV1=%v v1Plug=%v): %+v", sawProj, sawBuiltin, sawBrokenV1, sawV1Plug, res)
+	if !sawProj || !sawBuiltin {
+		t.Fatalf("list_meta_prompts missing expected items (proj=%v builtin=%v): %+v", sawProj, sawBuiltin, res)
 	}
 }

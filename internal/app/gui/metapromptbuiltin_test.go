@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
-// Settings ▸ Meta Prompts lists the v2 built-ins (meta, migrate, plugin),
+// Settings ▸ Meta Prompts lists the v2 built-ins (meta, plugin),
 // blocks creating a new meta prompt with a built-in's name, and lets Copy to
 // edit create a user override via SaveMetaPrompt that stands in until deleted.
 func TestMetaPromptSettingsBuiltins(t *testing.T) {
@@ -25,7 +25,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 		}
 		return out
 	}
-	if got := shown(); strings.Join(got, ",") != spec.MetaName+","+spec.MigrateName+","+spec.PluginName {
+	if got := shown(); strings.Join(got, ",") != spec.MetaName+","+spec.PluginName {
 		t.Fatalf("built-ins listed: %v", got)
 	}
 	if err := pg.add(spec.MetaName); err == nil {
@@ -33,7 +33,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 	}
 
 	pg.copyBuiltin(spec.BuiltinMetaPrompt(spec.MetaName))
-	if got := shown(); strings.Join(got, ",") != spec.MigrateName+","+spec.PluginName {
+	if got := shown(); strings.Join(got, ",") != spec.PluginName {
 		t.Fatalf("a copy left the built-in listed: %v", got)
 	}
 	id := signal.Peek(pg.open)
@@ -51,7 +51,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 
 	// Reload from daemon: the user file still stands in for the built-in.
 	pg.reload()
-	if got := shown(); strings.Join(got, ",") != spec.MigrateName+","+spec.PluginName {
+	if got := shown(); strings.Join(got, ",") != spec.PluginName {
 		t.Fatalf("after reload: %v", got)
 	}
 	id = signal.Peek(pg.drafts)[0].ID
@@ -59,7 +59,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, spec.MetaName+".md")); !os.IsNotExist(err) {
 		t.Fatal("the copy's file stayed")
 	}
-	if got := shown(); strings.Join(got, ",") != spec.MetaName+","+spec.MigrateName+","+spec.PluginName {
+	if got := shown(); strings.Join(got, ",") != spec.MetaName+","+spec.PluginName {
 		t.Fatalf("deleting the copy did not give the built-in back: %v", got)
 	}
 }

@@ -444,7 +444,7 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 	}
 	switch req.(type) {
 	case *protocol.ListMetaPrompts, *protocol.SaveMetaPrompt, *protocol.DeleteMetaPrompt,
-		*protocol.RunMetaPrompt, *protocol.MigrateMetaPrompts:
+		*protocol.RunMetaPrompt:
 		if node.GetRevision() < protocol.RevisionMetaPrompts {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,

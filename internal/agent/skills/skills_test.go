@@ -30,7 +30,6 @@ func TestBuiltinSkillsHaveFrontmatterFoldersAndMarker(t *testing.T) {
 	wantFiles := []string{
 		"SKILL.md",
 		"cli/projects-and-agents.md",
-		"meta-prompts/migration.md",
 		"meta-prompts/scripting.md",
 		"meta-prompts/syntax.md",
 		"plugins/authoring.md",
@@ -74,7 +73,7 @@ func TestSyncToDirInstallsUpdatesPreservesUserOverridesAndPrunesLegacy(t *testin
 	if err := SyncToDir(root); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"SKILL.md", "cli/projects-and-agents.md", "meta-prompts/migration.md", "meta-prompts/scripting.md", "meta-prompts/syntax.md", "plugins/authoring.md", "plugins/ui-components.md"} {
+	for _, rel := range []string{"SKILL.md", "cli/projects-and-agents.md", "meta-prompts/scripting.md", "meta-prompts/syntax.md", "plugins/authoring.md", "plugins/ui-components.md"} {
 		b, err := os.ReadFile(filepath.Join(root, "mako", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatalf("missing installed file mako/%s: %v", rel, err)

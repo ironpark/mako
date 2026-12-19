@@ -207,8 +207,6 @@ public  final class Envelope extends
     META_PROMPT_DELETED(224),
     RUN_META_PROMPT(225),
     META_PROMPT_EVENT(226),
-    MIGRATE_META_PROMPTS(227),
-    META_PROMPT_MIGRATION_RESULT(228),
     LIST_WORKTREE_LEFTOVERS(229),
     WORKTREE_LEFTOVERS(230),
     RESOLVE_WORKTREE_LEFTOVER(231),
@@ -458,8 +456,6 @@ public  final class Envelope extends
         case 224: return META_PROMPT_DELETED;
         case 225: return RUN_META_PROMPT;
         case 226: return META_PROMPT_EVENT;
-        case 227: return MIGRATE_META_PROMPTS;
-        case 228: return META_PROMPT_MIGRATION_RESULT;
         case 229: return LIST_WORKTREE_LEFTOVERS;
         case 230: return WORKTREE_LEFTOVERS;
         case 231: return RESOLVE_WORKTREE_LEFTOVER;
@@ -10034,7 +10030,7 @@ public  final class Envelope extends
   public static final int LIST_META_PROMPTS_FIELD_NUMBER = 219;
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -10045,7 +10041,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -10059,7 +10055,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -10071,7 +10067,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -10089,7 +10085,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * Meta Prompts v2 storage and streaming execution (revision 79).
    * </pre>
    *
    * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -10446,106 +10442,6 @@ public  final class Envelope extends
    */
   private void clearMetaPromptEvent() {
     if (bodyCase_ == 226) {
-      bodyCase_ = 0;
-      body_ = null;
-    }
-  }
-
-  public static final int MIGRATE_META_PROMPTS_FIELD_NUMBER = 227;
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   */
-  @java.lang.Override
-  public boolean hasMigrateMetaPrompts() {
-    return bodyCase_ == 227;
-  }
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   */
-  @java.lang.Override
-  public dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts() {
-    if (bodyCase_ == 227) {
-       return (dev.ironpark.mako.v2.MigrateMetaPrompts) body_;
-    }
-    return dev.ironpark.mako.v2.MigrateMetaPrompts.getDefaultInstance();
-  }
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   */
-  private void setMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
-    java.util.Objects.requireNonNull(value);
-    body_ = value;
-    bodyCase_ = 227;
-  }
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   */
-  private void mergeMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
-    java.util.Objects.requireNonNull(value);
-    if (bodyCase_ == 227 &&
-        body_ != dev.ironpark.mako.v2.MigrateMetaPrompts.getDefaultInstance()) {
-      body_ = dev.ironpark.mako.v2.MigrateMetaPrompts.newBuilder((dev.ironpark.mako.v2.MigrateMetaPrompts) body_)
-          .mergeFrom(value).buildPartial();
-    } else {
-      body_ = value;
-    }
-    bodyCase_ = 227;
-  }
-  /**
-   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-   */
-  private void clearMigrateMetaPrompts() {
-    if (bodyCase_ == 227) {
-      bodyCase_ = 0;
-      body_ = null;
-    }
-  }
-
-  public static final int META_PROMPT_MIGRATION_RESULT_FIELD_NUMBER = 228;
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   */
-  @java.lang.Override
-  public boolean hasMetaPromptMigrationResult() {
-    return bodyCase_ == 228;
-  }
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   */
-  @java.lang.Override
-  public dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult() {
-    if (bodyCase_ == 228) {
-       return (dev.ironpark.mako.v2.MetaPromptMigrationResult) body_;
-    }
-    return dev.ironpark.mako.v2.MetaPromptMigrationResult.getDefaultInstance();
-  }
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   */
-  private void setMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
-    java.util.Objects.requireNonNull(value);
-    body_ = value;
-    bodyCase_ = 228;
-  }
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   */
-  private void mergeMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
-    java.util.Objects.requireNonNull(value);
-    if (bodyCase_ == 228 &&
-        body_ != dev.ironpark.mako.v2.MetaPromptMigrationResult.getDefaultInstance()) {
-      body_ = dev.ironpark.mako.v2.MetaPromptMigrationResult.newBuilder((dev.ironpark.mako.v2.MetaPromptMigrationResult) body_)
-          .mergeFrom(value).buildPartial();
-    } else {
-      body_ = value;
-    }
-    bodyCase_ = 228;
-  }
-  /**
-   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-   */
-  private void clearMetaPromptMigrationResult() {
-    if (bodyCase_ == 228) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -22843,7 +22739,7 @@ public  final class Envelope extends
 
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -22854,7 +22750,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -22865,7 +22761,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -22877,7 +22773,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -22890,7 +22786,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -22902,7 +22798,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * Meta Prompts v2 storage and streaming execution (revision 79).
      * </pre>
      *
      * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
@@ -23246,102 +23142,6 @@ public  final class Envelope extends
     public Builder clearMetaPromptEvent() {
       copyOnWrite();
       instance.clearMetaPromptEvent();
-      return this;
-    }
-
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    @java.lang.Override
-    public boolean hasMigrateMetaPrompts() {
-      return instance.hasMigrateMetaPrompts();
-    }
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    @java.lang.Override
-    public dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts() {
-      return instance.getMigrateMetaPrompts();
-    }
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    public Builder setMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
-      copyOnWrite();
-      instance.setMigrateMetaPrompts(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    public Builder setMigrateMetaPrompts(
-        dev.ironpark.mako.v2.MigrateMetaPrompts.Builder builderForValue) {
-      copyOnWrite();
-      instance.setMigrateMetaPrompts(builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    public Builder mergeMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
-      copyOnWrite();
-      instance.mergeMigrateMetaPrompts(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
-     */
-    public Builder clearMigrateMetaPrompts() {
-      copyOnWrite();
-      instance.clearMigrateMetaPrompts();
-      return this;
-    }
-
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    @java.lang.Override
-    public boolean hasMetaPromptMigrationResult() {
-      return instance.hasMetaPromptMigrationResult();
-    }
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    @java.lang.Override
-    public dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult() {
-      return instance.getMetaPromptMigrationResult();
-    }
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    public Builder setMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
-      copyOnWrite();
-      instance.setMetaPromptMigrationResult(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    public Builder setMetaPromptMigrationResult(
-        dev.ironpark.mako.v2.MetaPromptMigrationResult.Builder builderForValue) {
-      copyOnWrite();
-      instance.setMetaPromptMigrationResult(builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    public Builder mergeMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
-      copyOnWrite();
-      instance.mergeMetaPromptMigrationResult(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
-     */
-    public Builder clearMetaPromptMigrationResult() {
-      copyOnWrite();
-      instance.clearMetaPromptMigrationResult();
       return this;
     }
 
@@ -26360,8 +26160,6 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.MetaPromptDeleted.class,
             dev.ironpark.mako.v2.RunMetaPrompt.class,
             dev.ironpark.mako.v2.MetaPromptEvent.class,
-            dev.ironpark.mako.v2.MigrateMetaPrompts.class,
-            dev.ironpark.mako.v2.MetaPromptMigrationResult.class,
             dev.ironpark.mako.v2.ListWorktreeLeftovers.class,
             dev.ironpark.mako.v2.WorktreeLeftovers.class,
             dev.ironpark.mako.v2.ResolveWorktreeLeftover.class,
@@ -26417,7 +26215,7 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ClientActionRegistered.class,
           };
           java.lang.String info =
-              "\u0000\u00ee\u0001\u0000\u0001\u012b\u00ee\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ec\u0001\u0000\u0001\u012b\u00ec\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -26441,16 +26239,15 @@ public  final class Envelope extends
               "<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000" +
               "\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7" +
               "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
-              "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
-              "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
-              "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u00fa<\u0000\u00fb<\u0000" +
-              "\u00fc<\u0000\u00fd<\u0000\u0104<\u0000\u0105<\u0000\u0106<\u0000\u0107<\u0000\u010a" +
-              "<\u0000\u010b<\u0000\u010c<\u0000\u010d<\u0000\u0114<\u0000\u0115<\u0000\u0116<\u0000" +
-              "\u0117<\u0000\u0118<\u0000\u0119<\u0000\u011a<\u0000\u011b<\u0000\u011c<\u0000\u011d" +
-              "<\u0000\u011e<\u0000\u011f<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000" +
-              "\u0124<\u0000\u0125<\u0000\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a" +
-              "<\u0000\u012b<\u0000";
+              "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e5<\u0000\u00e6" +
+              "<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000\u00eb<\u0000\u00ec<\u0000" +
+              "\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1<\u0000\u00f2<\u0000\u00f3" +
+              "<\u0000\u00f4<\u0000\u00f5<\u0000\u00fa<\u0000\u00fb<\u0000\u00fc<\u0000\u00fd<\u0000" +
+              "\u0104<\u0000\u0105<\u0000\u0106<\u0000\u0107<\u0000\u010a<\u0000\u010b<\u0000\u010c" +
+              "<\u0000\u010d<\u0000\u0114<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118<\u0000" +
+              "\u0119<\u0000\u011a<\u0000\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f" +
+              "<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000\u0124<\u0000\u0125<\u0000" +
+              "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

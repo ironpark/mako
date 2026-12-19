@@ -249,10 +249,6 @@ func TestMetaPromptRPCsAndStreaming(t *testing.T) {
 					_ = s.Send(protocol.TypeMetaPromptDeleted, env.GetId(), &protocol.MetaPromptDeleted{
 						Name: req.GetName(), Scope: req.GetScope(),
 					})
-				case protocol.TypeMigrateMetaPrompts:
-					_ = s.Send(protocol.TypeMetaPromptMigrationResult, env.GetId(), &protocol.MetaPromptMigrationResult{
-						Items: []*protocol.MigrationItemInfo{{Kind: "meta-prompt", Name: "old", Status: "migrated"}},
-					})
 				case protocol.TypeRunMetaPrompt:
 					req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
 					switch req.GetName() {
@@ -298,10 +294,6 @@ func TestMetaPromptRPCsAndStreaming(t *testing.T) {
 	deleted, err := c.DeleteMetaPrompt(context.Background(), &protocol.DeleteMetaPrompt{Name: "review", Scope: "user"})
 	if err != nil || deleted.GetName() != "review" || deleted.GetScope() != "user" {
 		t.Fatalf("DeleteMetaPrompt = %+v, %v", deleted, err)
-	}
-	migrated, err := c.MigrateMetaPrompts(context.Background(), &protocol.MigrateMetaPrompts{DryRun: true})
-	if err != nil || len(migrated.GetItems()) != 1 || migrated.GetItems()[0].GetStatus() != "migrated" {
-		t.Fatalf("MigrateMetaPrompts = %+v, %v", migrated, err)
 	}
 
 	var progress []string

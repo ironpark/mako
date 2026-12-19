@@ -78,6 +78,6 @@ mako-msg inspect [--turns <n>] <session-id>             # read another agent: st
 - **Agents & Session Naming**: `list_agents`, `list_agent_profiles`, `spawn_agent`, `send_message`, `read_messages`, `watch_agent`, `read_agent`, `stop_agent`, `rename_session` (sets a concise task title for your own session when unnamed or auto-named; preserves user-assigned custom names)
 - **Window layout**: `get_layout`, `list_blocks` (returns `plugin_dir`), `patch_layout`, `set_layout`, `undo_layout`
 - **Ephemeral UI**: `show_ui`, `update_ui`, `close_ui` (for temporary forms/views; build a plugin for persistent panels)
-- **Meta Prompts**: `list_meta_prompts` (lists resolved `project`/`user`/`builtin` meta prompts and optional `include_migration` diagnostics), `save_meta_prompt` (validates and atomically writes user `~/.mako/meta-prompts/<name>.md` or project `<repo>/.mako/meta-prompts/<name>.md` on approval)
-- **CLI outside a session**: `mako skill setup|status|remove`, `mako meta list|show|check|run|migrate`, and `mako plugins migrate`
+- **Meta Prompts**: `list_meta_prompts` (lists resolved `project`/`user`/`builtin` meta prompts), `save_meta_prompt` (validates and atomically writes user `~/.mako/meta-prompts/<name>.md` or project `<repo>/.mako/meta-prompts/<name>.md` on approval)
+- **CLI outside a session**: `mako skill setup|status|remove` and `mako meta list|show|check|run`
 <!-- mako-managed-skill -->

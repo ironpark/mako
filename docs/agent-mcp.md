@@ -184,12 +184,12 @@ The user's [Meta Prompts (v2)](usage.md#meta-prompts), called in Chat as
 `//name`, are owned and resolved by `makod` across three scopes in priority
 order: project (`<repo>/.mako/meta-prompts/*.md`), user
 (`~/.mako/meta-prompts/*.md`, synced across mutually trusted peers), and
-built-ins (`//meta`, `//migrate`, `//plugin`). Rather than writing meta prompt
+built-ins (`//meta`, `//plugin`). Rather than writing meta prompt
 files directly, agents inspect and save them with two `mako` MCP server tools:
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_meta_prompts` | optional `include_migration` | Resolved `items` across project, user, and builtin scopes (name, scope, description, mode, tags, trust status). When `include_migration: true`, also returns `migration_items` for legacy v1 templates and `api = 1` plugins needing agent migration with original source and diagnostics. |
+| `list_meta_prompts` | — | Resolved `items` across project, user, and builtin scopes (name, scope, description, mode, tags, trust status). |
 | `save_meta_prompt` | `name`, `content`, optional `scope` (`"user"` or `"project"`), optional `replace` | The saved meta prompt's `name`, `scope`, `path`, and `call` (`//name` and its arguments). |
 
 `name` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (at most 64 characters);
@@ -208,7 +208,7 @@ showing the name, target scope, replace flag, and content/diff. When the user
 approves, **the daemon itself atomically writes the file** (so desktop, mobile,
 and remote sessions behave identically) and automatically records repository
 trust (`repotrust`) for approved project-scoped writes. An existing name in the
-target scope or a built-in name (`//meta`, `//migrate`, `//plugin`) is refused
+target scope or a built-in name (`//meta`, `//plugin`) is refused
 synchronously unless `replace: true`. With no approval watcher connected, the
 tool is refused at once. Nothing is written without user approval.
 

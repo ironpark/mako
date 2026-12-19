@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt"
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -70,62 +69,6 @@ func (d *Daemon) metaPromptsDir() string {
 	}
 	dir, _ := config.MetaPromptsDir()
 	return dir
-}
-
-func (d *Daemon) templatesLegacyDir() string {
-	if dir := d.syncDir(); dir != "" {
-		return filepath.Join(dir, "templates")
-	}
-	dir, _ := config.TemplatesLegacyDir()
-	return dir
-}
-
-func (d *Daemon) pluginsDirForMigrate() string {
-	if d.pluginsDir != "" {
-		return d.pluginsDir
-	}
-	if dir := d.syncDir(); dir != "" {
-		return filepath.Join(dir, "plugins")
-	}
-	if dir, err := config.Dir(); err == nil && dir != "" {
-		return filepath.Join(dir, "plugins")
-	}
-	return ""
-}
-
-// ensureMetaPromptsMigrated runs deterministic v1 template migration at most
-// once per target meta-prompts directory. Safe to call concurrently and from
-// tests that construct a Daemon without calling Run.
-func (d *Daemon) ensureMetaPromptsMigrated() {
-	d.metaMigrateMu.Lock()
-	targetDir := d.metaPromptsDir()
-	if targetDir == "" || d.metaMigratedDir == targetDir {
-		d.metaMigrateMu.Unlock()
-		return
-	}
-	legacyDir := d.templatesLegacyDir()
-	pluginsDir := d.pluginsDirForMigrate()
-	rep, err := migrate.MigrateUserDir(legacyDir, targetDir, pluginsDir, migrate.Options{
-		Validate: metaprompt.Validate,
-	})
-	if err != nil {
-		d.log.Warn("meta prompts auto-migration failed", "err", err)
-		d.metaMigrateMu.Unlock()
-		return
-	}
-	d.metaMigratedDir = targetDir
-	migrated := false
-	for _, it := range rep.Items {
-		if it.Status == migrate.StatusMigrated {
-			migrated = true
-			break
-		}
-	}
-	d.metaMigrateMu.Unlock()
-
-	if migrated && d.syncsAgents() {
-		d.captureLocalAgentConfig()
-	}
 }
 
 func (d *Daemon) resolveMetaPromptProjectDir(projectDir, sessionID string, builtins map[string]string) string {
@@ -519,24 +462,6 @@ func populateMetaPromptInfoFields(info *protocol.MetaPromptInfo, mp *metaprompt.
 	}
 }
 
-func migrationItemsProto(items []migrate.Item) []*protocol.MigrationItemInfo {
-	if len(items) == 0 {
-		return nil
-	}
-	out := make([]*protocol.MigrationItemInfo, len(items))
-	for i, it := range items {
-		out[i] = &protocol.MigrationItemInfo{
-			Kind:        string(it.Kind),
-			Name:        it.Name,
-			Path:        it.Path,
-			Status:      string(it.Status),
-			Original:    it.Original,
-			Diagnostics: slices.Clone(it.Diagnostics),
-		}
-	}
-	return out
-}
-
 func (d *Daemon) scanProjectMetaPrompts(repoRoot string) []*resolvedMetaPrompt {
 	if repoRoot == "" {
 		return nil
@@ -648,8 +573,6 @@ func scopePriority(s string) int {
 }
 
 func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.MetaPrompts, error) {
-	d.ensureMetaPromptsMigrated()
-
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), nil)
 	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
 
@@ -698,18 +621,7 @@ func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.
 		)
 	})
 
-	reply := &protocol.MetaPrompts{Items: items}
-	if req.GetIncludeMigration() {
-		rep, err := migrate.MigrateUserDir(d.templatesLegacyDir(), d.metaPromptsDir(), d.pluginsDirForMigrate(), migrate.Options{
-			DryRun:   true,
-			Validate: metaprompt.Validate,
-		})
-		if err != nil {
-			return nil, err
-		}
-		reply.MigrationItems = migrationItemsProto(rep.Items)
-	}
-	return reply, nil
+	return &protocol.MetaPrompts{Items: items}, nil
 }
 
 type validatedMetaPromptWrite struct {
@@ -765,8 +677,6 @@ func (d *Daemon) validateMetaPromptWrite(scope, projectDir, rawName string, cont
 		}
 		return &validatedMetaPromptWrite{name: name, scope: scope, mp: mp, res: res}, nil
 	}
-
-	d.ensureMetaPromptsMigrated()
 
 	switch scope {
 	case string(metaprompt.ScopeUser):
@@ -991,8 +901,6 @@ func writeFileAtomicInRoot(rootFS *os.Root, relPath string, data []byte, perm fs
 }
 
 func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protocol.MetaPromptDeleted, error) {
-	d.ensureMetaPromptsMigrated()
-
 	name := strings.TrimSpace(req.GetName())
 	if !metaprompt.ValidName(name) {
 		return nil, fmt.Errorf("invalid meta prompt name %q", name)
@@ -1040,42 +948,6 @@ func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protoco
 	default:
 		return nil, fmt.Errorf("cannot delete meta prompt with scope %q (want %q or %q)", scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
 	}
-}
-
-func (d *Daemon) migrateMetaPromptsLocal(req *protocol.MigrateMetaPrompts) (*protocol.MetaPromptMigrationResult, error) {
-	d.metaMigrateMu.Lock()
-	targetDir := d.metaPromptsDir()
-	rep, err := migrate.MigrateUserDir(d.templatesLegacyDir(), targetDir, d.pluginsDirForMigrate(), migrate.Options{
-		DryRun:   req.GetDryRun(),
-		Force:    req.GetForce(),
-		Validate: metaprompt.Validate,
-	})
-	if err != nil {
-		d.metaMigrateMu.Unlock()
-		return nil, err
-	}
-	if !req.GetDryRun() && targetDir != "" {
-		d.metaMigratedDir = targetDir
-	}
-	d.metaMigrateMu.Unlock()
-
-	if !req.GetDryRun() {
-		migrated := false
-		for _, it := range rep.Items {
-			if it.Status == migrate.StatusMigrated {
-				migrated = true
-				break
-			}
-		}
-		if migrated {
-			if d.syncsAgents() {
-				d.captureLocalAgentConfig()
-			}
-			d.changes.fireConfig()
-			d.pokeStatus()
-		}
-	}
-	return &protocol.MetaPromptMigrationResult{Items: migrationItemsProto(rep.Items)}, nil
 }
 
 // --- RPC Handlers ---
@@ -1130,12 +1002,6 @@ func (d *Daemon) handleSaveMetaPrompt(ctx context.Context, stream *transport.Str
 func (d *Daemon) handleDeleteMetaPrompt(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	return serveMetaPrompt(d, ctx, stream, env, fromPeer, protocol.TypeMetaPromptDeleted, func(_ context.Context, req *protocol.DeleteMetaPrompt) (*protocol.MetaPromptDeleted, error) {
 		return d.deleteMetaPromptLocal(req)
-	})
-}
-
-func (d *Daemon) handleMigrateMetaPrompts(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
-	return serveMetaPrompt(d, ctx, stream, env, fromPeer, protocol.TypeMetaPromptMigrationResult, func(_ context.Context, req *protocol.MigrateMetaPrompts) (*protocol.MetaPromptMigrationResult, error) {
-		return d.migrateMetaPromptsLocal(req)
 	})
 }
 
@@ -1232,7 +1098,6 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 		stop()
 		return err
 	}
-	d.ensureMetaPromptsMigrated()
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), req.GetBuiltins())
 	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)

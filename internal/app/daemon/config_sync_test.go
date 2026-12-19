@@ -407,22 +407,21 @@ func TestSyncTogglesRespected(t *testing.T) {
 	}
 }
 
-// TestAgentSyncMetaPromptsMigrationAndRejection verifies that applySyncedMetaPrompts
-// auto-upgrades incoming migratable legacy v1 CRDT entries to v2 and rejects
-// unmigratable/invalid v1 entries so they never pollute ~/.mako/meta-prompts.
-func TestAgentSyncMetaPromptsMigrationAndRejection(t *testing.T) {
+// TestAgentSyncMetaPromptsValidationAndRejection verifies that applySyncedMetaPrompts
+// writes valid v2 entries and rejects invalid entries so they never pollute ~/.mako/meta-prompts.
+func TestAgentSyncMetaPromptsValidationAndRejection(t *testing.T) {
 	d := meshDaemon(t, "mp-sync-validate")
 
-	migratableV1 := []byte("---\nargs:\n  - name: tone\n    type: choice\n    options: [kind, blunt]\n    default: kind\n---\nBe {{tone}}.\n")
-	unmigratableV1 := []byte("```js run\nreturn 'early';\n```\nBody\n")
+	invalidChoice := []byte("---\nargs:\n  - name: tone\n    type: choice\n    options: [kind, blunt]\n    default: kind\n---\nBe {{tone}}.\n")
+	invalidScript := []byte("```js run\nreturn 'early';\n```\nBody\n")
 	validV2 := []byte("---\ndescription: Clean v2\n---\nHello {{agent}}.\n")
 
 	clk := syncstate.FromHLC(crdt.NewClock("peer", true).Now(physNow()))
 	st := &protocol.AgentSyncState{
 		MetaPrompts: map[string]*protocol.BytesReg{
-			"upgraded.md": {Value: migratableV1, Clock: clk},
-			"rejected.md": {Value: unmigratableV1, Clock: clk},
-			"clean.md":    {Value: validV2, Clock: clk},
+			"invalid-choice.md": {Value: invalidChoice, Clock: clk},
+			"rejected.md":       {Value: invalidScript, Clock: clk},
+			"clean.md":          {Value: validV2, Clock: clk},
 		},
 	}
 	if _, changed := d.agentSync.merge(d.config().NodeID, st); !changed {
@@ -435,14 +434,11 @@ func TestAgentSyncMetaPromptsMigrationAndRejection(t *testing.T) {
 	if err != nil || string(gotClean) != string(validV2) {
 		t.Fatalf("clean.md = %q, err=%v", string(gotClean), err)
 	}
-	// 2. Migratable v1 auto-upgraded to v2 (type: select).
-	gotUpgraded, err := os.ReadFile(filepath.Join(d.metaPromptsDir(), "upgraded.md"))
-	if err != nil || !strings.Contains(string(gotUpgraded), "type: select") {
-		t.Fatalf("upgraded.md = %q, err=%v", string(gotUpgraded), err)
-	}
-	// 3. Unmigratable v1 rejected (never written to disk).
-	if _, err := os.Stat(filepath.Join(d.metaPromptsDir(), "rejected.md")); !os.IsNotExist(err) {
-		t.Fatalf("expected unmigratable rejected.md to be skipped, err=%v", err)
+	// 2. Invalid entries rejected (never written to disk).
+	for _, name := range []string{"invalid-choice.md", "rejected.md"} {
+		if _, err := os.Stat(filepath.Join(d.metaPromptsDir(), name)); !os.IsNotExist(err) {
+			t.Fatalf("expected invalid %s to be skipped, err=%v", name, err)
+		}
 	}
 }
 

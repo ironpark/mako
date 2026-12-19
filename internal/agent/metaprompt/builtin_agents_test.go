@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 )
 
-// Built-in meta prompts (//meta, //migrate, //plugin) are offered to the agents
+// Built-in meta prompts (//meta, //plugin) are offered to the agents
 // that get the mako MCP server, and to no other.
 func TestBuiltinsAreForAgentsWithMCP(t *testing.T) {
 	var want []string
@@ -19,7 +19,7 @@ func TestBuiltinsAreForAgentsWithMCP(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
-	for _, name := range []string{metaprompt.MetaName, metaprompt.MigrateName, metaprompt.PluginName} {
+	for _, name := range []string{metaprompt.MetaName, metaprompt.PluginName} {
 		b := metaprompt.BuiltinMetaPrompt(name)
 		if b == nil {
 			t.Fatalf("built-in //%s not found", name)

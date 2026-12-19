@@ -4,7 +4,7 @@ Use this reference whenever creating, updating, or troubleshooting a Mako Meta
 Prompt (`//name`) saved via the `mako` MCP server's `save_meta_prompt` tool (or
 stored in `~/.mako/meta-prompts/<name>.md` or `<repo>/.mako/meta-prompts/<name>.md`).
 Pair with `meta-prompts/scripting.md` for shared-scope JS blocks and `mako.*`
-host calls, and `meta-prompts/migration.md` for upgrading legacy v1 templates.
+host calls.
 
 ## 1. Three-Tier Scope Resolution
 
@@ -12,7 +12,7 @@ Meta prompts are resolved by the daemon in strict priority order:
 
 1. **Project**: `<repo>/.mako/meta-prompts/<name>.md` (repository-shared; scripted prompts require repository trust)
 2. **User**: `~/.mako/meta-prompts/<name>.md` (synced across mutually trusted peers via CRDT)
-3. **Built-in**: `//meta`, `//migrate`, `//plugin` (embedded in Mako)
+3. **Built-in**: `//meta`, `//plugin` (embedded in Mako)
 
 A higher-priority scope overrides a lower-priority meta prompt of the same name.
 Names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (1–3 lowercase words joined
@@ -41,7 +41,7 @@ by hyphens recommended, e.g. `review-go`, `release-notes`).
      file (YAML front matter + body). `scope` defaults to `"user"`; pass
      `scope: "project"` for repository-shared prompts.
    - Set `replace: true` ONLY when updating an existing meta prompt in the target
-     scope or intentionally overriding a built-in (`//meta`, `//migrate`, `//plugin`).
+     scope or intentionally overriding a built-in (`//meta`, `//plugin`).
    - On approval, the daemon validates (front matter, static AST, and QuickJS
      syntax) and writes atomically (project saves are auto-trusted for that hash).
    - If validation fails, fix the exact reported error and call `save_meta_prompt`

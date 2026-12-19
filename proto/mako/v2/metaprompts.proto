@@ -40,32 +40,23 @@ message MetaPromptInfo {
   string parse_error = 17;
 }
 
-// MigrationItemInfo describes one legacy template or plugin migration item
-// reported by ListMetaPrompts or MigrateMetaPrompts (revision 79).
-message MigrationItemInfo {
-  string kind = 1; // "meta-prompt" or "plugin"
-  string name = 2;
-  string path = 3;
-  string status = 4; // "migrated", "needs_agent", or "skipped"
-  string original = 5;
-  repeated string diagnostics = 6;
-}
-
 // ListMetaPrompts lists resolved meta prompts on a node across project, user,
 // and builtin scopes (revision 79).
 message ListMetaPrompts {
+  reserved 6;
+  reserved "include_migration";
   string node_id = 1;
   string session_id = 2;
   string project_dir = 3;
   bool include_content = 4;
   bool include_shadowed = 5;
-  bool include_migration = 6;
 }
 
 // MetaPrompts answers ListMetaPrompts (revision 79).
 message MetaPrompts {
+  reserved 2;
+  reserved "migration_items";
   repeated MetaPromptInfo items = 1;
-  repeated MigrationItemInfo migration_items = 2;
 }
 
 // SaveMetaPrompt validates and atomically writes a user or project meta prompt
@@ -131,17 +122,4 @@ message MetaPromptEvent {
   repeated SessionInfo spawned = 5;
   repeated MetaPromptTrace trace = 6;
   TrustedFile untrusted_file = 7;
-}
-
-// MigrateMetaPrompts runs deterministic v1 template migration on a node
-// (revision 79).
-message MigrateMetaPrompts {
-  string node_id = 1;
-  bool dry_run = 2;
-  bool force = 3;
-}
-
-// MetaPromptMigrationResult answers MigrateMetaPrompts (revision 79).
-message MetaPromptMigrationResult {
-  repeated MigrationItemInfo items = 1;
 }

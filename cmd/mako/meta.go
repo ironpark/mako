@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -27,12 +26,9 @@ const metaCmdUsage = `Usage:
   mako meta show <name> [--project <dir>] [--json]
   mako meta check [<name-or-file>...] [--project <dir>] [--json]
   mako meta run <name> [args...] [--dry-run] [--project <dir>] [--session <id>] [--json]
-  mako meta migrate [--dry-run] [--force] [--with-agent <agent[:profile]>] [--yes] [--json]
 `
 
-const maxAgentMigrationRetries = 2
-
-func metaCmd(ctx context.Context, c *client.Client, nodeID, defaultProject string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func metaCmd(ctx context.Context, c *client.Client, nodeID, defaultProject string, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return metaListCmd(ctx, c, nodeID, defaultProject, nil, stdout)
 	}
@@ -49,13 +45,11 @@ func metaCmd(ctx context.Context, c *client.Client, nodeID, defaultProject strin
 		return metaCheckCmd(ctx, c, nodeID, defaultProject, rest, stdout)
 	case "run":
 		return metaRunCmd(ctx, c, nodeID, defaultProject, rest, stdout, stderr)
-	case "migrate":
-		return metaMigrateCmd(ctx, c, nodeID, rest, stdin, stdout, stderr)
 	default:
 		if strings.HasPrefix(sub, "-") {
 			return metaListCmd(ctx, c, nodeID, defaultProject, args, stdout)
 		}
-		return fmt.Errorf("unknown meta command %q (expected list, show, check, run, or migrate)", sub)
+		return fmt.Errorf("unknown meta command %q (expected list, show, check, or run)", sub)
 	}
 }
 
@@ -165,24 +159,6 @@ func metaPromptToJSON(it *protocol.MetaPromptInfo, includeContent bool) metaProm
 		}
 	}
 	return out
-}
-
-type metaMigrationJSON struct {
-	Kind        string   `json:"kind"`
-	Name        string   `json:"name"`
-	Path        string   `json:"path,omitempty"`
-	Status      string   `json:"status"`
-	Diagnostics []string `json:"diagnostics,omitempty"`
-}
-
-func migrationItemToJSON(it *protocol.MigrationItemInfo) metaMigrationJSON {
-	return metaMigrationJSON{
-		Kind:        it.GetKind(),
-		Name:        it.GetName(),
-		Path:        it.GetPath(),
-		Status:      it.GetStatus(),
-		Diagnostics: it.GetDiagnostics(),
-	}
 }
 
 func writeIndentedJSON(out io.Writer, v any) error {
@@ -430,9 +406,8 @@ type metaCheckEntry struct {
 }
 
 type metaCheckReport struct {
-	OK         bool                `json:"ok"`
-	Results    []metaCheckEntry    `json:"results"`
-	NeedsAgent []metaMigrationJSON `json:"needs_agent,omitempty"`
+	OK      bool             `json:"ok"`
+	Results []metaCheckEntry `json:"results"`
 }
 
 func looksLikeLocalMetaFile(arg string) bool {
@@ -488,10 +463,9 @@ func metaCheckCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 
 	if len(pos) == 0 {
 		res, err := c.ListMetaPrompts(ctx, &protocol.ListMetaPrompts{
-			NodeId:           nodeID,
-			ProjectDir:       projectDir,
-			IncludeContent:   true,
-			IncludeMigration: true,
+			NodeId:         nodeID,
+			ProjectDir:     projectDir,
+			IncludeContent: true,
 		})
 		if err != nil {
 			return err
@@ -517,11 +491,6 @@ func metaCheckCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 				report.OK = false
 			}
 			report.Results = append(report.Results, entry)
-		}
-		for _, mi := range res.GetMigrationItems() {
-			if mi.GetStatus() == "needs_agent" {
-				report.NeedsAgent = append(report.NeedsAgent, migrationItemToJSON(mi))
-			}
 		}
 	} else {
 		var cachedList *protocol.MetaPrompts
@@ -654,16 +623,6 @@ func metaCheckCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 	}
 	if err := w.Flush(); err != nil {
 		return err
-	}
-	if len(report.NeedsAgent) > 0 {
-		fmt.Fprintf(stdout, "\nNeeds agent migration (%d):\n", len(report.NeedsAgent))
-		for _, mi := range report.NeedsAgent {
-			fmt.Fprintf(stdout, "  [%s] %s (%s)\n", mi.Kind, protocol.PrintableLine(mi.Name), protocol.PrintableLine(mi.Path))
-			for _, d := range mi.Diagnostics {
-				fmt.Fprintf(stdout, "    - %s\n", protocol.PrintableLine(d))
-			}
-		}
-		fmt.Fprintln(stdout, "Run `mako meta migrate --with-agent <agent[:profile]>` or `mako plugins migrate --with-agent <agent[:profile]>` to migrate.")
 	}
 	if !report.OK {
 		return &exitCodeError{code: 1}
@@ -1024,415 +983,4 @@ func metaRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject st
 		)
 	}
 	return nil
-}
-
-// --- meta migrate ---
-
-type metaAgentMigrationResult struct {
-	Name     string `json:"name"`
-	Status   string `json:"status"` // "migrated", "validated" (dry-run), "skipped", "failed"
-	Attempts int    `json:"attempts"`
-	Path     string `json:"path,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
-
-type metaMigrateReport struct {
-	DryRun       bool                       `json:"dry_run,omitempty"`
-	Force        bool                       `json:"force,omitempty"`
-	Items        []metaMigrationJSON        `json:"items"`
-	AgentResults []metaAgentMigrationResult `json:"agent_results,omitempty"`
-}
-
-func metaMigrateCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("meta migrate", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	dryRun := fs.Bool("dry-run", false, "preview migration without writing files")
-	force := fs.Bool("force", false, "overwrite existing v2 user meta prompts")
-	withAgent := fs.String("with-agent", "", "rewrite remaining items using agent[:profile]")
-	yes := fs.Bool("yes", false, "skip confirmation prompt before invoking the agent")
-	asJSON := fs.Bool("json", false, "output JSON")
-
-	pos, err := parseInterleaved(fs, args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return writeFlagUsage(stdout, "Usage: mako meta migrate [--dry-run] [--force] [--with-agent <agent[:profile]>] [--yes] [--json]", fs)
-		}
-		return err
-	}
-	if len(pos) > 0 {
-		return fmt.Errorf("meta migrate takes no positional arguments (got %s)", strings.Join(pos, " "))
-	}
-	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionMetaPrompts, "meta migrate"); err != nil {
-		return err
-	}
-
-	res, err := c.MigrateMetaPrompts(ctx, &protocol.MigrateMetaPrompts{
-		NodeId: nodeID,
-		DryRun: *dryRun,
-		Force:  *force,
-	})
-	if err != nil {
-		return err
-	}
-
-	report := metaMigrateReport{
-		DryRun: *dryRun,
-		Force:  *force,
-		Items:  make([]metaMigrationJSON, 0, len(res.GetItems())),
-	}
-	var needsAgent []*protocol.MigrationItemInfo
-	for _, it := range res.GetItems() {
-		report.Items = append(report.Items, migrationItemToJSON(it))
-		if it.GetKind() == "meta-prompt" && it.GetStatus() == "needs_agent" {
-			needsAgent = append(needsAgent, it)
-		}
-	}
-
-	agentTarget := strings.TrimSpace(*withAgent)
-	anyAgentFailed := false
-	if agentTarget != "" && len(needsAgent) > 0 {
-		agentName, profile := agentspec.SplitTarget(agentTarget)
-		if agentName == "" {
-			return fmt.Errorf("invalid --with-agent target %q", agentTarget)
-		}
-		var validNeedsAgent []*protocol.MigrationItemInfo
-		for _, it := range needsAgent {
-			if !metaspec.ValidName(it.GetName()) {
-				ar := invalidNameAgentSkipResult(it)
-				fmt.Fprintf(stderr, "[meta] skipping %s: %s\n", protocol.PrintableLine(it.GetName()), protocol.PrintableLine(ar.Error))
-				report.AgentResults = append(report.AgentResults, ar)
-				continue
-			}
-			validNeedsAgent = append(validNeedsAgent, it)
-		}
-		if len(validNeedsAgent) > 0 {
-			proceed := *yes
-			if !proceed {
-				if *dryRun {
-					fmt.Fprintf(stderr, "Invoke %s to dry-run rewrite %d legacy meta prompt(s) (no files will be saved)? [y/N] ", agentTarget, len(validNeedsAgent))
-				} else {
-					fmt.Fprintf(stderr, "Invoke %s to rewrite %d legacy meta prompt(s) and save to user scope? [y/N] ", agentTarget, len(validNeedsAgent))
-				}
-				var answer string
-				if stdin != nil {
-					line, _ := bufio.NewReader(stdin).ReadString('\n')
-					answer = strings.ToLower(strings.TrimSpace(line))
-				}
-				if answer == "y" || answer == "yes" {
-					proceed = true
-				} else {
-					fmt.Fprintln(stderr, "Skipped agent-assisted migration (pass --yes to run non-interactively).")
-				}
-			}
-			if proceed {
-				runCtx, stopSig := signal.NotifyContext(ctx, os.Interrupt)
-				defer stopSig()
-				for _, it := range validNeedsAgent {
-					ar := migrateMetaPromptWithAgent(runCtx, c, nodeID, agentName, profile, it, *dryRun, stderr)
-					if ar.Status == "failed" {
-						anyAgentFailed = true
-					}
-					report.AgentResults = append(report.AgentResults, ar)
-				}
-			}
-		}
-	}
-
-	if *asJSON {
-		if err := writeIndentedJSON(stdout, report); err != nil {
-			return err
-		}
-		if anyAgentFailed {
-			return &exitCodeError{code: 1}
-		}
-		return nil
-	}
-
-	if len(report.Items) == 0 {
-		fmt.Fprintln(stdout, "No legacy templates or plugins found to migrate.")
-		return nil
-	}
-
-	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "KIND\tNAME\tSTATUS\tPATH")
-	for _, it := range report.Items {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
-			it.Kind,
-			protocol.PrintableLine(it.Name),
-			it.Status,
-			protocol.PrintableLine(it.Path),
-		)
-	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-
-	hasDiag := false
-	for _, it := range report.Items {
-		if len(it.Diagnostics) == 0 {
-			continue
-		}
-		if !hasDiag {
-			fmt.Fprintln(stdout, "\nDiagnostics:")
-			hasDiag = true
-		}
-		fmt.Fprintf(stdout, "  [%s] %s (%s):\n", it.Kind, protocol.PrintableLine(it.Name), it.Status)
-		for _, d := range it.Diagnostics {
-			fmt.Fprintf(stdout, "    - %s\n", protocol.PrintableLine(d))
-		}
-	}
-
-	if len(report.AgentResults) > 0 {
-		fmt.Fprintln(stdout, "\nAgent-assisted migration:")
-		aw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(aw, "NAME\tSTATUS\tATTEMPTS\tDETAIL")
-		for _, ar := range report.AgentResults {
-			detail := ar.Path
-			if ar.Error != "" {
-				detail = protocol.PrintableLine(ar.Error)
-			}
-			fmt.Fprintf(aw, "%s\t%s\t%d\t%s\n", protocol.PrintableLine(ar.Name), ar.Status, ar.Attempts, detail)
-		}
-		if err := aw.Flush(); err != nil {
-			return err
-		}
-	} else if len(needsAgent) > 0 && agentTarget == "" {
-		fmt.Fprintf(stdout, "\n%d meta prompt(s) require agent-assisted migration. Run `mako meta migrate --with-agent <agent[:profile]>`.\n", len(needsAgent))
-	}
-
-	if anyAgentFailed {
-		return &exitCodeError{code: 1}
-	}
-	return nil
-}
-
-func invalidNameAgentSkipResult(item *protocol.MigrationItemInfo) metaAgentMigrationResult {
-	detail := fmt.Sprintf("invalid v2 name %q: manually rename to a valid //name (matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$) before migrating", item.GetName())
-	if p := strings.TrimSpace(item.GetPath()); p != "" {
-		detail = fmt.Sprintf("invalid v2 name %q (%s): manually rename file to a valid //name (matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$) before migrating", item.GetName(), filepath.Base(p))
-	}
-	return metaAgentMigrationResult{
-		Name:     item.GetName(),
-		Status:   "skipped",
-		Attempts: 0,
-		Error:    detail,
-	}
-}
-
-func migrateMetaPromptWithAgent(ctx context.Context, c *client.Client, nodeID, agentName, profile string, item *protocol.MigrationItemInfo, dryRun bool, stderr io.Writer) metaAgentMigrationResult {
-	if !metaspec.ValidName(item.GetName()) {
-		return invalidNameAgentSkipResult(item)
-	}
-	res := metaAgentMigrationResult{
-		Name:   item.GetName(),
-		Status: "failed",
-	}
-	var lastCandidate string
-	var lastErr string
-	noYolo := false
-
-	for attempt := 1; attempt <= maxAgentMigrationRetries+1; attempt++ {
-		res.Attempts = attempt
-		fmt.Fprintf(stderr, "[meta] migrating %s with %s (attempt %d/%d)...\n",
-			protocol.PrintableLine(item.GetName()),
-			protocol.PrintableLine(agentspec.Target(agentName, profile)),
-			attempt,
-			maxAgentMigrationRetries+1,
-		)
-		prompt := buildMetaMigrationPrompt(item, lastCandidate, lastErr)
-		reply, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
-			NodeId:  nodeID,
-			Agent:   agentName,
-			Profile: profile,
-			Yolo:    &noYolo,
-			Prompt:  prompt,
-			Format:  "text",
-		})
-		if err != nil {
-			res.Error = fmt.Sprintf("agent run failed: %v", err)
-			return res
-		}
-		candidate := extractRewrittenMetaPrompt(reply.GetOutput())
-		if strings.TrimSpace(candidate) == "" {
-			lastCandidate = reply.GetOutput()
-			lastErr = "agent returned empty meta prompt content"
-			res.Error = lastErr
-			continue
-		}
-
-		_, valErr := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
-			NodeId:    nodeID,
-			Scope:     string(metaspec.ScopeUser),
-			Name:      item.GetName(),
-			Content:   []byte(candidate),
-			Replace:   true,
-			CheckOnly: true,
-		})
-		if valErr != nil {
-			lastCandidate = candidate
-			lastErr = valErr.Error()
-			res.Error = fmt.Sprintf("validation failed: %v", valErr)
-			continue
-		}
-
-		if dryRun {
-			res.Status = "validated"
-			res.Error = ""
-			return res
-		}
-
-		saved, saveErr := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
-			NodeId:    nodeID,
-			Scope:     string(metaspec.ScopeUser),
-			Name:      item.GetName(),
-			Content:   []byte(candidate),
-			Replace:   true,
-			CheckOnly: false,
-		})
-		if saveErr != nil {
-			res.Error = fmt.Sprintf("save failed: %v", saveErr)
-			return res
-		}
-		res.Status = "migrated"
-		res.Path = saved.GetItem().GetPath()
-		res.Error = ""
-		return res
-	}
-	return res
-}
-
-func buildMetaMigrationPrompt(item *protocol.MigrationItemInfo, prevCandidate, validationErr string) string {
-	var b strings.Builder
-	b.WriteString("Rewrite the following legacy Mako v1 prompt template into a valid Mako Meta Prompt v2 Markdown file.\n\n")
-	fmt.Fprintf(&b, "Name: %s\n", item.GetName())
-	if len(item.GetDiagnostics()) > 0 {
-		b.WriteString("\nMigration diagnostics:\n")
-		for _, d := range item.GetDiagnostics() {
-			fmt.Fprintf(&b, "- %s\n", d)
-		}
-	}
-	b.WriteString("\nMeta Prompts v2 rules:\n")
-	b.WriteString("- Front matter: replace `type: choice` with `type: select`; allowed front matter keys are `description`, `agents`, `tags`, `mode`, `args`.\n")
-	b.WriteString("- Shared-scope `js run` blocks: declare shared variables with top-level `const`/`let`/`function` instead of `globalThis.<name> = ...`; never use top-level `return` inside `js run`; do not redeclare top-level `const`/`let`/`class` or shadow argument/built-in names.\n")
-	b.WriteString("- Host API v2: replace `mako.prompt(...)` with `mako.ask(...)`, `.allowTemplate` with `.allowMetaPrompt`, and `save_template` with `save_meta_prompt`.\n")
-	b.WriteString("- Return ONLY the complete Meta Prompt v2 file content (optional YAML front matter between `---` lines followed by the body) with no surrounding explanation.\n")
-
-	b.WriteString("\nOriginal legacy template:\n````markdown\n")
-	b.WriteString(item.GetOriginal())
-	if !strings.HasSuffix(item.GetOriginal(), "\n") {
-		b.WriteByte('\n')
-	}
-	b.WriteString("````\n")
-
-	if validationErr != "" {
-		b.WriteString("\nYour previous rewrite failed validation with this exact error:\n")
-		b.WriteString(validationErr)
-		b.WriteString("\n\nPrevious rewrite:\n````markdown\n")
-		b.WriteString(prevCandidate)
-		if !strings.HasSuffix(prevCandidate, "\n") {
-			b.WriteByte('\n')
-		}
-		b.WriteString("````\n\nFix the exact validation error and return ONLY the complete valid Meta Prompt v2 file.\n")
-	}
-	return b.String()
-}
-
-// extractRewrittenMetaPrompt extracts the complete Meta Prompt v2 markdown file
-// from an agent reply, safely handling nested ```js fenced blocks inside an
-// outer markdown fence (whether 3 backticks or 4+ backticks/tildes).
-func extractRewrittenMetaPrompt(raw string) string {
-	s := strings.ReplaceAll(raw, "\r\n", "\n")
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return ""
-	}
-	// If the reply starts directly with YAML front matter, return it directly.
-	if strings.HasPrefix(trimmed, "---\n") {
-		return ensureTrailingNewline(trimmed)
-	}
-
-	lines := strings.Split(trimmed, "\n")
-	// Scan for an opening markdown/plain fence.
-	openIdx := -1
-	var fenceChar byte
-	fenceLen := 0
-	for i, line := range lines {
-		ch, n, info, ok := parseFenceOpen(line)
-		if !ok {
-			continue
-		}
-		lowerInfo := strings.ToLower(strings.TrimSpace(info))
-		if lowerInfo == "" || lowerInfo == "markdown" || lowerInfo == "md" {
-			openIdx = i
-			fenceChar = ch
-			fenceLen = n
-			break
-		}
-	}
-	if openIdx < 0 {
-		return ensureTrailingNewline(trimmed)
-	}
-
-	// Find the matching closing fence:
-	// - For 4+ fence chars (e.g. ````markdown), find the first closing fence of at least fenceLen chars.
-	// - For 3 fence chars (```markdown), scan to the LAST standalone closing fence so nested ```js blocks inside the meta prompt stay intact.
-	closeIdx := -1
-	if fenceLen >= 4 {
-		for i := openIdx + 1; i < len(lines); i++ {
-			if isFenceClose(lines[i], fenceChar, fenceLen) {
-				closeIdx = i
-				break
-			}
-		}
-	} else {
-		for i := len(lines) - 1; i > openIdx; i-- {
-			if isFenceClose(lines[i], fenceChar, fenceLen) {
-				closeIdx = i
-				break
-			}
-		}
-	}
-	if closeIdx <= openIdx {
-		return ensureTrailingNewline(strings.Join(lines[openIdx+1:], "\n"))
-	}
-	return ensureTrailingNewline(strings.Join(lines[openIdx+1:closeIdx], "\n"))
-}
-
-func parseFenceOpen(line string) (ch byte, count int, info string, ok bool) {
-	t := strings.TrimLeft(line, " \t")
-	if len(t) < 3 || (t[0] != '`' && t[0] != '~') {
-		return 0, 0, "", false
-	}
-	ch = t[0]
-	for count < len(t) && t[count] == ch {
-		count++
-	}
-	if count < 3 {
-		return 0, 0, "", false
-	}
-	info = strings.TrimSpace(t[count:])
-	if ch == '`' && strings.ContainsRune(info, '`') {
-		return 0, 0, "", false
-	}
-	return ch, count, info, true
-}
-
-func isFenceClose(line string, ch byte, minCount int) bool {
-	t := strings.TrimSpace(line)
-	if len(t) < minCount {
-		return false
-	}
-	for i := 0; i < len(t); i++ {
-		if t[i] != ch {
-			return false
-		}
-	}
-	return true
-}
-
-func ensureTrailingNewline(s string) string {
-	if s == "" || strings.HasSuffix(s, "\n") {
-		return s
-	}
-	return s + "\n"
 }

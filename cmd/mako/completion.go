@@ -1112,7 +1112,7 @@ var cliCommandCatalog = []cliCommandSpec{
 	},
 	{
 		Name:    "meta",
-		Summary: "Manage, validate, run, and migrate Meta Prompts (v2)",
+		Summary: "Manage, validate, and run Meta Prompts (v2)",
 		Subcommands: []cliCommandSpec{
 			{
 				Name:        "list",
@@ -1160,18 +1160,6 @@ var cliCommandCatalog = []cliCommandSpec{
 					{Name: "args", Variadic: true},
 				},
 			},
-			{
-				Name:        "migrate",
-				Summary:     "Migrate legacy v1 prompt templates to Meta Prompts v2",
-				Interleaved: true,
-				Flags: []cliFlagSpec{
-					{Name: "dry-run", Summary: "Preview migration without writing files", DoubleDash: true},
-					{Name: "force", Summary: "Overwrite existing v2 user meta prompts", DoubleDash: true},
-					{Name: "with-agent", ValueName: "agent[:profile]", Summary: "Rewrite remaining items with an agent", DoubleDash: true},
-					{Name: "yes", Summary: "Skip confirmation prompt before invoking the agent", DoubleDash: true},
-					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
-				},
-			},
 		},
 	},
 	{
@@ -1213,16 +1201,6 @@ var cliCommandCatalog = []cliCommandSpec{
 				Args: []cliArgSpec{{Name: "id"}, {Name: "command"}},
 			},
 			{Name: "tools", Summary: "List tools contributed by plugins", Args: []cliArgSpec{{Name: "id"}}},
-			{
-				Name:        "migrate",
-				Summary:     "List legacy api = 1 plugins or start an agent migration session",
-				Interleaved: true,
-				Flags: []cliFlagSpec{
-					{Name: "with-agent", ValueName: "agent[:profile]", Summary: "Start an agent session running //migrate kind=plugin", DoubleDash: true},
-					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
-				},
-				Args: []cliArgSpec{{Name: "id"}},
-			},
 			{
 				Name:        "set",
 				Summary:     "Set or unset a plugin setting",

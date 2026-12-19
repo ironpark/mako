@@ -288,109 +288,22 @@ func (x *MetaPromptInfo) GetParseError() string {
 	return ""
 }
 
-// MigrationItemInfo describes one legacy template or plugin migration item
-// reported by ListMetaPrompts or MigrateMetaPrompts (revision 79).
-type MigrationItemInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // "meta-prompt" or "plugin"
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"` // "migrated", "needs_agent", or "skipped"
-	Original      string                 `protobuf:"bytes,5,opt,name=original,proto3" json:"original,omitempty"`
-	Diagnostics   []string               `protobuf:"bytes,6,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MigrationItemInfo) Reset() {
-	*x = MigrationItemInfo{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MigrationItemInfo) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MigrationItemInfo) ProtoMessage() {}
-
-func (x *MigrationItemInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MigrationItemInfo.ProtoReflect.Descriptor instead.
-func (*MigrationItemInfo) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *MigrationItemInfo) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *MigrationItemInfo) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *MigrationItemInfo) GetPath() string {
-	if x != nil {
-		return x.Path
-	}
-	return ""
-}
-
-func (x *MigrationItemInfo) GetStatus() string {
-	if x != nil {
-		return x.Status
-	}
-	return ""
-}
-
-func (x *MigrationItemInfo) GetOriginal() string {
-	if x != nil {
-		return x.Original
-	}
-	return ""
-}
-
-func (x *MigrationItemInfo) GetDiagnostics() []string {
-	if x != nil {
-		return x.Diagnostics
-	}
-	return nil
-}
-
 // ListMetaPrompts lists resolved meta prompts on a node across project, user,
 // and builtin scopes (revision 79).
 type ListMetaPrompts struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	NodeId           string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	SessionId        string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	ProjectDir       string                 `protobuf:"bytes,3,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	IncludeContent   bool                   `protobuf:"varint,4,opt,name=include_content,json=includeContent,proto3" json:"include_content,omitempty"`
-	IncludeShadowed  bool                   `protobuf:"varint,5,opt,name=include_shadowed,json=includeShadowed,proto3" json:"include_shadowed,omitempty"`
-	IncludeMigration bool                   `protobuf:"varint,6,opt,name=include_migration,json=includeMigration,proto3" json:"include_migration,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NodeId          string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId       string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ProjectDir      string                 `protobuf:"bytes,3,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	IncludeContent  bool                   `protobuf:"varint,4,opt,name=include_content,json=includeContent,proto3" json:"include_content,omitempty"`
+	IncludeShadowed bool                   `protobuf:"varint,5,opt,name=include_shadowed,json=includeShadowed,proto3" json:"include_shadowed,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListMetaPrompts) Reset() {
 	*x = ListMetaPrompts{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[3]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -402,7 +315,7 @@ func (x *ListMetaPrompts) String() string {
 func (*ListMetaPrompts) ProtoMessage() {}
 
 func (x *ListMetaPrompts) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[3]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -415,7 +328,7 @@ func (x *ListMetaPrompts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMetaPrompts.ProtoReflect.Descriptor instead.
 func (*ListMetaPrompts) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{3}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListMetaPrompts) GetNodeId() string {
@@ -453,25 +366,17 @@ func (x *ListMetaPrompts) GetIncludeShadowed() bool {
 	return false
 }
 
-func (x *ListMetaPrompts) GetIncludeMigration() bool {
-	if x != nil {
-		return x.IncludeMigration
-	}
-	return false
-}
-
 // MetaPrompts answers ListMetaPrompts (revision 79).
 type MetaPrompts struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Items          []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	MigrationItems []*MigrationItemInfo   `protobuf:"bytes,2,rep,name=migration_items,json=migrationItems,proto3" json:"migration_items,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MetaPrompts) Reset() {
 	*x = MetaPrompts{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[4]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -483,7 +388,7 @@ func (x *MetaPrompts) String() string {
 func (*MetaPrompts) ProtoMessage() {}
 
 func (x *MetaPrompts) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[4]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -496,19 +401,12 @@ func (x *MetaPrompts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaPrompts.ProtoReflect.Descriptor instead.
 func (*MetaPrompts) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{4}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *MetaPrompts) GetItems() []*MetaPromptInfo {
 	if x != nil {
 		return x.Items
-	}
-	return nil
-}
-
-func (x *MetaPrompts) GetMigrationItems() []*MigrationItemInfo {
-	if x != nil {
-		return x.MigrationItems
 	}
 	return nil
 }
@@ -530,7 +428,7 @@ type SaveMetaPrompt struct {
 
 func (x *SaveMetaPrompt) Reset() {
 	*x = SaveMetaPrompt{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[5]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -542,7 +440,7 @@ func (x *SaveMetaPrompt) String() string {
 func (*SaveMetaPrompt) ProtoMessage() {}
 
 func (x *SaveMetaPrompt) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[5]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -555,7 +453,7 @@ func (x *SaveMetaPrompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveMetaPrompt.ProtoReflect.Descriptor instead.
 func (*SaveMetaPrompt) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{5}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SaveMetaPrompt) GetNodeId() string {
@@ -617,7 +515,7 @@ type MetaPromptSaved struct {
 
 func (x *MetaPromptSaved) Reset() {
 	*x = MetaPromptSaved{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[6]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +527,7 @@ func (x *MetaPromptSaved) String() string {
 func (*MetaPromptSaved) ProtoMessage() {}
 
 func (x *MetaPromptSaved) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[6]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +540,7 @@ func (x *MetaPromptSaved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaPromptSaved.ProtoReflect.Descriptor instead.
 func (*MetaPromptSaved) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{6}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *MetaPromptSaved) GetItem() *MetaPromptInfo {
@@ -665,7 +563,7 @@ type DeleteMetaPrompt struct {
 
 func (x *DeleteMetaPrompt) Reset() {
 	*x = DeleteMetaPrompt{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[7]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -677,7 +575,7 @@ func (x *DeleteMetaPrompt) String() string {
 func (*DeleteMetaPrompt) ProtoMessage() {}
 
 func (x *DeleteMetaPrompt) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[7]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -690,7 +588,7 @@ func (x *DeleteMetaPrompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMetaPrompt.ProtoReflect.Descriptor instead.
 func (*DeleteMetaPrompt) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{7}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *DeleteMetaPrompt) GetNodeId() string {
@@ -732,7 +630,7 @@ type MetaPromptDeleted struct {
 
 func (x *MetaPromptDeleted) Reset() {
 	*x = MetaPromptDeleted{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[8]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +642,7 @@ func (x *MetaPromptDeleted) String() string {
 func (*MetaPromptDeleted) ProtoMessage() {}
 
 func (x *MetaPromptDeleted) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[8]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +655,7 @@ func (x *MetaPromptDeleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaPromptDeleted.ProtoReflect.Descriptor instead.
 func (*MetaPromptDeleted) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{8}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MetaPromptDeleted) GetName() string {
@@ -792,7 +690,7 @@ type RunMetaPrompt struct {
 
 func (x *RunMetaPrompt) Reset() {
 	*x = RunMetaPrompt{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[9]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +702,7 @@ func (x *RunMetaPrompt) String() string {
 func (*RunMetaPrompt) ProtoMessage() {}
 
 func (x *RunMetaPrompt) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[9]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +715,7 @@ func (x *RunMetaPrompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMetaPrompt.ProtoReflect.Descriptor instead.
 func (*RunMetaPrompt) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{9}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RunMetaPrompt) GetNodeId() string {
@@ -890,7 +788,7 @@ type MetaPromptTrace struct {
 
 func (x *MetaPromptTrace) Reset() {
 	*x = MetaPromptTrace{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[10]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -902,7 +800,7 @@ func (x *MetaPromptTrace) String() string {
 func (*MetaPromptTrace) ProtoMessage() {}
 
 func (x *MetaPromptTrace) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[10]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -915,7 +813,7 @@ func (x *MetaPromptTrace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaPromptTrace.ProtoReflect.Descriptor instead.
 func (*MetaPromptTrace) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{10}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *MetaPromptTrace) GetMethod() string {
@@ -963,7 +861,7 @@ type MetaPromptEvent struct {
 
 func (x *MetaPromptEvent) Reset() {
 	*x = MetaPromptEvent{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[11]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -975,7 +873,7 @@ func (x *MetaPromptEvent) String() string {
 func (*MetaPromptEvent) ProtoMessage() {}
 
 func (x *MetaPromptEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[11]
+	mi := &file_mako_v2_metaprompts_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -988,7 +886,7 @@ func (x *MetaPromptEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetaPromptEvent.ProtoReflect.Descriptor instead.
 func (*MetaPromptEvent) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{11}
+	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *MetaPromptEvent) GetDone() bool {
@@ -1040,113 +938,6 @@ func (x *MetaPromptEvent) GetUntrustedFile() *TrustedFile {
 	return nil
 }
 
-// MigrateMetaPrompts runs deterministic v1 template migration on a node
-// (revision 79).
-type MigrateMetaPrompts struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	DryRun        bool                   `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
-	Force         bool                   `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MigrateMetaPrompts) Reset() {
-	*x = MigrateMetaPrompts{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MigrateMetaPrompts) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MigrateMetaPrompts) ProtoMessage() {}
-
-func (x *MigrateMetaPrompts) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MigrateMetaPrompts.ProtoReflect.Descriptor instead.
-func (*MigrateMetaPrompts) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *MigrateMetaPrompts) GetNodeId() string {
-	if x != nil {
-		return x.NodeId
-	}
-	return ""
-}
-
-func (x *MigrateMetaPrompts) GetDryRun() bool {
-	if x != nil {
-		return x.DryRun
-	}
-	return false
-}
-
-func (x *MigrateMetaPrompts) GetForce() bool {
-	if x != nil {
-		return x.Force
-	}
-	return false
-}
-
-// MetaPromptMigrationResult answers MigrateMetaPrompts (revision 79).
-type MetaPromptMigrationResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*MigrationItemInfo   `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MetaPromptMigrationResult) Reset() {
-	*x = MetaPromptMigrationResult{}
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MetaPromptMigrationResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MetaPromptMigrationResult) ProtoMessage() {}
-
-func (x *MetaPromptMigrationResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_metaprompts_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MetaPromptMigrationResult.ProtoReflect.Descriptor instead.
-func (*MetaPromptMigrationResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_metaprompts_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *MetaPromptMigrationResult) GetItems() []*MigrationItemInfo {
-	if x != nil {
-		return x.Items
-	}
-	return nil
-}
-
 var File_mako_v2_metaprompts_proto protoreflect.FileDescriptor
 
 const file_mako_v2_metaprompts_proto_rawDesc = "" +
@@ -1182,14 +973,7 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\vshadowed_by\x18\x10 \x01(\tR\n" +
 	"shadowedBy\x12\x1f\n" +
 	"\vparse_error\x18\x11 \x01(\tR\n" +
-	"parseError\"\xa5\x01\n" +
-	"\x11MigrationItemInfo\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\x12\x16\n" +
-	"\x06status\x18\x04 \x01(\tR\x06status\x12\x1a\n" +
-	"\boriginal\x18\x05 \x01(\tR\boriginal\x12 \n" +
-	"\vdiagnostics\x18\x06 \x03(\tR\vdiagnostics\"\xeb\x01\n" +
+	"parseError\"\xd7\x01\n" +
 	"\x0fListMetaPrompts\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1197,11 +981,9 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\vproject_dir\x18\x03 \x01(\tR\n" +
 	"projectDir\x12'\n" +
 	"\x0finclude_content\x18\x04 \x01(\bR\x0eincludeContent\x12)\n" +
-	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowed\x12+\n" +
-	"\x11include_migration\x18\x06 \x01(\bR\x10includeMigration\"\x81\x01\n" +
+	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowedJ\x04\b\x06\x10\aR\x11include_migration\"S\n" +
 	"\vMetaPrompts\x12-\n" +
-	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05items\x12C\n" +
-	"\x0fmigration_items\x18\x02 \x03(\v2\x1a.mako.v2.MigrationItemInfoR\x0emigrationItems\"\xc7\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05itemsJ\x04\b\x02\x10\x03R\x0fmigration_items\"\xc7\x01\n" +
 	"\x0eSaveMetaPrompt\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vproject_dir\x18\x02 \x01(\tR\n" +
@@ -1250,13 +1032,7 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\x04mode\x18\x04 \x01(\tR\x04mode\x12.\n" +
 	"\aspawned\x18\x05 \x03(\v2\x14.mako.v2.SessionInfoR\aspawned\x12.\n" +
 	"\x05trace\x18\x06 \x03(\v2\x18.mako.v2.MetaPromptTraceR\x05trace\x12;\n" +
-	"\x0euntrusted_file\x18\a \x01(\v2\x14.mako.v2.TrustedFileR\runtrustedFile\"\\\n" +
-	"\x12MigrateMetaPrompts\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x17\n" +
-	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x12\x14\n" +
-	"\x05force\x18\x03 \x01(\bR\x05force\"M\n" +
-	"\x19MetaPromptMigrationResult\x120\n" +
-	"\x05items\x18\x01 \x03(\v2\x1a.mako.v2.MigrationItemInfoR\x05itemsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x0euntrusted_file\x18\a \x01(\v2\x14.mako.v2.TrustedFileR\runtrustedFileB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_metaprompts_proto_rawDescOnce sync.Once
@@ -1270,41 +1046,36 @@ func file_mako_v2_metaprompts_proto_rawDescGZIP() []byte {
 	return file_mako_v2_metaprompts_proto_rawDescData
 }
 
-var file_mako_v2_metaprompts_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_mako_v2_metaprompts_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_mako_v2_metaprompts_proto_goTypes = []any{
-	(*MetaPromptArg)(nil),             // 0: mako.v2.MetaPromptArg
-	(*MetaPromptInfo)(nil),            // 1: mako.v2.MetaPromptInfo
-	(*MigrationItemInfo)(nil),         // 2: mako.v2.MigrationItemInfo
-	(*ListMetaPrompts)(nil),           // 3: mako.v2.ListMetaPrompts
-	(*MetaPrompts)(nil),               // 4: mako.v2.MetaPrompts
-	(*SaveMetaPrompt)(nil),            // 5: mako.v2.SaveMetaPrompt
-	(*MetaPromptSaved)(nil),           // 6: mako.v2.MetaPromptSaved
-	(*DeleteMetaPrompt)(nil),          // 7: mako.v2.DeleteMetaPrompt
-	(*MetaPromptDeleted)(nil),         // 8: mako.v2.MetaPromptDeleted
-	(*RunMetaPrompt)(nil),             // 9: mako.v2.RunMetaPrompt
-	(*MetaPromptTrace)(nil),           // 10: mako.v2.MetaPromptTrace
-	(*MetaPromptEvent)(nil),           // 11: mako.v2.MetaPromptEvent
-	(*MigrateMetaPrompts)(nil),        // 12: mako.v2.MigrateMetaPrompts
-	(*MetaPromptMigrationResult)(nil), // 13: mako.v2.MetaPromptMigrationResult
-	nil,                               // 14: mako.v2.RunMetaPrompt.BuiltinsEntry
-	(*SessionInfo)(nil),               // 15: mako.v2.SessionInfo
-	(*TrustedFile)(nil),               // 16: mako.v2.TrustedFile
+	(*MetaPromptArg)(nil),     // 0: mako.v2.MetaPromptArg
+	(*MetaPromptInfo)(nil),    // 1: mako.v2.MetaPromptInfo
+	(*ListMetaPrompts)(nil),   // 2: mako.v2.ListMetaPrompts
+	(*MetaPrompts)(nil),       // 3: mako.v2.MetaPrompts
+	(*SaveMetaPrompt)(nil),    // 4: mako.v2.SaveMetaPrompt
+	(*MetaPromptSaved)(nil),   // 5: mako.v2.MetaPromptSaved
+	(*DeleteMetaPrompt)(nil),  // 6: mako.v2.DeleteMetaPrompt
+	(*MetaPromptDeleted)(nil), // 7: mako.v2.MetaPromptDeleted
+	(*RunMetaPrompt)(nil),     // 8: mako.v2.RunMetaPrompt
+	(*MetaPromptTrace)(nil),   // 9: mako.v2.MetaPromptTrace
+	(*MetaPromptEvent)(nil),   // 10: mako.v2.MetaPromptEvent
+	nil,                       // 11: mako.v2.RunMetaPrompt.BuiltinsEntry
+	(*SessionInfo)(nil),       // 12: mako.v2.SessionInfo
+	(*TrustedFile)(nil),       // 13: mako.v2.TrustedFile
 }
 var file_mako_v2_metaprompts_proto_depIdxs = []int32{
 	0,  // 0: mako.v2.MetaPromptInfo.args:type_name -> mako.v2.MetaPromptArg
 	1,  // 1: mako.v2.MetaPrompts.items:type_name -> mako.v2.MetaPromptInfo
-	2,  // 2: mako.v2.MetaPrompts.migration_items:type_name -> mako.v2.MigrationItemInfo
-	1,  // 3: mako.v2.MetaPromptSaved.item:type_name -> mako.v2.MetaPromptInfo
-	14, // 4: mako.v2.RunMetaPrompt.builtins:type_name -> mako.v2.RunMetaPrompt.BuiltinsEntry
-	15, // 5: mako.v2.MetaPromptEvent.spawned:type_name -> mako.v2.SessionInfo
-	10, // 6: mako.v2.MetaPromptEvent.trace:type_name -> mako.v2.MetaPromptTrace
-	16, // 7: mako.v2.MetaPromptEvent.untrusted_file:type_name -> mako.v2.TrustedFile
-	2,  // 8: mako.v2.MetaPromptMigrationResult.items:type_name -> mako.v2.MigrationItemInfo
-	9,  // [9:9] is the sub-list for method output_type
-	9,  // [9:9] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	1,  // 2: mako.v2.MetaPromptSaved.item:type_name -> mako.v2.MetaPromptInfo
+	11, // 3: mako.v2.RunMetaPrompt.builtins:type_name -> mako.v2.RunMetaPrompt.BuiltinsEntry
+	12, // 4: mako.v2.MetaPromptEvent.spawned:type_name -> mako.v2.SessionInfo
+	9,  // 5: mako.v2.MetaPromptEvent.trace:type_name -> mako.v2.MetaPromptTrace
+	13, // 6: mako.v2.MetaPromptEvent.untrusted_file:type_name -> mako.v2.TrustedFile
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_metaprompts_proto_init() }
@@ -1321,7 +1092,7 @@ func file_mako_v2_metaprompts_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_metaprompts_proto_rawDesc), len(file_mako_v2_metaprompts_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

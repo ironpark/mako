@@ -23,18 +23,4 @@ public interface MetaPromptsOrBuilder extends
    * <code>repeated .mako.v2.MetaPromptInfo items = 1 [json_name = "items"];</code>
    */
   int getItemsCount();
-
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  java.util.List<dev.ironpark.mako.v2.MigrationItemInfo> 
-      getMigrationItemsList();
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  dev.ironpark.mako.v2.MigrationItemInfo getMigrationItems(int index);
-  /**
-   * <code>repeated .mako.v2.MigrationItemInfo migration_items = 2 [json_name = "migrationItems"];</code>
-   */
-  int getMigrationItemsCount();
 }

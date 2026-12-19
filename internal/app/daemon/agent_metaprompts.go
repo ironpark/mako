@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt"
-	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -56,9 +55,7 @@ type metaPromptInput struct {
 	Replace bool   `json:"replace,omitempty"`
 }
 
-type listMetaPromptsArgs struct {
-	IncludeMigration bool `json:"include_migration,omitempty" jsonschema:"Include legacy v1 templates and api=1 plugins that require agent-assisted migration, with original source and diagnostics."`
-}
+type listMetaPromptsArgs struct{}
 
 type mcpMetaPromptSummary struct {
 	Name             string   `json:"name"`
@@ -73,18 +70,8 @@ type mcpMetaPromptSummary struct {
 	ParseError       string   `json:"parse_error,omitempty"`
 }
 
-type mcpMigrationItem struct {
-	Kind        string   `json:"kind"`
-	Name        string   `json:"name"`
-	Path        string   `json:"path"`
-	Status      string   `json:"status"`
-	Original    string   `json:"original,omitempty"`
-	Diagnostics []string `json:"diagnostics,omitempty"`
-}
-
 type listMetaPromptsResult struct {
-	Items          []mcpMetaPromptSummary `json:"items"`
-	MigrationItems []mcpMigrationItem     `json:"migration_items,omitempty"`
+	Items []mcpMetaPromptSummary `json:"items"`
 }
 
 // metaPromptAsks tracks save_meta_prompt requests waiting for user approval,
@@ -299,11 +286,10 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 	}, nil
 }
 
-func (d *Daemon) listMetaPromptsMCP(s *session.Session, in listMetaPromptsArgs) (listMetaPromptsResult, error) {
+func (d *Daemon) listMetaPromptsMCP(s *session.Session, _ listMetaPromptsArgs) (listMetaPromptsResult, error) {
 	res, err := d.listMetaPromptsLocal(&protocol.ListMetaPrompts{
-		SessionId:        s.ID(),
-		ProjectDir:       s.Info().GetProject(),
-		IncludeMigration: in.IncludeMigration,
+		SessionId:  s.ID(),
+		ProjectDir: s.Info().GetProject(),
 	})
 	if err != nil {
 		return listMetaPromptsResult{}, err
@@ -323,21 +309,5 @@ func (d *Daemon) listMetaPromptsMCP(s *session.Session, in listMetaPromptsArgs) 
 			ParseError:       it.GetParseError(),
 		})
 	}
-	out := listMetaPromptsResult{Items: items}
-	if in.IncludeMigration {
-		for _, mi := range res.GetMigrationItems() {
-			if mi.GetStatus() != string(migrate.StatusNeedsAgent) {
-				continue
-			}
-			out.MigrationItems = append(out.MigrationItems, mcpMigrationItem{
-				Kind:        mi.GetKind(),
-				Name:        mi.GetName(),
-				Path:        mi.GetPath(),
-				Status:      mi.GetStatus(),
-				Original:    mi.GetOriginal(),
-				Diagnostics: mi.GetDiagnostics(),
-			})
-		}
-	}
-	return out, nil
+	return listMetaPromptsResult{Items: items}, nil
 }

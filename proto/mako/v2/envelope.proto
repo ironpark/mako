@@ -52,6 +52,8 @@ message Envelope {
   reserved "gossip";
   reserved 191, 192; // run_template, template_result (replaced by meta_prompts in revision 79)
   reserved "run_template", "template_result";
+  reserved 227, 228; // migrate_meta_prompts, meta_prompt_migration_result (legacy v1 migration removed)
+  reserved "migrate_meta_prompts", "meta_prompt_migration_result";
   oneof body {
     // The handshake, which opens every stream.
     Hello hello = 10;
@@ -300,7 +302,7 @@ message Envelope {
     BranchSessionFromTurn branch_session_from_turn = 217;
     BranchSessionResult branch_session_result = 218;
 
-    // Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+    // Meta Prompts v2 storage and streaming execution (revision 79).
     ListMetaPrompts list_meta_prompts = 219;
     MetaPrompts meta_prompts = 220;
     SaveMetaPrompt save_meta_prompt = 221;
@@ -309,8 +311,6 @@ message Envelope {
     MetaPromptDeleted meta_prompt_deleted = 224;
     RunMetaPrompt run_meta_prompt = 225;
     MetaPromptEvent meta_prompt_event = 226;
-    MigrateMetaPrompts migrate_meta_prompts = 227;
-    MetaPromptMigrationResult meta_prompt_migration_result = 228;
 
     // Non-destructive worktree promotion leftovers listing and resolution (revision 80).
     ListWorktreeLeftovers list_worktree_leftovers = 229;
