@@ -267,16 +267,16 @@ func TestSessionInlineBrowserPanelInAgentChatUI(t *testing.T) {
 		t.Fatal("inline browser panel should close once its only tab is popped out")
 	}
 
-	// Popped-out agent tab toolbar exposes "Dock to chat".
+	// Popped-out agent tab toolbar exposes "Dock to session".
 	pTab := ggui.NewProbe(webTabView(m, nav.TabID), ggui.Sz(800, 520))
 	defer pTab.Close()
 	pTab.Frame()
-	dockBtn, ok := pTab.Find("Dock to chat")
+	dockBtn, ok := pTab.Find("Dock to session")
 	if !ok {
-		t.Fatalf("popped-out agent browser tab missing 'Dock to chat' button:\n%s", pTab.Semantics().String())
+		t.Fatalf("popped-out agent browser tab missing 'Dock to session' button:\n%s", pTab.Semantics().String())
 	}
 
-	// Clicking "Dock to chat" returns it back inside sessID's Chat UI without closing Ctrl.
+	// Clicking "Dock to session" returns it back inside sessID without closing Ctrl.
 	pTab.Click(dockBtn.Center())
 	pTab.Frame()
 	if wt.Ctrl.Closed() {
@@ -349,5 +349,91 @@ func TestSessionBrowserPanelSlidesOnHideAndShow(t *testing.T) {
 	if !partlyOpening || state.browser.lastShownW != fullW {
 		t.Fatalf("Show browser did not slide smoothly to %v: partly=%v final=%v",
 			fullW, partlyOpening, state.browser.lastShownW)
+	}
+}
+
+func TestSessionBrowserPersistsAcrossTerminalAndChatSwitch(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.post = func(fn func()) { fn() }
+
+	const sessID = "sess-term-browser"
+	link := newFakeLink()
+	conn, err := newTermConn(sessID, link, 80, 24, func() {})
+	if err != nil {
+		t.Fatalf("newTermConn: %v", err)
+	}
+	m.sessions.setConn(sessID, conn)
+	t.Cleanup(func() {
+		close(link.in)
+		conn.Close()
+	})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
+		Id:      sessID,
+		Agent:   "claude",
+		Project: "/tmp",
+		Caps:    protocol.CapChat,
+	}})
+	signal.Set(m.layout.Selected, sessID)
+	// Start explicitly in Terminal mode.
+	m.setChatMode(sessID, false)
+
+	nav, err := callAgentBrowserJSON(t, m, protocol.BrowserActionRequest{
+		Op:        "navigate",
+		SessionID: sessID,
+		URL:       "https://example.com",
+	})
+	if err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	state := m.chatState(sessID)
+	wt := m.layout.webTab(nav.TabID)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, sessionView(m, sessID, 1))
+	}, ggui.Sz(1200, 620))
+	t.Cleanup(func() {
+		p.Close()
+		m.shutdown()
+	})
+	p.Frame()
+
+	// 1. In Terminal mode, both the inline browser panel and the browser toggle chip are shown.
+	semTerm := p.Semantics().String()
+	for _, want := range []string{`textfield "Address"`, `button "Hide browser"`} {
+		if !strings.Contains(semTerm, want) {
+			t.Fatalf("terminal mode missing %q:\n%s", want, semTerm)
+		}
+	}
+	if state.browser.lastShownW < minBrowserPanelWidth {
+		t.Fatalf("expected inline browser visible in terminal mode, got shownW=%v", state.browser.lastShownW)
+	}
+
+	// 2. Switch Terminal -> Chat -> Terminal: inline browser stays open with the same live controller.
+	m.setChatMode(sessID, true)
+	p.Frame()
+	if !strings.Contains(p.Semantics().String(), `textfield "Address"`) {
+		t.Fatalf("chat mode lost inline browser panel:\n%s", p.Semantics().String())
+	}
+
+	m.setChatMode(sessID, false)
+	p.Frame()
+	if !strings.Contains(p.Semantics().String(), `textfield "Address"`) {
+		t.Fatalf("returning to terminal mode lost inline browser panel:\n%s", p.Semantics().String())
+	}
+	if wt.Ctrl.Closed() {
+		t.Fatal("switching between terminal and chat closed WebViewController")
+	}
+
+	// 3. Pop out and dock back while in Terminal mode: must stay in Terminal mode!
+	m.popoutSessionBrowserTab(sessID, nav.TabID)
+	p.Frame()
+	m.dockWebTabToSession(nav.TabID)
+	p.Frame()
+	if m.chatOn(sessID) {
+		t.Fatal("dockWebTabToSession forced Chat mode instead of preserving Terminal mode")
+	}
+	if !signal.Peek(state.browser.open) || !strings.Contains(p.Semantics().String(), `textfield "Address"`) {
+		t.Fatalf("docking back into terminal mode did not restore browser panel:\n%s", p.Semantics().String())
 	}
 }

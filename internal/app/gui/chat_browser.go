@@ -93,8 +93,9 @@ func (f *browserPanelFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		Paint(f.child, ggui.Rect{Origin: r.Origin, Size: ggui.Sz(f.sb.lastWidth, r.Size.H)})
 }
 
-// sessionBrowserState holds the inline browser drawer state inside a single
-// agent session's Chat view (chatView). UI goroutine only.
+// sessionBrowserState holds the inline browser drawer state for a single
+// session (shared across both Terminal and Chat views in sessionView).
+// UI goroutine only.
 type sessionBrowserState struct {
 	open        *ggui.StateValue[bool]
 	activeTab   *ggui.StateValue[string]
@@ -199,8 +200,9 @@ func (m *model) popoutSessionBrowserTab(sessionID, tabID string) {
 }
 
 // dockWebTabToSession returns a popped-out agent browser tab from the workspace
-// tab bar back into its owning agent session's inline Chat browser panel without
-// closing its WebViewController.
+// tab bar back into its owning session's inline browser panel (preserving
+// whether the session is in Terminal or Chat mode) without closing its
+// WebViewController.
 func (m *model) dockWebTabToSession(tabID string) {
 	if m == nil || tabID == "" {
 		return
@@ -221,10 +223,8 @@ func (m *model) dockWebTabToSession(tabID string) {
 		}
 	}
 
-	// Reveal the owning session in Chat mode and dock the browser inside it.
-	if m.canSwitchSessionView(ownerSess) {
-		m.setChatMode(ownerSess, true)
-	}
+	// Reveal the owning session in its current view mode (Terminal or Chat) and
+	// dock the browser inside it.
 	if _, ok := m.session(ownerSess); ok || m.layout.hasTab(ownerSess) {
 		m.showTab(ownerSess)
 	}

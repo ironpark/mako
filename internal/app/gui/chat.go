@@ -494,6 +494,7 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
 	isChat := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
+	state := m.chatState(id)
 	cursor := shaderfx.NewCursorTracker()
 	content := ggui.Remount(isChat, func(build ggui.Build, chat bool) ggui.Widget {
 		if chat {
@@ -519,7 +520,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		// once this view goes, that one takes the terminal's size.
 		build.OnCleanup(term.Release)
 		body := widget.DropZone(panePrimaryFocus(m, surface.Widget(term)), func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
-		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.sessions.connOf(id)))).Expand())).Stretch()
+		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, terminalTopRightChips(m, id, group, state)), findBar(m, id, terminalFinder(m.sessions.connOf(id)))).Expand())).Stretch()
 	})
 	// The image is softened under the terminal alone: chat keeps it sharp.
 	blur := ggui.Map(m.Prefs, func(p prefs) bool { return p.TerminalBackgroundBlur })
@@ -531,7 +532,14 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		}
 		return sh.Terminal
 	})
-	return m.withSurfaceShaders(surfaceCfg, cursor, backdropped(m, sessionBackdrop, content, soft))
+	mainPane := m.withSurfaceShaders(surfaceCfg, cursor, backdropped(m, sessionBackdrop, content, soft))
+	// Mount the inline session browser beside the Terminal/Chat switcher so
+	// switching between Terminal and Chat keeps the live WebView mounted and
+	// preserves its size without distortion from terminal shaders.
+	return widget.Row(
+		widget.Expanded(mainPane),
+		sessionBrowserPanel(m, id, state),
+	).Stretch()
 }
 
 // viewSwitch switches a session between its terminal and its chat: a
@@ -598,6 +606,14 @@ func forkTipChip(m *model, id string) ggui.Widget {
 func chatTopRightChips(m *model, id string, group int) ggui.Widget {
 	state := m.chatState(id)
 	chips := []ggui.Widget{browserChip(m, id, state), activityMenu(m, state), forkTipChip(m, id)}
+	if view := viewChip(m, id, group); view != nil {
+		chips = append(chips, view)
+	}
+	return widget.Row(chips...).Gap(6).Align(widget.AlignCenter)
+}
+
+func terminalTopRightChips(m *model, id string, group int, state *chatState) ggui.Widget {
+	chips := []ggui.Widget{browserChip(m, id, state)}
 	if view := viewChip(m, id, group); view != nil {
 		chips = append(chips, view)
 	}
@@ -776,7 +792,6 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	).Stretch()
 	withSide := widget.Row(
 		widget.Expanded(session),
-		sessionBrowserPanel(m, id, state),
 		peerThreadPanel(m, id, state),
 		sideChatPanel(m, id, state),
 	).Stretch()

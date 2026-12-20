@@ -3164,7 +3164,7 @@ var catalogKo = gguii18n.Catalog{
 		"Show browser":      "브라우저 보기",
 		"Hide browser":      "브라우저 숨기기",
 		"Open in tab":       "새 탭으로 열기",
-		"Dock to chat":      "채팅으로 도킹",
+		"Dock to session":   "세션으로 도킹",
 		"Close browser tab": "브라우저 탭 닫기",
 
 		// New session launch controls.

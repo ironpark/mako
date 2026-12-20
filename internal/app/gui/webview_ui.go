@@ -235,11 +235,11 @@ func webToolbar(m *model, wt *webTab, compact bool) ggui.Widget {
 			ui.ButtonWith(
 				widget.Row(
 					icon("panel-right").Size(14),
-					widget.Text(T("Dock to chat")).Size(12).NoWrap(),
+					widget.Text(T("Dock to session")).Size(12).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter),
 				func(ggui.UI) { m.dockWebTabToSession(wt.ID) },
-			).Ghost().Pad(4, 8).Radius(6).Name(T("Dock to chat")),
-			T("Dock to chat"),
+			).Ghost().Pad(4, 8).Radius(6).Name(T("Dock to session")),
+			T("Dock to session"),
 		)
 		row = append(row, dockBtn)
 	}
