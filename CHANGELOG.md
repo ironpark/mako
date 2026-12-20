@@ -2,6 +2,22 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.32.0] — 2026-12-21
+
+### In-app browser
+
+- Added external browser login profile sync under **Settings ▸ General ▸ Browser login profile**: select a profile from Zen, Firefox, Chrome, Chrome Canary, Brave, Arc, Microsoft Edge, Chromium, or Vivaldi to inject non-expired login cookies (including `HttpOnly`, `Secure`, and `SameSite`) directly into Mako's in-app WebView via `ggui` v0.34.0.
+- Supports isolated read-only cookie DB snapshots (no browser lock contention), optional domain suffix filtering, automatic sync on tab open, manual sync/clear actions, and an opt-in **Share with agent browser** toggle that preserves per-tab proxy and loopback isolation.
+- Kept inline session browser panels open when switching between Terminal and Chat modes, and preserved Terminal mode when docking a browser tab back to a session.
+
+### Shaders and appearance
+
+- Added WGSL post-processing shader chains independently configurable for Terminals, Chat, and Window under **Settings ▸ Appearance ▸ Shaders**, including 49 built-in presets (Mako presets plus ported `tron-terminal` WGSL shaders), `previous(uv)` feedback frame support, terminal cursor telemetry for cursor-reactive effects, and custom `.wgsl` file loading.
+
+### Networking
+
+- Updated `gosuda.org/ivnp` to v0.16.5 and `github.com/ironpark/ggui` to v0.34.0.
+
 ## [v0.31.2] — 2026-12-20
 
 ### Android
@@ -178,7 +194,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.2...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.32.0...HEAD
+[v0.32.0]: https://github.com/ironpark/mako/releases/tag/v0.32.0
 [v0.31.2]: https://github.com/ironpark/mako/releases/tag/v0.31.2
 [v0.31.1]: https://github.com/ironpark/mako/releases/tag/v0.31.1
 [v0.31.0]: https://github.com/ironpark/mako/releases/tag/v0.31.0
