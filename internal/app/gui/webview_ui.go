@@ -244,6 +244,8 @@ func webToolbar(m *model, wt *webTab, compact bool) ggui.Widget {
 		row = append(row, dockBtn)
 	}
 
+	row = append(row, webExtensionToolbarButtons(m, wt))
+
 	devToolsBtn := ui.Tooltip(
 		ui.ButtonWith(icon("code-xml").Size(14), func(ggui.UI) { ctrl.OpenDevTools() }).
 			Ghost().Pad(4, 6).Radius(6).Name(T("Developer Tools")),
@@ -266,6 +268,56 @@ func webToolbar(m *model, wt *webTab, compact bool) ggui.Widget {
 			Pad(padV, 10).Fill(skin.Surface1),
 		widget.Box(widget.EmptyBox()).Height(1).Fill(skin.Border),
 	).Stretch()
+}
+
+// webExtensionToolbarButtons renders clickable action icons for every loaded
+// WebExtension active on wt, anchoring native extension popups to each button's
+// painted window rectangle.
+func webExtensionToolbarButtons(m *model, wt *webTab) ggui.Widget {
+	if m == nil || m.settings == nil || wt == nil || wt.Info.Kind == webTabArtifact {
+		return widget.EmptyBox().Width(0)
+	}
+	return ggui.Reactive(func() ggui.Widget {
+		if wt.Info.Kind == webTabAgentVerify && !signal.Get(m.Prefs).BrowserExtensions.ShareWithAgent {
+			return widget.EmptyBox().Width(0)
+		}
+		exts := signal.Get(m.settings.BrowserLoadedExts)
+		if len(exts) == 0 {
+			return widget.EmptyBox().Width(0)
+		}
+		btns := make([]ggui.Widget, 0, len(exts))
+		for _, ext := range exts {
+			e := ext
+			var anchor ggui.Rect
+			label := cmp.Or(e.Info.ActionLabel, e.Info.Name, e.Info.ID)
+			var glyph ggui.Widget = icon("package").Size(14)
+			if e.Img != nil {
+				glyph = widget.Box(widget.Image(e.Img).Alt(label)).Width(15).Height(15)
+			}
+			var content ggui.Widget = glyph
+			if badge := strings.TrimSpace(e.Info.BadgeText); badge != "" {
+				content = widget.Row(
+					glyph,
+					widget.Box(widget.Text(badge).Size(9.5).Weight(ggui.WeightSemibold).Color(skin.AccentBright).NoWrap()).
+						Pad(0, 3).Radius(4).Fill(skin.Surface2),
+				).Gap(3).Align(widget.AlignCenter)
+			}
+			btn := ui.Tooltip(
+				ui.ButtonWith(content, func(ggui.UI) {
+					m.triggerBrowserExtensionAction(wt, e.Info.ID, anchor)
+				}).Ghost().Pad(4, 6).Radius(6).Name(label),
+				label,
+			)
+			btns = append(btns, ggui.FromFuncs(
+				func(c ggui.Constraints, env ggui.Env) ggui.Size { return btn.Layout(c, env) },
+				func(c *ggui.Canvas, r ggui.Rect) {
+					anchor = r
+					c.Paint(btn, r)
+				},
+			))
+		}
+		return widget.Row(btns...).Gap(2).Align(widget.AlignCenter)
+	})
 }
 
 func browserOverlayState(m *model, wt *webTab) ggui.Widget {

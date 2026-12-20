@@ -51,3 +51,27 @@ func TestGUISettingsBrowserProfile(t *testing.T) {
 		t.Fatalf("bad domain diagnostics = %+v, want browser_profile.domains[0]", diags)
 	}
 }
+
+func TestGUISettingsBrowserExtensions(t *testing.T) {
+	valid := `{
+		"browser_extensions": {
+			"share_with_agent": true,
+			"items": [
+				{"id": "ublock", "name": "uBlock Origin", "path": "/tmp/ublock", "enabled": true, "managed": true}
+			]
+		}
+	}`
+	if diags := CheckGUIJSON([]byte(valid)); len(diags) > 0 {
+		t.Fatalf("valid browser_extensions produced diagnostics: %+v", diags)
+	}
+
+	dup := `{"browser_extensions": {"items": [{"id": "a", "path": "/tmp/a"}, {"id": "a", "path": "/tmp/b"}]}}`
+	if diags := CheckGUIJSON([]byte(dup)); len(diags) != 1 || diags[0].Field != "browser_extensions.items[1].id" {
+		t.Fatalf("dup extension diagnostics = %+v, want items[1].id", diags)
+	}
+
+	emptyPath := `{"browser_extensions": {"items": [{"id": "a", "path": ""}]}}`
+	if diags := CheckGUIJSON([]byte(emptyPath)); len(diags) != 1 || diags[0].Field != "browser_extensions.items[0].path" {
+		t.Fatalf("empty path diagnostics = %+v, want items[0].path", diags)
+	}
+}

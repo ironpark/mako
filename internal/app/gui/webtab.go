@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/mesh/webproxy"
+	"github.com/ironpark/mako/internal/sys/browserext"
 	"github.com/ironpark/mako/internal/sys/browserprofile"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/guiprefs"
@@ -180,6 +181,13 @@ type webManager struct {
 	syncInFlight    bool
 	profileReader   func(guiprefs.BrowserProfileConfig) ([]browserprofile.Cookie, browserprofile.Profile, error)
 	profileDiscover func() []browserprofile.Profile
+
+	// WebExtension sync state and optional test hooks.
+	extMu        sync.Mutex
+	extSyncGen   uint64
+	extHooksOnce sync.Once
+	extSyncer    func(context.Context, string, []ggui.WebViewExtensionSpec) ([]ggui.WebViewExtensionInfo, error)
+	extDiscover  func() []browserext.DiscoveredExtension
 }
 
 func newWebManager() *webManager {
@@ -495,6 +503,7 @@ func (m *model) makeWebViewConfig(wt *webTab, kind webTabKind, nodeID string, sr
 		DataDir:             dataDir,
 		InitialURL:          wt.Info.RawURL,
 		InitialCookies:      m.initialCookiesForTab(kind),
+		ExtensionProfile:    m.extensionProfileForTab(kind),
 		DevTools:            true,
 		AllowFileURLs:       false,
 		ProxyURL:            proxyURL,

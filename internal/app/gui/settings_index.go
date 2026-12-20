@@ -137,4 +137,6 @@ var settingsIndex = []settingsEntry{
 	{Section: "general", Heading: "Browser login profile", Title: "Allowed domains", Hint: "Optional domain suffixes to sync (for example github.com or localhost). Leave empty to sync all non-expired cookies."},
 	{Section: "general", Heading: "Browser login profile", Title: "Sync when opening browser", Hint: "Automatically refresh cookies from the selected profile when opening a browser tab."},
 	{Section: "general", Heading: "Browser login profile", Title: "Share with agent browser", Hint: "Also inject synced login cookies into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."},
+	{Section: "general", Heading: "Browser extensions", Title: "Installed extensions", Hint: "Load Chrome or Firefox WebExtensions (MV2/MV3) from an unpacked folder, archive (.zip, .xpi, .crx), or import from installed desktop browsers."},
+	{Section: "general", Heading: "Browser extensions", Title: "Share extensions with agent browser", Hint: "Also load enabled extensions into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."},
 }

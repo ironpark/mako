@@ -92,7 +92,10 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// BrowserProfile configures syncing login cookies from an external desktop
 	// browser profile (Zen, Firefox, Chrome, Brave, Arc, Edge, Chromium, Vivaldi).
 	BrowserProfile BrowserProfileConfig `json:"browser_profile,omitzero"`
-	SleepAfter     int                  `json:"sleep_after"`
+	// BrowserExtensions configures WebExtensions (MV2/MV3) loaded into Mako's
+	// in-app browser.
+	BrowserExtensions BrowserExtensionsConfig `json:"browser_extensions,omitzero"`
+	SleepAfter        int                     `json:"sleep_after"`
 	// Tray keeps the app in the menu bar when its window is closed, and
 	// HideDock takes it out of the Dock meanwhile; see tray.go.
 	Tray         bool   `json:"tray"`

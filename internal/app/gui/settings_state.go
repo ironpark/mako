@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/sys/browserext"
 	"github.com/ironpark/mako/internal/sys/browserprofile"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -120,6 +121,15 @@ type settingsState struct {
 	BrowserProfileSyncing *ggui.StateValue[bool]
 	BrowserProfileStatus  *ggui.StateValue[string]
 	BrowserProfileErr     *ggui.StateValue[string]
+
+	// Browser WebExtension runtime state and external browser discovery.
+	BrowserLoadedExts     *ggui.StateValue[[]loadedBrowserExt]
+	BrowserDiscoveredExts *ggui.StateValue[[]browserext.DiscoveredExtension]
+	BrowserExtsScanned    *ggui.StateValue[bool]
+	BrowserExtsScanning   *ggui.StateValue[bool]
+	BrowserExtSyncing     *ggui.StateValue[bool]
+	BrowserExtStatus      *ggui.StateValue[string]
+	BrowserExtErr         *ggui.StateValue[string]
 }
 
 func newSettingsState(cfg *config.Config) *settingsState {
@@ -169,6 +179,13 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		BrowserProfileSyncing: ggui.State(false),
 		BrowserProfileStatus:  ggui.State(""),
 		BrowserProfileErr:     ggui.State(""),
+		BrowserLoadedExts:     ggui.State([]loadedBrowserExt(nil)),
+		BrowserDiscoveredExts: ggui.State([]browserext.DiscoveredExtension(nil)),
+		BrowserExtsScanned:    ggui.State(false),
+		BrowserExtsScanning:   ggui.State(false),
+		BrowserExtSyncing:     ggui.State(false),
+		BrowserExtStatus:      ggui.State(""),
+		BrowserExtErr:         ggui.State(""),
 	}
 }
 

@@ -156,6 +156,41 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 		}
 	}
 
+	if len(gp.BrowserExtensions.Items) > guiprefs.MaxBrowserExtensions {
+		diags = append(diags, Diagnostic{
+			Field:   "browser_extensions.items",
+			Line:    findKeyLine(data, "browser_extensions"),
+			Message: fmt.Sprintf("browser_extensions.items has %d entries (max %d)", len(gp.BrowserExtensions.Items), guiprefs.MaxBrowserExtensions),
+		})
+	}
+	seenExtIDs := make(map[string]bool, len(gp.BrowserExtensions.Items))
+	for i, ext := range gp.BrowserExtensions.Items {
+		field := fmt.Sprintf("browser_extensions.items[%d]", i)
+		id := strings.TrimSpace(ext.ID)
+		if id == "" {
+			diags = append(diags, Diagnostic{
+				Field:   field + ".id",
+				Line:    findKeyLine(data, "items"),
+				Message: fmt.Sprintf("%s.id cannot be empty", field),
+			})
+		} else if seenExtIDs[id] {
+			diags = append(diags, Diagnostic{
+				Field:   field + ".id",
+				Line:    findKeyLine(data, id),
+				Message: fmt.Sprintf("duplicate browser extension id %q", id),
+			})
+		} else {
+			seenExtIDs[id] = true
+		}
+		if strings.TrimSpace(ext.Path) == "" {
+			diags = append(diags, Diagnostic{
+				Field:   field + ".path",
+				Line:    findKeyLine(data, "items"),
+				Message: fmt.Sprintf("%s.path cannot be empty", field),
+			})
+		}
+	}
+
 	switch gp.UpdateChannel {
 	case "", "stable", "beta":
 	default:
