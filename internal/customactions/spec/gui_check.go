@@ -139,6 +139,23 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 		})
 	}
 
+	if !guiprefs.ValidBrowserProfile(gp.BrowserProfile.Browser) {
+		diags = append(diags, Diagnostic{
+			Field:   "browser_profile.browser",
+			Line:    findKeyLine(data, "browser"),
+			Message: fmt.Sprintf("invalid browser_profile.browser %q (want one of: %s)", gp.BrowserProfile.Browser, strings.Join(guiprefs.BrowserProfileBrowsers, ", ")),
+		})
+	}
+	for i, raw := range gp.BrowserProfile.Domains {
+		if guiprefs.NormalizeBrowserDomain(raw) == "" {
+			diags = append(diags, Diagnostic{
+				Field:   fmt.Sprintf("browser_profile.domains[%d]", i),
+				Line:    findKeyLine(data, "domains"),
+				Message: fmt.Sprintf("invalid browser_profile.domains[%d] %q", i, raw),
+			})
+		}
+	}
+
 	switch gp.UpdateChannel {
 	case "", "stable", "beta":
 	default:

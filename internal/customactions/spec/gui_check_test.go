@@ -26,3 +26,28 @@ func TestGUISettingsBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestGUISettingsBrowserProfile(t *testing.T) {
+	valid := `{
+		"browser_profile": {
+			"browser": "zen",
+			"profile": "Profiles/default",
+			"domains": ["github.com", "localhost"],
+			"sync_on_open": true,
+			"share_with_agent": false
+		}
+	}`
+	if diags := CheckGUIJSON([]byte(valid)); len(diags) > 0 {
+		t.Fatalf("valid browser_profile produced diagnostics: %+v", diags)
+	}
+
+	badBrowser := `{"browser_profile": {"browser": "netscape"}}`
+	if diags := CheckGUIJSON([]byte(badBrowser)); len(diags) != 1 || diags[0].Field != "browser_profile.browser" {
+		t.Fatalf("bad browser diagnostics = %+v, want browser_profile.browser", diags)
+	}
+
+	badDomain := `{"browser_profile": {"browser": "chrome", "domains": ["   "]}}`
+	if diags := CheckGUIJSON([]byte(badDomain)); len(diags) != 1 || diags[0].Field != "browser_profile.domains[0]" {
+		t.Fatalf("bad domain diagnostics = %+v, want browser_profile.domains[0]", diags)
+	}
+}

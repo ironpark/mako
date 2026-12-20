@@ -89,7 +89,10 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// OpenLinksIn controls whether clicked http(s) links open in Mako's in-app
 	// browser ("in-app", "loopback-only", or "external"); default "loopback-only".
 	OpenLinksIn string `json:"open_links_in,omitempty"`
-	SleepAfter  int    `json:"sleep_after"`
+	// BrowserProfile configures syncing login cookies from an external desktop
+	// browser profile (Zen, Firefox, Chrome, Brave, Arc, Edge, Chromium, Vivaldi).
+	BrowserProfile BrowserProfileConfig `json:"browser_profile,omitzero"`
+	SleepAfter     int                  `json:"sleep_after"`
 	// Tray keeps the app in the menu bar when its window is closed, and
 	// HideDock takes it out of the Dock meanwhile; see tray.go.
 	Tray         bool   `json:"tray"`

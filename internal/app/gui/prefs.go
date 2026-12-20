@@ -182,6 +182,7 @@ func (p prefs) normalized() prefs {
 	default:
 		p.OpenLinksIn = d.OpenLinksIn
 	}
+	p.BrowserProfile = p.BrowserProfile.Normalized()
 	// A width of 0 is none kept: the window layout's applies.
 	if p.SidebarWidth != 0 {
 		p.SidebarWidth = min(max(p.SidebarWidth, minSidebarWidth), maxSidebarWidth)

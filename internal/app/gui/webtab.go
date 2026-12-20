@@ -23,7 +23,9 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/mesh/webproxy"
+	"github.com/ironpark/mako/internal/sys/browserprofile"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/guiprefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -168,6 +170,16 @@ type webManager struct {
 
 	writer *fileWriter
 	now    func() time.Time // optional clock override for tests
+
+	// In-memory cache of synced external browser cookies (never persisted to disk).
+	profileMu       sync.Mutex
+	syncedKey       string
+	syncedAt        time.Time
+	syncedCookies   []ggui.WebViewCookie
+	syncGen         uint64
+	syncInFlight    bool
+	profileReader   func(guiprefs.BrowserProfileConfig) ([]browserprofile.Cookie, browserprofile.Profile, error)
+	profileDiscover func() []browserprofile.Profile
 }
 
 func newWebManager() *webManager {
@@ -482,6 +494,7 @@ func (m *model) makeWebViewConfig(wt *webTab, kind webTabKind, nodeID string, sr
 		Ephemeral:           ephemeral,
 		DataDir:             dataDir,
 		InitialURL:          wt.Info.RawURL,
+		InitialCookies:      m.initialCookiesForTab(kind),
 		DevTools:            true,
 		AllowFileURLs:       false,
 		ProxyURL:            proxyURL,

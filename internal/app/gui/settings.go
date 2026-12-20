@@ -522,11 +522,13 @@ func generalSettings(m *model) ggui.Widget {
 		),
 	)
 
+	browserSection := browserProfileSection(m)
+
 	return widePage(T("General"), T("How new sessions start and which daemon this window talks to."),
 		twoColumns(
-			[]ggui.Widget{languageSection, sessionsSection, projectsSection, idleSection, connSection},
+			[]ggui.Widget{languageSection, sessionsSection, browserSection, projectsSection, idleSection, connSection},
 			[]int{1},
-			[]int{0, 2, 3, 4},
+			[]int{0, 2, 3, 4, 5},
 		),
 	)
 }

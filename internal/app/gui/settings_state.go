@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/sys/browserprofile"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -112,50 +113,62 @@ type settingsState struct {
 	doctorSeq        uint64
 	doctorCancel     context.CancelFunc
 	bundleSeq        uint64
+
+	// Browser login profile discovery and cookie sync status.
+	BrowserProfiles       *ggui.StateValue[[]browserprofile.Profile]
+	BrowserProfilesLoaded *ggui.StateValue[bool]
+	BrowserProfileSyncing *ggui.StateValue[bool]
+	BrowserProfileStatus  *ggui.StateValue[string]
+	BrowserProfileErr     *ggui.StateValue[string]
 }
 
 func newSettingsState(cfg *config.Config) *settingsState {
 	return &settingsState{
-		Page:                ggui.State("workspace"),
-		Section:             ggui.State("general"),
-		Query:               ggui.State(""),
-		Target:              ggui.State(settingsMark{}),
-		Host:                ggui.State(draftFrom(cfg)),
-		AgentDraft:          ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
-		formBase:            newHostFormBase(cfg, nil),
-		HostNote:            ggui.State(""),
-		HostSaves:           ggui.State(0),
-		WorkspaceSync:       ggui.State(workspaceSyncs(cfg)),
-		PluginSync:          ggui.State(cfg.Workspace.PluginsEnabled()),
-		AgentSync:           ggui.State(cfg.Workspace.AgentsEnabled()),
-		IsolateHome:         ggui.State(cfg.IsolateHome),
-		AgentMCPMode:        ggui.State(agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", "")),
-		HandoffBudget:       ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
-		ProjectDirs:         ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
-		SSHHosts:            ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
-		SSH:                 newSSHHostAsk(),
-		HomeMigrate:         newHomeMigrateState(),
-		AgentCatalogs:       ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
-		AgentCatalogLoading: ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		catalogAsked:        map[string]bool{},
-		catalogGen:          map[string]uint64{},
-		catalogSnapReady:    cfg != nil,
-		catalogIsolate:      cfg != nil && cfg.IsolateHome,
-		catalogAgents:       cloneConfigAgents(cfg),
-		DaemonState:         ggui.State(daemonState{}),
-		DaemonLog:           ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
-		AccessNote:          ggui.State(""),
-		AccessKey:           ggui.State(""),
-		asked:               map[string]toastID{},
-		Doctor:              ggui.State((*protocol.DoctorReport)(nil)).WithEqual(func(a, b *protocol.DoctorReport) bool { return proto.Equal(a, b) }),
-		DoctorLoading:       ggui.State(false),
-		DoctorErr:           ggui.State(""),
-		DoctorIncludeSSH:    ggui.State(false),
-		BundleAnonymize:     ggui.State(false),
-		BundleExporting:     ggui.State(false),
-		BundlePath:          ggui.State(""),
-		BundleErr:           ggui.State(""),
+		Page:                  ggui.State("workspace"),
+		Section:               ggui.State("general"),
+		Query:                 ggui.State(""),
+		Target:                ggui.State(settingsMark{}),
+		Host:                  ggui.State(draftFrom(cfg)),
+		AgentDraft:            ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
+		formBase:              newHostFormBase(cfg, nil),
+		HostNote:              ggui.State(""),
+		HostSaves:             ggui.State(0),
+		WorkspaceSync:         ggui.State(workspaceSyncs(cfg)),
+		PluginSync:            ggui.State(cfg.Workspace.PluginsEnabled()),
+		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
+		IsolateHome:           ggui.State(cfg.IsolateHome),
+		AgentMCPMode:          ggui.State(agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", "")),
+		HandoffBudget:         ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
+		ProjectDirs:           ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
+		SSHHosts:              ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
+		SSH:                   newSSHHostAsk(),
+		HomeMigrate:           newHomeMigrateState(),
+		AgentCatalogs:         ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
+		AgentCatalogLoading:   ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		catalogAsked:          map[string]bool{},
+		catalogGen:            map[string]uint64{},
+		catalogSnapReady:      cfg != nil,
+		catalogIsolate:        cfg != nil && cfg.IsolateHome,
+		catalogAgents:         cloneConfigAgents(cfg),
+		DaemonState:           ggui.State(daemonState{}),
+		DaemonLog:             ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Access:                ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
+		AccessNote:            ggui.State(""),
+		AccessKey:             ggui.State(""),
+		asked:                 map[string]toastID{},
+		Doctor:                ggui.State((*protocol.DoctorReport)(nil)).WithEqual(func(a, b *protocol.DoctorReport) bool { return proto.Equal(a, b) }),
+		DoctorLoading:         ggui.State(false),
+		DoctorErr:             ggui.State(""),
+		DoctorIncludeSSH:      ggui.State(false),
+		BundleAnonymize:       ggui.State(false),
+		BundleExporting:       ggui.State(false),
+		BundlePath:            ggui.State(""),
+		BundleErr:             ggui.State(""),
+		BrowserProfiles:       ggui.State([]browserprofile.Profile(nil)).WithEqual(slices.Equal),
+		BrowserProfilesLoaded: ggui.State(false),
+		BrowserProfileSyncing: ggui.State(false),
+		BrowserProfileStatus:  ggui.State(""),
+		BrowserProfileErr:     ggui.State(""),
 	}
 }
 

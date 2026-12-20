@@ -132,4 +132,9 @@ var settingsIndex = []settingsEntry{
 	{Section: "general", Heading: "Idle agents", Title: "After", Hint: "Minutes at rest before an agent is put to sleep."},
 	{Section: "general", Heading: "Connection", Title: "External daemon", Hint: "The socket of the makod to use when the daemon does not run in the app. Empty is this machine's; it relays to the rest of the mesh."},
 	{Section: "general", Heading: "Connection", Title: "Allow remote control", Hint: "Let CLI commands, agents, and paired mesh peers trigger window actions on this window while enabled, such as focusing a session, switching spaces, or zooming a pane."},
+	{Section: "general", Heading: "Browser login profile", Title: "Source browser", Hint: "Import login sessions and cookies from an installed desktop browser (Zen, Firefox, Chrome, Brave, Arc, Edge, Chromium, or Vivaldi) into Mako's in-app browser."},
+	{Section: "general", Heading: "Browser login profile", Title: "Browser profile", Hint: "Which profile from the selected browser to read cookies from."},
+	{Section: "general", Heading: "Browser login profile", Title: "Allowed domains", Hint: "Optional domain suffixes to sync (for example github.com or localhost). Leave empty to sync all non-expired cookies."},
+	{Section: "general", Heading: "Browser login profile", Title: "Sync when opening browser", Hint: "Automatically refresh cookies from the selected profile when opening a browser tab."},
+	{Section: "general", Heading: "Browser login profile", Title: "Share with agent browser", Hint: "Also inject synced login cookies into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."},
 }
