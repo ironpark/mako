@@ -875,3 +875,62 @@ func TestIMEEditAfterTheTickIsPainted(t *testing.T) {
 		t.Fatalf("frame painted %v (%v), not the composition it cleared at %v", fr.Damage, fr.Painted, shown)
 	}
 }
+
+func TestViewOnCursorReportsMovement(t *testing.T) {
+	link := newFakeLink()
+	conn, err := New("cursor-test", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu  sync.Mutex
+		got []CursorState
+	)
+	view := NewView(conn, defaultStyle, false).OnCursor(func(cs CursorState) {
+		mu.Lock()
+		got = append(got, cs)
+		mu.Unlock()
+	})
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(400, 200))
+	t.Cleanup(func() {
+		p.Close()
+		close(link.in)
+		conn.Close()
+	})
+	p.Frame()
+
+	link.output(t, "hello")
+	deadline := time.Now().Add(2 * time.Second)
+	var first ggui.Rect
+	for time.Now().Before(deadline) {
+		p.Frame()
+		mu.Lock()
+		if len(got) > 0 && got[len(got)-1].Visible && got[len(got)-1].Rect.Origin.X > view.origin.X {
+			first = got[len(got)-1].Rect
+			mu.Unlock()
+			break
+		}
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if first.Empty() {
+		t.Fatalf("expected visible cursor after first output, got %+v", got)
+	}
+
+	link.output(t, " world")
+	var second ggui.Rect
+	for time.Now().Before(deadline) {
+		p.Frame()
+		mu.Lock()
+		if len(got) > 0 && got[len(got)-1].Visible && got[len(got)-1].Rect.Origin.X > first.Origin.X {
+			second = got[len(got)-1].Rect
+			mu.Unlock()
+			break
+		}
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if second.Origin.X <= first.Origin.X {
+		t.Fatalf("expected cursor X to advance after second output: first=%+v second=%+v", first, second)
+	}
+}

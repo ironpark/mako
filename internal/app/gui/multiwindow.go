@@ -1050,7 +1050,7 @@ func detachedPaneRoot(m *model, ref paneRef, dock func()) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return m.themed(ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
-		return backdropped(m, windowBackdrop, detachedPaneWindow(m, ref, dock), ggui.Const(false))
+		return m.withWindowShaders(backdropped(m, windowBackdrop, detachedPaneWindow(m, ref, dock), ggui.Const(false)))
 	}))
 }
 
@@ -1586,7 +1586,7 @@ func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return m.themed(ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
-		return backdropped(m, windowBackdrop, spaceWindowView(m, sw), ggui.Const(false))
+		return m.withWindowShaders(backdropped(m, windowBackdrop, spaceWindowView(m, sw), ggui.Const(false)))
 	}))
 }
 

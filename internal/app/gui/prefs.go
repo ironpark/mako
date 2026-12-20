@@ -132,6 +132,7 @@ func (p prefs) normalized() prefs {
 	p.CodeFont = strings.TrimSpace(p.CodeFont)
 	p.TerminalFont = strings.TrimSpace(p.TerminalFont)
 	p.WindowBackdrop, p.SessionBackdrop = p.WindowBackdrop.normalized(), p.SessionBackdrop.normalized()
+	p.Shaders = p.Shaders.Normalized()
 	p.BotAvatar = p.BotAvatar.normalized()
 	if _, ok := i18n.Catalog(p.Language); !ok && p.Language != "system" {
 		p.Language = d.Language

@@ -53,6 +53,9 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// Background images, under the window and under each session.
 	WindowBackdrop  Backdrop `json:"window_backdrop"`
 	SessionBackdrop Backdrop `json:"session_backdrop"`
+	// Shaders configures WGSL post-processing shader chains for terminals,
+	// chat views, and windows independently.
+	Shaders ShadersConfig `json:"shaders,omitzero"`
 	// BotAvatar configures animated Open Bot Avatars for AI agents.
 	BotAvatar Avatar `json:"bot_avatar"`
 

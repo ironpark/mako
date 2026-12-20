@@ -54,7 +54,7 @@ func window(m *model) ggui.Widget {
 	// window's layout document places them (winview.go).
 	main := windowView(m)
 	return trackWindowKeyFocus(m, "", widget.Stack(
-		backdropped(m, windowBackdrop, main, ggui.Const(false)),
+		m.withWindowShaders(backdropped(m, windowBackdrop, main, ggui.Const(false))),
 		// Outside the document, so that no layout hides it.
 		diffSearchOverlay(m),
 		layoutBar(m),

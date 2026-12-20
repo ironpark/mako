@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/shaderfx"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/openforward"
@@ -90,6 +91,10 @@ type model struct {
 	// readings from disk, so the editor starts again on what was read.
 	Themes     *ggui.StateValue[map[string]skin.Palette]
 	ThemesRead *ggui.StateValue[int]
+	// Shaders holds compiled built-in presets and user WGSL shaders from
+	// ~/.mako/shaders; ShadersRead advances on every reload.
+	Shaders     *shaderfx.Catalog
+	ShadersRead *ggui.StateValue[int]
 	// Fonts holds the discovered installed system font families, loaded off
 	// the UI goroutine; FontsGen advances on every refresh.
 	Fonts      *ggui.StateValue[fontCatalog]
@@ -207,6 +212,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		Spaces:        ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
 		Themes:        ggui.State(loadThemes()).WithEqual(maps.Equal),
 		ThemesRead:    ggui.State(0),
+		Shaders:       shaderfx.NewCatalog(shadersDir),
+		ShadersRead:   ggui.State(0),
 		Fonts:         ggui.State(fontCatalog{}),
 		FontsGen:      ggui.State(uint64(0)),
 		fontLoader:    newFontLoader(),
@@ -243,6 +250,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		remoteControl: ggui.State(false),
 	}
 	m.transfers = newTransferTracker(m)
+	m.Shaders.Reload()
 	m.layout.initNodeStates(m.builtinNodeStates())
 	m.drawWindowDoc(doc)
 	m.link.setApproveInApp(p.ApproveInApp)
@@ -893,6 +901,7 @@ func (m *model) openSettings(section string) {
 		m.settings.readBase(m.cfg, nil)
 	}
 	m.reloadThemes()
+	m.reloadShaders()
 	m.settings.enter(section)
 }
 

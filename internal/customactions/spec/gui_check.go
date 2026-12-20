@@ -190,6 +190,40 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 		}
 	}
 
+	for _, surf := range []struct {
+		name string
+		cfg  guiprefs.SurfaceShaders
+	}{
+		{"terminal", gp.Shaders.Terminal},
+		{"chat", gp.Shaders.Chat},
+		{"window", gp.Shaders.Window},
+	} {
+		if len(surf.cfg.Passes) > guiprefs.MaxShaderPasses {
+			diags = append(diags, Diagnostic{
+				Field:   "shaders." + surf.name + ".passes",
+				Line:    findKeyLine(data, surf.name),
+				Message: fmt.Sprintf("shaders.%s.passes has %d entries (max %d)", surf.name, len(surf.cfg.Passes), guiprefs.MaxShaderPasses),
+			})
+		}
+		for i, pass := range surf.cfg.Passes {
+			field := fmt.Sprintf("shaders.%s.passes[%d]", surf.name, i)
+			if strings.TrimSpace(pass.Shader) == "" {
+				diags = append(diags, Diagnostic{
+					Field:   field + ".shader",
+					Line:    findKeyLine(data, "shader"),
+					Message: fmt.Sprintf("%s.shader cannot be empty", field),
+				})
+			}
+			if pass.Intensity < 0 || pass.Intensity > 1 || math.IsNaN(pass.Intensity) || math.IsInf(pass.Intensity, 0) {
+				diags = append(diags, Diagnostic{
+					Field:   field + ".intensity",
+					Line:    findKeyLine(data, "intensity"),
+					Message: fmt.Sprintf("%s.intensity (%v) must be between 0 and 1", field, pass.Intensity),
+				})
+			}
+		}
+	}
+
 	if len(gp.Shortcuts) > 0 {
 		ids := make([]string, 0, len(gp.Shortcuts))
 		for id := range gp.Shortcuts {

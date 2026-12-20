@@ -186,6 +186,7 @@ func appearanceSettings(m *model) ggui.Widget {
 				card(backdropRows(m, T("Sessions"), T("Apply an image to each terminal and chat. Enable Overlay to draw it over the text."), sessionBackdrop)...),
 			),
 		),
+		shadersSettings(m),
 		botAvatarSettings(m),
 	)
 }

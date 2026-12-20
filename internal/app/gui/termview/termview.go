@@ -121,6 +121,9 @@ type View struct {
 	// onLink follows a link ⌘-clicked, as written, with where the program
 	// said it was.
 	onLink func(target, cwd string)
+	// onCursor reports the terminal cursor's window rectangle and color on
+	// each paint for cursor-reactive post-processing shaders.
+	onCursor func(CursorState)
 	// link is the link under the pointer while ⌘ is held, underlined;
 	// probed is the cell it was last looked for at.
 	link   *termLink
@@ -280,9 +283,26 @@ func (t *View) OnDrop(fn func(paths []string, typed func([]string))) *View {
 	return t
 }
 
+// CursorState describes the terminal cursor's logical window rect, cell size,
+// focus state, and color observed during a paint pass.
+type CursorState struct {
+	Visible  bool
+	Focused  bool
+	Rect     ggui.Rect
+	CellSize ggui.Size
+	Color    color.RGBA
+}
+
 // OnLink follows the links ⌘-clicked in the terminal.
 func (t *View) OnLink(fn func(target, cwd string)) *View {
 	t.onLink = fn
+	return t
+}
+
+// OnCursor registers a callback invoked during Paint with the active terminal
+// cursor's window rect and foreground color.
+func (t *View) OnCursor(fn func(CursorState)) *View {
+	t.onCursor = fn
 	return t
 }
 
@@ -351,6 +371,9 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	g.paint(clip, f)
 
 	caret := g.cellRect(int(f.cursor.X), int(f.cursor.Y), 1)
+	if t.onCursor != nil {
+		t.reportShaderCursor(g, f)
+	}
 	if !f.exited {
 		// Painted as a widget of its own, at the cursor's cell, so that its
 		// blink, which asks for a frame now and then, repaints the cursor
@@ -380,6 +403,35 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.dropOver {
 		dst.StrokeRoundRect(ggui.Rct(r.Origin.Add(ggui.Pt(3, 3)), ggui.Sz(r.Size.W-6, r.Size.H-6)), 6, 2, t.pal.Ring)
 	}
+}
+
+// reportShaderCursor emits the current cursor shape rectangle and foreground
+// color for post-processing shaders (independent of cursor blink phase).
+func (t *View) reportShaderCursor(g grid, f frameSnapshot) {
+	c := f.cursor
+	cellSz := ggui.Sz(g.cellW, g.cellH)
+	if f.exited || !c.Visible || !c.ViewportHasValue || int(c.X) >= f.cols || int(c.Y) >= f.rows {
+		t.onCursor(CursorState{Focused: t.focused, CellSize: cellSz})
+		return
+	}
+	col, width := int(c.X), 1
+	if c.WideTail {
+		col, width = col-1, 2
+	}
+	idx := int(c.Y)*f.cols + col
+	if idx >= 0 && idx < len(f.cells) && f.cells[idx].Flags.Wide == gostty.CellWidthWide {
+		width = 2
+	}
+	cellR := g.cellRect(col, int(c.Y), width)
+	glyph := idx >= 0 && idx < len(f.cells) && !c.PasswordInput && !skipGlyph(f.cells[idx])
+	fill, _ := cursorFill(c.Style, cellR, glyph)
+	t.onCursor(CursorState{
+		Visible:  true,
+		Focused:  t.focused,
+		Rect:     fill,
+		CellSize: cellSz,
+		Color:    t.pal.Fg,
+	})
 }
 
 // paintCursor draws the cursor in the shape the program asked for, lit or

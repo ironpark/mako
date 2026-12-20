@@ -24,10 +24,13 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/shaderfx"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/termview"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/wire/guiprefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -491,8 +494,10 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
 	isChat := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
+	cursor := shaderfx.NewCursorTracker()
 	content := ggui.Remount(isChat, func(build ggui.Build, chat bool) ggui.Widget {
 		if chat {
+			cursor.Update(shaderfx.CursorInfo{}, time.Time{})
 			return chatView(m, id, group)
 		}
 		focus := m.layout.peekGroupFocused(group)
@@ -500,7 +505,16 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).
-			OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
+			OnLink(func(target, cwd string) { m.followLink(id, target, cwd) }).
+			OnCursor(func(cs termview.CursorState) {
+				cursor.Update(shaderfx.CursorInfo{
+					Visible:  cs.Visible,
+					Focused:  cs.Focused,
+					Rect:     cs.Rect,
+					CellSize: cs.CellSize,
+					Color:    cs.Color,
+				}, ggui.FrameTime())
+			})
 		// The session may be shown elsewhere too, in another pane or window:
 		// once this view goes, that one takes the terminal's size.
 		build.OnCleanup(term.Release)
@@ -510,7 +524,14 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 	// The image is softened under the terminal alone: chat keeps it sharp.
 	blur := ggui.Map(m.Prefs, func(p prefs) bool { return p.TerminalBackgroundBlur })
 	soft := ggui.Derived(func(read ggui.Read) bool { return read.Get(blur) && !read.Get(isChat) })
-	return backdropped(m, sessionBackdrop, content, soft)
+	surfaceCfg := ggui.Derived(func(read ggui.Read) guiprefs.SurfaceShaders {
+		sh := read.Get(m.Prefs).Shaders
+		if read.Get(isChat) {
+			return sh.Chat
+		}
+		return sh.Terminal
+	})
+	return m.withSurfaceShaders(surfaceCfg, cursor, backdropped(m, sessionBackdrop, content, soft))
 }
 
 // viewSwitch switches a session between its terminal and its chat: a
