@@ -149,8 +149,8 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/warnings.v0 v0.1.2 h1:wFXVbFY8DY5/xOe1ECiWdKCzZlxgshcYVNkBHstARME=
 gopkg.in/warnings.v0 v0.1.2/go.mod h1:jksf8JmL6Qr/oQM2OXTHunEvvTAsrWBLb6OOjuVWRNI=
-gosuda.org/ivnp v0.16.2 h1:K78z/h0v9zMYc11/AT7QavmjVp37l4HU+L7sSYVYm/0=
-gosuda.org/ivnp v0.16.2/go.mod h1:pYTqAKhJhcPvg+kBLvK6xeyjkpnQJvWY89+FSDmX99U=
+gosuda.org/ivnp v0.16.5 h1:Q+qTs4NDrAx3q7aQDPa2YtcsHTAggo/5Fw+QVE4XpSY=
+gosuda.org/ivnp v0.16.5/go.mod h1:sKFQpszH8sym/iAZ8oq2/2Mfu6EW8gv2EFgIgNbHBJE=
 modernc.org/libc v1.83.1 h1:E1M+ON6QZgxbiZ9M5vjMgwnX5oEtsqKHcqXsSPkjzKs=
 modernc.org/libc v1.83.1/go.mod h1:KotfnXaTOLruHBR7QI7fWTth4qT5W8eE3adLdEk+Y1Q=
 modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=
