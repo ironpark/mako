@@ -5,8 +5,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
-	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,27 +67,23 @@ Path=Profiles/def456.Work
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	dbPath := filepath.Join(prof2Dir, "cookies.sqlite")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openSQLiteRaw(dbPath, sqliteOpenReadWrite|sqliteOpenCreate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`CREATE TABLE moz_cookies (
-		name TEXT, value TEXT, host TEXT, path TEXT,
-		expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER
-	)`)
+	err = db.Exec(fmt.Sprintf(`
+		CREATE TABLE moz_cookies (
+			name TEXT, value TEXT, host TEXT, path TEXT,
+			expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER
+		);
+		INSERT INTO moz_cookies VALUES
+			('user_session', 'gh-secret', '.github.com', '/', %d, 1, 1, 1),
+			('session_only', 'ephemeral', 'api.github.com', '/v3', 0, 1, 0, 2),
+			('expired_tok', 'old', '.github.com', '/', %d, 1, 1, 0),
+			('other_site', 'ignored', '.example.com', '/', %d, 0, 0, 0);
+	`, now.Add(24*time.Hour).Unix(), now.Add(-time.Hour).Unix(), now.Add(24*time.Hour).Unix()))
+	db.Close()
 	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO moz_cookies VALUES
-		('user_session', 'gh-secret', '.github.com', '/', ?, 1, 1, 1),
-		('session_only', 'ephemeral', 'api.github.com', '/v3', 0, 1, 0, 2),
-		('expired_tok', 'old', '.github.com', '/', ?, 1, 1, 0),
-		('other_site', 'ignored', '.example.com', '/', ?, 0, 0, 0)
-	`, now.Add(24*time.Hour).Unix(), now.Add(-time.Hour).Unix(), now.Add(24*time.Hour).Unix())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,27 +164,24 @@ func TestDiscoverChromiumAndDecryptV24Cookies(t *testing.T) {
 	encLegacy := encryptTestChromiumCookie(t, key, "localhost", "dev-local-1", false)
 
 	dbPath := filepath.Join(p1Dir, "Network", "Cookies")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openSQLiteRaw(dbPath, sqliteOpenReadWrite|sqliteOpenCreate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`
+	defer db.Close()
+	err = db.Exec(fmt.Sprintf(`
 		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 		INSERT INTO meta VALUES ('version', '24');
 		CREATE TABLE cookies (
 			host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB,
 			path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER
 		);
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO cookies VALUES
-		('.github.com', 'gh_sess', '', ?, '/', ?, 1, 1, 1),
-		('localhost', 'dev', '', ?, '/', 0, 0, 0, -1),
-		('.github.com', 'expired', 'old', X'', '/', ?, 1, 1, 0),
-		('.google.com', 'plain', 'ok-plain', X'', '/', ?, 1, 0, 0)
-	`, encV24, futureWebKit, encLegacy, pastWebKit, futureWebKit)
+		INSERT INTO cookies VALUES
+			('.github.com', 'gh_sess', '', X'%s', '/', %d, 1, 1, 1),
+			('localhost', 'dev', '', X'%s', '/', 0, 0, 0, -1),
+			('.github.com', 'expired', 'old', X'', '/', %d, 1, 1, 0),
+			('.google.com', 'plain', 'ok-plain', X'', '/', %d, 1, 0, 0);
+	`, hex.EncodeToString(encV24), futureWebKit, hex.EncodeToString(encLegacy), pastWebKit, futureWebKit))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,13 +194,11 @@ func TestDiscoverChromiumAndDecryptV24Cookies(t *testing.T) {
 		t.Fatalf("expected Profile 1 sorted first as Default, got %+v", profiles[0])
 	}
 
-	// Verify scanChromiumRows with custom decryptor decodes v24 digest prefix and skips expired.
 	rows, err := db.Query(`SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite FROM cookies`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	defer db.Close()
 
 	spec, _ := LookupBrowser(BrowserChrome)
 	cookies, err := scanChromiumRows(rows, spec, 24, ReadOptions{

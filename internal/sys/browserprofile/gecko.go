@@ -1,7 +1,6 @@
 package browserprofile
 
 import (
-	"database/sql"
 	"path/filepath"
 	"strings"
 	"time"
@@ -9,11 +8,11 @@ import (
 
 func readGeckoCookies(profile Profile, opts ReadOptions) ([]Cookie, error) {
 	dbPath := filepath.Join(profile.Dir, "cookies.sqlite")
-	db, cleanup, err := openSQLiteSnapshot(dbPath)
+	db, err := openSQLiteSnapshot(dbPath)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer db.Close()
 
 	rows, err := db.Query(`SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies`)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "samesite") {
@@ -27,18 +26,19 @@ func readGeckoCookies(profile Profile, opts ReadOptions) ([]Cookie, error) {
 	return scanGeckoRows(rows, opts)
 }
 
-func scanGeckoRows(rows *sql.Rows, opts ReadOptions) ([]Cookie, error) {
+func scanGeckoRows(rows *sqliteRows, opts ReadOptions) ([]Cookie, error) {
 	now := opts.Now
 	var out []Cookie
 	for rows.Next() {
-		var (
-			name, value, host, path  string
-			expiry                   int64
-			isSecure, isHTTPOnly, ss int
-		)
-		if err := rows.Scan(&name, &value, &host, &path, &expiry, &isSecure, &isHTTPOnly, &ss); err != nil {
-			return nil, err
-		}
+		name := rows.String(0)
+		value := rows.String(1)
+		host := rows.String(2)
+		path := rows.String(3)
+		expiry := rows.Int64(4)
+		isSecure := rows.Int64(5)
+		isHTTPOnly := rows.Int64(6)
+		ss := int(rows.Int64(7))
+
 		if name == "" || !MatchDomain(host, opts.Domains) {
 			continue
 		}

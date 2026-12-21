@@ -4,15 +4,13 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/pbkdf2"
 	"crypto/sha1"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
 	"time"
-
-	"crypto/pbkdf2"
 )
 
 const (
@@ -29,11 +27,11 @@ func readChromiumCookies(spec BrowserSpec, profile Profile, opts ReadOptions) ([
 	if dbPath == "" {
 		return nil, fmt.Errorf("%w: %s", ErrCookieDBNotFound, profile.Dir)
 	}
-	db, cleanup, err := openSQLiteSnapshot(dbPath)
+	db, err := openSQLiteSnapshot(dbPath)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer db.Close()
 
 	dbVersion := readChromiumMetaVersion(db)
 
@@ -48,22 +46,23 @@ func readChromiumCookies(spec BrowserSpec, profile Profile, opts ReadOptions) ([
 
 type chromiumDecryptor func(prefix string, hostKey string, ciphertext []byte, dbVersion int) (string, error)
 
-func scanChromiumRows(rows *sql.Rows, spec BrowserSpec, dbVersion int, opts ReadOptions, customDecrypt chromiumDecryptor) ([]Cookie, error) {
+func scanChromiumRows(rows *sqliteRows, spec BrowserSpec, dbVersion int, opts ReadOptions, customDecrypt chromiumDecryptor) ([]Cookie, error) {
 	now := opts.Now
 	var (
 		out       []Cookie
 		decryptFn = customDecrypt
 	)
 	for rows.Next() {
-		var (
-			hostKey, name, plainVal, path string
-			encVal                        []byte
-			expiresUTC                    int64
-			isSecure, isHTTPOnly, ss      int
-		)
-		if err := rows.Scan(&hostKey, &name, &plainVal, &encVal, &path, &expiresUTC, &isSecure, &isHTTPOnly, &ss); err != nil {
-			return nil, err
-		}
+		hostKey := rows.String(0)
+		name := rows.String(1)
+		plainVal := rows.String(2)
+		encVal := rows.Bytes(3)
+		path := rows.String(4)
+		expiresUTC := rows.Int64(5)
+		isSecure := rows.Int64(6)
+		isHTTPOnly := rows.Int64(7)
+		ss := int(rows.Int64(8))
+
 		if name == "" || !MatchDomain(hostKey, opts.Domains) {
 			continue
 		}
@@ -118,12 +117,16 @@ func scanChromiumRows(rows *sql.Rows, spec BrowserSpec, dbVersion int, opts Read
 	return out, nil
 }
 
-func readChromiumMetaVersion(db *sql.DB) int {
-	var raw string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'version'`).Scan(&raw); err != nil {
+func readChromiumMetaVersion(db *sqliteDB) int {
+	rows, err := db.Query(`SELECT value FROM meta WHERE key = 'version'`)
+	if err != nil {
 		return 0
 	}
-	v, _ := strconv.Atoi(raw)
+	defer rows.Close()
+	if !rows.Next() {
+		return 0
+	}
+	v, _ := strconv.Atoi(rows.String(0))
 	return v
 }
 

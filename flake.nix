@@ -46,6 +46,7 @@
             libxinerama
             libxrandr
             libxrender
+            sqlite
           ]
         );
 
