@@ -2,6 +2,17 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.32.1] — 2026-12-22
+
+### In-app browser
+
+- Added native macOS 15.4+ WebExtension (MV2/MV3) support for the in-app browser under **Settings ▸ General ▸ Browser extensions** via `ggui` v0.35.3: install unpacked extension directories or `.zip`/`.xpi`/`.crx` archives, toggle extensions, inspect permissions/errors, open options pages, and launch extension action popups directly from the browser toolbar.
+- Updated `github.com/ironpark/ggui` to v0.35.3 with Chrome/Firefox WebExtension compatibility shims (`runtime.onUpdateAvailable`, `storage.session`, `browser`/`chrome` global protection, and `tabs.getCurrent()` popup context fix) so password managers like Proton Pass render at their intended popup dimensions.
+
+### Packaging and reliability
+
+- Replaced `modernc.org/sqlite` in `internal/sys/browserprofile` with zero-CGo system `libsqlite3` loading via `purego` (`/usr/lib/libsqlite3.dylib`, `libsqlite3.so.0`, `winsqlite3.dll`), keeping `mako-gui` lightweight and restoring `TestDependencyBoundaries` (superseding the unpublished `v0.32.0` tag).
+
 ## [v0.32.0] — 2026-12-21
 
 ### In-app browser
