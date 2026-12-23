@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261218063251-e3b95344b3f2
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261223193413-e4910559cb48
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
@@ -13,21 +13,21 @@ require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/gosuda/elegant-mermaid v0.0.0-20261216075912-6ca123645c6d
+	github.com/gosuda/elegant-mermaid v0.0.0-20261221160218-00490fd72b43
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.9.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.15.1
-	github.com/ironpark/ggrep v0.5.0
-	github.com/ironpark/ggui v0.35.3
+	github.com/ironpark/ggrep v0.10.0
+	github.com/ironpark/ggui v0.35.5
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
-	github.com/ironpark/homun v0.15.1
+	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
-	github.com/ironpark/svgx v0.4.0
+	github.com/ironpark/svgx v0.5.0
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.21.0
@@ -38,8 +38,8 @@ require (
 	github.com/yuin/goldmark v1.8.8
 	github.com/yuin/goldmark-emoji v1.0.6
 	github.com/zalando/go-keyring v0.2.9
-	github.com/zkrebbekx/dot2svg v0.1.1
-	github.com/zkrebbekx/go-mermaid v0.1.6
+	github.com/zkrebbekx/dot2svg v0.2.3
+	github.com/zkrebbekx/go-mermaid v0.4.3
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
@@ -48,7 +48,7 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
-	gosuda.org/ivnp v0.16.5
+	gosuda.org/ivnp v0.19.1
 	modernc.org/sqlite v1.64.0
 	mvdan.cc/sh/v3 v3.15.0
 	rsc.io/qr v0.2.0
