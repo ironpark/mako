@@ -112,8 +112,6 @@ func (m *model) syncBrowserExtensions(userInitiated bool) {
 		}
 		return
 	}
-	m.ensureBrowserExtensionHooks()
-
 	cfg := signal.Peek(m.Prefs).BrowserExtensions.Normalized()
 	specs := make([]ggui.WebViewExtensionSpec, 0, len(cfg.Items))
 	for _, item := range cfg.Items {
@@ -124,6 +122,10 @@ func (m *model) syncBrowserExtensions(userInitiated bool) {
 			})
 		}
 	}
+	if !userInitiated && len(specs) == 0 && (m.settings == nil || len(signal.Peek(m.settings.BrowserLoadedExts)) == 0) {
+		return
+	}
+	m.ensureBrowserExtensionHooks()
 
 	m.web.extMu.Lock()
 	m.web.extSyncGen++
