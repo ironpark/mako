@@ -2,6 +2,12 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.32.3] — 2026-12-24
+
+### Reliability
+
+- Fixed daemon watch stream teardown (`streamHangup.finish`) to use graceful `Close()` instead of abortive `Hangup()`/`Reset()` on normal or domain-error completion, preventing IVNP `FlagReset` from dropping in-flight terminal frames (such as `BlockUpdate{Gone: true}` or `WriteError`) before remote peers read them (superseding unpublished `v0.32.2`).
+
 ## [v0.32.2] — 2026-12-24
 
 ### Dependencies and reliability
