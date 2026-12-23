@@ -212,3 +212,51 @@ func TestStreamWatchHandlersCleanExitOnCancelAndError(t *testing.T) {
 		}
 	})
 }
+
+type resetTrackingConn struct {
+	net.Conn
+	closes atomic.Int32
+	resets atomic.Int32
+}
+
+func (c *resetTrackingConn) Close() error {
+	c.closes.Add(1)
+	return c.Conn.Close()
+}
+
+func (c *resetTrackingConn) Reset() error {
+	c.resets.Add(1)
+	return c.Conn.Close()
+}
+
+func TestStreamHangupFinishGracefulCloseVsCancelReset(t *testing.T) {
+	t.Run("normal finish uses graceful Close instead of Reset", func(t *testing.T) {
+		clientConn, rawServer := net.Pipe()
+		t.Cleanup(func() { _ = clientConn.Close() })
+		serverConn := &resetTrackingConn{Conn: rawServer}
+		stream := transport.NewStream(serverConn)
+
+		h := watchStreamHangup(stream, nil)
+		_ = h.finish(t.Context(), "r1", nil)
+		if serverConn.closes.Load() != 1 || serverConn.resets.Load() != 0 {
+			t.Fatalf("got closes=%d resets=%d, want closes=1 resets=0",
+				serverConn.closes.Load(), serverConn.resets.Load())
+		}
+	})
+
+	t.Run("cancelled parentCtx uses abortive Reset", func(t *testing.T) {
+		clientConn, rawServer := net.Pipe()
+		t.Cleanup(func() { _ = clientConn.Close() })
+		serverConn := &resetTrackingConn{Conn: rawServer}
+		stream := transport.NewStream(serverConn)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		h := watchStreamHangup(stream, nil)
+		_ = h.finish(ctx, "r2", context.Canceled)
+		if serverConn.resets.Load() != 1 || serverConn.closes.Load() != 0 {
+			t.Fatalf("got closes=%d resets=%d, want closes=0 resets=1",
+				serverConn.closes.Load(), serverConn.resets.Load())
+		}
+	})
+}

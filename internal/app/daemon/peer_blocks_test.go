@@ -77,7 +77,19 @@ func untilUpdate(ctx context.Context, t *testing.T, got <-chan *protocol.BlockUp
 				return u
 			}
 		case err := <-ended:
-			t.Fatalf("the watch ended before %s: %v", what, err)
+			// Drain updates buffered before the stream ended so a final frame
+			// (such as Gone: true) followed immediately by EOF does not lose a
+			// select race against ended.
+			for {
+				select {
+				case u := <-got:
+					if wanted(u) {
+						return u
+					}
+				default:
+					t.Fatalf("the watch ended before %s: %v", what, err)
+				}
+			}
 		case <-ctx.Done():
 			t.Fatalf("never %s", what)
 		}
