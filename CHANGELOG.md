@@ -2,6 +2,14 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.32.2] — 2026-12-24
+
+### Dependencies and reliability
+
+- Updated core Go dependencies: `github.com/ironpark/ggui` to v0.35.5 (WebView input/focus fixes), `github.com/ironpark/ggrep` to v0.10.0, `github.com/ironpark/homun` to v0.16.1, `github.com/ironpark/svgx` to v0.5.0, `gosuda.org/ivnp` to v0.19.1, `dot2svg` to v0.2.3, `go-mermaid` to v0.4.3, `elegant-mermaid`, and `omp-rpc`.
+- Skipped background WebExtension profile initialization on startup when no browser extensions are enabled, avoiding unnecessary WebView controller setup and UI posts.
+- Updated the release workflow to verify and warn instead of blocking publication when GitHub Actions cancels `smoke-macos` before any step starts due to hosted macOS arm64 runner capacity shortages (superseding unpublished `v0.32.1`).
+
 ## [v0.32.1] — 2026-12-22
 
 ### In-app browser
