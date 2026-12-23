@@ -528,9 +528,23 @@ jobs:
   # never mints Sigstore/GitHub attestations.
   verify-dry-run:
     needs: [prepare, test, build-cli, build-macos, smoke-macos, build-windows, build-linux, build-android]
-    if: needs.prepare.outputs.publish_mode == 'dry-run'
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build-cli.result == 'success' &&
+      needs.build-macos.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.smoke-macos.result == 'success' || needs.smoke-macos.result == 'cancelled') &&
+      needs.prepare.outputs.publish_mode == 'dry-run'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - name: Checkout target revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -538,6 +552,12 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify smoke-macos outcome
+        if: needs.smoke-macos.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/check-smoke-macos.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -600,6 +620,15 @@ jobs:
   publish:
     needs: [prepare, test, build-cli, build-macos, smoke-macos, build-windows, build-linux, build-android]
     if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build-cli.result == 'success' &&
+      needs.build-macos.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.smoke-macos.result == 'success' || needs.smoke-macos.result == 'cancelled') &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.prepare.outputs.publish_mode == 'create'
@@ -609,6 +638,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: read
+      checks: read
     env:
       # Step conditions cannot read secrets; expose only whether one is set.
       HAS_UPDATE_KEY: ${{ secrets.GGUI_UPDATE_PRIVATE_KEY != '' }}
@@ -619,6 +650,12 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify smoke-macos outcome
+        if: needs.smoke-macos.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/check-smoke-macos.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
