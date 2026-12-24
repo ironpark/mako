@@ -428,6 +428,38 @@ type ProviderUpdate struct {
 	Turns       *uint64
 }
 
+// merge folds next, the later report, into u and reports whether next set
+// anything. An update rather than a ProviderState is what a starting run
+// stages: only it tells a value reported as zero from one never reported.
+func (u *ProviderUpdate) merge(next ProviderUpdate) bool {
+	set := false
+	if next.SetControls {
+		u.Controls, u.SetControls = proto.CloneOf(next.Controls), true
+		set = true
+	}
+	if next.SetGoal {
+		u.Goal, u.SetGoal = proto.CloneOf(next.Goal), true
+		set = true
+	}
+	if next.FastMode != nil {
+		u.FastMode = new(*next.FastMode)
+		set = true
+	}
+	if next.Cols != nil {
+		u.Cols = new(*next.Cols)
+		set = true
+	}
+	if next.Rows != nil {
+		u.Rows = new(*next.Rows)
+		set = true
+	}
+	if next.Turns != nil {
+		u.Turns = new(*next.Turns)
+		set = true
+	}
+	return set
+}
+
 func (p *ProviderState) applyUpdate(u ProviderUpdate) bool {
 	changed := false
 	if u.SetControls {
@@ -605,7 +637,7 @@ type Run struct {
 	stagedGen      uint64
 	stagedConv     *Conversation
 	stagedHint     HintSlot
-	stagedProvider *ProviderState
+	stagedProvider ProviderUpdate
 	stagedNames    AgentNames
 
 	// Non-persisted runtime state.

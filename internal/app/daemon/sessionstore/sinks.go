@@ -75,10 +75,7 @@ func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 	}
 	switch r.persist.Phase {
 	case PhaseStarting:
-		if r.stagedProvider == nil {
-			r.stagedProvider = &ProviderState{}
-		}
-		if r.stagedProvider.applyUpdate(upd) {
+		if r.stagedProvider.merge(upd) {
 			r.stagedGen++
 		}
 		s.mu.Unlock()

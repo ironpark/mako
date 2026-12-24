@@ -1979,6 +1979,7 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 		ConvID      string
 		AppliedCmd  string
 		RunTag      string
+		FastMode    bool
 	}
 	type abortArgs struct {
 		LeaseID int
@@ -2346,10 +2347,8 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 					return fmt.Errorf("RunReportProvider starting(%s) rejected", ri.SessionID)
 				}
 				st := m.Staged[ri.SessionID]
-				if a.FastMode {
-					st.FastModeSet = true
-					st.FastMode = true
-				}
+				st.FastModeSet = true
+				st.FastMode = a.FastMode
 				if a.Turns != 0 {
 					st.TurnsSet = true
 					st.Turns = a.Turns
@@ -2401,6 +2400,7 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 					ConvID:      s.Draw(gen.OneOf("c-1", "c-2")),
 					AppliedCmd:  s.Draw(gen.OneOf("", "bash")),
 					RunTag:      s.Draw(gen.OneOf("live-a", "live-b")),
+					FastMode:    s.Draw(gen.Bool()),
 				}
 			})
 		},
@@ -2421,6 +2421,7 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 					InitialMeta:     Meta{Name: a.InitialName},
 					Place:           Place{Project: a.Project},
 					Conv:            Conversation{ConversationID: a.ConvID},
+					Provider:        ProviderState{FastMode: a.FastMode},
 					AppliedHint:     applied,
 					Exec:            ExecState{RunID: a.RunTag},
 					ClearForceFresh: true,
@@ -2492,7 +2493,10 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 			if !hasPrev {
 				rec.SegmentCount = 0
 			}
-			rec.FastMode = st.FastModeSet && st.FastMode
+			rec.FastMode = a.FastMode
+			if st.FastModeSet {
+				rec.FastMode = st.FastMode
+			}
 			rec.Turns = 0
 			if st.TurnsSet {
 				rec.Turns = st.Turns

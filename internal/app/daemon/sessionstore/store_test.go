@@ -753,6 +753,74 @@ func TestAbortRunLeavesRecordByteForByteIdentical(t *testing.T) {
 	}
 }
 
+// What a starting run last reports wins over the provider state it commits
+// with, a report of zero included, whether it comes before the commit reads
+// the run or while the commit is under way.
+func TestStartingRunReportsOverrideCommittedProvider(t *testing.T) {
+	t.Parallel()
+
+	on := ProviderState{
+		Controls: &protocol.AgentControls{Models: []string{"m1"}},
+		Goal:     &protocol.GoalStatus{Status: "active", Text: "g"},
+		FastMode: true, Cols: 80, Rows: 24, Turns: 3,
+	}
+	cleared := ProviderUpdate{SetGoal: true, FastMode: boolPtr(false), Turns: u64Ptr(0)}
+	for _, tc := range []struct {
+		name          string
+		before, after []ProviderUpdate
+	}{
+		{name: "before the commit", before: []ProviderUpdate{cleared}},
+		{name: "on then off before the commit", before: []ProviderUpdate{{FastMode: boolPtr(true), Turns: u64Ptr(9)}, cleared}},
+		{name: "during the commit", after: []ProviderUpdate{cleared}},
+		{name: "on before, off during", before: []ProviderUpdate{{FastMode: boolPtr(true)}}, after: []ProviderUpdate{cleared}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := newTempStore(t, "node-1")
+			l, err := s.AcquireLease(t.Context(), "s1", LeaseStart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Release()
+			def := Definition{NodeID: "node-1", Agent: "agent-a", Sandbox: "workspace"}
+			var run *Run
+			if err := s.Commit(func(tx *Tx) error {
+				var err error
+				run, err = tx.BeginRun(l, def, Place{Project: "/p"}, ExecState{})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			report := func(upds []ProviderUpdate) {
+				for _, upd := range upds {
+					if !s.RunReportProvider(run, upd) {
+						t.Error("the starting run's report was refused")
+					}
+				}
+			}
+			report(tc.before)
+			if err := s.Commit(func(tx *Tx) error {
+				_, err := tx.CommitRun(l, run, CommitRunOpts{Def: def, Place: Place{Project: "/p"}, Provider: on})
+				report(tc.after)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rec, ok := s.Get("s1")
+			if !ok {
+				t.Fatal("no record after the commit")
+			}
+			got := rec.Provider
+			if got.FastMode || got.Turns != 0 || got.Goal != nil {
+				t.Errorf("fast %v turns %d goal %v survived their clearing", got.FastMode, got.Turns, got.Goal)
+			}
+			if !proto.Equal(got.Controls, on.Controls) || got.Cols != 80 || got.Rows != 24 {
+				t.Errorf("unreported fields changed: %+v", got)
+			}
+		})
+	}
+}
+
 func TestStaleRunWitnessRejectedAfterAbortAndEnd(t *testing.T) {
 	t.Parallel()
 
