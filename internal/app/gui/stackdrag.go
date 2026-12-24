@@ -277,8 +277,9 @@ func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock
 	m.setWindowLayout(docName, body)
 	if m.spacesNow().shownLayoutName() == docName {
 		if st := m.layout.peekStage(); st == nil || st.GetDocument() != docName {
+			was := m.layout.peekWinDoc()
 			m.showWindowLayout(winSource{body: string(body)})
-			if saved != next {
+			if saved != next && m.layout.peekWinDoc() == was {
 				// Agents' blocks may move with the document saved the same.
 				m.drawWindowDoc(saved)
 			}

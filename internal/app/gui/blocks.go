@@ -96,10 +96,12 @@ type blockRegistry struct {
 	defs  map[string]*blockDef
 	names []string
 	rev   *ggui.StateValue[int]
+	// revs are the revs each plugin's and agent's block last changed at.
+	revs map[string]int
 }
 
 func newBlockRegistry() *blockRegistry {
-	return &blockRegistry{defs: map[string]*blockDef{}, rev: ggui.State(0)}
+	return &blockRegistry{defs: map[string]*blockDef{}, rev: ggui.State(0), revs: map[string]int{}}
 }
 
 // replaceOf makes the blocks of a namespace, "plugin:" or "agent:", those
@@ -133,12 +135,14 @@ func (r *blockRegistry) replaceOf(prefix string, defs []blockDef) bool {
 			continue
 		}
 		delete(r.defs, name)
+		r.revs[name] = signal.Peek(r.rev) + 1
 		r.names = slices.DeleteFunc(r.names, func(n string) bool { return n == name })
 		changed = true
 	}
 	added := slices.Sorted(maps.Keys(want))
 	for _, name := range added {
 		if err := r.register(want[name]); err == nil {
+			r.revs[name] = signal.Peek(r.rev) + 1
 			changed = true
 		}
 	}
@@ -146,6 +150,11 @@ func (r *blockRegistry) replaceOf(prefix string, defs []blockDef) bool {
 		signal.Update(r.rev, func(n int) int { return n + 1 })
 	}
 	return changed
+}
+
+// revOf counts the changes of one block, for what draws it to follow.
+func (r *blockRegistry) revOf(name string) ggui.Readable[int] {
+	return ggui.Map(r.rev, func(int) int { return r.revs[name] })
 }
 
 // register adds d; a name of no namespace, or one taken, is refused.
