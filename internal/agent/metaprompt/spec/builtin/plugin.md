@@ -49,6 +49,34 @@ and `plugins/ui-components.md` first.
    the requested flow when grants are available. Report the folder, permissions
    and how to grant them and open the block from Settings ▸ Plugins.
 
+## Native sizes
+
+Make the plugin look like Mako's own pages, such as Needs you. A tree cannot set
+padding or font sizes, so choose the option nearest to the native size. Sizes
+are in pixels, before the window's zoom.
+
+| Part | Mako's own | In a plugin |
+|---|---|---|
+| Filter and action buttons in a page's bar | 28 tall, text 14, 6 apart | `ui.button` at its regular size, in a `ui.toolbar` with `gap: 6` |
+| Buttons in a card | 32 tall, text 14, 8 apart | regular size, `gap: 8` |
+| Text field | 32 tall | `ui.input` is 32: put a regular button beside it, not a small one |
+| Card | padding 12 by 14, corners 10, 8 between lines, 12 between cards | `ui.card` with `gap: 8`, in a `ui.scroll` with `gap: 12`; its padding is 8 by 10 |
+| Card title | 14 semibold | regular `ui.text`, `weight: "semibold"` (13) |
+| Line under a title | 12 muted | `size: "small"`, `tone: "muted"` (11.5) |
+| Body text | 13 | regular `ui.text` (13) |
+| Icon in a card title | 15 | regular `ui.icon` (15) |
+| Panel header, tab bar | 38 tall | drawn by Mako |
+| Sidebar / side column | 272 / 320 wide | keep the panel usable at these widths |
+
+- Button heights are 28 for `size: "small"`, 32 for regular and 36 for `"large"`.
+  A `ghost` one is 26, 31 and 37, and a `ghost` icon alone 24, 27 and 32.
+- A row with `onTap` is 31 tall with one line of text, or 25 with `size: "small"`.
+  Its content is inset 14 on each side, as a card of `variant: "section"` is,
+  so details under a row line up with it in one.
+- The selected filter is `primary` and the others `ghost`.
+- Mako draws the line under a lifted toolbar and a margin around the tree. Do
+  not add a divider or an outer card for them.
+
 ## API v2 starter
 
 Adapt this project-scoped list to the request. Its setting controls the order
@@ -106,7 +134,7 @@ export default {
         return ui.column([
           ui.row([
             ui.input("", { key: "draft", placeholder: ctx.t("add"), grow: 1, onSubmit: ["addItem"] }),
-            ui.button(ctx.t("add"), { key: "add-btn", size: "small", variant: "primary", onTap: ["addItem"] }),
+            ui.button(ctx.t("add"), { key: "add-btn", variant: "primary", onTap: ["addItem"] }),
           ], { gap: 6 }),
           ui.scroll(rows.length ? rows : [ui.text(ctx.t("empty"), { tone: "muted" })], { grow: 1 }),
         ], { gap: 8, fill: true });
