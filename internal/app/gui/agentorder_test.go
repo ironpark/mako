@@ -1,12 +1,20 @@
 package gui
 
 import (
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // dragRow drags the sidebar's row of agent id to a point, in steps.
@@ -115,5 +123,251 @@ func TestAgentDraggedToPaneKeepsOrder(t *testing.T) {
 	}
 	if signal.Peek(m.layout.Dragging) {
 		t.Fatal("the drag did not end")
+	}
+}
+
+// Rows as tall as each other still go last, dragged past the end.
+func TestAgentDragsToTheEnd(t *testing.T) {
+	for _, names := range [][]string{{"ant", "bee"}, {"ant", "bee", "cat"}} {
+		m := newShortcutsTestModel(t)
+		signal.Set(m.sessions.Sessions, slotSessions(names...))
+		m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+		p := newShortcutsProbe(t, m)
+		dragRow(t, p, sidebarRowAt(t, p, "ant"), sidebarRowAt(t, p, names[len(names)-1]).Add(ggui.Pt(0, 30)))
+		want := sessionIDs(slotSessions(append(slices.Clone(names[1:]), "ant")...))
+		if got := signal.Peek(m.Prefs).AgentOrder; !slices.Equal(got, want) {
+			t.Fatalf("ant dragged to the end of %v: %v", names, got)
+		}
+	}
+}
+
+// tabTo moves focus with Tab to what is named name in the sidebar.
+func tabTo(t *testing.T, p *ggui.Probe, name string) {
+	t.Helper()
+	for range 40 {
+		p.Key("tab")
+		p.Frame()
+		if n, ok := p.Semantics().Focused(); ok && n.Name == name && n.Rect.Origin.X < 200 {
+			return
+		}
+	}
+	t.Fatalf("Tab does not reach %s", name)
+}
+
+// Focus goes with the row the keyboard moves, so that it moves on, whether
+// on the row or its menu.
+func TestAgentKeepsMovingByKeyboard(t *testing.T) {
+	for _, stop := range []string{"ant", Tf("%s actions", "ant")} {
+		t.Run(stop, func(t *testing.T) { testAgentKeepsMoving(t, stop) })
+	}
+}
+
+func testAgentKeepsMoving(t *testing.T, stop string) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat"))
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	p := newShortcutsProbe(t, m)
+	tabTo(t, p, stop)
+	for _, step := range []struct {
+		chord string
+		want  []string
+	}{
+		{"alt+down", []string{"bee", "ant", "cat"}},
+		{"alt+down", []string{"bee", "cat", "ant"}},
+		{"alt+down", []string{"bee", "cat", "ant"}},
+		{"alt+up", []string{"bee", "ant", "cat"}},
+	} {
+		p.Key(step.chord)
+		p.Frame()
+		p.Advance(2 * agentEaseTime)
+		p.Frame()
+		if got, want := signal.Peek(m.Prefs).AgentOrder, sessionIDs(slotSessions(step.want...)); !slices.Equal(got, want) {
+			t.Fatalf("%s: %v, want %v", step.chord, got, want)
+		}
+	}
+}
+
+// The keys move the row in focus alone, not one scrolled under what is, and
+// the list scrolls to follow it.
+func TestAgentMovedByKeyboardStaysInView(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	var names []string
+	for i := range 12 {
+		names = append(names, fmt.Sprintf("row%02d", i))
+	}
+	order := ggui.State(slices.Clone(names))
+	drag := agentDrags{}.of("")
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		list := ggui.Reactive(func() ggui.Widget {
+			ids := signal.Get(order)
+			var rows []ggui.Widget
+			for _, id := range ids {
+				rows = append(rows, ui.Button(id, func(ggui.UI) {}).Key(agentRowKey{drag: drag, id: id}))
+			}
+			return agentOrderRows(m, drag, ids, rows, func(string) bool { return true }, func(ids []string) { signal.Set(order, ids) })
+		})
+		return widget.Column(
+			widget.Box(ui.Button("above", func(ggui.UI) {})).Height(120),
+			widget.Expanded(skin.Scroll(list)),
+		).Stretch()
+	}, ggui.Sz(240, 260))
+	t.Cleanup(p.Close)
+	settle := func() {
+		p.Frame()
+		p.Advance(2 * agentEaseTime)
+		p.Frame()
+	}
+	settle()
+	click := func(name string) {
+		t.Helper()
+		f, ok := p.FindRole(ggui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no %s", name)
+		}
+		p.Click(f.Center())
+		p.Frame()
+	}
+
+	click("row00")
+	for range len(names) - 1 {
+		p.Key("alt+down")
+		settle()
+	}
+	if got := signal.Peek(order); got[len(got)-1] != "row00" {
+		t.Fatalf("row00 stopped short: %v", got)
+	}
+	f, ok := p.FindRole(ggui.RoleButton, "row00")
+	if !ok || f.Rect.Origin.Y < 120 || f.Rect.Origin.Y+f.Rect.Size.H > 261 {
+		t.Fatalf("row00 out of view at %v", f.Rect)
+	}
+
+	// Scrolled to the end, the first rows lie under the button above.
+	click("above")
+	was := signal.Peek(order)
+	p.Key("alt+down", "alt+up", "alt+up")
+	settle()
+	if got := signal.Peek(order); !slices.Equal(got, was) {
+		t.Fatalf("keys pressed above the list moved %v to %v", was, got)
+	}
+}
+
+// The tabs are in the sidebar's order from when it is picked, whatever
+// order they open in, a session started again or a pin changed.
+func TestTabsFollowTheUsersOrder(t *testing.T) {
+	const ant, bee, cat, dog = "ant000000", "bee000000", "cat000000", "dog000000"
+	m := newShortcutsTestModel(t)
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	started := func(late string) []*protocol.SessionInfo {
+		all := slotSessions("ant", "bee", "cat", "dog")
+		for i, s := range all {
+			s.StartedAt = timestamppb.New(at.Add(time.Duration(i) * time.Minute))
+			if s.GetId() == late {
+				s.StartedAt = timestamppb.New(at.Add(time.Hour))
+			}
+		}
+		return all
+	}
+	signal.Set(m.sessions.Sessions, started(""))
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	p := newShortcutsProbe(t, m)
+	check := func(when string, want ...string) {
+		t.Helper()
+		p.Frame()
+		if got := m.layout.peekTabs(); !slices.Equal(got, want) {
+			t.Fatalf("%s: tabs %v, want %v", when, got, want)
+		}
+		st := newSidebarState(m)
+		listed := signal.Untrack(func() []string { return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).ids() })
+		listed = slices.DeleteFunc(listed, func(id string) bool { return !slices.Contains(want, id) })
+		if !slices.Equal(listed, want) {
+			t.Fatalf("%s: the sidebar has %v, the tabs %v", when, listed, want)
+		}
+	}
+	m.selectSession(bee)
+	m.selectSession(ant)
+	p.Tap(Tf("Sort: %s", T(agentSortLabels[agentSortName])))
+	p.Frame()
+	p.Tap(T(agentSortLabels[agentSortManual]))
+	check("picking the order", ant, bee)
+
+	p.Key("cmd+4")
+	p.Frame()
+	p.Key("cmd+3")
+	check("opening the fourth, then the third", ant, bee, cat, dog)
+
+	// Two come while the order is the user's, and the first starts again.
+	const elk, fox = "elk000000", "fox000000"
+	come := func(late string) []*protocol.SessionInfo {
+		all := append(started(late), slotSessions("elk", "fox")...)
+		for i, s := range all[4:] {
+			s.StartedAt = timestamppb.New(at.Add(time.Duration(10+i) * time.Minute))
+			if s.GetId() == late {
+				s.StartedAt = timestamppb.New(at.Add(time.Hour))
+			}
+		}
+		return all
+	}
+	signal.Set(m.sessions.Sessions, come(""))
+	p.Frame()
+	signal.Set(m.sessions.Sessions, come(elk))
+	p.Frame()
+	m.selectSession(fox)
+	m.selectSession(elk)
+	check("elk started again", ant, bee, cat, dog, elk, fox)
+	signal.Set(m.sessions.Sessions, started(ant))
+	m.editLayout(func(root *layoutNode) int { root.remove(elk); root.remove(fox); return 0 })
+	check("ant started again", ant, bee, cat, dog)
+
+	m.togglePin(cat)
+	check("pinning cat", cat, ant, bee, dog)
+	m.togglePin(cat)
+	check("unpinning cat", ant, bee, cat, dog)
+}
+
+// A Space window lists the agents in the main window's groups, and a row
+// dragged there stays in its own.
+func TestSpaceWindowDragStaysInItsGroup(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	lang := i18n.Current()
+	t.Cleanup(func() { i18n.Set(lang) }) // the window sets the system's
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat"))
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupNone })
+	signal.Set(m.Spaces, spaceList{Pinned: []string{cat}, Spaces: []space{{ID: "sp-drag", Name: "Drag", Projects: []string{dirKey("n1", "/w/app")}}}})
+	sw := m.openSpaceWindow("sp-drag")
+	if sw == nil {
+		t.Fatal("openSpaceWindow returned nil")
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowRoot(m, sw) }, ggui.Sz(960, 640))
+	t.Cleanup(p.Close)
+	for range 3 {
+		p.Frame()
+	}
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -10)))
+	if got := signal.Peek(m.Prefs).AgentOrder; !slices.Equal(got, []string{cat, bee, ant}) && len(got) != 0 {
+		t.Fatalf("bee dragged over the pinned cat: %v", got)
+	}
+	dragRow(t, p, sidebarRowAt(t, p, "ant"), sidebarRowAt(t, p, "bee").Add(ggui.Pt(0, 30)))
+	if got := signal.Peek(m.Prefs).AgentOrder; !slices.Equal(got, []string{cat, bee, ant}) {
+		t.Fatalf("ant dragged under bee: %v", got)
+	}
+}
+
+// The order keeps the places of agents gone for as long as they may be
+// back, and no more of them than that.
+func TestAgentOrderForgetsAgentsLongGone(t *testing.T) {
+	var saved []string
+	for i := range maxClosedSessions + 10 {
+		saved = append(saved, fmt.Sprintf("gone%02d", i))
+	}
+	saved = slices.Insert(saved, 5, "ant000000")
+	live := slotSessions("ant", "bee")
+	got := withNewAgents(saved, live)
+	want := append([]string{"ant000000"}, saved[11:]...)
+	if want = append(want, "bee000000"); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+	if again := withNewAgents(got, live); !slices.Equal(again, got) {
+		t.Fatalf("with none new, %v became %v", got, again)
 	}
 }

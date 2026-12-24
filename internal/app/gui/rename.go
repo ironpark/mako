@@ -99,7 +99,7 @@ func nameDialog(a nameAsk) ggui.Widget {
 // sessionMenu gives a session's tab or sidebar row a context menu; a tab's
 // has Detach tab too. The rows are rebuilt whenever any session's title
 // changes, so the items are made only when the menu opens.
-func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) ggui.Widget {
+func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) *ui.ContextMenuWidget {
 	return ui.ContextMenuFunc(w, func() []ui.MenuEntry {
 		pin := T("Pin to top")
 		if m.pinned(id) {

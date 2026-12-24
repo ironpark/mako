@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -245,16 +246,18 @@ func sidebarPluginMenu(m *model, active *ggui.StateValue[string]) ggui.Widget {
 
 func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
 	order := sidebarOrder(m)
-	list := widget.Reorderable(order, func(block string) string { return block }, func(it widget.EachItem[string]) ggui.Widget {
-		block := signal.Peek(it.Value)
-		if block == sidebarPageInbox {
-			return inboxSidebarRow(m, sw)
-		}
-		return sidebarPageRow(m, block, active, sw)
-	}).Gap(2).Stretch()
 	long := ggui.Map(order, func(blocks []string) bool { return len(blocks) > 5 })
 	return widget.HugY(widget.Column(
 		widget.Box(ggui.View(long, func(long bool) ggui.Widget {
+			// Made for each branch: a Reorderable is not to be mounted twice.
+			pages := widget.Reorderable(order, func(block string) string { return block }, func(it widget.EachItem[string]) ggui.Widget {
+				block := signal.Peek(it.Value)
+				if block == sidebarPageInbox {
+					return inboxSidebarRow(m, sw)
+				}
+				return sidebarPageRow(m, block, active, sw)
+			}).Gap(2).Stretch()
+			list := surface.Widget(&dropPastEnd{pages})
 			if long {
 				return widget.Box(skin.Scroll(list)).MaxHeight(180)
 			}
@@ -262,6 +265,21 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 		})).Pad(6, 8),
 		hline(),
 	).Stretch())
+}
+
+// dropPastEnd paints list, a Reorderable, in a little more than its height.
+// ggui keeps a row dragged within the list and drops it after the rows whose
+// middles its own is below, so that without room past the end no row would
+// go after a last one as tall.
+type dropPastEnd struct{ list ggui.Widget }
+
+func (d *dropPastEnd) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(d.list, c, env)
+}
+
+func (d *dropPastEnd) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	r.Size.H++
+	dst.Paint(d.list, r)
 }
 
 // sidebarPageRow is the menu item of the plugin page named block.

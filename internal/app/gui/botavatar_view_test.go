@@ -117,7 +117,7 @@ func TestAgentRowRendersProfileBotAvatar(t *testing.T) {
 
 	// Full agentRow renders cleanly with the profile avatar beside the 2-line column.
 	detailedRow := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Column(agentRow(m, sess, false, "agy session", tag, "", false)).Stretch()
+		return widget.Column(agentRow(m, sess, agentRowKey{}, false, "agy session", tag, "", false)).Stretch()
 	}, ggui.Sz(300, 120))
 	defer detailedRow.Close()
 	dBtn, ok := detailedRow.Semantics().Find(ggui.RoleButton, "agy session")
@@ -125,7 +125,7 @@ func TestAgentRowRendersProfileBotAvatar(t *testing.T) {
 		t.Fatalf("expected agy session row button:\n%s", detailedRow.Semantics().String())
 	}
 	compactRow := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Column(agentRow(m, sess, false, "agy session", tag, "", true)).Stretch()
+		return widget.Column(agentRow(m, sess, agentRowKey{}, false, "agy session", tag, "", true)).Stretch()
 	}, ggui.Sz(300, 120))
 	defer compactRow.Close()
 	cBtn, ok := compactRow.Semantics().Find(ggui.RoleButton, "agy session")

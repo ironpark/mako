@@ -131,6 +131,7 @@ func (m *model) pinned(id string) bool { return slices.Contains(signal.Peek(m.Sp
 // togglePin pins a session to the top of the sidebar, or unpins it.
 func (m *model) togglePin(id string) {
 	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = toggled(l.Pinned, id); return l })
+	m.arrangeTabs()
 }
 
 // toggled is list with v taken out, or put at its end when it is not in

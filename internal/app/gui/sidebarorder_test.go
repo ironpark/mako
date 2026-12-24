@@ -63,3 +63,59 @@ func TestSidebarPagesDragIntoOrder(t *testing.T) {
 		t.Fatalf("Beta turned back on: %v", got)
 	}
 }
+
+// sidebarMenuProbe draws the menu of plugins' pages named titles, after
+// Needs you.
+func sidebarMenuProbe(t *testing.T, titles ...string) (*model, *ggui.Probe, func(n int)) {
+	t.Helper()
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	show := func(n int) {
+		var list []*protocol.PluginInfo
+		for _, title := range titles[:n] {
+			list = append(list, sidebarPlugin(title, title))
+		}
+		m.setPlugins(list)
+	}
+	show(len(titles))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return sidebarPluginMenu(m, m.chrome.SidebarPage) }, ggui.Sz(272, 400))
+	t.Cleanup(p.Close)
+	for range 3 {
+		p.Frame()
+	}
+	return m, p, show
+}
+
+// The menu scrolls from its sixth row on, whichever way the count crosses.
+func TestSidebarPagesCrossIntoScrolling(t *testing.T) {
+	titles := []string{"P1", "P2", "P3", "P4", "P5", "P6", "P7"}
+	_, p, show := sidebarMenuProbe(t, titles...)
+	for _, n := range []int{0, 5, 4, 5, 7, 1, 6, 0} {
+		show(n)
+		for range 3 {
+			p.Frame()
+		}
+		if got := len(p.FindAll(ggui.RoleButton)); got < min(n+1, 5) {
+			t.Fatalf("%d pages show %d rows:\n%s", n, got, p.Semantics().String())
+		}
+	}
+}
+
+// Rows as tall as each other still go last, dragged past the end.
+func TestSidebarPageDragsToTheEnd(t *testing.T) {
+	for _, titles := range [][]string{{"Alpha"}, {"Alpha", "Beta"}} {
+		m, p, _ := sidebarMenuProbe(t, titles...)
+		row := func(name string) ggui.Point {
+			f, ok := p.Semantics().Find(ggui.RoleButton, name)
+			if !ok {
+				t.Fatalf("no %s row", name)
+			}
+			return f.Rect.Center()
+		}
+		first := signal.Peek(sidebarOrder(m))
+		dragRow(t, p, row(T("Needs you")), row(titles[len(titles)-1]).Add(ggui.Pt(0, 30)))
+		if got, want := signal.Peek(sidebarOrder(m)), append(slices.Clone(first[1:]), first[0]); !slices.Equal(got, want) {
+			t.Fatalf("dragged to the end of %v: %v", first, got)
+		}
+	}
+}

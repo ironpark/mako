@@ -105,8 +105,7 @@ func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot 
 			return nil
 		}
 		st := newSidebarState(m)
-		sessions, _ := m.spaceWindowAgents(sw, m.spaceSections(st, idx), signal.Get(st.view).Sort)
-		return sessionIDs(sessions)
+		return m.spaceWindowAgents(st, sw, idx).ids()
 	})
 	if id, ok := agentAtSlot(ids, slot); ok {
 		m.spaceWindowSelectSession(sw, id)
