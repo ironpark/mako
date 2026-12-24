@@ -121,6 +121,7 @@ func (sw *spaceWindowState) peekLayoutKey() string {
 // of them to act on.
 var windowShortcuts = [...]string{
 	"close_tab",
+	"rename_session",
 	"toggle_chat",
 	"side_question",
 	"find_in_session",
@@ -202,6 +203,11 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 				if key, id := tab(); id != "" {
 					m.closeTabByShortcut(owner, sw, key, id)
 				}
+			}
+		case "rename_session":
+			return func() {
+				_, id := tab()
+				m.askRenameIn(owner, id)
 			}
 		case "toggle_chat":
 			return func() {
@@ -430,6 +436,9 @@ func (m *model) closeAllSecondaryWindows() {
 	clear(m.layout.paneOwners)
 	if _, ok := paneOfOwner(signal.Peek(m.overlays.Confirmation).Owner); ok {
 		signal.Set(m.overlays.Confirmation, confirmation{})
+	}
+	if signal.Peek(m.overlays.RenameOwner) != "" {
+		m.overlays.closeRename()
 	}
 	for id, sw := range maps.Clone(m.layout.spaceWindows) {
 		delete(m.layout.spaceWindows, id)
@@ -970,7 +979,8 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 // touching persisted layout data.
 func (m *model) returnPane(ref paneRef) {
 	delete(m.layout.paneOwners, ref)
-	// A confirmation asked in the pane's window goes with it.
+	// What was asked in the pane's window goes with it.
+	m.overlays.closeRenameIn(paneWindowOwner(ref))
 	if signal.Peek(m.overlays.Confirmation).Owner == paneWindowOwner(ref) {
 		signal.Set(m.overlays.Confirmation, confirmation{})
 	}
@@ -1085,6 +1095,7 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 		).Stretch(),
 		keyCaptureOverlayFor(m, owner),
 		// What is asked in this window, as killing its session, opens here.
+		renameDialogFor(m, owner),
 		confirmDialogFor(m, owner),
 	}
 	if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
@@ -1418,6 +1429,7 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 	if spaceID == "" {
 		return
 	}
+	m.overlays.closeRenameIn(spaceID)
 	if signal.Peek(m.overlays.Confirmation).Owner == spaceID {
 		signal.Set(m.overlays.Confirmation, confirmation{})
 	}
@@ -1624,6 +1636,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		folderPickerDialogFor(m, sw.spaceID),
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),
+		renameDialogFor(m, sw.spaceID),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
 		switchAgentDialogIn(m, sw.spaceID),

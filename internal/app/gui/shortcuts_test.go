@@ -41,6 +41,21 @@ func newShortcutsProbe(t *testing.T, m *model) *ggui.Probe {
 	return p
 }
 
+// tapInSettings scrolls the settings page down to the control labelled label,
+// if it is below the fold, and taps it.
+func tapInSettings(t *testing.T, p *ggui.Probe, label string) {
+	t.Helper()
+	for range 50 {
+		if r, ok := p.Find(label); ok && r.Rect.Size.W > 0 && r.Rect.Size.H > 0 {
+			p.Tap(label)
+			return
+		}
+		p.ScrollPixels(ggui.Pt(640, 400), ggui.Pt(0, -60), ggui.Mods{})
+		p.Frame()
+	}
+	t.Fatalf("%q does not scroll into view", label)
+}
+
 func TestShortcutsPrefsPersistenceAndNormalize(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 
@@ -160,11 +175,8 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 
-	p.Resize(ggui.Sz(1280, 1000)) // the rows tapped below all in view
-	p.Frame()
-
 	// Start recording Toggle sidebar shortcut.
-	p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
+	tapInSettings(t, p, Tf("Shortcut for %s", T("Toggle sidebar")))
 	if !m.isRecordingShortcut() {
 		t.Fatal("clicking shortcut button did not enter recording mode")
 	}
@@ -189,7 +201,7 @@ func TestShortcutsRecorderUI(t *testing.T) {
 
 	// Record a new chord that collides with Save file (cmd+s): should capture
 	// cmd+s without firing save, update the binding, and report conflict.
-	p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
+	tapInSettings(t, p, Tf("Shortcut for %s", T("Toggle sidebar")))
 	p.Key("cmd+s")
 	if m.isRecordingShortcut() {
 		t.Fatal("valid chord cmd+s did not finish recording")
@@ -209,7 +221,7 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	}
 
 	// Per-row Reset button restores the default chord.
-	p.Tap(Tf("Reset %s", T("Toggle sidebar")))
+	tapInSettings(t, p, Tf("Reset %s", T("Toggle sidebar")))
 	if !sameShortcutChord(m.shortcutChord("toggle_sidebar"), "cmd+b") {
 		t.Fatalf("per-row Reset did not restore default cmd+b, got %q", m.shortcutChord("toggle_sidebar"))
 	}
@@ -220,7 +232,7 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	// Recording again and pressing Backspace restores the default chord.
 	m.setShortcut("toggle_sidebar", "cmd+shift+b")
 	p.Frame()
-	p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
+	tapInSettings(t, p, Tf("Shortcut for %s", T("Toggle sidebar")))
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
 	if m.isRecordingShortcut() {
 		t.Fatal("Backspace did not exit recording")
@@ -344,7 +356,7 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		signal.Set(m.settings.Section, "shortcuts")
 		p := newShortcutsProbe(t, m)
 
-		p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
+		tapInSettings(t, p, Tf("Shortcut for %s", T("Toggle sidebar")))
 		if !m.isRecordingShortcut() {
 			t.Fatal("recorder did not start")
 		}

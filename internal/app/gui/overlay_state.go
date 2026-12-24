@@ -22,6 +22,7 @@ type overlayState struct {
 	SwitchAgent     *switchAgentState
 	PromoteWorktree *promoteWorktreeState
 	RenameOpen      *ggui.StateValue[bool]
+	RenameOwner     *ggui.StateValue[string] // "" for the main window, spaceID, or paneWindowOwner
 	RenameText      *ggui.StateValue[string]
 	RenameErr       *ggui.StateValue[string]
 	renaming        string // the session RenameOpen names
@@ -67,6 +68,7 @@ func newOverlayState() *overlayState {
 		SwitchAgent:     newSwitchAgentState(),
 		PromoteWorktree: newPromoteWorktreeState(),
 		RenameOpen:      ggui.State(false),
+		RenameOwner:     ggui.State(""),
 		RenameText:      ggui.State(""),
 		RenameErr:       ggui.State(""),
 		GoalOpen:        ggui.State(false),
@@ -95,8 +97,9 @@ func newOverlayState() *overlayState {
 
 // Rename & goal dialogs ------------------------------------------------------
 
-func (o *overlayState) openRename(id, currentName string) {
+func (o *overlayState) openRename(owner, id, currentName string) {
 	o.renaming = id
+	signal.Set(o.RenameOwner, owner)
 	signal.Set(o.RenameText, currentName)
 	signal.Set(o.RenameErr, "")
 	signal.Set(o.RenameOpen, true)
@@ -105,6 +108,13 @@ func (o *overlayState) openRename(id, currentName string) {
 func (o *overlayState) renameTarget() string { return o.renaming }
 
 func (o *overlayState) closeRename() { signal.Set(o.RenameOpen, false) }
+
+// closeRenameIn closes the rename dialog if it is the window owner's.
+func (o *overlayState) closeRenameIn(owner string) {
+	if signal.Peek(o.RenameOwner) == owner {
+		o.closeRename()
+	}
+}
 
 func (o *overlayState) openGoal(id, currentText string) {
 	o.goalSession = id

@@ -44,6 +44,7 @@ var BuiltinShortcutIDs = []string{
 	"new_session",
 	"close_tab",
 	"reopen_session",
+	"rename_session",
 	"save_file",
 	"command_palette",
 	"toggle_preview",

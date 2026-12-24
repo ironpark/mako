@@ -471,7 +471,7 @@ func workspaceHeader(m *model) ggui.Widget {
 			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func(ggui.UI) { m.resumeSession(id) }).Disabled(resuming))
 		}
 		menuEntries = append(menuEntries,
-			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }),
+			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }).Shortcut(chordLabel(m.shortcutChord("rename_session"))),
 		)
 		if ok, _ := m.canSwitchAgent(id); ok {
 			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func(ggui.UI) { m.askSwitchAgent(id, "") }))

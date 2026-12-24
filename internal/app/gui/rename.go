@@ -20,13 +20,20 @@ import (
 // menu, the header's menu or the palette. The name is kept by the daemon
 // of the session's node, so every window and `mako ls` show it.
 
-// askRename opens the rename dialog over a session.
-func (m *model) askRename(id string) {
-	s, ok := m.session(id)
-	if !ok {
+// askRename opens the rename dialog over a session, in the window the user
+// is in.
+func (m *model) askRename(id string) { m.askRenameIn(m.focusedWindow(), id) }
+
+// askRenameIn is askRename asking in the window owner. A tab that is no
+// session has no name to change, and a dialog already open there keeps what
+// has been typed.
+func (m *model) askRenameIn(owner, id string) {
+	if signal.Peek(m.overlays.RenameOpen) && signal.Peek(m.overlays.RenameOwner) == owner {
 		return
 	}
-	m.overlays.openRename(id, s.GetName())
+	if s, ok := m.session(id); ok {
+		m.overlays.openRename(owner, id, s.GetName())
+	}
 }
 
 // submitRename names the session the dialog is over; a blank name gives
@@ -57,9 +64,20 @@ func (m *model) submitRename() {
 	})
 }
 
-func renameDialog(m *model) ggui.Widget {
+func renameDialog(m *model) ggui.Widget { return renameDialogFor(m, "") }
+
+// renameDialogFor is the rename dialog of the window owner, open only when
+// it was asked for there.
+func renameDialogFor(m *model, owner string) ggui.Widget {
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(m.overlays.RenameOpen) && read.Get(m.overlays.RenameOwner) == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(m.overlays.RenameOwner) == owner {
+			turn.Set(m.overlays.RenameOpen, false)
+		}
+	})
 	return nameDialog(nameAsk{
-		Open: m.overlays.RenameOpen, Text: m.overlays.RenameText, Err: m.overlays.RenameErr,
+		Open: open, Text: m.overlays.RenameText, Err: m.overlays.RenameErr,
 		Title: T("Rename session"), Field: T("Session name"), Action: T("Rename"),
 		Placeholder: T("Its program's title, or its agent"), Submit: m.submitRename,
 	})
@@ -68,7 +86,7 @@ func renameDialog(m *model) ggui.Widget {
 // nameAsk is a dialog asking for a name: whether it is open, the name
 // typed, and why the last one was refused.
 type nameAsk struct {
-	Open                                    *ggui.StateValue[bool]
+	Open                                    ggui.Binding[bool]
 	Text, Err                               *ggui.StateValue[string]
 	Title, Field, Action, Placeholder, Note string
 	Label                                   string // over the field; "Name" when empty

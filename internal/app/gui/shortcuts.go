@@ -1266,6 +1266,8 @@ func (m *model) shortcutAction(id string) func() {
 		}
 	case reopenSessionAction:
 		return m.pressReopenSession
+	case "rename_session":
+		return func() { m.askRenameIn("", m.layout.peekActiveTab()) }
 	case "save_file":
 		return m.saveSelected
 	case "command_palette":
