@@ -1529,7 +1529,7 @@ self-hosted dedicated network: `ivnp.NewDedicatedNetwork("mesh_<net_id>", net_id
 (the handle IVNP keeps the router's identity under, so it follows the
 network ID alone), NTCP2 and SSU2. Desktops take the `dedicated` profile
 (1-hop exploratory tunnels, NetDB readiness at one known router, floodfill
-quorum 2) with `ParticipationContributor` (every desktop node is a
+quorum 1) with `ParticipationContributor` (every desktop node is a
 floodfill and transit relay); mobile daemons take the `client` profile
 (floodfill quorum 1, no transit) with `ParticipationClient` +
 `WithOutboundOnly()`. It
