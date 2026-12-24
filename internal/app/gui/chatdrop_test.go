@@ -343,7 +343,7 @@ func TestANewSessionWaitsForAPastedImage(t *testing.T) {
 	m.pasteOnLaunch(id, l, []byte("png 2"))
 	m.submitLaunch(id)
 	l.attach([]string{"/late.png"})
-	m.dropOnLaunch(l, []string{"/late.png"})
+	m.dropOnLaunch(id, l, []string{"/late.png"})
 	m.pasteOnLaunch(id, l, []byte("late"))
 	req := nextOpen(t, p, opened)
 	files := signal.Peek(l.Form).Attached
@@ -384,8 +384,8 @@ func TestAFolderDroppedOnANewSessionIsItsProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, node := range []string{"local", "studio"} {
-		_, l := m.newLaunch(newSession{NodeID: node, Project: "/work", Agent: "claude"})
-		m.dropOnLaunch(l, []string{dir, file})
+		id, l := m.newLaunch(newSession{NodeID: node, Project: "/work", Agent: "claude"})
+		m.dropOnLaunch(id, l, []string{dir, file})
 		f, here := signal.Peek(l.Form), node == "local"
 		if !slices.Equal(f.Attached, []string{file}) || f.Project != pick(here, dir, "/work") || (signal.Peek(l.Err) == "") != here {
 			t.Fatalf("on %s: attached %q, project %q, error %q", node, f.Attached, f.Project, signal.Peek(l.Err))

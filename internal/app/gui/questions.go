@@ -109,6 +109,7 @@ const keyedPrefix = "form:"
 // under header.
 func answerTerminal(m *model, id string, header ggui.Widget) ggui.Widget {
 	term := newTerminalView(m.sessions.connOf(id), m.termStyle, false).
+		OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 		OnRiskyPaste(m.confirmPaste).
 		OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
 	// A second view of the session's terminal, smaller than its pane's:

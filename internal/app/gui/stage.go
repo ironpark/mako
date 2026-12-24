@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -38,26 +39,27 @@ func (m *model) onThisMachine(node string) bool { return m.sessions.onThisMachin
 // be sent, and a toast says what could not.
 func (m *model) handOver(id string, paths []string, done func([]string)) {
 	s, ok := m.session(id)
-	if !ok {
-		return
-	}
-	paths = m.keepScreenshots(paths)
-	if len(paths) == 0 {
+	if !ok || len(paths) == 0 {
 		return
 	}
 	node := s.GetNodeId()
-	if m.onThisMachine(node) {
-		done(paths)
-		return
-	}
-	m.sendFiles(node, paths, func(sent []string, err error) {
-		if err != nil {
-			where := nodeName(m.sessions.peekNodes(), node)
-			m.toaster.Push(ui.Toast(Tf("Could not send to %s", where), err.Error()).Destructive())
+	m.keepScreenshots(paths, func(paths []string, _ bool) {
+		if len(paths) == 0 {
+			return
 		}
-		if len(sent) > 0 {
-			done(sent)
+		if m.onThisMachine(node) {
+			done(paths)
+			return
 		}
+		m.sendFiles(node, paths, func(sent []string, err error) {
+			if err != nil {
+				where := nodeName(m.sessions.peekNodes(), node)
+				m.toaster.Push(ui.Toast(Tf("Could not send to %s", where), err.Error()).Destructive())
+			}
+			if len(sent) > 0 {
+				done(sent)
+			}
+		})
 	})
 }
 
@@ -225,37 +227,170 @@ func saveImage(png []byte, keep []string) (string, error) {
 // it: the window may read it, an agent may not, and macOS soon removes it.
 func screenshotDir() string { return filepath.Join(os.TempDir(), "TemporaryItems") }
 
-// keepScreenshots is paths with the files of floating thumbnails replaced by
-// copies an agent can read. One that cannot be copied is left out, which a
-// toast says.
-func (m *model) keepScreenshots(paths []string) []string {
-	kept := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if strings.HasPrefix(p, screenshotDir()+string(filepath.Separator)) {
-			held, err := copyToClipboardDir(p, m.sessions.attachedFiles())
-			if err != nil {
-				m.toaster.Push(ui.Toast(T("Could not copy the file"), err.Error()).Destructive())
-				continue
-			}
-			p = held
-		}
-		kept = append(kept, p)
+// isFloatingScreenshot reports whether path lies inside macOS's
+// $TMPDIR/TemporaryItems folder, matching both the raw and symlink-resolved
+// temp root (e.g. /var vs /private/var) even when the leaf has already gone
+// or is itself a symlink.
+func isFloatingScreenshot(path string) bool {
+	clean := filepath.Clean(path)
+	rawRoot := screenshotDir()
+	if clean != rawRoot && pathscope.Within(clean, rawRoot) {
+		return true
 	}
-	return kept
+	resolvedTemp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return false
+	}
+	resolvedRoot := filepath.Join(resolvedTemp, "TemporaryItems")
+	if resolvedRoot != rawRoot && clean != resolvedRoot && pathscope.Within(clean, resolvedRoot) {
+		return true
+	}
+	// Resolve symlinks on the parent directory (never the leaf itself, so a
+	// symlink leaf inside TemporaryItems is still caught and rejected).
+	resolvedPath := filepath.Join(resolveExistingAncestor(filepath.Dir(clean)), filepath.Base(clean))
+	return resolvedPath != resolvedRoot && pathscope.Within(resolvedPath, resolvedRoot)
 }
 
-// copyToClipboardDir copies the file at path to where pasted images are
-// kept, and for as long, and returns the copy's path.
-func copyToClipboardDir(path string, keep []string) (string, error) {
-	src, err := os.Open(path)
+// resolveExistingAncestor resolves symlinks on the longest existing prefix of
+// path, preserving any trailing non-existent components.
+func resolveExistingAncestor(path string) string {
+	cur := filepath.Clean(path)
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolved}, tail...)
+			return filepath.Join(parts...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(path)
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
+}
+
+// cleanCopyExt returns filepath.Ext(path) without '*' so os.CreateTemp never
+// treats part of the extension as its random wildcard.
+func cleanCopyExt(path string) string {
+	ext := filepath.Ext(path)
+	if strings.Contains(ext, "*") {
+		ext = strings.ReplaceAll(ext, "*", "")
+	}
+	if ext == "." {
+		return ""
+	}
+	return ext
+}
+
+// openScreenshotSource opens a regular file dropped from TemporaryItems on the
+// UI goroutine so the open file descriptor survives macOS unlinking the
+// thumbnail capture before the background copy finishes. Directories are left
+// alone (isDir=true); symlinks and special files are rejected.
+func openScreenshotSource(path string) (src *os.File, isDir bool, err error) {
+	info, err := os.Lstat(path)
 	if err != nil {
-		return "", err
+		return nil, false, err
 	}
-	defer src.Close()
-	if err := clearClipboard(keep); err != nil {
-		return "", err
+	if info.IsDir() {
+		return nil, true, nil
 	}
-	dst, err := os.CreateTemp(clipboardDir(), pastedPrefix+time.Now().Format("20060102-150405-*")+filepath.Ext(path))
+	if !info.Mode().IsRegular() {
+		return nil, false, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if fi, err := f.Stat(); err != nil {
+		_ = f.Close()
+		return nil, false, err
+	} else if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, false, errors.New("not a regular file")
+	}
+	return f, false, nil
+}
+
+// keepScreenshots replaces files dropped from floating screenshot thumbnails
+// with copies an agent can read, preserving order. Each source is opened
+// synchronously so it survives macOS unlinking the original, while copying
+// runs off the UI goroutine. Ordinary paths take a synchronous fast path.
+func (m *model) keepScreenshots(paths []string, done func(kept []string, failed bool)) {
+	type pendingCopy struct {
+		slot int
+		src  *os.File
+		ext  string
+	}
+	slots := make([]string, len(paths))
+	var pending []pendingCopy
+	failed := false
+	for i, p := range paths {
+		if !isFloatingScreenshot(p) {
+			slots[i] = p
+			continue
+		}
+		src, isDir, err := openScreenshotSource(p)
+		if isDir {
+			slots[i] = p
+			continue
+		}
+		if err != nil {
+			failed = true
+			m.toaster.Push(ui.Toast(T("Could not copy the file"), err.Error()).Destructive())
+			continue
+		}
+		pending = append(pending, pendingCopy{slot: i, src: src, ext: cleanCopyExt(p)})
+	}
+	if len(pending) == 0 {
+		var kept []string
+		for _, p := range slots {
+			if p != "" {
+				kept = append(kept, p)
+			}
+		}
+		done(kept, failed)
+		return
+	}
+	keep := m.sessions.attachedFiles()
+	go func() {
+		defer func() {
+			for _, item := range pending {
+				_ = item.src.Close()
+			}
+		}()
+		var copyErrs []error
+		if err := clearClipboard(keep); err != nil {
+			copyErrs = append(copyErrs, err)
+		} else {
+			for _, item := range pending {
+				held, err := copyOpenFileToClipboardDir(item.src, item.ext)
+				if err != nil {
+					copyErrs = append(copyErrs, err)
+					continue
+				}
+				slots[item.slot] = held
+			}
+		}
+		kept := make([]string, 0, len(slots))
+		for _, p := range slots {
+			if p != "" {
+				kept = append(kept, p)
+			}
+		}
+		m.post(func() {
+			for _, err := range copyErrs {
+				m.toaster.Push(ui.Toast(T("Could not copy the file"), err.Error()).Destructive())
+			}
+			done(kept, failed || len(copyErrs) > 0)
+		})
+	}()
+}
+
+// copyOpenFileToClipboardDir streams an already-opened screenshot/recording
+// into clipboardDir with ext preserved and returns the copy's path.
+func copyOpenFileToClipboardDir(src *os.File, ext string) (string, error) {
+	dst, err := os.CreateTemp(clipboardDir(), pastedPrefix+time.Now().Format("20060102-150405-*")+ext)
 	if err != nil {
 		return "", err
 	}

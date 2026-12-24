@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -34,11 +35,22 @@ func TestAScreenshotDraggedFromItsThumbnailIsCopied(t *testing.T) {
 
 	var chat []string
 	m.handOver("s", dropped, func(paths []string) { chat = paths })
-	p.Frame()
-	_, l := m.newLaunch(newSession{NodeID: "local", Project: "/work", Agent: "claude"})
-	m.dropOnLaunch(l, dropped)
-	if err := os.RemoveAll(dir); err != nil { // as macOS does
-		t.Fatal(err)
+	id, l := m.newLaunch(newSession{NodeID: "local", Project: "/work", Agent: "claude"})
+	m.dropOnLaunch(id, l, dropped)
+	// On Unix (including macOS), remove originals immediately after drop: the
+	// open file descriptors must survive until the background copies complete.
+	if runtime.GOOS != "windows" {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probeUntil(t, p, "copies attached", func() bool {
+		return len(chat) == 3 && len(signal.Peek(l.Form).Attached) == 3 && l.pasting == 0
+	})
+	if runtime.GOOS == "windows" {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for where, got := range map[string][]string{"chat": chat, "new session": signal.Peek(l.Form).Attached} {
@@ -54,5 +66,63 @@ func TestAScreenshotDraggedFromItsThumbnailIsCopied(t *testing.T) {
 				t.Errorf("%s: the copy of %s holds %q, %v", where, was, data, err)
 			}
 		}
+	}
+}
+
+// On macOS, $TMPDIR is under /var/folders while resolved paths start with
+// /private/var/folders. Symlink-aliased temp roots must still match, and
+// symlinks or folders inside TemporaryItems must not leak or fail as copies.
+func TestFloatingScreenshotSymlinkAliasAndGuards(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink temp alias test is unix-specific")
+	}
+	m, _ := launchTestModel(t)
+	realTmp := t.TempDir()
+	aliasTmp := filepath.Join(t.TempDir(), "tmp-link")
+	if err := os.Symlink(realTmp, aliasTmp); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, aliasTmp)
+	}
+	p := probed(t, m)
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/work"}})
+
+	realCapDir := filepath.Join(realTmp, "TemporaryItems", "NSIRD_screencaptureui_alias")
+	if err := os.MkdirAll(realCapDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realShot := filepath.Join(realCapDir, "shot.png")
+	if err := os.WriteFile(realShot, []byte("pixels"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escapeLink := filepath.Join(realCapDir, "escape.png")
+	if err := os.Symlink(outside, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(realCapDir, "folder")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	m.handOver("s", []string{realShot, escapeLink, subDir}, func(paths []string) { got = paths })
+	probeUntil(t, p, "alias copy attached", func() bool { return len(got) == 2 })
+	if filepath.Dir(got[0]) != clipboardDir() {
+		t.Fatalf("resolved real-path screenshot was not copied: %q", got[0])
+	}
+	if got[1] != subDir {
+		t.Fatalf("directory inside TemporaryItems = %q, want %q", got[1], subDir)
+	}
+	if data, err := os.ReadFile(got[0]); err != nil || string(data) != "pixels" {
+		t.Fatalf("copied data = %q, %v", data, err)
+	}
+	if ext := cleanCopyExt("weird.*png"); ext != ".png" {
+		t.Fatalf("cleanCopyExt = %q, want .png", ext)
 	}
 }

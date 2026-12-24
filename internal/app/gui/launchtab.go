@@ -129,10 +129,10 @@ func (l *launchState) attachments(m *model) attachments {
 	}
 }
 
-// dropOnLaunch takes what is dropped on new session's tab, at paths on this
+// dropOnLaunch takes what is dropped on new session's tab id, at paths on this
 // machine: files go with the first prompt, and a folder is where the
 // session works, when it starts on this machine.
-func (m *model) dropOnLaunch(l *launchState, paths []string) {
+func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 	if signal.Peek(l.Starting) {
 		return
 	}
@@ -149,9 +149,27 @@ func (m *model) dropOnLaunch(l *launchState, paths []string) {
 			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
 		}
 	}
-	if files = m.keepScreenshots(files); len(files) > 0 {
-		l.attach(files)
+	if len(files) == 0 {
+		return
 	}
+	l.pasting++
+	m.keepScreenshots(files, func(kept []string, failed bool) {
+		l.pasting--
+		if m.sessions.peekLaunch(id) != l {
+			return // closed meanwhile
+		}
+		if len(kept) > 0 {
+			signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, kept); return f })
+		}
+		if !l.submitPasted || (!failed && l.pasting > 0) {
+			return
+		}
+		l.submitPasted = false
+		signal.Set(l.Starting, false)
+		if !failed {
+			m.submitLaunch(id)
+		}
+	})
 }
 
 // pasteOnLaunch attaches png, an image pasted in new session's tab id, once
@@ -214,8 +232,8 @@ func launchView(m *model, id string) ggui.Widget {
 			signal.Set(l.Err, T("Only files on this computer can be attached to a new session."))
 			return
 		}
-		m.dropOnLaunch(l, []string{d.Path})
-	}, func(paths []string) { m.dropOnLaunch(l, paths) })
+		m.dropOnLaunch(id, l, []string{d.Path})
+	}, func(paths []string) { m.dropOnLaunch(id, l, paths) })
 }
 
 // launchBox is the box a new session starts from: where it runs over the
