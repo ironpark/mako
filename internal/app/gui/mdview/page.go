@@ -47,6 +47,7 @@ var markdown = goldmark.New(goldmark.WithExtensions(
 	extension.Footnote,
 	emoji.Emoji,
 	mathSyntax{},
+	drawnRules{},
 ))
 
 type doubleTildeStrikethrough struct{}
@@ -156,6 +157,8 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		return r.wrapLinks(rt, hasLink)
 	case *ast.ThematicBreak:
 		return hline()
+	case *drawnRule:
+		return r.drawnRule(n)
 	case *ast.FencedCodeBlock:
 		return r.code(n, string(n.Language(r.src)))
 	case *ast.CodeBlock:
