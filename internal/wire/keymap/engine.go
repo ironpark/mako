@@ -487,6 +487,38 @@ func isBuiltinBindingSource(source string) bool {
 	return source == "default" || source == "secondary"
 }
 
+// BindingOf is the first normal-mode binding whose keys run action: one whose
+// keys another binding takes, as a user's does a default's, is passed over.
+func (km ResolvedKeymap) BindingOf(action string) (ResolvedBinding, bool) {
+	for _, b := range km.Bindings {
+		if b.Action == action && km.reaches(b) {
+			return b, true
+		}
+	}
+	return ResolvedBinding{}, false
+}
+
+// UserBinds reports whether the user, rather than a built-in default, has
+// bound seq in normal mode, or a longer sequence starting with it.
+func (km ResolvedKeymap) UserBinds(seq Sequence) bool {
+	return slices.ContainsFunc(km.Bindings, func(b ResolvedBinding) bool {
+		return !isBuiltinBindingSource(b.Source) &&
+			(b.parsed.SameOn(seq, km.Platform) || b.parsed.HasPrefixOn(seq, km.Platform))
+	})
+}
+
+// reaches reports whether pressing b's keys in normal mode runs its action.
+func (km ResolvedKeymap) reaches(b ResolvedBinding) bool {
+	steps := b.parsed.Steps
+	for n := 1; n < len(steps); n++ {
+		if _, _, taken := matchBindings(km.Bindings, Sequence{Steps: steps[:n]}, km.Platform); taken {
+			return false
+		}
+	}
+	_, exact, ok := matchBindings(km.Bindings, b.parsed, km.Platform)
+	return ok && exact.Action == b.Action
+}
+
 func matchBindings(bindings []ResolvedBinding, cand Sequence, platform string) (hasPrefix bool, exact ResolvedBinding, hasExact bool) {
 	hasUserPrefix := false
 	for _, b := range bindings {

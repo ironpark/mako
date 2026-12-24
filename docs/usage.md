@@ -437,6 +437,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
+- **Agents by number.** ⌘1 to ⌘9 (Ctrl on Linux and Windows) go to the
+  agents in the sidebar's list, counted from the top as it is sorted,
+  grouped and filtered; each row shows its shortcut. Sort by name to keep
+  the numbers from moving with activity. Change the keys in **Settings ▸
+  Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.
@@ -1589,7 +1594,9 @@ mako.every("5m", async () => {
 
 - **Command Palette & Shortcuts.** Custom actions appear under `Action: …` in
   the desktop Command Palette (`⌘K`) and can also be bound in `$MAKO_HOME/gui.json`
-  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`.
+  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`. A `shortcut`
+  in `actions.js` comes before a built-in default on the same chord, and after
+  anything `gui.json` binds to it.
 - **Cross-device prompts.** `await mako.input(...)` and `await mako.pick(...)`
   open in the Command Palette of every connected client (including paired mesh
   peers); the first device to answer resumes QuickJS execution and dismisses the
