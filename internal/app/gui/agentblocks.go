@@ -35,7 +35,9 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 		defs = append(defs, blockDef{Name: name, Title: label, Chrome: chromePanel, Icon: "bot",
 			Build: func(m *model, _ map[string]any, at blockPlace) blockView {
 				return treeBlockView(m, name, origin, title, "", nil, at)
-			}})
+			},
+			// It is laid over the document, not in it, so the daemon closes it.
+			OnClose: func(m *model, _ *layoutdoc.Node) { m.blockEvent(name, "", "", protocol.UiClose, "", nil) }})
 	}
 	m.layout.blocks.replaceOf("agent:", defs)
 	// The window is laid out again only as a block comes, goes or moves:

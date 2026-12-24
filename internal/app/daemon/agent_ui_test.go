@@ -366,3 +366,24 @@ func FuzzAgentBlockSession(f *testing.F) {
 		}
 	})
 }
+
+// Closing a block's panel in the window closes the block, whether or not a
+// node of it sends anything, and tells the agent nothing it must answer.
+func TestTheUserClosesABlock(t *testing.T) {
+	l := newLayoutDaemon(t)
+	if _, why := l.call(t, toolShowUI, map[string]any{"id": "note", "tree": map[string]any{"kind": "text", "text": "Hi"}}); why != "" {
+		t.Fatal(why)
+	}
+	if _, err := l.d.agentUIEvent(&protocol.BlockEvent{Block: agentstore.Name(l.s.ID(), "note"), Kind: protocol.UiClose}); err != nil {
+		t.Fatal(err)
+	}
+	if list := l.d.agentUI.List(); len(list) != 0 {
+		t.Fatalf("still shown: %v", list)
+	}
+	if read := callProjectTool[readMessagesResult](t, l.cs, "read_messages", map[string]any{}); len(read.Messages) != 0 {
+		t.Fatalf("%v", read.Messages)
+	}
+	if _, why := l.call(t, toolShowUI, map[string]any{"id": "note", "tree": map[string]any{"kind": "text", "text": "Again"}}); why != "" {
+		t.Fatalf("its ID is not free again: %s", why)
+	}
+}
