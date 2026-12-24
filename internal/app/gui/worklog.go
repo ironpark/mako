@@ -259,13 +259,32 @@ func repeatedCalls(m *model, id string, state *chatState, r workRow, before, aft
 }
 
 func singleCall(m *model, id string, state *chatState, msg *protocol.ChatMessage, tile ggui.Widget) callFold {
+	var row callFold
 	switch msg.GetKind() {
 	case protocol.ToolShell:
-		return shellRow(m, id, state, msg, tile)
+		row = shellRow(m, id, state, msg, tile)
 	case protocol.ToolSearch:
-		return searchRow(m, id, state, msg, tile)
+		row = searchRow(m, id, state, msg, tile)
+	default:
+		row = plainRow(m, id, state, msg, tile)
 	}
-	return plainRow(m, id, state, msg, tile)
+	images := msg.GetImages()
+	if len(images) == 0 {
+		return row
+	}
+	// What the call gave back to look at, a screenshot say, shows without
+	// unfolding the row.
+	card := row.body
+	row.body = func() ggui.Widget {
+		return widget.Column(workImages(m, id, images), card()).Stretch()
+	}
+	return row
+}
+
+// workImages are a row's images, set in under its name.
+func workImages(m *model, id string, images []string) ggui.Widget {
+	info, _ := m.session(id)
+	return widget.Box(chatImages(m, info.GetNodeId(), images, nil)).Pad(2, 0, 4, workTileSize+10)
 }
 
 // workLook is a call's tile: its glyph and hue.
@@ -435,8 +454,13 @@ func readRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 		in := toolArgs(msg)
 		p := agent.Str(in, "path")
 		tap := func() { signal.Set(shown, pick(signal.Peek(shown) == i, -1, i)) }
+		// The image as it was when read, if the log holds it: the file may
+		// have changed since.
+		images = append(images, msg.GetImages()...)
 		if isImage(p) && !msg.GetError() {
-			images = append(images, resolvePath(info.GetProject(), p))
+			if len(msg.GetImages()) == 0 {
+				images = append(images, resolvePath(info.GetProject(), p))
+			}
 			tap = func() { host.openLiteralPath(p, 0) }
 		}
 		spans := []widget.TextSpan{}
@@ -457,7 +481,7 @@ func readRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
 	if len(images) > 0 {
-		head = widget.Column(head, widget.Box(chatImages(m, info.GetNodeId(), images, nil)).Pad(2, 0, 4, 36)).Stretch()
+		head = widget.Column(head, workImages(m, id, images)).Stretch()
 	}
 	open := ggui.Map(shown, func(i int) bool { return i >= 0 })
 	return widget.Column(head, reveal(open, func() ggui.Widget {
