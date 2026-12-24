@@ -123,6 +123,10 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// SidebarSplit is how tall the sidebar's projects are over its
 	// agents, as last dragged.
 	SidebarSplit float64 `json:"sidebar_split,omitempty"`
+	// SidebarOrder is the order the sidebar's pages were dragged into, by
+	// block name. It keeps the names of pages not shown now, so a plugin
+	// turned back on returns to its place.
+	SidebarOrder []string `json:"sidebar_order,omitempty"`
 	// How the sidebar lists agents: grouped (agentGroups), sorted
 	// (agentSorts), on one line each when compact, and only those of a
 	// status (agentFilters), "" for all.
@@ -130,6 +134,9 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	AgentSort    string `json:"agent_sort"`
 	AgentCompact bool   `json:"agent_compact,omitempty"`
 	AgentFilter  string `json:"agent_filter,omitempty"`
+	// AgentOrder is the order the agents were dragged into, by session ID,
+	// for the sort that keeps it.
+	AgentOrder []string `json:"agent_order,omitempty"`
 	// ProjectMachine filters the sidebar's project list to a single machine
 	// by node ID; "" shows projects on every machine.
 	ProjectMachine string `json:"project_machine,omitempty"`

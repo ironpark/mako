@@ -593,7 +593,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 				if g == nil {
 					g = root.groups()[0]
 				}
-				at = slices.Index(g.Tabs, g.Active) + 1
+				at = m.newTabPlace(g, tabID)
 			}
 			g.insert(tabID, at)
 		}
@@ -1845,6 +1845,7 @@ func (m *model) spaceWindowAgents(sw *spaceWindowState, groups []sessionGroup, s
 }
 
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
+	drags := agentDrags{}
 	return ggui.Reactive(func() ggui.Widget {
 		m.sessions.unread()
 		set := m.spaces()
@@ -1922,8 +1923,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				if sel {
 					rowW = widget.Box(btn).Fill(skin.SidebarSel).Radius(8)
 				}
-				rows = append(rows, sessionDrag(m, rowW, sid))
+				rows = append(rows, rowW)
 			}
+			rows = []ggui.Widget{agentOrderRows(m, drags.of(""), sessionIDs(sessions), rows, func(string) bool { return true }, m.arrangeAgents)}
 		}
 		list := skin.Scroll(widget.Padding(widget.Column(rows...).Gap(1).Stretch(), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()

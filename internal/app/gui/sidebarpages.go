@@ -244,58 +244,105 @@ func sidebarPluginMenu(m *model, active *ggui.StateValue[string]) ggui.Widget {
 }
 
 func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
+	order := sidebarOrder(m)
+	list := widget.Reorderable(order, func(block string) string { return block }, func(it widget.EachItem[string]) ggui.Widget {
+		block := signal.Peek(it.Value)
+		if block == sidebarPageInbox {
+			return inboxSidebarRow(m, sw)
+		}
+		return sidebarPageRow(m, block, active, sw)
+	}).Gap(2).Stretch()
+	long := ggui.Map(order, func(blocks []string) bool { return len(blocks) > 5 })
+	return widget.HugY(widget.Column(
+		widget.Box(ggui.View(long, func(long bool) ggui.Widget {
+			if long {
+				return widget.Box(skin.Scroll(list)).MaxHeight(180)
+			}
+			return list
+		})).Pad(6, 8),
+		hline(),
+	).Stretch())
+}
+
+// sidebarPageRow is the menu item of the plugin page named block.
+func sidebarPageRow(m *model, block string, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		plugins := signal.Get(m.plugins.List)
-		all := allSidebarPages(plugins)
-		pages := sidebarPluginBlocks(plugins)
-		cur := ""
-		if active != nil {
-			cur = signal.Get(active)
+		pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Get(m.plugins.List)), block)
+		if !ok {
+			return widget.EmptyBox()
 		}
-		if cur != "" {
-			if _, ok := findSidebarPage(all, cur); !ok {
-				cur = ""
+		selected := active != nil && signal.Get(active) == block
+		iconCol := pick[color.Color](selected, skin.AccentBright, skin.Muted)
+		textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
+		weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
+		item := ui.ButtonWith(widget.Row(
+			pluginIcon(pg.Icon).Size(14).Color(iconCol),
+			widget.Expanded(widget.Text(pg.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
+		).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
+			if active == nil {
+				return
 			}
-		}
-		rows := make([]ggui.Widget, 0, len(pages)+1)
-		rows = append(rows, inboxSidebarRow(m, sw))
-		for _, pg := range pages {
-			p := pg
-			selected := cur == p.Block
-			iconCol := pick[color.Color](selected, skin.AccentBright, skin.Muted)
-			textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
-			weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
-			item := ui.ButtonWith(widget.Row(
-				pluginIcon(p.Icon).Size(14).Color(iconCol),
-				widget.Expanded(widget.Text(p.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
-			).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
-				if active == nil {
-					return
-				}
-				if turn.Peek(active) == p.Block {
-					turn.Set(active, "")
-				} else {
-					if sw == nil {
-						m.settings.leaveSettings()
-					}
-					turn.Set(active, p.Block)
-				}
-			}).Ghost().Pad(6, 10).Radius(7).Name(p.Title)
-			var row ggui.Widget = item
-			if selected {
-				row = widget.Box(item).Fill(skin.SidebarSel).Radius(7)
+			if turn.Peek(active) == block {
+				turn.Set(active, "")
+				return
 			}
-			rows = append(rows, row)
+			if sw == nil {
+				m.settings.leaveSettings()
+			}
+			turn.Set(active, block)
+		}).Ghost().Pad(6, 10).Radius(7).Name(pg.Title)
+		if selected {
+			return widget.Box(item).Fill(skin.SidebarSel).Radius(7)
 		}
-		list := ggui.Widget(widget.Column(rows...).Gap(2).Stretch())
-		if len(rows) > 5 {
-			list = widget.Box(skin.Scroll(list)).MaxHeight(180)
-		}
-		return widget.HugY(widget.Column(
-			widget.Box(list).Pad(6, 8),
-			hline(),
-		).Stretch())
+		return item
 	})
+}
+
+// sidebarOrder binds the block names of the sidebar's pages in the order
+// shown, for the menu that reorders them.
+func sidebarOrder(m *model) ggui.Binding[[]string] {
+	return ggui.Bind(func(read ggui.Read) []string {
+		pages := allSidebarPages(read.Get(m.plugins.List))
+		blocks := make([]string, len(pages))
+		for i, pg := range pages {
+			blocks[i] = pg.Block
+		}
+		return orderBlocks(blocks, read.Get(m.Prefs).SidebarOrder)
+	}, func(turn ggui.UI, shown []string) {
+		turn.Update(m.Prefs, func(p prefs) prefs {
+			p.SidebarOrder = mergeOrder(p.SidebarOrder, shown)
+			return p
+		})
+	})
+}
+
+// orderBlocks returns blocks in the order saved has them, those it lacks
+// after the rest.
+func orderBlocks(blocks, saved []string) []string {
+	out := slices.Clone(blocks)
+	rank := func(b string) int {
+		if i := slices.Index(saved, b); i >= 0 {
+			return i
+		}
+		return len(saved)
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(rank(a), rank(b)) })
+	return out
+}
+
+// mergeOrder is saved with the names in shown put in shown's order, those it
+// lacks last. The rest of saved, as of plugins turned off, stay in place.
+func mergeOrder(saved, shown []string) []string {
+	out := make([]string, 0, len(saved)+len(shown))
+	rest := shown
+	for _, b := range saved {
+		if !slices.Contains(shown, b) {
+			out = append(out, b)
+		} else if len(rest) > 0 {
+			out, rest = append(out, rest[0]), rest[1:]
+		}
+	}
+	return append(out, rest...)
 }
 
 // renderSidebarPageView renders pg into the central workspace area for sw (or

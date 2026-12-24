@@ -1376,6 +1376,8 @@ var catalogKo = gguii18n.Catalog{
 		"Group agents by status":                                                                             "에이전트를 상태별로 묶기",
 		"Recent activity":                                                                                    "최근 활동순",
 		"Status, waiting first":                                                                              "상태순 (대기 먼저)",
+		"Your order":                                                                                         "내 순서",
+		"Yours":                                                                                              "내 순서",
 		"Idle":                                                                                               "쉬는 중",
 		"Triangle":                                                                                           "삼각형",
 		"Triangle, turned":                                                                                   "삼각형 45°",

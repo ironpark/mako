@@ -840,13 +840,6 @@ func (s *dropShade) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.StrokeRoundRect(area, 8, 1.5, s.border)
 }
 
-// sessionDrag lets a sidebar row be dragged into a pane like a tab.
-func sessionDrag(m *model, w ggui.Widget, id string) ggui.Widget {
-	return widget.DragSource(w, tabDrag{ID: id}).
-		OnDragStart(func() { m.layout.startSessionDrag() }).
-		OnDragEnd(func(bool) { m.endDrag() })
-}
-
 // tabBarDrag lets a tab in a pane's tab bar be dragged while lifting it out
 // of the bar so only its floating preview follows the pointer.
 func tabBarDrag(m *model, w ggui.Widget, id string) ggui.Widget {
