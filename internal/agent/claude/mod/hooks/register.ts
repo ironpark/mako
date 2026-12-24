@@ -17,6 +17,10 @@ import type { Register } from 'claude-code'
 //    Claude Code's inline ghost text suggestions to Mako's composer, clearing
 //    them on prompt.submit and turn.start.
 
+// 6. Follow-ups: a prompt typed while a turn runs goes into that turn, even
+//    with Claude Code's own queue key. Mako's follow-up setting may have it
+//    held for the next turn instead, which this does.
+
 // The pieces gathered between sends, at most this long apart.
 const BATCH_MS = 60
 
@@ -42,6 +46,10 @@ type PollResponse = {
 type SidePollResponse = {
   id?: number
   prompt?: string
+}
+
+type FollowUpResponse = {
+  queue?: boolean
 }
 
 type StatusResponse = {
@@ -535,6 +543,40 @@ async function fetchMakoStatus($: any, creds: Creds): Promise<string> {
   }
 }
 
+// queuesFollowUp asks the daemon whether a prompt sent into a running turn is
+// held for the next one. other is whether it was sent with the queue key.
+async function queuesFollowUp($: any, other: boolean): Promise<boolean> {
+  const creds = await currentCreds($)
+  if (!creds) {
+    return false
+  }
+  const res = await $.http.fetch('http://mako/follow-up', {
+    method: 'POST',
+    body: JSON.stringify({ session: creds.session, token: creds.token, other }),
+    socketPath: creds.socket,
+  })
+  return res.ok && (JSON.parse(res.text || '{}') as FollowUpResponse).queue === true
+}
+
+// queueForNextTurn submits text again, to wait until the running turn is over.
+// The prompt it stands in for is dropped, which gives its text back to the
+// prompt box: it is taken out again, less anything typed since. Text the
+// session does not take in the end returns to the box.
+function queueForNextTurn($: any, text: string) {
+  const restore = () => $.prompt.fill({ text, mode: 'append' })
+  // A submit made while the prompt.submit hook runs is refused.
+  $.clock.after(50, async () => {
+    $.prompt.submit({ text, asUser: true }).then(
+      (result: any) => (result?.drop === undefined ? undefined : restore()),
+      restore,
+    )
+    const box = await $.prompt.read()
+    if (box.text.startsWith(text)) {
+      await $.prompt.fill({ text: box.text.slice(text.length), mode: 'replace' })
+    }
+  })
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const creds = await readCreds($)
@@ -596,7 +638,19 @@ export const register: Register = on => {
   // fail, the prompt goes on as the hook would have sent it.
   on('prompt.submit', async ($, e, next) => {
     await clearSuggestion($).catch(() => undefined)
-    return next(e)
+    const isTyped = e.origin?.kind === 'composer' || e.origin?.kind === 'bridge'
+    if (!isTyped || !e.turnId || e.command || e.isMeta) {
+      return next(e)
+    }
+    if (!(await queuesFollowUp($, e.wait).catch(() => false))) {
+      return next(e)
+    }
+    if (e.attachments?.length) {
+      $.ui.toast('Messages with attachments cannot be queued; sent now')
+      return next(e)
+    }
+    queueForNextTurn($, e.text)
+    return { drop: `Queued for the next turn: ${e.text}` }
   }).catch(($, e, next) => next(e))
 
   on('prompt.suggest', async ($, e, next) => {

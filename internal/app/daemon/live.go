@@ -556,6 +556,7 @@ func (d *Daemon) listenLive(ctx context.Context, dir string) {
 	mux.HandleFunc("/messages/poll", d.serveLiveMessagesPoll)
 	mux.HandleFunc("/messages/ack", d.serveLiveMessagesAck)
 	mux.HandleFunc("/mako/status", d.serveLiveMakoStatus)
+	mux.HandleFunc("/follow-up", d.serveLiveFollowUp)
 	mux.HandleFunc("/side/poll", d.whenLiveReady(d.serveLiveSidePoll))
 	mux.HandleFunc("/side/answer", d.whenLiveReady(d.serveLiveSideAnswer))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}

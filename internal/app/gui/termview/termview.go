@@ -118,6 +118,9 @@ type View struct {
 	// onRiskyPaste asks before a paste whose lines would run as typed, and
 	// calls paste if it is to go ahead; nil pastes at once.
 	onRiskyPaste func(text string, paste func())
+	// onOtherSubmit gives what ⌘Enter, or Ctrl+Enter elsewhere, types; with
+	// none, the key goes as it is.
+	onOtherSubmit func() []byte
 	// onLink follows a link ⌘-clicked, as written, with where the program
 	// said it was.
 	onLink func(target, cwd string)
@@ -273,6 +276,21 @@ func (t *View) OnPasteImage(fn func(png []byte, typed func([]string))) *View {
 func (t *View) OnRiskyPaste(fn func(text string, paste func())) *View {
 	t.onRiskyPaste = fn
 	return t
+}
+
+// OnOtherSubmit has ⌘Enter, or Ctrl+Enter elsewhere, type what fn gives.
+func (t *View) OnOtherSubmit(fn func() []byte) *View {
+	t.onOtherSubmit = fn
+	return t
+}
+
+// otherSubmit is what ev types as the chord that submits the other way, nil
+// where it is not that chord or there is nothing for it to type.
+func (t *View) otherSubmit(ev ggui.KeyEvent) []byte {
+	if !isOtherSubmit(ev) || t.onOtherSubmit == nil || t.composing() {
+		return nil
+	}
+	return t.onOtherSubmit()
 }
 
 // OnDrop hands over the files dropped on the terminal from the desktop
@@ -621,6 +639,12 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 				t.conn.clearSelection()
 				return
 			}
+		}
+		if keys := t.otherSubmit(ev); len(keys) > 0 {
+			t.flushText(true)
+			t.conn.clearSelection()
+			t.conn.Send(keys)
+			return
 		}
 		if ev.Mods.Meta && runtime.GOOS == "darwin" {
 			return // the other ⌘ chords are the app's
@@ -995,6 +1019,9 @@ func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
 		if st := t.Style(); st.YieldChord != nil && st.YieldChord(ev) {
 			return ev.Key == ggui.KeyTab
 		}
+	}
+	if len(t.otherSubmit(ev)) > 0 {
+		return true // ahead of the app's own ⌘Enter, which allows an approval
 	}
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):

@@ -967,6 +967,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		return nil, err
 	}
 	d.withLive(ctx, &launch.Launch, req.GetAgent(), id)
+	d.withFollowUpKeys(&launch.Launch, req.GetAgent())
 	if err := skills.EnsureAgentSkills(req.GetAgent(), launch.Env); err != nil {
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
@@ -1569,6 +1570,7 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		return nil, err
 	}
 	d.withLive(ctx, &launch.Launch, req.GetAgent(), id)
+	d.withFollowUpKeys(&launch.Launch, req.GetAgent())
 	if err := skills.EnsureAgentSkills(req.GetAgent(), launch.Env); err != nil {
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}

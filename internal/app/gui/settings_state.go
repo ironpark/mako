@@ -65,6 +65,7 @@ type settingsState struct {
 	IsolateHome    *ggui.StateValue[bool]
 	AgentMCPMode   *ggui.StateValue[string]
 	AdaptiveTitles *ggui.StateValue[bool]
+	FollowUp       *ggui.StateValue[string]
 	HandoffBudget  *ggui.StateValue[int]
 	ProjectDirs    *ggui.StateValue[[]string]
 	SSHHosts       *ggui.StateValue[[]config.SSHHost]
@@ -149,6 +150,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
 		IsolateHome:           ggui.State(cfg.IsolateHome),
 		AdaptiveTitles:        ggui.State(cfg.AdaptiveTitles),
+		FollowUp:              ggui.State(followUpOf(cfg)),
 		AgentMCPMode:          ggui.State(agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", "")),
 		HandoffBudget:         ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
 		ProjectDirs:           ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
@@ -290,6 +292,7 @@ func (s *settingsState) syncFromConfig(cfg *config.Config) {
 	signal.Set(s.AgentSync, cfg.Workspace.AgentsEnabled())
 	signal.Set(s.IsolateHome, cfg.IsolateHome)
 	signal.Set(s.AdaptiveTitles, cfg.AdaptiveTitles)
+	signal.Set(s.FollowUp, followUpOf(cfg))
 	signal.Set(s.AgentMCPMode, agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", ""))
 	signal.Set(s.HandoffBudget, transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
 	signal.Set(s.ProjectDirs, config.NormalizeProjectDirs(cfg.ProjectDirs))

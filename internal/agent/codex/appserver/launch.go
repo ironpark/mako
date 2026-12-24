@@ -206,6 +206,10 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 			continue
 		case "-c", "--config":
 			if v, ok := nextVal(); ok {
+				if strings.HasPrefix(v, "tui.") {
+					out.TUIArgs = append(out.TUIArgs, "-c", v)
+					continue
+				}
 				out.ServerArgs = append(out.ServerArgs, "-c", v)
 				out.observeConfigOverride(v)
 			}

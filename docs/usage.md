@@ -740,6 +740,14 @@ it, through `text_model` when configured and otherwise by asking Claude Code's
 Haiku once, without tools, on its existing login, whichever agent the session runs.
 Replies such as "yes, go ahead" are skipped. User-assigned names are kept.
 
+**Messages to working agents (`follow_up`).** Settings ▸ General ▸ Messages to
+working agents, or `"follow_up": "queue"` in `config.json`. It says what Enter does while an agent
+works: `steer` (default) hands the message to the running turn, `queue` holds it
+for the next. ⌘Enter (Ctrl+Enter on Windows and Linux) does the opposite for one
+message, in Chat and in the terminals of Claude Code and Codex. Claude Code follows
+a change at once, through mako's mod; Codex and OpenCode from their next start,
+unless you bound their submit or queue keys yourself.
+
 **Keyboard shortcuts, multi-step sequences, and modal key modes (`gui.json`).**
 The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`
 (edited in **Settings ▸ Shortcuts** or directly in `gui.json`). Both primary

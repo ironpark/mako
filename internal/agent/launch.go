@@ -184,6 +184,17 @@ type LiveReplies interface {
 	WithLive(l *Launch, folder string)
 }
 
+// FollowUpKeys is an agent whose terminal steers the running turn on Enter
+// and queues for the next on another key.
+type FollowUpKeys interface {
+	// QueueOnEnter has l swap the two keys, unless the user bound them.
+	QueueOnEnter(l *Launch) error
+}
+
+// QueueOnEnterEnv is set in the environment of a session launched with
+// FollowUpKeys' keys swapped.
+const QueueOnEnterEnv = "MAKO_QUEUE_ON_ENTER"
+
 // LiveSocketEnv names, in a session's environment, the socket a live
 // reply goes to.
 const LiveSocketEnv = "MAKO_LIVE_SOCKET"

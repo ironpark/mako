@@ -506,6 +506,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).
+			OnOtherSubmit(func() []byte { return m.otherSubmitKeys(id) }).
 			OnLink(func(target, cwd string) { m.followLink(id, target, cwd) }).
 			OnCursor(func(cs termview.CursorState) {
 				cursor.Update(shaderfx.CursorInfo{

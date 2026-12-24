@@ -234,6 +234,17 @@ func parseCodexKeymapTOML(data []byte) (map[string]any, bool) {
 }
 
 func loadCodexKeymap(kc agent.KeymapContext) *codexKeymap {
+	km := loadCodexKeymapFiles(kc)
+	if agent.KeymapEnv(kc.Env, agent.QueueOnEnterEnv) == "" {
+		return km
+	}
+	km = km.clone()
+	composer := km.contexts["composer"]
+	composer[codexActSteer], composer[codexActQueue] = [][]string{{"Tab"}}, [][]string{{"Enter"}}
+	return km
+}
+
+func loadCodexKeymapFiles(kc agent.KeymapContext) *codexKeymap {
 	if kc.Remote {
 		return defaultCodexKeymapValue()
 	}

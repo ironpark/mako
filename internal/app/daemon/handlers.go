@@ -589,6 +589,7 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 			}
 		}
 		if !deliveredNatively {
+			d.followUps.choose(s.ID(), mode)
 			if err := s.SubmitWithMode(text, mode); err != nil {
 				return err
 			}
