@@ -696,6 +696,16 @@ func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
 	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
 }
 
+// MergeFollowUp merges FollowUp three ways.
+func MergeFollowUp(base, ours, theirs string, rep *MergeReport) string {
+	same := func(a, b string) bool {
+		a, _ = ParseFollowUp(a)
+		b, _ = ParseFollowUp(b)
+		return a == b
+	}
+	return MergeScalar("follow_up", base, ours, theirs, same, rep)
+}
+
 // MergeAdaptiveTitles merges AdaptiveTitles three ways.
 func MergeAdaptiveTitles(base, ours, theirs bool, rep *MergeReport) bool {
 	return MergeScalar("adaptive_titles", base, ours, theirs, eqBool, rep)

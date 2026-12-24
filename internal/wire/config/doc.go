@@ -40,6 +40,7 @@ var knownSections = []string{
 	"restore",
 	"auto_name_sessions",
 	"adaptive_titles",
+	"follow_up",
 	"agent_mcp_mode",
 	"pprof_addr",
 	"limits",
@@ -475,6 +476,18 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.AdaptiveTitles = b
+	case "follow_up":
+		var mode string
+		if err := json.Unmarshal(val, &mode); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		mode, err := ParseFollowUp(mode)
+		if err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.FollowUp = mode
 	case "agent_mcp_mode":
 		var mode string
 		if err := json.Unmarshal(val, &mode); err != nil {
@@ -831,6 +844,14 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V bool `json:"adaptive_titles,omitempty"`
 		}{c.AdaptiveTitles})
+	case "follow_up":
+		mode := c.FollowUp
+		if mode == FollowUpSteer {
+			mode = ""
+		}
+		return marshalWrappedField(struct {
+			V string `json:"follow_up,omitempty"`
+		}{mode})
 	case "agent_mcp_mode":
 		norm, _ := agentspec.NormalizeMCPMode(c.AgentMCPMode)
 		return marshalWrappedField(struct {

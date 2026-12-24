@@ -466,6 +466,9 @@ func generalSettings(m *model) ggui.Widget {
 		row(T("Open agents in"), T("What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."),
 			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
 				Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in"))),
+		row(T("Messages to working agents"), T("Steer gives your message to the turn under way; Queue keeps it for the next one. ⌘Enter, or Ctrl+Enter on Windows and Linux, does the other for one message. Codex and OpenCode take a change when they next start."),
+			ui.ToggleGroup(signal.Bind(signal.Getter(m.settings.FollowUp), m.setFollowUp)).Options([]string{config.FollowUpSteer, config.FollowUpQueue}).
+				Format(func(s string) string { return T(followUpLabels[s]) }).Name(T("Messages to working agents"))),
 		row(T("Open links in"), T("Where http(s) links clicked in terminals and Markdown open: in Mako's browser for local/node dev servers, for all links, or always in your external browser."),
 			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenLinksIn })).Options([]string{openLinksLoopbackOnly, openLinksInApp, openLinksExternal}).
 				Format(func(s string) string { return T(openLinksLabels[s]) }).Name(T("Open links in"))),

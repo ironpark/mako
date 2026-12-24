@@ -118,6 +118,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "general", Heading: "Projects", Title: "Default project locations", Hint: "Folders where projects are stored and cloned by default. You can add multiple locations; the first is used as the default."},
 	{Section: "general", Heading: "", Title: "Default agent", Hint: "Chosen first in the new-session dialog."},
 	{Section: "general", Heading: "", Title: "Open agents in", Hint: "What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."},
+	{Section: "general", Heading: "", Title: "Messages to working agents", Hint: "Steer gives your message to the turn under way; Queue keeps it for the next one. ⌘Enter, or Ctrl+Enter on Windows and Linux, does the other for one message. Codex and OpenCode take a change when they next start."},
 	{Section: "general", Heading: "", Title: "Open links in", Hint: "Where http(s) links clicked in terminals and Markdown open: in Mako's browser for local/node dev servers, for all links, or always in your external browser."},
 	{Section: "general", Heading: "", Title: "Default working directory", Hint: "Where a new session starts unless you pick another."},
 	{Section: "general", Heading: "", Title: "Follow other nodes", Hint: "Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."},

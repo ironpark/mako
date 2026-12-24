@@ -48,6 +48,15 @@ func isPaste(ev ggui.KeyEvent) bool     { return terminalChord(ev, ggui.KeyV) }
 func isCopy(ev ggui.KeyEvent) bool      { return terminalChord(ev, ggui.KeyC) }
 func isSelectAll(ev ggui.KeyEvent) bool { return terminalChord(ev, ggui.KeyA) }
 
+// isOtherSubmit reports the chord that submits the other way than Enter.
+func isOtherSubmit(ev ggui.KeyEvent) bool {
+	mods := ggui.Mods{Ctrl: true}
+	if runtime.GOOS == "darwin" {
+		mods = ggui.Mods{Meta: true}
+	}
+	return ev.Kind == ggui.KeyPress && ev.Mods == mods && (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter)
+}
+
 // ctrlCCopies is whether Ctrl+C copies what is selected, as a Windows
 // terminal does, and interrupts only when nothing is.
 var ctrlCCopies = runtime.GOOS == "windows"

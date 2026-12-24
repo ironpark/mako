@@ -569,6 +569,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("adaptive_titles") {
 		dst.AdaptiveTitles = cp.AdaptiveTitles
 	}
+	if ok("follow_up") {
+		dst.FollowUp = cp.FollowUp
+	}
 	if ok("agent_mcp_mode") {
 		dst.AgentMCPMode = cp.AgentMCPMode
 	}

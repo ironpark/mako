@@ -178,6 +178,7 @@ type agentFile struct {
 	limits           config.Limits
 	autoNameSessions bool
 	adaptiveTitles   bool
+	followUp         string
 	agentMCPMode     string
 }
 
@@ -196,6 +197,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.limits = c.Limits
 	f.autoNameSessions = c.AutoNameSessions
 	f.adaptiveTitles = c.AdaptiveTitles
+	f.followUp = c.FollowUp
 	f.agentMCPMode = c.AgentMCPMode
 	f.read = true
 }
@@ -216,6 +218,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.Limits = f.limits
 		c.AutoNameSessions = f.autoNameSessions
 		c.AdaptiveTitles = f.adaptiveTitles
+		c.FollowUp = f.followUp
 		c.AgentMCPMode = f.agentMCPMode
 	})
 }
@@ -435,6 +438,7 @@ type followedConfig struct {
 	limits           config.Limits
 	autoNameSessions bool
 	adaptiveTitles   bool
+	followUp         string
 	agentMCPMode     string
 }
 
@@ -444,7 +448,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode}
 	reloaded := false
 	autoNameChanged := false
 	if f.path != "" {
@@ -477,7 +481,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode}
 							reloaded = true
 							autoNameChanged = f.autoNameSessions != prevAutoName || f.adaptiveTitles != prevAdaptive
 							d.log.Info("configuration reloaded", "path", f.path)

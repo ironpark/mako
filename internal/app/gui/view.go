@@ -685,13 +685,13 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 						}
 						if m.canQueueSteerPeek(id) {
 							if state.sendablePeek() {
-								m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_QUEUE)
+								m.sendComposerWithMode(id, m.followUpMode(true))
 							}
 							return true
 						}
 					}
 				}
-				m.sendComposer(id)
+				m.sendComposerWithMode(id, m.followUpMode(false))
 				return true
 			case ev.Key == ggui.KeyEscape && plain:
 				return m.handleSideQuestionEscape(id)

@@ -63,6 +63,7 @@ type Daemon struct {
 	loggedCommands loggedCommands // the commands agents' logs name
 	live           liveHub        // the replies streaming, by session
 	sideForks      sideForks      // the side questions waiting on the sessions' mods
+	followUps      followUps      // see followup.go
 	liveSocket     string         // where they are posted; "" before it listens
 	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens

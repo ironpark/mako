@@ -525,3 +525,57 @@ test('stops polling for side questions when the daemon takes none', async ($, on
 
   expect(sidePolls).toBe(1)
 })
+
+test('holds a mid-turn prompt for the next turn when the daemon says to queue it', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+
+  const entered: string[] = []
+  const asked: boolean[] = []
+  let queue = true
+  let box = ''
+
+  on('session.start', () => ({ cwd: '/work' }))
+  on('session.end', () => ({ sessionId: 'sess-1' }))
+  on('command.register', () => ({ value: undefined }) as any)
+  on('ui.status', () => ({ value: undefined }))
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }) as any)
+  on('prompt.fill', (_$, e) => {
+    box = e.mode === 'replace' ? e.text : box + e.text
+    return { isFilled: true } as any
+  })
+  on('prompt.submit', (_$, e) => {
+    entered.push(e.text)
+    return { text: e.text }
+  })
+  on('http.fetch', (_$, e) => {
+    if (String(e.url).endsWith('/follow-up')) {
+      asked.push(JSON.parse(String(e.init?.body ?? '{}')).other)
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ queue }) } }
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const typed = { origin: { kind: 'composer' }, wait: false }
+
+  // Idle: nothing to ask.
+  await $.prompt.submit({ ...typed, text: 'first' } as any)
+  expect(asked).toEqual([])
+
+  const held = await $.prompt.submit({ ...typed, text: 'later', turnId: 't1' } as any)
+  expect(held.drop).toBeDefined()
+  expect(entered).toEqual(['first'])
+  box = 'later and more'
+  await clock.advance(50)
+  await clock.settle()
+  expect(entered).toEqual(['first', 'later'])
+  expect(box).toEqual(' and more')
+
+  queue = false
+  await $.prompt.submit({ ...typed, text: 'now', turnId: 't1', wait: true } as any)
+  expect(entered).toEqual(['first', 'later', 'now'])
+  expect(asked).toEqual([false, true])
+
+  await $.session.end(END_INPUT)
+})

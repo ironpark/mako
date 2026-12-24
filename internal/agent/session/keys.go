@@ -71,6 +71,7 @@ var keymapEnvKeys = []string{
 	"XDG_CONFIG_HOME",
 	"CLAUDE_CONFIG_DIR",
 	"CODEX_HOME",
+	agent.QueueOnEnterEnv,
 }
 
 func (s *Session) keymapEnvLocked() map[string]string {
