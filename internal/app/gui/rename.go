@@ -57,6 +57,11 @@ func (m *model) askRenameIn(owner, id string) {
 	if ask.InRow {
 		ask.From = sessionTitle(s, signal.Untrack(m.sessions.titles)[id])
 	}
+	// A pane still to be given the keyboard, as when the last rename has just
+	// ended, would take it from the field.
+	if m.layout.pendingPaneOwner == owner {
+		m.layout.pendingPaneFocus, m.layout.pendingPaneOwner = paneRef{}, ""
+	}
 	m.overlays.openRename(ask)
 }
 
@@ -93,7 +98,10 @@ func (m *model) submitRename() {
 		m.overlays.closeRename()
 		return
 	}
-	m.renameSession(ask.ID, signal.Peek(m.overlays.RenameText), func(err error) {
+	m.renameSession(ask.ID, signal.Peek(m.overlays.RenameText), func(info *protocol.SessionInfo, err error) {
+		if err == nil {
+			m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
+		}
 		switch {
 		case signal.Peek(m.overlays.Renaming) != ask:
 		case err != nil:
@@ -104,8 +112,9 @@ func (m *model) submitRename() {
 	})
 }
 
-// renameSession has the session's daemon name it, then calls done.
-func (m *model) renameSession(id, name string, done func(error)) {
+// renameSession has the session's daemon name it, then calls done with what
+// it answers.
+func (m *model) renameSession(id, name string, done func(*protocol.SessionInfo, error)) {
 	s, _ := m.session(id)
 	req := &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: strings.TrimSpace(name)}
 	signal.Async(func() (*protocol.SessionInfo, error) {
@@ -116,12 +125,7 @@ func (m *model) renameSession(id, name string, done func(error)) {
 			return nil, err
 		}
 		return c.Rename(ctx, req)
-	}, func(info *protocol.SessionInfo, err error) {
-		if err == nil {
-			m.editSession(id, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
-		}
-		done(err)
-	})
+	}, done)
 }
 
 // commitRowRename ends ask, renamed in its row, with what was typed. The row
@@ -139,9 +143,17 @@ func (m *model) commitRowRename(ask renameAsk, text string) {
 	}
 	old := s.GetName()
 	m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = name })
-	m.renameSession(ask.ID, name, func(err error) {
+	m.renameSession(ask.ID, name, func(info *protocol.SessionInfo, err error) {
+		settled := old
+		if err == nil {
+			settled = info.GetName()
+		}
+		m.editSession(ask.ID, func(s *protocol.SessionInfo) {
+			if s.GetName() == name { // not renamed again since
+				s.Name = settled
+			}
+		})
 		if err != nil {
-			m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = old })
 			m.toaster.Push(ui.Toast(T("Could not rename session"), err.Error()))
 		}
 	})

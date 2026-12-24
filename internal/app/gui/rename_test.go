@@ -101,7 +101,10 @@ func TestRenameLeftAloneKeepsAutomaticTitles(t *testing.T) {
 func TestRenameInTheRowReachesTheDaemon(t *testing.T) {
 	m, p, fd := undoCloseRig(t, "s1")
 	for _, tt := range []struct{ typed, want string }{{"hive", "hive"}, {"refused", "hive"}, {" ", ""}} {
-		pressRename(p)
+		// Not by the shortcut, which on Linux and Windows is the terminal's here.
+		m.askRename("s1")
+		p.Frame()
+		p.Frame()
 		p.Text(tt.typed)
 		p.Type(ggui.Mods{}, ggui.KeyEnter)
 		probeUntil(t, p, tt.typed+" answered", func() bool {
@@ -114,6 +117,38 @@ func TestRenameInTheRowReachesTheDaemon(t *testing.T) {
 	defer fd.mu.Unlock()
 	if want := []string{"hive", ""}; !slices.Equal(fd.renames, want) { // each sent once
 		t.Fatalf("the daemon was told %q, want %q", fd.renames, want)
+	}
+}
+
+// An answer that comes after the session was renamed again is about a name it
+// no longer has.
+func TestRenameAnsweredLateKeepsTheNewerName(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	gate := make(chan struct{})
+	fd.mu.Lock()
+	fd.refusalGate = gate
+	fd.mu.Unlock()
+	rename := func(name string) {
+		m.askRename("s1")
+		p.Frame()
+		p.Frame()
+		p.Text(name)
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+	}
+	rename("refused")
+	rename("hive")
+	probeUntil(t, p, "the newer name", func() bool {
+		fd.mu.Lock()
+		defer fd.mu.Unlock()
+		return slices.Equal(fd.renames, []string{"hive"})
+	})
+	close(gate)
+	probeUntil(t, p, "the refusal", func() bool {
+		_, ok := p.Semantics().Find(ggui.RoleText, T("Could not rename session"))
+		return ok
+	})
+	if got := nameOf(m, "s1"); got != "hive" {
+		t.Fatalf("named %q, want hive", got)
 	}
 }
 

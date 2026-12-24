@@ -39,6 +39,7 @@ type fakeRaceDaemon struct {
 	killGate       chan struct{} // if set, holds each kill until it is closed
 	resumes        []string
 	renames        []string
+	refusalGate    chan struct{}         // if set, holds the refusal of a rename until it is closed
 	reopenable     []string              // the kills that said the session may come back
 	killErr        error                 // if set, what answers a kill
 	resumeErr      func(id string) error // if set, what answers a resume
@@ -144,6 +145,12 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 			case protocol.TypeRenameSess:
 				req := env.GetRenameSession()
 				if req.GetName() == "refused" {
+					fd.mu.Lock()
+					gate := fd.refusalGate
+					fd.mu.Unlock()
+					if gate != nil {
+						<-gate
+					}
 					write.Lock()
 					_ = protocol.WriteError(c, env.GetId(), errors.New("no"))
 					write.Unlock()
