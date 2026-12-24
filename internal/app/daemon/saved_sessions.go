@@ -1119,7 +1119,13 @@ func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) err
 	return errors.Join(errs...)
 }
 
-func (d *Daemon) closeSession(id string) error {
+func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id, false) }
+
+// closeReopenable is closeSession for a close the user asked for, which
+// reopenSession can undo.
+func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
+
+func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1213,14 +1219,17 @@ func (d *Daemon) closeSession(id string) error {
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}
-	if live {
-		d.keepClosed(id, s.Info(), s.TranscriptPath())
-	} else {
-		d.keepClosed(id, nil, "")
+	var closed closedSession
+	if reopenable {
+		closed, reopenable = d.closedCopy(id, s)
 	}
-	_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
-	})
+	}); err != nil {
+		d.log.Warn("closed session not deleted from the store", "session", id, "err", err)
+	} else if reopenable {
+		d.closed.add(closed)
+	}
 	d.deleteSessionRequestEnv(id)
 	if live {
 		d.sessions.remove(id)
@@ -1359,16 +1368,13 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 }
 
 // resumeSession restarts an exited or stopped session in place under
-// LeaseResume, or one closed lately, which it brings back.
+// LeaseResume. One that closed meanwhile stays closed; see reopenSession.
 func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session, error) {
 	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseResume)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.Release()
-	if err := d.reopenClosed(lease); err != nil {
-		return nil, err
-	}
 	return d.resumeSessionWithLease(ctx, lease)
 }
 

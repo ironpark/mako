@@ -472,6 +472,10 @@ message QuestionAnswer {
 message CloseSession {
   string session_id = 1;
   string node_id = 2;
+  // reopenable has the node keep what the session was started with, in
+  // memory, for a ResumeSession with reopen to bring it back: for a close the
+  // user asked for, and may take back. Revision 96.
+  bool reopenable = 3;
 }
 
 // RenameSession names a session; the reply is its SessionInfo.
@@ -499,6 +503,10 @@ message SleepSession {
 message ResumeSession {
   string session_id = 1;
   string node_id = 2;
+  // reopen brings back a session closed as reopenable, under its ID. Without
+  // it a closed session stays closed, so that a resume on its way as the
+  // session closes does not undo the close. Revision 96.
+  bool reopen = 3;
 }
 
 // SeeSession says the user has looked at a session's attention up to seq,

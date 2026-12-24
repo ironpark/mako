@@ -692,6 +692,7 @@ func (m *model) leaveWorkspace() {
 	m.clearSecretDrafts()
 	m.resetExternalTabAdoption()
 	m.sessions.clearTransientLifecycle()
+	m.syncShortcuts()
 	m.clearTabEases()
 	if m.ws.state == nil && !m.ws.giving {
 		return

@@ -752,6 +752,9 @@ func (m *model) yieldKeyToKeymapFor(owner string, ev ggui.KeyEvent) bool {
 	if m.isRecordingShortcut() {
 		return false
 	}
+	if owner == "" && m.continuesUndoClose(ev) {
+		return true
+	}
 	ch, ok := keymapChordFromKeyEvent(ev)
 	if !ok {
 		return false
@@ -881,6 +884,10 @@ func (m *model) bindHostKeymap(host ggui.Host, owner string, primaryIDs []string
 func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLookup func(string) func(), ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress || m.isRecordingShortcut() {
 		return false
+	}
+	if owner == "" && m.continuesUndoClose(ev) {
+		m.pressReopenSession()
+		return true
 	}
 	if actionLookup == nil {
 		actionLookup = m.shortcutAction
@@ -1257,7 +1264,7 @@ func (m *model) shortcutAction(id string) func() {
 			}
 		}
 	case reopenSessionAction:
-		return m.reopenClosedSession
+		return m.pressReopenSession
 	case "save_file":
 		return m.saveSelected
 	case "command_palette":

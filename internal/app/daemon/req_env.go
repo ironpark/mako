@@ -10,7 +10,9 @@ import (
 
 // sessionRequestEnvs holds each session's ephemeral OpenSession.Env in memory
 // for the lifetime of the current daemon process. Values are NEVER persisted
-// to sessions.v2.json or any other file in the daemon state directory.
+// to sessions.v2.json or any other file in the daemon state directory. A
+// session closed as reopenable leaves its env in closedSessions, until it is
+// reopened or maxClosedSessions others have closed since.
 type sessionRequestEnvs struct {
 	mu   sync.RWMutex
 	envs map[string]map[string]string

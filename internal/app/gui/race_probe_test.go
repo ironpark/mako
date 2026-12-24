@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -37,7 +38,10 @@ type fakeRaceDaemon struct {
 	kills          []string
 	killGate       chan struct{} // if set, holds each kill until it is closed
 	resumes        []string
-	removing       int // remove_worktree runs under way
+	reopenable     []string              // the kills that said the session may come back
+	killErr        error                 // if set, what answers a kill
+	resumeErr      func(id string) error // if set, what answers a resume
+	removing       int                   // remove_worktree runs under way
 	overlap        bool
 }
 
@@ -139,17 +143,41 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 			case protocol.TypeCloseSess:
 				fd.mu.Lock()
 				fd.kills = append(fd.kills, env.GetCloseSession().GetSessionId())
-				gate := fd.killGate
+				if env.GetCloseSession().GetReopenable() {
+					fd.reopenable = append(fd.reopenable, env.GetCloseSession().GetSessionId())
+				}
+				gate, killErr := fd.killGate, fd.killErr
 				fd.mu.Unlock()
 				if gate != nil {
 					<-gate
+				}
+				if killErr != nil {
+					write.Lock()
+					_ = protocol.WriteError(c, env.GetId(), killErr)
+					write.Unlock()
+					return
 				}
 				reply(protocol.TypeExited, env.GetId(), &protocol.Exited{SessionId: env.GetCloseSession().GetSessionId()})
 			case protocol.TypeResumeSession:
 				id := env.GetResumeSession().GetSessionId()
 				fd.mu.Lock()
 				fd.resumes = append(fd.resumes, id)
+				fail := fd.resumeErr
 				fd.mu.Unlock()
+				if !env.GetResumeSession().GetReopen() {
+					fail = func(string) error { return errors.New("a closed session stays closed") }
+				}
+				if fail != nil {
+					if err := fail(id); errors.Is(err, net.ErrClosed) {
+						_ = c.Close()
+						return
+					} else if err != nil {
+						write.Lock()
+						_ = protocol.WriteError(c, env.GetId(), err)
+						write.Unlock()
+						return
+					}
+				}
 				reply(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{Id: id, NodeId: "n1", Agent: "claude", State: protocol.StateRunning})
 			}
 		}()

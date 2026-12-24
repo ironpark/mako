@@ -1211,6 +1211,45 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 	}
 }
 
+// A direct-SSH session the user closed stays hidden from peers: one asking to
+// reopen it is refused, and nothing of it comes back.
+func TestPeerCannotReopenClosedDirectSSHSession(t *testing.T) {
+	d := newVisibilityDaemon(t, "closed-ssh-node")
+	const id, sshNode = "ssh-closed", "ssh:bastion"
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    id,
+		Def:   sessionstore.Definition{Agent: "shell", NodeID: sshNode, Request: &protocol.OpenSession{NodeId: sshNode, Agent: "shell"}},
+		Place: sessionstore.Place{Project: t.TempDir()},
+	})
+	d.setSessionRequestEnv(id, map[string]string{"TOKEN": "secret"})
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	if !d.isLocalSSHSession(id) || d.peerVisibleLocalSession(id) {
+		t.Fatal("the closed session is not hidden from peers")
+	}
+	for _, body := range []*protocol.ResumeSession{
+		{SessionId: id},
+		{SessionId: id, Reopen: true},
+		{SessionId: " " + id + " ", Reopen: true},
+	} {
+		reply := peerRPC(t, d, protocol.TypeResumeSession, body)
+		if !strings.Contains(reply.GetError().GetMessage(), errPeerSSHHostDenied.Error()) {
+			t.Fatalf("peer %v got %v", body, reply)
+		}
+	}
+	// As a request let through before the close, which waited for it.
+	if _, err := d.reopenSession(withFromPeer(t.Context()), id); err != errPeerSSHHostDenied {
+		t.Fatalf("reopen for a peer = %v", err)
+	}
+	if d.storeSessions().HasRecord(id) || d.sessionRequestEnv(id) != nil {
+		t.Fatal("a refused peer brought the record or its environment back")
+	}
+	if _, ok := d.closed.get(id); !ok {
+		t.Fatal("the user can no longer reopen the session")
+	}
+}
+
 // TestPeerAndPluginNeverSeeAgentSyncConflicts verifies Carbon 2nd-review
 // P1-PeerIsolation: local callers (!fromPeer Welcome, d.nodes(), d.Self()) see
 // Node.agent_sync_conflicts and AgentInfo.sync_conflict, while ALL peer and

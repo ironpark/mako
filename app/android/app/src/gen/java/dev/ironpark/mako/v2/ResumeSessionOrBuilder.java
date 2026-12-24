@@ -33,4 +33,16 @@ public interface ResumeSessionOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
+
+  /**
+   * <pre>
+   * reopen brings back a session closed as reopenable, under its ID. Without
+   * it a closed session stays closed, so that a resume on its way as the
+   * session closes does not undo the close. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopen = 3 [json_name = "reopen"];</code>
+   * @return The reopen.
+   */
+  boolean getReopen();
 }

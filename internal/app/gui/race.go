@@ -730,7 +730,7 @@ func (m *model) cleanUpRaceLosers(groupID string, losers []raceLoser) {
 	for i, l := range losers {
 		ids[i] = l.SessionID
 	}
-	m.killAll(ids, func() {
+	m.killAll(ids, killCleanup, func() {
 		var failed []string
 		removed := 0
 		report := func() {

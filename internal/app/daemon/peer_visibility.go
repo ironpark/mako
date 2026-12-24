@@ -75,7 +75,8 @@ func (d *Daemon) isLocalSSHSession(id string) bool {
 			return true
 		}
 	}
-	return false
+	closed, _ := d.closed.get(id)
+	return closed.ssh
 }
 
 // peerVisibleSessionInfo reports whether info describes a session that mesh

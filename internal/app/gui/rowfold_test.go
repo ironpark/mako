@@ -93,7 +93,7 @@ func TestRowFoldsAreForgottenOnceSettled(t *testing.T) {
 	m.kill("s1")
 	forgotten := func() bool { return len(signal.Peek(m.sessions.Folds)) == 0 }
 	probeUntil(t, p, "the fold out", func() bool { return len(m.sessions.peekList()) == 0 && forgotten() })
-	p.Key("cmd+z")
+	pressUndoClose(p)
 	if f, ok := foldOf(signal.Peek(m.sessions.Folds), "s1"); !ok || !f.open {
 		t.Fatal("the row does not open with the key")
 	}
@@ -101,11 +101,19 @@ func TestRowFoldsAreForgottenOnceSettled(t *testing.T) {
 }
 
 func TestARowFoldsBackInWhenItsKillFails(t *testing.T) {
-	m, _, _ := undoCloseRig(t, "s1")
-	info, _ := m.session("s1")
-	c := m.noteClosing(info)
-	m.settleClosing(c, errors.New("no"))
-	if f, ok := foldOf(signal.Peek(m.sessions.Folds), "s1"); !ok || !f.open {
+	m, p, fd := undoCloseRig(t, "s1")
+	fd.mu.Lock()
+	fd.killErr = errors.New("no")
+	fd.mu.Unlock()
+	m.kill("s1")
+	if f, ok := foldOf(signal.Peek(m.sessions.Folds), "s1"); !ok || f.open {
 		t.Fatalf("fold = %+v, %v", f, ok)
+	}
+	probeUntil(t, p, "the row back", func() bool {
+		f, ok := foldOf(signal.Peek(m.sessions.Folds), "s1")
+		return ok && f.open || !ok && !m.takesUndoClose()
+	})
+	if _, listed := m.session("s1"); !listed || m.takesUndoClose() {
+		t.Fatal("a session whose kill failed is gone, or offered to bring back")
 	}
 }

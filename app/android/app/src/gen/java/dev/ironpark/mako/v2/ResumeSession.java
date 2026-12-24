@@ -120,6 +120,50 @@ public  final class ResumeSession extends
 
   }
 
+  public static final int REOPEN_FIELD_NUMBER = 3;
+  private boolean reopen_;
+  /**
+   * <pre>
+   * reopen brings back a session closed as reopenable, under its ID. Without
+   * it a closed session stays closed, so that a resume on its way as the
+   * session closes does not undo the close. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopen = 3 [json_name = "reopen"];</code>
+   * @return The reopen.
+   */
+  @java.lang.Override
+  public boolean getReopen() {
+    return reopen_;
+  }
+  /**
+   * <pre>
+   * reopen brings back a session closed as reopenable, under its ID. Without
+   * it a closed session stays closed, so that a resume on its way as the
+   * session closes does not undo the close. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopen = 3 [json_name = "reopen"];</code>
+   * @param value The reopen to set.
+   */
+  private void setReopen(boolean value) {
+    
+    reopen_ = value;
+  }
+  /**
+   * <pre>
+   * reopen brings back a session closed as reopenable, under its ID. Without
+   * it a closed session stays closed, so that a resume on its way as the
+   * session closes does not undo the close. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopen = 3 [json_name = "reopen"];</code>
+   */
+  private void clearReopen() {
+
+    reopen_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ResumeSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -323,6 +367,52 @@ public  final class ResumeSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * reopen brings back a session closed as reopenable, under its ID. Without
+     * it a closed session stays closed, so that a resume on its way as the
+     * session closes does not undo the close. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopen = 3 [json_name = "reopen"];</code>
+     * @return The reopen.
+     */
+    @java.lang.Override
+    public boolean getReopen() {
+      return instance.getReopen();
+    }
+    /**
+     * <pre>
+     * reopen brings back a session closed as reopenable, under its ID. Without
+     * it a closed session stays closed, so that a resume on its way as the
+     * session closes does not undo the close. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopen = 3 [json_name = "reopen"];</code>
+     * @param value The reopen to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReopen(boolean value) {
+      copyOnWrite();
+      instance.setReopen(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * reopen brings back a session closed as reopenable, under its ID. Without
+     * it a closed session stays closed, so that a resume on its way as the
+     * session closes does not undo the close. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopen = 3 [json_name = "reopen"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReopen() {
+      copyOnWrite();
+      instance.clearReopen();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ResumeSession)
   }
   @java.lang.Override
@@ -341,10 +431,11 @@ public  final class ResumeSession extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "sessionId_",
             "nodeId_",
+            "reopen_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

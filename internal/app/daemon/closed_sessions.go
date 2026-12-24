@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"sync"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -11,8 +14,8 @@ import (
 // maxClosedSessions bounds how many closed sessions can still be reopened.
 const maxClosedSessions = 50
 
-// closedSessions holds the sessions closed last, the latest at the end, so
-// that ResumeSession can bring one back. In memory alone, as their request
+// closedSessions holds the sessions the user closed last, the latest at the
+// end, for reopenSession to bring back. In memory alone, as their request
 // environments are: a daemon that restarts lets go of them.
 type closedSessions struct {
 	mu   sync.Mutex
@@ -22,6 +25,11 @@ type closedSessions struct {
 type closedSession struct {
 	rec *sessionstore.Record
 	env map[string]string
+	ssh bool // of a direct SSH host, which peers are not to know of
+}
+
+func (c *closedSessions) index(id string) int {
+	return slices.IndexFunc(c.list, func(s closedSession) bool { return s.rec.ID == id })
 }
 
 func (c *closedSessions) add(s closedSession) {
@@ -33,66 +41,115 @@ func (c *closedSessions) add(s closedSession) {
 	}
 }
 
-// take removes and returns the closed session id.
-func (c *closedSessions) take(id string) (closedSession, bool) {
+func (c *closedSessions) get(id string) (closedSession, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	i := slices.IndexFunc(c.list, func(s closedSession) bool { return s.rec.ID == id })
-	if i < 0 {
+	if i := c.index(id); i >= 0 {
+		return c.list[i], true
+	}
+	return closedSession{}, false
+}
+
+func (c *closedSessions) drop(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if i := c.index(id); i >= 0 {
+		c.list = slices.Delete(c.list, i, i+1)
+	}
+}
+
+// closedCopy is what reopenSession needs of session id, about to be deleted.
+// s is its running instance, nil for none. There is none of a session with no
+// request to start it by.
+func (d *Daemon) closedCopy(id string, s *session.Session) (closedSession, bool) {
+	rec, ok := d.storeSessions().Get(id)
+	if !ok || rec.Def.Request == nil {
 		return closedSession{}, false
 	}
-	s := c.list[i]
-	c.list = slices.Delete(c.list, i, i+1)
-	return s, true
-}
-
-// keepClosed keeps session id, about to be deleted, for reopenClosed. info is
-// what its program last reported, nil when it was not running.
-func (d *Daemon) keepClosed(id string, info *protocol.SessionInfo, transcript string) {
-	rec, ok := d.storeSessions().Get(id)
-	if !ok {
-		return
-	}
-	// The record trails what a running session reports.
-	if title := info.GetTitle(); title != "" {
-		rec.Meta.Title = title
-	}
-	if title := info.GetAutoTitle(); title != "" {
-		rec.Meta.AutoTitle = title
-	}
-	if conversation := info.GetConversationId(); conversation != "" {
-		rec.Conv.ConversationID = conversation
-	}
-	if transcript != "" {
-		rec.Conv.TranscriptPath = transcript
+	if s != nil {
+		// The record trails what a running session reports.
+		info := s.Info()
+		if title := info.GetTitle(); title != "" {
+			rec.Meta.Title = title
+		}
+		if title := info.GetAutoTitle(); title != "" {
+			rec.Meta.AutoTitle = title
+		}
+		if conversation := info.GetConversationId(); conversation != "" {
+			rec.Conv.ConversationID = conversation
+		}
+		if transcript := s.TranscriptPath(); transcript != "" {
+			rec.Conv.TranscriptPath = transcript
+		}
 	}
 	rec.Checkpoint = nil // its git refs go with the session
-	d.closed.add(closedSession{rec: rec, env: d.sessionRequestEnv(id)})
+	if isShellAgent(rec.Def.Request.GetAgent()) {
+		rec.Def.Request.Args = nil // a command that ran once is not to run again
+	}
+	return closedSession{rec: rec, env: d.sessionRequestEnv(id), ssh: d.isLocalSSHSession(id)}, true
 }
 
-// reopenClosed puts the record of a session closed lately back in the store,
-// stopped, for a resume under lease to start. It does nothing for a session
-// that is still kept, or that was never closed here.
-func (d *Daemon) reopenClosed(lease *sessionstore.Lease) error {
-	id := lease.SessionID()
-	if d.storeSessions().HasRecord(id) {
-		return nil
+// reopenSession brings back a session closed with closeReopenable, under the
+// same ID. If it does not start, it is closed as before and can be asked for
+// again. One that is not closed is resumed as resumeSession does.
+func (d *Daemon) reopenSession(ctx context.Context, id string) (*session.Session, error) {
+	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseResume)
+	if err != nil {
+		return nil, err
 	}
-	s, ok := d.closed.take(id)
+	defer lease.Release()
+	// The session may have closed while this waited for the lease.
+	if err := d.denyPeerSSHTarget(ctx, "", id); err != nil {
+		return nil, err
+	}
+	if _, live := d.sessions.get(id); live || d.storeSessions().HasRecord(id) {
+		return d.resumeSessionWithLease(ctx, lease)
+	}
+	closed, ok := d.closed.get(id)
 	if !ok {
-		return nil
+		return nil, &protocol.CodedError{Code: protocol.CodeNotKept, Message: fmt.Sprintf("session %q is no longer kept to reopen", id)}
 	}
+	if err := d.seedClosed(lease, closed); err != nil {
+		return nil, err
+	}
+	d.hosts.reopen(id)
+	s, err := d.resumeSessionWithLease(ctx, lease)
+	if err != nil {
+		d.unseedClosed(lease)
+		return nil, err
+	}
+	d.closed.drop(id)
+	return s, nil
+}
+
+// seedClosed puts the record and environment of a closed session back,
+// stopped.
+func (d *Daemon) seedClosed(lease *sessionstore.Lease, closed closedSession) error {
+	rec := closed.rec.Clone()
 	// A subagent whose parent was closed with it comes back on its own.
-	if def := &s.rec.Def; def.ParentID != "" && def.ParentNodeID == "" && !d.storeSessions().HasRecord(def.ParentID) {
+	if def := &rec.Def; def.ParentID != "" && def.ParentNodeID == "" && !d.storeSessions().HasRecord(def.ParentID) {
 		def.ParentID = ""
 	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		_, err := tx.SeedRecord(lease, *s.rec)
+		_, err := tx.SeedRecord(lease, *rec)
 		return err
 	}); err != nil {
-		d.closed.add(s)
 		return err
 	}
-	d.setSessionRequestEnv(id, s.env)
+	d.setSessionRequestEnv(rec.ID, closed.env)
 	return nil
+}
+
+// unseedClosed undoes seedClosed, the session not having started.
+func (d *Daemon) unseedClosed(lease *sessionstore.Lease) {
+	id := lease.SessionID()
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		return tx.DeleteSession(lease)
+	}); err != nil {
+		d.log.Warn("a session that could not be reopened stays listed", "session", id, "err", err)
+		return
+	}
+	d.deleteSessionRequestEnv(id)
+	d.forgetHost(id)
+	d.pokeStatus()
 }
