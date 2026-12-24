@@ -252,11 +252,18 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		hline(),
 		sidebarFooter(m),
 	).Stretch()
-	washed := ggui.View(tint, func(c color.NRGBA) ggui.Widget {
-		return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(c))
-	})
+	washed := washedSidebar(ggui.View(tint, func(c color.NRGBA) ggui.Widget {
+		return widget.EmptyBox().Fill(skin.Sidebar).Gradient(spaceWash(c))
+	}), column)
 	// The menus' faces sit on the sidebar's fill, not the page's.
 	return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, swipe.area(washed))
+}
+
+// washedSidebar lays column over wash, which is made again as the space's
+// colour eases. The column is not in it: put in a new parent, what it had
+// laid out anew, as the pages dragged taller, painted as first laid out.
+func washedSidebar(wash, column ggui.Widget) ggui.Widget {
+	return widget.Stack(column).Expand().Under(wash)
 }
 
 // The sidebar's projects are sidebarSplit tall until the divider under

@@ -1703,9 +1703,9 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 			if c := sp.color(); c != nil {
 				tint = color.NRGBAModel.Convert(c).(color.NRGBA)
 			}
-			return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(tint))
+			return widget.EmptyBox().Fill(skin.Sidebar).Gradient(spaceWash(tint))
 		})
-		return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, washed)
+		return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, washedSidebar(washed, column))
 	})
 }
 

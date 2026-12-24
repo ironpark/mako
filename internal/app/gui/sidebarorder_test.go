@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -204,5 +207,76 @@ func TestSidebarMenuDragsTaller(t *testing.T) {
 	drag(-600)
 	if got := signal.Peek(m.Prefs).SidebarMenu; got != minSidebarMenu {
 		t.Fatalf("dragged shut, kept %v, want %v", got, minSidebarMenu)
+	}
+}
+
+// The pages stay as tall as dragged while the sidebar's colour eases to
+// another space's.
+func TestSidebarMenuKeepsItsHeightAcrossSpaces(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(m.shutdown)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1280, 900))
+	t.Cleanup(p.Close)
+	p.Setup(func() { m.post = p.Post; setup(m) })
+	run := func() {
+		for range 12 {
+			p.Advance(40 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	run()
+	m.newSpace("a")
+	m.newSpace("b")
+	m.updateSpaces(func(s []space) []space { s[0].Color, s[1].Color = "green", "purple"; return s })
+	m.setSpace(1)
+	var list []*protocol.PluginInfo
+	for i := range 9 {
+		id := fmt.Sprintf("p%d", i)
+		list = append(list, sidebarPlugin(id, id))
+	}
+	m.setPlugins(list)
+	run()
+	// The row the menu's end cuts off shows more of itself in a taller one.
+	cut := func() float64 {
+		t.Helper()
+		f, ok := p.Semantics().Find(ggui.RoleButton, "p4")
+		if !ok {
+			t.Fatal("no p4 row")
+		}
+		return f.Rect.Size.H
+	}
+	before := cut()
+	signal.Set(m.chrome.SidebarMenu, sidebarMenu+30)
+	run()
+	want := cut()
+	if want <= before {
+		t.Fatalf("the taller menu shows %v of p4, the shorter %v", want, before)
+	}
+	for _, i := range []int{2, 1} {
+		m.setSpace(i)
+		run()
+		if got := cut(); got != want {
+			t.Fatalf("in space %d the menu shows %v of p4, want %v", i, got, want)
+		}
+	}
+}
+
+// sizedWash is a wash that keeps the size it is painted at.
+type sizedWash struct{ painted ggui.Size }
+
+func (w *sizedWash) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return ggui.Sz(c.MinW, c.MinH) }
+func (w *sizedWash) Paint(_ *ggui.Canvas, r ggui.Rect)               { w.painted = r.Size }
+
+// The wash fills the sidebar, though it holds nothing itself.
+func TestSidebarWashFillsTheSidebar(t *testing.T) {
+	wash := &sizedWash{}
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return washedSidebar(surface.Widget(wash), widget.EmptyBox())
+	}, ggui.Sz(272, 900))
+	defer p.Close()
+	p.Frame()
+	if want := ggui.Sz(272, 900); wash.painted != want {
+		t.Fatalf("the wash is %v, want %v", wash.painted, want)
 	}
 }
