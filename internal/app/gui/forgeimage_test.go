@@ -46,8 +46,9 @@ func TestForgeMarkdownImages(t *testing.T) {
 	page.fetcher = registry.NewFetcher(true)
 	src := "Before **fix** ![before](" + srv.URL + "/before) after\n\nScreenshot:\n<img width=\"320\" alt=\"after\" src=\"" + srv.URL + "/after\" />\n\n![result](" + srv.URL + "/result)"
 	mdview.Column(page, src)
+	themeKey := svgThemeKey(m.svgDrawOptions())
 	for _, path := range []string{"/before", "/after", "/result"} {
-		state, ok := m.sessions.chatImages.get("forge\x00" + srv.URL + path)
+		state, ok := m.sessions.chatImages.get("forge\x00" + themeKey + "\x00" + srv.URL + path)
 		if !ok {
 			t.Fatalf("no image requested for %s", path)
 		}

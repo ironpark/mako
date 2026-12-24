@@ -69,3 +69,12 @@ type MathHost interface {
 	// one on lines of its own. One that is not TeX comes with why.
 	Math(src string, display bool) *ggui.StateValue[Formula]
 }
+
+// ThemeHost is an optional Host capability reporting whether the Markdown page
+// is displayed on a dark theme. When implemented, mdview uses it to select
+// dark/light <picture> <source> media variants, honor #gh-dark-mode-only and
+// #gh-light-mode-only image fragments, and render inline <svg> blocks in the
+// matching color scheme.
+type ThemeHost interface {
+	Dark() bool
+}

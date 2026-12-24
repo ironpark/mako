@@ -33,6 +33,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // markdown uses GFM features with double-tilde-only strikethrough ("~~text~~")
@@ -143,6 +144,9 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		return widget.Padding(t, 4, 0, 0, 0)
 	case *ast.Paragraph, *ast.TextBlock:
 		if pics, ok := r.picturesOnly(n); ok {
+			if len(pics) == 0 {
+				return nil
+			}
 			return r.pictures(pics, false)
 		}
 		if h, ok := r.host.(interface{ ExpandInlineImages() bool }); ok && h.ExpandInlineImages() {
@@ -180,6 +184,107 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 type mdPicture struct {
 	dest, alt, link string
 	width, height   float64
+	inline          *Image // pre-rendered inline <svg> media when non-nil
+}
+
+func (r *mdRenderer) dark() bool {
+	if th, ok := r.host.(ThemeHost); ok {
+		return th.Dark()
+	}
+	return false
+}
+
+func (r *mdRenderer) svgDrawOptions() svgdraw.Options {
+	if r.dark() {
+		return svgdraw.Options{Dark: true, CurrentColor: skin.Dark.Fg}
+	}
+	return svgdraw.Options{Dark: false, CurrentColor: skin.Light.Fg}
+}
+
+// themeMatchesDest honors GitHub's #gh-dark-mode-only and #gh-light-mode-only
+// image URL fragment conventions.
+func (r *mdRenderer) themeMatchesDest(dest string) bool {
+	_, frag, ok := strings.Cut(dest, "#")
+	if !ok {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(frag)) {
+	case "gh-dark-mode-only":
+		return r.dark()
+	case "gh-light-mode-only":
+		return !r.dark()
+	default:
+		return true
+	}
+}
+
+// pictureSourceMatches reports whether a <picture> <source> tag's media
+// attribute matches the active color scheme.
+func pictureSourceMatches(media string, dark bool) bool {
+	media = strings.ToLower(strings.TrimSpace(media))
+	if media == "" {
+		return true
+	}
+	if !strings.Contains(media, "prefers-color-scheme") {
+		return false
+	}
+	for item := range strings.SplitSeq(media, ",") {
+		q := strings.TrimSpace(item)
+		if q == "" {
+			continue
+		}
+		neg := false
+		if strings.HasPrefix(q, "not ") || strings.HasPrefix(q, "not(") {
+			neg = true
+			q = strings.TrimSpace(q[3:])
+		} else if strings.HasPrefix(q, "only ") {
+			q = strings.TrimSpace(q[5:])
+		}
+		matched := false
+		if strings.Contains(q, "prefers-color-scheme") {
+			for i := 0; i < len(q); i++ {
+				if q[i] != '(' {
+					continue
+				}
+				end := strings.IndexByte(q[i+1:], ')')
+				if end < 0 {
+					break
+				}
+				cond := strings.TrimSpace(q[i+1 : i+1+end])
+				i += end + 1
+				feat, val, hasColon := strings.Cut(cond, ":")
+				if strings.TrimSpace(feat) != "prefers-color-scheme" {
+					continue
+				}
+				val = strings.TrimSpace(val)
+				if !hasColon {
+					matched = true
+				} else if val == "dark" {
+					matched = dark
+				} else if val == "light" {
+					matched = !dark
+				}
+			}
+		}
+		if neg {
+			matched = !matched
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// firstSrcsetURL extracts the first image URL from an HTML srcset attribute.
+func firstSrcsetURL(srcset string) string {
+	for cand := range strings.SplitSeq(srcset, ",") {
+		fields := strings.Fields(cand)
+		if len(fields) > 0 && fields[0] != "" {
+			return fields[0]
+		}
+	}
+	return ""
 }
 
 // picturesOnly is a paragraph's images when it holds nothing else but the
@@ -187,12 +292,20 @@ type mdPicture struct {
 // they show as images, not their alt text.
 func (r *mdRenderer) picturesOnly(n ast.Node) ([]mdPicture, bool) {
 	var pics []mdPicture
+	sawPic := false
+	inPicture := false
+	pictureSrc := ""
+	dark := r.dark()
 	var walk func(n ast.Node, link string) bool
 	walk = func(n ast.Node, link string) bool {
 		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 			switch c := c.(type) {
 			case *ast.Image:
-				pics = append(pics, mdPicture{dest: string(c.Destination), alt: r.altText(c), link: link})
+				sawPic = true
+				dest := string(c.Destination)
+				if r.themeMatchesDest(dest) {
+					pics = append(pics, mdPicture{dest: dest, alt: r.altText(c), link: link})
+				}
 			case *ast.Link:
 				if !walk(c, string(c.Destination)) {
 					return false
@@ -203,10 +316,26 @@ func (r *mdRenderer) picturesOnly(n ast.Node) ([]mdPicture, bool) {
 				}
 			case *ast.RawHTML:
 				tag := r.segmentsText(c.Segments)
+				lower := strings.ToLower(tag)
 				name, closing, _ := htmlTagName(tag)
 				switch {
-				case strings.HasPrefix(strings.ToLower(tag), "<img"):
-					pics = append(pics, imgPicture(tag, link))
+				case strings.HasPrefix(lower, "<picture"):
+					inPicture, pictureSrc = true, ""
+				case strings.HasPrefix(lower, "</picture"):
+					inPicture, pictureSrc = false, ""
+				case strings.HasPrefix(lower, "<source"):
+					if inPicture && pictureSrc == "" && pictureSourceMatches(attr(tag, "media"), dark) {
+						pictureSrc = firstSrcsetURL(attr(tag, "srcset"))
+					}
+				case strings.HasPrefix(lower, "<img"):
+					sawPic = true
+					p := imgPicture(tag, link)
+					if inPicture && pictureSrc != "" {
+						p.dest = pictureSrc
+					}
+					if p.dest != "" && r.themeMatchesDest(p.dest) {
+						pics = append(pics, p)
+					}
 				case name == "a" && !closing:
 					link = attr(tag, "href")
 				case name == "a":
@@ -220,7 +349,7 @@ func (r *mdRenderer) picturesOnly(n ast.Node) ([]mdPicture, bool) {
 		}
 		return true
 	}
-	return pics, walk(n, "") && len(pics) > 0
+	return pics, walk(n, "") && sawPic
 }
 
 // imgPicture is the image an <img> tag shows, inside the link link.
@@ -440,19 +569,59 @@ func (r *mdRenderer) inlineAfter(n ast.Node, from int, out *[]widget.TextSpan) b
 	return hasLink
 }
 
-// html is a block of HTML as GitHub shows what it allows: its images,
-// each opening the link around it, then its text without the tags,
-// centred where the block asks to be, as a README's header is.
+// html is a block of HTML as GitHub shows what it allows: its images
+// (including <picture>/<source media="(prefers-color-scheme: ...)"> and inline
+// <svg> blocks), each opening the link around it, then its text without the
+// tags, centred where the block asks to be, as a README's header is.
 func (r *mdRenderer) html(s string) ggui.Widget {
 	s = htmlComment.ReplaceAllString(s, "")
 	center := alignCenter.MatchString(s)
+	dark := r.dark()
 	var pics []mdPicture
 	link := ""
+	inPicture := false
+	pictureSrc := ""
+
+	// Extract inline <svg ...>...</svg> blocks before stripping HTML tags so
+	// CSS inside <style> does not leak as plain text and inline SVGs render in
+	// the active color scheme.
+	const svgPlaceholder = "\x00SVG\x00"
+	var inlineSVGs []string
+	s = inlineSVGBlock.ReplaceAllStringFunc(s, func(raw string) string {
+		idx := len(inlineSVGs)
+		inlineSVGs = append(inlineSVGs, raw)
+		return "<" + svgPlaceholder + strconv.Itoa(idx) + ">"
+	})
+
 	for _, tag := range htmlTag.FindAllString(s, -1) {
+		if rest, ok := strings.CutPrefix(tag, "<"+svgPlaceholder); ok {
+			if idx, err := strconv.Atoi(strings.TrimSuffix(rest, ">")); err == nil && idx >= 0 && idx < len(inlineSVGs) {
+				if pic, ok := svgdraw.DrawWithOptions([]byte(inlineSVGs[idx]), r.svgDrawOptions()); ok {
+					img := ImageOf(nil, &pic)
+					if img.Ready() {
+						pics = append(pics, mdPicture{alt: "svg", link: link, inline: &img})
+					}
+				}
+			}
+			continue
+		}
+		lower := strings.ToLower(tag)
 		name, closing, _ := htmlTagName(tag)
 		switch {
-		case strings.HasPrefix(strings.ToLower(tag), "<img"):
-			if p := imgPicture(tag, link); p.dest != "" {
+		case strings.HasPrefix(lower, "<picture"):
+			inPicture, pictureSrc = true, ""
+		case strings.HasPrefix(lower, "</picture"):
+			inPicture, pictureSrc = false, ""
+		case strings.HasPrefix(lower, "<source"):
+			if inPicture && pictureSrc == "" && pictureSourceMatches(attr(tag, "media"), dark) {
+				pictureSrc = firstSrcsetURL(attr(tag, "srcset"))
+			}
+		case strings.HasPrefix(lower, "<img"):
+			p := imgPicture(tag, link)
+			if inPicture && pictureSrc != "" {
+				p.dest = pictureSrc
+			}
+			if p.dest != "" && r.themeMatchesDest(p.dest) {
 				pics = append(pics, p)
 			}
 		case name == "a" && !closing:
@@ -485,10 +654,11 @@ func (r *mdRenderer) html(s string) ggui.Widget {
 }
 
 var (
-	alignCenter = regexp.MustCompile(`(?i)align\s*=\s*["']?center`)
-	htmlTag     = regexp.MustCompile(`(?s)<[^>]*>`)
-	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
-	htmlAttr    = regexp.MustCompile(`(?i)\b([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	alignCenter    = regexp.MustCompile(`(?i)align\s*=\s*["']?center`)
+	htmlTag        = regexp.MustCompile(`(?s)<[^>]*>`)
+	htmlComment    = regexp.MustCompile(`(?s)<!--.*?-->`)
+	inlineSVGBlock = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
+	htmlAttr       = regexp.MustCompile(`(?i)\b([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
 
 // attr is the value of an HTML tag's attribute.
@@ -532,6 +702,8 @@ type mdStyle struct {
 	r                    *mdRenderer
 	hasLink              *bool
 	picture              func(mdPicture)
+	pictureSrc           string // selected <picture><source> URL while inside <picture>
+	inPicture            bool
 }
 
 // mdCodeScale is inline code's size, of its paragraph's: monospace runs
@@ -610,10 +782,25 @@ var tagName = regexp.MustCompile(`^<(/?)([A-Za-z][A-Za-z0-9]*)\b`)
 // follows it up to the tag that closes it.
 func (r *mdRenderer) inline(n ast.Node, style mdStyle, out *[]widget.TextSpan) {
 	var open []mdStyle // the styles the tags open replaced
+	dark := r.dark()
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		if raw, ok := c.(*ast.RawHTML); ok {
 			tag := r.segmentsText(raw.Segments)
-			if name, closing, ok := htmlTagName(tag); ok && name != "br" && name != "img" {
+			lower := strings.ToLower(tag)
+			switch {
+			case strings.HasPrefix(lower, "<picture"):
+				style.inPicture, style.pictureSrc = true, ""
+				continue
+			case strings.HasPrefix(lower, "</picture"):
+				style.inPicture, style.pictureSrc = false, ""
+				continue
+			case strings.HasPrefix(lower, "<source"):
+				if style.inPicture && style.pictureSrc == "" && pictureSourceMatches(attr(tag, "media"), dark) {
+					style.pictureSrc = firstSrcsetURL(attr(tag, "srcset"))
+				}
+				continue
+			}
+			if name, closing, ok := htmlTagName(tag); ok && name != "br" && name != "img" && name != "source" {
 				switch {
 				case !closing:
 					open = append(open, style)
@@ -686,11 +873,15 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 	case *ast.AutoLink:
 		add(string(c.Label(r.src)), r.linked(style, string(c.URL(r.src))))
 	case *ast.Image:
-		if style.picture != nil {
-			style.picture(mdPicture{dest: string(c.Destination), alt: r.altText(c), link: style.link})
+		dest := string(c.Destination)
+		if !r.themeMatchesDest(dest) {
 			return
 		}
-		add("🖼 "+r.altText(c), r.linked(style, string(c.Destination)))
+		if style.picture != nil {
+			style.picture(mdPicture{dest: dest, alt: r.altText(c), link: style.link})
+			return
+		}
+		add("🖼 "+r.altText(c), r.linked(style, dest))
 	case *ast.RawHTML:
 		// Of the tags, a line break breaks the line and an image is
 		// its alt text; the rest only mark up text that shows anyway.
@@ -699,12 +890,18 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 		case strings.HasPrefix(lower, "<br"):
 			add("\n", style)
 		case strings.HasPrefix(lower, "<img"):
-			if style.picture != nil {
-				style.picture(imgPicture(tag, style.link))
+			p := imgPicture(tag, style.link)
+			if style.inPicture && style.pictureSrc != "" {
+				p.dest = style.pictureSrc
+			}
+			if !r.themeMatchesDest(p.dest) {
 				return
 			}
-			src, alt := imgAttrs(tag)
-			add("🖼 "+alt, r.linked(style, src))
+			if style.picture != nil {
+				style.picture(p)
+				return
+			}
+			add("🖼 "+p.alt, r.linked(style, p.dest))
 		}
 	case *east.TaskCheckBox:
 		mark := "☐ "

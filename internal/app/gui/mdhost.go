@@ -416,31 +416,45 @@ func (h pageHost) OpenImage(dest, label string, img mdview.Image) {
 	h.m.showMedia(label, img)
 }
 
+// Dark implements mdview.ThemeHost, subscribing the caller to dark/light mode changes.
+func (h pageHost) Dark() bool {
+	if h.m == nil {
+		return false
+	}
+	return signal.Get(h.m.dark)
+}
+
 // Image reads local pictures on the owning node. Document tabs keep their
 // own images. Chat uses the bounded window cache, separate from thumbnails.
 func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 	if isHTTPURL(dest) {
-		return h.m.webImage(dest)
+		rawURL, _, _ := strings.Cut(dest, "#")
+		return h.m.webImage(rawURL)
 	}
 	where, _, ok := h.resolveFileLink(dest)
 	if !ok || !(isImage(where) || isSVG(where)) {
 		return nil
+	}
+	themeSuffix := ""
+	if isSVG(where) {
+		themeSuffix = "\x00" + svgThemeKey(h.m.svgDrawOptions())
 	}
 	read := func(done func(decodedImage, error)) {
 		fetchImage(h.m, h.doc.Node, where, ggui.Sz(pageImageMax, pageImageMax), done)
 	}
 	doc := h.m.layout.docModel(h.id)
 	if doc == nil {
-		return h.m.cachedImage("markdown\x00"+h.doc.Node+"\x00"+where, read)
+		return h.m.cachedImage("markdown\x00"+h.doc.Node+"\x00"+where+themeSuffix, read)
 	}
 	if doc.images == nil {
 		doc.images = map[string]*ggui.StateValue[mdview.Image]{}
 	}
-	if img := doc.images[where]; img != nil {
+	cacheKey := where + themeSuffix
+	if img := doc.images[cacheKey]; img != nil {
 		return img
 	}
 	img := ggui.State(mdview.Image{Loading: true})
-	doc.images[where] = img
+	doc.images[cacheKey] = img
 	read(func(d decodedImage, err error) { signal.Set(img, asMDImage(d, err)) })
 	return img
 }

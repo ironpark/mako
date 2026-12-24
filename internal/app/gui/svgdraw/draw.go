@@ -3,6 +3,7 @@ package svgdraw
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"math"
 
 	"github.com/ironpark/ggui"
@@ -15,6 +16,16 @@ import (
 // Scale is how many pixels an SVG is drawn with for each of its own, to
 // stay sharp on a dense screen.
 const Scale = 2
+
+// Options configures how an SVG is adapted to the host's color scheme.
+type Options struct {
+	// Dark evaluates CSS @media (prefers-color-scheme: dark|light) rules
+	// in dark mode when true, or light mode when false.
+	Dark bool
+	// CurrentColor resolves SVG currentColor references at the document root
+	// (defaults to black when nil).
+	CurrentColor color.Color
+}
 
 // Picture is an SVG drawn: its pixels, at Scale; the size of its view
 // box, which they are Scale times of; its live svgx.Document when animated
@@ -35,6 +46,12 @@ const maxPixels = 4096 * 4096
 // Draw draws an SVG at Scale, sized as its view box, reporting false for
 // one that cannot be drawn.
 func Draw(data []byte) (pic Picture, ok bool) {
+	return DrawWithOptions(data, Options{})
+}
+
+// DrawWithOptions draws an SVG at Scale with color-scheme and currentColor
+// adaptation, reporting false for one that cannot be drawn.
+func DrawWithOptions(data []byte, opts Options) (pic Picture, ok bool) {
 	// An SVG is drawn off the window's goroutine, where a panic in a
 	// parser or a rasterizer would take the window down with it.
 	defer func() {
@@ -42,16 +59,16 @@ func Draw(data []byte) (pic Picture, ok bool) {
 			pic, ok = Picture{}, false
 		}
 	}()
-	cleaned, labels, embeds, err := clean(data)
+	cleaned, labels, embeds, err := cleanWithOptions(data, opts)
 	if err != nil {
 		return Picture{}, false
 	}
-	doc, px, x, y, w, h, ok := raster(cleaned, func(float64) float64 { return Scale })
+	doc, px, x, y, w, h, ok := raster(cleaned, func(float64) float64 { return Scale }, opts)
 	if !ok {
 		return Picture{}, false
 	}
 	for _, e := range embeds {
-		drawEmbed(px, e, x, y)
+		drawEmbed(px, e, x, y, opts)
 	}
 	var liveDoc *svgx.Document
 	if doc.Animated() && len(embeds) == 0 {
@@ -65,7 +82,7 @@ func Draw(data []byte) (pic Picture, ok bool) {
 // units; false for an SVG that does not parse, or whose box is empty or
 // too large. One that would take more than maxPixels at that scale is
 // drawn at a smaller one, as it is shown at its box's size either way.
-func raster(cleaned []byte, k func(w float64) float64) (doc *svgx.Document, px *image.RGBA, x, y, w, h float64, ok bool) {
+func raster(cleaned []byte, k func(w float64) float64, opts Options) (doc *svgx.Document, px *image.RGBA, x, y, w, h float64, ok bool) {
 	doc, err := svgx.Parse(bytes.NewReader(cleaned))
 	if err != nil {
 		return nil, nil, 0, 0, 0, 0, false
@@ -86,22 +103,25 @@ func raster(cleaned []byte, k func(w float64) float64) (doc *svgx.Document, px *
 	var m svgx.Matrix
 	m.Translate(-x, -y)
 	m.Scale(s, s)
-	_ = doc.Draw(px, m, &svgx.DrawOptions{Static: !doc.Animated()})
+	_ = doc.Draw(px, m, &svgx.DrawOptions{
+		Static:       !doc.Animated(),
+		CurrentColor: opts.CurrentColor,
+	})
 	return doc, px, x, y, w, h, true
 }
 
 // drawEmbed draws an image an SVG holds into px, the SVG drawn from its
 // view box's corner x, y at Scale. An SVG it holds is drawn as an SVG
 // is, but without images of its own.
-func drawEmbed(px *image.RGBA, e svgEmbed, x, y float64) {
+func drawEmbed(px *image.RGBA, e svgEmbed, x, y float64, opts Options) {
 	var src image.Image
 	if e.svg {
-		cleaned, _, _, err := clean(e.data)
+		cleaned, _, _, err := cleanWithOptions(e.data, opts)
 		if err != nil {
 			return
 		}
 		// Drawn at the size it takes on the page, so it is not scaled twice.
-		_, img, _, _, _, _, ok := raster(cleaned, func(w float64) float64 { return e.w * e.m.scale() * Scale / w })
+		_, img, _, _, _, _, ok := raster(cleaned, func(w float64) float64 { return e.w * e.m.scale() * Scale / w }, opts)
 		if !ok {
 			return
 		}

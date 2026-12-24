@@ -55,6 +55,9 @@ const (
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
 	key := node + "\x00" + path
+	if isSVG(path) {
+		key += "\x00" + svgThemeKey(m.svgDrawOptions())
+	}
 	img := m.cachedImage(key, func(done func(decodedImage, error)) {
 		fetchImage(m, node, path, ggui.Sz(2*thumbW, 2*thumbH), done) // for a screen of twice the pixels
 	})

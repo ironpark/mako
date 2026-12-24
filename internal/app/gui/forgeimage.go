@@ -24,12 +24,13 @@ func (p forgePage) Image(dest string) *ggui.StateValue[mdview.Image] {
 	if p.m == nil || p.m.post == nil || registry.CheckURL(dest, p.fetcher.Loopback()) != nil {
 		return nil
 	}
-	return p.m.cachedImage("forge\x00"+dest, func(done func(decodedImage, error)) {
+	opts := p.m.svgDrawOptions()
+	return p.m.cachedImage("forge\x00"+svgThemeKey(opts)+"\x00"+dest, func(done func(decodedImage, error)) {
 		go func() {
 			data, err := p.fetcher.Get(context.Background(), dest, webImageLimit, 20*time.Second)
 			var d decodedImage
 			if err == nil {
-				d, err = decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVG(dest))
+				d, err = decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVG(dest) || looksLikeSVG(data), opts)
 				d = shrinkImage(d, ggui.Sz(pageImageMax, pageImageMax))
 			}
 			p.m.post(func() { done(d, err) })

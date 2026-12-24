@@ -16,6 +16,8 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // Diagrams a page's code blocks draw: a mermaid block, or a Graphviz one
@@ -88,7 +90,11 @@ func drawDiagram(render renderDiagram, src string, dark bool) (d decodedImage, e
 	if err != nil {
 		return decodedImage{}, err
 	}
-	d = drawnSVG(nil, svg)
+	fg := skin.Light.Fg
+	if dark {
+		fg = skin.Dark.Fg
+	}
+	d = drawnSVG(nil, svg, svgdraw.Options{Dark: dark, CurrentColor: fg})
 	if d.Drawn == nil {
 		return d, errors.New("the diagram could not be drawn")
 	}

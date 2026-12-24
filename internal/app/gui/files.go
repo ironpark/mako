@@ -3,9 +3,11 @@ package gui
 import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 
+	"bytes"
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif" // the formats the preview shows
 	_ "image/jpeg"
 	_ "image/png"
@@ -116,11 +118,47 @@ type decodedImage struct {
 	Shown ggui.Size        // the size Img had as read, when it was shrunk to it
 }
 
+// svgDrawOptions returns the active color-scheme and root currentColor options
+// for rasterizing SVGs in m's theme. Calling this inside a reactive view
+// subscribes the caller to theme changes.
+func (m *model) svgDrawOptions() svgdraw.Options {
+	if m == nil {
+		return svgdraw.Options{}
+	}
+	pal := m.themePalette()
+	return svgdraw.Options{Dark: pal.Dark, CurrentColor: pal.Fg}
+}
+
+func svgThemeKey(opts svgdraw.Options) string {
+	var r, g, b, a uint8
+	if opts.CurrentColor != nil {
+		c := color.NRGBAModel.Convert(opts.CurrentColor).(color.NRGBA)
+		r, g, b, a = c.R, c.G, c.B, c.A
+	}
+	return fmt.Sprintf("%t:%02x%02x%02x%02x", opts.Dark, r, g, b, a)
+}
+
+// looksLikeSVG reports whether raw response bytes begin with an SVG document
+// (including XML declarations or comments preceding <svg), for extensionless
+// endpoints such as badge and diagram URLs.
+func looksLikeSVG(data []byte) bool {
+	head := bytes.TrimSpace(data)
+	if len(head) > 1024 {
+		head = head[:1024]
+	}
+	low := bytes.ToLower(head)
+	if bytes.HasPrefix(low, []byte("<svg")) {
+		return true
+	}
+	return (bytes.HasPrefix(low, []byte("<?xml")) || bytes.HasPrefix(low, []byte("<!--")) || bytes.HasPrefix(low, []byte("<!doctype"))) &&
+		bytes.Contains(low, []byte("<svg"))
+}
+
 // drawnSVG is an SVG read as f, drawn, as it is read: off the window's
 // goroutine, which only wraps its pixels.
-func drawnSVG(f *protocol.File, data []byte) decodedImage {
+func drawnSVG(f *protocol.File, data []byte, opts svgdraw.Options) decodedImage {
 	d := decodedImage{File: f}
-	if p, ok := svgdraw.Draw(data); ok {
+	if p, ok := svgdraw.DrawWithOptions(data, opts); ok {
 		d.Drawn = &p
 	}
 	return d
@@ -453,6 +491,7 @@ func (m *model) toggleDir(it fileItem) {
 // window's goroutine, shrunk to fit box (none for an empty one); one too
 // large to send comes without an image.
 func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedImage, error)) {
+	svgOpts := m.svgDrawOptions()
 	req := &protocol.ReadFile{NodeId: m.remoteID(node), Path: path, Image: true}
 	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (decodedImage, error) {
 		f, err := c.ReadFile(ctx, req)
@@ -461,7 +500,7 @@ func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedIma
 		}
 		data := f.GetData()
 		f.Data = nil
-		d, err := decodeImage(data, box, isSVG(path))
+		d, err := decodeImage(data, box, isSVG(path), svgOpts)
 		d.File = f
 		return shrinkImage(d, box), err
 	}, done)
@@ -470,9 +509,9 @@ func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedIma
 // decodeImage decodes an image read (including animated GIF/WebP bounded to
 // box when non-empty), or draws it for an SVG; one larger than an image is
 // shown at is refused before its pixels are made.
-func decodeImage(data []byte, box ggui.Size, svg bool) (decodedImage, error) {
+func decodeImage(data []byte, box ggui.Size, svg bool, svgOpts svgdraw.Options) (decodedImage, error) {
 	if svg {
-		return drawnSVG(nil, data), nil
+		return drawnSVG(nil, data, svgOpts), nil
 	}
 	still, anim, err := imganim.Decode(data, svgdraw.ImagePixels, int(box.W), int(box.H))
 	return decodedImage{Img: still, Anim: anim}, err

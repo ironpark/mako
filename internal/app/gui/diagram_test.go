@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image/color"
 	"testing"
+
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // A mermaid block is drawn, its text set over it; one that is not mermaid
@@ -32,7 +34,7 @@ func TestMermaidPageThemes(t *testing.T) {
 		if !bytes.Contains(svg, []byte("font-weight:600;fill:"+foreground)) || !bytes.Contains(svg, []byte("시작")) {
 			t.Fatalf("missing themed label in %s", svg)
 		}
-		d := drawnSVG(nil, svg)
+		d := drawnSVG(nil, svg, svgdraw.Options{Dark: dark})
 		if d.Drawn == nil || len(d.Drawn.Labels) != 2 {
 			t.Fatal("expected two labels on the flowchart")
 		}

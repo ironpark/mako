@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // An image on the web is read from it: a picture decoded, an SVG kept to
@@ -23,19 +25,26 @@ func TestAnImageOnTheWebIsRead(t *testing.T) {
 			w.Write(pic.Bytes())
 		case "/badge":
 			w.Header().Set("Content-Type", "image/svg+xml")
-			w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4"/></svg>`))
+			w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><style>rect{fill:#111}@media (prefers-color-scheme:dark){rect{fill:#eee}}</style><rect width="8" height="4"/></svg>`))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
-	if d, err := readWebImage(srv.URL + "/a.png"); err != nil || d.Img == nil || d.Img.Bounds().Dx() != 3 {
+	if d, err := readWebImage(srv.URL+"/a.png", svgdraw.Options{}); err != nil || d.Img == nil || d.Img.Bounds().Dx() != 3 {
 		t.Fatalf("a picture: %v, %v", d, err)
 	}
-	if d, err := readWebImage(srv.URL + "/badge"); err != nil || d.Drawn == nil || d.Drawn.Size.W != 8 {
+	if d, err := readWebImage(srv.URL+"/badge", svgdraw.Options{}); err != nil || d.Drawn == nil || d.Drawn.Size.W != 8 {
 		t.Fatalf("an SVG: %v, %v", d, err)
+	} else if px := d.Drawn.Pixels.RGBAAt(2, 2); px.R > 40 {
+		t.Fatalf("light web SVG pixel = %v, want dark fill", px)
 	}
-	if _, err := readWebImage(srv.URL + "/gone.png"); err == nil {
+	if d, err := readWebImage(srv.URL+"/badge", svgdraw.Options{Dark: true}); err != nil || d.Drawn == nil {
+		t.Fatalf("dark SVG: %v, %v", d, err)
+	} else if px := d.Drawn.Pixels.RGBAAt(2, 2); px.R < 220 {
+		t.Fatalf("dark web SVG pixel = %v, want light fill", px)
+	}
+	if _, err := readWebImage(srv.URL+"/gone.png", svgdraw.Options{}); err == nil {
 		t.Fatal("an image not there was read")
 	}
 }

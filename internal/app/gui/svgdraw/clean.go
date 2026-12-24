@@ -44,7 +44,7 @@ var svgDrawn = map[string]bool{
 	"svg": true, "g": true, "line": true, "stop": true, "rect": true, "circle": true,
 	"ellipse": true, "polyline": true, "polygon": true, "path": true, "desc": true,
 	"defs": true, "style": true, "title": true, "linearGradient": true,
-	"radialGradient": true, "pattern": true, "use": true, "clipPath": true,
+	"radialGradient": true, "pattern": true, "symbol": true, "use": true, "clipPath": true,
 	"mask": true, "marker": true,
 	"animate": true, "set": true, "animateTransform": true, "animateMotion": true,
 	"animateColor": true, "mpath": true, "discard": true,
@@ -57,6 +57,7 @@ var svgUndrawnAttrs = map[string]bool{"filter": true}
 // svgStyle is what an element's text inherits.
 type svgStyle struct {
 	m          svgMatrix
+	color      color.Color // inherited CSS color for currentColor
 	fill       color.Color
 	opacity    float64 // fill-opacity times opacity
 	size       float64
@@ -101,15 +102,25 @@ func hasSVGAnimation(data []byte) bool {
 // clean is data with only what svgx draws, and the static text and embedded
 // images taken out of it.
 func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
+	return cleanWithOptions(data, Options{})
+}
+
+func cleanWithOptions(data []byte, opts Options) ([]byte, []Text, []svgEmbed, error) {
 	dec := newDecoder(data)
-	keepText := hasSVGAnimation(data)
+	keepText := hasSVGAnimation(data) || hasCSSStyledText(data)
 	var out bytes.Buffer
 	var texts []Text
 	var embeds []svgEmbed
-	styles := []svgStyle{{m: identity(), fill: color.Black, opacity: 1, size: 16, anchor: "start"}}
+	curColor := opts.CurrentColor
+	if curColor == nil {
+		curColor = color.Black
+	}
+	styles := []svgStyle{{m: identity(), color: curColor, fill: color.Black, opacity: 1, size: 16, anchor: "start"}}
 	skip := 0        // depth inside an element left out
 	var text *svgRun // the text element being read
 	textDepth := 0   // depth inside it
+	inStyle := false
+	var styleBuf strings.Builder
 	rooted := false
 	var paths map[string]string // the paths text follows, by id
 	if !keepText && bytes.Contains(data, []byte("textPath")) {
@@ -151,7 +162,7 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 				continue
 			}
 			st := styles[len(styles)-1].with(t.Attr)
-			if name == "clipPath" || name == "mask" || name == "marker" || name == "pattern" {
+			if name == "clipPath" || name == "mask" || name == "marker" || name == "pattern" || name == "symbol" {
 				// Drawn where they are named, by svgx, not here: their text
 				// and images are none of the picture's.
 				st.hidden = true
@@ -176,12 +187,16 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 			if name == "a" || name == "switch" {
 				name = "g"
 			}
-			if !svgDrawn[name] && !(keepText && (name == "text" || name == "tspan")) {
+			if !svgDrawn[name] && !(keepText && (name == "text" || name == "tspan" || name == "textPath")) {
 				skip = 1
 				continue
 			}
 			styles = append(styles, st)
 			writeSVGStart(&out, name, t.Attr, !rooted)
+			if name == "style" {
+				inStyle = true
+				styleBuf.Reset()
+			}
 			open = append(open, name)
 			rooted = true
 		case xml.EndElement:
@@ -199,7 +214,14 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 				continue
 			}
 			if n := len(open); n > 0 {
-				out.WriteString("</" + open[n-1] + ">")
+				closing := open[n-1]
+				if closing == "style" && inStyle {
+					inStyle = false
+					rewritten := rewriteColorSchemeCSS(styleBuf.String(), opts.Dark)
+					_ = xml.EscapeText(&out, []byte(rewritten))
+					styleBuf.Reset()
+				}
+				out.WriteString("</" + closing + ">")
 				open = open[:n-1]
 			}
 		case xml.CharData:
@@ -208,6 +230,10 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 			}
 			if text != nil {
 				text.add(string(t), styles[len(styles)-1])
+				continue
+			}
+			if inStyle {
+				styleBuf.Write(t)
 				continue
 			}
 			_ = xml.EscapeText(&out, t)
@@ -287,9 +313,6 @@ func writeSVGStart(out *bytes.Buffer, name string, attrs []xml.Attr, root bool) 
 		v := a.Value
 		if local == "style" {
 			v = withoutUndrawn(v)
-		}
-		if strings.EqualFold(strings.TrimSpace(v), "currentColor") {
-			v = "#000"
 		}
 		out.WriteString(" " + local + `="`)
 		_ = xml.EscapeText(out, []byte(v))
@@ -393,10 +416,15 @@ func (st svgStyle) with(attrs []xml.Attr) svgStyle {
 	if v, ok := props["transform"]; ok {
 		st.m = st.m.mul(parseSVGTransform(v))
 	}
+	if v, ok := props["color"]; ok {
+		if c, ok := parseSVGColorWithCurrent(v, st.color); ok {
+			st.color = c
+		}
+	}
 	if v, ok := props["fill"]; ok {
 		if v == "none" {
 			st.fill = nil
-		} else if c, ok := parseSVGColor(v); ok {
+		} else if c, ok := parseSVGColorWithCurrent(v, st.color); ok {
 			st.fill = c
 		}
 	}
@@ -467,7 +495,17 @@ func svgLength(v string, em float64) (float64, bool) {
 
 // parseSVGColor reads #rgb, #rrggbb, rgb() and the common names.
 func parseSVGColor(v string) (color.Color, bool) {
+	return parseSVGColorWithCurrent(v, color.Black)
+}
+
+func parseSVGColorWithCurrent(v string, current color.Color) (color.Color, bool) {
 	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "currentcolor" {
+		if current != nil {
+			return current, true
+		}
+		return color.Black, true
+	}
 	if c, ok := svgColorNames[v]; ok {
 		return c, true
 	}

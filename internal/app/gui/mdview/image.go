@@ -63,6 +63,15 @@ func (v Image) ByteSize() int {
 // image shows the picture p as the host has it: a spinner while it
 // comes, its link where it cannot be read.
 func (r *mdRenderer) image(p mdPicture) ggui.Widget {
+	if p.inline != nil && p.inline.Ready() {
+		v := *p.inline
+		label := cmp.Or(p.alt, "svg")
+		pic := fit(v, ggui.Sz(p.width, p.height), label)
+		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
+			return widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
+		}
+		return surface.Widget(pic)
+	}
 	label := cmp.Or(p.alt, path.Base(p.dest))
 	fallback := func() ggui.Widget {
 		return widget.RichText(r.linked(mdStyle{r: r}, p.dest).span("🖼 " + label)).Size(mdBodySize)

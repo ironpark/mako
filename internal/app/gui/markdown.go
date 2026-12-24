@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -108,11 +109,13 @@ func asMDImage(d decodedImage, err error) mdview.Image {
 // kept with: more than a page's width shows, at twice the pixels.
 const pageImageMax = 2048
 
-// webImage is the image at the web address url, read once for the window.
+// webImage is the image at the web address url, read once per theme for the window.
 func (m *model) webImage(url string) *ggui.StateValue[mdview.Image] {
-	return m.cachedImage("web\x00"+url, func(done func(decodedImage, error)) {
+	url, _, _ = strings.Cut(url, "#")
+	opts := m.svgDrawOptions()
+	return m.cachedImage("web\x00"+svgThemeKey(opts)+"\x00"+url, func(done func(decodedImage, error)) {
 		go func() {
-			d, err := readWebImage(url)
+			d, err := readWebImage(url, opts)
 			d = shrinkImage(d, ggui.Sz(pageImageMax, pageImageMax))
 			m.post(func() { done(d, err) })
 		}()
@@ -120,7 +123,7 @@ func (m *model) webImage(url string) *ggui.StateValue[mdview.Image] {
 }
 
 // readWebImage reads and decodes the image at url, drawing an SVG.
-func readWebImage(url string) (decodedImage, error) {
+func readWebImage(url string, svgOpts svgdraw.Options) (decodedImage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -143,5 +146,6 @@ func readWebImage(url string) (decodedImage, error) {
 	if len(data) > webImageLimit {
 		return decodedImage{}, fmt.Errorf("%s is too large", url)
 	}
-	return decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVG(url) || strings.Contains(resp.Header.Get("Content-Type"), "svg"))
+	isSVGResp := isSVG(url) || strings.Contains(resp.Header.Get("Content-Type"), "svg") || looksLikeSVG(data)
+	return decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVGResp, svgOpts)
 }
