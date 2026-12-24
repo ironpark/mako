@@ -633,8 +633,8 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 func composerBody(m *model, id string, state *chatState, docked, compact bool) ggui.Widget {
 	refs := &state.menu.files.refs
 	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
-	// Files dropped, attached or an image pasted go with the message, shown
-	// over its text, and are sent by their paths after it.
+	// An image pasted goes with the message, as files attached do: shown
+	// over its text, and sent by its path after it.
 	insert := func(paths []string) { m.attachTo(id, paths) }
 	// Enter sends at once; Shift+Enter breaks the line, and the box grows
 	// with the lines to a few before it scrolls. ↑ and ↓ over an empty box
@@ -703,9 +703,6 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			return false
 		},
 	)
-	// Files dropped on the box, from the desktop or the Files tab, go
-	// with the message.
-	over := ggui.State(false)
 	editor := chatText(m, ghostComposerField(m, id, state, field, defaultPlaceholder))
 	editor = m.mentionEditor(id, state, field.Input(), editor)
 	bar := composerBar(m, id, state, field.Input(), disabled, compact)
@@ -728,7 +725,8 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
 	content := widget.Column(rows...).Gap(gap).Stretch()
-	box := ggui.View(over, func(o bool) ggui.Widget {
+	// Lit while files are over the chat, which takes them: see chatDrop.
+	var box ggui.Widget = ggui.View(state.dropOver, func(o bool) ggui.Widget {
 		var border color.Color = skin.Border
 		if o {
 			border = uitheme.Ring
@@ -744,25 +742,18 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		}
 		return widget.Box(content).Fill(skin.Surface1).Border(1, border).Radius(composerRadius).Pad(12, 12, 8, 12)
 	})
-	desktop := widget.Pointer(box).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
-		m.handOver(id, ev.Paths(), insert)
-	})
-	var files ggui.Widget = widget.DropZone(desktop, func(d widget.Dropped[pathDrag]) {
-		signal.Set(over, false)
-		m.attachTo(id, []string{d.Value.Path})
-	}).OnHover(signal.Setter(over))
 	if compact {
 		sonar := ggui.If(ggui.Derived(func(read ggui.Read) bool { return len(teamOf(m.sessions.list(), id)) == 0 }), func() ggui.Widget {
 			return sonarButton(m, id, state)
 		})
 		footer := widget.Row(sonar, widget.Expanded(widget.HugY(widget.Align(bar.controls).Right()))).Align(widget.AlignCenter)
-		files = widget.Column(files, widget.Padding(footer, 0, 6)).Gap(4).Stretch()
+		box = widget.Column(box, widget.Padding(footer, 0, 6)).Gap(4).Stretch()
 	}
 	return widget.Column(
 		m.ompDesktopPanels(id, state),
 		m.ompQueueInline(id, state.ompPanelOpen("queue")),
 		m.metaPromptRunningBar(state),
-		composerMenu(m, id, state), files,
+		composerMenu(m, id, state), box,
 	).Stretch()
 }
 
