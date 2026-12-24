@@ -181,6 +181,7 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 	primaryIDs := slices.Clone(windowShortcuts[:])
 	if isSpaceWindow {
 		primaryIDs = append(primaryIDs, "new_session", "toggle_sidebar", "open_inbox")
+		primaryIDs = append(primaryIDs, agentSlotActions...)
 	}
 
 	activeLayoutAndGroup := func() (string, int) {
@@ -313,6 +314,9 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 		case "split_pane_down":
 			return func() { m.splitPaneInSpaceWindow(owner, sw, dropBottom) }
 		default:
+			if slot, ok := agentSlotOf(actionID); ok {
+				return func() { m.goToAgentInSpaceWindow(owner, sw, slot) }
+			}
 			return nil
 		}
 	}
@@ -1822,6 +1826,24 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 	})
 }
 
+// spaceWindowAgents are the agents Space window sw lists of groups, its
+// space's sections, sorted, and by agent the section each is in.
+func (m *model) spaceWindowAgents(sw *spaceWindowState, groups []sessionGroup, sortBy string) (sessions []*protocol.SessionInfo, where map[string]string) {
+	scope, defs := signal.Get(sw.scope), m.spaces().Projects
+	where = map[string]string{}
+	for _, g := range groups {
+		for _, s := range g.Sessions {
+			if !scope.holds(sessionScope(defs, s)) {
+				continue
+			}
+			sessions = append(sessions, s)
+			where[s.GetId()] = groupName(g)
+		}
+	}
+	m.sortAgents(sessions, sortBy)
+	return sessions, where
+}
+
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		m.sessions.unread()
@@ -1832,20 +1854,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		}
 		groups := m.spaceSections(st, idx)
 		scope := signal.Get(sw.scope)
-		defs := set.Projects
-		var sessions []*protocol.SessionInfo
-		where := map[string]string{}
-		for _, g := range groups {
-			for _, s := range g.Sessions {
-				if !scope.holds(sessionScope(defs, s)) {
-					continue
-				}
-				sessions = append(sessions, s)
-				where[s.GetId()] = groupName(g)
-			}
-		}
 		v := signal.Get(st.view)
-		m.sortAgents(sessions, v.Sort)
+		sessions, where := m.spaceWindowAgents(sw, groups, v.Sort)
+		keys := agentSlotKeys(signal.Get(m.Prefs), sessionIDs(sessions))
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
 		activeTab := m.spaceWindowActiveTab(sw)
 
@@ -1887,8 +1898,11 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				}
 				line := []ggui.Widget{
 					widget.Expanded(ui.OverflowTooltip(titleText)),
-					widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18),
 				}
+				if key := keys[sid]; key != "" {
+					line = append(line, agentKeyHint(key))
+				}
+				line = append(line, widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
 				sub := where[sid]
 				if n := nodeName(nodes, sess.GetNodeId()); n != "" && !m.onThisMachine(sess.GetNodeId()) {
 					sub = joinNonEmpty(sub, n)

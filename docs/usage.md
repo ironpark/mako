@@ -437,6 +437,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
+- **Agents by number.** ⌘1 to ⌘9 (Ctrl on Linux and Windows) go to the
+  agents in the sidebar's list, counted from the top as it is sorted,
+  grouped and filtered; each row shows its shortcut. Sort by name to keep
+  the numbers from moving with activity. Change the keys in **Settings ▸
+  Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

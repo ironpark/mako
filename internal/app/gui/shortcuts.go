@@ -1313,6 +1313,9 @@ func (m *model) shortcutAction(id string) func() {
 			}
 		}
 	default:
+		if slot, ok := agentSlotOf(id); ok {
+			return func() { m.goToAgent(slot) }
+		}
 		if actionID, ok := isCustomActionShortcutID(id); ok {
 			return func() { m.runCustomAction(actionID) }
 		}
@@ -1841,21 +1844,27 @@ func shortcutsSettings(m *model) ggui.Widget {
 		}
 	})
 
+	// rowsOf are the rows of the shortcuts that go to an agent by number, or
+	// of the others.
+	rowsOf := func(vs viewState, conflicts map[string][]string, agents bool) []ggui.Widget {
+		var rows []ggui.Widget
+		for _, spec := range shortcutList {
+			if _, ok := agentSlotOf(spec.ID); ok != agents {
+				continue
+			}
+			effective := shortcutChordOf(vs.prefs, spec.ID)
+			customized := !sameShortcutChord(effective, spec.Chord)
+			rows = append(rows, shortcutRow(m, st, spec, effective, vs.recording == spec.ID, customized, conflicts[spec.ID], vs.hint))
+		}
+		return rows
+	}
+
 	windowSection := ggui.View(state, func(vs viewState) ggui.Widget {
 		conflicts := shortcutConflicts(vs.prefs)
 		resolved, _ := keymap.Resolve(vs.prefs.keymapConfig(), goruntime.GOOS)
-		rows := make([]ggui.Widget, 0, len(shortcutList))
-		anyCustomized := false
-		for _, spec := range shortcutList {
-			effective := shortcutChordOf(vs.prefs, spec.ID)
-			recording := vs.recording == spec.ID
-			customized := !sameShortcutChord(effective, spec.Chord)
-			if customized {
-				anyCustomized = true
-			}
-			otherIDs := conflicts[spec.ID]
-			rows = append(rows, shortcutRow(m, st, spec, effective, recording, customized, otherIDs, vs.hint))
-		}
+		anyCustomized := slices.ContainsFunc(shortcutList, func(spec shortcutSpec) bool {
+			return !sameShortcutChord(shortcutChordOf(vs.prefs, spec.ID), spec.Chord)
+		})
 
 		var children []ggui.Widget
 		resetAll := ui.Button(T("Reset all to defaults"), signal.Action(m.resetAllShortcuts)).Outline().Disabled(!anyCustomized)
@@ -1881,8 +1890,11 @@ func shortcutsSettings(m *model) ggui.Widget {
 			).Gap(10).Align(widget.AlignCenter)).Pad(10, 14).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(8)
 			children = append(children, banner)
 		}
-		children = append(children, card(rows...))
+		children = append(children, card(rowsOf(vs, conflicts, false)...))
 		return section(T("Window"), children...)
+	})
+	agentsSection := ggui.View(state, func(vs viewState) ggui.Widget {
+		return section(T("Agents"), card(rowsOf(vs, shortcutConflicts(vs.prefs), true)...))
 	})
 
 	seqTimeoutBinding := ggui.Bind(
@@ -1950,7 +1962,7 @@ func shortcutsSettings(m *model) ggui.Widget {
 	return widePage(
 		T("Shortcuts"),
 		T("Keys the window keeps. Click a shortcut to change it. Every other key, Tab and the Ctrl chords included, goes to the terminal."),
-		twoColumns([]ggui.Widget{windowSection, sequencesSection, modesSection, termSection}, []int{0}, []int{1, 2, 3}),
+		twoColumns([]ggui.Widget{windowSection, agentsSection, sequencesSection, modesSection, termSection}, []int{0}, []int{1, 2, 3, 4}),
 	)
 }
 
