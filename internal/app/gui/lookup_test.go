@@ -361,6 +361,11 @@ func TestLookingUpALinksWordDoesNotOpenIt(t *testing.T) {
 			t.Errorf("a click on %q opened %q", word, opened)
 		}
 	}
+	// After releasing a looked-up press, the stale taken state is cleared so
+	// pressing outside or starting a new press never leaves the area inert.
+	if w.m.lookUps.taken != 0 || w.m.lookUps.press.down != 0 {
+		t.Errorf("stale lookup state after release: press=%+v taken=%d", w.m.lookUps.press, w.m.lookUps.taken)
+	}
 }
 
 func BenchmarkLookUp(b *testing.B) {

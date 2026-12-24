@@ -105,6 +105,7 @@ func (a *lookUpArea) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	}
 	l := &a.m.lookUps
 	l.press = lookUpPress{}
+	l.taken = 0
 	if ev.Button == ggui.MouseButtonLeft {
 		l.press = lookUpPress{down: l.downs.Load(), window: a.window, pos: ev.Pos}
 		if l.forced.down == l.press.down {
@@ -119,7 +120,14 @@ func (a *lookUpArea) HandlePointerWithin(ev ggui.PointerEvent) bool {
 func (a *lookUpArea) lookUp(dst *ggui.Canvas, r ggui.Rect) bool {
 	l := &a.m.lookUps
 	p, f := l.press, l.forced
-	if p.down == 0 || p.window != a.window || !r.Contains(p.pos) || !dst.PointerPressed() {
+	if p.down == 0 || p.window != a.window || !r.Contains(p.pos) {
+		return false
+	}
+	if !dst.PointerPressed() || p.down != l.downs.Load() {
+		l.press = lookUpPress{}
+		if l.taken == p.down {
+			l.taken = 0
+		}
 		return false
 	}
 	if l.taken == p.down {
