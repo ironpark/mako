@@ -543,8 +543,9 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 		).Gap(8).Align(widget.AlignCenter)
 	}
 
-	return widget.Box(widget.Column(
-		hintedLabel(T("Orchestrator"), T("Orchestrator pairs a Planner model (planning and review) with an Executor model (edits, builds, and tests).")),
+	return widget.Column(
+		widget.Text(T("Orchestrator")).Size(13.5),
+		muted(widget.Text(T("One model plans and reviews, another edits, builds and tests.")).Size(12)),
 		roleRow(T("Planner"), "planner", true,
 			func(d agentDraft) string { return d.AgyOrchestratorPlanner },
 			func(d *agentDraft, v string) { d.AgyOrchestratorPlanner = v },
@@ -553,6 +554,5 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 			func(d agentDraft) string { return d.AgyOrchestratorExecutor },
 			func(d *agentDraft, v string) { d.AgyOrchestratorExecutor = v },
 		),
-	).Gap(8).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	).Gap(8).Stretch()
 }

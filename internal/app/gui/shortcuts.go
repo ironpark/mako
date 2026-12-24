@@ -1939,14 +1939,14 @@ func newShortcutRecorder(m *model, st *shortcutState, spec shortcutSpec, chord s
 		fill = skin.Surface2
 		border = skin.AccentBright
 	} else {
-		inner = ui.Kbd(chordLabel(chord))
+		inner = widget.Text(chordLabel(chord)).Size(12.5).NoWrap()
 		fill = color.Transparent
 		border = skin.Border
 		if conflict {
 			border = skin.DotWaiting
 		}
 	}
-	r.box = widget.Box(inner).Pad(4, 8).Radius(6).Fill(fill).Border(1, border)
+	r.box = widget.Box(centeredIn(52, inner)).Pad(6, 10).Radius(7).Fill(fill).Border(1, border)
 	return r
 }
 
@@ -1989,6 +1989,17 @@ func (r *shortcutRecorder) toggleRecording() {
 	} else {
 		r.st.startRecording(r.spec.ID)
 	}
+}
+
+// centeredIn is as wide as child, or least with child in its middle.
+func centeredIn(least float64, child ggui.Widget) ggui.Widget {
+	var size ggui.Size
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		size = ggui.MeasureWidget(child, ggui.Constraints{MaxW: c.MaxW, MaxH: c.MaxH}, env)
+		return c.Constrain(ggui.Sz(max(size.W, least), size.H))
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.Paint(child, ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-size.W)/2, (r.Size.H-size.H)/2)), size))
+	})
 }
 
 func (r *shortcutRecorder) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {

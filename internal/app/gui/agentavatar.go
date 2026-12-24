@@ -172,8 +172,8 @@ func avatarPicker(m *model, id int, target string) ggui.Widget {
 	set := signal.Setter(field)
 	row, now := draftAvatar(signal.Peek(m.settings.AgentDraft), id)
 	kind := ggui.State(pick(now.Picture != "", avatarPicture, avatarBot))
-	kinds := ui.ToggleGroup(kind).Options([]string{avatarBot, avatarPicture}).
-		Format(func(s string) string { return pick(s == avatarPicture, T("Picture"), T("Bot")) }).Name(T("Kind of avatar"))
+	kinds := segmented(ui.ToggleGroup(kind).Options([]string{avatarBot, avatarPicture}).
+		Format(func(s string) string { return pick(s == avatarPicture, T("Picture"), T("Bot")) }).Name(T("Kind of avatar")))
 
 	follow := pick(row.IsProfile, Tf("Use %s's", row.Agent), T("Use Appearance's"))
 	none := ggui.Map(field, agentspec.Avatar.IsZero)

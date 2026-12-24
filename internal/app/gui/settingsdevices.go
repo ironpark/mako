@@ -74,51 +74,54 @@ func saveBar(m *model) ggui.Widget {
 // deviceSettings is the other devices: those asking to use this one, the
 // computers and servers this one uses, and who it lets in.
 func deviceSettings(m *model) ggui.Widget {
-	computers := ggui.View(m.sessions.Nodes, func(nodes []*protocol.Node) ggui.Widget {
+	list := ggui.Reactive(func() ggui.Widget {
+		nodes := m.sessions.nodes()
 		mesh := make([]*protocol.Node, 0, len(nodes))
 		for _, n := range nodes {
 			if n.GetSource() != "ssh" {
 				mesh = append(mesh, n)
 			}
 		}
-		return nodeList(m, mesh)
+		return ruled(append(nodeRows(m, mesh), sshHostRows(m, nodes)...)...)
 	})
 	return page(
 		requestsSection(m),
 		accessNote(m),
-		section(T("Computers"), computers),
-		sshHostsSection(m),
-		letInSections(m),
+		card(list, addDevice(m)),
+		letInSection(m),
 	)
 }
 
 // This computer ---------------------------------------------------------------
 
-// computerSettings is this computer: its daemon, what others know it by, and
-// the daemon's log.
+// computerSettings is this computer: its daemon and what other devices call
+// it first, then what they tell it by, and how the daemon is run.
 func computerSettings(m *model) ggui.Widget {
 	return page(
-		twoColumns(
-			[]ggui.Widget{daemonSection(m), identitySection(m)},
-			[]int{0},
-			[]int{1},
+		card(
+			daemonStatus(m),
+			row(T("Name"), T("What your other devices call it."),
+				widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Name })).Name(T("Computer name"))).Width(fieldWidth)),
+			row(T("Addresses"), T("Give one of these to another computer to connect it."), computerAddresses(m)),
 		),
+		identitySection(m),
+		daemonSection(m),
 		daemonLogSection(m),
 	)
 }
 
 func daemonSection(m *model) ggui.Widget {
-	mode := ui.ToggleGroup(signal.Bind(
+	mode := segmented(ui.ToggleGroup(signal.Bind(
 		func() string { return signal.Get(m.Prefs).DaemonMode },
 		m.setDaemonMode,
 	)).Options([]string{"auto", "external"}).
-		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode"))
+		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode")))
 	socket := prefField(m, func(p *prefs) *string { return &p.Daemon })
+	external := ggui.Map(m.Prefs, func(p prefs) bool { return p.DaemonMode == "external" })
 	return section(T("Daemon"), card(
-		daemonStatus(m),
-		row(T("Run the daemon"), T("Auto uses a daemon that is already running and otherwise starts one in the background, which keeps its sessions running after the app quits."), mode),
-		row(T("External daemon"), T("The socket of the makod to use when the daemon does not run in the app. Empty is this machine's; it relays to the rest of the mesh."),
-			widget.Box(ui.TextField(socket).Placeholder("daemon.sock").Name(T("External daemon"))).Width(220)),
+		row(T("Run the daemon"), T("Auto uses the one running, or starts one that outlasts the app."), mode),
+		rowsUnder(external, row(T("Socket"), T("Its socket. Empty is this computer's."),
+			widget.Box(ui.TextField(socket).Placeholder("daemon.sock").Name(T("Socket"))).Width(fieldWidth))),
 	))
 }
 
@@ -164,13 +167,13 @@ func daemonStatus(m *model) ggui.Widget {
 				actions = ui.Button(T("Start"), signal.Action(m.startExternal))
 			}
 		}
-		return widget.Box(widget.Row(widget.Expanded(widget.Column(text...).Gap(4).Stretch()), actions).Gap(16)).Pad(14, 16)
+		return widget.Box(widget.Row(widget.Expanded(widget.Column(text...).Gap(3).Stretch()), actions).Gap(16).Align(widget.AlignCenter)).Pad(12, 16)
 	})
 }
 
-// identitySection is what other devices know this computer by.
-func identitySection(m *model) ggui.Widget {
-	addresses := ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
+// computerAddresses are where other devices reach this computer.
+func computerAddresses(m *model) ggui.Widget {
+	return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 		if addrs := c.Self.DialAddrs(); len(addrs) > 0 {
 			return widget.Text(strings.Join(addrs, "\n")).Size(12).Color(skin.Muted).Selectable()
 		}
@@ -182,12 +185,13 @@ func identitySection(m *model) ggui.Widget {
 		}
 		return widget.Text(T("Not on IVNP")).Size(12).Color(skin.Muted).Selectable()
 	})
+}
+
+// identitySection is what other devices tell this computer by.
+func identitySection(m *model) ggui.Widget {
 	return section(T("Identity"),
 		card(
-			row(T("Name"), T("How this computer appears to the others."),
-				widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Name })).Name(T("Computer name"))).Width(240)),
-			stackedRow(T("Addresses"), T("Share the .b32.i2p address or a host:port for another device to connect to this one."), addresses),
-			row(T("ID"), T("Generated once; the devices tell each other apart by it."),
+			row(T("ID"), "",
 				widget.Text(m.cfg.NodeID).Size(12).Color(skin.Muted).Selectable()),
 		),
 		keysCard(m),
@@ -281,14 +285,16 @@ func keyedDaemonLog(src ggui.Readable[[]string]) ggui.Readable[[]daemonLogLine] 
 // ways: the workspace, and with it the plugins and the agents.
 func syncSettings(m *model) ggui.Widget {
 	off := ggui.Not(m.settings.WorkspaceSync)
-	return page(card(
-		row(T("Sync with trusted devices"), T("Share the spaces, projects, pins, tabs and panes with the devices that let this one in and that it lets in. Off, this computer keeps its own."),
+	return page(section("", card(
+		row(T("Sync with trusted devices"), T("Spaces, projects, pins, tabs and panes. Only devices that trust each other both ways."),
 			ui.Switch(signal.Bind(signal.Getter(m.settings.WorkspaceSync), m.setWorkspaceSync), "").Name(T("Sync with trusted devices"))),
-		row(T("Plugins and their settings"), T("The registries, the plugins installed from them, which are on, and their settings. Permissions and secrets stay on each device."),
-			ui.Switch(signal.Bind(signal.Getter(m.settings.PluginSync), m.setPluginSync), "").Name(T("Plugins and their settings")).BindDisabled(off)),
-		row(T("Agent profiles, MCP servers, skills and meta prompts"), T("What each agent starts with, and the prompts and skills you changed. Environment variables stay on each device."),
-			ui.Switch(signal.Bind(signal.Getter(m.settings.AgentSync), m.setAgentSync), "").Name(T("Agent profiles, MCP servers, skills and meta prompts")).BindDisabled(off)),
-	))
+		rowsUnder(m.settings.WorkspaceSync,
+			row(T("Add-ons and their settings"), "",
+				ui.Switch(signal.Bind(signal.Getter(m.settings.PluginSync), m.setPluginSync), "").Name(T("Add-ons and their settings")).BindDisabled(off)),
+			row(T("Agent profiles, MCP servers, skills and meta prompts"), "",
+				ui.Switch(signal.Bind(signal.Getter(m.settings.AgentSync), m.setAgentSync), "").Name(T("Agent profiles, MCP servers, skills and meta prompts")).BindDisabled(off)),
+		),
+	), footnote(T("API keys, plugin permissions, secrets and environment variables never leave this computer."))))
 }
 
 // syncLink is a line on a page whose settings other devices may share,
@@ -307,13 +313,7 @@ func syncLink(m *model, synced ggui.Readable[bool]) ggui.Widget {
 // Network ---------------------------------------------------------------------
 
 func networkSettings(m *model) ggui.Widget {
-	return page(
-		twoColumns(
-			[]ggui.Widget{connectSection(m), discoverySection(m), meshSection(m)},
-			[]int{0, 1},
-			[]int{2},
-		),
-	)
+	return page(connectSection(m), discoverySection(m), meshSection(m))
 }
 
 // connectSection is how the daemon reaches the other devices, over IVNP.
@@ -338,35 +338,39 @@ func connectSection(m *model) ggui.Widget {
 		}
 		return muted(widget.Text(label).Size(12.5))
 	}
-	return section(T("Connecting"), card(
-		row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, optional I2P fallback, and an optional dedicated mesh) and let in those whose keys they have (Settings ▸ Your devices). Off, this computer connects to no other."),
-			hostSwitch(m, T("Link over IVNP"), func(d *hostDraft) *bool { return &d.P2P })),
-		row(T("Local LAN direct mode"), T("Connect directly to peers on the same local network or Tailscale without leaving the LAN."),
-			hostSwitch(m, T("Local LAN direct mode"), func(d *hostDraft) *bool { return &d.LAN })),
-		row(T("Public I2P fallback"), T("Use the public I2P network as an automatic fallback when LAN and IVNP overlay paths are unavailable."),
-			hostSwitch(m, T("Public I2P fallback"), func(d *hostDraft) *bool { return &d.I2PFallback })),
-		row(T("Relayed-only mode"), T("Always route overlay traffic through 1-hop IVNP tunnels and disable direct 0-hop paths and LAN roaming."),
-			hostSwitch(m, T("Relayed-only mode"), func(d *hostDraft) *bool { return &d.RelayedOnly })),
-		row(T("Network participation"), T("How much this node contributes to the IVNP overlay: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
-			widget.Row(
-				widget.Box(ui.Slider(participation, 0, 3).Step(1).Name(T("Network participation"))).Width(150),
-				widget.Box(ggui.View(m.settings.Host, level)).Width(84),
-			).Gap(10)),
-		row(T("Listen address"), T("Where other daemons reach this one over IVNP, as host:port. Empty binds LAN on port 4243 and uses a random overlay port."),
-			widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Listen })).Placeholder(":4243").Name(T("Listen address"))).Width(200)),
-	))
+	linked := ggui.Map(m.settings.Host, func(d hostDraft) bool { return d.P2P })
+	return card(
+		row(T("Connect to other devices"), T("How your devices reach each other. Off, this computer works alone."),
+			hostSwitch(m, T("Connect to other devices"), func(d *hostDraft) *bool { return &d.P2P })),
+		rowsUnder(linked,
+			row(T("Connect directly on the same network"), T("Devices on the same network or tailnet talk without leaving it."),
+				hostSwitch(m, T("Connect directly on the same network"), func(d *hostDraft) *bool { return &d.LAN })),
+			row(T("Fall back to public I2P"), T("When no faster path is available."),
+				hostSwitch(m, T("Fall back to public I2P"), func(d *hostDraft) *bool { return &d.I2PFallback })),
+			row(T("Relay everything"), T("Hides your address from the other side, and is slower."),
+				hostSwitch(m, T("Relay everything"), func(d *hostDraft) *bool { return &d.RelayedOnly })),
+			row(T("Help carry others' traffic"), T("How much of others' traffic this computer carries."),
+				widget.Row(
+					widget.Box(ui.Slider(participation, 0, 3).Step(1).Name(T("Help carry others' traffic"))).Width(150),
+					widget.Box(ggui.View(m.settings.Host, level)).Width(84),
+				).Gap(10)),
+			row(T("Listen address"), T("Empty listens on port 4243 of the local network."),
+				widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Listen })).Placeholder(":4243").Name(T("Listen address"))).Width(fieldWidth)),
+		),
+	)
 }
 
 // discoverySection is how the daemon finds devices no one named.
 func discoverySection(m *model) ggui.Widget {
+	tailnet := ggui.Map(m.settings.Host, func(d hostDraft) bool { return d.Tailscale })
 	return section(T("Finding devices"), card(
-		row(T("Bonjour (mDNS)"), T("Find daemons on the same local network."),
+		row(T("On this network (Bonjour)"), T("Devices on the same local network."),
 			hostSwitch(m, T("Bonjour"), func(d *hostDraft) *bool { return &d.MDNS })),
-		row(T("Tailscale"), T("Probe the machines on your tailnet by their MagicDNS names."),
-			hostSwitch(m, T("Tailscale"), func(d *hostDraft) *bool { return &d.Tailscale })),
-		stackedRow(T("Tailnet hosts"), T("MagicDNS names to probe, one per line. Empty asks the tailscale CLI."),
-			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.TailnetHosts })).Multiline().Lines(3).Name(T("Tailnet hosts"))),
-		stackedRow(T("Peers"), T("Addresses always dialed, one per line: an IVNP .b32.i2p address, host, or host:port."),
-			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Peers })).Multiline().Lines(4).Name(T("Peers"))),
+		row(T("On your tailnet (Tailscale)"), T("The machines on your tailnet, by their MagicDNS names."),
+			hostSwitch(m, T("On your tailnet (Tailscale)"), func(d *hostDraft) *bool { return &d.Tailscale })),
+		rowsUnder(tailnet, stackedRow(T("Only these tailnet hosts"), T("Only these names, one per line. Empty asks the tailscale CLI."),
+			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.TailnetHosts })).Multiline().Lines(2).Name(T("Only these tailnet hosts")))),
+		stackedRow(T("Always connect to"), T("Always connected to. One address per line: .b32.i2p, a host, or host:port."),
+			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.Peers })).Multiline().Lines(2).Name(T("Always connect to"))),
 	))
 }

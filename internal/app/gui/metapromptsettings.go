@@ -734,32 +734,40 @@ func metaPromptSettings(m *model) ggui.Widget {
 			ui.Button(T("Language reference"), func(turn ggui.UI) { turn.Set(pg.help, true) }).Ghost(),
 		).Gap(6).RunGap(4)
 		hint := T("Each meta prompt is a Markdown file in ~/.mako/meta-prompts (user) or <repo>/.mako/meta-prompts (project).")
-		var folder ggui.Widget = stackedRow(T("Meta prompt files"), hint, files)
+		field := addField(T("New meta prompt"), T("Called in Chat by its name after two slashes."), "review", T("New meta prompt name"), name, note, add, compact)
 		if compact {
-			folder = widget.Box(ui.Tooltip(files, hint)).Pad(6, 8)
+			return widget.Column(field, ui.Tooltip(files, hint)).Gap(4).Stretch()
 		}
-		return card(
-			addField(T("Add a meta prompt"), T("Called in Chat by its name after two slashes."), "review", T("New meta prompt name"), name, note, add, compact),
-			folder,
-		)
+		return card(field, stackedRow(T("Meta prompt files"), hint, files))
 	}
 	list := ggui.Remount(shape, func(ggui.Build, string) ggui.Widget {
 		drafts := signal.Peek(pg.drafts)
 		builtins := signal.Untrack(pg.shownBuiltins)
 		items := func(inline bool) ggui.Widget {
-			var items []ggui.Widget
-			if len(drafts) == 0 {
-				items = append(items, widget.Box(muted(widget.Text(T("No meta prompts of yours yet. Add one below.")).Size(13))).Pad(14, 16))
-			}
+			var yours, project, builtin []ggui.Widget
 			for _, d := range drafts {
-				items = append(items, metaPromptItem(m, pg, shown, d, inline))
+				item := metaPromptItem(m, pg, shown, d, inline)
+				if d.Scope == spec.ScopeProject {
+					project = append(project, item)
+				} else {
+					yours = append(yours, item)
+				}
 			}
 			for _, l := range builtins {
-				items = append(items, builtinItem(m, pg, shown, l, inline))
+				builtin = append(builtin, builtinItem(m, pg, shown, l, inline))
 			}
-			return card(items...)
+			var all []ggui.Widget
+			for _, g := range []struct {
+				title string
+				items []ggui.Widget
+			}{{T("Yours"), yours}, {T("In this project"), project}, {T("Built in"), builtin}} {
+				if len(g.items) > 0 {
+					all = append(append(all, listGroup(g.title)), g.items...)
+				}
+			}
+			return widget.Column(all...).Gap(2).Stretch()
 		}
-		detail := ggui.Remount(shown, func(_ ggui.Build, id int) ggui.Widget {
+		chosen := ggui.Remount(shown, func(_ ggui.Build, id int) ggui.Widget {
 			if b := pg.builtin(id); b != nil {
 				return builtinDetail(m, pg, b)
 			}
@@ -769,8 +777,8 @@ func metaPromptSettings(m *model) ggui.Widget {
 			return metaPromptDetail(m, pg, pg.draft(id))
 		})
 		return listBeside(
-			widget.Column(items(false), broken, addCard(true)).Gap(20).Stretch(),
-			detail,
+			widget.Column(items(false), broken, addCard(true)).Gap(12).Stretch(),
+			chosen,
 			widget.Column(items(true), broken, addCard(false)).Gap(pageGap).Stretch(),
 		)
 	})
@@ -796,47 +804,36 @@ func metaPromptReference(m *model, open *ggui.StateValue[bool]) ggui.Widget {
 
 func metaPromptItem(m *model, pg *metaPromptPage, shown ggui.Readable[int], d metaPromptDraft, inline bool) ggui.Widget {
 	id := d.ID
-	summary := ggui.Reactive(func() ggui.Widget {
-		cur := pg.draft(id)
-		text := cur.metaPrompt().Usage()
-		if cur.Description != "" {
-			text = strings.TrimSpace(cur.Description + "  " + text)
-		}
-		if cur.edited() {
-			text = T("Not saved") + " · " + text
-		}
-		return widget.Text(text).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
-	})
 	title := ggui.Reactive(func() ggui.Widget {
-		return widget.Text("//" + pg.draft(id).Name).Size(13.5).Weight(ggui.WeightMedium).NoWrap()
+		return widget.Text("//" + pg.draft(id).Name).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 	})
-	label := []ggui.Widget{icon("file-text").Size(15).Color(skin.Muted), title}
-	if d.Scope == spec.ScopeProject {
-		label = append(label, scopeTag(d.Scope))
-	}
+	marks := []ggui.Widget{ggui.Reactive(func() ggui.Widget {
+		if !pg.draft(id).edited() {
+			return widget.EmptyBox()
+		}
+		return badge(T("Not saved"), skin.DotWaiting)
+	})}
 	if d.Mode == spec.ModeWorkflow {
-		label = append(label, pill(T("Workflow"), skin.AccentBright))
+		marks = append(marks, badge(T("Workflow"), skin.Muted))
 	}
-	label = append(label, widget.Expanded(summary))
+	return pg.item(shown, id, entry(title, marks, func() string { return pg.draft(id).Description }), d.Name, inline,
+		func() ggui.Widget { return metaPromptEditor(m, pg, d) })
+}
+
+// item is the line of the meta prompt of ID id, called name: one to choose,
+// or inline one that opens body under it.
+func (pg *metaPromptPage) item(shown ggui.Readable[int], id int, content ggui.Widget, name string, inline bool, body func() ggui.Widget) ggui.Widget {
+	called := Tf("%s meta prompt", name)
 	if !inline {
-		chosen := ggui.Map(shown, func(s int) bool { return s == id })
-		return widget.Box(listItem(widget.Row(label...).Gap(10).Align(widget.AlignCenter), chosen,
-			func() { signal.Set(pg.open, id) }, Tf("%s meta prompt", d.Name))).Pad(4, 8)
+		return listItem(content, ggui.Map(shown, func(s int) bool { return s == id }), func() { signal.Set(pg.open, id) }, called)
 	}
-	isOpen := ggui.Map(pg.open, func(o int) bool { return o == id })
-	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
-		func(turn ggui.UI) { turn.Set(pg.open, pick(turn.Peek(pg.open) == id, 0, id)) }).
-		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s meta prompt", d.Name))
-	return widget.Box(widget.Column(
-		head,
-		reveal(isOpen, func() ggui.Widget { return widget.Padding(metaPromptEditor(m, pg, d), 6, 10, 10, 35) }),
-	).Stretch()).Pad(4, 8)
+	return openingItem(content, ggui.Map(pg.open, func(o int) bool { return o == id }),
+		func(turn ggui.UI) { turn.Set(pg.open, pick(turn.Peek(pg.open) == id, 0, id)) }, called, body)
 }
 
 func metaPromptDetail(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widget {
 	id := d.ID
-	return detailCard(widget.Row(
-		icon("file-text").Size(18).Color(skin.Muted),
+	return detail(widget.Row(
 		ggui.Reactive(func() ggui.Widget {
 			return widget.Text("//" + pg.draft(id).Name).Size(16).Weight(ggui.WeightSemibold).NoWrap()
 		}),
@@ -855,10 +852,10 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 			widget.Expanded(widget.Text(usage).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap().Ellipsis()),
 		}
 		if cur.Mode == spec.ModeWorkflow {
-			badges = append(badges, pill(T("Workflow"), skin.AccentBright))
+			badges = append(badges, badge(T("Workflow"), skin.Muted))
 		}
 		if cur.Body != "" && (len(spec.Scripts(cur.Body)) > 0 || strings.Contains(cur.Body, "{#") || strings.Contains(cur.Body, "{@")) {
-			badges = append(badges, pill(T("Script"), skin.DotDone))
+			badges = append(badges, badge(T("Script"), skin.Muted))
 		}
 		if strings.Contains(cur.Body, "mako.") && m != nil {
 			badges = append(badges, ui.Button(T("API keys…"), func(turn ggui.UI) { turn.Set(m.settings.Section, "apikeys") }).Ghost().Pad(4, 8).Name(T("Open API keys settings")))
@@ -884,17 +881,17 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 	children := []ggui.Widget{
 		metaBar,
 		widget.Row(
-			widget.Expanded(compactField(T("Name"), T("Called as //name. Renaming it renames its file."),
+			widget.Expanded(compactField(T("Name"), T("Typed after two slashes in Chat. Renaming it renames its file."),
 				ui.TextField(pg.field(id, func(d *metaPromptDraft) *string { return &d.Name })).Style(mono).Name(T("Meta prompt name")))),
-			widget.Expanded(compactField(T("Agents"), T("The agents and profiles it is offered to; none checked for every agent."),
+			widget.Expanded(compactField(T("Agents"), T("The agents and profiles that list it. None checked is every agent."),
 				metaPromptAgents(m, pg.field(id, func(d *metaPromptDraft) *string { return &d.Agents })))),
 		).Gap(10),
 		widget.Row(
 			widget.Expanded(compactField(T("Description"), T("Shown beside its name in Chat's list."),
 				ui.TextField(pg.field(id, func(d *metaPromptDraft) *string { return &d.Description })).Name(T("Meta prompt description")))),
-			compactField(T("Mode"), T("Prompt sends rendered text; Workflow runs scripts without sending an empty turn."),
-				ui.ToggleGroup(modeBind).Options([]string{string(spec.ModePrompt), string(spec.ModeWorkflow)}).
-					Format(func(s string) string { return T(metaPromptModeLabels[s]) }).Name(T("Meta prompt mode"))),
+			compactField(T("Mode"), T("A prompt sends its text. A workflow only runs its scripts."),
+				segmented(ui.ToggleGroup(modeBind).Options([]string{string(spec.ModePrompt), string(spec.ModeWorkflow)}).
+					Format(func(s string) string { return T(metaPromptModeLabels[s]) }).Name(T("Meta prompt mode")))),
 		).Gap(10),
 		compactField(T("Tags"), T("Optional lowercase tags separated by commas, shown in the // menu."),
 			ui.TextField(pg.field(id, func(d *metaPromptDraft) *string { return &d.Tags })).Style(mono).Placeholder("review, security").Name(T("Meta prompt tags"))),

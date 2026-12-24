@@ -230,7 +230,7 @@ func teamSettings(m *model) ggui.Widget {
 				return p
 			})
 		}).Outline()
-		sections = append(sections, widget.Row(add).Gap(8))
+		sections = append(sections, card(row(T("New team"), T("Agents that start together, from a tab or with a new session."), add)))
 		return widget.Column(sections...).Gap(16).Stretch()
 	})
 	return page(list)
@@ -259,15 +259,8 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 	remove := ui.Button(T("Delete team"), func(turn ggui.UI) {
 		turn.Update(m.Prefs, func(p prefs) prefs { p.Teams = slices.Delete(slices.Clone(p.Teams), i, i+1); return p })
 	}).Outline()
-	isolateRow := widget.Column(
-		ui.Switch(isolate, T("Isolate each member in its own worktree")),
-		muted(widget.Text(T("Gives every teammate a fresh git worktree and branch so parallel edits never collide.")).Size(12)),
-	).Gap(4).Stretch()
 	rows := []ggui.Widget{
-		widget.Box(widget.Column(
-			widget.Row(widget.Expanded(name), remove).Gap(12).Align(widget.AlignCenter),
-			isolateRow,
-		).Gap(10).Stretch()).Pad(12, 16),
+		widget.Box(widget.Row(widget.Box(name).Width(fieldWidth), widget.Spacer(), remove).Gap(12).Align(widget.AlignCenter)).Pad(12, 16),
 	}
 	for j := range n {
 		agent := ui.Select(member(j, func(mb *teamMember) *string { return &mb.Agent })).BindOptions(targets).Format(targetLabel).Name(T("Agent"))
@@ -286,6 +279,7 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 				t.Members = append(t.Members, teamMember{Name: Tf("Agent %d", len(t.Members)+1), Agent: cmp.Or(signal.Peek(m.Prefs).DefaultAgent, "claude")})
 			})
 		}).Ghost().Pad(6, 10).Radius(6).Name(T("Add agent"))
-	rows = append(rows, widget.Box(add).Pad(6, 10))
+	rows = append(rows, widget.Box(add).Pad(6, 10),
+		row(T("Give each agent its own worktree"), T("So parallel edits never collide."), ui.Switch(isolate, "").Name(T("Give each agent its own worktree"))))
 	return card(rows...)
 }

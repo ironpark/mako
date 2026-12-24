@@ -1,7 +1,7 @@
 package gui
 
 import (
-	"cmp"
+	"image/color"
 	"slices"
 
 	"github.com/ironpark/ggui"
@@ -17,9 +17,9 @@ import (
 // a search or `open_settings` leads to, and what settingsContent builds.
 
 // settingsSection is a page's content, or one of its tabs, which label and
-// icon name, and about explains where the page's own words do not.
+// icon name.
 type settingsSection struct {
-	id, label, icon, about string
+	id, label, icon string
 }
 
 type settingsPage struct {
@@ -40,49 +40,49 @@ var settingsNav = []settingsGroup{
 	{title: "App", pages: []settingsPage{
 		{"General", "settings", "How a session starts, the shell it runs, and how Mako behaves.", single("general")},
 		{"Appearance", "palette", "How the window, chat and terminal look.", []settingsSection{
-			{"appearance", "Theme", "palette", ""},
-			{"text", "Text & layout", "type", ""},
-			{"chat", "Chat", "message-square", ""},
-			{"terminal", "Terminal", "square-terminal", ""},
-			{"avatars", "Avatars", "smile", ""},
+			{"appearance", "Theme", "palette"},
+			{"text", "Text & layout", "type"},
+			{"chat", "Chat", "message-square"},
+			{"terminal", "Terminal", "square-terminal"},
+			{"avatars", "Avatars", "user"},
 		}},
 		{"Browser", "globe", "The browser inside Mako, and what agents can see through it.", single("browser")},
-		{"Shortcuts", "keyboard", "The keys Mako takes. Every other goes to the terminal.", []settingsSection{
-			{"shortcuts", "Mako", "keyboard", "Click a shortcut to change it. Every other key goes to the terminal."},
-			{"terminalkeys", "Terminal", "square-terminal", "How text is selected, copied and pasted in a terminal."},
-			{"sequences", "Sequences & modes", "list", "Keys pressed one after another, and sets of keys that hold until you leave them, as gui.json has them."},
+		{"Shortcuts", "keyboard", "Click a shortcut to change it. Every other key goes to the terminal.", []settingsSection{
+			{"shortcuts", "Mako", "panel-left"},
+			{"terminalkeys", "Terminal", "square-terminal"},
+			{"sequences", "Sequences & modes", "list"},
 		}},
 		{"Spaces", "layout-grid", "Groups of projects in the sidebar, in the order you swipe through them.", single("spaces")},
 	}},
 	{title: "AI", pages: []settingsPage{
 		{"Agents", "bot", "The programs a session can start, and what each starts with.", []settingsSection{
-			{"agents", "Agents & profiles", "bot", "The programs a session can start on this node, the flags and environment each starts with, and profiles: named variations of an agent, such as claude on another model or account. A session picks one as agent:profile. Changes apply to the next session started."},
-			{"teams", "Teams", "users", "Agents to start together: from a session's tab, as ones the session spawned, or with a new session, under the agent it starts."},
-			{"usage", "Usage", "gauge", "How much of a session's context and its account's limits is used, and where that shows."},
+			{"agents", "Agents & profiles", "bot"},
+			{"teams", "Teams", "users"},
+			{"usage", "Usage", "chart-column"},
 		}},
 		{"Models & API keys", "key-round", "Keys for the providers you use, and the models Mako and your scripts call.", single("models")},
 		{"Permissions", "shield", "What agents may do without asking, and where they ask.", single("permissions")},
 		{"Automation", "wand-sparkles", "Prompts you reuse, skills agents load, and runs that start themselves.", []settingsSection{
-			{"metaprompts", "Meta prompts", "file-text", "Prompts and workflows invoked in Chat with //name, resolved across project, user, and built-in scopes. Use {{name}} for arguments or built-in variables (agent, profile, model, project, branch, repo, date), Svelte-style control flow, {@use}, and sandboxed JavaScript."},
-			{"skills", "Skills", "sparkles", "Built-in skills are synced to your agents' skills directories so they discover Mako workflows automatically. Edit any skill below to override it locally, or reset it to restore the default."},
-			{"routines", "Routines", "clock", "Self-hosted scheduled and Forge-triggered agent runs executed by this node's daemon."},
+			{"metaprompts", "Meta prompts", "file-text"},
+			{"skills", "Skills", "book-open"},
+			{"routines", "Routines", "clock"},
 		}},
 		{"Add-ons", "package", "Plugins, MCP servers and editor languages.", []settingsSection{
-			{pluginsSection, "Installed", "package", "The plugins this node's daemon runs, each in a sandbox of its own once you allow what it asks for, and Zed's extensions, for MCP servers and languages."},
-			{addonStoresSection, "Browse", "search", "Plugins from the registries this node reads, and MCP servers and languages from Zed's extensions."},
-			{addonSourcesSection, "Sources", "database", "Where Browse looks for add-ons."},
+			{pluginsSection, "Installed", "package"},
+			{addonStoresSection, "Browse", "search"},
+			{addonSourcesSection, "Sources", "database"},
 		}},
 	}},
 	{title: "Devices", pages: []settingsPage{
 		{"Your devices", "monitor", "Your other computers, phones and servers, and which can use which.", single("devices")},
-		{"This computer", "server", "The daemon that runs your sessions, and how other devices know this computer.", single("computer")},
+		{"This computer", "laptop", "The daemon that runs your sessions, and how other devices know this computer.", single("computer")},
 		{"Sync", "refresh-cw", "What this computer shares with devices you trust.", single("sync")},
 		{"Network", "network", "How your devices find and reach each other.", single("network")},
 	}},
 	{bottom: true, pages: []settingsPage{
 		{"Diagnostics", "activity", "What to check when something goes wrong, and tools for working on Mako.", []settingsSection{
-			{"diagnostics", "Health", "activity", ""},
-			{"developer", "Developer", "code-xml", ""},
+			{"diagnostics", "Health", "activity"},
+			{"developer", "Developer", "code-xml"},
 		}},
 		{"About", "info", "Your version of Mako, and its updates.", single("about")},
 	}},
@@ -205,7 +205,7 @@ func settingsNavItem(m *model, p settingsPage, current bool) ggui.Widget {
 	fg := pick(current, skin.Fg, skin.Muted)
 	label := []ggui.Widget{
 		iconColored(p.icon, fg).Size(15),
-		widget.Expanded(widget.Text(T(p.label)).Size(13).Color(fg).NoWrap().Ellipsis()),
+		widget.Expanded(widget.Text(T(p.label)).Size(13).Weight(pick(current, ggui.WeightMedium, ggui.WeightRegular)).Color(fg).NoWrap().Ellipsis()),
 	}
 	if n := settingsWaiting(m, p); n > 0 {
 		label = append(label, widget.Box(widget.Center(widget.Textf("%d", n).Size(11).Weight(ggui.WeightSemibold).Color(skin.Surface0))).
@@ -240,11 +240,10 @@ func settingsHead(m *model, id string) ggui.Widget {
 	if !ok {
 		return widget.EmptyBox()
 	}
-	at := slices.IndexFunc(p.sections, func(s settingsSection) bool { return s.id == id })
 	title := widget.Column(
-		widget.Text(T(p.label)).Size(20).Weight(ggui.WeightSemibold),
+		widget.Text(T(p.label)).Size(22).Weight(ggui.WeightSemibold),
 		// As wide as a line reads well, however wide the page.
-		widget.Box(muted(widget.Text(T(cmp.Or(p.sections[at].about, p.about))).Size(13))).MaxWidth(840),
+		widget.Box(muted(widget.Text(T(p.about)).Size(13))).MaxWidth(840),
 	).Gap(6).Stretch()
 	tabs := ggui.Reactive(func() ggui.Widget {
 		shown := p.shown(m)
@@ -273,8 +272,12 @@ func settingsTab(m *model, s settingsSection, current bool) ggui.Widget {
 	if !current {
 		return face
 	}
-	return ggui.FromFuncs(face.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+	var line color.Color
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		line = skin.Fg.Resolve(env)
+		return face.Layout(c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(face, r)
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H+settingsTabGap-2), ggui.Sz(r.Size.W, 2)), skin.Fg)
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H+settingsTabGap-2), ggui.Sz(r.Size.W, 2)), line)
 	})
 }

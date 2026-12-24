@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"image/color"
 	"slices"
 	"strings"
 
@@ -22,18 +23,18 @@ import (
 // spacesSettings is the board, then what applies to every space.
 func spacesSettings(m *model) ggui.Widget {
 	general := card(
-		row(T("All sessions"), T("A space of every session, before the others. Left out, the sidebar shows only the spaces you add."),
+		row(T("Show “All sessions” first"), T("A space of every session, before the others."),
 			ui.Switch(ggui.Bind(func(read ggui.Read) bool { return !read.Get(m.Spaces).NoAll }, func(turn ggui.UI, on bool) {
 				turn.Update(m.Spaces, func(l spaceList) spaceList { l.NoAll = !on; return l })
-			}), "").Name(T("All sessions"))),
-		row(T("Default space"), T("Where a new project goes that the owners of no space place."), defaultSpaceMenu(m)),
-		row(T("Copy from another node"), T("Take the spaces, projects, names, looks and pins of a node's windows in place of these. A node shows its own only to one it lets in."),
+			}), "").Name(T("Show “All sessions” first"))),
+		row(T("New projects go to"), T("Unless their owner belongs to a space."), defaultSpaceMenu(m)),
+		row(T("Replace with another device's spaces"), T("Their projects, names, looks and pins too. It has to let this computer in."),
 			copySpacesMenu(m)),
 	)
 	return page(
 		newSpaceBoard(m).view(),
-		section(T("Every space"), general),
-		section(T("On a phone"), compactSection(m)),
+		section(T("All spaces"), general),
+		section(T("Panels on a phone"), compactSection(m)),
 	)
 }
 
@@ -109,7 +110,7 @@ func (b *spaceBoard) bar() ggui.Widget {
 		}
 		return text(T("Drag a project to another space, or click projects and choose where to move them."))
 	})
-	return widget.Row(field, widget.Expanded(hint)).Gap(12).Align(widget.AlignCenter)
+	return widget.Row(widget.Expanded(hint), field).Gap(12).Align(widget.AlignCenter)
 }
 
 // pickedNow are the sections picked that there still are.
@@ -209,7 +210,7 @@ func (b *spaceBoard) column(id string) ggui.Widget {
 		act("trash-2", T("Delete space"), func() { m.deleteSpace(spaceIndex(signal.Peek(m.Spaces).Spaces, id)) }),
 	).Align(widget.AlignCenter)
 	body := widget.Column(widget.Box(head).Pad(6, 6, 0, 4), widget.Box(b.tiles(id)).Pad(4, 10, 10, 10)).Stretch()
-	return b.zone(&boardColumn{body: body, foot: widget.Box(b.foot(id)).Pad(0, 12, 12, 12)},
+	return b.zone(false, &boardColumn{body: body, foot: widget.Box(b.foot(id)).Pad(0, 12, 12, 12)},
 		func(d boardDrag) bool {
 			if d.Space != "" {
 				return d.Space != id
@@ -239,11 +240,14 @@ func (b *spaceBoard) ghost(id string) ggui.Widget {
 }
 
 // zone is a column of the board that takes what accept does, outlined
-// while that is over it.
-func (b *spaceBoard) zone(content surface.Renderer, accept func(boardDrag) bool, drop func(boardDrag)) ggui.Widget {
+// while that is over it. An empty one stands for a space there is not yet.
+func (b *spaceBoard) zone(empty bool, content surface.Renderer, accept func(boardDrag) bool, drop func(boardDrag)) ggui.Widget {
 	over := ggui.State(false)
 	return widget.DropZone(ggui.View(over, func(on bool) ggui.Widget {
 		box := widget.Box(surface.Widget(content)).Radius(10).Fill(skin.Surface1).Border(1, skin.Border)
+		if empty {
+			box = box.Fill(color.Transparent).Dashed(4, 4)
+		}
 		if on {
 			box = box.Fill(skin.Surface3).Border(1, skin.Fg)
 		}
@@ -300,7 +304,7 @@ func (b *spaceBoard) tile(set spaceSet, sp space, sec spaceSection, why sectionR
 	button := ui.ButtonWith(widget.Row(face...).Gap(8).Align(widget.AlignCenter), func(ggui.UI) {
 		signal.Update(b.picked, func(keys []string) []string { return toggled(keys, sec.Key) })
 	}).Ghost().Pad(8, 10).Radius(8).Name(sec.Name).Role(ggui.RoleCheckbox).Selected(on)
-	box := widget.Box(button).Radius(8).Fill(skin.Surface2).Border(1, skin.Border)
+	box := widget.Box(button).Radius(8).Fill(skin.Surface0).Border(1, skin.Border)
 	if on {
 		box = box.Fill(skin.SidebarSel).Border(1, skin.Fg)
 	}
@@ -390,9 +394,9 @@ func (b *spaceBoard) newColumn() ggui.Widget {
 			label = Tf("Move %d to a new space", n)
 		}
 		return ui.ButtonWith(widget.Row(icon("plus").Size(14), widget.Text(label).Size(13)).Gap(6).Align(widget.AlignCenter),
-			func(ggui.UI) { b.add(picked) }).Outline().Name(label)
+			func(ggui.UI) { b.add(picked) }).Ghost().Name(label)
 	})
-	return b.zone(&boardColumn{body: widget.Box(widget.Center(button)).Pad(24, 10)},
+	return b.zone(true, &boardColumn{body: widget.Box(widget.Center(button)).Pad(24, 10)},
 		func(d boardDrag) bool { return d.Space == "" },
 		func(d boardDrag) { b.add(d.Projects) })
 }
@@ -483,7 +487,7 @@ func defaultSpaceMenu(m *model) ggui.Widget {
 		}
 		sp, _ := set.spaceOf(at)
 		face := widget.Row(spaceMark(sp), widget.Text(spaceLabel(sp, at)).Size(13).NoWrap(), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter)
-		return ui.MenuWith(face, items...).Name(T("Default space"))
+		return ui.MenuWith(face, items...).Name(T("New projects go to"))
 	})
 }
 
@@ -614,9 +618,9 @@ func copySpacesMenu(m *model) ggui.Widget {
 			}))
 		}
 		if len(items) == 0 {
-			return muted(widget.Text(T("No other node to copy from")).Size(12.5))
+			return muted(widget.Text(T("No other device")).Size(12.5))
 		}
-		return ui.MenuWith(widget.Row(widget.Text(T("Choose a node")).Size(13), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter),
-			items...).Name(T("Copy from another node"))
+		return ui.MenuWith(widget.Row(widget.Text(T("Choose…")).Size(13), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter),
+			items...).Name(T("Replace with another device's spaces"))
 	})
 }

@@ -802,10 +802,10 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	}), func(turn ggui.UI) { turn.Toggle(a.ShowAdvanced) }).Ghost().Pad(4, 6).Radius(6).Name(T("Advanced options"))
 
 	advBody := ggui.If(a.ShowAdvanced, func() ggui.Widget {
-		modeGroup := ui.ToggleGroup(a.Mode).
+		modeGroup := segmented(ui.ToggleGroup(a.Mode).
 			Options([]string{config.SSHModeAuto, config.SSHModeDaemon, config.SSHModeDirect}).
 			Format(func(v string) string { return T(sshModeLabels[v]) }).
-			Name(T("Connection mode"))
+			Name(T("Connection mode")))
 		return widget.Box(widget.Column(
 			widget.Column(
 				fieldLabel(T("Connection mode")),
@@ -930,54 +930,29 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	).Gap(12).Stretch()
 }
 
-// sshHostsSection is the servers reached over SSH, in Settings ▸ Your devices.
-func sshHostsSection(m *model) ggui.Widget {
-	add := func() ggui.Widget {
-		return ui.Button(T("Add SSH host…"), func(ggui.UI) { m.openAddSSHHost(nil) }).Outline()
+// sshHostRows are the settings' rows of the servers reached over SSH.
+func sshHostRows(m *model, nodes []*protocol.Node) []ggui.Widget {
+	hosts := signal.Get(m.settings.SSHHosts)
+	rows := make([]ggui.Widget, len(hosts))
+	for i, h := range hosts {
+		live, hasLive := nodeIn(nodes, h.NodeID())
+		rows[i] = sshHostRow(m, h, live, hasLive)
 	}
-	return section(T("Servers over SSH"), ggui.Reactive(func() ggui.Widget {
-		hosts := signal.Get(m.settings.SSHHosts)
-		if len(hosts) == 0 {
-			return card(row(
-				T("No SSH hosts configured yet."),
-				T("Add a remote server over SSH to run agents, browse files, inspect git diffs, and forward ports without configuring IVNP."),
-				add(),
-			))
-		}
-		nodes := m.sessions.nodes()
-		rows := make([]ggui.Widget, 0, len(hosts)+1)
-		for _, h := range hosts {
-			live, hasLive := nodeIn(nodes, h.NodeID())
-			rows = append(rows, sshHostCardRow(m, h, live, hasLive))
-		}
-		rows = append(rows, widget.HugY(widget.Align(add()).Left()))
-		return widget.Column(rows...).Gap(8).Stretch()
-	}))
+	return rows
 }
 
-func sshHostCardRow(m *model, h config.SSHHost, live *protocol.Node, hasLive bool) ggui.Widget {
-	var statusDot ggui.Widget
-	var modeBadge string
+func sshHostRow(m *model, h config.SSHHost, live *protocol.Node, hasLive bool) ggui.Widget {
+	state, how := skin.DotDown, T("SSH")
 	switch {
 	case h.Disabled:
-		statusDot = dot(skin.Muted)
-		modeBadge = T("Disabled")
+		state, how = skin.Muted, T("Disabled")
 	case hasLive && live.GetLink() == protocol.LinkUp:
-		statusDot = dot(skin.DotRunning)
-		if live.HasFeature(sshremote.FeatureSSHDaemon) {
-			modeBadge = T("SSH · makod")
-		} else {
-			modeBadge = T("SSH · direct")
-		}
+		state = skin.DotRunning
+		how = pick(live.HasFeature(sshremote.FeatureSSHDaemon), T("SSH · makod"), T("SSH · direct"))
 	case hasLive && live.GetLink() == protocol.LinkLinking:
-		statusDot = dot(skin.DotWaiting)
-		modeBadge = T("SSH")
-	default:
-		statusDot = dot(skin.DotDown)
-		modeBadge = T("SSH")
+		state = skin.DotWaiting
 	}
 
-	badge := widget.Box(widget.Text(modeBadge).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
 	var metaParts []string
 	metaParts = append(metaParts, h.DisplayAddr())
 	if hasLive && live.Platform() != "" {
@@ -1017,19 +992,12 @@ func sshHostCardRow(m *model, h config.SSHHost, live *protocol.Node, hasLive boo
 		iconButton("trash-2", T("Remove SSH host"), func() { m.removeSSHHost(h) }),
 	)
 
-	cols := []ggui.Widget{
-		widget.Row(widget.Text(h.DisplayName()).Size(13).Weight(ggui.WeightMedium), statusDot, badge).Gap(8).Align(widget.AlignCenter),
-		widget.Text(strings.Join(metaParts, " · ")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
-	}
+	var link ggui.Widget = widget.EmptyBox()
 	if !h.Disabled && hasLive && linkDown(live) {
-		cols = append(cols, nodeLinkLine(m, live))
+		link = nodeLinkLine(m, live)
 	}
-
-	return widget.Box(widget.Row(
-		icon("server").Size(16),
-		widget.Expanded(widget.Column(cols...).Gap(3).Stretch()),
-		widget.Row(actions...).Gap(4).Align(widget.AlignCenter),
-	).Gap(12).Align(widget.AlignCenter)).Pad(10).Radius(8).Fill(skin.Surface1).Border(1, skin.Border)
+	return deviceRow("server", h.DisplayName(), strings.Join(metaParts, " · "), link,
+		[]ggui.Widget{dot(state), badge(how, skin.Muted)}, widget.Row(actions...).Gap(4).Align(widget.AlignCenter))
 }
 
 func hostID(h config.SSHHost) string { return h.NodeID() }

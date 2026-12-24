@@ -475,22 +475,23 @@ func botAvatarSettings(m *model) ggui.Widget {
 		}
 	})
 
-	return page(
-		card(
-			row(T("Show bot avatars"),
-				T("Display animated Open Bot Avatars for AI agents in the sidebar, new-session screen, and avatar block."),
-				ui.Switch(enabled, "").Name(T("Show bot avatars"))),
-			widget.Box(preview).Pad(12, 16),
-			row(T("Mood"), "", widget.Box(moodSelect).Width(160)),
-			row(T("Body color"), T("Optional #rrggbb override; leave empty for the agent or avatar default."),
-				widget.Box(ui.TextField(colorText).Placeholder("#ff6a1a").Name(T("Body color"))).Width(140)),
-			stackedRow(T("Avatar"), "", gallery),
-			stackedRow(T("Custom avatar JSON"),
-				T("Paste an Open Bot Avatar v1 JSON definition to use a custom shape."),
+	custom := ggui.Map(m.Prefs, func(p prefs) bool { return p.BotAvatar.Avatar == "custom" })
+	return page(card(
+		row(T("Show avatars"), T("In the sidebar and the new-session screen."),
+			ui.Switch(enabled, "").Name(T("Show avatars"))),
+		rowsUnder(enabled,
+			row(T("Each agent and profile"), T("Click its avatar in Agents to give it a bot or a picture of its own."),
+				ui.Button(T("Open Agents"), func(ggui.UI) { m.settings.show("agents", "") }).Outline()),
+			stackedRow(T("Everyone else"), T("Agents and profiles without their own."), gallery),
+			rowsUnder(custom, stackedRow(T("Custom avatar JSON"), T("The definition of an Open Bot Avatar v1."),
 				widget.Column(
 					ui.TextField(customText).Lines(3).Placeholder(`{"version":1,"id":"box","name":"Box","body":{"path":"M20 20 H80 V80 H20 Z"},"eyes":{"x":50,"y":46,"spacing":15,"scale":1}}`).Name(T("Custom avatar JSON")),
 					customStatus,
-				).Gap(6).Stretch()),
+				).Gap(6).Stretch())),
+			row(T("Mood"), "", widget.Box(moodSelect).Width(fieldWidth)),
+			row(T("Body color"), T("Empty follows the bot."),
+				widget.Box(ui.TextField(colorText).Placeholder("#ff6a1a").Name(T("Body color"))).Width(numberWidth)),
+			widget.Padding(preview, 12, 16),
 		),
-	)
+	))
 }

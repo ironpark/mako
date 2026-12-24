@@ -90,31 +90,58 @@ func (f jsBudgetFields) clear() {
 	}
 }
 
-func jsBudgetInput(label, placeholder string, sig *ggui.StateValue[string], clearStatus func()) ggui.Widget {
-	bind := signal.Bind(
-		signal.Getter(sig),
-		func(v string) {
-			signal.Set(sig, v)
-			clearStatus()
-		},
-	)
-	return widget.Column(
-		muted(widget.Text(label).Size(11)),
-		widget.Box(ui.TextField(bind).Placeholder(placeholder).Name(label)).Width(84),
-	).Gap(4)
+// jsLimit is one of the limits of a runtime: what it is called, its unit,
+// what it is unless set, and where it is typed.
+type jsLimit struct {
+	title string
+	unit  string // a format of the number
+	def   int
+	value *ggui.StateValue[string]
 }
 
-func jsBudgetRow(title, hint string, f jsBudgetFields, defMem, defStk, defCPU, defWall, defConc string, clearStatus func()) ggui.Widget {
-	inputs := []ggui.Widget{
-		jsBudgetInput(T("Memory (MiB)"), defMem, f.mem, clearStatus),
-		jsBudgetInput(T("Stack (KiB)"), defStk, f.stk, clearStatus),
-		jsBudgetInput(T("CPU (s)"), defCPU, f.cpu, clearStatus),
-		jsBudgetInput(T("Wall (s)"), defWall, f.wall, clearStatus),
+func (l jsLimit) now() string {
+	n, err := strconv.Atoi(strings.TrimSpace(signal.Get(l.value)))
+	if err != nil || n <= 0 {
+		n = l.def
+	}
+	return Tf(l.unit, n)
+}
+
+// limits are those f holds, by the defaults of def.
+func (f jsBudgetFields) limits(def config.JSRuntimeBudget) []jsLimit {
+	out := []jsLimit{
+		{T("Memory"), "%d MiB", def.MemoryMiB, f.mem},
+		{T("Stack"), "%d KiB", def.StackKiB, f.stk},
+		{T("CPU time"), "%d s CPU", def.CPUTimeoutSec, f.cpu},
+		{T("Total time"), "%d s total", def.WallTimeoutSec, f.wall},
 	}
 	if f.conc != nil {
-		inputs = append(inputs, jsBudgetInput(T("Concurrency"), defConc, f.conc, clearStatus))
+		out = append(out, jsLimit{T("Calls at once"), "%d at once", def.MaxConcurrentCalls, f.conc})
 	}
-	return row(title, hint, widget.Row(inputs...).Gap(8).Align(widget.AlignEnd))
+	return out
+}
+
+// jsBudgetFold is the limits of one runtime, summed up until it is opened.
+func jsBudgetFold(title string, f jsBudgetFields, def config.JSRuntimeBudget, clearStatus func(), apply func() ggui.Widget) ggui.Widget {
+	limits := f.limits(def)
+	return foldRow(ggui.State(false), title, func() string {
+		parts := make([]string, len(limits))
+		for i, l := range limits {
+			parts[i] = l.now()
+		}
+		return strings.Join(parts, " · ")
+	}, func() ggui.Widget {
+		rows := make([]ggui.Widget, 0, len(limits)+1)
+		for _, l := range limits {
+			bind := signal.Bind(signal.Getter(l.value), func(v string) {
+				signal.Set(l.value, v)
+				clearStatus()
+			})
+			rows = append(rows, row(l.title, Tf("Empty is %s.", Tf(l.unit, l.def)),
+				widget.Box(ui.TextField(bind).Placeholder(strconv.Itoa(l.def)).Name(title+" · "+l.title)).Width(numberWidth)))
+		}
+		return ruled(append(rows, widget.Box(widget.Row(widget.Spacer(), apply())).Pad(12, 16))...)
+	})
 }
 
 func jsRuntimeSettingsCard(m *model) ggui.Widget {
@@ -152,7 +179,7 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 		signal.Set(infoMsg, msg)
 	}
 
-	applyBtn := ui.Button(T("Apply"), func(ggui.UI) {
+	apply := func(ggui.UI) {
 		pl, err := pluginFields.parse("plugin")
 		if err != nil {
 			signal.Set(errMsg, err.Error())
@@ -172,10 +199,11 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 			Plugin:     pl,
 			CodeMode:   cm,
 			MetaPrompt: mp,
-		}, T("Saved. Applies immediately to subsequent JS runtime runs."))
-	}).Outline()
+		}, T("Saved. Applies to the next run."))
+	}
+	applyBtn := func() ggui.Widget { return ui.Button(T("Apply"), apply).Outline() }
 
-	resetBtn := ui.Button(T("Reset defaults"), func(ggui.UI) {
+	resetBtn := ui.Button(T("Reset to defaults"), func(ggui.UI) {
 		pluginFields.clear()
 		codeFields.clear()
 		metaFields.clear()
@@ -247,28 +275,15 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 		if st.info != "" {
 			return muted(widget.Text(st.info).Size(12))
 		}
-		return muted(widget.Text(T("Leave blank to use built-in defaults. Applies immediately without restarting.")).Size(12))
+		return muted(widget.Text(T("Apply to the next run.")).Size(12))
 	})
 
-	return card(
-		jsBudgetRow(
-			T("Plugin API v2"),
-			T("Defaults: 64 MiB heap, 1024 KiB stack, 5s CPU, 30s wall."),
-			pluginFields, "64", "1024", "5", "30", "", clearStatus,
-		),
-		jsBudgetRow(
-			T("Code Mode"),
-			T("Defaults: 128 MiB heap, 2048 KiB stack, 10s CPU, 30s wall, 16 concurrent."),
-			codeFields, "128", "2048", "10", "30", "16", clearStatus,
-		),
-		jsBudgetRow(
-			T("Meta Prompts v2"),
-			T("Defaults: 128 MiB heap, 2048 KiB stack, 10s CPU, 300s wall, 16 concurrent."),
-			metaFields, "128", "2048", "10", "300", "16", clearStatus,
-		),
-		row(T("Budget actions"), "", widget.Row(applyBtn, resetBtn).Gap(8).Align(widget.AlignCenter)),
-		row(T("Compiled JS cache"), T("Shared on-disk AOT cache for QuickJS runtimes (plugins, Code Mode, Meta Prompts, actions.js)."),
+	return widget.Column(card(
+		jsBudgetFold(T("Plugins"), pluginFields, config.JSRuntimeBudget{MemoryMiB: 64, StackKiB: 1024, CPUTimeoutSec: 5, WallTimeoutSec: 30}, clearStatus, applyBtn),
+		jsBudgetFold(T("Code Mode"), codeFields, config.JSRuntimeBudget{MemoryMiB: 128, StackKiB: 2048, CPUTimeoutSec: 10, WallTimeoutSec: 30, MaxConcurrentCalls: 16}, clearStatus, applyBtn),
+		jsBudgetFold(T("Meta prompts"), metaFields, config.JSRuntimeBudget{MemoryMiB: 128, StackKiB: 2048, CPUTimeoutSec: 10, WallTimeoutSec: 300, MaxConcurrentCalls: 16}, clearStatus, applyBtn),
+		row(T("All limits"), "", resetBtn),
+		row(T("Compiled script cache"), T("Shared by plugins, Code Mode and meta prompts."),
 			widget.Row(cacheSizeLabel, clearCacheBtn).Gap(12).Align(widget.AlignCenter)),
-		row(T("Status"), "", statusView),
-	)
+	), statusView).Gap(sectionGap).Stretch()
 }

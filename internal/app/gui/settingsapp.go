@@ -28,11 +28,11 @@ func prefSwitch(m *model, title, hint string, f func(*prefs) *bool) ggui.Widget 
 
 func generalSettings(m *model) ggui.Widget {
 	return page(
-		twoColumns(
-			[]ggui.Widget{sessionDefaultsSection(m), projectDirsSection(m), thisWindowSection(m), shellSection(m), closingSection(m)},
-			[]int{0, 1},
-			[]int{2, 3, 4},
-		),
+		sessionDefaultsSection(m),
+		projectDirsSection(m),
+		shellSection(m),
+		thisWindowSection(m),
+		closingSection(m),
 	)
 }
 
@@ -45,17 +45,17 @@ func sessionDefaultsSection(m *model) ggui.Widget {
 		return d.PickFolder(platform.FileDialog{Title: T("Default working directory"), Directory: signal.Peek(project)})
 	})
 	return section(T("Sessions"), card(
-		row(T("Default agent"), T("Chosen first in the new-session dialog."),
-			widget.Box(ui.Select(agent).BindOptions(agents).Format(targetLabel).Name(T("Default agent"))).Width(200)),
-		row(T("Open agents in"), T("What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."),
-			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
-				Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in"))),
+		row(T("Default agent"), T("Or one of its profiles."),
+			widget.Box(ui.Select(agent).BindOptions(agents).Format(targetLabel).Name(T("Default agent"))).Width(fieldWidth)),
+		row(T("Open agents in"), T("Agents without a readable conversation always open in the terminal."),
+			segmented(ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
+				Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in")))),
 		stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
 			widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
-		row(T("Messages to working agents"), T("Steer gives your message to the turn under way; Queue keeps it for the next one. ⌘Enter, or Ctrl+Enter on Windows and Linux, does the other for one message. Codex, OpenCode and Antigravity take a change when they next start."),
-			ui.ToggleGroup(signal.Bind(signal.Getter(m.settings.FollowUp), m.setFollowUp)).Options([]string{config.FollowUpSteer, config.FollowUpQueue}).
-				Format(func(s string) string { return T(followUpLabels[s]) }).Name(T("Messages to working agents"))),
-		prefSwitch(m, T("Confirm before stopping a session"), T("Ask before a session is stopped from the window."),
+		row(T("Messages to working agents"), Tf("Steer reaches the turn under way, Queue waits for the next. %s does the other for one message.", pick(runtime.GOOS == "darwin", "⌘Enter", "Ctrl+Enter")),
+			segmented(ui.ToggleGroup(signal.Bind(signal.Getter(m.settings.FollowUp), m.setFollowUp)).Options([]string{config.FollowUpSteer, config.FollowUpQueue}).
+				Format(func(s string) string { return T(followUpLabels[s]) }).Name(T("Messages to working agents")))),
+		prefSwitch(m, T("Confirm before stopping a session"), "",
 			func(p *prefs) *bool { return &p.ConfirmKill }),
 	))
 }
@@ -65,16 +65,16 @@ func sessionDefaultsSection(m *model) ggui.Widget {
 func shellSection(m *model) ggui.Widget {
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
 	return section(T("Shell"), card(
-		stackedRow(T("Program"), Tf("The shell and any arguments it always needs; empty runs your login shell, %s.", agentspec.DefaultShell()),
+		stackedRow(T("Program"), T("Empty runs your login shell."),
 			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellCommand })).
 				Style(mono).Placeholder(agentspec.DefaultShell()).Name(T("Shell program"))),
-		stackedRow(T("Flags"), T("Added to every shell started, such as -l for a login shell. Quote as in a shell."),
+		stackedRow(T("Flags"), "",
 			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellArgs })).
 				Style(mono).Placeholder("-l").Name(T("Shell flags"))),
-		stackedRow(T("Environment"), T("One per line as NAME=value, added to the daemon's. $NAME, ${NAME} and a leading ~ expand when a shell starts; $$ is a $."),
+		stackedRow(T("Environment"), T("One NAME=value per line. $NAME and ~ expand; $$ is a $."),
 			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellEnv })).
-				Multiline().Lines(4).Style(mono).Name(T("Shell environment"))),
-	))
+				Multiline().Lines(3).Style(mono).Name(T("Shell environment"))),
+	), footnote(T("Applies to the next shell you open.")))
 }
 
 // thisWindowSection is the window's language and what it tells the desktop.
@@ -89,9 +89,9 @@ func thisWindowSection(m *model) ggui.Widget {
 	language := ui.Select(prefField(m, func(p *prefs) *string { return &p.Language })).
 		Options(codes).Format(func(code string) string { return names[code] }).Name(T("Language"))
 	return section(T("This window"), card(
-		row(T("Language"), T("The language the window is written in. System follows the desktop's."),
-			widget.Box(language).Width(200)),
-		prefSwitch(m, T("Notifications"), T("Tell the desktop when an agent you are not looking at finishes or asks for you."),
+		row(T("Language"), "",
+			widget.Box(language).Width(fieldWidth)),
+		prefSwitch(m, T("Notifications"), T("When an agent you are not looking at finishes or needs you."),
 			func(p *prefs) *bool { return &p.Notify }),
 	))
 }
@@ -99,17 +99,18 @@ func thisWindowSection(m *model) ggui.Widget {
 // closingSection is what closing the window and quitting leave running.
 func closingSection(m *model) ggui.Widget {
 	var rows []ggui.Widget
+	tray := ggui.Map(m.Prefs, func(p prefs) bool { return p.Tray })
 	if m.traySupportedNow() {
 		if runtime.GOOS == "darwin" {
 			rows = append(rows,
-				prefSwitch(m, T("Keep in the menu bar"), T("Closing the window hides it to an icon in the menu bar, and the sessions and the app's daemon carry on. Quit from the icon or with ⌘Q."),
+				prefSwitch(m, T("Keep in the menu bar"), T("Closing the window leaves an icon there. Quit from it or with ⌘Q."),
 					func(p *prefs) *bool { return &p.Tray }),
-				row(T("Hide from the Dock"), T("While the window is hidden in the menu bar, the app leaves the Dock and ⌘-Tab. It comes back with the window."),
+				rowsUnder(tray, row(T("Hide from the Dock"), T("And from ⌘-Tab, while the window is closed."),
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.HideDock }), "").Name(T("Hide from the Dock")).
-						BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.Tray }))),
+						BindDisabled(ggui.Not(tray)))),
 			)
 		} else {
-			rows = append(rows, prefSwitch(m, T("Keep in the system tray"), T("Closing the window hides it to an icon in the system tray, and the sessions and the app's daemon carry on. Quit from the tray icon."),
+			rows = append(rows, prefSwitch(m, T("Keep in the system tray"), T("Closing the window leaves an icon there. Quit from it."),
 				func(p *prefs) *bool { return &p.Tray }))
 		}
 	}
@@ -117,8 +118,8 @@ func closingSection(m *model) ggui.Widget {
 		Options([]string{daemonOnQuitKeep, daemonOnQuitAsk, daemonOnQuitStop, daemonOnQuitStopAll}).
 		Format(func(s string) string { return T(daemonOnQuitLabels[s]) }).
 		Name(T("When you quit Mako"))
-	rows = append(rows, row(T("When you quit Mako"), T("What becomes of the daemon, which runs your sessions in the background. Hiding the window keeps it running."),
-		widget.Box(onQuit).Width(220)))
+	rows = append(rows, row(T("When you quit Mako"), T("Sessions live in the background daemon, so they can outlast the window."),
+		widget.Box(onQuit).Width(fieldWidth)))
 	return section(T("Closing and quitting"), card(rows...))
 }
 
@@ -185,7 +186,7 @@ func projectDirsSection(m *model) ggui.Widget {
 	return section(T("Project folders"),
 		card(
 			stackedRow(T("Default project locations"),
-				T("Folders where projects are stored and cloned by default. You can add multiple locations; the first is used as the default."),
+				T("Where projects are cloned. The first is the default."),
 				widget.Column(listView, addRow).Gap(10).Stretch()),
 		),
 	)
@@ -196,32 +197,30 @@ func projectDirsSection(m *model) ggui.Widget {
 func browserSettings(m *model) ggui.Widget {
 	return page(
 		section(T("Links"), card(
-			row(T("Open links in"), T("Where http(s) links clicked in terminals and Markdown open: in Mako's browser for local/node dev servers, for all links, or always in your external browser."),
-				ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenLinksIn })).Options([]string{openLinksLoopbackOnly, openLinksInApp, openLinksExternal}).
-					Format(func(s string) string { return T(openLinksLabels[s]) }).Name(T("Open links in"))),
+			row(T("Open links in"), T("Links clicked in terminals and Markdown."),
+				segmented(ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenLinksIn })).Options([]string{openLinksLoopbackOnly, openLinksInApp, openLinksExternal}).
+					Format(func(s string) string { return T(openLinksLabels[s]) }).Name(T("Open links in")))),
 		)),
-		twoColumns(
-			[]ggui.Widget{browserProfileSection(m), browserExtensionsSection(m), agentBrowserSection(m)},
-			[]int{0},
-			[]int{1, 2},
-		),
+		browserProfileSection(m),
+		browserExtensionsSection(m),
+		agentBrowserSection(m),
 	)
 }
 
 func aboutSettings(m *model) ggui.Widget {
 	dir, _ := config.Dir()
-	file := func(name string) ggui.Widget {
-		return widget.Text(prettyPath(filepath.Join(dir, name))).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.Muted).Selectable()
+	file := func(name, title, hint string) ggui.Widget {
+		path := filepath.Join(dir, name)
+		return row(title, hint, widget.Row(
+			widget.Text(prettyPath(path)).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.Muted).Selectable(),
+			ui.Button(T("Open"), func(ggui.UI) { go func() { _ = callOpenURL(path) }() }).Outline().Name(Tf("Open %s", name)),
+		).Gap(12).Align(widget.AlignCenter))
 	}
 	return page(
-		section(T("Version"), card(
-			row(T("Version"), T("Mako runs terminal agents on any of your computers and drives them from one place."),
-				widget.Text(config.Version).Size(13).Color(skin.Muted).Selectable()),
-		)),
 		updatesSection(m),
 		section(T("Settings files"), card(
-			row(T("App settings"), T("This window's: what it looks like and how it behaves. Read again as it changes."), file("gui.json")),
-			row(T("Daemon config"), T("This computer's: its agents, shell and network."), file("config.json")),
+			file("gui.json", T("App settings"), T("This window: its looks, its keys and how it behaves.")),
+			file("config.json", T("Daemon config"), T("This computer: its agents, shell and network.")),
 		)),
 	)
 }

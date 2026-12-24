@@ -95,13 +95,11 @@ func shortcutsSettings(m *model) ggui.Widget {
 		clash,
 		keymapIssues(m),
 		reset,
-		twoColumns([]ggui.Widget{
-			section(T("Sessions"), rows(specsOf(shortcutGroups.sessions))),
-			section(T("Waiting for you"), rows(specsOf(shortcutGroups.waiting))),
-			section(T("Agents"), rows(otherShortcuts(true))),
-			section(T("Files and search"), rows(specsOf(shortcutGroups.files))),
-			section(T("Window"), rows(otherShortcuts(false))),
-		}, []int{0, 1, 2}, []int{3, 4}),
+		section(T("Sessions"), rows(specsOf(shortcutGroups.sessions))),
+		section(T("Waiting for you"), rows(specsOf(shortcutGroups.waiting))),
+		section(T("Agents"), rows(otherShortcuts(true))),
+		section(T("Files and search"), rows(specsOf(shortcutGroups.files))),
+		section(T("Window"), rows(otherShortcuts(false))),
 	)
 }
 
@@ -161,10 +159,10 @@ func keySequencesSettings(m *model) ggui.Widget {
 			seqRows = append(seqRows, keymapBindingRow(b))
 		}
 		if len(seqRows) == 0 {
-			seqRows = append(seqRows, widget.Box(muted(widget.Text(T("No multi-step key sequences configured in gui.json.")).Size(12))).Pad(14, 16))
+			seqRows = append(seqRows, widget.Box(muted(widget.Text(T("No sequences in gui.json.")).Size(12))).Pad(14, 16))
 		}
 		allRows := append([]ggui.Widget{
-			row(T("Sequence timeout"), T("Milliseconds to wait for the next key in a multi-step sequence."),
+			row(T("Sequence timeout"), T("Milliseconds to wait for the next key."),
 				widget.Box(ui.NumberInput(seqTimeoutBinding).Range(keymap.MinSequenceTimeoutMs, keymap.MaxSequenceTimeoutMs).Step(100).Name(T("Sequence timeout"))).Width(120)),
 		}, seqRows...)
 		return card(allRows...)
@@ -173,13 +171,13 @@ func keySequencesSettings(m *model) ggui.Widget {
 		resolved, _ := keymap.Resolve(p.keymapConfig(), goruntime.GOOS)
 		if len(resolved.Modes) == 0 {
 			return card(
-				row(T("Modal key modes"), T("Named temporary key modes configured under key_modes in gui.json. Press Esc to exit any active mode."),
-					muted(widget.Text(T("No modal key modes configured in gui.json.")).Size(12))),
+				row(T("Modal key modes"), T("From key_modes in gui.json. Esc leaves one."),
+					muted(widget.Text(T("None")).Size(12))),
 			)
 		}
 		modeCards := make([]ggui.Widget, 0, len(resolved.Modes)+1)
 		modeCards = append(modeCards, card(
-			row(T("Modal key modes"), T("Named temporary key modes configured under key_modes in gui.json. Press Esc to exit any active mode."),
+			row(T("Modal key modes"), T("From key_modes in gui.json. Esc leaves one."),
 				ui.Kbd("Esc")),
 		))
 		for _, mode := range resolved.Modes {
@@ -189,10 +187,8 @@ func keySequencesSettings(m *model) ggui.Widget {
 	})
 	return page(
 		keymapIssues(m),
-		twoColumns([]ggui.Widget{
-			section(T("Key sequences"), sequencesBody),
-			section(T("Modal key modes"), modesBody),
-		}, []int{0}, []int{1}),
+		section(T("Key sequences"), sequencesBody),
+		section(T("Modal key modes"), modesBody),
 	)
 }
 

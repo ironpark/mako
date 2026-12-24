@@ -127,9 +127,9 @@ func readSettingsIndex(t *testing.T) []byte {
 							}
 							return false
 						}
-					case "row", "stackedRow", "prefSwitch":
+					case "row", "stackedRow", "prefSwitch", "foldRow", "jsBudgetFold":
 						args := n.Args
-						if identName(n.Fun) == "prefSwitch" {
+						if f := identName(n.Fun); f == "prefSwitch" || f == "foldRow" {
 							args = args[1:]
 						}
 						if title, ok := tLiteral(args[0]); ok && !titles[title] {

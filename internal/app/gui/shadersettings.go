@@ -120,7 +120,7 @@ func shadersSettings(m *model) ggui.Widget {
 			Pad(10, 12).Fill(skin.Surface0).Border(1, skin.DotDown).Radius(8)
 	})
 
-	surfacePicker := ui.ToggleGroup(selectedName).
+	surfacePicker := segmented(ui.ToggleGroup(selectedName).
 		Options(shaderSlotNames).
 		Format(func(name string) string {
 			slot := shaderSlotFromName(name)
@@ -131,7 +131,7 @@ func shadersSettings(m *model) ggui.Widget {
 				return fmt.Sprintf("%s (%d)", shaderSlotLabel(name), n)
 			}
 			return shaderSlotLabel(name)
-		}).Name(T("Shader target"))
+		}).Name(T("Shader target")))
 
 	surfaceEditor := ggui.Reactive(func() ggui.Widget {
 		slot := shaderSlotFromName(signal.Get(selectedName))

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +13,13 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -199,43 +202,6 @@ func TestSettingsPagesAtTheFootAndTabs(t *testing.T) {
 	}
 }
 
-func TestSettingsWideScreenLayout(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	p, step := settingsProbe(t, m, "general", ggui.Sz(1680, 960))
-
-	// beside checks that right stands in a column of its own beside left.
-	beside := func(left, right ggui.Rect, what string) {
-		t.Helper()
-		if right.Origin.X <= left.Origin.X+left.Size.W {
-			t.Errorf("%s: %v is not beside %v", what, right, left)
-		}
-	}
-	beside(mustFind(t, p, ggui.RoleSelect, T("Default agent")), mustFind(t, p, ggui.RoleSelect, T("Language")), "General")
-
-	p.Resize(ggui.Sz(900, 960))
-	step()
-	agent, language := mustFind(t, p, ggui.RoleSelect, T("Default agent")), mustFind(t, p, ggui.RoleSelect, T("Language"))
-	if language.Origin.Y <= agent.Origin.Y {
-		t.Errorf("narrow, Language at %v is not under Default agent at %v", language, agent)
-	}
-
-	p.Resize(ggui.Sz(1680, 960))
-	for _, c := range []struct {
-		section, left, right string
-		leftRole, rightRole  ggui.Role
-	}{
-		{"text", "UI scale", "Swap sidebars", ggui.RoleSlider, ggui.RoleSwitch},
-		{"terminal", "Line height", "Cursor style", ggui.RoleSlider, ggui.RoleSelect},
-		{"network", "Link over IVNP", "Mesh network ID", ggui.RoleSwitch, ggui.RoleTextField},
-		{"computer", "External daemon", "Computer name", ggui.RoleTextField, ggui.RoleTextField},
-	} {
-		m.settings.show(c.section, "")
-		step()
-		beside(mustFind(t, p, c.leftRole, T(c.left)), mustFind(t, p, c.rightRole, T(c.right)), c.section)
-	}
-}
-
 // What is edited of config.json on one page is saved from any: the bar that
 // saves it follows the user, and goes once there is nothing to say.
 func TestSettingsSaveBarFollowsTheDraft(t *testing.T) {
@@ -289,10 +255,71 @@ func TestSettingsListBesideScalesWidth(t *testing.T) {
 	if lb.wide || sz.H != 300 {
 		t.Fatalf("at 700px expected narrow (h=300), got wide=%v sz=%+v", lb.wide, sz)
 	}
-	// At 1500px: list scales proportionally up to listBesideMaxWidth (440), detail gets the rest.
+	// At 1500px: list scales proportionally up to listBesideMaxWidth, detail gets the rest.
 	sz = lb.Layout(ggui.Constraints{MinW: 1500, MaxW: 1500, MaxH: ggui.Unbounded}, env)
-	if !lb.wide || listW != listBesideMaxWidth || detailW != 1500-listBesideMaxWidth-settingsColumnGap || sz.H != 200 {
+	if !lb.wide || listW != listBesideMaxWidth || detailW != 1500-listBesideMaxWidth-listBesideGap || sz.H != 200 {
 		t.Fatalf("at 1500px got wide=%v listW=%.1f detailW=%.1f sz=%+v", lb.wide, listW, detailW, sz)
+	}
+}
+
+// What the settings paint themselves, past ggui's widgets, is in the colours
+// of the theme they are laid out in: a bare token is ggui's own theme's.
+func TestSettingsPaintInTheirTheme(t *testing.T) {
+	for _, pal := range []skin.Palette{skin.Light, skin.Dark} {
+		env := skin.Theme(pal).Apply(ggui.Env{})
+		c := ggui.Constraints{MaxW: 400, MaxH: ggui.Unbounded}
+		same := func(what string, got, want color.Color) {
+			t.Helper()
+			if color.RGBAModel.Convert(got) != color.RGBAModel.Convert(want) {
+				t.Errorf("dark %v: the %s is %v, want %v", pal.Dark, what, got, want)
+			}
+		}
+		rows := &settingsColumn{ruled: true, items: []ggui.Widget{widget.Text("a"), widget.Text("b")}}
+		rows.Layout(c, env)
+		same("line between rows", rows.line, pal.Border)
+		under := &branch{child: widget.Text("a")}
+		under.Layout(c, env)
+		same("line beside profiles", under.line, pal.BorderAccent)
+
+		var chosen color.Color
+		probe := ggui.FromFuncs(func(_ ggui.Constraints, env ggui.Env) ggui.Size {
+			chosen = uitheme.From(env).Muted
+			return ggui.Size{}
+		}, func(*ggui.Canvas, ggui.Rect) {})
+		ggui.MeasureWidget(raisedOption(probe), c, env)
+		if r, _, _, _ := chosen.RGBA(); pal.Dark && r > 0x8000 {
+			t.Errorf("the option chosen is %v on a dark theme, under white text", chosen)
+		}
+	}
+}
+
+// What hangs on a setting that is off is away, but for the row a search led
+// to.
+func TestRowsOfASettingThatIsOff(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	p, step := settingsProbe(t, m, "network", ggui.Sz(1440, 1400))
+	shown := func() bool {
+		n, ok := p.Semantics().Find(ggui.RoleTextField, T("Listen address"))
+		return ok && n.Rect.Size.H > 0
+	}
+	if !shown() {
+		t.Fatalf("connected, there is no listen address:\n%s", p.Semantics().String())
+	}
+	p.Tap(T("Connect to other devices"))
+	step()
+	if shown() {
+		t.Fatal("the listen address shows while the computer works alone")
+	}
+	m.settings.show("network", "Listen address")
+	step()
+	if !shown() {
+		t.Fatal("a search led to the listen address, which is away")
+	}
+	m.settings.show("network", "On this network (Bonjour)")
+	step()
+	if shown() {
+		t.Fatal("a search that led to another row brought the listen address back")
 	}
 }
 
@@ -1312,7 +1339,7 @@ func onDisk(t *testing.T, cfg *config.Config) *config.Config {
 
 // A save made while config.json was changed since the window read it keeps
 // what changed there in the fields the page did not edit, with a sync read
-// between or not: the floodfills edited, "Mesh only" turned on in the file.
+// between or not: the floodfills edited, "Leave the public networks" turned on in the file.
 func TestSaveHostMergesWithTheFileAsItIsNow(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		t.Setenv("MAKO_HOME", t.TempDir())
@@ -1926,7 +1953,7 @@ func TestANetIDWrittenOtherwiseAgreesWithASync(t *testing.T) {
 }
 
 // A held mesh edit stays held though another mesh field is edited since:
-// "Mesh only" turned off over a break is not saved with a floodfill added.
+// "Leave the public networks" turned off over a break is not saved with a floodfill added.
 func TestAHeldMeshEditStaysHeldBesideAnotherEdit(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	cfg := config.Default()

@@ -61,7 +61,7 @@ func TestEveryStringIsTranslated(t *testing.T) {
 		for _, p := range g.pages {
 			want[p.label], want[p.about] = "settingsNav", "settingsNav"
 			for _, s := range p.sections {
-				for _, words := range []string{s.label, s.about} {
+				for _, words := range []string{s.label} {
 					if words != "" {
 						want[words] = "settingsNav"
 					}

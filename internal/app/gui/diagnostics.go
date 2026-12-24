@@ -286,7 +286,7 @@ func diagnosticsSettings(m *model) ggui.Widget {
 
 	exportBtn := ggui.Reactive(func() ggui.Widget {
 		exporting := signal.Get(m.settings.BundleExporting)
-		label := T("Export diagnostic bundle")
+		label := T("Export…")
 		var lead ggui.Widget = icon("download").Size(14).Color(skin.Fg)
 		if exporting {
 			label = T("Exporting…")
@@ -323,10 +323,7 @@ func diagnosticsSettings(m *model) ggui.Widget {
 				openFolder,
 			).Gap(8).Align(widget.AlignCenter))
 		}
-		return widget.Column(
-			hline(),
-			widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(12, 16),
-		).Stretch()
+		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(12, 16)
 	})
 
 	includeSSHBinding := signal.Bind(
@@ -337,30 +334,19 @@ func diagnosticsSettings(m *model) ggui.Widget {
 		},
 	)
 
-	bundleSection := section(T("Diagnostic bundle"),
-		cardWithTail(bundleStatusTail,
-			row(T("Anonymize diagnostic bundle"),
-				T("Hash node IDs, peer IDs, hostnames, and home directory paths when exporting a bundle."),
-				ui.Switch(m.settings.BundleAnonymize, "").Name(T("Anonymize diagnostic bundle"))),
-			row(T("Probe SSH hosts"),
-				T("Test connectivity and remote makod version parity for configured SSH hosts when running checks."),
-				ui.Switch(includeSSHBinding, "").Name(T("Probe SSH hosts"))),
-			row(T("Export diagnostic bundle"),
-				T("Save a secret-redacted .zip archive of health checks, sanitized config, logs, and crash dumps."),
-				exportBtn),
-		),
-	)
-
 	return page(
-		twoColumns(
-			[]ggui.Widget{
-				section(T("Health checks"), doctorChecksCard(m)),
-				section(T("Recent crash reports"), crashReportsCard(m)),
-				bundleSection,
-			},
-			[]int{0},
-			[]int{1, 2},
+		section("",
+			doctorChecksCard(m),
+			card(row(T("Include SSH servers"), T("Check that each answers, and which Mako it runs."),
+				ui.Switch(includeSSHBinding, "").Name(T("Include SSH servers"))),
+				crashReports(m)),
 		),
+		section(T("Report a problem"), card(
+			row(T("Hide names, IDs and home paths"), T("Hides names, IDs and home folders."),
+				ui.Switch(m.settings.BundleAnonymize, "").Name(T("Hide names, IDs and home paths"))),
+			row(T("Diagnostic bundle"), T("Checks, settings, logs and crashes. Secrets are removed."), exportBtn),
+			bundleStatusTail,
+		)),
 	)
 }
 
@@ -463,46 +449,51 @@ func doctorChecksCard(m *model) ggui.Widget {
 	}))
 }
 
-func crashReportsCard(m *model) ggui.Widget {
-	return card(ggui.Reactive(func() ggui.Widget {
-		rep := signal.Get(m.settings.Doctor)
-		crashes := rep.GetCrashes()
-		if len(crashes) == 0 {
-			return widget.Box(muted(widget.Text(T("No recent crash reports.")).Size(12.5))).Pad(14, 16)
+// crashReports is a row that opens on the crashes of late.
+func crashReports(m *model) ggui.Widget {
+	crashes := func() []*protocol.CrashReportSummary { return signal.Get(m.settings.Doctor).GetCrashes() }
+	return foldRow(ggui.State(false), T("Crash reports"), func() string {
+		if n := len(crashes()); n > 0 {
+			return Tf("%d recently", n)
 		}
+		return T("None recently")
+	}, func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			crashes := crashes()
+			if len(crashes) == 0 {
+				return widget.Box(muted(widget.Text(T("No recent crash reports.")).Size(12.5))).Pad(14, 16)
+			}
 
-		var rows []ggui.Widget
-		for i, cs := range crashes {
-			if i > 0 {
-				rows = append(rows, hline())
-			}
-			tsStr := ""
-			if cs.GetTimestampUnixMs() > 0 {
-				tsStr = time.UnixMilli(cs.GetTimestampUnixMs()).Local().Format("2006-01-02 15:04:05")
-			}
-			comp := cmp.Or(cs.GetComponent(), "mako")
-			ver := cmp.Or(cs.GetVersion(), "unknown")
-			metaLine := Tf("%s %s · PID %d · %s", comp, ver, cs.GetPid(), tsStr)
+			var rows []ggui.Widget
+			for _, cs := range crashes {
+				tsStr := ""
+				if cs.GetTimestampUnixMs() > 0 {
+					tsStr = time.UnixMilli(cs.GetTimestampUnixMs()).Local().Format("2006-01-02 15:04:05")
+				}
+				comp := cmp.Or(cs.GetComponent(), "mako")
+				ver := cmp.Or(cs.GetVersion(), "unknown")
+				metaLine := Tf("%s %s · PID %d · %s", comp, ver, cs.GetPid(), tsStr)
 
-			entryLines := []ggui.Widget{
-				widget.Row(
-					icon("triangle-alert").Size(14).Color(skin.DotWaiting),
-					widget.Expanded(widget.Text(metaLine).Size(12.5).Weight(ggui.WeightMedium)),
-				).Gap(8).Align(widget.AlignCenter),
+				entryLines := []ggui.Widget{
+					widget.Row(
+						icon("triangle-alert").Size(14).Color(skin.DotWaiting),
+						widget.Expanded(widget.Text(metaLine).Size(12.5).Weight(ggui.WeightMedium)),
+					).Gap(8).Align(widget.AlignCenter),
+				}
+				if sum := strings.TrimSpace(cs.GetSummary()); sum != "" {
+					entryLines = append(entryLines, widget.Text(sum).Font(ggui.DefaultMonoFont()).Size(12).Color(skin.DotDown).Selectable())
+				}
+				if prev := strings.TrimSpace(cs.GetPreview()); prev != "" && prev != strings.TrimSpace(cs.GetSummary()) {
+					previewBox := widget.Box(
+						widget.Text(prev).Font(ggui.DefaultMonoFont()).Size(11).Color(skin.Muted).Selectable(),
+					).Fill(skin.Surface0).Border(1, skin.Border).Radius(6).Pad(8, 10)
+					entryLines = append(entryLines, previewBox)
+				}
+				rows = append(rows, widget.Box(widget.Column(entryLines...).Gap(6).Stretch()).Pad(12, 16))
 			}
-			if sum := strings.TrimSpace(cs.GetSummary()); sum != "" {
-				entryLines = append(entryLines, widget.Text(sum).Font(ggui.DefaultMonoFont()).Size(12).Color(skin.DotDown).Selectable())
-			}
-			if prev := strings.TrimSpace(cs.GetPreview()); prev != "" && prev != strings.TrimSpace(cs.GetSummary()) {
-				previewBox := widget.Box(
-					widget.Text(prev).Font(ggui.DefaultMonoFont()).Size(11).Color(skin.Muted).Selectable(),
-				).Fill(skin.Surface0).Border(1, skin.Border).Radius(6).Pad(8, 10)
-				entryLines = append(entryLines, previewBox)
-			}
-			rows = append(rows, widget.Box(widget.Column(entryLines...).Gap(6).Stretch()).Pad(12, 16))
-		}
-		return widget.Column(rows...).Stretch()
-	}))
+			return ruled(rows...)
+		})
+	})
 }
 
 // crashRecoveryBar surfaces a non-intrusive dismissible banner when a crash

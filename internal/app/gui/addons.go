@@ -174,7 +174,7 @@ func addonsHeader(m *model) ggui.Widget {
 				label[k.ID] = k.Label
 			}
 		}
-		return ui.ToggleGroup[string](m.addons.Kind).Options(kinds).Format(func(id string) string { return T(label[id]) }).Name(T("Kind of add-on"))
+		return segmented(ui.ToggleGroup[string](m.addons.Kind).Options(kinds).Format(func(id string) string { return T(label[id]) }).Name(T("Kind of add-on")))
 	})
 	return widget.Responsive(620,
 		widget.Row(widget.Expanded(search), show).Gap(10).Align(widget.AlignCenter),

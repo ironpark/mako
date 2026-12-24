@@ -98,22 +98,67 @@ func requestsSection(m *model) ggui.Widget {
 	})
 }
 
-// letInSections is who this computer lets in: phones by a code, and the rest
-// by their keys.
-func letInSections(m *model) ggui.Widget {
-	return ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
-		if info == nil {
-			return section(T("Who may use this computer"),
-				muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(13)))
-		}
-		return widget.Column(
-			section(T("Phones"), pairingSettings(m, info.GetPairing())),
-			section(T("Who may use this computer"),
-				keyList(m, info.GetKeys()),
-				muted(widget.Text(T("A device let in can start programs and read and write files here. Trust runs one way: to use that device from here, it must let this one in too.")).Size(12.5)),
-			),
-		).Gap(pageGap).Stretch()
-	})
+// letInSection is who this computer lets in, by their keys.
+func letInSection(m *model) ggui.Widget {
+	return section(T("Who may use this computer"),
+		ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
+			if info == nil {
+				return muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(12.5))
+			}
+			return keyList(m, info.GetKeys())
+		}),
+		footnote(T("They can start programs and read and write files here. Trust runs one way: to use one of them from here, it must let this computer in too.")),
+	)
+}
+
+// The kinds of device there are to add.
+const (
+	addPhone    = "phone"
+	addComputer = "computer"
+)
+
+// addDevice is the last row of the devices: a phone, which a code lets in,
+// another computer, by its key and its address, or a server over SSH.
+func addDevice(m *model) ggui.Widget {
+	kind := ggui.State("")
+	// A code already shown is shown again.
+	if signal.Peek(m.settings.Access).GetPairing() != nil {
+		signal.Set(kind, addPhone)
+	}
+	choice := func(id, glyph, label string) ggui.Widget {
+		return ggui.View(kind, func(cur string) ggui.Widget {
+			b := ui.ButtonWith(widget.Row(icon(glyph).Size(14), widget.Text(label).Size(13).NoWrap()).Gap(6).Align(widget.AlignCenter),
+				func(turn ggui.UI) { turn.Set(kind, pick(turn.Peek(kind) == id, "", id)) }).Name(label)
+			if cur == id {
+				return b.Variant(ui.ButtonSecondary)
+			}
+			return b.Outline()
+		})
+	}
+	return ruled(
+		row(T("Add a device"), T("A phone, another computer with Mako, or any SSH server."), widget.Row(
+			choice(addPhone, "smartphone", T("Phone")),
+			choice(addComputer, "monitor", T("Computer")),
+			ui.ButtonWith(widget.Row(icon("server").Size(14), widget.Text(T("SSH server…")).Size(13).NoWrap()).Gap(6).Align(widget.AlignCenter),
+				func(ggui.UI) { m.openAddSSHHost(nil) }).Outline().Name(T("Add SSH host…")),
+		).Gap(6)),
+		ggui.View(kind, func(kind string) ggui.Widget {
+			switch kind {
+			case addPhone:
+				return ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
+					if info == nil {
+						return row(T("Pair a phone"), T("The daemon is not on IVNP, or cannot be reached."), widget.EmptyBox())
+					}
+					return pairingSettings(m, info.GetPairing())
+				})
+			case addComputer:
+				return ruled(letKeyIn(m),
+					row(T("To use it from here"), T("Add its address to the ones always connected to. It then has to let this computer in."),
+						ui.Button(T("Open Network"), func(ggui.UI) { m.settings.show("network", "Always connect to") }).Outline()))
+			}
+			return widget.EmptyBox()
+		}),
+	)
 }
 
 // keysCard is the keys other devices know this computer by: its own, and the
@@ -123,15 +168,14 @@ func keysCard(m *model) ggui.Widget {
 		if info == nil {
 			return row(T("Key"), T("The daemon is not on IVNP, or cannot be reached."), widget.EmptyBox())
 		}
-		return widget.Column(
-			keyRow(m, T("Key"), T("Another device lets this one in by this key, or by the SSH key below."), info.GetKey()),
-			hline(),
+		return ruled(
+			keyRow(m, T("Key"), T("Another device lets this one in by it."), info.GetKey()),
 			ownerRow(m, info.GetOwner()),
-		).Stretch()
+		)
 	})
 	return card(
 		keys,
-		stackedRow(T("Vouch with an SSH key"), T("The public key of an SSH key of yours, such as ~/.ssh/id_ed25519.pub, its private half in the SSH agent or beside it without a passphrase. Devices that let the key in let this one in, and the devices it vouches for let each other in."),
+		stackedRow(T("Vouch with an SSH key"), T("Devices that trust this key trust every computer it vouches for. Its private half is in the SSH agent, or beside it without a passphrase."),
 			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.SSHKey })).Placeholder("~/.ssh/id_ed25519.pub").Name(T("SSH key"))),
 	)
 }
@@ -149,7 +193,7 @@ func ownerRow(m *model, owner *protocol.AccessKey) ggui.Widget {
 	if owner == nil {
 		return row(T("Vouched for by"), T("No SSH key vouches for this computer."), widget.EmptyBox())
 	}
-	return keyRow(m, T("Vouched for by"), T("The SSH key that vouches for this computer."), owner)
+	return keyRow(m, T("Vouched for by"), "", owner)
 }
 
 // requestList is the nodes asking to be let in, each with its answers.
@@ -189,8 +233,7 @@ func requestList(m *model, requests []*protocol.AccessRequest) ggui.Widget {
 	return card(rows...)
 }
 
-// keyList shows the keys let in, each with a button that takes it out,
-// and a field to let one in.
+// keyList shows the keys let in, each with a button that takes it out.
 func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 	var rows []ggui.Widget
 	for _, k := range keys {
@@ -208,9 +251,14 @@ func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 		}).Outline()))
 	}
 	if len(rows) == 0 {
-		rows = append(rows, row(T("No key is let in yet."), T("Allow a request above, or add a key below."), widget.EmptyBox()))
+		rows = append(rows, row(T("No key is let in yet."), T("Allow a request, or add the device above."), widget.EmptyBox()))
 	}
-	add := stackedRow(T("Let a key in"), T("A public key as authorized_keys has it: another device's key, which it shows under Settings ▸ This computer, or an SSH key."),
+	return card(rows...)
+}
+
+// letKeyIn is a field that lets a device in by its key, before it asks.
+func letKeyIn(m *model) ggui.Widget {
+	return stackedRow(T("Let a key in"), T("Its key, from Settings ▸ This computer on it, or an SSH key. It is let in before it asks."),
 		widget.Row(
 			widget.Expanded(ui.TextField(m.settings.AccessKey).Placeholder("ssh-ed25519 AAAA… name").Name(T("Let a key in"))),
 			ui.Button(T("Add"), func(turn ggui.UI) {
@@ -219,7 +267,6 @@ func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 				m.changeAccess(&protocol.Access{Op: "add", Key: line}, T("The key is let in."))
 			}).BindDisabled(ggui.Map(m.settings.AccessKey, func(s string) bool { return s == "" })),
 		).Gap(8))
-	return card(append(rows, add)...)
 }
 
 // requestAccess asks node to let this one in.

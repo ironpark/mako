@@ -116,7 +116,7 @@ func compactSection(m *model) ggui.Widget {
 				ui.Button(T("Show"), func(ggui.UI) { set(append(slices.Clone(pages), pg)) }).Outline(),
 			).Gap(8).Align(widget.AlignCenter)).Pad(8, 14))
 		}
-		head := Tf("The pages a phone lists of the document %s, which the space shown uses, in order.", name)
+		head := Tf("Listed in this order, for the spaces that use the layout %s.", name)
 		if d.Compact != nil {
 			head += " " + T("The document keeps an order of its own for a phone.")
 		}

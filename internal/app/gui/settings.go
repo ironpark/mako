@@ -85,7 +85,7 @@ func settingsBody(m *model) ggui.Widget {
 			content = ggui.Provide(settingsTargetKey, T(v.Target.Title), content)
 		}
 		content = widget.Column(settingsHead(m, v.Section), content).Gap(pageGap).Stretch()
-		return skin.Scroll(widget.Align(widget.Box(widget.Padding(content, 32, 40)).MaxWidth(settingsMaxWidth)).Top())
+		return skin.Scroll(widget.Padding(content, 32, 40))
 	})
 	content := ggui.View(searching, func(on bool) ggui.Widget {
 		if on {
@@ -210,22 +210,13 @@ func settingsContent(m *model, id string) ggui.Widget {
 // Building blocks -------------------------------------------------------------
 
 // card groups rows on a raised surface, a hairline between each.
-func card(rows ...ggui.Widget) ggui.Widget { return cardWithTail(nil, rows...) }
+func card(rows ...ggui.Widget) ggui.Widget {
+	return widget.Box(ruled(rows...)).Fill(skin.Surface1).Border(1, skin.Border).Radius(10)
+}
 
-// cardWithTail is card with tail after the rows and no hairline of its
-// own, for rows that come and go and draw their own.
-func cardWithTail(tail ggui.Widget, rows ...ggui.Widget) ggui.Widget {
-	children := make([]ggui.Widget, 0, 2*len(rows)+1)
-	for i, r := range rows {
-		if i > 0 {
-			children = append(children, hline())
-		}
-		children = append(children, r)
-	}
-	if tail != nil {
-		children = append(children, tail)
-	}
-	return widget.Box(widget.Column(children...).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(10)
+// ruled is rows one under another, a hairline between those that show.
+func ruled(rows ...ggui.Widget) ggui.Widget {
+	return surface.Widget(&settingsColumn{items: rows, ruled: true})
 }
 
 // row is one setting: what it is on the left, its control on the right.
@@ -236,7 +227,7 @@ func row(title, hint string, control ggui.Widget) ggui.Widget {
 	}
 	return surface.Widget(&settingsRow{title: title, child: widget.Box(surface.Widget(&settingPair{
 		label: widget.Column(text...).Gap(3).Stretch(), control: control,
-	})).Pad(14, 16)})
+	})).Pad(12, 16)})
 }
 
 // stackedRow puts a wide control under its title, for text areas.
@@ -245,7 +236,7 @@ func stackedRow(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return surface.Widget(&settingsRow{title: title, child: widget.Box(widget.Column(append(text, widget.EmptyBox().Height(4), control)...).Gap(3).Stretch()).Pad(14, 16)})
+	return surface.Widget(&settingsRow{title: title, child: widget.Box(widget.Column(append(text, widget.EmptyBox().Height(4), control)...).Gap(3).Stretch()).Pad(12, 16)})
 }
 
 // browseButton is a Browse… button that sets b to what pick chooses in the

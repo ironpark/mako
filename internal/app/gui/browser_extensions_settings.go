@@ -58,7 +58,7 @@ func browserExtensionsSection(m *model) ggui.Widget {
 		}
 
 		if len(items) == 0 {
-			return muted(widget.Text(T("No browser extensions installed yet.")).Size(12))
+			return widget.EmptyBox()
 		}
 
 		rows := make([]ggui.Widget, 0, len(items))
@@ -127,9 +127,9 @@ func browserExtensionsSection(m *model) ggui.Widget {
 				}),
 			)
 			rows = append(rows, widget.Box(widget.Row(cells...).Gap(8).Align(widget.AlignCenter)).
-				Pad(8, 10).Radius(7).Fill(skin.Surface2))
+				Pad(10, 16))
 		}
-		return widget.Column(rows...).Gap(6).Stretch()
+		return ruled(rows...)
 	})
 
 	importPanel := ggui.Reactive(func() ggui.Widget {
@@ -180,13 +180,13 @@ func browserExtensionsSection(m *model) ggui.Widget {
 						muted(widget.Text(sub).Size(11).NoWrap().Ellipsis()),
 					).Gap(1)),
 					act,
-				).Gap(8).Align(widget.AlignCenter)).Pad(6, 10).Radius(6).Fill(skin.Surface1))
+				).Gap(8).Align(widget.AlignCenter)).Pad(4, 0))
 			}
 			body = widget.Column(rows...).Gap(5).Stretch()
 		}
 
 		return widget.Box(widget.Column(header, body).Gap(8).Stretch()).
-			Pad(10, 12).Radius(8).Fill(skin.Surface2).Border(1, skin.Border)
+			Pad(12, 16)
 	})
 
 	footer := ggui.Reactive(func() ggui.Widget {
@@ -205,9 +205,9 @@ func browserExtensionsSection(m *model) ggui.Widget {
 		} else if status != "" {
 			notes = append(notes, widget.Text(status).Size(12).Color(skin.AccentBright))
 		} else {
-			notes = append(notes, muted(widget.Text(T("Enabled extensions are granted their manifest permissions automatically and appear in the browser toolbar.")).Size(12)))
+			notes = append(notes, muted(widget.Text(T("Turning one on grants what its manifest asks for.")).Size(12)))
 		}
-		return widget.Box(widget.Column(notes...).Gap(4).Stretch()).Pad(10, 16)
+		return widget.Column(notes...).Gap(4).Stretch()
 	})
 
 	// Suppress unused import if guiprefs is only referenced inside closures.
@@ -216,14 +216,11 @@ func browserExtensionsSection(m *model) ggui.Widget {
 
 	return section(T("Browser extensions"),
 		card(
-			stackedRow(T("Installed extensions"),
-				T("Load Chrome or Firefox WebExtensions (MV2/MV3) from an unpacked folder, archive (.zip, .xpi, .crx), or import from installed desktop browsers."),
-				widget.Column(
-					installedList,
-					widget.Row(addFolderBtn, addArchiveBtn, importToggleBtn).Gap(8).Align(widget.AlignCenter),
-					importPanel,
-				).Gap(10).Stretch()),
-			footer,
+			installedList,
+			row(T("Add an extension"), T("Of Chrome or Firefox: an unpacked folder, a .zip, .xpi or .crx, or one a browser here has."),
+				widget.Row(addFolderBtn, addArchiveBtn, importToggleBtn).Gap(8).Align(widget.AlignCenter)),
+			importPanel,
 		),
+		footer,
 	)
 }

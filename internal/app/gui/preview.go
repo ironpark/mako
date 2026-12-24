@@ -191,7 +191,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
 					signal.Set(m.settings.Page, "settings")
-					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand())
+					i18n.Set(i18n.Resolve(signal.Peek(m.Prefs).Language))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand()))
 				}
 				if chatOnly {
 					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
@@ -661,7 +662,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 			}
 			if settingsOnly {
-				steps = []previewStep{do(setTheme("dark"))}
+				// In the theme and the language its settings have.
+				steps = []previewStep{do(setTheme(saved.Theme))}
 				for _, w := range []int{width, 900} {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
@@ -685,8 +687,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 				// A profile, if there is one, beside its agent's list.
 				if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.IsProfile }); i >= 0 {
-					name := Tf("%s settings", signal.Peek(m.settings.AgentDraft)[i].target())
-					steps = append(steps, do(func() { m.settings.show("agents", "") }), frames(3), do(func() { p.Tap(name) }), frames(3), shot("settings-agents-profile"))
+					target := signal.Peek(m.settings.AgentDraft)[i].target()
+					steps = append(steps, do(func() { m.settings.show("agents", "") }), frames(3), do(func() { p.Tap(Tf("%s settings", target)) }), frames(3), shot("settings-agents-profile"))
 				}
 			}
 			if agentsOnly {

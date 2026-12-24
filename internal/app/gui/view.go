@@ -806,21 +806,16 @@ func prop(label, value string) ggui.Widget {
 	).Gap(3).Stretch()
 }
 
-func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
-	if len(nodes) == 0 {
-		return muted(widget.Text(T("No nodes.")).Size(13))
-	}
+// nodeRows are the settings' rows of nodes, this computer and those on the
+// mesh with it.
+func nodeRows(m *model, nodes []*protocol.Node) []ggui.Widget {
 	rows := make([]ggui.Widget, 0, len(nodes))
 	for _, n := range nodes {
-		kind := "laptop"
-		if n.GetSource() == "ssh" {
-			kind = "server"
-		} else if n.GetSource() != "self" {
-			kind = "monitor"
-		}
 		var ask ggui.Widget = widget.EmptyBox()
 		switch {
-		case reachable(n) && n.GetSource() != "self":
+		case n.GetSource() == "self":
+			ask = ui.Button(T("Set up"), func(ggui.UI) { m.settings.show("computer", "") }).Outline().Name(T("Set up this computer"))
+		case reachable(n):
 			id := n.GetId()
 			actions := []ggui.Widget{
 				iconButton("hard-drive", T("Browse files"), func() { m.openBrowser(id, "~", "") }),
@@ -834,20 +829,32 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 			// Not let in reads the same as not linked: only a link made
 			// says which.
 			ask = relinkButton(m, n)
-		case !reachable(n) && n.GetPeerId() != "":
+		case n.GetPeerId() != "":
 			ask = ui.Button(T("Ask to be let in"), func(ggui.UI) { m.requestAccess(n) }).Outline()
 		}
-		rows = append(rows, widget.Box(widget.Row(
-			icon(kind).Size(16),
-			widget.Expanded(widget.Column(
-				widget.Row(widget.Shrinkable(ui.OverflowTooltip(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())), nodeDot(n), outdatedBadge(n), legacyDaemonBadge(n), trustBadge(n, nodes)).Gap(8),
-				ui.OverflowTooltip(widget.Text(joinNonEmpty(n.GetAddr(), n.Platform(), n.GetSource())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
-				nodeLinkLine(m, n),
-			).Gap(3).Stretch()),
-			ask,
-		).Gap(12).Align(widget.AlignCenter)).Pad(12, 16))
+		self := n.GetSource() == "self"
+		rows = append(rows, deviceRow(pick(self, "laptop", "monitor"), n.GetName(),
+			joinNonEmpty(pick(self, T("This computer"), n.GetAddr()), n.Platform()), nodeLinkLine(m, n),
+			[]ggui.Widget{nodeDot(n), trustBadge(n, nodes), outdatedBadge(n), legacyDaemonBadge(n)}, ask))
 	}
-	return card(rows...)
+	return rows
+}
+
+// deviceRow is a device in the settings' list: its name with how it stands,
+// over what it is and how its link is, and what to do with it.
+func deviceRow(glyph, name, about string, link ggui.Widget, marks []ggui.Widget, actions ggui.Widget) ggui.Widget {
+	title := append([]ggui.Widget{
+		widget.Shrinkable(ui.OverflowTooltip(widget.Text(name).Size(13.5).NoWrap().Ellipsis())),
+	}, marks...)
+	lines := []ggui.Widget{widget.Row(title...).Gap(8).Align(widget.AlignCenter)}
+	if about != "" {
+		lines = append(lines, ui.OverflowTooltip(muted(widget.Text(about).Size(12)).NoWrap().Ellipsis()))
+	}
+	return widget.Box(widget.Row(
+		icon(glyph).Size(17).Color(skin.Muted),
+		widget.Expanded(widget.Column(append(lines, link)...).Gap(3).Stretch()),
+		actions,
+	).Gap(14).Align(widget.AlignCenter)).Pad(12, 16)
 }
 
 // legacyDaemonBadge marks an SSH host where a makod an older build started
@@ -858,41 +865,28 @@ func legacyDaemonBadge(n *protocol.Node) ggui.Widget {
 	if home == "" {
 		return widget.EmptyBox()
 	}
-	badge := widget.Box(widget.Text(T("old daemon left running")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
-	return ui.Tooltip(badge, Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
+	return ui.Tooltip(badge(T("old daemon left running"), skin.DotWaiting), Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
 }
 
 // trustBadge says how this node and n stand: whether each lets the other
 // in, or which of nodes this one reaches n through.
 func trustBadge(n *protocol.Node, nodes []*protocol.Node) ggui.Widget {
-	if n.GetSource() == "ssh" {
-		label := T("SSH")
-		if n.HasFeature("ssh:daemon") {
-			label = T("SSH · makod")
-		} else if n.HasFeature("ssh:direct") {
-			label = T("SSH · direct")
-		}
-		return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
-	}
 	if linkDown(n) && n.Standing() == protocol.StandingNone {
 		return widget.EmptyBox() // unknown until it is linked
 	}
-	var label string
 	switch n.Standing() {
 	case protocol.StandingSelf:
 		return widget.EmptyBox()
 	case protocol.StandingBoth:
-		label = T("both ways")
+		return badge(T("Both ways"), skin.DotRunning)
 	case protocol.StandingUs:
-		label = T("lets this node in")
+		return badge(T("You can use it"), skin.DotRunning)
 	case protocol.StandingVia:
-		label = Tf("through %s", nodeName(nodes, n.GetVia()))
+		return badge(Tf("Via %s", nodeName(nodes, n.GetVia())), skin.Muted)
 	case protocol.StandingThem:
-		label = T("let in here")
-	default:
-		label = T("no access")
+		return badge(T("It can use this one"), skin.Muted)
 	}
-	return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
+	return badge(T("No access"), skin.Muted)
 }
 
 // outdatedBadge marks a node whose daemon is from an older build than the
@@ -901,5 +895,5 @@ func outdatedBadge(n *protocol.Node) ggui.Widget {
 	if !n.Outdated() {
 		return widget.EmptyBox()
 	}
-	return widget.Box(widget.Text(T("out of date")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
+	return badge(T("out of date"), skin.DotWaiting)
 }

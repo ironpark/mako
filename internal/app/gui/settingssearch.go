@@ -168,6 +168,9 @@ func (r *settingsRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	want, _ := env.Get(settingsTargetKey)
 	r.target = want != "" && want == r.title
 	if r.target {
+		if sought, _ := env.Get(soughtKey); sought != nil {
+			*sought = true
+		}
 		// The accent, faint, over the card.
 		c := color.NRGBAModel.Convert(ggui.ResolveColor(skin.AccentBright, env)).(color.NRGBA)
 		c.A = 0x2e

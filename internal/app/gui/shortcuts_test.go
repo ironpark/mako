@@ -349,23 +349,23 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		signal.Set(m.settings.Section, "general")
 		p := newShortcutsProbe(t, m)
 
-		sel, ok := p.FindRole(ggui.RoleSelect, T("Language"))
+		sel, ok := p.FindRole(ggui.RoleSelect, T("Default agent"))
 		if !ok {
-			t.Fatal("could not find Language select")
+			t.Fatal("could not find Default agent select")
 		}
 		p.Click(sel.Center())
 
 		// Verify dropdown opened before testing Escape.
-		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Language")); !ok || !node.Expanded.Open() {
-			t.Fatalf("Language dropdown did not open: ok=%v expanded=%v", ok, node.Expanded)
+		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Default agent")); !ok || !node.Expanded.Open() {
+			t.Fatalf("Default agent dropdown did not open: ok=%v expanded=%v", ok, node.Expanded)
 		}
 
 		p.Key("escape")
 		if got := signal.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while dropdown was open: page = %q", got)
 		}
-		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Language")); ok && node.Expanded.Open() {
-			t.Fatal("first Escape did not close Language dropdown")
+		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Default agent")); ok && node.Expanded.Open() {
+			t.Fatal("first Escape did not close Default agent dropdown")
 		}
 
 		p.Key("escape")

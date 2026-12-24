@@ -68,9 +68,13 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
 	probeUntil(t, p, "the daemon's policies", func() bool { return signal.Peek(m.policies.Info) != nil })
 	p.Frame()
+	p.Tap(T("Recent decisions"))
+	p.Settle(time.Second)
 	if _, ok := p.Semantics().Find(ggui.RoleText, "claude · Bash ls -la"); !ok {
 		t.Fatalf("the daemon's audit log is not shown:\n%s", p.Semantics().String())
 	}
+	p.Tap(T("Add a rule"))
+	p.Settle(time.Second)
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, T("Deny message")); ok {
 		t.Fatal("an allow rule offers a deny message")
 	}
