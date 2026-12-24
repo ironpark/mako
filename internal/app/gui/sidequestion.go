@@ -697,9 +697,9 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				for _, entry := range entries {
 					rows = append(rows, sideChatEntryView(m, id, host, entry))
 				}
-				feed = widget.SelectionArea(
+				feed = lookUpWords(m, widget.SelectionArea(
 					skin.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd(),
-				)
+				))
 			}
 
 			field := m.bindKeymapTextField(

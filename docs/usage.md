@@ -377,7 +377,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   the suggestion shows dimmed in the composer: Tab or → takes it, Alt-→
   takes its next word, and Esc hides it. When an agent asks a question,
   its live input screen opens inside Chat so you can select options or
-  type an answer.
+  type an answer. On a Mac, force click a word in the conversation to look
+  it up, as in other apps, when System Settings ▸ Trackpad has **Look up &
+  data detectors** set to force click.
   Click the screen to use the agent's keyboard controls. A rail down the
   left edge has a tick for each prompt: hover one to see the prompt and
   how the reply ended, click it to go there. **Answer the
