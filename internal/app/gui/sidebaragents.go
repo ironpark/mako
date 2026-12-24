@@ -53,19 +53,20 @@ var (
 )
 
 // How the agents are sorted: the latest to say something first, by name,
-// or those waiting on the user first.
+// those waiting on the user first, or as the user dragged them.
 const (
 	agentSortRecent = "recent"
 	agentSortName   = "name"
 	agentSortStatus = "status"
+	agentSortManual = "manual"
 )
 
 // agentSorts are the sorts in the order the sort menu offers them, with
 // their labels and their short labels for the button, in English for T.
 var (
-	agentSorts       = []string{agentSortRecent, agentSortName, agentSortStatus}
-	agentSortLabels  = map[string]string{agentSortRecent: "Recent activity", agentSortName: "Name", agentSortStatus: "Status, waiting first"}
-	agentSortButtons = map[string]string{agentSortRecent: "Activity", agentSortName: "Name", agentSortStatus: "Status"}
+	agentSorts       = []string{agentSortRecent, agentSortName, agentSortStatus, agentSortManual}
+	agentSortLabels  = map[string]string{agentSortRecent: "Recent activity", agentSortName: "Name", agentSortStatus: "Status, waiting first", agentSortManual: "Your order"}
+	agentSortButtons = map[string]string{agentSortRecent: "Activity", agentSortName: "Name", agentSortStatus: "Status", agentSortManual: "Yours"}
 )
 
 // agentStatus is what an agent is doing, as the filter and the status
@@ -118,6 +119,7 @@ type sidebarState struct {
 	pinnedProjects ggui.Readable[[]scopeKey]
 	projectMachine ggui.Readable[string]
 	view           ggui.Readable[agentView]
+	agentOrder     ggui.Readable[[]string]
 	slotLabels     ggui.Readable[[]string] // agentSlotLabels
 }
 
@@ -130,6 +132,7 @@ func newSidebarState(m *model) sidebarState {
 		view: ggui.Map(m.Prefs, func(p prefs) agentView {
 			return agentView{Group: p.AgentGroup, Sort: p.AgentSort, Filter: p.AgentFilter, Compact: p.AgentCompact}
 		}),
+		agentOrder: ggui.Map(m.Prefs, func(p prefs) []string { return p.AgentOrder }).WithEqual(slices.Equal),
 		slotLabels: ggui.Combine(m.Prefs, m.customActions.List, agentSlotLabels).WithEqual(slices.Equal),
 	}
 }
@@ -174,13 +177,13 @@ func (l agentList) ids() []string {
 
 // listAgents lists the agents of space i as v has them.
 func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
-	return m.listAgentsOf(st, i, v, m.sessions.list(), nil)
+	return m.listAgentsOf(st, i, m.scopeIn(i), v, m.sessions.list(), nil)
 }
 
-// listAgentsOf is listAgents of sessions, folds among them.
-func (m *model) listAgentsOf(st sidebarState, i int, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
+// listAgentsOf is listAgents of sessions, folds among them, scoped to scope.
+func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
 	groups := m.spaceSectionsOf(st, i, sessions)
-	l := agentList{scope: m.scopeIn(i), counts: map[string]int{}, where: map[string]string{}, by: v.Group}
+	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
@@ -228,8 +231,8 @@ func (m *model) listAgentsOf(st sidebarState, i int, v agentView, sessions []*pr
 			}
 		}
 	}
-	m.sortAgents(pinned, v.Sort, folds...)
-	m.sortAgents(rest, v.Sort, folds...)
+	m.sortAgents(st, pinned, v.Sort, folds...)
+	m.sortAgents(st, rest, v.Sort, folds...)
 	if len(pinned) > 0 {
 		l.groups = append(l.groups, agentGroup{Pinned: true, Sessions: pinned})
 	}
@@ -298,7 +301,11 @@ func (m *model) listAgentsOf(st sidebarState, i int, v agentView, sessions []*pr
 
 // sortAgents sorts sessions as the sort called by has them, those of folds
 // staying where they were.
-func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string, folds ...rowFold) {
+func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by string, folds ...rowFold) {
+	if by == agentSortManual {
+		agentOrdered(sessions, signal.Get(st.agentOrder))
+		return
+	}
 	printed, titles := m.sessions.printed(), m.sessions.titles()
 	recent := func(a, b *protocol.SessionInfo) int {
 		at := func(id string) time.Time {
@@ -334,12 +341,13 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		folds := read.Get(m.sessions.Folds)
-		return m.listAgentsOf(st, i, read.Get(st.view), withFolding(m.sessions.list(), folds), folds)
+		return m.listAgentsOf(st, i, m.scopeIn(i), read.Get(st.view), withFolding(m.sessions.list(), folds), folds)
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
+	drags := agentDrags{}
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels))
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels), drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
@@ -353,7 +361,7 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 	count := widget.Box(widget.Text(fmt.Sprint(l.shown())).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2)
 	sorts := make([]ui.MenuEntry, len(agentSorts))
 	for i, by := range agentSorts {
-		sorts[i] = ui.MenuItem(T(agentSortLabels[by]), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentSort = by }) }).Checked(v.Sort == by)
+		sorts[i] = ui.MenuItem(T(agentSortLabels[by]), func(ggui.UI) { m.sortAgentsBy(by) }).Checked(v.Sort == by)
 	}
 	sort := iconMenu(ui.MenuWith(toolFace("arrow-down-wide-narrow", T(agentSortButtons[v.Sort])), sorts...).
 		Name(Tf("Sort: %s", T(agentSortLabels[v.Sort]))), 0)
@@ -439,7 +447,7 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 
 // agentRows are the list's groups, each under a heading but the list's
 // one. slotLabels are the agent shortcuts' labels.
-func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Widget {
+func agentRows(m *model, v agentView, l agentList, slotLabels []string, drags agentDrags) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
@@ -447,7 +455,24 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Wid
 	looks := m.spaces().Looks
 	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
-	keys := agentSlotKeys(slotLabels, slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) }))
+	ids := slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) })
+	keys := agentSlotKeys(slotLabels, ids)
+	return agentGroupRows(m, l, ids, nodes, looks, folds, drags, func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
+		id := s.GetId()
+		f, moving := foldOf(folds, id)
+		row := agentRow(m, s, key, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
+		if moving {
+			row = folding(row, f, listed(id))
+		}
+		return row
+	})
+}
+
+// agentGroupRows are l's groups, each under a heading but the list's one,
+// their rows made by row and reordered within the group. ids are the agents
+// listed, without those on their way out, which stay put.
+func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget) ggui.Widget {
+	listed := func(id string) bool { return slices.Contains(ids, id) }
 	var rows []ggui.Widget
 	for _, g := range l.groups {
 		if g.Pinned || l.by != agentGroupNone {
@@ -457,17 +482,16 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Wid
 			}
 			rows = append(rows, heading)
 		}
+		drag := drags.of(pick(g.Pinned, "pinned", l.by+":"+g.Key))
+		var in []ggui.Widget
 		for _, s := range g.Sessions {
-			id := s.GetId()
-			f, moving := foldOf(folds, id)
-			row := agentRow(m, s, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
-			if moving {
-				row = folding(row, f, listed(id))
-			}
-			rows = append(rows, row)
+			in = append(in, row(s, agentRowKey{drag: drag, id: s.GetId()}))
 		}
+		rows = append(rows, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, listed, func(moved []string) {
+			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
+		}))
 	}
-	return widget.Column(rows...).Gap(1).Stretch()
+	return widget.Column(rows...).Gap(agentRowGap).Stretch()
 }
 
 // staying is how many of the group's sessions are not on their way out.
@@ -593,10 +617,10 @@ func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protoco
 // agentRow is a session in the agents list: its agent's icon, its title
 // and when it last said something, and under them where it is, its ID and
 // its branch, or in a compact row, after the title, the first of where it
-// is and its machine, if not this one. key is the shortcut that goes to it,
-// "" for none. Its dot is at the end, and on hover a pin and a button that
-// closes it.
-func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, tag agentTag, key string, compact bool) ggui.Widget {
+// is and its machine, if not this one. rowKey is its identity, and
+// key the shortcut that goes to it, "" for none. Its dot is at the end, and
+// on hover a pin and a button that closes it.
+func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bool, title string, tag agentTag, key string, compact bool) ggui.Widget {
 	id := s.GetId()
 	label := sessionTitle(s, title)
 	titleText := widget.Text(label).Size(pick(compact, 13.0, 13.5)).NoWrap().Ellipsis()
@@ -648,13 +672,12 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
 		end,
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
-	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label)
-	var w ggui.Widget = sessionMenu(m, btn, id, label, false)
+	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
+	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}
-	// A row drags into a pane, or to a pane's edge, as a tab does.
-	return sessionDrag(m, widget.Pointer(w).OnHover(signal.Setter(hover)), id)
+	return widget.Pointer(w).OnHover(signal.Setter(hover))
 }
 
 // agentKeyHint says in an agent's row the shortcut that goes to it.

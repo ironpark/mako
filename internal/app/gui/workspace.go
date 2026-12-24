@@ -163,6 +163,7 @@ func setupWorkspace(m *model) {
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	signal.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
+		m.noteAgents()
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	signal.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })

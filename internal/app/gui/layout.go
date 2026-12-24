@@ -449,7 +449,7 @@ func (m *model) showTab(id string) {
 				if g == nil {
 					g = root.groups()[0]
 				}
-				at = slices.Index(g.Tabs, g.Active) + 1
+				at = m.newTabPlace(g, id)
 			}
 			g.insert(id, at)
 		}
