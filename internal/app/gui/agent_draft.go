@@ -659,8 +659,8 @@ func (m *model) nextAgentID() int {
 }
 
 // addProfile adds a profile to agent after its last one, named so it does
-// not clash.
-func (m *model) addProfile(agent string) {
+// not clash, and returns its row's ID.
+func (m *model) addProfile(agent string) int {
 	rows := slices.Clone(signal.Peek(m.settings.AgentDraft))
 	at, taken := 0, map[string]bool{}
 	for i, r := range rows {
@@ -675,32 +675,36 @@ func (m *model) addProfile(agent string) {
 	}
 	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true}
 	signal.Set(m.settings.AgentDraft, slices.Insert(rows, at, row))
+	return row.ID
 }
 
-// addAgent adds an agent the node can launch by name.
-func (m *model) addAgent(name string) error {
+// addAgent adds an agent the node can launch by name, and returns its row's
+// ID.
+func (m *model) addAgent(name string) (int, error) {
 	name = strings.TrimSpace(name)
 	if !agentspec.ValidName(name) {
-		return errors.New(T("an agent's name has no spaces or colons"))
+		return 0, errors.New(T("an agent's name has no spaces or colons"))
 	}
 	rows := signal.Peek(m.settings.AgentDraft)
 	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == name }) {
-		return fmt.Errorf(T("there is already an agent named %s"), name)
+		return 0, fmt.Errorf(T("there is already an agent named %s"), name)
 	}
-	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), agentDraft{ID: m.nextAgentID(), Agent: name, Command: name}))
-	return nil
+	id := m.nextAgentID()
+	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), agentDraft{ID: id, Agent: name, Command: name}))
+	return id, nil
 }
 
 // addACPPreset quick-adds a built-in ACP CLI preset (command, protocol,
-// version preference, and OS-effective sandbox) to the draft.
-func (m *model) addACPPreset(presetID string) (string, error) {
+// version preference, and OS-effective sandbox) to the draft, and returns
+// its row's ID.
+func (m *model) addACPPreset(presetID string) (int, error) {
 	preset, ok := agentspec.LookupACPPreset(presetID)
 	if !ok {
-		return "", fmt.Errorf(T("unknown ACP preset %s"), presetID)
+		return 0, fmt.Errorf(T("unknown ACP preset %s"), presetID)
 	}
 	rows := signal.Peek(m.settings.AgentDraft)
 	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == preset.ID }) {
-		return "", fmt.Errorf(T("there is already an agent named %s"), preset.ID)
+		return 0, fmt.Errorf(T("there is already an agent named %s"), preset.ID)
 	}
 	ag := preset.Agent()
 	draft := agentDraft{
@@ -714,7 +718,7 @@ func (m *model) addACPPreset(presetID string) (string, error) {
 		ACPAllowTerminal: preset.AllowTerminal,
 	}
 	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), draft))
-	return preset.ID, nil
+	return draft.ID, nil
 }
 
 // removeAgentRow drops a profile, or an agent with its profiles.

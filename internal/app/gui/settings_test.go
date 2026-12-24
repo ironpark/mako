@@ -125,10 +125,10 @@ func TestAddingAndRemovingProfiles(t *testing.T) {
 	if !slices.Equal(names, []string{"profile", "profile2"}) {
 		t.Fatalf("claude's profiles = %q", names)
 	}
-	if err := m.addAgent("lazy git"); err == nil {
+	if _, err := m.addAgent("lazy git"); err == nil {
 		t.Fatal("an agent name with a space was accepted")
 	}
-	if err := m.addAgent("lazygit"); err != nil {
+	if _, err := m.addAgent("lazygit"); err != nil {
 		t.Fatal(err)
 	}
 	rows := signal.Peek(m.settings.AgentDraft)

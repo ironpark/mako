@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -62,177 +61,6 @@ func acpEndpointPlaceholder(transport string) string {
 	default:
 		return "http://127.0.0.1:8080/acp"
 	}
-}
-
-// Page ------------------------------------------------------------------------
-
-func agentSettings(m *model) ggui.Widget {
-	// One agent unfolds at a time, by name, and stays so as rows come and
-	// go; beside the list, on a wide page, the one open shows, or the
-	// first while none is.
-	open := ggui.State("")
-	advancedOpen := ggui.State(map[int]bool{})
-	shown := ggui.Derived(func(read ggui.Read) string {
-		rows := read.Get(m.settings.AgentDraft)
-		o := read.Get(open)
-		if slices.ContainsFunc(rows, func(r agentDraft) bool { return !r.IsProfile && r.Agent == o }) {
-			return o
-		}
-		for _, r := range rows {
-			if !r.IsProfile {
-				return r.Agent
-			}
-		}
-		return ""
-	})
-	// The editors are rebuilt when rows come or go, not as their text is
-	// typed, so a field keeps its focus.
-	// An agent whose program is not installed moves to a card of its own,
-	// below the ones that can start.
-	shape := ggui.Derived(func(read ggui.Read) string {
-		var b strings.Builder
-		for _, r := range read.Get(m.settings.AgentDraft) {
-			fmt.Fprintf(&b, "%d", r.ID)
-			if !agentReady(r) {
-				b.WriteByte('-')
-			}
-			b.WriteByte(',')
-		}
-		return b.String()
-	})
-
-	name := ggui.State("")
-	note := ggui.State("")
-	add := func() {
-		n := strings.TrimSpace(signal.Peek(name))
-		if err := m.addAgent(n); err != nil {
-			signal.Set(note, err.Error())
-			return
-		}
-		signal.Set(name, "")
-		signal.Set(note, "")
-		signal.Set(open, n)
-	}
-	addAgent := func(compact bool) ggui.Widget {
-		return card(
-			addField(T("Add an agent"), T("Any program that runs in a terminal, by a name sessions start it with."),
-				"name", T("New agent name"), name, note, add, compact),
-		)
-	}
-	acpPresets := func() ggui.Widget {
-		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
-		rows := signal.Peek(m.settings.AgentDraft)
-		presets := agentspec.ACPPresets()
-		items := make([]ggui.Widget, 0, len(presets)*2+1)
-		items = append(items, widget.Box(widget.Column(
-			widget.Text(T("ACP presets")).Size(13).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("Quick-add well-known ACP CLIs with their recommended command, version, and sandbox settings.")).Size(11.5)),
-		).Gap(2).Stretch()).Pad(10, 14, 6, 14))
-		for _, p := range presets {
-			preset := p
-			already := slices.ContainsFunc(rows, func(r agentDraft) bool {
-				return !r.IsProfile && strings.TrimSpace(r.Agent) == preset.ID
-			})
-			titleRow := []ggui.Widget{
-				widget.Text(preset.Label).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
-			}
-			if preset.Installed() {
-				titleRow = append(titleRow,
-					widget.Box(widget.Text(T("Installed")).Size(10.5).Color(skin.Muted)).
-						Fill(skin.Surface2).Radius(999).Pad(1, 7),
-				)
-			}
-			var action ggui.Widget
-			if already {
-				action = muted(widget.Text(T("Already added")).Size(11.5).NoWrap())
-			} else {
-				action = ui.Button(T("Add"), func(turn ggui.UI) {
-					added, err := m.addACPPreset(preset.ID)
-					if err != nil {
-						turn.Set(note, err.Error())
-						return
-					}
-					turn.Set(note, "")
-					turn.Set(open, added)
-				}).Outline().Pad(4, 10).Radius(6).Name(Tf("Add %s preset", preset.ID))
-			}
-			items = append(items,
-				hline(),
-				widget.Box(widget.Row(
-					widget.Expanded(widget.Column(
-						widget.Row(titleRow...).Gap(6).Align(widget.AlignCenter),
-						muted(widget.Text(agentspec.JoinArgs(preset.Command)).Size(11.5).Style(mono).NoWrap().Ellipsis()),
-					).Gap(2).Stretch()),
-					action,
-				).Gap(10).Align(widget.AlignCenter)).Pad(8, 14),
-			)
-		}
-		return card(items...)
-	}
-
-	agents := ggui.Remount(shape, func(ggui.Build, string) ggui.Widget {
-		groups := agentDraftGroups(signal.Peek(m.settings.AgentDraft))
-		list := func(inline bool) ggui.Widget {
-			var ready, missing []ggui.Widget
-			for _, g := range groups {
-				item := agentItem(m, open, shown, advancedOpen, g.agent, g.profiles, inline)
-				if agentReady(g.agent) {
-					ready = append(ready, item)
-				} else {
-					missing = append(missing, item)
-				}
-			}
-			var out []ggui.Widget
-			if len(ready) > 0 {
-				out = append(out, card(ready...))
-			}
-			if len(missing) > 0 {
-				out = append(out, section(T("Not installed"), card(missing...)))
-			}
-			return widget.Column(append(out, addAgent(!inline), acpPresets())...).Gap(pick[float64](inline, pageGap, 20)).Stretch()
-		}
-		detail := ggui.Remount(shown, func(_ ggui.Build, name string) ggui.Widget {
-			for _, g := range groups {
-				if g.agent.Agent == name {
-					return agentDetailWithState(m, g.agent, g.profiles, advancedOpen)
-				}
-			}
-			return widget.EmptyBox()
-		})
-		return listBeside(list(false), detail, list(true))
-	})
-
-	return page(
-		// What waits for approval goes first.
-		heldSecretsCard(m),
-		agents,
-		everyAgentSection(m),
-	)
-}
-
-// everyAgentSection is what goes for every agent, whichever is chosen above.
-func everyAgentSection(m *model) ggui.Widget {
-	sleepOff := ggui.Map(m.Prefs, func(p prefs) bool { return !p.SleepIdle })
-	sleepAfter := ggui.Bind(
-		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).SleepAfter) },
-		func(turn ggui.UI, v float64) {
-			turn.Update(m.Prefs, func(p prefs) prefs { p.SleepAfter = int(v); return p.normalized() })
-		},
-	)
-	return section(T("Every agent"),
-		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
-			builtinMCPCard(m),
-			card(
-				handoffBudgetRow(m),
-				prefSwitch(m, T("Put idle agents to sleep"), T("Stop the program of an agent out of view once it has rested at its prompt, with no subagent, background task or session of its own at work and nothing asked of you, to free its memory. It picks its conversation up again when you open it."),
-					func(p *prefs) *bool { return &p.SleepIdle }),
-				row(T("After"), T("Minutes at rest before an agent is put to sleep."),
-					widget.Box(ui.NumberInput(sleepAfter).Range(minSleepAfter, maxSleepAfter).Step(1).Name(T("Minutes before sleep")).BindDisabled(sleepOff)).Width(120)),
-				isolateHomeRow(m),
-			),
-		),
-		syncLink(m, m.settings.AgentSync),
-	)
 }
 
 var agentMCPModeOptions = []string{
@@ -313,264 +141,6 @@ func builtinMCPCard(m *model) ggui.Widget {
 }
 
 // agentEntry is an agent's row of the draft and its profiles' after it.
-type agentEntry struct {
-	agent    agentDraft
-	profiles []agentDraft
-}
-
-// agentDraftGroups are the draft's agents, each with its profiles.
-func agentDraftGroups(rows []agentDraft) []agentEntry {
-	var out []agentEntry
-	for i := 0; i < len(rows); {
-		j := i + 1
-		for j < len(rows) && rows[j].IsProfile && rows[j].Agent == rows[i].Agent {
-			j++
-		}
-		out = append(out, agentEntry{rows[i], rows[i+1 : j]})
-		i = j
-	}
-	return out
-}
-
-// agentItem is an agent's line in the list: its glyph, its name, summary of
-// its profiles and mode, and whether it is offered. Inline, tapped, it unfolds
-// its settings and its profile cards under it; otherwise it is the one shown
-// beside the list.
-func agentItem(m *model, open *ggui.StateValue[string], shown ggui.Readable[string], advancedOpen *ggui.StateValue[map[int]bool], a agentDraft, profiles []agentDraft, inline bool) ggui.Widget {
-	name := a.Agent
-	offered := agentOffered(m, a.ID, name)
-	summary := ggui.Reactive(func() ggui.Widget {
-		d := m.agentRow(a.ID)
-		var parts []string
-		if d.Protocol == agentspec.ProtocolACP {
-			if draftIsRemoteACP(d) {
-				parts = append(parts, "ACP", acpTransportBadge(d.ACPTransport))
-				if ep := redactEndpointForDisplay(d.ACPEndpoint); ep != "" {
-					parts = append(parts, ep)
-				}
-			} else {
-				parts = append(parts, "ACP")
-			}
-		}
-		if d.Model != "" {
-			parts = append(parts, modelName(d.Model))
-		}
-		if d.Fast == "on" {
-			parts = append(parts, T("Fast mode"))
-		}
-		if d.Permission != "" {
-			parts = append(parts, permissionOptionLabel(d.Permission, false))
-		}
-		if d.Sandbox == agentspec.SandboxWorkspace || d.Sandbox == agentspec.SandboxWorkspaceSSH {
-			parts = append(parts, T("Sandboxed"))
-		}
-		if n := m.profileCount(name); n > 0 {
-			parts = append(parts, Tf("%d profiles", n))
-		}
-		if len(parts) == 0 {
-			if args := strings.TrimSpace(d.Args); args != "" {
-				parts = append(parts, args)
-			}
-		}
-		return widget.Text(strings.Join(parts, " · ")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
-	})
-	label := []ggui.Widget{
-		draftAvatarFace(m, a.ID, 20, agentGlyph(name, skin.Muted).Size(15)),
-		widget.Text(name).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-		widget.Expanded(summary),
-	}
-	if !inline {
-		chosen := ggui.Map(shown, func(s string) bool { return s == name })
-		return widget.Box(widget.Row(
-			widget.Expanded(listItem(widget.Row(label...).Gap(10).Align(widget.AlignCenter), chosen, func() { signal.Set(open, name) }, Tf("%s settings", name))),
-			offered,
-		).Gap(10).Align(widget.AlignCenter)).Pad(4, 8)
-	}
-	isOpen := ggui.Map(open, func(o string) bool { return o == name })
-	head := widget.Row(
-		widget.Expanded(ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
-			func(turn ggui.UI) { turn.Set(open, pick(turn.Peek(open) == name, "", name)) }).
-			Ghost().Pad(8, 10).Radius(7).Name(Tf("%s settings", name))),
-		offered,
-	).Gap(10).Align(widget.AlignCenter)
-	return widget.Box(widget.Column(
-		head,
-		reveal(isOpen, func() ggui.Widget {
-			return widget.Padding(agentEditorWithState(m, a, profiles, advancedOpen, false), 6, 10, 12, 24)
-		}),
-	).Stretch()).Pad(4, 8)
-}
-
-// agentDetail is the agent shown beside the list: a raised base-settings card
-// followed by separated cards for each profile.
-func agentDetail(m *model, a agentDraft, profiles []agentDraft) ggui.Widget {
-	return agentDetailWithState(m, a, profiles, nil)
-}
-
-func agentDetailWithState(m *model, a agentDraft, profiles []agentDraft, advancedOpen *ggui.StateValue[map[int]bool]) ggui.Widget {
-	return agentEditorWithState(m, a, profiles, advancedOpen, true)
-}
-
-// agentEditor renders an agent's base settings card followed by its separated
-// per-profile cards.
-func agentEditor(m *model, a agentDraft, profiles []agentDraft) ggui.Widget {
-	return agentEditorWithState(m, a, profiles, nil, false)
-}
-
-func agentEditorWithState(m *model, a agentDraft, profiles []agentDraft, advancedOpen *ggui.StateValue[map[int]bool], wide bool) ggui.Widget {
-	m.ensureAgentCatalog(a.Agent)
-	_, builtin := agentspec.Builtin[a.Agent]
-	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
-
-	baseBody := agentBaseBody(m, a, mono, !builtin, advancedOpen)
-	var baseCard ggui.Widget
-	if wide {
-		headItems := []ggui.Widget{
-			avatarButton(m, a.ID, a.Agent, 32, agentGlyph(a.Agent, skin.Muted).Size(18)),
-			widget.Text(a.Agent).Size(16).Weight(ggui.WeightSemibold).NoWrap(),
-			widget.Spacer(),
-		}
-		if !builtin {
-			id := a.ID
-			headItems = append(headItems, ui.Button(T("Remove agent"), func(ggui.UI) { m.removeAgentRow(id) }).Ghost().Name(Tf("Remove %s", a.Agent)))
-		}
-		baseCard = detailCard(widget.Row(headItems...).Gap(10).Align(widget.AlignCenter), baseBody)
-	} else {
-		// The line this unfolds from is a button, so its avatar is picked here.
-		baseBody = widget.Column(
-			widget.Row(
-				widget.Expanded(widget.Text(T("Avatar")).Size(12.5).Weight(ggui.WeightMedium)),
-				avatarButton(m, a.ID, a.Agent, 28, agentGlyph(a.Agent, skin.Muted).Size(18)),
-			).Gap(10).Align(widget.AlignCenter),
-			baseBody,
-		).Gap(12).Stretch()
-		if !builtin {
-			id := a.ID
-			baseBody = widget.Column(
-				baseBody,
-				widget.Row(widget.Spacer(), ui.Button(T("Remove agent"), func(ggui.UI) { m.removeAgentRow(id) }).Ghost().Name(Tf("Remove %s", a.Agent))),
-			).Gap(10).Stretch()
-		}
-		baseCard = widget.Box(baseBody).Fill(skin.Surface0).Border(1, skin.Border).Radius(10).Pad(14, 16)
-	}
-
-	cards := []ggui.Widget{baseCard}
-
-	// Profiles section header + separated per-profile cards.
-	profileHeadItems := []ggui.Widget{
-		widget.Text(T("Profiles")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Muted),
-	}
-	if len(profiles) > 0 {
-		profileHeadItems = append(profileHeadItems,
-			widget.Box(widget.Text(strconv.Itoa(len(profiles))).Size(11).Color(skin.Muted)).
-				Fill(skin.Surface2).Radius(999).Pad(1, 7),
-		)
-	}
-	profileHeadItems = append(profileHeadItems,
-		widget.Spacer(),
-		ui.ButtonWith(widget.Row(icon("plus").Size(14), widget.Text(T("Add profile")).Size(12.5)).Gap(6),
-			func(ggui.UI) { m.addProfile(a.Agent) }).Outline().Pad(5, 10).Radius(7).Name(Tf("Add %s profile", a.Agent)),
-	)
-	cards = append(cards, widget.Box(widget.Row(profileHeadItems...).Gap(8).Align(widget.AlignCenter)).Pad(4, 2, 0, 2))
-
-	if len(profiles) == 0 {
-		emptyFill := pick(wide, skin.Surface1, skin.Surface0)
-		cards = append(cards, widget.Box(
-			muted(widget.Text(T("No profiles yet. Add a profile to customize model, effort, permission, flags, or MCP servers.")).Size(12)),
-		).Fill(emptyFill).Border(1, skin.Border).Radius(10).Pad(14, 16))
-	} else {
-		for _, p := range profiles {
-			cards = append(cards, profileCardWithState(m, p, mono, advancedOpen, wide))
-		}
-	}
-
-	return widget.Column(cards...).Gap(12).Stretch()
-}
-
-func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool, advancedOpen *ggui.StateValue[map[int]bool]) ggui.Widget {
-	var children []ggui.Widget
-	agentName := a.Agent
-	signInNote := ggui.Derived(func(read ggui.Read) string {
-		for _, ag := range m.sessions.conn().Self.GetAgents() {
-			if ag.GetName() == agentName {
-				return ag.GetSignInNote()
-			}
-		}
-		return ""
-	})
-	children = append(children, ggui.View(signInNote, func(note string) ggui.Widget {
-		if note == "" {
-			return nil
-		}
-		return widget.Box(widget.Row(
-			icon("info").Size(14).Color(skin.Muted),
-			widget.Expanded(widget.Column(
-				widget.Text(T("Sign-in store")).Size(12).Weight(ggui.WeightMedium),
-				muted(widget.Text(note).Size(11.5).Selectable()),
-			).Gap(2).Stretch()),
-		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(8, 10)
-	}))
-	children = append(children, ggui.Reactive(func() ggui.Widget {
-		d := m.agentRow(a.ID)
-		spec, err := draftLaunchSpec(d)
-		if err != nil || !spec.IsRemoteACP() || spec.ACP == nil {
-			return nil
-		}
-		tBadge := acpTransportBadge(spec.ACP.Transport)
-		ep := redactEndpointForDisplay(spec.ACP.Endpoint)
-		locality := T("Remote endpoint")
-		if spec.ACP.LocalEndpoint() {
-			locality = T("Local endpoint")
-		}
-		return widget.Box(widget.Row(
-			icon("info").Size(14).Color(skin.Muted),
-			widget.Expanded(widget.Column(
-				widget.Row(
-					widget.Text(Tf("ACP · %s · %s", tBadge, ep)).Size(12).Weight(ggui.WeightMedium).Style(mono),
-					widget.Spacer(),
-					widget.Box(widget.Text(locality).Size(11).Color(skin.Muted)).Fill(skin.Surface2).Radius(999).Pad(1, 8),
-				).Gap(8).Align(widget.AlignCenter),
-				muted(widget.Text(T("Reached via endpoint (no local binary required)")).Size(11.5)),
-			).Gap(3).Stretch()),
-		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(8, 10)
-	}))
-	syncConflict := ggui.Derived(func(read ggui.Read) string {
-		self := m.sessions.conn().Self
-		if msg := self.GetAgentSyncConflicts()[agentName]; msg != "" {
-			return msg
-		}
-		for _, ag := range self.GetAgents() {
-			if ag.GetName() == agentName {
-				return ag.GetSyncConflict()
-			}
-		}
-		return ""
-	})
-	children = append(children, ggui.View(syncConflict, func(msg string) ggui.Widget {
-		if msg == "" {
-			return nil
-		}
-		return widget.Box(widget.Row(
-			icon("shield-alert").Size(14).Color(skin.DotWaiting),
-			widget.Expanded(widget.Column(
-				widget.Text(T("Sync conflict — local configuration kept")).Size(12).Weight(ggui.WeightMedium).Color(skin.DotWaiting),
-				muted(widget.Text(msg).Size(11.5).Selectable()),
-			).Gap(2).Stretch()),
-		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10)
-	}))
-	children = append(children,
-		modelEffortPermissionRow(m, a, a.Agent, mono, false),
-		fastModeSection(m, a.ID, a.Agent, a.Agent, false),
-		claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false),
-		acpProtocolSection(m, a.ID, a.Agent, mono),
-		sandboxSection(m, a.ID, a.Agent, false),
-		mcpModeSection(m, a.ID, a.Agent, false),
-		executionSwitches(m, a.ID, a.Agent, false),
-		advancedOptionsSection(m, a, a.Agent, mono, false, showCommand, advancedOpen),
-	)
-	return widget.Column(children...).Gap(12).Stretch()
-}
-
 // compactField is a field under its label, its hint as the label's
 // tooltip, for the list's unfolded agent.
 func compactField(label, hint string, field ggui.Widget) ggui.Widget {
@@ -578,80 +148,6 @@ func compactField(label, hint string, field ggui.Widget) ggui.Widget {
 		ui.Tooltip(widget.Text(label).Size(12).Color(skin.Muted), hint),
 		field,
 	).Gap(4).Stretch()
-}
-
-// agentOffered is an agent's switch, whether new sessions can start it.
-// Until the user sets it, it follows whether the program is installed, as
-// its command now reads.
-func agentOffered(m *model, id int, name string) ggui.Widget {
-	installed := ggui.Derived(func(read ggui.Read) bool { return draftInstalled(m.agentRow(id)) })
-	on := ggui.Bind(func(read ggui.Read) bool {
-		switch m.agentRow(id).Enabled {
-		case "on":
-			return true
-		case "off":
-			return false
-		}
-		return read.Get(installed)
-	}, func(turn ggui.UI, v bool) {
-		rows := slices.Clone(turn.Peek(m.settings.AgentDraft))
-		for i := range rows {
-			if rows[i].ID == id {
-				rows[i].Enabled = pick(v, "on", "off")
-			}
-		}
-		turn.Set(m.settings.AgentDraft, rows)
-	})
-	hint := T("Offered to start sessions with, in the new session dialog and beside the +.")
-	return ui.Tooltip(ui.Switch(on, "").Name(Tf("Offer %s", name)), hint)
-}
-
-// profileCard is a standalone separated card for one agent profile: its name
-// and delete action in the header, description, a single row for Model /
-// Effort / Permission (including YOLO), execution switches, MCP server
-// selection, and a collapsible Advanced section for Flags (with Append /
-// Overwrite mode) and Environment.
-func profileCard(m *model, p agentDraft, mono ggui.TextStyle) ggui.Widget {
-	return profileCardWithState(m, p, mono, nil, true)
-}
-
-func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedOpen *ggui.StateValue[map[int]bool], raised bool) ggui.Widget {
-	id := p.ID
-	target := p.Agent + ":" + p.Profile
-	nameField := ui.TextField(agentField(m, id, func(d *agentDraft) *string { return &d.Profile })).
-		Style(mono).Name(Tf("%s profile name", p.Agent))
-	head := widget.Row(
-		avatarButton(m, id, target, 24, icon("layers").Size(14).Color(skin.Muted)),
-		muted(widget.Text(p.Agent+":").Size(13).Style(mono)),
-		widget.Box(nameField).Size(180, agentControlHeight),
-		widget.Spacer(),
-		ui.ButtonWith(icon("trash-2").Size(14), func(ggui.UI) { m.removeAgentRow(id) }).Ghost().Pad(6).Radius(6).
-			Name(Tf("Remove %s", target)),
-	).Gap(8).Align(widget.AlignCenter)
-
-	body := []ggui.Widget{
-		compactField(T("Description"), T("Describe its specialties and when to choose it. Agents use this to select a profile when delegating work."),
-			ui.TextField(agentField(m, id, func(d *agentDraft) *string { return &d.Description })).
-				Multiline().Lines(2).Placeholder(T("For example: Reviews Go concurrency, cancellation and race conditions.")).
-				Name(Tf("%s description", target))),
-	}
-	body = append(body,
-		modelEffortPermissionRow(m, p, target, mono, true),
-		fastModeSection(m, id, p.Agent, target, true),
-		claudeSettingsSection(m, id, p.Agent, target, true),
-		sandboxSection(m, id, target, true),
-		mcpModeSection(m, id, target, true),
-		executionSwitches(m, id, target, true),
-		profileServers(m, id, target),
-		advancedOptionsSection(m, p, target, mono, true, false, advancedOpen),
-	)
-
-	fill := pick(raised, skin.Surface1, skin.Surface0)
-	return widget.Box(widget.Column(
-		head,
-		hline(),
-		widget.Column(body...).Gap(12).Stretch(),
-	).Gap(12).Stretch()).Fill(fill).Border(1, skin.Border).Radius(10).Pad(16, 20)
 }
 
 // advancedOptionsSection collapses Flags (with Append/Overwrite mode on
@@ -820,27 +316,19 @@ func fastModeSection(m *model, id int, agentName, target string, isProfile bool)
 		}
 		fastBind := agentField(m, id, func(d *agentDraft) *string { return &d.Fast })
 		fastCtrl := ui.Select(fastBind).Options([]string{"", "on", "off"}).Format(func(s string) string {
-			return fastOptionLabel(s, isProfile)
+			if s == "" {
+				return m.unsetLabel(id, T("The agent's default"), func(a agentDraft) string { return pick(a.Fast == "", "", fastOptionLabel(a.Fast)) })
+			}
+			return fastOptionLabel(s)
 		}).Name(Tf("%s fast mode", target))
 		return agentSettingCard(widget.Row(
 			widget.Expanded(widget.Column(
 				widget.Text(T("Fast mode")).Size(12.5).Weight(ggui.WeightMedium),
 				muted(widget.Text(T("Start sessions with fast mode enabled or disabled, over the agent's default.")).Size(11.5)),
 			).Gap(2).Stretch()),
-			widget.Box(fastCtrl).Size(200, agentControlHeight),
+			widget.Box(fastCtrl).Width(200),
 		).Gap(10).Align(widget.AlignCenter))
 	})
-}
-
-func boolOverrideOptionLabel(mode string) string {
-	switch mode {
-	case "on":
-		return T("On")
-	case "off":
-		return T("Off")
-	default:
-		return T("Inherit from agent")
-	}
 }
 
 // boolSettingControl edits a draft field that is "on", "off" or unset. An
@@ -849,8 +337,15 @@ func boolOverrideOptionLabel(mode string) string {
 func boolSettingControl(m *model, id int, name string, isProfile, def bool, field func(*agentDraft) *string) ggui.Widget {
 	setting := agentField(m, id, field)
 	if isProfile {
-		return widget.Box(ui.Select(setting).Options([]string{"", "on", "off"}).Format(boolOverrideOptionLabel).
-			Name(name)).Width(200)
+		onOff := func(on bool) string { return pick(on, T("On"), T("Off")) }
+		return m.unsetChoice(id, "", func(a agentDraft) string {
+			v := *field(&a)
+			return onOff(v == "on" || v == "" && def)
+		}, func(unset string) ggui.Widget {
+			return widget.Box(ui.Select(setting).Options([]string{"", "on", "off"}).Format(func(v string) string {
+				return pick(v == "", unset, onOff(v == "on"))
+			}).Name(name)).Width(200)
+		})
 	}
 	on := ggui.Bind(func(read ggui.Read) bool {
 		if v := read.Get(setting); v != "" {
@@ -952,7 +447,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		head = widget.Row(
 			widget.Shrinkable(hintedLabel(label, T("Applies to new OMP sessions. Existing sessions keep their protocol."))),
 			widget.Spacer(),
-			widget.Box(protoSelect).Size(200, agentControlHeight),
+			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	} else {
 		protoBind := ggui.Bind(func(read ggui.Read) string {
@@ -983,7 +478,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		head = widget.Row(
 			widget.Shrinkable(hintedLabel(T("Protocol"), T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint."))),
 			widget.Spacer(),
-			widget.Box(protoSelect).Size(200, agentControlHeight),
+			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	}
 
@@ -1133,14 +628,9 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 }
 
 // sandboxOptionLabel names a Sandbox choice.
-func sandboxOptionLabel(mode string, isProfile bool) string {
+func sandboxOptionLabel(mode string) string {
 	switch mode {
-	case "":
-		if isProfile {
-			return T("Inherit from agent")
-		}
-		return T("Off")
-	case agentspec.SandboxOff:
+	case "", agentspec.SandboxOff:
 		return T("Off")
 	case agentspec.SandboxWorkspace:
 		return T("Workspace")
@@ -1161,9 +651,11 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	if v := signal.Peek(bind); v != "" && !slices.Contains(options, v) {
 		options = append(options, v)
 	}
-	choose := ui.Select(bind).Options(options).Format(func(s string) string {
-		return sandboxOptionLabel(s, isProfile)
-	}).Name(Tf("%s sandbox", target))
+	choose := m.unsetChoice(id, sandboxOptionLabel(""), func(a agentDraft) string { return sandboxOptionLabel(a.Sandbox) }, func(unset string) ggui.Widget {
+		return ui.Select(bind).Options(options).Format(func(s string) string {
+			return pick(s == "", unset, sandboxOptionLabel(s))
+		}).Name(Tf("%s sandbox", target))
+	})
 	unconfinable := ggui.Derived(func(read ggui.Read) bool {
 		return draftSandboxUnconfinable(read.Get(m.settings.AgentDraft), id, isProfile)
 	})
@@ -1180,7 +672,7 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 		agentSettingRow(
 			widget.Shrinkable(hintedLabel(T("Workspace sandbox"), T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start."))),
 			widget.Spacer(),
-			widget.Box(choose).Size(240, agentControlHeight),
+			widget.Box(choose).Width(240),
 		),
 		warnBanner,
 	)
@@ -1239,12 +731,9 @@ func hintedLabelMuted(label, hint string) ggui.Widget {
 	return ui.Tooltip(surface.Widget(&dashedUnderlined{child: text, color: skin.ExtraMuted}), hint)
 }
 
-func mcpModeOptionLabel(mode string, isProfile bool) string {
+func mcpModeOptionLabel(mode string) string {
 	switch mode {
 	case "":
-		if isProfile {
-			return T("Inherit")
-		}
 		return T("Global")
 	case agentspec.MCPModeTools:
 		return T("Tools")
@@ -1263,12 +752,16 @@ func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	if v := signal.Peek(bind); v != "" && !slices.Contains(options, v) {
 		options = append(options, v)
 	}
-	choose := ui.ToggleGroup(bind).Options(options).Format(func(s string) string {
-		return mcpModeOptionLabel(s, isProfile)
-	}).Name(Tf("%s MCP mode", target))
+	choose := m.unsetChoice(id, mcpModeOptionLabel(""), func(a agentDraft) string {
+		return pick(a.MCPMode == "", "", mcpModeOptionLabel(a.MCPMode))
+	}, func(unset string) ggui.Widget {
+		return ui.ToggleGroup(bind).Options(options).Format(func(s string) string {
+			return pick(s == "", unset, mcpModeOptionLabel(s))
+		}).Name(Tf("%s MCP mode", target))
+	})
 	hint := T("Choose how Mako provides its built-in MCP tools to this agent's sessions. Global follows the global setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
 	if isProfile {
-		hint = T("Choose how Mako provides its built-in MCP tools to this profile's sessions. Inherit follows the agent setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
+		hint = T("Choose how Mako provides its built-in MCP tools to this profile's sessions. The first choice follows the agent's; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
 	}
 	return agentSettingCard(agentSettingRow(
 		widget.Shrinkable(hintedLabel(T("Mako tools"), hint)),
@@ -1404,16 +897,10 @@ func profileServers(m *model, id int, name string) ggui.Widget {
 	})
 }
 
-// permissionOptionLabel formats a startup permission value for the Permission
-// dropdown (including YOLO).
-func permissionOptionLabel(mode string, isProfile bool) string {
+// permissionOptionLabel names a startup permission, YOLO among them.
+func permissionOptionLabel(mode string) string {
 	switch mode {
-	case "":
-		if isProfile {
-			return T("Inherit from agent")
-		}
-		return T("The agent's default")
-	case agentspec.PermissionDefault:
+	case "", agentspec.PermissionDefault:
 		return T("The agent's default")
 	case "manual":
 		return T("Ask first")
@@ -1424,13 +911,8 @@ func permissionOptionLabel(mode string, isProfile bool) string {
 	}
 }
 
-func fastOptionLabel(mode string, isProfile bool) string {
+func fastOptionLabel(mode string) string {
 	switch mode {
-	case "":
-		if isProfile {
-			return T("Inherit from agent")
-		}
-		return T("The agent's default")
 	case "on":
 		return T("On")
 	case "off":

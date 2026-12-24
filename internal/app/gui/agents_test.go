@@ -24,6 +24,16 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// agentWithProfiles is the settings of a, then those of each of profiles.
+func agentWithProfiles(m *model, a agentDraft, profiles []agentDraft) ggui.Widget {
+	pg := newAgentPage(m)
+	cards := []ggui.Widget{pg.agentCard(a, true)}
+	for _, p := range profiles {
+		cards = append(cards, pg.profileCard(p, true))
+	}
+	return widget.Column(cards...).Gap(12).Stretch()
+}
+
 func TestProfileServersRoundTrip(t *testing.T) {
 	none, some := []string{}, []string{"a", "b"}
 	agents := map[string]agentspec.Agent{"claude": {Profiles: []agentspec.Profile{
@@ -63,7 +73,7 @@ func TestProfileDescriptionEditor(t *testing.T) {
 			profile = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return profileCard(m, profile, ggui.TextStyle{}) }, ggui.Sz(800, 700))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return newAgentPage(m).profileCard(profile, true) }, ggui.Sz(800, 700))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { setup(m) })
@@ -166,12 +176,16 @@ func TestTheAgentsListUnfoldsOneAgent(t *testing.T) {
 	if _, ok := p.Find(Tf("%s permission", "claude")); !ok {
 		t.Fatalf("claude's settings did not unfold:\n%s", p.Semantics().String())
 	}
+	click("claude:opus")
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, Tf("%s profile name", "claude")); !ok {
-		t.Fatal("claude's profile is not under it")
+		t.Fatal("claude's profile did not unfold")
+	}
+	if _, ok := p.Find(Tf("%s permission", "claude")); ok {
+		t.Fatal("claude stayed open with its profile opened")
 	}
 	click("codex")
 	if _, ok := p.Find(Tf("%s permission", "claude")); ok {
-		t.Fatal("claude stayed open with codex opened")
+		t.Fatal("claude is open with codex opened")
 	}
 	if _, ok := p.Find(Tf("%s permission", "codex")); !ok {
 		t.Fatal("codex's settings did not unfold")
@@ -227,7 +241,7 @@ func TestProfileCardLayoutWithoutCatalog(t *testing.T) {
 		}
 	}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return profileCard(m, profile, ggui.TextStyle{})
+		return newAgentPage(m).profileCard(profile, true)
 	}, ggui.Sz(662, 700))
 	defer p.Close()
 	p.Frame()
@@ -294,7 +308,7 @@ func TestProfileCardShowsDynamicModelsAndEfforts(t *testing.T) {
 				}
 			}
 			const cardW = 540
-			p := ggui.ProbeBuilder(func() ggui.Widget { return profileCard(m, profile, ggui.TextStyle{}) }, ggui.Sz(cardW, 700))
+			p := ggui.ProbeBuilder(func() ggui.Widget { return newAgentPage(m).profileCard(profile, true) }, ggui.Sz(cardW, 700))
 			defer p.Close()
 			p.Frame()
 			target := tc.agent + ":p"
@@ -423,7 +437,7 @@ func TestAgentEditorShowsUnifiedPermissionAndSeparatedCards(t *testing.T) {
 	}
 	const width = 620
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(agentDetail(m, claudeDraft, profiles)))
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(agentWithProfiles(m, claudeDraft, profiles)))
 	}, ggui.Sz(width, 1800))
 	defer p.Close()
 	p.Frame()
@@ -484,7 +498,7 @@ func TestAdvancedOptionsCollapsedByDefaultAndFlagsOverwriteToggle(t *testing.T) 
 		}
 	}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(profileCard(m, profile, ggui.TextStyle{})))
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(newAgentPage(m).profileCard(profile, true)))
 	}, ggui.Sz(600, 1200))
 	defer p.Close()
 	p.Frame()
@@ -716,7 +730,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 			profile = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, agentRow, []agentDraft{profile})) }, ggui.Sz(700, 1900))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, agentRow, []agentDraft{profile})) }, ggui.Sz(700, 1900))
 	defer p.Close()
 	p.Frame()
 
@@ -746,11 +760,11 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	}
 
 	// The profile's own choice wins over the agent's, and going back to
-	// inheriting clears it.
+	// inheriting, which now reads as off, clears it.
 	for _, step := range []struct {
 		option string
 		want   *bool
-	}{{T("On"), new(true)}, {T("Off"), new(false)}, {T("Inherit from agent"), nil}} {
+	}{{T("On"), new(true)}, {T("Off"), new(false)}, {Tf("As %s · %s", "claude", T("Off")), nil}} {
 		pickSelect(t, p, Tf("%s allow agent spawning", "claude:reviewer"), step.option)
 		pickSelect(t, p, Tf("%s allow meta prompts", "claude:reviewer"), step.option)
 		after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
@@ -846,7 +860,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		t.Fatalf("expected auto memory unset (default/inherit): agent=%q profile=%q", claudeRow.ClaudeAutoMemory, claudeProfile.ClaudeAutoMemory)
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, claudeRow, []agentDraft{claudeProfile})) }, ggui.Sz(700, 1800))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, claudeRow, []agentDraft{claudeProfile})) }, ggui.Sz(700, 1800))
 	defer p.Close()
 	p.Frame()
 
@@ -898,7 +912,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	}
 
 	// Non-claude agents do not show Claude switches.
-	pCodex := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, codexRow, []agentDraft{codexProfile})) }, ggui.Sz(700, 1800))
+	pCodex := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, codexRow, []agentDraft{codexProfile})) }, ggui.Sz(700, 1800))
 	defer pCodex.Close()
 	pCodex.Frame()
 	if _, ok := pCodex.Find(Tf("%s commit signature", "codex")); ok {
@@ -977,7 +991,7 @@ func TestFastModeAgentAndProfileSettings(t *testing.T) {
 	} {
 		row := findRow(tc.agent, false)
 		prof := findRow(tc.agent, true)
-		p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, row, []agentDraft{prof})) }, ggui.Sz(700, 1800))
+		p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, row, []agentDraft{prof})) }, ggui.Sz(700, 1800))
 		p.Frame()
 		_, hasAgent := p.Find(Tf("%s fast mode", tc.agent))
 		_, hasProf := p.Find(Tf("%s fast mode", tc.agent+":"+tc.profile))
@@ -1028,7 +1042,7 @@ func TestAgentSandboxSettings(t *testing.T) {
 			}
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, row, []agentDraft{profile})) }, ggui.Sz(700, 2000))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, row, []agentDraft{profile})) }, ggui.Sz(700, 2000))
 	defer p.Close()
 	p.Frame()
 	for label, choice := range map[string]string{
@@ -1107,7 +1121,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 			row = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, row, nil)) }, ggui.Sz(700, 1800))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, row, nil)) }, ggui.Sz(700, 1800))
 	defer p.Close()
 	p.Frame()
 
@@ -1212,7 +1226,7 @@ func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
 			base = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return agentEditor(m, base, nil) }, ggui.Sz(800, 700))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return agentWithProfiles(m, base, nil) }, ggui.Sz(800, 700))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { setup(m) })
@@ -1603,7 +1617,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 		}
 	}
 	pCodex := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Scroll(agentEditor(m, codexRow, nil))
+		return widget.Scroll(agentWithProfiles(m, codexRow, nil))
 	}, ggui.Sz(700, 1800))
 	defer pCodex.Close()
 	pCodex.Frame()
@@ -1661,7 +1675,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 		}
 	}
 	pRemote := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Scroll(agentEditor(m, remoteRow, []agentDraft{remoteProf}))
+		return widget.Scroll(agentWithProfiles(m, remoteRow, []agentDraft{remoteProf}))
 	}, ggui.Sz(700, 2200))
 	defer pRemote.Close()
 	pRemote.Frame()
@@ -1745,7 +1759,7 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 			remoteRow = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, remoteRow, nil)) }, ggui.Sz(700, 1800))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentWithProfiles(m, remoteRow, nil)) }, ggui.Sz(700, 1800))
 	defer p.Close()
 	p.Frame()
 
@@ -1933,7 +1947,7 @@ func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.
 				}
 			}
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				return agentEditor(m, draft, nil)
+				return agentWithProfiles(m, draft, nil)
 			}, ggui.Sz(800, 700))
 			defer p.Close()
 			p.Setup(func() {
@@ -2112,8 +2126,8 @@ func TestAgentProfileCompactSettingsLayoutAndTooltips(t *testing.T) {
 			t.Fatalf("agent MCPMode after clicking Code = %q, want %q", got, agentspec.MCPModeCode)
 		}
 
-		if _, ok := p.Semantics().Find(ggui.RoleRadio, T("Inherit")); !ok {
-			t.Fatalf("profile Mako tools missing Inherit radio toggle:\n%s", p.Semantics().String())
+		if _, ok := p.Semantics().Find(ggui.RoleRadio, Tf("As %s · %s", "claude", T("Code"))); !ok {
+			t.Fatalf("profile Mako tools missing the radio that follows the agent toggle:\n%s", p.Semantics().String())
 		}
 	})
 
@@ -2151,4 +2165,50 @@ func TestAgentProfileCompactSettingsLayoutAndTooltips(t *testing.T) {
 			t.Fatalf("hovering Agents / Models label did not show tooltip:\n%s", p.Semantics().String())
 		}
 	})
+}
+
+// A profile says which of its settings are its own and how it goes in the
+// others, and following its agent in everything gives up its own but for
+// its name and description.
+func TestProfileSaysWhatItInherits(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{Agents: map[string]agentspec.Agent{"claude": {
+		Sandbox: agentspec.SandboxWorkspace,
+		Profiles: []agentspec.Profile{{Name: "fast", Description: "Small edits.", Permission: "plan",
+			Env: map[string]string{"A": "b"}, ContextServers: &[]string{"mako"}, AllowAgent: new(false)}},
+	}}}, "")
+	defer m.shutdown()
+	i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.target() == "claude:fast" })
+	profile := signal.Peek(m.settings.AgentDraft)[i]
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Scroll(newAgentPage(m).profileCard(profile, true))
+	}, ggui.Sz(800, 1600))
+	defer p.Close()
+	p.Frame()
+
+	shown := p.Semantics().String()
+	for _, want := range []string{
+		Tf("Set here: %s. The rest follows %s.", strings.Join([]string{T("Permission"), T("Agents / Models"), T("MCP servers"), T("Environment")}, ", "), "claude"),
+		Tf("As %s · %s", "claude", T("Workspace")),
+	} {
+		if !strings.Contains(shown, want) {
+			t.Fatalf("missing %q:\n%s", want, shown)
+		}
+	}
+	p.Tap(Tf("Follow %s in everything", "claude"))
+	p.Frame()
+	if shown := p.Semantics().String(); !strings.Contains(shown, Tf("Follows %s in everything.", "claude")) {
+		t.Fatalf("it does not say it follows claude:\n%s", shown)
+	}
+	after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(after["claude"].Profiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"name":"fast","description":"Small edits."}`; string(got) != want {
+		t.Fatalf("after following claude: %s", got)
+	}
 }

@@ -678,6 +678,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { signal.Set(m.settings.Query, "font") }), frames(3), shot("settings-search"),
 					do(func() { m.settings.show("terminal", "Terminal font") }), frames(6), shot("settings-search-found"),
 				)
+				// A profile, if there is one, beside its agent's list.
+				if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.IsProfile }); i >= 0 {
+					name := Tf("%s settings", signal.Peek(m.settings.AgentDraft)[i].target())
+					steps = append(steps, do(func() { m.settings.show("agents", "") }), frames(3), do(func() { p.Tap(name) }), frames(3), shot("settings-agents-profile"))
+				}
 			}
 			if agentsOnly {
 				steps = []previewStep{

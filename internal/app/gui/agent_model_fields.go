@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/ironpark/ggui"
@@ -26,16 +27,12 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 	}
 	hasCatalog := driver.dynamicCatalog
 
-	defaultLabel := T("The agent's default")
-	if isProfile {
-		defaultLabel = T("Inherit from agent")
-	}
-
 	// Uniform label header height so all three selectors align on the exact same Y.
 	fieldCol := func(labelWidget, ctrl ggui.Widget) ggui.Widget {
 		return widget.Column(
 			widget.Box(labelWidget).Height(20),
-			widget.Box(ctrl).Height(agentControlHeight),
+			// A select is as wide as its text unless it is made to fill.
+			widget.Box(widget.Column(ctrl).Stretch()).Height(agentControlHeight),
 		).Gap(4).Stretch()
 	}
 
@@ -78,12 +75,15 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		if hasModel {
 			hint := T("The model its sessions start on, over the agent's default and any its flags name.")
 			var modelCtrl ggui.Widget
+			unset := func(name func(id string) string) string {
+				return m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string { return name(a.Model) })
+			}
 			if len(models) == 0 {
 				modelBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Model })
-				modelCtrl = ui.TextField(modelBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s model", target))
+				modelCtrl = ui.TextField(modelBind).Style(mono).Placeholder(unset(func(id string) string { return id })).Name(Tf("%s model", target))
 			} else {
 				options := []string{""}
-				labels := map[string]string{"": defaultLabel}
+				labels := map[string]string{}
 				var overflow []string
 				for _, am := range models {
 					id := am.GetId()
@@ -129,10 +129,11 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 					turn.Set(m.settings.AgentDraft, rows)
 				})
 				modelCtrl = ui.Select(modelBind).Options(options).Format(func(s string) string {
-					if l, ok := labels[s]; ok {
-						return l
+					named := func(id string) string { return cmp.Or(labels[id], id) }
+					if s == "" {
+						return unset(named)
 					}
-					return s
+					return named(s)
 				}).Name(Tf("%s model", target))
 			}
 
@@ -180,10 +181,11 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			if !isACP {
 				effortDriver = entry.Driver
 			}
+			unset := m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string { return capitalized(a.Effort) })
 			efforts := effortChoices(models, effortModel, effortDriver)
 			if isACP && len(efforts) == 0 {
 				effortBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
-				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s effort", target))
+				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(unset).Name(Tf("%s effort", target))
 				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(agentOptionWidth))
 			} else if len(efforts) > 0 || row.Effort != "" {
 				options := append([]string{""}, efforts...)
@@ -193,7 +195,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				effortBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
 				effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
 					if s == "" {
-						return defaultLabel
+						return unset
 					}
 					return capitalized(s)
 				}).Name(Tf("%s effort", target))
@@ -220,7 +222,12 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			permHint := T("Startup permission mode for sessions, including YOLO to bypass all confirmations.")
 			permBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Permission })
 			permCtrl := ui.Select(permBind).Options(options).Format(func(s string) string {
-				return permissionOptionLabel(s, isProfile)
+				if s == "" {
+					return m.unsetLabel(rowDraft.ID, permissionOptionLabel(""), func(a agentDraft) string {
+						return pick(a.Permission == "", "", permissionOptionLabel(a.Permission))
+					})
+				}
+				return permissionOptionLabel(s)
 			}).Name(Tf("%s permission", target))
 			permLabel := widget.Row(ui.Tooltip(widget.Text(T("Permission")).Size(12).Color(skin.Muted), permHint)).Align(widget.AlignCenter)
 			cols = append(cols, widget.Box(fieldCol(permLabel, permCtrl)).Width(agentOptionWidth))
@@ -233,7 +240,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		if isOrchestrator {
 			return widget.Column(
 				topRow,
-				agyOrchestratorSettingsSection(m, rowDraft, target, models, isProfile),
+				agyOrchestratorSettingsSection(m, rowDraft, target, models),
 			).Gap(10).Stretch()
 		}
 		return topRow

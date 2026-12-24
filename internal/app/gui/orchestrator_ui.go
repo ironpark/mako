@@ -445,12 +445,7 @@ func orchestratorRolesPopover(
 // agyOrchestratorSettingsSection renders the Planner + Executor model & effort
 // selectors in Settings ▸ Agents whenever an agy agent or profile uses
 // Orchestrator.
-func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string, catalog []*protocol.AgentModel, isProfile bool) ggui.Widget {
-	defaultLabel := T("The agent's default")
-	if isProfile {
-		defaultLabel = T("Inherit from agent")
-	}
-
+func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string, catalog []*protocol.AgentModel) ggui.Widget {
 	roleRow := func(label, roleName string, isPlanner bool, getSpec func(agentDraft) string, setSpec func(*agentDraft, string)) ggui.Widget {
 		cands := orchestratorCandidates(catalog, isPlanner)
 		row := m.agentRow(rowDraft.ID)
@@ -458,7 +453,7 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 		curBase, curEffort := splitOrchestratorRoleSpec(curSpec, cands)
 
 		modelOpts := []string{""}
-		modelLabels := map[string]string{"": defaultLabel}
+		modelLabels := map[string]string{}
 		for _, cm := range cands {
 			id := cm.GetId()
 			if id == "" || slices.Contains(modelOpts, id) {
@@ -492,10 +487,13 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 			turn.Set(m.settings.AgentDraft, rows)
 		})
 		modelSel := ui.Select(modelBind).Options(modelOpts).Format(func(s string) string {
-			if l, ok := modelLabels[s]; ok {
-				return l
+			if s == "" {
+				return m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string {
+					base, _ := splitOrchestratorRoleSpec(getSpec(a), cands)
+					return cmp.Or(modelLabels[base], base)
+				})
 			}
-			return s
+			return cmp.Or(modelLabels[s], s)
 		}).Name(Tf("%s orchestrator %s model", target, roleName))
 
 		var efforts []string

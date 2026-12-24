@@ -567,7 +567,6 @@ var catalogKo = gguii18n.Catalog{
 		"Subagent":                  "서브에이전트",
 		"Finished":                  "완료",
 		"Sent":                      "보냄",
-		"%d profiles":               "프로필 %d개",
 		"Not installed":             "설치되지 않음",
 		"Choose its MCP servers":    "MCP 서버 직접 고르기",
 		"Shell":                     "셸",
@@ -745,10 +744,18 @@ var catalogKo = gguii18n.Catalog{
 		"1 project found.":                                 "프로젝트 1개를 찾았습니다.",
 		"%d projects found.":                               "프로젝트 %d개를 찾았습니다.",
 		"Moved %s to a new space":                          "%s을(를) 새 스페이스로 옮겼습니다",
-		"Add-ons":                                          "추가 기능",
-		"MCP servers & languages":                          "MCP 서버와 언어",
-		"Plugins, MCP servers and editor languages.":       "플러그인과 MCP 서버, 편집기 언어입니다.",
-		"Your devices":                                     "내 기기",
+		// Settings ▸ Agents, what a profile takes from its agent.
+		"Its profiles follow these settings, but for those they set themselves.": "프로필은 직접 정한 것을 빼고 이 설정을 따릅니다.",
+		"Follows %s in everything.":          "모든 설정이 %s을(를) 따릅니다.",
+		"Set here: %s. The rest follows %s.": "여기서 정함: %s. 나머지는 %s을(를) 따릅니다.",
+		"Follow %s in everything":            "모두 %s 따르기",
+		"As %s · %s":                         "%s 따름 · %s",
+		"As %s":                              "%s 따름",
+		"MCP servers":                        "MCP 서버",
+		"Add-ons":                            "추가 기능",
+		"MCP servers & languages":            "MCP 서버와 언어",
+		"Plugins, MCP servers and editor languages.": "플러그인과 MCP 서버, 편집기 언어입니다.",
+		"Your devices": "내 기기",
 		"Your other computers, phones and servers, and which can use which.": "다른 컴퓨터와 폰, 서버, 그리고 서로 사용할 수 있는 관계입니다.",
 		"This computer": "이 컴퓨터",
 		"The daemon that runs your sessions, and how other devices know this computer.": "세션을 실행하는 데몬과, 다른 기기가 이 컴퓨터를 알아보는 정보입니다.",
@@ -1835,7 +1842,6 @@ var catalogKo = gguii18n.Catalog{
 		"Shortcut for %s": "%s 단축키",
 
 		// Agent YOLO mode
-		"Inherit from agent": "에이전트 설정 따름",
 
 		// Settings: API keys & Decision model providers
 		"API keys": "API 키",
@@ -1868,11 +1874,10 @@ var catalogKo = gguii18n.Catalog{
 		"Code Mode":                  "코드 모드",
 		"Mako tools":                 "Mako 도구 방식",
 		"Global":                     "전역",
-		"Inherit":                    "상속",
 		"Tools":                      "도구",
 		"Hybrid":                     "하이브리드",
-		"Choose how Mako provides its built-in MCP tools to this agent's sessions. Global follows the global setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).":   "이 에이전트 세션에 내장 Mako MCP 도구를 제공하는 방식을 선택합니다. 전역은 전역 설정을 따르고, 도구는 개별 MCP 도구만, 하이브리드는 개별 도구와 코드 모드를 함께, 코드는 코드 모드(search_mako_api + run_mako_script)만 노출합니다.",
-		"Choose how Mako provides its built-in MCP tools to this profile's sessions. Inherit follows the agent setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).": "이 프로필 세션에 내장 Mako MCP 도구를 제공하는 방식을 선택합니다. 상속은 에이전트 설정을 따르고, 도구는 개별 MCP 도구만, 하이브리드는 개별 도구와 코드 모드를 함께, 코드는 코드 모드(search_mako_api + run_mako_script)만 노출합니다.",
+		"Choose how Mako provides its built-in MCP tools to this agent's sessions. Global follows the global setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).":      "이 에이전트 세션에 내장 Mako MCP 도구를 제공하는 방식을 선택합니다. 전역은 전역 설정을 따르고, 도구는 개별 MCP 도구만, 하이브리드는 개별 도구와 코드 모드를 함께, 코드는 코드 모드(search_mako_api + run_mako_script)만 노출합니다.",
+		"Choose how Mako provides its built-in MCP tools to this profile's sessions. The first choice follows the agent's; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).": "이 프로필 세션에 내장 Mako MCP 도구를 제공하는 방식을 선택합니다. 첫 번째는 에이전트 설정을 따르고, 도구는 개별 MCP 도구만, 하이브리드는 개별 도구와 코드 모드를 함께, 코드는 코드 모드(search_mako_api + run_mako_script)만 노출합니다.",
 		"%s MCP mode": "%s MCP 모드",
 
 		// Meta Prompts UI, dry-run preview, trust modal, migration, and mako.* completions
@@ -2231,8 +2236,6 @@ var catalogKo = gguii18n.Catalog{
 		"Detail: %s":       "상세: %s",
 
 		// Agent & profile settings redesign
-		"Profiles": "프로필",
-		"No profiles yet. Add a profile to customize model, effort, permission, flags, or MCP servers.": "아직 프로필이 없습니다. 프로필을 추가해 모델, 추론 강도, 권한, 플래그 또는 MCP 서버를 개별 설정할 수 있습니다.",
 		"Permission":    "권한",
 		"%s permission": "%s 권한",
 		"Startup permission mode for sessions, including YOLO to bypass all confirmations.": "세션 시작 시 적용할 권한 모드입니다. 모든 확인을 건너뛰는 YOLO 모드를 포함합니다.",
