@@ -691,6 +691,7 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 		AllowMetaPrompt: cloneBoolPtr(a.AllowMetaPrompt),
 		Claude:          a.Claude.Clone(),
 		Agy:             a.Agy.Clone(),
+		Avatar:          a.Avatar.Normalized(),
 		Sandbox:         a.Sandbox,
 		Protocol:        normSyncProtocol(a.Protocol),
 	}
@@ -730,6 +731,7 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 				AllowMetaPrompt: cloneBoolPtr(p.AllowMetaPrompt),
 				Claude:          p.Claude.Clone(),
 				Agy:             p.Agy.Clone(),
+				Avatar:          p.Avatar.Normalized(),
 				Sandbox:         p.Sandbox,
 			}
 			if len(np.Args) == 0 {
@@ -760,7 +762,7 @@ func IsDefaultAgent(name string, a agentspec.Agent) bool {
 	if s.Protocol != "" || s.ACP != nil {
 		return false
 	}
-	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowMetaPrompt != nil || !s.Claude.IsDefault() || !s.Agy.IsZero() || s.Sandbox != "" {
+	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowMetaPrompt != nil || !s.Claude.IsDefault() || !s.Agy.IsZero() || !s.Avatar.IsZero() || s.Sandbox != "" {
 		return false
 	}
 	return len(s.Command) == 0 || slices.Equal(s.Command, defCmd)

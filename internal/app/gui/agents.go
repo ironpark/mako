@@ -363,7 +363,7 @@ func agentItem(m *model, open *ggui.StateValue[string], shown ggui.Readable[stri
 		return widget.Text(strings.Join(parts, " · ")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()
 	})
 	label := []ggui.Widget{
-		agentGlyph(name, skin.Muted).Size(15),
+		draftAvatarFace(m, a.ID, 20, agentGlyph(name, skin.Muted).Size(15)),
 		widget.Text(name).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Expanded(summary),
 	}
@@ -414,7 +414,7 @@ func agentEditorWithState(m *model, a agentDraft, profiles []agentDraft, advance
 	var baseCard ggui.Widget
 	if wide {
 		headItems := []ggui.Widget{
-			agentGlyph(a.Agent, skin.Muted).Size(18),
+			avatarButton(m, a.ID, a.Agent, 32, agentGlyph(a.Agent, skin.Muted).Size(18)),
 			widget.Text(a.Agent).Size(16).Weight(ggui.WeightSemibold).NoWrap(),
 			widget.Spacer(),
 		}
@@ -424,6 +424,14 @@ func agentEditorWithState(m *model, a agentDraft, profiles []agentDraft, advance
 		}
 		baseCard = detailCard(widget.Row(headItems...).Gap(10).Align(widget.AlignCenter), baseBody)
 	} else {
+		// The line this unfolds from is a button, so its avatar is picked here.
+		baseBody = widget.Column(
+			widget.Row(
+				widget.Expanded(widget.Text(T("Avatar")).Size(12.5).Weight(ggui.WeightMedium)),
+				avatarButton(m, a.ID, a.Agent, 28, agentGlyph(a.Agent, skin.Muted).Size(18)),
+			).Gap(10).Align(widget.AlignCenter),
+			baseBody,
+		).Gap(12).Stretch()
 		if !builtin {
 			id := a.ID
 			baseBody = widget.Column(
@@ -601,7 +609,7 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 	nameField := ui.TextField(agentField(m, id, func(d *agentDraft) *string { return &d.Profile })).
 		Style(mono).Name(Tf("%s profile name", p.Agent))
 	head := widget.Row(
-		icon("layers").Size(14).Color(skin.Muted),
+		avatarButton(m, id, target, 24, icon("layers").Size(14).Color(skin.Muted)),
 		muted(widget.Text(p.Agent+":").Size(13).Style(mono)),
 		widget.Box(nameField).Size(180, agentControlHeight),
 		widget.Spacer(),

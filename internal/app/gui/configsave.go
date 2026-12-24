@@ -130,6 +130,7 @@ func canonicalAgentRow(r agentDraft) agentDraft {
 	r.Effort = strings.TrimSpace(r.Effort)
 	r.Fast = strings.TrimSpace(r.Fast)
 	r.Enabled = strings.TrimSpace(r.Enabled)
+	r.Avatar = r.Avatar.Normalized()
 	r.Sandbox = strings.TrimSpace(r.Sandbox)
 	if !r.IsProfile && r.Sandbox == agentspec.SandboxOff {
 		r.Sandbox = ""

@@ -377,6 +377,8 @@ type Agent struct {
 	Claude ClaudeSettings `json:"claude,omitzero"`
 	// Agy holds Antigravity CLI (agy)-specific settings.
 	Agy AgySettings `json:"agy,omitzero"`
+	// Avatar is what its sessions are shown with; unset, the front-end's pick.
+	Avatar Avatar `json:"avatar,omitzero"`
 	// Protocol selects PTY (default), "acp", or OMP's native "omp-rpc".
 	Protocol string `json:"protocol,omitempty"`
 	// ACP holds Agent Client Protocol settings when Protocol is "acp".
@@ -537,6 +539,8 @@ type Profile struct {
 	Claude ClaudeSettings `json:"claude,omitzero"`
 	// Agy holds Antigravity CLI (agy)-specific settings for this profile.
 	Agy AgySettings `json:"agy,omitzero"`
+	// Avatar is what its sessions are shown with; unset, the agent's.
+	Avatar Avatar `json:"avatar,omitzero"`
 }
 
 // EffectiveAgentAllowed reports whether models/agents may spawn profile p via

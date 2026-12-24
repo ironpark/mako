@@ -449,6 +449,9 @@ func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
 		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
 		return false
 	}
+	if a.Avatar.Normalized() != b.Avatar.Normalized() {
+		return false
+	}
 	if normAgentSandbox(a.Sandbox) != normAgentSandbox(b.Sandbox) {
 		return false
 	}
@@ -508,6 +511,9 @@ func SameProfile(agentName string, a, b agentspec.Profile) bool {
 	}
 	if !eqTrim(a.Agy.OrchestratorPlanner, b.Agy.OrchestratorPlanner) ||
 		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
+		return false
+	}
+	if a.Avatar.Normalized() != b.Avatar.Normalized() {
 		return false
 	}
 	// On Profile, "" (inherit from agent) and "off" (explicitly disable) differ!
@@ -1112,6 +1118,13 @@ func mergeACPSettings(prefix string, bACP, oACP, tACP agentspec.ACPSettings, rep
 	})
 }
 
+// mergeAvatar merges an avatar whole: one side's bot in the other's colour is
+// what neither picked.
+func mergeAvatar(prefix string, base, ours, theirs agentspec.Avatar, rep *MergeReport) agentspec.Avatar {
+	same := func(a, b agentspec.Avatar) bool { return a.Normalized() == b.Normalized() }
+	return MergeScalar(prefix+".avatar", base, ours, theirs, same, rep).Normalized()
+}
+
 func restoreBuiltinIfUnlaunchable(name string, out *agentspec.Agent) {
 	if !out.Launchable() {
 		if def, builtin := agentspec.Builtin[name]; builtin {
@@ -1148,6 +1161,7 @@ func mergeSingleAgent(
 	out.Effort = strings.TrimSpace(MergeScalar(prefix+".effort", base.Effort, ours.Effort, theirs.Effort, eqTrim, rep))
 	out.Fast = cloneBoolPtr(MergeScalar(prefix+".fast", base.Fast, ours.Fast, theirs.Fast, sameBoolPtr3, rep))
 	out.Enabled = cloneBoolPtr(MergeScalar(prefix+".enabled", base.Enabled, ours.Enabled, theirs.Enabled, sameBoolPtr3, rep))
+	out.Avatar = mergeAvatar(prefix, base.Avatar, ours.Avatar, theirs.Avatar, rep)
 
 	allowAgent := MergeScalar(prefix+".allow_agent", base.AgentAllowed(), ours.AgentAllowed(), theirs.AgentAllowed(), eqBool, rep)
 	if !allowAgent {
@@ -1509,6 +1523,8 @@ func mergeSingleProfile(
 	out.Model = strings.TrimSpace(MergeScalar(prefix+".model", base.Model, ours.Model, theirs.Model, eqTrim, rep))
 	out.Effort = strings.TrimSpace(MergeScalar(prefix+".effort", base.Effort, ours.Effort, theirs.Effort, eqTrim, rep))
 	out.Fast = cloneBoolPtr(MergeScalar(prefix+".fast", base.Fast, ours.Fast, theirs.Fast, sameBoolPtr3, rep))
+
+	out.Avatar = mergeAvatar(prefix, base.Avatar, ours.Avatar, theirs.Avatar, rep)
 
 	out.AllowAgent = cloneBoolPtr(MergeScalar(prefix+".allow_agent", base.AllowAgent, ours.AllowAgent, theirs.AllowAgent, sameBoolPtr3, rep))
 	out.AllowMetaPrompt = cloneBoolPtr(MergeScalar(prefix+".allow_meta_prompt", base.AllowMetaPrompt, ours.AllowMetaPrompt, theirs.AllowMetaPrompt, sameBoolPtr3, rep))

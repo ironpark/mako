@@ -65,6 +65,7 @@ type agentDraft struct {
 	ACPAuthMethod           string
 	AgyOrchestratorPlanner  string
 	AgyOrchestratorExecutor string
+	Avatar                  agentspec.Avatar // zero for Appearance's (agent) or inherit (profile)
 }
 
 func normDraftACPTransport(raw string) string {
@@ -228,6 +229,7 @@ func draftToAgentSpec(r agentDraft) (agentspec.Agent, error) {
 		OrchestratorPlanner:  strings.TrimSpace(r.AgyOrchestratorPlanner),
 		OrchestratorExecutor: strings.TrimSpace(r.AgyOrchestratorExecutor),
 	}
+	a.Avatar = r.Avatar.Normalized()
 	if r.Enabled != "" {
 		on := r.Enabled == "on"
 		a.Enabled = &on
@@ -263,6 +265,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			AgyOrchestratorExecutor: strings.TrimSpace(a.Agy.OrchestratorExecutor),
 			Sandbox:                 strings.TrimSpace(a.Sandbox),
 			MCPMode:                 normDraftMCPMode(a.MCPMode),
+			Avatar:                  a.Avatar.Normalized(),
 			Protocol:                strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
@@ -309,6 +312,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				AgyOrchestratorExecutor: strings.TrimSpace(p.Agy.OrchestratorExecutor),
 				Sandbox:                 strings.TrimSpace(p.Sandbox),
 				MCPMode:                 normDraftMCPMode(p.MCPMode),
+				Avatar:                  p.Avatar.Normalized(),
 			}
 			if p.ContextServers != nil {
 				d.PickServers, d.Servers = true, strings.Join(*p.ContextServers, "\n")
@@ -433,6 +437,7 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 			},
 			Sandbox:         strings.TrimSpace(r.Sandbox),
 			MCPMode:         normDraftMCPMode(r.MCPMode),
+			Avatar:          r.Avatar.Normalized(),
 			AllowAgent:      parseBoolOption(r.AllowAgent),
 			AllowMetaPrompt: parseBoolOption(r.AllowMetaPrompt),
 		}

@@ -248,11 +248,9 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) 
 			return fallback()
 		}
 		m.sessions.unread()
-		def, col, mood := resolveBotAvatar(cfg, agent)
-		st := m.sessionAvatarState(s)
-		opts := botavatar.Options{Color: col, State: st, Mood: mood, Seed: botavatar.HashString(id)}
-		bot := newLiveBotAvatar(def, opts, size*.78, 15, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, size))
-		return widget.Box(widget.Center(bot)).Size(size, size)
+		return widget.Box(widget.Center(drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{
+			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + id,
+		}))).Size(size, size)
 	})
 }
 
@@ -270,13 +268,8 @@ func launchAvatar(m *model, agent string) ggui.Widget {
 	if !cfg.Enabled {
 		return icon("sparkles").Size(34).Color(skin.ExtraMuted)
 	}
-	def, col, mood := resolveBotAvatar(cfg, cmp.Or(agent, "claude"))
-	opts := botavatar.Options{
-		Color: col,
-		State: botavatar.StateIdle,
-		Mood:  mood,
-	}
-	return newLiveBotAvatar(def, opts, 76, 30, true, fmt.Sprintf("launch-avatar:%s:%s", def.ID, col))
+	agent = cmp.Or(agent, "claude")
+	return drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{Size: 76, State: botavatar.StateIdle, FPS: 30, Follow: true, Key: "launch-avatar"})
 }
 
 // avatarBlockPanel implements the built-in mako.avatar layout block: a large
@@ -301,14 +294,10 @@ func avatarBlockPanel(m *model) ggui.Widget {
 			state = m.sessionAvatarState(s)
 			seed = botavatar.HashString(sel)
 		}
-		def, col, mood := resolveBotAvatar(cfg, cmp.Or(agent, "claude"))
-		opts := botavatar.Options{
-			Color: col,
-			State: state,
-			Mood:  mood,
-			Seed:  seed,
-		}
-		avatar := newLiveBotAvatar(def, opts, 128, 30, true, fmt.Sprintf("block-avatar:%s:%s:%s:%s", sel, def.ID, state, mood))
+		agent = cmp.Or(agent, "claude")
+		own := m.avatarOf(agent)
+		def, _, mood := resolveBotAvatar(cfg.with(own), agent)
+		avatar := drawAvatar(cfg, own, agent, avatarLook{Size: 128, State: state, Seed: seed, FPS: 30, Follow: true, Key: "block-avatar:" + sel})
 
 		moodToggle := ui.Button(pick(mood == botavatar.MoodHappy, T("Happy"), T("Neutral")), func(turn ggui.UI) {
 			next := string(botavatar.MoodHappy)

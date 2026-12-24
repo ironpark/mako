@@ -58,6 +58,9 @@ const (
 	MCPModeCode   = spec.MCPModeCode
 )
 
+// MaxAvatarPicture bounds an encoded Avatar.Picture.
+const MaxAvatarPicture = spec.MaxAvatarPicture
+
 // NormalizeMCPMode normalizes a raw MCP mode string.
 func NormalizeMCPMode(raw string) (string, error) { return spec.NormalizeMCPMode(raw) }
 
@@ -76,6 +79,7 @@ type (
 	ACPPreset      = spec.ACPPreset
 	ClaudeSettings = spec.ClaudeSettings
 	AgySettings    = spec.AgySettings
+	Avatar         = spec.Avatar
 	Agent          = spec.Agent
 	Profile        = spec.Profile
 	Shell          = spec.Shell
