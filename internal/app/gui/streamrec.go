@@ -283,7 +283,9 @@ func coreProcessesCard(m *model) ggui.Widget {
 		return nil
 	})
 
-	return card(ggui.Reactive(func() ggui.Widget {
+	// The list is one padded block of the card: a card's rows pad
+	// themselves, and this is not one of them.
+	return card(widget.Box(ggui.Reactive(func() ggui.Widget {
 		list := signal.Get(procs)
 		isLoading := signal.Get(loading)
 		errText := signal.Get(errMsg)
@@ -348,7 +350,7 @@ func coreProcessesCard(m *model) ggui.Widget {
 			).Gap(10).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 12))
 		}
 		return widget.Column(items...).Gap(8).Stretch()
-	}))
+	})).Pad(12, 16))
 }
 
 const defaultDaemonPprofAddr = "127.0.0.1:6061"
