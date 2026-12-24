@@ -353,21 +353,32 @@ func TestSpaceWindowDragStaysInItsGroup(t *testing.T) {
 	}
 }
 
-// The order keeps the places of agents gone for as long as they may be
-// back, and no more of them than that.
+// The order keeps the places of undoable and recently departed agents even
+// when positioned ahead of older dead entries, and forgets the oldest-departed
+// ones beyond maxClosedSessions.
 func TestAgentOrderForgetsAgentsLongGone(t *testing.T) {
-	var saved []string
+	var saved, departed []string
+	saved = append(saved, "ant000000", "bee000000", "cat000000")
 	for i := range maxClosedSessions + 10 {
-		saved = append(saved, fmt.Sprintf("gone%02d", i))
+		id := fmt.Sprintf("gone%02d", i)
+		saved = append(saved, id)
+		departed = append(departed, id)
 	}
-	saved = slices.Insert(saved, 5, "ant000000")
-	live := slotSessions("ant", "bee")
-	got := withNewAgents(saved, live)
-	want := append([]string{"ant000000"}, saved[11:]...)
-	if want = append(want, "bee000000"); !slices.Equal(got, want) {
+	// ant was closed most recently (undoable) and bee just went offline,
+	// both sitting at the front of saved ahead of 60 older dead IDs.
+	departed = append(departed, "ant000000", "bee000000")
+	keep := map[string]bool{"ant000000": true}
+	live := slotSessions("cat", "new")
+
+	got := withNewAgents(saved, live, keep, departed)
+	// ant is kept (undoable), bee is kept (recently departed), cat is live,
+	// gone00..gone10 (11 oldest-departed) are pruned, gone11..gone59 + bee = 50 evictable absent.
+	want := append([]string{"ant000000", "bee000000", "cat000000"}, saved[3+11:]...)
+	want = append(want, "new000000")
+	if !slices.Equal(got, want) {
 		t.Fatalf("kept %v, want %v", got, want)
 	}
-	if again := withNewAgents(got, live); !slices.Equal(again, got) {
+	if again := withNewAgents(got, live, keep, departed); !slices.Equal(again, got) {
 		t.Fatalf("with none new, %v became %v", got, again)
 	}
 }

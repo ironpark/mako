@@ -83,6 +83,7 @@ type sessionViewState struct {
 	killed          map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
 	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
 	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
+	departed        []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
 	undoKey         heldKey                     // the presses of the shortcut that brings them back
 	offeringKey     bool                        // a text box is having its go at that shortcut
 	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
@@ -772,6 +773,7 @@ func (s *sessionViewState) tabHosts(x sessionIndex, tabs []string) map[string]st
 func (s *sessionViewState) clearTransientLifecycle() {
 	clear(s.opened)
 	s.closed = nil
+	s.departed = nil
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
 	clear(s.subagentParents)

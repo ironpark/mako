@@ -52,34 +52,114 @@ func agentOrdered(sessions []*protocol.SessionInfo, saved []string) {
 }
 
 // withNewAgents is saved, the user's order, with the agents of sessions it
-// lacks after the rest, the oldest first. As it grows, it forgets the agents
-// longest in it of those no longer in sessions, but for as many as undoing a
-// close can bring back: one closed, or on a machine out of reach, returns to
-// its place.
-func withNewAgents(saved []string, sessions []*protocol.SessionInfo) []string {
+// lacks after the rest, the oldest first. Absent IDs in keep (undoable closes)
+// are always retained; any remaining absent IDs beyond maxClosedSessions are
+// forgotten in departure order (oldest departed first, then any pre-existing
+// absent IDs from earlier runs), not by list position.
+func withNewAgents(saved []string, sessions []*protocol.SessionInfo, keep map[string]bool, departed []string) []string {
 	live := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
 		live[s.GetId()] = true
 	}
-	added := slices.DeleteFunc(slices.Clone(sessions), func(s *protocol.SessionInfo) bool { return slices.Contains(saved, s.GetId()) })
-	if len(added) == 0 {
-		return saved
+	inSaved := make(map[string]bool, len(saved))
+	for _, id := range saved {
+		inSaved[id] = true
+	}
+	var added []*protocol.SessionInfo
+	for _, s := range sessions {
+		if !inSaved[s.GetId()] {
+			added = append(added, s)
+		}
 	}
 	agentOrdered(added, nil)
-	gone := -maxClosedSessions
+
+	evictable := 0
 	for _, id := range saved {
-		if !live[id] {
-			gone++
+		if !live[id] && !keep[id] {
+			evictable++
 		}
 	}
-	kept := slices.DeleteFunc(slices.Clone(saved), func(id string) bool {
-		if live[id] || gone <= 0 {
-			return false
+	excess := evictable - maxClosedSessions
+	if len(added) == 0 && excess <= 0 {
+		return saved
+	}
+	drop := make(map[string]bool, max(excess, 0))
+	if excess > 0 {
+		depSet := make(map[string]bool, len(departed))
+		for _, id := range departed {
+			depSet[id] = true
 		}
-		gone--
-		return true
-	})
+		// Prefer dropping absent IDs that were already missing before this run
+		// (not tracked in departed), then the oldest-departed IDs from this run.
+		for _, id := range saved {
+			if excess <= 0 {
+				break
+			}
+			if !live[id] && !keep[id] && !depSet[id] && !drop[id] {
+				drop[id] = true
+				excess--
+			}
+		}
+		for _, id := range departed {
+			if excess <= 0 {
+				break
+			}
+			if inSaved[id] && !live[id] && !keep[id] && !drop[id] {
+				drop[id] = true
+				excess--
+			}
+		}
+	}
+	kept := make([]string, 0, len(saved)-len(drop)+len(added))
+	for _, id := range saved {
+		if !drop[id] {
+			kept = append(kept, id)
+		}
+	}
 	return append(kept, sessionIDs(added)...)
+}
+
+// closedOrderKeep returns the set of session IDs currently in the undo-close
+// stack so AgentOrder pruning never drops a session the user can still restore.
+func (m *model) closedOrderKeep() map[string]bool {
+	if len(m.sessions.closed) == 0 {
+		return nil
+	}
+	keep := make(map[string]bool, len(m.sessions.closed))
+	for _, c := range m.sessions.closed {
+		if id := c.info.GetId(); id != "" {
+			keep[id] = true
+		}
+	}
+	return keep
+}
+
+// syncDeparted updates m.sessions.departed (oldest departure first) against
+// saved and live sessions, removing IDs that returned or were pruned.
+func (m *model) syncDeparted(saved []string, sessions []*protocol.SessionInfo) []string {
+	live := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		live[s.GetId()] = true
+	}
+	inSaved := make(map[string]bool, len(saved))
+	for _, id := range saved {
+		inSaved[id] = true
+	}
+	dep := slices.DeleteFunc(m.sessions.departed, func(id string) bool {
+		return live[id] || !inSaved[id]
+	})
+	seen := make(map[string]bool, len(dep))
+	for _, id := range dep {
+		seen[id] = true
+	}
+	for _, id := range saved {
+		if !live[id] && !seen[id] {
+			dep = append(dep, id)
+			seen[id] = true
+		}
+	}
+	m.sessions.departed = dep
+	return dep
 }
 
 // noteAgents gives the agents not yet in the user's order their places in
@@ -90,7 +170,10 @@ func (m *model) noteAgents() {
 	if p.AgentSort != agentSortManual {
 		return
 	}
-	if order := withNewAgents(p.AgentOrder, m.sessions.peekList()); !slices.Equal(order, p.AgentOrder) {
+	sessions := m.sessions.peekList()
+	dep := m.syncDeparted(p.AgentOrder, sessions)
+	if order := withNewAgents(p.AgentOrder, sessions, m.closedOrderKeep(), dep); !slices.Equal(order, p.AgentOrder) {
+		m.syncDeparted(order, sessions)
 		signal.Update(m.Prefs, func(p prefs) prefs { p.AgentOrder = order; return p })
 	}
 }
@@ -98,7 +181,8 @@ func (m *model) noteAgents() {
 // tabOrder is the user's order as the sidebar lists it and the tabs follow
 // it: the pinned agents first.
 func (m *model) tabOrder() []string {
-	order := withNewAgents(signal.Peek(m.Prefs).AgentOrder, m.sessions.peekList())
+	sessions := m.sessions.peekList()
+	order := withNewAgents(signal.Peek(m.Prefs).AgentOrder, sessions, m.closedOrderKeep(), m.sessions.departed)
 	var pinned, rest []string
 	for _, id := range order {
 		if m.pinned(id) {
@@ -114,8 +198,13 @@ func (m *model) tabOrder() []string {
 // the user's order, sorts by it, and puts the tabs in it. Those not listed
 // keep their places, so a session closed and brought back returns to its.
 func (m *model) arrangeAgents(listed []string) {
+	sessions := m.sessions.peekList()
+	keep := m.closedOrderKeep()
 	signal.Update(m.Prefs, func(p prefs) prefs {
-		p.AgentOrder = withNewAgents(mergeOrder(p.AgentOrder, listed), m.sessions.peekList())
+		merged := mergeOrder(p.AgentOrder, listed)
+		dep := m.syncDeparted(merged, sessions)
+		p.AgentOrder = withNewAgents(merged, sessions, keep, dep)
+		m.syncDeparted(p.AgentOrder, sessions)
 		p.AgentSort = agentSortManual
 		return p
 	})

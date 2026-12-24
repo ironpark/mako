@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -86,18 +87,37 @@ func sidebarMenuProbe(t *testing.T, titles ...string) (*model, *ggui.Probe, func
 	return m, p, show
 }
 
-// The menu scrolls from its sixth row on, whichever way the count crosses.
+// The menu scrolls from its sixth row on, whichever way the count crosses,
+// including fresh mounts starting at <=5 rows and growing past 5.
 func TestSidebarPagesCrossIntoScrolling(t *testing.T) {
 	titles := []string{"P1", "P2", "P3", "P4", "P5", "P6", "P7"}
-	_, p, show := sidebarMenuProbe(t, titles...)
-	for _, n := range []int{0, 5, 4, 5, 7, 1, 6, 0} {
-		show(n)
-		for range 3 {
-			p.Frame()
-		}
-		if got := len(p.FindAll(ggui.RoleButton)); got < min(n+1, 5) {
-			t.Fatalf("%d pages show %d rows:\n%s", n, got, p.Semantics().String())
-		}
+	for _, start := range []int{0, 4, 7} {
+		t.Run(fmt.Sprintf("start-%d", start), func(t *testing.T) {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			m := newModel(config.Default(), "")
+			show := func(n int) {
+				var list []*protocol.PluginInfo
+				for _, title := range titles[:n] {
+					list = append(list, sidebarPlugin(title, title))
+				}
+				m.setPlugins(list)
+			}
+			show(start)
+			p := ggui.ProbeBuilder(func() ggui.Widget { return sidebarPluginMenu(m, m.chrome.SidebarPage) }, ggui.Sz(272, 400))
+			t.Cleanup(p.Close)
+			for range 3 {
+				p.Frame()
+			}
+			for _, n := range []int{5, 4, 5, 7, 1, 6, 0, 5} {
+				show(n)
+				for range 3 {
+					p.Frame()
+				}
+				if got := len(p.FindAll(ggui.RoleButton)); got < min(n+1, 5) {
+					t.Fatalf("start %d -> %d pages show %d rows:\n%s", start, n, got, p.Semantics().String())
+				}
+			}
+		})
 	}
 }
 
