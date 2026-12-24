@@ -308,7 +308,7 @@ func (m *model) attachFiles(id string) {
 		return dialogs.OpenFiles(platform.FileDialog{Title: T("Attach files")})
 	}, func(paths []string, err error) {
 		if err == nil && len(paths) > 0 {
-			m.handOver(id, paths, func(paths []string) { m.attachTo(id, paths) })
+			m.attachLocal(id, paths)
 		}
 	})
 }

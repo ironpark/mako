@@ -2,6 +2,7 @@ package gui
 
 import (
 	"cmp"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -53,8 +54,12 @@ type launchState struct {
 	Starting *ggui.StateValue[bool]
 	// dropOver is whether files are held over the tab, to be attached.
 	dropOver *ggui.StateValue[bool]
-	Models   launchModelState
-	Skills   launchSkillState
+	// pasting counts the images pasted and not written yet, and
+	// submitPasted is whether the session starts once they are.
+	pasting      int
+	submitPasted bool
+	Models       launchModelState
+	Skills       launchSkillState
 }
 
 // launchOf is the state of new session's tab id, made for one it has none
@@ -102,16 +107,72 @@ func (l *launchState) setAgent(target string) {
 }
 
 // attach adds the files at paths on this machine to what the first prompt
-// goes with.
+// goes with. A session already starting has taken what it goes with.
 func (l *launchState) attach(paths []string) {
+	if signal.Peek(l.Starting) {
+		return
+	}
 	signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, paths); return f })
 }
 
 // detach takes the file at path off it.
 func (l *launchState) detach(path string) {
+	if signal.Peek(l.Starting) {
+		return
+	}
 	signal.Update(l.Form, func(f newSession) newSession {
 		f.Attached = slices.DeleteFunc(slices.Clone(f.Attached), func(p string) bool { return p == path })
 		return f
+	})
+}
+
+// dropOnLaunch takes what is dropped on new session's tab, at paths on this
+// machine: files go with the first prompt, and a folder is where the
+// session works, when it starts on this machine.
+func (m *model) dropOnLaunch(l *launchState, paths []string) {
+	if signal.Peek(l.Starting) {
+		return
+	}
+	signal.Set(l.Err, "")
+	var files []string
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		switch {
+		case err != nil || !info.IsDir():
+			files = append(files, p)
+		case m.onThisMachine(signal.Peek(l.Form).NodeID):
+			l.setProject(p)
+		default:
+			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
+		}
+	}
+	l.attach(files)
+}
+
+// pasteOnLaunch attaches png, an image pasted in new session's tab id, once
+// it is written to a file. A session asked to start meanwhile waits for it,
+// and does not start without it when it cannot be written.
+func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
+	if signal.Peek(l.Starting) {
+		return
+	}
+	l.pasting++
+	m.keepImage(png, func(path string) {
+		l.pasting--
+		if m.sessions.peekLaunch(id) != l {
+			return // closed meanwhile
+		}
+		if path != "" {
+			signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, []string{path}); return f })
+		}
+		if !l.submitPasted || path != "" && l.pasting > 0 {
+			return
+		}
+		l.submitPasted = false
+		signal.Set(l.Starting, false)
+		if path != "" {
+			m.submitLaunch(id)
+		}
 	})
 }
 
@@ -140,14 +201,13 @@ func launchView(m *model, id string) ggui.Widget {
 		}),
 	).Gap(12).Align(widget.AlignCenter))
 	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
-	// Files dropped anywhere on the tab go with the first prompt.
 	return dropOn(framed(page, l.dropOver), l.dropOver, func(d pathDrag) {
 		if !m.onThisMachine(d.Node) {
 			signal.Set(l.Err, T("Only files on this computer can be attached to a new session."))
 			return
 		}
-		l.attach([]string{d.Path})
-	}, l.attach)
+		m.dropOnLaunch(l, []string{d.Path})
+	}, func(paths []string) { m.dropOnLaunch(l, paths) })
 }
 
 // launchBox is the box a new session starts from: where it runs over the
@@ -284,7 +344,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
 		editor := launchField(m, prompt, sh, start, claim, key).OnPasteImage(func(png []byte) bool {
-			m.keepImage(png, func(path string) { l.attach([]string{path}) })
+			m.pasteOnLaunch(id, l, png)
 			return true
 		})
 		promptInput = editor.Input()

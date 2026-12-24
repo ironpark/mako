@@ -409,6 +409,9 @@ func TestNewSessionControlsModelEffortYoloNameAndWorktreeBase(t *testing.T) {
 	}
 }
 
+// refusedProject names a folder launchTestModel's daemon starts no session in.
+const refusedProject = "refused"
+
 // launchTestModel is a model linked to a daemon that gives the sessions it is
 // asked to open to the channel, and stages files under /staged.
 func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
@@ -461,6 +464,11 @@ func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
 					case protocol.TypeOpenSession:
 						req, _ := protocol.Body[*protocol.OpenSession](env)
 						openCh <- req
+						if filepath.Base(req.GetProject()) == refusedProject {
+							time.Sleep(100 * time.Millisecond) // for a test to close the tab first
+							_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "refused"})
+							continue
+						}
 						_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
 							Id: "s-launch-1", NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), Name: req.GetName(),
 						})

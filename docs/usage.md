@@ -434,7 +434,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   from the desktop onto a folder of the Files tab are copied into it,
   folders and all, and a file dragged within the tab moves. Files dropped
   anywhere on a chat, or on a new session's tab, are attached to its
-  message. A file dropped anywhere else opens in a tab.
+  message; a folder dropped on a new session's tab is where the session
+  works instead, when that is on this machine. A file dropped anywhere
+  else opens in a tab.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.

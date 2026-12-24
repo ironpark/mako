@@ -163,12 +163,31 @@ func folderDrop(m *model, w ggui.Widget, dir fileItem) ggui.Widget {
 // from the desktop or the Files tab: they go with the message being
 // written. The whole chat is framed while they are over it.
 func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget {
-	attach := func(paths []string) {
-		m.openAgent(id, "") // a subagent's conversation has no message box to show them
-		m.attachTo(id, paths)
+	return dropOn(framed(w, state.dropOver), state.dropOver, func(d pathDrag) { m.attachDragged(id, d) },
+		func(paths []string) {
+			m.openAgent(id, "") // a subagent's conversation has no message box to show them
+			m.attachLocal(id, paths)
+		})
+}
+
+// attachDragged attaches a row of the Files tab to session id's draft: a
+// file of the session's own node as it is, and one of this machine as one
+// dropped from the desktop. One of a third node is refused.
+func (m *model) attachDragged(id string, d pathDrag) {
+	s, ok := m.session(id)
+	if !ok {
+		return
 	}
-	return dropOn(framed(w, state.dropOver), state.dropOver, func(d pathDrag) { attach([]string{d.Path}) },
-		func(paths []string) { m.handOver(id, paths, attach) })
+	switch {
+	case m.remoteID(d.Node) == m.remoteID(s.GetNodeId()):
+		m.openAgent(id, "")
+		m.attachTo(id, []string{d.Path})
+	case m.onThisMachine(d.Node):
+		m.openAgent(id, "")
+		m.attachLocal(id, []string{d.Path})
+	default:
+		m.toaster.Push(ui.Toast(Tf("Could not attach %s", baseName(d.Path)), T("Only files on this computer or on the session's own node can be attached.")).Destructive())
+	}
 }
 
 // dropInto takes a row of the Files tab dropped on the folder dir: moved

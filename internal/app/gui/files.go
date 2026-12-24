@@ -5,12 +5,14 @@ import (
 
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	_ "image/gif" // the formats the preview shows
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -492,20 +494,47 @@ func (m *model) toggleDir(it fileItem) {
 // pixels are bounded apart as it is decoded.
 const maxLocalImage = 64 << 20
 
+// readLocalImage reads the image file at path on this machine, whatever its
+// size was said to be: none for one over maxLocalImage.
+func readLocalImage(path string) ([]byte, error) {
+	// Before it is opened, which waits on a pipe for a writer.
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxLocalImage+1))
+	if err != nil || len(data) > maxLocalImage {
+		return nil, err
+	}
+	return data, nil
+}
+
 // fetchImage reads an image file from its node and decodes it, off the
 // window's goroutine, shrunk to fit box (none for an empty one). One too
 // large to send is read from the disk when it is on this machine, as a
 // screenshot of a 4K display is, and comes without an image from another.
+// Read so, an animation shows its first frame alone, as all of them would
+// take many times the file's size, and an SVG is not drawn.
 func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedImage, error)) {
 	svgOpts := m.svgDrawOptions()
 	here := m.onThisMachine(node)
 	req := &protocol.ReadFile{NodeId: m.remoteID(node), Path: path, Image: true}
 	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (decodedImage, error) {
 		f, err := c.ReadFile(ctx, req)
-		if err == nil && here && f.GetTruncated() && f.GetSize() <= maxLocalImage {
-			if f.Data, err = os.ReadFile(path); err == nil {
-				f.Truncated = false
+		if err == nil && here && f.GetTruncated() && !isSVG(path) {
+			data, err := readLocalImage(path)
+			if err != nil || data == nil {
+				return decodedImage{File: f}, err
 			}
+			f.Truncated = false
+			still, err := imganim.DecodeFirstFrame(data, svgdraw.ImagePixels)
+			return shrinkImage(decodedImage{File: f, Img: still}, box), err
 		}
 		if err != nil || f.GetData() == nil {
 			return decodedImage{File: f}, err

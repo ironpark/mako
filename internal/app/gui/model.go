@@ -46,7 +46,8 @@ type newSession struct {
 	// Prompt is the agent's first prompt.
 	Prompt string
 	// Attached are the files Prompt goes with, by their paths on this
-	// machine until submitLaunch hands them to the node.
+	// machine, wherever the session starts: submitLaunch sends another
+	// node copies, whose paths are never kept here.
 	Attached []string
 	// Team is the name of the team the agent leads, started with it; ""
 	// for none.
@@ -57,11 +58,11 @@ type newSession struct {
 	RaceTargets []string
 }
 
-// firstPrompt is what the agent starts with: Prompt, and the files it goes
-// with by their whole paths, as a new worktree has none of the folder's
-// uncommitted files.
-func (f newSession) firstPrompt() string {
-	return strings.TrimSpace(composed(f.Prompt, f.Attached, ""))
+// firstPrompt is what the agent starts with: Prompt, and files, where its
+// node keeps those attached, by their whole paths, as a new worktree has
+// none of the folder's uncommitted files.
+func (f newSession) firstPrompt(files []string) string {
+	return strings.TrimSpace(composed(f.Prompt, files, ""))
 }
 
 // model is the GUI's state. Signals are touched on the UI goroutine only;
@@ -631,25 +632,32 @@ func (m *model) launching() bool { return slices.ContainsFunc(m.layout.peekTabs(
 
 // launch starts a session directly, as the tab bar's quick buttons do.
 func (m *model) launch(agent, nodeID, project string) {
-	m.startSession("", newSession{Agent: agent, NodeID: nodeID, Project: project})
+	m.startSession("", newSession{Agent: agent, NodeID: nodeID, Project: project}, nil)
 }
 
-// submitLaunch starts the session new session's tab id describes.
+// submitLaunch starts the session new session's tab id describes, once the
+// images pasted in it are written.
 func (m *model) submitLaunch(id string) {
 	l := m.launchOf(id)
 	if signal.Peek(l.Starting) {
 		return
 	}
+	if l.pasting > 0 {
+		l.submitPasted = true
+		signal.Set(l.Err, "")
+		signal.Set(l.Starting, true)
+		return
+	}
 	f := signal.Peek(l.Form)
-	start := func() {
+	start := func(files []string) {
 		if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
-			m.startRace(id, f)
+			m.startRace(id, f, files)
 			return
 		}
-		m.startSession(id, f)
+		m.startSession(id, f, files)
 	}
 	if len(f.Attached) == 0 || m.onThisMachine(f.NodeID) {
-		start()
+		start(f.Attached)
 		return
 	}
 	signal.Set(l.Err, "")
@@ -663,16 +671,15 @@ func (m *model) submitLaunch(id string) {
 			signal.Set(l.Err, Tf("Could not send to %s", nodeName(m.sessions.peekNodes(), f.NodeID))+": "+err.Error())
 			return
 		}
-		f.Attached = sent
-		start()
+		start(sent)
 	})
 }
 
-// startSession starts the session f describes, with its prompt and its
-// team: in the place of new session's tab tab, or of none, in a tab of
-// its own. A session that does not start says why in its tab, opened for
-// one started from none.
-func (m *model) startSession(tab string, f newSession) {
+// startSession starts the session f describes, with its prompt, the files
+// it goes with as the node has them, and its team: in the place of new
+// session's tab tab, or of none, in a tab of its own. A session that does
+// not start says why in its tab, opened for one started from none.
+func (m *model) startSession(tab string, f newSession, files []string) {
 	fail := func(why string) {
 		if tab == "" || m.sessions.peekLaunch(tab) == nil {
 			tab, _ = m.newLaunch(f)
@@ -689,7 +696,7 @@ func (m *model) startSession(tab string, f newSession) {
 	// Without a working directory the node starts the session in its home.
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
-	prompt := f.firstPrompt()
+	prompt := f.firstPrompt(files)
 	req := &protocol.OpenSession{
 		NodeId:          nodeID,
 		Agent:           agent,

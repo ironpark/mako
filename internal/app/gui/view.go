@@ -635,7 +635,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// An image pasted goes with the message, as files attached do: shown
 	// over its text, and sent by its path after it.
-	insert := func(paths []string) { m.attachTo(id, paths) }
+	insert := m.attacher(id)
 	// Enter sends at once; Shift+Enter breaks the line, and the box grows
 	// with the lines to a few before it scrolls. ↑ and ↓ over an empty box
 	// bring back what was sent. A draft that begins with a slash lists the
