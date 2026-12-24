@@ -15,7 +15,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
-	"google.golang.org/protobuf/proto"
 )
 
 // Store encapsulates all node-local session state behind typed aspect APIs.
@@ -107,7 +106,7 @@ type runBaseSnap struct {
 	stagedGen      uint64
 	stagedConv     *Conversation
 	stagedHint     HintSlot
-	stagedProvider *ProviderState
+	stagedProvider ProviderUpdate
 	stagedNames    AgentNames
 }
 
@@ -391,29 +390,9 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	}
 	rec.Conv = nextConv
 
-	// Provider: combine opts.Provider with any pre-commit stagedProvider.
+	// Provider: opts.Provider under what the run reported before the commit.
 	nextProv := opts.Provider.Clone()
-	if baseSnap.stagedProvider != nil {
-		sp := baseSnap.stagedProvider
-		if sp.Controls != nil {
-			nextProv.Controls = proto.CloneOf(sp.Controls)
-		}
-		if sp.Goal != nil {
-			nextProv.Goal = proto.CloneOf(sp.Goal)
-		}
-		if sp.FastMode {
-			nextProv.FastMode = true
-		}
-		if sp.Cols != 0 {
-			nextProv.Cols = sp.Cols
-		}
-		if sp.Rows != 0 {
-			nextProv.Rows = sp.Rows
-		}
-		if sp.Turns != 0 {
-			nextProv.Turns = sp.Turns
-		}
-	}
+	nextProv.applyUpdate(baseSnap.stagedProvider)
 	if prev != nil {
 		nextProv.Rev = prev.Provider.Rev + 1
 	} else {
@@ -948,19 +927,16 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	nextPersists := make(map[string]RunPersist, len(s.runs))
 	for id, r := range s.runs {
 		snap := runBaseSnap{
-			run:         r,
-			persist:     r.persist.Clone(),
-			stagedGen:   r.stagedGen,
-			stagedHint:  r.stagedHint.Clone(),
-			stagedNames: r.stagedNames,
+			run:            r,
+			persist:        r.persist.Clone(),
+			stagedGen:      r.stagedGen,
+			stagedHint:     r.stagedHint.Clone(),
+			stagedProvider: r.stagedProvider,
+			stagedNames:    r.stagedNames,
 		}
 		if r.stagedConv != nil {
 			c := r.stagedConv.Clone()
 			snap.stagedConv = &c
-		}
-		if r.stagedProvider != nil {
-			p := r.stagedProvider.Clone()
-			snap.stagedProvider = &p
 		}
 		baseRuns[id] = snap
 		nextPersists[id] = snap.persist.Clone()
@@ -1059,26 +1035,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 				nextRec.Restore.Hint = r.stagedHint.Hint.Clone()
 				nextRec.Restore.Rev++
 			}
-			if r.stagedProvider != nil {
-				sp := r.stagedProvider
-				if sp.Controls != nil {
-					nextRec.Provider.Controls = proto.CloneOf(sp.Controls)
-				}
-				if sp.Goal != nil {
-					nextRec.Provider.Goal = proto.CloneOf(sp.Goal)
-				}
-				if sp.FastMode {
-					nextRec.Provider.FastMode = true
-				}
-				if sp.Cols != 0 {
-					nextRec.Provider.Cols = sp.Cols
-				}
-				if sp.Rows != 0 {
-					nextRec.Provider.Rows = sp.Rows
-				}
-				if sp.Turns != 0 {
-					nextRec.Provider.Turns = sp.Turns
-				}
+			if nextRec.Provider.applyUpdate(r.stagedProvider) {
 				nextRec.Provider.Rev++
 			}
 			if r.stagedConv != nil {
@@ -1133,7 +1090,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 				upd.run.sess = upd.sess
 				upd.run.stagedConv = nil
 				upd.run.stagedHint = HintSlot{}
-				upd.run.stagedProvider = nil
+				upd.run.stagedProvider = ProviderUpdate{}
 				upd.run.stagedNames = AgentNames{}
 				if e := upd.run.exec; e != nil && !e.ended.Load() && ExecScope(e.scope.Load()) == ScopeBootstrap {
 					e.scope.Store(uint32(ScopeLive))
