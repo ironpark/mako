@@ -28,7 +28,7 @@ type stackTabDrag struct {
 // stackTabs draws a KindStack's tab strip identically to panelTabs when idle,
 // while letting the user drag any tab to reorder it within the stack, move it
 // to another stack, or drag it onto a stack's body to split top/bottom.
-// Third-party plugin tabs get a compact package glyph before the label, and
+// Third-party plugin tabs get their own compact glyph before the label, and
 // each tab carries a right-click context menu.
 func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ui.MenuEntry) ggui.Widget {
 	return ggui.View(chosen, func(current int) ggui.Widget {
@@ -42,7 +42,7 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			}
 			var content []ggui.Widget
 			if isThirdPartyPluginBlock(m, child.Block) {
-				content = append(content, icon("package").Size(12).Color(fg))
+				content = append(content, pluginIcon(blockIconName(m, child.Block)).Size(12).Color(fg))
 			}
 			if glyph := tabGlyph(child.Block, i == current); glyph != nil {
 				content = append(content, glyph)

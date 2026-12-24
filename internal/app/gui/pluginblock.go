@@ -659,7 +659,7 @@ func pluginUpdateShowsTree(u *protocol.BlockUpdate) bool {
 }
 
 // provenanceBadge renders the non-droppable provenance indicator for third-party
-// plugins (package glyph + plugin id chip with "Plugin · <id>" tooltip) and for
+// plugins (the plugin's glyph + plugin id chip with "Plugin · <id>" tooltip) and for
 // agent blocks (bot glyph + agent · session chip). Bundled first-party plugins
 // return nil.
 func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
@@ -669,7 +669,7 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 		}
 		tip := Tf("Plugin · %s", origin.plugin)
 		badge := widget.Row(
-			icon("package").Size(12).Color(skin.Muted),
+			pluginIcon(pluginIconName(m, origin.plugin)).Size(12).Color(skin.Muted),
 			chip(origin.plugin),
 		).Gap(4).Align(widget.AlignCenter)
 		return ui.Tooltip(widget.Semantics(badge, ggui.RoleGroup, tip), tip)
