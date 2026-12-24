@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,8 +17,9 @@ import (
 )
 
 // What of an agent a front-end may set, at its prompt, as the user would:
-// its permission mode, the key that moves it on pressed until the screen
-// names the mode; its model and effort, by its own commands.
+// its permission mode, the key that moves it on pressed until the agent
+// tells of the mode or its screen names it; its model and effort, through its
+// extension where that is connected (Setter), else by its own commands typed.
 
 // controls are what of the agent called name a front-end may set, nil for
 // nothing.
@@ -352,9 +354,53 @@ func (s *Session) SetOMPQueue(count uint32, revision uint64) {
 	s.changedLocked()
 }
 
-// ConfigureFastMode toggles fast mode on a running session using the agent's
-// slash command when its driver implements agent.FastMode.
-func (s *Session) ConfigureFastMode(enabled bool) error {
+// Setting is one of an agent's controls that its slash commands set.
+type Setting string
+
+const (
+	SettingModel  Setting = "model"
+	SettingEffort Setting = "effort"
+	SettingFast   Setting = "fast" // "on" or "off"
+)
+
+// Setter sets one of the agent's controls off its terminal, as its extension
+// does while it is connected: now is what the agent says the control stands
+// at after, "" when it does not say.
+type Setter func(setting Setting, value string) (now string, err error)
+
+// ErrTypeSetting is a Setter's answer that it left the control as it was and
+// the agent's command is to be typed instead.
+var ErrTypeSetting = errors.New("session: the setting is left to the terminal")
+
+// set sets the control setting to value through via, or by typing command
+// where via is nil or leaves it to that. It is what the control then stands
+// at.
+func (s *Session) set(via Setter, setting Setting, value, command string) (string, error) {
+	m, _ := registry.As[agent.Models](s.spec.Agent)
+	if via != nil {
+		var now string
+		var err error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			now, err = via(setting, value)
+		}()
+		// What runs the command asks what the command typed would ask.
+		confirmErr := s.confirm(m, done)
+		<-done
+		if !errors.Is(err, ErrTypeSetting) {
+			return cmp.Or(now, value), cmp.Or(err, confirmErr)
+		}
+	}
+	if err := s.Send(command, []byte{'\r'}); err != nil {
+		return "", err
+	}
+	return value, s.confirm(m, nil)
+}
+
+// ConfigureFastMode toggles fast mode on a running session, through via or
+// by the agent's slash command, when its driver implements agent.FastMode.
+func (s *Session) ConfigureFastMode(via Setter, enabled bool) error {
 	fm, ok := registry.As[agent.FastMode](s.spec.Agent)
 	if !ok {
 		return errors.New("the agent does not support fast mode")
@@ -363,13 +409,12 @@ func (s *Session) ConfigureFastMode(enabled bool) error {
 	if cmd == "" {
 		return errors.New("the agent does not support fast mode")
 	}
-	if err := s.Send(cmd, []byte{'\r'}); err != nil {
-		return err
+	value := "off"
+	if enabled {
+		value = "on"
 	}
-	if m, ok := registry.As[agent.Models](s.spec.Agent); ok {
-		if err := s.confirm(m); err != nil {
-			return err
-		}
+	if _, err := s.set(via, SettingFast, value, cmd); err != nil {
+		return err
 	}
 	s.ReportFastMode(enabled)
 	s.Report(&protocol.Usage{FastMode: new(enabled)})
@@ -396,8 +441,9 @@ func (s *Session) ConfigureOrchestrator(planner, executor string) error {
 	return nil
 }
 
-// Configure sets what of mode, model and effort is given.
-func (s *Session) Configure(mode, model, effort string) error {
+// Configure sets what of mode, model and effort is given, the last two
+// through via, or typed when it is nil.
+func (s *Session) Configure(via Setter, mode, model, effort string) error {
 	c := s.controls()
 	var reported protocol.Usage
 	if mode != "" {
@@ -410,50 +456,39 @@ func (s *Session) Configure(mode, model, effort string) error {
 		reported.PermissionMode = mode
 	}
 	m, _ := registry.As[agent.Models](s.spec.Agent)
-	set := func(value string, allowed func(string) bool, command func(agent.Models, string) string) error {
-		if value == "" {
-			return nil
+	// What was set before one that fails stands, and is reported.
+	defer func() {
+		if !reported.IsZero() {
+			s.Report(&reported)
 		}
-		if m == nil || !allowed(value) {
-			return fmt.Errorf("the agent takes no %q", value)
-		}
-		if err := s.Send(command(m, value), []byte{'\r'}); err != nil {
-			return err
-		}
-		return s.confirm(m)
-	}
+	}()
 	if model != "" {
-		offered := c.GetModels()
-		if err := set(model, func(v string) bool {
-			return slices.Contains(offered, v) || s.hasDynamicModelVariant(v)
-		}, agent.Models.ModelCommand); err != nil {
-			if !reported.IsZero() {
-				s.Report(&reported)
-			}
+		if m == nil || !slices.Contains(c.GetModels(), model) && !s.hasDynamicModelVariant(model) {
+			return fmt.Errorf("the agent takes no %q", model)
+		}
+		now, err := s.set(via, SettingModel, model, m.ModelCommand(model))
+		if err != nil {
 			return err
 		}
-		reported.Model = model
+		reported.Model = now
 	}
 	if effort != "" {
-		offered := c.GetEfforts()
-		if err := set(effort, func(v string) bool {
-			return slices.Contains(offered, v)
-		}, agent.Models.EffortCommand); err != nil {
-			if !reported.IsZero() {
-				s.Report(&reported)
-			}
+		if m == nil || !slices.Contains(c.GetEfforts(), effort) {
+			return fmt.Errorf("the agent takes no %q", effort)
+		}
+		now, err := s.set(via, SettingEffort, effort, m.EffortCommand(effort))
+		if err != nil {
 			return err
 		}
-		reported.Effort = effort
-	}
-	if !reported.IsZero() {
-		s.Report(&reported)
+		reported.Effort = now
 	}
 	return nil
 }
 
-// setMode presses the agent's resolved mode key, back at its prompt, until its
-// screen names mode, once round its modes at most. When mode cycling is
+// setMode presses the agent's resolved mode key, back at its prompt, until the
+// agent tells it is in mode (ReportMode) or, where it does not tell, its screen
+// names mode, once round its modes at most. The key is pressed only at a prompt
+// box: in a dialog it answers the dialog. When mode cycling is
 // explicitly unbound in the user's keymap, it falls back to the driver's slash
 // command for targetMode only when the prompt is idle and empty.
 func (s *Session) setMode(mode string) error {
@@ -476,11 +511,19 @@ func (s *Session) setMode(mode string) error {
 		if !ok {
 			return errors.New("session: exited")
 		}
-		switch m.ScreenMode(screen) {
-		case mode:
+		shown, told := m.ScreenMode(screen), s.told()
+		switch {
+		case cmp.Or(told, shown) == mode:
 			return nil
-		case "":
+		case shown == "":
 			return errors.New("the agent shows no mode now")
+		}
+		// moved waits for what was typed to move the mode on.
+		moved := func() bool {
+			if told != "" {
+				return s.awaitTold(told)
+			}
+			return s.awaitFoot(screen, seen)
 		}
 		if len(modeSteps) == 0 {
 			if !usedFallbackCmd && hasKeymap {
@@ -492,7 +535,7 @@ func (s *Session) setMode(mode string) error {
 					if err := s.Send(cmd, s.EncodeEnter()); err != nil {
 						return err
 					}
-					if !s.awaitFoot(screen, seen) {
+					if !moved() {
 						return errors.New("session: exited")
 					}
 					continue
@@ -503,7 +546,7 @@ func (s *Session) setMode(mode string) error {
 		if err := s.writeChordSteps(modeSteps, true); err != nil {
 			return err
 		}
-		if !s.awaitFoot(screen, seen) {
+		if !moved() {
 			return errors.New("session: exited")
 		}
 	}
@@ -722,9 +765,16 @@ func (s *Session) RunTUIAction(actionID string) error {
 const confirmWait = 1500 * time.Millisecond
 
 // confirm says yes to what the agent asks before it switches, if it asks
-// within a while of the command.
-func (s *Session) confirm(m agent.Models) error {
-	for deadline := time.Now().Add(confirmWait); time.Now().Before(deadline); time.Sleep(4 * recallPoll) {
+// before done, or for a nil done within a while of the command.
+func (s *Session) confirm(m agent.Models, done <-chan struct{}) error {
+	if m == nil {
+		return nil
+	}
+	var over <-chan time.Time
+	if done == nil {
+		over = time.After(confirmWait)
+	}
+	for {
 		screen, _, ok := s.recallScreen()
 		if !ok {
 			return errors.New("session: exited")
@@ -733,6 +783,12 @@ func (s *Session) confirm(m agent.Models) error {
 			_, err := s.Write(keys)
 			return err
 		}
+		select {
+		case <-done:
+			return nil
+		case <-over:
+			return nil
+		case <-time.After(4 * recallPoll):
+		}
 	}
-	return nil
 }

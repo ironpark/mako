@@ -808,7 +808,7 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 			return s.Info(), nil
 		}
 		if r.FastMode != nil {
-			if err := s.ConfigureFastMode(r.GetFastMode()); err != nil {
+			if err := s.ConfigureFastMode(d.modSetter(ctx, s), r.GetFastMode()); err != nil {
 				return nil, err
 			}
 		}
@@ -824,7 +824,7 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 			}
 		}
 		if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
-			if err := s.Configure(r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
+			if err := s.Configure(d.modSetter(ctx, s), r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
 				return nil, err
 			}
 			d.live.notifyChanged(s.ID())
@@ -1031,10 +1031,14 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 			return out, nil
 		}
 		list := commands.Commands(info.GetProject(), s.TranscriptEnv())
-		// Those the agent brings along, which its log alone names, read
-		// up to now.
-		d.refreshActivity(s)
-		list = withLogged(list, d.loggedCommands.of(s.ID(), info.GetAgent()))
+		if live, ok := d.liveCommands(reqCtx, s, list); ok {
+			list = live
+		} else {
+			// Those the agent brings along, which its log alone names,
+			// read up to now.
+			d.refreshActivity(s)
+			list = withLogged(list, d.loggedCommands.of(s.ID(), info.GetAgent()))
+		}
 		for _, c := range list {
 			out.Commands = append(out.Commands, &protocol.Command{Name: c.Name, Description: c.Description, Args: c.Args, Source: c.Source})
 		}

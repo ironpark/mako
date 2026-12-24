@@ -13,12 +13,16 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// hookEvents are the events mako hooks. Notification says when Claude asks
-// the user something.
+// hookEvents are the events mako hooks in every version. Notification says
+// when Claude asks the user something; PostToolUseFailure stands in for
+// PostToolUse when the tool failed; PostCompact says whether a compaction
+// ended within a turn.
 var hookEvents = []agent.HookEvent{
 	{Name: "SessionStart", Timeout: agent.HookTimeout}, {Name: "UserPromptSubmit", Timeout: agent.HookTimeout},
-	{Name: "PostToolUse", Timeout: agent.HookTimeout}, {Name: "PermissionRequest", Timeout: agent.ApprovalTimeout},
-	{Name: "Notification", Timeout: agent.HookTimeout}, {Name: "PreCompact", Timeout: agent.HookTimeout}, {Name: "Stop", Timeout: agent.HookTimeout},
+	{Name: "PostToolUse", Timeout: agent.HookTimeout}, {Name: "PostToolUseFailure", Timeout: agent.HookTimeout},
+	{Name: "PermissionRequest", Timeout: agent.ApprovalTimeout},
+	{Name: "Notification", Timeout: agent.HookTimeout}, {Name: "PreCompact", Timeout: agent.HookTimeout}, {Name: "PostCompact", Timeout: agent.HookTimeout},
+	{Name: "Stop", Timeout: agent.HookTimeout},
 	{Name: "SessionEnd", Timeout: agent.HookTimeout},
 	{Name: "SubagentStart", Timeout: agent.HookTimeout}, {Name: "SubagentStop", Timeout: agent.HookTimeout},
 	{Name: "StopFailure", Timeout: agent.HookTimeout},
@@ -314,6 +318,17 @@ func (a *Agent) DefaultModelEffort(l agent.Launch) (model, effort string) {
 // sets statusLine unless already configured; an unreadable --settings is left
 // untouched and WithHooks returns false.
 func (a *Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
+	return a.addHooks(l, hook, status, hookEvents)
+}
+
+// interruptEvents are the events of WithInterruptHook.
+var interruptEvents = []agent.HookEvent{{Name: "Interrupt", Timeout: agent.HookTimeout}}
+
+func (a *Agent) WithInterruptHook(l *agent.Launch, hook string) bool {
+	return a.addHooks(l, hook, "", interruptEvents)
+}
+
+func (a *Agent) addHooks(l *agent.Launch, hook, status string, events []agent.HookEvent) bool {
 	type handler struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
@@ -323,7 +338,7 @@ func (a *Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
 		Hooks []handler `json:"hooks"`
 	}
 	makoHooks := map[string][]matcher{}
-	for _, e := range hookEvents {
+	for _, e := range events {
 		h := handler{Type: "command", Command: hook}
 		if e.Timeout != agent.HookTimeout {
 			h.Timeout = e.Timeout
@@ -623,9 +638,12 @@ func loadSettingsJSONClassified(raw string, env map[string]string, workDir strin
 	return doc, ""
 }
 
-// hookInput extends agent.HookInput with Claude-specific StopFailure fields.
+// hookInput extends agent.HookInput with the fields of Claude's own events.
 type hookInput struct {
 	agent.HookInput
+	Source               string          `json:"source"`       // SessionStart: startup, resume, clear, compact
+	Trigger              string          `json:"trigger"`      // PostCompact: manual, auto
+	IsInterrupt          bool            `json:"is_interrupt"` // PostToolUseFailure
 	Error                string          `json:"error"`
 	ErrorType            string          `json:"error_type"`
 	ErrorMessage         string          `json:"error_message"`
@@ -634,7 +652,8 @@ type hookInput struct {
 }
 
 // Event also reads a Notification, by which Claude says it asks the user
-// something, and StopFailure, which may report a provider authentication error.
+// something, StopFailure, which may report a provider authentication error,
+// Interrupt, and how a tool that failed and a compaction ended.
 func (*Agent) Event(input []byte) (agent.Event, bool) {
 	var in hookInput
 	if json.Unmarshal(input, &in) != nil || in.Event == "" {
@@ -650,6 +669,29 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 			return agent.Event{Kind: agent.ChildStopped, SessionID: in.SessionID, AgentID: in.AgentID}, true
 		}
 		return agent.Event{}, false
+	}
+	switch in.Event {
+	case "SessionStart":
+		// Compacting restarts the session's context, not its conversation,
+		// and within a turn as often as not: PostCompact, right after, says
+		// which.
+		if in.Source == "compact" {
+			return agent.Event{}, false
+		}
+	case "PostCompact":
+		kind := agent.Idle
+		if in.Trigger == "auto" {
+			kind = agent.ToolDone // the turn it made room for goes on
+		}
+		return agent.Event{Kind: kind, SessionID: in.SessionID}, true
+	case "PostToolUseFailure":
+		// One stopped with its turn says nothing the turn's end does not.
+		if in.IsInterrupt {
+			return agent.Event{}, false
+		}
+		return agent.Event{Kind: agent.ToolDone, SessionID: in.SessionID, Tool: in.Tool}, true
+	case "Interrupt":
+		return agent.Event{Kind: agent.Interrupted, SessionID: in.SessionID}, true
 	}
 	if in.Event == "Notification" {
 		if in.NotificationType == "idle_prompt" {

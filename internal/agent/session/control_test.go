@@ -276,15 +276,15 @@ func TestDynamicModelsControlsConfigureAndExit(t *testing.T) {
 	}
 	live.SetDynamicModelVariants([]string{"gemini-4-neon-high"})
 	live.SetDynamicModels([]string{"gemini-4-neon"})
-	if err := live.Configure("", "gemini-4-neon", ""); err != nil {
+	if err := live.Configure(nil, "", "gemini-4-neon", ""); err != nil {
 		live.Close()
 		t.Fatalf("Configure base dynamic model failed: %v", err)
 	}
-	if err := live.Configure("", "gemini-4-neon-high", ""); err != nil {
+	if err := live.Configure(nil, "", "gemini-4-neon-high", ""); err != nil {
 		live.Close()
 		t.Fatalf("Configure variant dynamic model failed: %v", err)
 	}
-	if err := live.Configure("", "gemini-4-neon-bogus", ""); err == nil {
+	if err := live.Configure(nil, "", "gemini-4-neon-bogus", ""); err == nil {
 		live.Close()
 		t.Fatal("Configure accepted unknown dynamic model")
 	}
@@ -309,13 +309,13 @@ func TestConfigureRejectsNonModelAgentWithoutPanic(t *testing.T) {
 				state: protocol.StateRunning,
 				spec:  Spec{ID: agentName + "-nomodel", Agent: agentName},
 			}
-			if err := s.Configure("", "gpt-5.4", ""); err == nil {
+			if err := s.Configure(nil, "", "gpt-5.4", ""); err == nil {
 				t.Fatalf("%s: Configure(model) succeeded, want error", agentName)
 			}
-			if err := s.Configure("", "", "high"); err == nil {
+			if err := s.Configure(nil, "", "", "high"); err == nil {
 				t.Fatalf("%s: Configure(effort) succeeded, want error", agentName)
 			}
-			if err := s.Configure("auto", "", ""); err == nil {
+			if err := s.Configure(nil, "auto", "", ""); err == nil {
 				t.Fatalf("%s: Configure(mode) succeeded, want error", agentName)
 			}
 		})

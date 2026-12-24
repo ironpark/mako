@@ -72,6 +72,9 @@ const (
 	ProbeLiveReplies = "live_replies"
 	// ProbeSettingsFlag checks whether a CLI accepts `--settings`.
 	ProbeSettingsFlag = "settings_flag"
+	// ProbeInterruptHook checks whether a CLI knows the hook event
+	// InterruptHooks registers.
+	ProbeInterruptHook = "interrupt_hook"
 	// ProbePreToolHooks checks whether agy's CLI meets the minimum version
 	// (>= 1.5.25) required for Mako's PreToolUse hook contract.
 	ProbePreToolHooks = "pretool_hooks"

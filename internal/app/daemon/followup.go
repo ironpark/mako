@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
@@ -75,8 +74,7 @@ func (d *Daemon) withFollowUpKeys(l *agent.Launch, agentName string) {
 }
 
 type liveFollowUpReq struct {
-	Session string `json:"session"`
-	Token   string `json:"token"`
+	liveAuth
 	// Other is whether the prompt was sent with the agent's second submit
 	// key, which does the opposite of the setting.
 	Other bool `json:"other,omitempty"`
@@ -87,16 +85,8 @@ type liveFollowUpResp struct {
 }
 
 func (d *Daemon) serveLiveFollowUp(w http.ResponseWriter, r *http.Request) {
-	var req liveFollowUpReq
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-		http.Error(w, "a follow-up request", http.StatusBadRequest)
-		return
-	}
-	if d.liveSession(w, req.Session) == nil {
-		return
-	}
-	if !d.liveProven(req.Session, req.Token) {
-		http.Error(w, "not this session's", http.StatusForbidden)
+	req, _, ok := liveRequest[liveFollowUpReq](d, w, r, liveRequestLimit, "a follow-up request")
+	if !ok {
 		return
 	}
 	var resp liveFollowUpResp
@@ -107,6 +97,5 @@ func (d *Daemon) serveLiveFollowUp(w http.ResponseWriter, r *http.Request) {
 	default:
 		resp.Queue = d.queuesFollowUps() != req.Other
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	writeLiveJSON(w, resp)
 }

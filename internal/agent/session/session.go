@@ -282,6 +282,8 @@ type Session struct {
 	// last said of its live state (model, effort, permission mode, fast mode,
 	// window, cost, limits); guarded by mu.
 	reported             *protocol.Usage
+	toldMode             string // the permission mode the agent itself tells (ReportMode), "" for none
+	toldModeSeq          int64
 	transcriptUsageInit  bool
 	lastTranscriptModel  string
 	lastTranscriptEffort string
@@ -1103,6 +1105,9 @@ func (s *Session) Report(u *protocol.Usage) {
 	prevLimits := slices.Clone(s.reported.GetLimits())
 
 	s.reported.Apply(u)
+	if s.toldMode != "" {
+		s.reported.PermissionMode = s.toldMode
+	}
 	if u != nil && u.FastMode != nil && s.state != protocol.StateExited && s.fastMode != *u.FastMode {
 		s.fastMode = *u.FastMode
 		s.changedLocked()
@@ -1172,8 +1177,10 @@ func (s *Session) SyncTranscriptUsage(u *protocol.Usage) {
 	}
 	if pm := u.GetPermissionMode(); pm != "" && pm != s.lastTranscriptMode {
 		s.lastTranscriptMode = pm
-		ensureReported()
-		s.reported.PermissionMode = pm
+		if s.toldMode == "" {
+			ensureReported()
+			s.reported.PermissionMode = pm
+		}
 	}
 	if u.FastMode != nil && (s.lastTranscriptFast == nil || *s.lastTranscriptFast != *u.FastMode) {
 		s.lastTranscriptFast = new(*u.FastMode)

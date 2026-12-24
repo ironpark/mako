@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -24,27 +23,37 @@ func livePostJSON(ctx context.Context, h http.HandlerFunc, body any) *httptest.R
 	return w
 }
 
-func sideForkAsks(d *Daemon, session string) int {
-	d.sideForks.mu.Lock()
-	defer d.sideForks.mu.Unlock()
-	return len(d.sideForks.asks[session])
-}
-
-// sideForkMod polls d for session's side questions as the mod does, and
-// answers each with reply, until ctx ends. The prompts it was handed go to
-// prompts.
-func sideForkMod(ctx context.Context, d *Daemon, session string, prompts chan<- string, reply func(prompt string) sideForkReply) {
-	token := d.liveToken(session)
+// runMod is session's mod until ctx ends: it polls d and carries out each
+// request with do.
+func runMod(ctx context.Context, d *Daemon, session string, do func(modRequest) modReply) {
+	auth := liveAuth{session, d.liveToken(session)}
+	var after uint64
 	for ctx.Err() == nil {
-		w := livePostJSON(ctx, d.serveLiveSidePoll, liveSidePollReq{Session: session, Token: token, WaitSeconds: 1})
-		var ask liveSidePollResp
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &ask) != nil || ask.ID == 0 {
+		w := livePostJSON(ctx, d.serveLivePoll, livePollReq{liveAuth: auth, AfterRequest: after, WaitSeconds: 1})
+		var resp livePollResp
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
 			continue
 		}
-		prompts <- ask.Prompt
-		r := reply(ask.Prompt)
-		livePostJSON(ctx, d.serveLiveSideAnswer, liveSideAnswerReq{Session: session, Token: token, ID: ask.ID, Text: r.Text, Reason: r.Reason})
+		for _, r := range resp.Requests {
+			after = r.ID
+			livePostJSON(ctx, d.serveLiveReply, liveReplyReq{liveAuth: auth, modReply: do(r), ID: r.ID})
+		}
 	}
+}
+
+// startMod is runMod, connected as it returns, until stop does.
+func startMod(t *testing.T, d *Daemon, session string, do func(modRequest) modReply) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runMod(ctx, d, session, do)
+	}()
+	stop = func() { cancel(); <-done }
+	t.Cleanup(stop)
+	waitFor(t, "the mod never connected", func() bool { return d.mods.connected(session) })
+	return stop
 }
 
 // startSideForkSession starts a claude session whose screen shows a dialog
@@ -92,16 +101,11 @@ func TestAskSideQuestionForkAnswersOffTheTerminal(t *testing.T) {
 		t.Fatal("a side question with no mod and a dialog on screen was answered")
 	}
 
-	modCtx, stopMod := context.WithCancel(t.Context())
-	defer stopMod()
 	prompts := make(chan string, 4)
-	go sideForkMod(modCtx, d, s.ID(), prompts, func(string) sideForkReply {
-		return sideForkReply{Text: "  retry.go owns it.\n"}
+	startMod(t, d, s.ID(), func(r modRequest) modReply {
+		prompts <- r.Prompt
+		return modReply{Text: "  retry.go owns it.\n"}
 	})
-	deadline := time.Now().Add(3 * time.Second)
-	for !d.sideForks.listening(s.ID()) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
 
 	res, err := cli.AskSideQuestion(ctx, &protocol.AskSideQuestion{
 		NodeId:    d.config().NodeID,
@@ -131,99 +135,16 @@ func TestAskSideQuestionForkAnswersOffTheTerminal(t *testing.T) {
 }
 
 func TestAskSideQuestionForkFallsThrough(t *testing.T) {
-	origPickup, origGrace := sideForkPickup, sideForkPollGrace
-	sideForkPickup, sideForkPollGrace = 80*time.Millisecond, 2*time.Second
-	t.Cleanup(func() { sideForkPickup, sideForkPollGrace = origPickup, origGrace })
-
 	d, _ := startTestDaemonForGoal(t)
 	s := startSideForkSession(t, d, "claude-side-fork-through")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 
 	// No mod: not asked this way, at once.
-	if _, ok, err := d.askSideQuestionFork(ctx, s.ID(), nil, "q"); ok || err != nil {
+	if _, ok, err := d.askSideQuestionFork(t.Context(), s.ID(), nil, "q"); ok || err != nil {
 		t.Fatalf("with no mod: ok=%v err=%v, want neither", ok, err)
 	}
-
 	// A mod whose fork has no reply: asked another way.
-	modCtx, stopMod := context.WithCancel(t.Context())
-	prompts := make(chan string, 4)
-	modDone := make(chan struct{})
-	go func() {
-		defer close(modDone)
-		sideForkMod(modCtx, d, s.ID(), prompts, func(string) sideForkReply {
-			return sideForkReply{Reason: "nothing-to-fork"}
-		})
-	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for !d.sideForks.listening(s.ID()) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if _, ok, err := d.askSideQuestionFork(ctx, s.ID(), nil, "q"); ok || err != nil {
+	startMod(t, d, s.ID(), func(modRequest) modReply { return modReply{Reason: "nothing-to-fork"} })
+	if _, ok, err := d.askSideQuestionFork(t.Context(), s.ID(), nil, "q"); ok || err != nil {
 		t.Fatalf("a fork with nothing to fork: ok=%v err=%v, want neither", ok, err)
-	}
-	if _, err := d.sideForks.ask(ctx, s.ID(), "q"); !errors.Is(err, sideForkRefusal("nothing-to-fork")) {
-		t.Fatalf("ask = %v, want the mod's reason", err)
-	}
-
-	// A mod that polled a moment ago and is gone: given up on once nobody
-	// takes the question.
-	stopMod()
-	<-modDone
-	if !d.sideForks.listening(s.ID()) {
-		t.Fatal("a mod between two polls is not taken to be listening")
-	}
-	started := time.Now()
-	if _, err := d.sideForks.ask(ctx, s.ID(), "q"); !errors.Is(err, errSideForkUnavailable) {
-		t.Fatalf("ask with nobody polling = %v, want errSideForkUnavailable", err)
-	}
-	if took := time.Since(started); took > 2*time.Second {
-		t.Fatalf("gave up after %v, want about the pickup wait", took)
-	}
-	if n := sideForkAsks(d, s.ID()); n != 0 {
-		t.Fatalf("%d questions still wait on the mod", n)
-	}
-}
-
-func TestSideForkHandlersProveTheSession(t *testing.T) {
-	d, _ := startTestDaemonForGoal(t)
-	s := startSideForkSession(t, d, "claude-side-fork-auth")
-	ctx := t.Context()
-
-	if w := livePostJSON(ctx, d.serveLiveSidePoll, liveSidePollReq{Session: s.ID(), Token: "not-it", WaitSeconds: -1}); w.Code != http.StatusForbidden {
-		t.Fatalf("poll with another's token = %d, want 403", w.Code)
-	}
-	if w := livePostJSON(ctx, d.serveLiveSidePoll, liveSidePollReq{Session: "no-such", Token: d.liveToken("no-such"), WaitSeconds: -1}); w.Code != http.StatusNotFound {
-		t.Fatalf("poll for no session = %d, want 404", w.Code)
-	}
-	if w := livePostJSON(ctx, d.serveLiveSideAnswer, liveSideAnswerReq{Session: s.ID(), Token: "not-it", ID: 1, Text: "x"}); w.Code != http.StatusForbidden {
-		t.Fatalf("answer with another's token = %d, want 403", w.Code)
-	}
-	// An answer to a question nobody waits on any more.
-	if w := livePostJSON(ctx, d.serveLiveSideAnswer, liveSideAnswerReq{Session: s.ID(), Token: d.liveToken(s.ID()), ID: 99, Text: "x"}); w.Code != http.StatusGone {
-		t.Fatalf("answer to no question = %d, want 410", w.Code)
-	}
-	// A poll that finds nothing says so, and leaves the mod listening.
-	w := livePostJSON(ctx, d.serveLiveSidePoll, liveSidePollReq{Session: s.ID(), Token: d.liveToken(s.ID()), WaitSeconds: -1})
-	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
-		t.Fatalf("empty poll = %d %q, want 200 {}", w.Code, w.Body.String())
-	}
-	if !d.sideForks.listening(s.ID()) {
-		t.Fatal("the session's mod is not taken to be listening after its poll")
-	}
-
-	// A question the asker gave up on is not handed out after.
-	askCtx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { _, err := d.sideForks.ask(askCtx, s.ID(), "q"); done <- err }()
-	for sideForkAsks(d, s.ID()) == 0 {
-		time.Sleep(5 * time.Millisecond)
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("ask = %v, want cancelled", err)
-	}
-	if a := d.sideForks.next(ctx, s.ID(), 0); a != nil {
-		t.Fatalf("a question given up on was handed out: %q", a.prompt)
 	}
 }

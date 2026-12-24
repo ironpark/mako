@@ -295,14 +295,14 @@ done`
 			time.Sleep(15 * time.Millisecond)
 		}
 
-		if err := s.Configure("acceptEdits", "", ""); err == nil {
+		if err := s.Configure(nil, "acceptEdits", "", ""); err == nil {
 			t.Fatal("expected Configure(acceptEdits) to fail when shift+tab is unbound")
 		}
 		if raw, _ := os.ReadFile(outFile); len(raw) != 0 {
 			t.Fatalf("unbound Configure(acceptEdits) wrote unexpected PTY bytes: %q", raw)
 		}
 
-		if err := s.Configure("plan", "", ""); err != nil {
+		if err := s.Configure(nil, "plan", "", ""); err != nil {
 			t.Fatalf("Configure(plan) fallback failed: %v", err)
 		}
 		raw, _ := os.ReadFile(outFile)
@@ -363,11 +363,11 @@ done`
 			time.Sleep(15 * time.Millisecond)
 		}
 
-		if err := s.Configure("plan", "", ""); err != nil {
+		if err := s.Configure(nil, "plan", "", ""); err != nil {
 			t.Fatalf("pure-TUI Codex Configure(plan) failed: %v", err)
 		}
 		// Toggling back to "default" under [read-only] sandbox must succeed cleanly without looping 4x!
-		if err := s.Configure("default", "", ""); err != nil {
+		if err := s.Configure(nil, "default", "", ""); err != nil {
 			t.Fatalf("pure-TUI Codex Configure(default) under [read-only] failed: %v", err)
 		}
 	})

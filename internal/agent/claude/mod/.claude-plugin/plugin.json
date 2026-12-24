@@ -1,5 +1,6 @@
 {
   "name": "mako-live",
-  "version": "1.4.0",
-  "description": "Streams replies and prompt suggestions to the mako daemon, delivers incoming Mako agent messages natively into the Claude Code session, answers Mako's side questions over the session's own conversation, and queues follow-ups for the next turn when Mako is set to."
+  "version": "1.5.0",
+  "description": "Links the session with the mako daemon: streams replies and prompt suggestions, tells its permission mode and turns, delivers incoming Mako agent messages, answers side questions over the session's own conversation, sets its model and effort, lists its slash commands, and queues follow-ups for the next turn when Mako is set to.",
+  "types": "./types/index.d.ts"
 }

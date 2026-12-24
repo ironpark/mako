@@ -1,25 +1,23 @@
 import type { Register } from 'claude-code'
 
-// mako's Claude Code mod:
-// 1. Live chat: streams each step of a turn (main conversation and subagents)
-//    to the mako daemon over MAKO_LIVE_SOCKET.
-// 2. Native agent messaging: long-polls the daemon over MAKO_LIVE_SOCKET for
-//    incoming Mako teammate messages/notes/window events, delivers them in
-//    strict FIFO order via $.prompt.submit, and acknowledges each batch only
-//    after delivery succeeds (retrying on turn.complete if interrupted).
-// 3. Live subagent status bar ($.ui.status) and /mako status command.
-// 5. Side questions: long-polls the daemon over MAKO_LIVE_SOCKET for a side
-//    question asked in Mako, answers it with $.model.fork (a reply over the
-//    session's own conversation that calls no tool and is not added to it,
-//    as /btw's is), and posts the answer back. Nothing is typed at the
-//    prompt, so it is answered whatever the terminal shows.
-// 4. Prompt suggestion forwarding: observes prompt.suggest and forwards
-//    Claude Code's inline ghost text suggestions to Mako's composer, clearing
-//    them on prompt.submit and turn.start.
-
+// mako's Claude Code mod. All of it goes over MAKO_LIVE_SOCKET:
+//
+// 1. Live chat: streams each step of a turn, the main conversation's and
+//    subagents', as it is written (/live).
+// 2. The link: one long poll (/poll) that brings what the daemon has for the
+//    session. Messages of other agents are handed to Claude in order through
+//    $.prompt.submit, each batch acknowledged only once it went in (/messages/
+//    ack). Requests are carried out and replied to (/reply): a side question,
+//    answered by $.model.fork off the conversation, as /btw's is; a control to
+//    set; the slash commands to list. Each poll names the last message and
+//    request taken, so one cut short loses nothing and nothing comes twice.
+// 3. How the session stands, the permission mode and whether a turn runs,
+//    told as it changes (/state) and again with every poll.
+// 4. The status bar's count of subagents, and the /mako command.
+// 5. Prompt suggestions, forwarded to Mako's composer (/suggestion).
 // 6. Follow-ups: a prompt typed while a turn runs goes into that turn, even
 //    with Claude Code's own queue key. Mako's follow-up setting may have it
-//    held for the next turn instead, which this does.
+//    held for the next turn instead, which this does (/follow-up).
 
 // The pieces gathered between sends, at most this long apart.
 const BATCH_MS = 60
@@ -30,22 +28,42 @@ const POLL_WAIT_SECONDS = 20
 // Retry backoff after a transient transport error.
 const POLL_ERROR_MS = 2000
 
+// Between one poll and the next.
+const POLL_GAP_MS = 50
+
 // A piece: text, the start of a thinking block (its words stay here), a
 // tool call begun, or a piece of the call's arguments as JSON.
 type Piece = { k: 'text' | 'thinking' | 'tool' | 'input'; i: number; t?: string; n?: string }
 
 type PollResponse = {
-  has_messages?: boolean
-  last_id?: number
-  count?: number
-  prompt?: string
-  summary?: string
   child_status?: string
+  message?: { last_id: number; prompt: string; summary?: string }
+  requests?: Request[]
 }
 
-type SidePollResponse = {
-  id?: number
-  prompt?: string
+// Request is what the daemon asks for. It may come again to a later load of
+// this mod, so doing one twice must do no harm.
+type Request =
+  | { id: number; kind: 'fork'; prompt: string }
+  | { id: number; kind: 'set'; setting: 'model' | 'effort' | 'fast'; value: string }
+  | { id: number; kind: 'commands' }
+
+// Reply is what came of a request: text, or the reason there is none. type
+// says a setting was left alone, for the daemon to type its command.
+type Reply = {
+  text?: string
+  reason?: string
+  type?: true
+  commands?: { name: string; description?: string; source?: string; plugin?: string }[]
+}
+
+// SessionState is how the session stands, each part with when it became so,
+// in microseconds and never twice the same.
+type SessionState = {
+  mode?: string
+  mode_at?: number
+  turn?: 'running' | 'aborted' | 'ended'
+  turn_at?: number
 }
 
 type FollowUpResponse = {
@@ -66,18 +84,21 @@ type PendingDelivery = {
 
 type Creds = { session: string; socket: string; token: string }
 
-let pollStopped = false
-let pollRunning = false
-let submittedThrough = 0
-let pollTimer: { cancel(): void } | null = null
+let liveCreds: Creds | null = null
+// linked is whether the poll loop runs: from the first session.start until
+// the daemon knows the session no more. /clear ends a session and starts
+// none, and the loop goes on through it.
+let linked = false
+// The last message and request taken off the polls.
+let messageCursor = 0
+let requestCursor = 0
 let deliverQueue: PendingDelivery[] = []
 let delivering = false
 let waitingForTurnComplete = false
 let lastChildStatus = ''
-let liveCreds: Creds | null = null
-let sidePollStopped = false
-let sidePollRunning = false
-let sidePollTimer: { cancel(): void } | null = null
+const sessionState: SessionState = {}
+let stateQueue: Promise<unknown> = Promise.resolve()
+let lastStamp = 0
 // Suggestion updates go out one at a time, in order, so a clear sent as a
 // turn starts can never land before the suggestion it replaces.
 let suggestionQueue: Promise<unknown> = Promise.resolve()
@@ -88,132 +109,20 @@ let lastSuggestion: string | null = ''
 // suggestion offered before one of them is not sent after it.
 let suggestionGen = 0
 
-// Pure-TS UTF-8 + FIPS 180-4 SHA-256 returning the first 16 bytes (32 lowercase
-// hex chars), matching Go's liveTokenFile(run, session).
-const SHA256_K = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]
-
-function utf8Bytes(s: string): number[] {
-  const out: number[] = []
-  for (let i = 0; i < s.length; i++) {
-    let cp = s.charCodeAt(i)
-    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
-      const lo = s.charCodeAt(i + 1)
-      if (lo >= 0xdc00 && lo <= 0xdfff) {
-        cp = ((cp - 0xd800) << 10) + (lo - 0xdc00) + 0x10000
-        i++
-      }
-    }
-    if (cp < 0x80) {
-      out.push(cp)
-    } else if (cp < 0x800) {
-      out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f))
-    } else if (cp < 0x10000) {
-      out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f))
-    } else {
-      out.push(
-        0xf0 | (cp >> 18),
-        0x80 | ((cp >> 12) & 0x3f),
-        0x80 | ((cp >> 6) & 0x3f),
-        0x80 | (cp & 0x3f),
-      )
-    }
-  }
-  return out
+// sha256Hex16 is the first 16 bytes of input's SHA-256 in hex, as Go's
+// liveTokenFile names a session's token file.
+async function sha256Hex16(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return Array.from(new Uint8Array(digest, 0, 16), b => b.toString(16).padStart(2, '0')).join('')
 }
 
-function sha256Hex16(input: string): string {
-  const bytes = utf8Bytes(input)
-  const bitLen = bytes.length * 8
-  bytes.push(0x80)
-  while (bytes.length % 64 !== 56) {
-    bytes.push(0)
-  }
-  const hiLen = Math.floor(bitLen / 0x100000000)
-  const loLen = bitLen >>> 0
-  bytes.push(
-    (hiLen >>> 24) & 0xff,
-    (hiLen >>> 16) & 0xff,
-    (hiLen >>> 8) & 0xff,
-    hiLen & 0xff,
-    (loLen >>> 24) & 0xff,
-    (loLen >>> 16) & 0xff,
-    (loLen >>> 8) & 0xff,
-    loLen & 0xff,
-  )
-
-  let h0 = 0x6a09e667
-  let h1 = 0xbb67ae85
-  let h2 = 0x3c6ef372
-  let h3 = 0xa54ff53a
-  let h4 = 0x510e527f
-  let h5 = 0x9b05688c
-  let h6 = 0x1f83d9ab
-  let h7 = 0x5be0cd19
-  const w = new Int32Array(64)
-
-  for (let off = 0; off < bytes.length; off += 64) {
-    for (let i = 0; i < 16; i++) {
-      const j = off + i * 4
-      w[i] = (bytes[j]! << 24) | (bytes[j + 1]! << 16) | (bytes[j + 2]! << 8) | bytes[j + 3]!
-    }
-    for (let i = 16; i < 64; i++) {
-      const s0 = ((w[i - 15]! >>> 7) | (w[i - 15]! << 25)) ^ ((w[i - 15]! >>> 18) | (w[i - 15]! << 14)) ^ (w[i - 15]! >>> 3)
-      const s1 = ((w[i - 2]! >>> 17) | (w[i - 2]! << 15)) ^ ((w[i - 2]! >>> 19) | (w[i - 2]! << 13)) ^ (w[i - 2]! >>> 10)
-      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) | 0
-    }
-    let a = h0
-    let b = h1
-    let c = h2
-    let d = h3
-    let e = h4
-    let f = h5
-    let g = h6
-    let h = h7
-    for (let i = 0; i < 64; i++) {
-      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))
-      const ch = (e & f) ^ (~e & g)
-      const t1 = (h + S1 + ch + SHA256_K[i]! + w[i]!) | 0
-      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))
-      const maj = (a & b) ^ (a & c) ^ (b & c)
-      const t2 = (S0 + maj) | 0
-      h = g
-      g = f
-      f = e
-      e = (d + t1) | 0
-      d = c
-      c = b
-      b = a
-      a = (t1 + t2) | 0
-    }
-    h0 = (h0 + a) | 0
-    h1 = (h1 + b) | 0
-    h2 = (h2 + c) | 0
-    h3 = (h3 + d) | 0
-    h4 = (h4 + e) | 0
-    h5 = (h5 + f) | 0
-    h6 = (h6 + g) | 0
-    h7 = (h7 + h) | 0
-  }
-
-  return [h0, h1, h2, h3].map(v => (v >>> 0).toString(16).padStart(8, '0')).join('')
-}
-
-function liveTokenPath(socket: string, session: string): string {
+async function liveTokenPath(socket: string, session: string): Promise<string> {
   const sep = Math.max(socket.lastIndexOf('/'), socket.lastIndexOf('\\'))
   if (sep < 0) {
     return ''
   }
   const join = socket[sep]!
-  return `${socket.slice(0, sep)}${join}live-tokens${join}${sha256Hex16(session)}`
+  return `${socket.slice(0, sep)}${join}live-tokens${join}${await sha256Hex16(session)}`
 }
 
 async function readCreds($: any): Promise<Creds | null> {
@@ -224,7 +133,7 @@ async function readCreds($: any): Promise<Creds | null> {
   }
   let token = await $.env.get('MAKO_LIVE_TOKEN')
   if (!token) {
-    const tokenPath = liveTokenPath(socket, session)
+    const tokenPath = await liveTokenPath(socket, session)
     if (tokenPath) {
       try {
         token = (await $.fs.read(tokenPath)).trim()
@@ -258,24 +167,38 @@ function updateChildStatus($: any, nextStatus: string) {
   }
 }
 
-// postSuggestion sends text as the session's suggestion, reporting whether
-// the daemon took it.
-async function postSuggestion($: any, creds: Creds, text: string): Promise<boolean> {
+// post sends body to the daemon as the session's own; null when the daemon
+// cannot be reached.
+async function post($: any, creds: Creds, path: string, body: object): Promise<any | null> {
   try {
-    const res = await $.http.fetch('http://mako/suggestion', {
+    return await $.http.fetch(`http://mako${path}`, {
       method: 'POST',
-      body: JSON.stringify({
-        session: creds.session,
-        token: creds.token,
-        text,
-      }),
+      body: JSON.stringify({ session: creds.session, token: creds.token, ...body }),
       socketPath: creds.socket,
     })
-    return !!res?.ok
   } catch {
-    // Non-fatal if the daemon socket is temporarily unreachable.
-    return false
+    return null
   }
+}
+
+// tellState records what of the session's state changed and tells the daemon,
+// one change at a time and in order. One that does not arrive goes with the
+// next poll.
+function tellState($: any, change: Pick<SessionState, 'mode' | 'turn'>) {
+  lastStamp = Math.max(Date.now() * 1000, lastStamp + 1)
+  if (change.mode) {
+    Object.assign(sessionState, { mode: change.mode, mode_at: lastStamp })
+  }
+  if (change.turn) {
+    Object.assign(sessionState, { turn: change.turn, turn_at: lastStamp })
+  }
+  const state = { ...sessionState }
+  stateQueue = stateQueue.then(async () => {
+    const creds = await currentCreds($)
+    if (creds) {
+      await post($, creds, '/state', state)
+    }
+  })
 }
 
 // setSuggestion queues text, "" to clear, as the session's suggestion,
@@ -286,7 +209,7 @@ function setSuggestion($: any, creds: Creds, text: string) {
   }
   lastSuggestion = text
   suggestionQueue = suggestionQueue.then(async () => {
-    if (!(await postSuggestion($, creds, text)) && lastSuggestion === text) {
+    if (!(await post($, creds, '/suggestion', { text }))?.ok && lastSuggestion === text) {
       lastSuggestion = null
     }
   })
@@ -296,10 +219,8 @@ function setSuggestion($: any, creds: Creds, text: string) {
 // a Mako session or they cannot be read: a hook that gates the prompt must
 // not fail for want of them.
 async function currentCreds($: any): Promise<Creds | null> {
-  if (liveCreds) {
-    return liveCreds
-  }
-  return readCreds($).catch(() => null)
+  liveCreds ??= await readCreds($).catch(() => null)
+  return liveCreds
 }
 
 // clearSuggestion clears the session's suggestion as a prompt goes in or a
@@ -312,29 +233,33 @@ async function clearSuggestion($: any) {
   }
 }
 
-async function ackMessages($: any, creds: Creds, ackThrough: number) {
+// handedOver is the last message handed to the session, kept by the engine so
+// that it outlives this load of the mod: a prompt the last load submitted and
+// did not hear of again still goes in, and is not to be submitted twice.
+async function handedOver($: any): Promise<number> {
   try {
-    await $.http.fetch('http://mako/messages/ack', {
-      method: 'POST',
-      body: JSON.stringify({
-        session: creds.session,
-        token: creds.token,
-        ack_through: ackThrough,
-      }),
-      socketPath: creds.socket,
-    })
+    const { value } = await $.state.get({ plugin: 'mako-live', key: 'handedOver' })
+    return typeof value === 'number' ? value : 0
   } catch {
-    // Daemon will keep it unacknowledged if unreachable.
+    return 0
+  }
+}
+
+async function setHandedOver($: any, id: number) {
+  try {
+    await $.state.set({ plugin: 'mako-live', key: 'handedOver' }, id)
+  } catch {
+    // Without it, a reload while a message waits its turn delivers it again.
   }
 }
 
 async function drainDeliveries($: any, creds: Creds) {
-  if (delivering || waitingForTurnComplete || pollStopped) {
+  if (delivering || waitingForTurnComplete) {
     return
   }
   delivering = true
   try {
-    while (!pollStopped && !waitingForTurnComplete && deliverQueue.length > 0) {
+    while (!waitingForTurnComplete && deliverQueue.length > 0) {
       const head = deliverQueue[0]
       if (!head) {
         break
@@ -347,6 +272,8 @@ async function drainDeliveries($: any, creds: Creds) {
           // Non-interactive surface or unavailable toast.
         }
       }
+      const before = await handedOver($)
+      await setHandedOver($, head.lastId)
       let reason = ''
       try {
         const result = await $.prompt.submit({ text: head.text })
@@ -356,9 +283,12 @@ async function drainDeliveries($: any, creds: Creds) {
       }
       if (!reason) {
         deliverQueue.shift()
-        await ackMessages($, creds, head.lastId)
+        // One the daemon does not hear of stays unacknowledged there, and is
+        // acknowledged with the next.
+        await post($, creds, '/messages/ack', { ack_through: head.lastId })
         continue
       }
+      await setHandedOver($, before)
       if (isRetryableSubmitReason(reason)) {
         // Keep head at the front so later batches stay strictly behind it
         // and cannot ack past an undelivered message.
@@ -373,64 +303,143 @@ async function drainDeliveries($: any, creds: Creds) {
   }
 }
 
-function scheduleNextPoll($: any, delayMs: number) {
-  if (pollStopped) {
+// link starts the poll loop, once, taking up where the last load of this mod
+// left off.
+async function link($: any, creds: Creds) {
+  if (linked) {
     return
   }
-  pollTimer = $.clock.after(delayMs, () => {
-    pollTimer = null
-    void pollOnce($)
+  linked = true
+  messageCursor = Math.max(messageCursor, await handedOver($))
+  if (messageCursor > 0) {
+    await post($, creds, '/messages/ack', { ack_through: messageCursor })
+  }
+  schedulePoll($, creds, 100)
+}
+
+function schedulePoll($: any, creds: Creds, delayMs: number) {
+  $.clock.after(delayMs, async () => {
+    const next = await poll($, creds).catch(() => POLL_ERROR_MS)
+    if (next === null) {
+      linked = false
+      return
+    }
+    schedulePoll($, creds, next)
   })
 }
 
-async function pollOnce($: any) {
-  if (pollStopped || pollRunning) {
-    return
+// poll waits once for what the daemon has and sets about it: how long until
+// the next poll, or null when the daemon wants no more of them.
+async function poll($: any, creds: Creds): Promise<number | null> {
+  const res = await post($, creds, '/poll', {
+    ...sessionState,
+    after_message: messageCursor,
+    after_request: requestCursor,
+    wait_seconds: POLL_WAIT_SECONDS,
+  })
+  if (res?.status === 404 || res?.status === 403) {
+    return null
   }
-  const creds = liveCreds
-  if (!creds) {
-    return
+  if (!res?.ok) {
+    return POLL_ERROR_MS
   }
-  pollRunning = true
-  let nextDelay = 50
-  try {
-    const res = await $.http.fetch('http://mako/messages/poll', {
-      method: 'POST',
-      body: JSON.stringify({
-        session: creds.session,
-        token: creds.token,
-        after_id: submittedThrough,
-        wait_seconds: POLL_WAIT_SECONDS,
-      }),
-      socketPath: creds.socket,
+  const data = JSON.parse(res.text || '{}') as PollResponse
+  updateChildStatus($, data.child_status ?? '')
+  // None of it is awaited: the next poll goes out meanwhile, which tells the
+  // daemon the session is still there.
+  for (const request of data.requests ?? []) {
+    if (request.id > requestCursor) {
+      requestCursor = request.id
+      void carryOut($, creds, request)
+    }
+  }
+  const message = data.message
+  if (message && message.last_id > messageCursor) {
+    messageCursor = message.last_id
+    deliverQueue.push({
+      lastId: message.last_id,
+      text: message.prompt,
+      summary: message.summary ?? 'Mako message received',
     })
-    if (res.status === 404 || res.status === 403) {
-      pollStopped = true
-      return
-    }
-    if (!res.ok) {
-      nextDelay = POLL_ERROR_MS
-      return
-    }
-    const data = JSON.parse(res.text || '{}') as PollResponse
-    updateChildStatus($, data.child_status ?? '')
-    if (data.has_messages && data.prompt && data.last_id && data.last_id > submittedThrough) {
-      submittedThrough = data.last_id
-      deliverQueue.push({
-        lastId: data.last_id,
-        text: data.prompt,
-        summary: data.summary ?? 'Mako message received',
-      })
-      void drainDeliveries($, creds)
-    }
-  } catch {
-    nextDelay = POLL_ERROR_MS
-  } finally {
-    pollRunning = false
-    if (!pollStopped) {
-      scheduleNextPoll($, nextDelay)
-    }
+    void drainDeliveries($, creds)
   }
+  return POLL_GAP_MS
+}
+
+async function carryOut($: any, creds: Creds, request: Request) {
+  let reply: Reply
+  try {
+    switch (request.kind) {
+      case 'fork':
+        reply = await forkAnswer($, request.prompt)
+        break
+      case 'set':
+        reply = await applySetting($, request.setting, request.value)
+        break
+      case 'commands':
+        reply = { commands: await listCommands($) }
+        break
+      default:
+        reply = { reason: 'unknown request' }
+    }
+  } catch (err: any) {
+    reply = { reason: errorText(err) || 'failed' }
+  }
+  // The daemon gives up on a request whose reply never comes.
+  await post($, creds, '/reply', { id: request.id, ...reply })
+}
+
+function errorText(err: any): string {
+  return String(err?.message ?? err ?? '')
+}
+
+async function listCommands($: any): Promise<Reply['commands']> {
+  const list = (await $.command.list()) as NonNullable<Reply['commands']>
+  return list.map(({ name, description, source, plugin }) => ({ name, description, source, plugin }))
+}
+
+// applySetting sets one of the session's controls, or leaves it to be typed.
+//
+// The model is a row of /config, which changes it at once, mid-turn too, with
+// nothing asked and nothing in the conversation. Effort and fast mode have
+// none, and $.command.run waits for the session to be idle, where the command
+// typed takes effect in the running turn: so they are run when idle, and typed
+// otherwise, unless that would send what the user is still writing.
+async function applySetting($: any, setting: string, value: string): Promise<Reply> {
+  if (setting === 'model') {
+    let set: { value?: unknown; deny?: string }
+    try {
+      set = await $.config.set({ key: 'model', value })
+    } catch {
+      return { type: true } // a version without the row
+    }
+    if (set.deny) {
+      // The row takes the menu's models, and /model any the account has.
+      return set.deny.startsWith('takes one of') ? { type: true } : { reason: set.deny }
+    }
+    return { text: await $.session.model().catch(() => value) }
+  }
+  let status: string | undefined
+  try {
+    status = (await $.session.info()).state?.status
+  } catch {
+    // A version that does not say.
+  }
+  if (status === 'waiting') {
+    return { reason: 'the session waits on an answer' }
+  }
+  if (status !== 'idle') {
+    const box = await $.prompt.read().catch(() => null)
+    return box?.text ? { reason: 'text not yet sent stands at the prompt' } : { type: true }
+  }
+  try {
+    await $.command.run({ command: setting, args: value })
+  } catch (err: any) {
+    const reason = errorText(err)
+    // Interrupted by the user, who wants it no more; else it was refused.
+    return reason.includes('removed from the queue') ? { reason } : { type: true }
+  }
+  return {}
 }
 
 // forkAnswer answers prompt over the session's own conversation: the reply's
@@ -455,92 +464,14 @@ async function forkAnswer($: any, prompt: string): Promise<{ text?: string; reas
   return { reason }
 }
 
-// answerSide answers the side question the daemon handed out as id, and
-// posts what came of it: the daemon asks another way when there is no text.
-async function answerSide($: any, creds: Creds, id: number, prompt: string) {
-  const answer = await forkAnswer($, prompt)
-  try {
-    await $.http.fetch('http://mako/side/answer', {
-      method: 'POST',
-      body: JSON.stringify({ session: creds.session, token: creds.token, id, ...answer }),
-      socketPath: creds.socket,
-    })
-  } catch {
-    // The daemon gives up on a question whose answer never comes.
-  }
-}
-
-function scheduleNextSidePoll($: any, delayMs: number) {
-  if (sidePollStopped) {
-    return
-  }
-  sidePollTimer = $.clock.after(delayMs, () => {
-    sidePollTimer = null
-    void sidePollOnce($)
-  })
-}
-
-async function sidePollOnce($: any) {
-  if (sidePollStopped || sidePollRunning) {
-    return
-  }
-  const creds = liveCreds
-  if (!creds) {
-    return
-  }
-  sidePollRunning = true
-  let nextDelay = 50
-  try {
-    const res = await $.http.fetch('http://mako/side/poll', {
-      method: 'POST',
-      body: JSON.stringify({
-        session: creds.session,
-        token: creds.token,
-        wait_seconds: POLL_WAIT_SECONDS,
-      }),
-      socketPath: creds.socket,
-    })
-    // 404 is also a daemon that takes no side questions this way.
-    if (res.status === 404 || res.status === 403) {
-      sidePollStopped = true
-      return
-    }
-    if (!res.ok) {
-      nextDelay = POLL_ERROR_MS
-      return
-    }
-    const data = JSON.parse(res.text || '{}') as SidePollResponse
-    if (data.id && data.prompt) {
-      // Not awaited: the poll goes on while the fork answers, so the daemon
-      // sees the mod still listening.
-      void answerSide($, creds, data.id, data.prompt)
-    }
-  } catch {
-    nextDelay = POLL_ERROR_MS
-  } finally {
-    sidePollRunning = false
-    if (!sidePollStopped) {
-      scheduleNextSidePoll($, nextDelay)
-    }
-  }
-}
-
 async function fetchMakoStatus($: any, creds: Creds): Promise<string> {
-  try {
-    const res = await $.http.fetch('http://mako/mako/status', {
-      method: 'POST',
-      body: JSON.stringify({ session: creds.session, token: creds.token }),
-      socketPath: creds.socket,
-    })
-    if (!res.ok) {
-      return `Mako status unavailable (HTTP ${res.status})`
-    }
-    const data = JSON.parse(res.text || '{}') as StatusResponse
-    updateChildStatus($, data.child_status ?? '')
-    return data.summary || 'No active Mako agents.'
-  } catch (err: any) {
-    return `Mako status error: ${String(err?.message ?? err ?? 'unreachable')}`
+  const res = await post($, creds, '/mako/status', {})
+  if (!res?.ok) {
+    return `Mako status unavailable (${res ? `HTTP ${res.status}` : 'unreachable'})`
   }
+  const data = JSON.parse(res.text || '{}') as StatusResponse
+  updateChildStatus($, data.child_status ?? '')
+  return data.summary || 'No active Mako agents.'
 }
 
 // queuesFollowUp asks the daemon whether a prompt sent into a running turn is
@@ -550,12 +481,8 @@ async function queuesFollowUp($: any, other: boolean): Promise<boolean> {
   if (!creds) {
     return false
   }
-  const res = await $.http.fetch('http://mako/follow-up', {
-    method: 'POST',
-    body: JSON.stringify({ session: creds.session, token: creds.token, other }),
-    socketPath: creds.socket,
-  })
-  return res.ok && (JSON.parse(res.text || '{}') as FollowUpResponse).queue === true
+  const res = await post($, creds, '/follow-up', { other })
+  return !!res?.ok && (JSON.parse(res.text || '{}') as FollowUpResponse).queue === true
 }
 
 // queueForNextTurn submits text again, to wait until the running turn is over.
@@ -579,18 +506,13 @@ function queueForNextTurn($: any, text: string) {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    const creds = await readCreds($)
+    const creds = await currentCreds($)
     if (creds) {
-      liveCreds = creds
-      pollStopped = false
-      waitingForTurnComplete = false
-      submittedThrough = 0
-      deliverQueue = []
-      lastChildStatus = ''
-      lastSuggestion = ''
-      scheduleNextPoll($, 100)
-      sidePollStopped = false
-      scheduleNextSidePoll($, 100)
+      const mode = await $.state.get({ plugin: 'engine', key: 'mode' }).catch(() => undefined)
+      if (mode?.value && !sessionState.mode) {
+        tellState($, { mode: String(mode.value) })
+      }
+      await link($, creds)
       try {
         await $.command.register({
           name: 'mako',
@@ -603,8 +525,15 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('state.set', { plugin: 'engine', key: 'mode' }, ($, e, next) => {
+    if (e.value) {
+      tellState($, { mode: String(e.value) })
+    }
+    return next(e)
+  })
+
   on('command.run', { command: 'mako' }, async ($, _e) => {
-    const creds = liveCreds ?? (await readCreds($))
+    const creds = await currentCreds($)
     if (!creds) {
       return { text: 'Mako session is not active.', isTextDisplayOnly: true }
     }
@@ -612,23 +541,10 @@ export const register: Register = on => {
     return { text: summary, isTextDisplayOnly: true }
   })
 
-  on('session.end', async ($, e, next) => {
-    pollStopped = true
-    if (pollTimer) {
-      pollTimer.cancel()
-      pollTimer = null
-    }
-    sidePollStopped = true
-    if (sidePollTimer) {
-      sidePollTimer.cancel()
-      sidePollTimer = null
-    }
-    return next(e)
-  })
-
   // A subagent's turn leaves the main prompt, and its suggestion, as they are.
   on('turn.start', async ($, e, next) => {
     if (!e?.agentId) {
+      tellState($, { turn: 'running' })
       await clearSuggestion($).catch(() => undefined)
     }
     return next(e)
@@ -668,6 +584,9 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (!e?.agentId) {
+      tellState($, { turn: e?.reason === 'aborted' ? 'aborted' : 'ended' })
+    }
     const creds = liveCreds
     if (creds && deliverQueue.length > 0) {
       waitingForTurnComplete = false
@@ -677,12 +596,11 @@ export const register: Register = on => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    const creds = await readCreds($)
+    const creds = await currentCreds($)
     const stream = next(e)
     if (!creds) {
       return yield* stream
     }
-    const { session, socket, token } = creds
     const agent = e.agentId ?? ''
     const step = `${e.turnId}:${e.index}`
     let pieces: Piece[] = []
@@ -691,12 +609,10 @@ export const register: Register = on => {
     // One send at a time, in order; one that fails is dropped.
     let queue: Promise<unknown> = Promise.resolve()
     const send = (end: boolean) => {
-      const body = JSON.stringify({ session, token, agent, step, end, pieces })
+      const body = { agent, step, end, pieces }
       pieces = []
       sent = Date.now()
-      queue = queue
-        .then(() => $.http.fetch('http://mako/live', { method: 'POST', body, socketPath: socket }))
-        .catch(() => undefined)
+      queue = queue.then(() => post($, creds, '/live', body))
     }
     send(false)
     try {

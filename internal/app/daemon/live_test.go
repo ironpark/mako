@@ -248,7 +248,7 @@ func TestLiveSocketDuringRecovery(t *testing.T) {
 			t.Fatalf("%s for %q = %d, want %d", path, id, resp.StatusCode, want)
 		}
 	}
-	paths := []string{"/live", "/messages/poll", "/messages/ack", "/mako/status", "/suggestion", "/side/poll", "/side/answer"}
+	paths := []string{"/live", "/poll", "/reply", "/state", "/messages/ack", "/mako/status", "/suggestion", "/follow-up"}
 	for _, path := range paths {
 		check(path, "missing", http.StatusServiceUnavailable)
 	}
@@ -263,14 +263,14 @@ func TestLiveSocketDuringRecovery(t *testing.T) {
 	for _, path := range paths {
 		check(path, "missing", http.StatusNotFound)
 	}
-	for _, path := range []string{"/live", "/messages/poll", "/messages/ack", "/mako/status", "/suggestion"} {
+	for _, path := range paths {
 		check(path, "starting", http.StatusServiceUnavailable)
 		check(path, "unattached", http.StatusServiceUnavailable)
 		check(path, "stopped", http.StatusNotFound)
 	}
 }
 
-func TestLiveModMessagesPollAndAck(t *testing.T) {
+func TestLivePollBringsMessages(t *testing.T) {
 	d := meshDaemon(t, "live-msg")
 	addSessionOf(t, d, "claude-main", "claude")
 	if d.liveSocket == "" {
@@ -290,12 +290,12 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 	}
 
 	// Forged token and unknown session are rejected.
-	r := post("/messages/poll", liveMessagesPollReq{Session: "claude-main", Token: "forged", WaitSeconds: 1})
+	r := post("/poll", livePollReq{liveAuth: liveAuth{"claude-main", "forged"}, WaitSeconds: 1})
 	r.Body.Close()
 	if r.StatusCode != http.StatusForbidden {
 		t.Fatalf("forged poll status = %d, want 403", r.StatusCode)
 	}
-	r = post("/messages/poll", liveMessagesPollReq{Session: "missing", Token: "x", WaitSeconds: 1})
+	r = post("/poll", livePollReq{liveAuth: liveAuth{"missing", "x"}, WaitSeconds: 1})
 	r.Body.Close()
 	if r.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing session poll status = %d, want 404", r.StatusCode)
@@ -305,16 +305,11 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 
 	// Start a blocking long-poll from the mod; verify it wakes immediately on send
 	// and registers an active waiter to suppress PTY fallback.
-	pollCh := make(chan liveMessagesPollResp, 1)
+	pollCh := make(chan livePollResp, 1)
 	go func() {
-		resp := post("/messages/poll", liveMessagesPollReq{
-			Session:     "claude-main",
-			Token:       token,
-			AfterID:     0,
-			WaitSeconds: 10,
-		})
+		resp := post("/poll", livePollReq{liveAuth: liveAuth{"claude-main", token}, AfterMessage: 0, WaitSeconds: 10})
 		defer resp.Body.Close()
-		var out liveMessagesPollResp
+		var out livePollResp
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		pollCh <- out
 	}()
@@ -326,31 +321,26 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got liveMessagesPollResp
+	var got livePollResp
 	select {
 	case got = <-pollCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("mod long-poll timed out")
 	}
-	if !got.HasMessages || got.LastID != first.ID || got.Count != 1 || !strings.Contains(got.Prompt, "build is green") || !strings.Contains(got.Summary, "worker-1") {
-		t.Fatalf("unexpected poll response: %+v", got)
+	if m := got.Message; m == nil || m.LastID != first.ID || !strings.Contains(m.Prompt, "build is green") || !strings.Contains(m.Summary, "worker-1") {
+		t.Fatalf("unexpected poll response: %+v", got.Message)
 	}
 	// Grace window keeps PTY fallback suppressed between poll return and ack/next poll.
 	if !d.projectAgents.hasCLIWaiter("claude-main") {
 		t.Fatal("expected mod grace window to keep PTY fallback suppressed")
 	}
 
-	// Polling with after_id = first.ID waits for newer messages only.
-	poll2Ch := make(chan liveMessagesPollResp, 1)
+	// Polling with after_message = first.ID waits for newer messages only.
+	poll2Ch := make(chan livePollResp, 1)
 	go func() {
-		resp := post("/messages/poll", liveMessagesPollReq{
-			Session:     "claude-main",
-			Token:       token,
-			AfterID:     first.ID,
-			WaitSeconds: 10,
-		})
+		resp := post("/poll", livePollReq{liveAuth: liveAuth{"claude-main", token}, AfterMessage: first.ID, WaitSeconds: 10})
 		defer resp.Body.Close()
-		var out liveMessagesPollResp
+		var out livePollResp
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		poll2Ch <- out
 	}()
@@ -361,19 +351,15 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 	}
 	select {
 	case got2 := <-poll2Ch:
-		if !got2.HasMessages || got2.LastID != second.ID || !strings.Contains(got2.Prompt, "lint passed") {
-			t.Fatalf("unexpected second poll response: %+v", got2)
+		if m := got2.Message; m == nil || m.LastID != second.ID || strings.Contains(m.Prompt, "build is green") || !strings.Contains(m.Prompt, "lint passed") {
+			t.Fatalf("unexpected second poll response: %+v", got2.Message)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("second mod long-poll timed out")
 	}
 
 	// Acking marks both messages delivered and empties the inbox.
-	ackResp := post("/messages/ack", liveMessagesAckReq{
-		Session:    "claude-main",
-		Token:      token,
-		AckThrough: second.ID,
-	})
+	ackResp := post("/messages/ack", liveMessagesAckReq{liveAuth: liveAuth{"claude-main", token}, AckThrough: second.ID})
 	ackResp.Body.Close()
 	if ackResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("ack status = %d, want 204", ackResp.StatusCode)
@@ -399,7 +385,7 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 		Def: sessionstore.Definition{ParentID: "claude-main"},
 	})
 
-	statusResp := post("/mako/status", liveMakoStatusReq{Session: "claude-main", Token: token})
+	statusResp := post("/mako/status", liveAuth{"claude-main", token})
 	defer statusResp.Body.Close()
 	if statusResp.StatusCode != http.StatusOK {
 		t.Fatalf("/mako/status status = %d", statusResp.StatusCode)
@@ -444,8 +430,8 @@ func TestHandleSendKeepsClaudeUserPromptOnPTY(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
-		b, _ := json.Marshal(liveMessagesPollReq{Session: "claude-gui", Token: token, WaitSeconds: 5})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://mako/messages/poll", bytes.NewReader(b))
+		b, _ := json.Marshal(livePollReq{liveAuth: liveAuth{"claude-gui", token}, WaitSeconds: 5})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://mako/poll", bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := hc.Do(req); err == nil {
 			resp.Body.Close()

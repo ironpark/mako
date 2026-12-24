@@ -1263,7 +1263,7 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	d.invalidatePriorSegments(id)
 	d.forgetSwitchClose(id)
 	d.live.forget(id)
-	d.sideForks.forget(id)
+	d.mods.forget(id)
 	d.removeLiveToken(id)
 	d.removeHookToken(id)
 	d.releaseMCPLease(id)

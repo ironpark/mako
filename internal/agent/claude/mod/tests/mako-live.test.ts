@@ -8,94 +8,70 @@ const TEST_ENV = {
 
 const END_INPUT = { reason: 'other', sessionId: 'sess-1', resume: false } as any
 
-test('polls messages, updates child status bar, submits prompt, and acks in order', async ($, on) => {
-  const clock = mock.clock(on)
-  mock.env(on, TEST_ENV)
+const START = { surface: 'terminal', isInteractive: true, cwd: '/work' } as const
 
-  const submitted: string[] = []
-  const acked: number[] = []
+const reply = (status: number, body?: unknown) =>
+  ({ value: { status, ok: status < 300, headers: {}, text: body === undefined ? '' : JSON.stringify(body) } }) as any
+
+// daemon stands in for mako's daemon and the engine beneath the mod: it
+// answers the mod's polls with polls in turn, a number being a status and
+// {} what it says once they are used up, and records all the mod posts.
+function daemon(on: any, polls: (object | number)[]) {
+  const posts: { path: string; body: any }[] = []
   const toasts: string[] = []
   const statuses: string[] = []
-  let pollCount = 0
-
+  let polled = 0
   on('session.start', () => ({ cwd: '/work' }))
   on('session.end', () => ({ sessionId: 'sess-1' }))
-  on('command.register', () => ({ value: undefined }) as any)
-  on('ui.toast', (_$, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('command.register', () => ({ value: undefined }))
+  on('ui.toast', (_$: any, e: any) => (toasts.push(e.text), { value: undefined }))
+  on('ui.status', (_$: any, e: any) => (statuses.push(e.text ?? ''), { value: undefined }))
+  on('http.fetch', (_$: any, e: any) => {
+    const path = String(e.url).replace('http://mako', '')
+    posts.push({ path, body: JSON.parse(String(e.init?.body ?? '{}')) })
+    if (path !== '/poll') {
+      return reply(204)
+    }
+    const next = polls[polled++] ?? {}
+    return typeof next === 'number' ? reply(next) : reply(200, next)
   })
-  on('ui.status', (_$, e) => {
-    statuses.push(e.text ?? '')
-    return { value: undefined }
-  })
+  const to = (path: string) => posts.filter(p => p.path === path).map(p => p.body)
+  return { toasts, statuses, to, replyTo: (id: number) => to('/reply').find(r => r.id === id) }
+}
+
+test('takes a message off the poll, submits it and acknowledges it', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const submitted: string[] = []
   on('prompt.submit', (_$, e) => {
     submitted.push(e.text)
     return { text: e.text }
   })
-  on('http.fetch', (_$, e) => {
-    if (String(e.url).endsWith('/messages/poll')) {
-      pollCount++
-      if (pollCount === 1) {
-        return {
-          value: {
-            status: 200,
-            ok: true,
-            headers: {},
-            text: JSON.stringify({
-              has_messages: true,
-              last_id: 7,
-              count: 1,
-              prompt: '[Mako message 7] build passed',
-              summary: 'Mako message from worker',
-              child_status: '1 subagent working',
-            }),
-          },
-        }
-      }
-      return {
-        value: {
-          status: 200,
-          ok: true,
-          headers: {},
-          text: JSON.stringify({ has_messages: false, child_status: '' }),
-        },
-      }
-    }
-    if (String(e.url).endsWith('/messages/ack')) {
-      const body = JSON.parse(String(e.init?.body ?? '{}'))
-      acked.push(body.ack_through)
-      return { value: { status: 204, ok: true, headers: {}, text: '' } }
-    }
-    return { value: { status: 404, ok: false, headers: {}, text: '' } }
-  })
+  const mako = daemon(on, [
+    {
+      message: { last_id: 7, prompt: '[Mako message 7] build passed', summary: 'Mako message from worker' },
+      child_status: '1 subagent working',
+    },
+  ])
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.session.start(START)
   await clock.advance(100)
   await clock.advance(60)
-  await $.session.end(END_INPUT)
 
   expect(submitted).toEqual(['[Mako message 7] build passed'])
-  expect(acked).toEqual([7])
-  expect(toasts).toEqual(['Mako message from worker'])
-  expect(statuses).toEqual(['1 subagent working', ''])
+  expect(mako.to('/messages/ack').map(b => b.ack_through)).toEqual([7])
+  expect(mako.toasts).toEqual(['Mako message from worker'])
+  expect(mako.statuses).toEqual(['1 subagent working', ''])
+  expect(mako.to('/poll').map(b => b.after_message)).toEqual([0, 7])
 })
 
-test('serializes FIFO delivery and retries interrupted submission on turn.complete without out-of-order ack', async ($, on) => {
+test('a message refused after an interrupt goes in at the end of the next turn, those behind it after it', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, TEST_ENV)
-
   const submitted: string[] = []
-  const acked: number[] = []
   let refuseFirst = true
-  let pollCount = 0
-
-  on('session.start', () => ({ cwd: '/work' }))
-  on('session.end', () => ({ sessionId: 'sess-1' }))
-  on('turn.complete', () => ({ text: '' }))
-  on('command.register', () => ({ value: undefined }) as any)
-  on('ui.toast', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
   on('prompt.submit', (_$, e) => {
     if (refuseFirst) {
       refuseFirst = false
@@ -104,54 +80,22 @@ test('serializes FIFO delivery and retries interrupted submission on turn.comple
     submitted.push(e.text)
     return { text: e.text }
   })
-  on('http.fetch', (_$, e) => {
-    if (String(e.url).endsWith('/messages/poll')) {
-      pollCount++
-      if (pollCount === 1) {
-        return {
-          value: {
-            status: 200,
-            ok: true,
-            headers: {},
-            text: JSON.stringify({ has_messages: true, last_id: 1, prompt: 'msg-1', summary: 's1' }),
-          },
-        }
-      }
-      if (pollCount === 2) {
-        return {
-          value: {
-            status: 200,
-            ok: true,
-            headers: {},
-            text: JSON.stringify({ has_messages: true, last_id: 2, prompt: 'msg-2', summary: 's2' }),
-          },
-        }
-      }
-      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
-    }
-    if (String(e.url).endsWith('/messages/ack')) {
-      acked.push(JSON.parse(String(e.init?.body ?? '{}')).ack_through)
-      return { value: { status: 204, ok: true, headers: {}, text: '' } }
-    }
-    return { value: { status: 404, ok: false, headers: {}, text: '' } }
-  })
+  const mako = daemon(on, [
+    { message: { last_id: 1, prompt: 'msg-1' } },
+    { message: { last_id: 2, prompt: 'msg-2' } },
+  ])
+  const acked = () => mako.to('/messages/ack').map(b => b.ack_through)
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
-  // Poll 1 gets msg-1 (refused on submit -> paused) and poll 2 queues msg-2 behind msg-1.
+  await $.session.start(START)
   await clock.advance(100)
   await clock.advance(60)
-
-  // Neither msg-1 nor msg-2 should be acked before turn.complete.
   expect(submitted).toEqual([])
-  expect(acked).toEqual([])
+  expect(acked()).toEqual([])
 
-  // turn.complete drains msg-1 then msg-2 in strict order.
-  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 10, isAborted: false, reason: 'end_turn' } as any)
+  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 10, isAborted: false, reason: 'answer' } as any)
   await clock.settle()
-  await $.session.end(END_INPUT)
-
   expect(submitted).toEqual(['msg-1', 'msg-2'])
-  expect(acked).toEqual([1, 2])
+  expect(acked()).toEqual([1, 2])
 })
 
 test('/mako command returns display-only project status', async ($, on) => {
@@ -388,88 +332,54 @@ test('reads session live token from live-tokens/<sha256[:16]> when MAKO_LIVE_TOK
   })
 
   const readPaths: string[] = []
-  const tokensSent: string[] = []
-
-  on('session.start', () => ({ cwd: '/work' }))
-  on('session.end', () => ({ sessionId: 'sess-1' }))
-  on('command.register', () => ({ value: undefined }) as any)
-  on('ui.status', () => ({ value: undefined }))
   on('fs.read', (_$, e) => {
     readPaths.push(String(e.path))
     return { value: 'file-secret-tok\n' }
   })
-  on('http.fetch', (_$, e) => {
-    const body = JSON.parse(String(e.init?.body ?? '{}'))
-    if (body.token) {
-      tokensSent.push(body.token)
-    }
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
-  })
+  const mako = daemon(on, [])
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.session.start(START)
   await clock.advance(100)
-  await $.session.end(END_INPUT)
 
   expect(readPaths).toEqual(['/var/run/mako/live-tokens/abe633f3a47a2758174eabe9160daf36'])
-  // Its poll for messages, and its poll for side questions.
-  expect(tokensSent).toEqual(['file-secret-tok', 'file-secret-tok'])
+  expect(mako.to('/poll').map(b => b.token)).toEqual(['file-secret-tok'])
 })
 
-// sideHarness answers the mod's fetches for a session whose daemon hands
-// out the side questions in asks, one a poll, and records what is posted.
-function sideHarness(on: any, asks: { id: number; prompt: string }[]) {
-  const answers: any[] = []
-  let sidePolls = 0
-  on('session.start', () => ({ cwd: '/work' }))
-  on('session.end', () => ({ sessionId: 'sess-1' }))
-  on('command.register', () => ({ value: undefined }) as any)
-  on('ui.status', () => ({ value: undefined }))
-  on('http.fetch', (_$: any, e: any) => {
-    const url = String(e.url)
-    if (url.endsWith('/side/poll')) {
-      const ask = asks[sidePolls++]
-      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ask ?? {}) } }
-    }
-    if (url.endsWith('/side/answer')) {
-      answers.push(JSON.parse(String(e.init?.body ?? '{}')))
-      return { value: { status: 204, ok: true, headers: {}, text: '' } }
-    }
-    if (url.endsWith('/messages/poll')) {
-      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
-    }
-    return { value: { status: 404, ok: false, headers: {}, text: '' } }
-  })
-  return { answers, polls: () => sidePolls }
-}
-
-test('answers a polled side question with a fork of the conversation and posts the reply', async ($, on) => {
+test('answers a side question with a fork of the conversation, polling on meanwhile', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, TEST_ENV)
-  const side = sideHarness(on, [{ id: 3, prompt: '<side-question>which file?</side-question>' }])
+  const mako = daemon(on, [{ requests: [{ id: 3, kind: 'fork', prompt: 'which file?' }] }])
+  let answer: (r: any) => void = () => undefined
   const forked: string[] = []
-  on('model.fork', (_$, e) => {
+  on('model.fork', async (_$, e) => {
     forked.push(e.prompt)
-    return { value: { isAnswered: true, text: 'retry.go owns it.', usage: {} } } as any
+    return { value: await new Promise(resolve => (answer = resolve)) } as any
   })
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.session.start(START)
   await clock.advance(100)
   await clock.advance(60)
-  await $.session.end(END_INPUT)
+  await clock.advance(60)
+  expect(mako.to('/poll').map(b => b.after_request)).toEqual([0, 3, 3])
+  expect(mako.to('/reply')).toEqual([])
 
-  expect(forked).toEqual(['<side-question>which file?</side-question>'])
-  expect(side.answers).toEqual([{ session: 'sess-1', token: 'tok-1', id: 3, text: 'retry.go owns it.' }])
-  // It went on polling while and after the fork answered.
-  expect(side.polls() > 1).toBe(true)
+  answer({ isAnswered: true, text: 'retry.go owns it.', usage: {} })
+  await clock.settle()
+  expect(forked).toEqual(['which file?'])
+  expect(mako.to('/reply')).toEqual([{ session: 'sess-1', token: 'tok-1', id: 3, text: 'retry.go owns it.' }])
 })
 
 test('a fork with no reply is asked once more, and its reason posted when it has none', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, TEST_ENV)
-  const side = sideHarness(on, [
-    { id: 1, prompt: 'first' },
-    { id: 2, prompt: 'second' },
-    { id: 3, prompt: 'third' },
+  const mako = daemon(on, [
+    {
+      requests: [
+        { id: 1, kind: 'fork', prompt: 'first' },
+        { id: 2, kind: 'fork', prompt: 'second' },
+        { id: 3, kind: 'fork', prompt: 'third' },
+      ],
+    },
   ])
   const forked: string[] = []
   on('model.fork', (_$, e) => {
@@ -485,45 +395,173 @@ test('a fork with no reply is asked once more, and its reason posted when it has
     throw new Error('fork broke')
   })
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.session.start(START)
   await clock.advance(100)
-  await clock.advance(60)
-  await clock.advance(60)
-  await clock.advance(60)
-  await $.session.end(END_INPUT)
+  await clock.settle()
 
-  expect(forked).toEqual(['first', 'first', 'second', 'third'])
-  const byId = (id: number) => side.answers.find(a => a.id === id)
-  expect(byId(1).text).toBe('now it answers')
-  expect(byId(2).reason).toBe('nothing-to-fork')
-  expect(byId(2).text).toBe(undefined)
-  expect(typeof byId(3).reason).toBe('string')
-  expect(byId(3).text).toBe(undefined)
+  expect([...forked].sort()).toEqual(['first', 'first', 'second', 'third'])
+  expect(mako.replyTo(1).text).toBe('now it answers')
+  expect(mako.replyTo(2).reason).toBe('nothing-to-fork')
+  expect(mako.replyTo(2).text).toBe(undefined)
+  expect(typeof mako.replyTo(3).reason).toBe('string')
 })
 
-test('stops polling for side questions when the daemon takes none', async ($, on) => {
+test('polls on past a daemon starting again and /clear, and stops when the session is unknown', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, TEST_ENV)
-  let sidePolls = 0
-  on('session.start', () => ({ cwd: '/work' }))
-  on('session.end', () => ({ sessionId: 'sess-1' }))
-  on('command.register', () => ({ value: undefined }) as any)
-  on('ui.status', () => ({ value: undefined }))
-  on('http.fetch', (_$, e) => {
-    if (String(e.url).endsWith('/side/poll')) {
-      sidePolls++
-      return { value: { status: 404, ok: false, headers: {}, text: '' } }
+  const mako = daemon(on, [503, {}, 404])
+
+  await $.session.start(START)
+  await clock.advance(100)
+  expect(mako.to('/poll').length).toBe(1)
+  await clock.advance(2000)
+  expect(mako.to('/poll').length).toBe(2)
+  // /clear ends the session and starts none.
+  await $.session.end({ ...END_INPUT, reason: 'clear' })
+  await clock.advance(60)
+  expect(mako.to('/poll').length).toBe(3)
+  await clock.advance(60_000)
+  expect(mako.to('/poll').length).toBe(3)
+})
+
+test('a session started again under the same mod keeps its one poll and its place', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  on('prompt.submit', (_$, e) => ({ text: e.text }))
+  const mako = daemon(on, [{ message: { last_id: 4, prompt: 'once' } }])
+
+  await $.session.start(START)
+  await clock.advance(100)
+  await $.session.start(START)
+  await clock.advance(60)
+  await clock.advance(60)
+  expect(mako.to('/poll').map(b => b.after_message)).toEqual([0, 4, 4])
+})
+
+test('sets the model by its /config row, and says why when it is refused', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const mako = daemon(on, [
+    {
+      requests: [
+        { id: 1, kind: 'set', setting: 'model', value: 'opus' },
+        { id: 2, kind: 'set', setting: 'model', value: 'claude-not-in-the-menu' },
+        { id: 3, kind: 'set', setting: 'model', value: 'fable' },
+      ],
+    },
+  ])
+  on('session.model', () => ({ value: 'claude-opus-5-6' }) as any)
+  on('config.set', (_$, e) => {
+    switch (e.value) {
+      case 'opus':
+        return { value: 'opus' }
+      case 'fable':
+        return { deny: 'set by your organization' }
+      default:
+        return { deny: 'takes one of: opus, sonnet' }
     }
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ has_messages: false }) } }
   })
 
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.session.start(START)
+  await clock.advance(100)
+  await clock.settle()
+  expect(mako.replyTo(1).text).toBe('claude-opus-5-6')
+  expect(mako.replyTo(2).type).toBe(true)
+  expect(mako.replyTo(3).reason).toBe('set by your organization')
+  expect(mako.replyTo(3).type).toBe(undefined)
+})
+
+for (const { status, draft, want } of [
+  { status: 'idle', draft: 'half a thought', want: { ran: true } },
+  { status: 'busy', draft: '', want: { type: true } },
+  { status: 'busy', draft: 'half a thought', want: { refused: true } },
+  { status: 'waiting', draft: '', want: { refused: true } },
+] as { status: string; draft: string; want: { ran?: boolean; type?: boolean; refused?: boolean } }[]) {
+  test(`sets the effort while ${status}${draft ? ' with a draft' : ''}: ${Object.keys(want)[0]}`, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.env(on, TEST_ENV)
+    const mako = daemon(on, [{ requests: [{ id: 1, kind: 'set', setting: 'effort', value: 'high' }] }])
+    const ran: string[] = []
+    on('session.info', () => ({ value: { state: { status } } }) as any)
+    on('prompt.read', () => ({ value: { text: draft } }) as any)
+    on('command.run', (_$, e) => {
+      ran.push(`${e.command} ${e.args}`)
+      return { text: '' }
+    })
+
+    await $.session.start(START)
+    await clock.advance(100)
+    await clock.settle()
+    expect(ran).toEqual(want.ran ? ['effort high'] : [])
+    expect(mako.replyTo(1).type).toBe(want.type)
+    expect(!!mako.replyTo(1).reason).toBe(!!want.refused)
+  })
+}
+
+test('tells of the permission mode it finds, again with each poll', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'mode' ? 'plan' : undefined, version: 1 } }) as any)
+  const mako = daemon(on, [])
+
+  await $.session.start(START)
   await clock.advance(100)
   await clock.advance(60)
-  await clock.advance(5000)
-  await $.session.end(END_INPUT)
+  const [told] = mako.to('/state')
+  expect(told.mode).toBe('plan')
+  expect(mako.to('/poll').map(b => [b.mode, b.mode_at])).toEqual([
+    ['plan', told.mode_at],
+    ['plan', told.mode_at],
+  ])
+})
 
-  expect(sidePolls).toBe(1)
+test('a mod loaded again takes a message its last load handed over as delivered', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'handedOver' ? 7 : undefined, version: 1 } }) as any)
+  const mako = daemon(on, [{ message: { last_id: 7, prompt: 'again' } }])
+  const submitted: string[] = []
+  on('prompt.submit', (_$, e) => (submitted.push(e.text), { text: e.text }))
+
+  await $.session.start(START)
+  await clock.advance(100)
+  await clock.settle()
+  expect(mako.to('/messages/ack').map(b => b.ack_through)).toEqual([7])
+  expect(mako.to('/poll')[0].after_message).toBe(7)
+  expect(submitted).toEqual([])
+})
+
+test('lists the slash commands on request', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const mako = daemon(on, [{ requests: [{ id: 1, kind: 'commands' }] }])
+  on('command.list', () => ({ value: [{ name: 'deploy', description: 'Ship it', source: 'plugin', plugin: 'ops' }] }) as any)
+
+  await $.session.start(START)
+  await clock.advance(100)
+  await clock.settle()
+  expect(mako.replyTo(1).commands).toEqual([{ name: 'deploy', description: 'Ship it', source: 'plugin', plugin: 'ops' }])
+})
+
+test('tells of the main turns in order, and again with the next poll', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const mako = daemon(on, [])
+
+  await $.session.start(START)
+  await $.turn.start({ turnId: 't1', text: 'go' } as any)
+  await $.turn.start({ turnId: 's1', text: 'sub', agentId: 'a1' } as any)
+  await $.turn.complete({ turnId: 's1', answer: '', durationMs: 1, reason: 'answer', agentId: 'a1' } as any)
+  await $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, reason: 'aborted' } as any)
+  await $.turn.start({ turnId: 't2', text: 'queued' } as any)
+  await clock.settle()
+  const told = mako.to('/state')
+  expect(told.map(b => b.turn)).toEqual(['running', 'aborted', 'running'])
+  expect(told[0].turn_at < told[1].turn_at && told[1].turn_at < told[2].turn_at).toBe(true)
+
+  await clock.advance(100)
+  const poll = mako.to('/poll')[0]
+  expect([poll.turn, poll.turn_at]).toEqual(['running', told[2].turn_at])
 })
 
 test('holds a mid-turn prompt for the next turn when the daemon says to queue it', async ($, on) => {

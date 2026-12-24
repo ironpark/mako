@@ -27,7 +27,21 @@ func (a *Agent) ProbeSpecs() []agent.ProbeSpec {
 			Description: "Claude Code CLI accepts `--settings`",
 			Run:         probeClaudeSettingsFlag,
 		},
+		{
+			ID:          agent.ProbeInterruptHook,
+			Description: "Claude Code CLI knows the `Interrupt` hook event (" + minInterruptHookVersion.String() + "+)",
+			Run:         probeInterruptHook,
+		},
 	}
+}
+
+// minInterruptHookVersion is the first version that knows the Interrupt hook
+// event. Those before it, by then checking the names of hook events, stop at
+// a "Settings Warning" dialog when given it.
+var minInterruptHookVersion = agent.SemVer{Major: 2, Minor: 1, Patch: 335}
+
+func probeInterruptHook(ctx context.Context, runner agent.ProbeRunner, req agent.ProbeRequest) agent.ProbeResult {
+	return agent.ProbeMinVersion(ctx, runner, req, agent.ProbeInterruptHook, minInterruptHookVersion, claudeHelpProbeTimeout)
 }
 
 func (a *Agent) probeLiveReplies(ctx context.Context, runner agent.ProbeRunner, req agent.ProbeRequest) agent.ProbeResult {

@@ -21,6 +21,17 @@ type Hooks interface {
 	Reply(decision, message string) []byte
 }
 
+// InterruptHooks is a Hooks driver whose agent says, from the version
+// ProbeInterruptHook looks for on, when a turn is cut short, which runs no
+// hook of a turn's end. It is asked for apart from WithHooks because an older
+// version does not pass over an event it does not know: Claude Code holds
+// every start on a warning about it.
+type InterruptHooks interface {
+	// WithInterruptHook has l run hook as a turn is cut short, false as
+	// WithHooks is.
+	WithInterruptHook(l *Launch, hook string) bool
+}
+
 // PreToolHooks is an optional capability for Hooks drivers that gate tool
 // executions synchronously via a pre-tool hook (such as agy's PreToolUse).
 type PreToolHooks interface {
@@ -161,6 +172,7 @@ const (
 	Idle                   // back at its prompt without a completed turn
 	ChildStarted           // the parent reports Event.AgentID started
 	ChildStopped           // the parent reports Event.AgentID stopped
+	Interrupted            // its turn was cut short: stopped by the user, or by a refusal
 )
 
 // Event is what a hook reports.

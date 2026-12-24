@@ -1212,7 +1212,7 @@ func (d *Daemon) stopLiveSessionForTransition(lease *sessionstore.Lease, live *s
 	_ = live.Close()
 	d.waitSessionCleanup(live)
 	d.live.forget(sessionID)
-	d.sideForks.forget(sessionID)
+	d.mods.forget(sessionID)
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.EndRun(sessionID, nil, lease, sessionstore.EndRunOpts{})
 	}); err != nil {

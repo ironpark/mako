@@ -786,8 +786,11 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	} else if statusID, _ := d.conversations.statusPin(s); statusID != "" && ev.SessionID != "" && ev.SessionID != statusID {
 		return
 	}
+	if ev.Kind == agent.Interrupted && d.mods.tookOver(s.ID(), msg.Seq) {
+		return // a prompt that waited runs already
+	}
 	switch ev.Kind {
-	case agent.Started, agent.Ended, agent.Idle:
+	case agent.Started, agent.Ended, agent.Idle, agent.Interrupted:
 		d.turns.end(s.ID(), msg.Seq)
 	}
 	switch ev.Kind {
@@ -844,6 +847,8 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		// Messages waiting have the turn go on, if the agent takes them.
 		offered := d.offerMessages(conn, s, msg, ev, served)
 		d.turnEnded(s, msg.Seq, ev.Background || offered)
+	case agent.Interrupted:
+		s.ReportStatus(protocol.AgentIdle, msg.Seq)
 	case agent.Ended, agent.Idle:
 		if ev.Kind == agent.Ended || ev.AuthError != nil {
 			d.live.clearSuggestion(msg.Session)
@@ -1041,6 +1046,7 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 		}
 		if hooks.WithHooks(launch, d.hookCommand, status, run) {
 			preToolGateActive = true
+			d.attachInterruptHook(ctx, agentName, launch, driver)
 		} else {
 			reason = "failed to install hooks"
 			d.log.Warn("hooks: could not attach agent hooks; check config file permissions", "agent", agentName)
@@ -1051,6 +1057,23 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 		return d.checkPreToolGateFailure(agentName, project, reason)
 	}
 	return nil
+}
+
+// attachInterruptHook has launch's agent say when a turn is cut short, where
+// its version is known to take the hook: the screen tells of it otherwise,
+// once it has stood still a while.
+func (d *Daemon) attachInterruptHook(ctx context.Context, agentName string, launch *agent.Launch, driver agent.Driver) {
+	hooks, ok := driver.(agent.InterruptHooks)
+	if !ok || len(launch.Command) == 0 {
+		return
+	}
+	res := d.probes.ProbeDriver(ctx, driver, agent.ProbeInterruptHook, agent.ProbeRequest{
+		Program: launch.Command[0],
+		Env:     agent.SanitizeEnvMap(launch.Env),
+	})
+	if res.Status.Supported() && !hooks.WithInterruptHook(launch, d.hookCommand) {
+		d.log.Warn("hooks: could not attach the interrupt hook", "agent", agentName)
+	}
 }
 
 func (d *Daemon) checkPreToolGateFailure(agentName, project, why string) error {

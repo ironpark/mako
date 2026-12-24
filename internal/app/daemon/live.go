@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -553,16 +552,30 @@ func (d *Daemon) listenLive(ctx context.Context, dir string) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/live", d.serveLive)
 	mux.HandleFunc("/suggestion", d.serveLiveSuggestion)
-	mux.HandleFunc("/messages/poll", d.serveLiveMessagesPoll)
+	mux.HandleFunc("/poll", d.serveLivePoll)
+	mux.HandleFunc("/reply", d.serveLiveReply)
+	mux.HandleFunc("/state", d.serveLiveState)
 	mux.HandleFunc("/messages/ack", d.serveLiveMessagesAck)
 	mux.HandleFunc("/mako/status", d.serveLiveMakoStatus)
 	mux.HandleFunc("/follow-up", d.serveLiveFollowUp)
-	mux.HandleFunc("/side/poll", d.whenLiveReady(d.serveLiveSidePoll))
-	mux.HandleFunc("/side/answer", d.whenLiveReady(d.serveLiveSideAnswer))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 	d.liveSocket = path
 	go func() { _ = srv.Serve(ln) }()
+	d.renewLiveMods(dir)
+}
+
+// renewLiveMods writes out the mods as this daemon has them, for the sessions
+// that outlived the one before: an agent loads its mod again as it changes,
+// and the older one may post what is not taken any more.
+func (d *Daemon) renewLiveMods(run string) {
+	for _, driver := range agentreg.All() {
+		if live, ok := driver.(agent.LiveReplies); ok {
+			if _, err := live.LiveMod(run); err != nil {
+				d.log.Warn("live replies: no mod", "agent", driver.Info().Name, "err", err)
+			}
+		}
+	}
 }
 
 // A 404 tells the agent's extension to stop polling for the session.
@@ -573,14 +586,6 @@ func (d *Daemon) liveReady(w http.ResponseWriter) bool {
 	default:
 		http.Error(w, "daemon starting", http.StatusServiceUnavailable)
 		return false
-	}
-}
-
-func (d *Daemon) whenLiveReady(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if d.liveReady(w) {
-			h(w, r)
-		}
 	}
 }
 
@@ -606,126 +611,6 @@ func (d *Daemon) liveSession(w http.ResponseWriter, id string) *session.Session 
 		http.Error(w, "no such session", http.StatusNotFound)
 	}
 	return nil
-}
-
-type liveMessagesPollReq struct {
-	Session     string `json:"session"`
-	Token       string `json:"token"`
-	AfterID     uint64 `json:"after_id,omitempty"`
-	WaitSeconds int    `json:"wait_seconds,omitempty"`
-}
-
-type liveMessagesPollResp struct {
-	HasMessages bool   `json:"has_messages"`
-	LastID      uint64 `json:"last_id,omitempty"`
-	Count       int    `json:"count,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	Summary     string `json:"summary,omitempty"`
-	ChildStatus string `json:"child_status,omitempty"`
-}
-
-type liveMessagesAckReq struct {
-	Session    string `json:"session"`
-	Token      string `json:"token"`
-	AckThrough uint64 `json:"ack_through"`
-}
-
-type liveMakoStatusReq struct {
-	Session string `json:"session"`
-	Token   string `json:"token"`
-}
-
-type liveMakoStatusResp struct {
-	Summary     string `json:"summary"`
-	ChildStatus string `json:"child_status,omitempty"`
-}
-
-const (
-	liveMsgDefaultWait = 20 * time.Second
-	liveMsgMaxWait     = 25 * time.Second
-	liveMsgModGrace    = 3 * time.Second
-)
-
-func (d *Daemon) serveLiveMessagesPoll(w http.ResponseWriter, r *http.Request) {
-	var req liveMessagesPollReq
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-		http.Error(w, "a messages poll request", http.StatusBadRequest)
-		return
-	}
-	if d.liveSession(w, req.Session) == nil {
-		return
-	}
-	if !d.liveProven(req.Session, req.Token) {
-		http.Error(w, "not this session's", http.StatusForbidden)
-		return
-	}
-	release := d.projectAgents.addCLIWaiter(req.Session)
-	d.projectAgents.markModActive(req.Session, liveMsgModGrace)
-	defer func() {
-		d.projectAgents.markModActive(req.Session, liveMsgModGrace)
-		release()
-	}()
-
-	wait := liveMsgDefaultWait
-	if req.WaitSeconds > 0 {
-		wait = min(time.Duration(req.WaitSeconds)*time.Second, liveMsgMaxWait)
-	} else if req.WaitSeconds < 0 {
-		wait = 0
-	}
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-
-	writeJSON := func(resp liveMessagesPollResp) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	}
-
-	for {
-		inbox, changed := d.projectAgents.messages.pending(req.Session)
-		var filtered []agentMessage
-		for _, m := range inbox {
-			if m.ID > req.AfterID {
-				filtered = append(filtered, m)
-			}
-		}
-		if len(filtered) > 0 {
-			batch := deliveryOf(filtered)
-			summary := fmt.Sprintf("%d Mako messages", len(batch))
-			if len(batch) == 1 {
-				var mesh []*protocol.SessionInfo
-				switch {
-				case batch[0].Event:
-					summary = "Mako window event"
-				case batch[0].Note:
-					summary = "Mako note about " + d.agentLabel(batch[0].From, &mesh)
-				default:
-					summary = "Mako message from " + d.agentLabel(batch[0].From, &mesh)
-				}
-			}
-			writeJSON(liveMessagesPollResp{
-				HasMessages: true,
-				LastID:      batch[len(batch)-1].ID,
-				Count:       len(batch),
-				Prompt:      d.agentPrompt(batch),
-				Summary:     summary,
-				ChildStatus: d.childStatusSummary(req.Session),
-			})
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline.C:
-			writeJSON(liveMessagesPollResp{
-				HasMessages: false,
-				ChildStatus: d.childStatusSummary(req.Session),
-			})
-			return
-		case <-r.Context().Done():
-			return
-		case <-d.ctx.Done():
-			return
-		}
-	}
 }
 
 func (d *Daemon) childStatusSummary(parentID string) string {
@@ -767,18 +652,14 @@ func (d *Daemon) childStatusSummary(parentID string) string {
 	return strings.Join(parts, " · ")
 }
 
+type liveMakoStatusResp struct {
+	Summary     string `json:"summary"`
+	ChildStatus string `json:"child_status,omitempty"`
+}
+
 func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
-	var req liveMakoStatusReq
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-		http.Error(w, "a status request", http.StatusBadRequest)
-		return
-	}
-	s := d.liveSession(w, req.Session)
-	if s == nil {
-		return
-	}
-	if !d.liveProven(req.Session, req.Token) {
-		http.Error(w, "not this session's", http.StatusForbidden)
+	req, s, ok := liveRequest[liveAuth](d, w, r, liveRequestLimit, "a status request")
+	if !ok {
 		return
 	}
 	info := s.Info()
@@ -818,27 +699,23 @@ func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(&b, "\n- %s %s%s%s: %s", other.GetId(), target, name, role, status)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(liveMakoStatusResp{
+	writeLiveJSON(w, liveMakoStatusResp{
 		Summary:     b.String(),
 		ChildStatus: d.childStatusSummary(req.Session),
 	})
 }
 
+type liveMessagesAckReq struct {
+	liveAuth
+	AckThrough uint64 `json:"ack_through"`
+}
+
 func (d *Daemon) serveLiveMessagesAck(w http.ResponseWriter, r *http.Request) {
-	var req liveMessagesAckReq
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-		http.Error(w, "a messages ack request", http.StatusBadRequest)
+	req, _, ok := liveRequest[liveMessagesAckReq](d, w, r, liveRequestLimit, "a messages ack request")
+	if !ok {
 		return
 	}
-	if d.liveSession(w, req.Session) == nil {
-		return
-	}
-	if !d.liveProven(req.Session, req.Token) {
-		http.Error(w, "not this session's", http.StatusForbidden)
-		return
-	}
-	d.projectAgents.markModActive(req.Session, liveMsgModGrace)
+	d.projectAgents.markModActive(req.Session, modLinkGrace)
 	if req.AckThrough > 0 {
 		if err := d.projectAgents.messages.delivered(req.Session, req.AckThrough); err != nil {
 			d.log.Warn("live messages: ack not recorded", "session", req.Session, "err", err)
@@ -848,43 +725,30 @@ func (d *Daemon) serveLiveMessagesAck(w http.ResponseWriter, r *http.Request) {
 }
 
 type liveSuggestionReq struct {
-	Session string `json:"session"`
-	Token   string `json:"token"`
-	Text    string `json:"text"`
+	liveAuth
+	Text string `json:"text"`
 }
 
 func (d *Daemon) serveLiveSuggestion(w http.ResponseWriter, r *http.Request) {
-	var req liveSuggestionReq
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-		http.Error(w, "a suggestion request", http.StatusBadRequest)
-		return
-	}
-	if d.liveSession(w, req.Session) == nil {
-		return
-	}
-	if !d.liveProven(req.Session, req.Token) {
-		http.Error(w, "not this session's", http.StatusForbidden)
+	req, _, ok := liveRequest[liveSuggestionReq](d, w, r, liveRequestLimit, "a suggestion request")
+	if !ok {
 		return
 	}
 	d.live.setSuggestion(req.Session, req.Text)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// liveStepPost is a livePost as liveRequest reads it.
+type liveStepPost struct{ livePost }
+
+func (p liveStepPost) auth() liveAuth { return liveAuth{p.Session, p.Token} }
+
 func (d *Daemon) serveLive(w http.ResponseWriter, r *http.Request) {
-	var p livePost
-	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, livePostLimit)).Decode(&p) != nil {
-		http.Error(w, "a live post", http.StatusBadRequest)
+	p, _, ok := liveRequest[liveStepPost](d, w, r, livePostLimit, "a live post")
+	if !ok {
 		return
 	}
-	if d.liveSession(w, p.Session) == nil {
-		return
-	}
-	if !d.liveProven(p.Session, p.Token) {
-		d.log.Warn("live replies: a post for a session not its own", "session", p.Session)
-		http.Error(w, "not this session's", http.StatusForbidden)
-		return
-	}
-	if d.live.take(p) {
+	if d.live.take(p.livePost) {
 		d.log.Info("live replies: streaming", "session", p.Session)
 	}
 	w.WriteHeader(http.StatusNoContent)
