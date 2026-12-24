@@ -2020,9 +2020,7 @@ func shortcutsSettings(m *model) ggui.Widget {
 		row(T("Select in a mouse program"), T("Hold Shift to select where the program has the mouse."), ui.Kbd("⇧ drag")),
 	}
 	termSection := section(T("Terminal"), card(term...))
-	return widePage(
-		T("Shortcuts"),
-		T("Keys the window keeps. Click a shortcut to change it. Every other key, Tab and the Ctrl chords included, goes to the terminal."),
+	return page(
 		twoColumns([]ggui.Widget{windowSection, agentsSection, sequencesSection, modesSection, termSection}, []int{0}, []int{1, 2, 3, 4}),
 	)
 }

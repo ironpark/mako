@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// policiesState is what Settings > Policies shows of the permission
+// policiesState is what Settings ▸ Permissions shows of the permission
 // policies of the daemon the window talks through: they live in its
 // configuration directory, which need not be on this machine.
 type policiesState struct {
@@ -178,7 +178,9 @@ func policyRules(p *protocol.Policies) []policy.Rule {
 	return rules
 }
 
-func policySettings(m *model) ggui.Widget {
+// permissionSettings is what agents may do without asking: where they ask,
+// the rules answered before they do, and what those decided.
+func permissionSettings(m *model) ggui.Widget {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.followPolicies(m.sessions.conn())
 		return nil
@@ -362,9 +364,17 @@ func policySettings(m *model) ggui.Widget {
 				muted(widget.Text(ts).Size(11.5).NoWrap()),
 			).Gap(8).Align(widget.AlignCenter)).Pad(8, 16))
 		}
-		return card(rows...)
+		return section(T("History"), card(rows...))
 	})
 
-	return page(T("Policies"), T("Cross-agent permission rules and the decisions they made."),
-		widget.Column(rulesSection, auditSection).Gap(16).Stretch())
+	return page(
+		section(T("Asking you"), card(
+			prefSwitch(m, T("Approve in the window"), T("While the window is open, agents that ask through mako ask for approvals here, in Chat and over the terminal, and for the secrets they need, typed in Chat and sealed for the agent's node. Otherwise they ask in their terminals, and cannot ask for secrets."),
+				func(p *prefs) *bool { return &p.ApproveInApp }),
+			row(T("Allow remote control"), T("Let CLI commands, agents, and paired mesh peers trigger window actions on this window while enabled, such as focusing a session, switching spaces, or zooming a pane."),
+				ui.Switch(m.remoteControl, "").Name(T("Allow remote control"))),
+		)),
+		section(T("Rules"), rulesSection),
+		auditSection,
+	)
 }

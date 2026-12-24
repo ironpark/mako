@@ -56,7 +56,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(policySettings(m)) }, ggui.Sz(900, 1000))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(permissionSettings(m)) }, ggui.Sz(900, 1000))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()

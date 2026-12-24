@@ -18,10 +18,10 @@ func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: m.externalAddr()})
-	signal.Set(m.settings.Section, "daemon")
+	signal.Set(m.settings.Section, "computer")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Scroll(daemonSettings(m))
+		return widget.Scroll(computerSettings(m))
 	}, ggui.Sz(1100, 2200))
 	defer p.Close()
 	p.Settle(time.Second)

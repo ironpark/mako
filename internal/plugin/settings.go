@@ -19,7 +19,7 @@ import (
 )
 
 // A plugin's settings are what its manifest declares, set by the user in
-// Settings ▸ Plugins and read by the plugin alone. They are kept in its
+// Settings ▸ Add-ons and read by the plugin alone. They are kept in its
 // data folder on this node (mode 0600), but for a secret's value, which
 // is kept in its vault (secrets.go): the system's keychain, or a file of
 // its own without one. A secret is never sent to a front-end, which is

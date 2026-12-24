@@ -817,7 +817,7 @@ func checkNetworking(cfg *config.Config, cfgErr error, live *LiveDaemonSnapshot)
 			Title:   "IVNP P2P router",
 			Status:  protocol.DoctorStatusFail,
 			Summary: fmt.Sprintf("IVNP failed to start: %s", live.P2PError),
-			Fix:     "Check p2p.listen and p2p.mesh settings in config.json (or Settings ▸ Daemon) and restart makod",
+			Fix:     "Check p2p.listen and p2p.mesh settings in config.json (or Settings ▸ Network) and restart makod",
 		})
 	case live != nil && live.P2PActive:
 		detail := ""
@@ -839,7 +839,7 @@ func checkNetworking(cfg *config.Config, cfgErr error, live *LiveDaemonSnapshot)
 			Title:   "IVNP P2P router",
 			Status:  protocol.DoctorStatusFail,
 			Summary: fmt.Sprintf("Invalid p2p.mesh configuration: %v", cfg.P2P.Mesh.DecodeError()),
-			Fix:     "Correct p2p.mesh fields in config.json or Settings ▸ Daemon",
+			Fix:     "Correct p2p.mesh fields in config.json or Settings ▸ Network",
 		})
 	default:
 		if listen := strings.TrimSpace(cfg.P2P.Listen); listen != "" {

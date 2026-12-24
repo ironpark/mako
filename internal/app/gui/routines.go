@@ -336,6 +336,5 @@ func routineSettings(m *model) ggui.Widget {
 		return card(rows...)
 	})
 
-	return page(T("Routines"), T("Self-hosted scheduled and Forge-triggered agent runs executed by this node's daemon."),
-		widget.Column(listView, createCard, historyView).Gap(16).Stretch())
+	return page(widget.Column(listView, createCard, historyView).Gap(16).Stretch())
 }

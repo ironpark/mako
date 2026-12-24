@@ -846,9 +846,9 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 				nodeLinkLine(m, n),
 			).Gap(3).Stretch()),
 			ask,
-		).Gap(12)).Pad(10).Radius(8).Fill(skin.Surface1))
+		).Gap(12).Align(widget.AlignCenter)).Pad(12, 16))
 	}
-	return widget.Column(rows...).Gap(8).Stretch()
+	return card(rows...)
 }
 
 // legacyDaemonBadge marks an SSH host where a makod an older build started

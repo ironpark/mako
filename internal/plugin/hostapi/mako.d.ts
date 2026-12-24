@@ -1114,7 +1114,7 @@ export interface LogApi {
 
 /**
  * SettingsService reads the plugin's own settings, which its manifest
- * declares and the user sets in Settings ▸ Plugins.
+ * declares and the user sets in Settings ▸ Add-ons.
  */
 export interface SettingsApi {
   /**
@@ -1550,7 +1550,7 @@ export interface LayoutApi {
 /**
  * DecisionService asks this node's decision model typed questions (choice,
  * score, noul) about a state, as mako.decide does in a prompt template, with
- * the provider, model and API keys the user set in Settings ▸ API keys: a
+ * the provider, model and API keys the user set in Settings ▸ Models & API keys: a
  * request's own provider and model are ignored. No key is ever told. The
  * plugin evaluates 60 times a minute, Evaluate and Submit together.
  */

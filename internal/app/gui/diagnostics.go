@@ -351,10 +351,16 @@ func diagnosticsSettings(m *model) ggui.Widget {
 		),
 	)
 
-	return page(T("Diagnostics"), T("Inspect node health checks, recent crash reports, and export secret-redacted diagnostic bundles."),
-		bundleSection,
-		section(T("Health checks"), doctorChecksCard(m)),
-		section(T("Recent crash reports"), crashReportsCard(m)),
+	return page(
+		twoColumns(
+			[]ggui.Widget{
+				section(T("Health checks"), doctorChecksCard(m)),
+				section(T("Recent crash reports"), crashReportsCard(m)),
+				bundleSection,
+			},
+			[]int{0},
+			[]int{1, 2},
+		),
 	)
 }
 

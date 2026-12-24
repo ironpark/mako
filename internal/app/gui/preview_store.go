@@ -44,7 +44,7 @@ func storePreview(m *model, id string, semantics func() string, sig string, do f
 	theme := func(t string) func() {
 		return func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = t; return p }) }
 	}
-	settings := do(func() { m.openSettings(pluginsSection.id) })
+	settings := do(func() { m.openSettings(pluginsSection) })
 	workspace := do(func() { signal.Set(m.settings.Page, "workspace") })
 	listed := func() bool {
 		for _, l := range signal.Peek(m.store.Results).Listings {

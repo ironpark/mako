@@ -25,7 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// Settings ▸ Meta Prompts manages Meta Prompts (v2) via the daemon's
+// Settings ▸ Automation ▸ Meta prompts manages Meta Prompts (v2) via the daemon's
 // ListMetaPrompts, SaveMetaPrompt, DeleteMetaPrompt, and dry-run RunMetaPrompt
 // RPCs. It edits front matter (name, description, agents, tags, mode, typed
 // arguments) and body markup/scripts, offers debounced dry-run previews with
@@ -99,7 +99,7 @@ var metaPromptModeLabels = map[string]string{
 	"workflow": "Workflow",
 }
 
-// metaPromptPage holds the state of Settings ▸ Meta Prompts while mounted.
+// metaPromptPage holds the state of Settings ▸ Automation ▸ Meta prompts while mounted.
 type metaPromptPage struct {
 	m         *model
 	drafts    *ggui.StateValue[[]metaPromptDraft]
@@ -774,13 +774,9 @@ func metaPromptSettings(m *model) ggui.Widget {
 			widget.Column(items(true), broken, addCard(false)).Gap(pageGap).Stretch(),
 		)
 	})
-	return listPage(
-		T("Meta Prompts"),
-		T("Prompts and workflows invoked in Chat with //name, resolved across project, user, and built-in scopes. Use {{name}} for arguments or built-in variables (agent, profile, model, project, branch, repo, date), Svelte-style control flow, {@use}, and sandboxed JavaScript."),
-		widget.Stack(
-			widget.Column(loadErrBanner, list).Gap(16).Stretch(),
-			metaPromptReference(m, pg.help),
-		),
+	return page(
+		loadErrBanner,
+		widget.Stack(list, metaPromptReference(m, pg.help)),
 	)
 }
 

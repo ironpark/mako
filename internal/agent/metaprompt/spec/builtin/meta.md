@@ -73,7 +73,7 @@ Design principles:
     project-scoped scripted meta prompts require repository trust approval
     (`mako repo-trust allow` or GUI trust modal) before running. If
     `save_meta_prompt` is unavailable, print the complete file and instruct the
-    user to add it in Settings ▸ Meta Prompts.
+    user to add it in Settings ▸ Automation ▸ Meta prompts.
 
 ## The Meta Prompt (v2) language
 

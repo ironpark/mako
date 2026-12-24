@@ -87,7 +87,7 @@ func shaderEntryLabel(m *model, id string) string {
 	return strings.TrimPrefix(id, shaderfx.CustomPrefix)
 }
 
-// shadersSettings renders Settings ▸ Appearance ▸ Shaders.
+// shadersSettings renders Settings ▸ Appearance ▸ Theme ▸ Shaders.
 func shadersSettings(m *model) ggui.Widget {
 	selectedName := ggui.State("terminal")
 	actions := widget.Row(

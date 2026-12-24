@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
-// Settings ▸ Extensions also lists the MCP servers (Zed's context
+// Settings ▸ Add-ons also lists the MCP servers (Zed's context
 // servers) of the extensions installed, which this node's daemon gives its
 // claude and codex sessions, and edits their settings in config.json.
 

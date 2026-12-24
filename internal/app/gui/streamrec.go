@@ -211,7 +211,7 @@ func developerSettings(m *model) ggui.Widget {
 			}
 		}()
 	}).Outline()
-	return page(T("Developer"), T("Options for working on mako itself."),
+	return page(
 		section(T("mako-core processes"),
 			coreProcessesCard(m),
 		),
@@ -283,7 +283,7 @@ func coreProcessesCard(m *model) ggui.Widget {
 		return nil
 	})
 
-	return card(ggui.Reactive(func() ggui.Widget {
+	return card(widget.Box(ggui.Reactive(func() ggui.Widget {
 		list := signal.Get(procs)
 		isLoading := signal.Get(loading)
 		errText := signal.Get(errMsg)
@@ -348,7 +348,7 @@ func coreProcessesCard(m *model) ggui.Widget {
 			).Gap(10).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 12))
 		}
 		return widget.Column(items...).Gap(8).Stretch()
-	}))
+	})).Pad(12, 16))
 }
 
 const defaultDaemonPprofAddr = "127.0.0.1:6061"

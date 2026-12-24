@@ -19,7 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
-// Settings ▸ Skills lets the user inspect and customize Mako's built-in skill
+// Settings ▸ Automation ▸ Skills lets the user inspect and customize Mako's built-in skill
 // (the unified multi-folder "mako" skill). Saved edits live under
 // <configDir>/skills/<name>/<relPath> and are synced immediately to every
 // supported agent skills directory; resetting removes the override and restores
@@ -470,10 +470,7 @@ func skillSettings(m *model) ggui.Widget {
 		)
 	})
 
-	return widePage(T("Skills"),
-		T("Built-in skills are synced to your agents' skills directories so they discover Mako workflows automatically. Edit any skill below to override it locally, or reset it to restore the default."),
-		body,
-	)
+	return page(body)
 }
 
 func skillTag(customized, dirty bool) ggui.Widget {

@@ -55,9 +55,18 @@ func TestEveryStringIsTranslated(t *testing.T) {
 		})
 	}
 	for _, g := range settingsNav {
-		want[g.title] = "settingsNav"
-		for _, s := range g.sections {
-			want[s.label] = "settingsNav"
+		if g.title != "" {
+			want[g.title] = "settingsNav"
+		}
+		for _, p := range g.pages {
+			want[p.label], want[p.about] = "settingsNav", "settingsNav"
+			for _, s := range p.sections {
+				for _, words := range []string{s.label, s.about} {
+					if words != "" {
+						want[words] = "settingsNav"
+					}
+				}
+			}
 		}
 	}
 	for _, s := range shortcutList {
@@ -92,7 +101,7 @@ func TestEveryStringIsTranslated(t *testing.T) {
 		want[c.Group] = "skin.Colors"
 	}
 	// Bundled plugins' setting labels and descriptions are translated in
-	// Settings ▸ Plugins (pluginSettingRow).
+	// Settings ▸ Add-ons (pluginSettingRow).
 	if err := fs.WalkDir(builtin.FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Base(path) != "plugin.toml" {
 			return err

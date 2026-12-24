@@ -47,7 +47,7 @@ and `plugins/ui-components.md` first.
    `wit-bindgen`, and `wasm-tools component targets --world plugin`.
 6. Check the installed plugin with `mako plugins inspect <id>` and exercise
    the requested flow when grants are available. Report the folder, permissions
-   and how to grant them and open the block from Settings ▸ Plugins.
+   and how to grant them and open the block from Settings ▸ Add-ons.
 
 ## API v2 starter
 

@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// A built-in meta prompt on Settings ▸ Meta Prompts is read-only: its line
+// A built-in meta prompt on Settings ▸ Automation ▸ Meta prompts is read-only: its line
 // marks it built in, and its view shows its description, usage, tags, and
 // source file, with Copy to edit creating a user-scoped override of the same
 // name that stands in for it until deleted (metapromptsettings.go).

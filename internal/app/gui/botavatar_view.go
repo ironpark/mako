@@ -333,7 +333,7 @@ func avatarBlockPanel(m *model) ggui.Widget {
 	})
 }
 
-// botAvatarSettings renders the Bot Avatar section inside Settings ▸ Appearance.
+// botAvatarSettings is Settings ▸ Appearance ▸ Avatars.
 func botAvatarSettings(m *model) ggui.Widget {
 	previewState := ggui.State(botavatar.StateIdle)
 
@@ -475,7 +475,7 @@ func botAvatarSettings(m *model) ggui.Widget {
 		}
 	})
 
-	return section(T("Bot avatar"),
+	return page(
 		card(
 			row(T("Show bot avatars"),
 				T("Display animated Open Bot Avatars for AI agents in the sidebar, new-session screen, and avatar block."),

@@ -612,7 +612,7 @@ globals (bounded async pacing is exposed via `mako.sleep(ms)` and
 wall-clock timeout), and enforces:
 
 - **Code size**: max 64 KiB; **Heap / stack**: 128 MiB / 2 MiB (configurable
-  under **Settings ▸ Developer ▸ JavaScript runtimes**).
+  under **Settings ▸ Diagnostics ▸ Developer ▸ JavaScript runtimes**).
 - **Dual execution budget**: 10s JS CPU budget (paused while awaiting Go host
   calls) + 30s default wall-clock timeout (overridable via `timeout_ms`,
   clamped to `1000..180000` ms).

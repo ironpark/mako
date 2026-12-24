@@ -930,37 +930,29 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	).Gap(12).Stretch()
 }
 
-// sshHostsSection renders the Remote SSH hosts card in Settings ▸ Nodes.
+// sshHostsSection is the servers reached over SSH, in Settings ▸ Your devices.
 func sshHostsSection(m *model) ggui.Widget {
-	addBtn := ui.ButtonWith(
-		widget.Row(icon("plus").Size(14), widget.Text(T("Add SSH host…")).Size(12.5)).Gap(6).Align(widget.AlignCenter),
-		func(ggui.UI) { m.openAddSSHHost(nil) },
-	).Outline().Name(T("Add SSH host…"))
-
-	head := widget.Row(
-		widget.Expanded(widget.Text(T("Remote SSH hosts")).Size(12.5).Weight(ggui.WeightSemibold).Color(skin.Muted)),
-		addBtn,
-	).Align(widget.AlignCenter)
-
-	list := ggui.Reactive(func() ggui.Widget {
+	add := func() ggui.Widget {
+		return ui.Button(T("Add SSH host…"), func(ggui.UI) { m.openAddSSHHost(nil) }).Outline()
+	}
+	return section(T("Servers over SSH"), ggui.Reactive(func() ggui.Widget {
 		hosts := signal.Get(m.settings.SSHHosts)
-		nodes := m.sessions.nodes()
 		if len(hosts) == 0 {
 			return card(row(
 				T("No SSH hosts configured yet."),
 				T("Add a remote server over SSH to run agents, browse files, inspect git diffs, and forward ports without configuring IVNP."),
-				ui.Button(T("Add SSH host…"), func(ggui.UI) { m.openAddSSHHost(nil) }).Outline(),
+				add(),
 			))
 		}
-		rows := make([]ggui.Widget, 0, len(hosts))
+		nodes := m.sessions.nodes()
+		rows := make([]ggui.Widget, 0, len(hosts)+1)
 		for _, h := range hosts {
-			host := h
-			live, hasLive := nodeIn(nodes, host.NodeID())
-			rows = append(rows, sshHostCardRow(m, host, live, hasLive))
+			live, hasLive := nodeIn(nodes, h.NodeID())
+			rows = append(rows, sshHostCardRow(m, h, live, hasLive))
 		}
+		rows = append(rows, widget.HugY(widget.Align(add()).Left()))
 		return widget.Column(rows...).Gap(8).Stretch()
-	})
-	return widget.Column(head, list).Gap(10).Stretch()
+	}))
 }
 
 func sshHostCardRow(m *model, h config.SSHHost, live *protocol.Node, hasLive bool) ggui.Widget {

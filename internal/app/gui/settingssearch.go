@@ -27,7 +27,7 @@ type settingsEntry struct {
 // settingsHit is a setting a search found, in the window's language.
 type settingsHit struct {
 	settingsEntry
-	// Page is where it shows: its section's name, and its heading on it.
+	// Page is where it shows: its page's name, its tab's, and its heading on it.
 	Page string
 }
 
@@ -42,10 +42,15 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 	}
 	label := map[string]string{}
 	var order []string
-	for _, g := range settingsGroups(true) {
-		for _, s := range g.sections {
-			label[s.id] = T(s.label)
-			order = append(order, s.id)
+	for _, g := range settingsNav {
+		for _, p := range g.pages {
+			for _, s := range p.sections {
+				label[s.id] = T(p.label)
+				if s.label != "" {
+					label[s.id] += " › " + T(s.label)
+				}
+				order = append(order, s.id)
+			}
 		}
 	}
 	rank := func(id string) int { return slices.Index(order, id) }

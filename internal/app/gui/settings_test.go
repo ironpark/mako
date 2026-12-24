@@ -138,201 +138,133 @@ func TestAddingAndRemovingProfiles(t *testing.T) {
 	}
 }
 
-func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	last := settingsNav[len(settingsNav)-1]
-	if !last.bottom || len(last.sections) != 2 || last.sections[0].id != "about" || last.sections[1].id != "developer" {
-		t.Fatalf("expected Developer as the bottom-pinned last nav group, got %+v", last)
-	}
-	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "general")
-
+// settingsProbe is the settings dialog at a section, and a step that lets it
+// settle.
+func settingsProbe(t *testing.T, m *model, section string, size ggui.Size) (*ggui.Probe, func()) {
+	t.Helper()
+	m.openSettings(section)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
-	}, ggui.Sz(1600, 900))
-	defer p.Close()
-	for range 3 {
-		p.Frame()
-	}
-
-	dev, ok := p.Semantics().Find(ggui.RoleButton, T("Developer"))
-	if !ok {
-		t.Fatalf("Developer button missing from settings sidebar:\n%s", p.Semantics().String())
-	}
-	about, ok := p.Semantics().Find(ggui.RoleButton, T("About"))
-	if !ok {
-		t.Fatalf("About button missing from settings sidebar:\n%s", p.Semantics().String())
-	}
-	if dev.Rect.Origin.Y <= about.Rect.Origin.Y {
-		t.Fatalf("Developer (y=%.1f) should sit below About (y=%.1f)", dev.Rect.Origin.Y, about.Rect.Origin.Y)
-	}
-	if dev.Rect.Origin.Y < 800 {
-		t.Fatalf("Developer (y=%.1f) should be pinned near the bottom of a 900px sidebar", dev.Rect.Origin.Y)
-	}
-
-	p.Tap(T("Developer"))
-	for range 3 {
-		p.Frame()
-	}
-	if got := signal.Peek(m.settings.Section); got != "developer" {
-		t.Fatalf("tapping Developer selected %q, want developer", got)
-	}
-}
-
-func TestSettingsWideScreenLayout(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "general")
-
-	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
-	}, ggui.Sz(1680, 960))
-	defer p.Close()
+	}, size)
+	t.Cleanup(p.Close)
 	step := func() {
 		for range 3 {
 			p.Frame()
 		}
 	}
 	step()
+	return p, step
+}
 
-	// On a wide screen, General places Sessions on the left and Language /
-	// Idle agents / Connection on the right, spanning wider than the old 1120px cap.
-	defAgent, ok := p.Semantics().Find(ggui.RoleSelect, T("Default agent"))
+// mustFind is the control of the settings that has the role and the name.
+func mustFind(t *testing.T, p *ggui.Probe, role ggui.Role, name string) ggui.Rect {
+	t.Helper()
+	n, ok := p.Semantics().Find(role, name)
 	if !ok {
-		t.Fatalf("Default agent control missing:\n%s", p.Semantics().String())
+		t.Fatalf("%s missing:\n%s", name, p.Semantics().String())
 	}
-	lang, ok := p.Semantics().Find(ggui.RoleSelect, T("Language"))
-	if !ok {
-		t.Fatalf("Language control missing:\n%s", p.Semantics().String())
+	return n.Rect
+}
+
+// Diagnostics and About stay at the sidebar's foot, and a page's tabs lead
+// to its other sections.
+func TestSettingsPagesAtTheFootAndTabs(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
+	p, step := settingsProbe(t, m, "general", ggui.Sz(1600, 900))
+
+	diagnostics, about := mustFind(t, p, ggui.RoleButton, T("Diagnostics")), mustFind(t, p, ggui.RoleButton, T("About"))
+	if about.Origin.Y <= diagnostics.Origin.Y || diagnostics.Origin.Y < 780 {
+		t.Fatalf("Diagnostics at %v and About at %v, want them at the foot of a 900px window", diagnostics, about)
 	}
-	if lang.Rect.Origin.X <= defAgent.Rect.Origin.X+defAgent.Rect.Size.W {
-		t.Fatalf("wide General should place Language (x=%.1f) to the right of Default agent (right=%.1f)",
-			lang.Rect.Origin.X, defAgent.Rect.Origin.X+defAgent.Rect.Size.W)
-	}
-	// Content area runs well past sidebar (272) + old 1120 cap on a 1680px window.
-	if right := lang.Rect.Origin.X + lang.Rect.Size.W; right <= sidebarWidth+1120 {
-		t.Fatalf("wide settings content right edge %.1f did not expand beyond old 1120 cap", right)
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Developer")); ok {
+		t.Fatal("a tab of Diagnostics shows on General")
 	}
 
-	// On a narrow screen, General collapses back to a single vertical column.
+	p.Tap(T("Diagnostics"))
+	step()
+	if got := signal.Peek(m.settings.Section); got != "diagnostics" {
+		t.Fatalf("Diagnostics leads to %q", got)
+	}
+	p.Tap(T("Developer"))
+	step()
+	if got := signal.Peek(m.settings.Section); got != "developer" {
+		t.Fatalf("the Developer tab leads to %q", got)
+	}
+	// The page shown, chosen again, keeps its tab.
+	p.Tap(T("Diagnostics"))
+	step()
+	if got := signal.Peek(m.settings.Section); got != "developer" {
+		t.Fatalf("Diagnostics, chosen while it shows, went to %q", got)
+	}
+}
+
+func TestSettingsWideScreenLayout(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
+	p, step := settingsProbe(t, m, "general", ggui.Sz(1680, 960))
+
+	// beside checks that right stands in a column of its own beside left.
+	beside := func(left, right ggui.Rect, what string) {
+		t.Helper()
+		if right.Origin.X <= left.Origin.X+left.Size.W {
+			t.Errorf("%s: %v is not beside %v", what, right, left)
+		}
+	}
+	beside(mustFind(t, p, ggui.RoleSelect, T("Default agent")), mustFind(t, p, ggui.RoleSelect, T("Language")), "General")
+
 	p.Resize(ggui.Sz(900, 960))
 	step()
-	defAgentNarrow, ok := p.Semantics().Find(ggui.RoleSelect, T("Default agent"))
-	if !ok {
-		t.Fatalf("Default agent control missing when narrow:\n%s", p.Semantics().String())
-	}
-	langNarrow, ok := p.Semantics().Find(ggui.RoleSelect, T("Language"))
-	if !ok {
-		t.Fatalf("Language control missing when narrow:\n%s", p.Semantics().String())
-	}
-	if langNarrow.Rect.Origin.Y >= defAgentNarrow.Rect.Origin.Y {
-		t.Fatalf("narrow General should stack Language (y=%.1f) above Default agent (y=%.1f)",
-			langNarrow.Rect.Origin.Y, defAgentNarrow.Rect.Origin.Y)
+	agent, language := mustFind(t, p, ggui.RoleSelect, T("Default agent")), mustFind(t, p, ggui.RoleSelect, T("Language"))
+	if language.Origin.Y <= agent.Origin.Y {
+		t.Errorf("narrow, Language at %v is not under Default agent at %v", language, agent)
 	}
 
-	// Switch back to wide and verify Appearance (with merged Terminal),
-	// Daemon (with merged Host + Discovery), and Shell use two columns.
 	p.Resize(ggui.Sz(1680, 960))
-
-	signal.Set(m.settings.Section, "appearance")
-	step()
-	paneGlow, ok := p.Semantics().Find(ggui.RoleSwitch, T("Glow round the current pane"))
-	if !ok {
-		t.Fatalf("Glow round the current pane missing:\n%s", p.Semantics().String())
-	}
-	usageOverlay, ok := p.Semantics().Find(ggui.RoleSwitch, T("Show usage overlay"))
-	if !ok {
-		t.Fatalf("Show usage overlay missing:\n%s", p.Semantics().String())
-	}
-	if usageOverlay.Rect.Origin.X <= paneGlow.Rect.Origin.X+paneGlow.Rect.Size.W {
-		t.Fatalf("wide Appearance should place Agent usage (x=%.1f) beside Panes (right=%.1f)",
-			usageOverlay.Rect.Origin.X, paneGlow.Rect.Origin.X+paneGlow.Rect.Size.W)
-	}
-	cursorStyle, ok := p.Semantics().Find(ggui.RoleSelect, T("Cursor style"))
-	if !ok {
-		t.Fatalf("Cursor style missing in merged Appearance:\n%s", p.Semantics().String())
-	}
-	lineHeight, ok := p.Semantics().Find(ggui.RoleSlider, T("Line height"))
-	if !ok {
-		t.Fatalf("Line height missing in merged Appearance:\n%s", p.Semantics().String())
-	}
-	if cursorStyle.Rect.Origin.X <= lineHeight.Rect.Origin.X+lineHeight.Rect.Size.W {
-		t.Fatalf("wide Appearance should place Cursor style (x=%.1f) beside Line height (right=%.1f)",
-			cursorStyle.Rect.Origin.X, lineHeight.Rect.Origin.X+lineHeight.Rect.Size.W)
-	}
-
-	signal.Set(m.settings.Section, "daemon")
-	step()
-	nodeName, ok := p.Semantics().Find(ggui.RoleTextField, T("Node name"))
-	if !ok {
-		t.Fatalf("Node name missing in merged Daemon:\n%s", p.Semantics().String())
-	}
-	p2pSwitch, ok := p.Semantics().Find(ggui.RoleSwitch, T("Link over IVNP"))
-	if !ok {
-		t.Fatalf("Link over IVNP missing in merged Daemon:\n%s", p.Semantics().String())
-	}
-	if p2pSwitch.Rect.Origin.X <= nodeName.Rect.Origin.X+nodeName.Rect.Size.W {
-		t.Fatalf("wide Daemon should place P2P Network (IVNP) (x=%.1f) beside Identity (right=%.1f)",
-			p2pSwitch.Rect.Origin.X, nodeName.Rect.Origin.X+nodeName.Rect.Size.W)
-	}
-	if _, ok := p.Semantics().Find(ggui.RoleSlider, T("Network participation")); !ok {
-		t.Fatalf("Network participation slider missing in merged Daemon:\n%s", p.Semantics().String())
-	}
-	bonjour, ok := p.Semantics().Find(ggui.RoleSwitch, T("Bonjour"))
-	if !ok {
-		t.Fatalf("Bonjour missing in merged Daemon:\n%s", p.Semantics().String())
-	}
-	peers, ok := p.Semantics().Find(ggui.RoleTextField, T("Peers"))
-	if !ok {
-		t.Fatalf("Peers missing in merged Daemon:\n%s", p.Semantics().String())
-	}
-	if peers.Rect.Origin.X <= bonjour.Rect.Origin.X+bonjour.Rect.Size.W {
-		t.Fatalf("wide Daemon should place Peers (x=%.1f) beside Bonjour (right=%.1f)",
-			peers.Rect.Origin.X, bonjour.Rect.Origin.X+bonjour.Rect.Size.W)
-	}
-
-	// Legacy merged section IDs still resolve cleanly to their new homes.
-	for legacy, want := range map[string]string{
-		"terminal":  "appearance",
-		"host":      "daemon",
-		"discovery": "daemon",
-		"templates": "metaprompts",
+	for _, c := range []struct {
+		section, left, right string
+		leftRole, rightRole  ggui.Role
+	}{
+		{"text", "UI scale", "Swap sidebars", ggui.RoleSlider, ggui.RoleSwitch},
+		{"terminal", "Line height", "Cursor style", ggui.RoleSlider, ggui.RoleSelect},
+		{"network", "Link over IVNP", "Mesh network ID", ggui.RoleSwitch, ggui.RoleTextField},
+		{"computer", "External daemon", "Computer name", ggui.RoleTextField, ggui.RoleTextField},
 	} {
-		if got := canonicalSettingsSection(legacy); got != want {
-			t.Fatalf("canonicalSettingsSection(%q) = %q, want %q", legacy, got, want)
-		}
+		m.settings.show(c.section, "")
+		step()
+		beside(mustFind(t, p, c.leftRole, T(c.left)), mustFind(t, p, c.rightRole, T(c.right)), c.section)
 	}
+}
 
-	// Verify Agents, API keys, Teams, Meta Prompts, Plugins (when present), and Extensions
-	// live together under "Agents & extensions".
-	var agentIDs []string
-	for _, g := range settingsGroups(true) {
-		if g.title == "Agents & extensions" {
-			for _, s := range g.sections {
-				agentIDs = append(agentIDs, s.id)
-			}
-		}
+// What is edited of config.json on one page is saved from any: the bar that
+// saves it follows the user, and goes once there is nothing to say.
+func TestSettingsSaveBarFollowsTheDraft(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	p, step := settingsProbe(t, m, "computer", ggui.Sz(1500, 900))
+	has := func(name string) bool {
+		_, ok := p.Semantics().Find(ggui.RoleButton, T(name))
+		return ok
 	}
-	wantAgentIDs := []string{"agents", "apikeys", "teams", "metaprompts", "skills", "plugins", "extensions", "routines", "policies"}
-	if !slices.Equal(agentIDs, wantAgentIDs) {
-		t.Fatalf("Agents & extensions sections = %v, want %v", agentIDs, wantAgentIDs)
+	if has("Save") {
+		t.Fatal("a bar to save with nothing edited")
 	}
-
-	signal.Set(m.settings.Section, "shell")
+	signal.Update(m.settings.Host, func(d hostDraft) hostDraft { d.Name = "studio"; return d })
+	m.settings.show("appearance", "")
 	step()
-	shellProg, ok := p.Semantics().Find(ggui.RoleTextField, T("Shell program"))
-	if !ok {
-		t.Fatalf("Shell program missing:\n%s", p.Semantics().String())
+	p.Tap(T("Save"))
+	step()
+	m.persist.sync()
+	if got, err := config.Load(); err != nil || got.Name != "studio" {
+		t.Fatalf("saved the name %q, %v", got.Name, err)
 	}
-	shellEnv, ok := p.Semantics().Find(ggui.RoleTextField, T("Shell environment"))
-	if !ok {
-		t.Fatalf("Shell environment missing:\n%s", p.Semantics().String())
+	if has("Save") || !has("Dismiss") {
+		t.Fatalf("saved, the bar still offers to save, or says nothing:\n%s", p.Semantics().String())
 	}
-	if shellEnv.Rect.Origin.X <= shellProg.Rect.Origin.X+shellProg.Rect.Size.W {
-		t.Fatalf("wide Shell should place Environment (x=%.1f) beside Program (right=%.1f)",
-			shellEnv.Rect.Origin.X, shellProg.Rect.Origin.X+shellProg.Rect.Size.W)
+	p.Tap(T("Dismiss"))
+	step()
+	if has("Dismiss") {
+		t.Fatal("the bar stays once dismissed")
 	}
 }
 
@@ -2121,7 +2053,7 @@ func TestOpeningSettingsAgainHoldsNothingBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.reloadSyncedConfig()
-	m.openSettings("daemon")
+	m.openSettings("computer")
 	d = signal.Peek(m.settings.Host)
 	d.MeshExclusive = false
 	signal.Set(m.settings.Host, d)
@@ -2378,9 +2310,8 @@ func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 			P2PError: "listen tcp :4243: bind: address already in use",
 		},
 	})
-	signal.Set(m.settings.Section, "daemon")
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return daemonSettings(m) }, ggui.Sz(1100, 1200))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return computerSettings(m) }, ggui.Sz(1100, 1200))
 	defer p.Close()
 	p.Frame()
 
@@ -2401,9 +2332,11 @@ func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	t.Cleanup(func() { i18n.Set("en") })
 	all := map[string]bool{}
-	for _, g := range settingsGroups(true) {
-		for _, s := range g.sections {
-			all[s.id] = true
+	for _, g := range settingsNav {
+		for _, p := range g.pages {
+			for _, s := range p.sections {
+				all[s.id] = true
+			}
 		}
 	}
 	first := func(q string) settingsHit {
@@ -2416,8 +2349,8 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	}
 	i18n.Set("ko")
 	for _, q := range []string{"코드 폰트", "code font", "  CODE   font "} {
-		if h := first(q); h.Section != "appearance" || h.Title != "Code font" {
-			t.Errorf("%q found first %+v, want Appearance's Code font", q, h.settingsEntry)
+		if h := first(q); h.Section != "text" || h.Title != "Code font" {
+			t.Errorf("%q found first %+v, want Text & layout's Code font", q, h.settingsEntry)
 		}
 	}
 	if h := first("모양"); h.Section != "appearance" || h.Title != "" {
@@ -2446,7 +2379,7 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	})
 	p.Tap(T("Code font"))
 	p.Frame()
-	if got, target := signal.Peek(m.settings.Section), signal.Peek(m.settings.Target); got != "appearance" || target.Title != "Code font" || signal.Peek(m.settings.Query) != "" {
+	if got, target := signal.Peek(m.settings.Section), signal.Peek(m.settings.Target); got != "text" || target.Title != "Code font" || signal.Peek(m.settings.Query) != "" {
 		t.Fatalf("the result led to %q, %+v, query %q", got, target, signal.Peek(m.settings.Query))
 	}
 	probeUntil(t, p, "its page", func() bool {
@@ -2512,31 +2445,15 @@ func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 	}
 }
 
-// The section shown fills its row in the sidebar as the others do, rather
-// than shrinking to its label, where "Meta Prompts" wrapped onto a second
+// The page shown fills its row in the sidebar as the others do, rather
+// than shrinking to its label, where one of two words wrapped onto a second
 // line that overran the row.
 func TestSettingsNavSelectedFillsRow(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "metaprompts")
-
-	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
-	}, ggui.Sz(1200, 900))
-	defer p.Close()
-	for range 3 {
-		p.Frame()
-	}
-	chosen, ok := p.Semantics().Find(ggui.RoleButton, T("Meta Prompts"))
-	if !ok {
-		t.Fatalf("Meta Prompts button missing from settings sidebar:\n%s", p.Semantics().String())
-	}
-	other, ok := p.Semantics().Find(ggui.RoleButton, T("Skills"))
-	if !ok {
-		t.Fatalf("Skills button missing from settings sidebar:\n%s", p.Semantics().String())
-	}
-	if chosen.Rect.Size != other.Rect.Size {
-		t.Fatalf("the section shown is %v, the others %v", chosen.Rect.Size, other.Rect.Size)
+	p, _ := settingsProbe(t, m, "models", ggui.Sz(1200, 900))
+	chosen, other := mustFind(t, p, ggui.RoleButton, T("Models & API keys")), mustFind(t, p, ggui.RoleButton, T("Permissions"))
+	if chosen.Size != other.Size {
+		t.Fatalf("the page shown is %v, the others %v", chosen.Size, other.Size)
 	}
 }

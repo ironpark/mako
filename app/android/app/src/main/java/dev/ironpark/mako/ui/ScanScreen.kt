@@ -67,7 +67,7 @@ import java.util.concurrent.Executors
 
 /**
  * ScanScreen reads a computer's pairing code with the camera, the QR code
- * its Settings ▸ Access shows, and joins the computer: it lets this device
+ * its Settings ▸ Your devices shows, and joins the computer: it lets this device
  * in at once.
  */
 @OptIn(ExperimentalMaterial3Api::class)

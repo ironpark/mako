@@ -153,15 +153,14 @@ func TestPluginCommandsAndSettings(t *testing.T) {
 	count := func(groups []settingsGroup) int {
 		n := 0
 		for _, g := range groups {
-			n += len(g.sections)
+			for _, p := range g.pages {
+				n += len(p.sections)
+			}
 		}
 		return n
 	}
-	if count(settingsGroups(false)) != count(settingsNav) {
-		t.Fatal("Plugins is listed with no plugins")
-	}
-	if count(settingsGroups(true)) != count(settingsNav)+1 {
-		t.Fatal("Plugins is not listed with plugins")
+	if with, without := count(settingsGroups(true)), count(settingsGroups(false)); without != with-1 {
+		t.Fatalf("%d sections with no plugins, %d with", without, with)
 	}
 	before := len(m.commands())
 	m.setPlugins([]*protocol.PluginInfo{ciPlugin(protocol.PluginRunning)})

@@ -43,21 +43,21 @@ func newHomeMigrateState() *homeMigrateState {
 	}
 }
 
-// isolateHomeCard is the global setting at the top of Settings > Agents that
+// isolateHomeRow is the setting for every agent, under Settings ▸ Agents, that
 // toggles Mako's isolated home directory (~/.mako/home) for all supported
 // agents.
-func isolateHomeCard(m *model) ggui.Widget {
+func isolateHomeRow(m *model) ggui.Widget {
 	base, _ := agentspec.IsolatedHomeBase()
 	on := ggui.Bind(func(read ggui.Read) bool {
 		return read.Get(m.settings.IsolateHome)
 	}, func(turn ggui.UI, v bool) {
 		m.requestIsolateHome(v)
 	})
-	return card(row(
+	return row(
 		T("Use isolated Mako home"),
 		Tf("Store agent settings and Mako sessions under %s instead of the default home directory.", prettyPath(base)),
 		ui.Switch(on, "").Name(T("Use isolated Mako home")),
-	))
+	)
 }
 
 // requestIsolateHome inspects what changing Mako's global home isolation needs:

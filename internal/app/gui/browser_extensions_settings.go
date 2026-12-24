@@ -223,10 +223,6 @@ func browserExtensionsSection(m *model) ggui.Widget {
 					widget.Row(addFolderBtn, addArchiveBtn, importToggleBtn).Gap(8).Align(widget.AlignCenter),
 					importPanel,
 				).Gap(10).Stretch()),
-			row(T("Share extensions with agent browser"),
-				T("Also load enabled extensions into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserExtensions.ShareWithAgent }), "").
-					Name(T("Share extensions with agent browser"))),
 			footer,
 		),
 	)

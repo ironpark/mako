@@ -242,7 +242,7 @@ func browserProfileSection(m *model) ggui.Widget {
 		return widget.Box(widget.Column(items...).Gap(8).Stretch()).Pad(12, 16)
 	})
 
-	return section(T("Browser login profile"),
+	return section(T("Sign-ins"),
 		card(
 			row(T("Source browser"), T("Import login sessions and cookies from an installed desktop browser (Zen, Firefox, Chrome, Brave, Arc, Edge, Chromium, or Vivaldi) into Mako's in-app browser."),
 				widget.Row(
@@ -257,10 +257,18 @@ func browserProfileSection(m *model) ggui.Widget {
 			row(T("Sync when opening browser"), T("Automatically refresh cookies from the selected profile when opening a browser tab."),
 				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.SyncOnOpen }), "").Name(T("Sync when opening browser")).
 					BindDisabled(ggui.Not(enabled))),
-			row(T("Share with agent browser"), T("Also inject synced login cookies into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.ShareWithAgent }), "").Name(T("Share with agent browser")).
-					BindDisabled(ggui.Not(enabled))),
 			footer,
 		),
 	)
+}
+
+// agentBrowserSection is what the tabs agents open share with the user's.
+func agentBrowserSection(m *model) ggui.Widget {
+	return section(T("What agents may use"), card(
+		row(T("Your sign-ins"), T("Give the tabs agents open the sign-ins copied from your browser too. Off by default; proxy and loopback isolation remain active."),
+			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.ShareWithAgent }), "").Name(T("Your sign-ins")).
+				BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.BrowserProfile.Enabled() }))),
+		prefSwitch(m, T("Your browser extensions"), T("Load the extensions that are on into the tabs agents open too. Off by default; proxy and loopback isolation remain active."),
+			func(p *prefs) *bool { return &p.BrowserExtensions.ShareWithAgent }),
+	))
 }

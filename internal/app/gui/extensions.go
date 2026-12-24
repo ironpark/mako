@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/zed"
 )
 
-// Settings ▸ Extensions installs Zed extensions from Zed's store, for the
+// Settings ▸ Add-ons installs Zed extensions from Zed's store, for the
 // languages they give the editor and the MCP servers they give agents.
 
 // extSearch is the store's answer to a search.
@@ -196,17 +196,13 @@ func extCards(r extSearch, installed []zed.Extension, show, kind string) []extCa
 }
 
 func extensionSettings(m *model) ggui.Widget {
-	return listPage(T("Extensions"), extensionsAbout(), extensionsHeader(m), extensionsList(m))
-}
-
-func extensionsAbout() string {
-	return T("Languages for the editor and MCP servers for the agents, from Zed's extensions. Go, Rust, Python, TypeScript and the other languages Zed builds in come with mako.")
+	return page(extensionsHeader(m), extensionsList(m))
 }
 
 // extSearchDelay is how long typing pauses before the store is asked.
 const extSearchDelay = 300 * time.Millisecond
 
-// extensionsDialog is Settings ▸ Extensions in a window of its own, as
+// extensionsDialog is Settings ▸ Add-ons in a window of its own, as
 // the palette opens it: the search and filters stay as the list scrolls.
 func extensionsDialog(m *model) ggui.Widget {
 	content := ggui.If(m.ext.Open, func() ggui.Widget {

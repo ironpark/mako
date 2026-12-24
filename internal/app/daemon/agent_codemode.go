@@ -456,7 +456,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 			"Trigger an app-level UI action on a connected Mako desktop client (requires remote control enabled).",
 			toolSpecOpts{
 				approval:          "remote_control",
-				desc:              "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ General on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
+				desc:              "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ Permissions on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
 				permittedCodeMode: allowUnsandboxed,
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in triggerClientActionArgs) (triggerClientActionMCPResult, error) {

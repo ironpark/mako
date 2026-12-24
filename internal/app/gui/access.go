@@ -19,13 +19,13 @@ import (
 // in can drive it.
 
 // changeAccess sends the daemon an access change, and shows how it went
-// on the Access page: done, or the error.
+// under Your devices: done, or the error.
 func (m *model) changeAccess(req *protocol.Access, done string) {
 	m.answerAccess(req, done, nil)
 }
 
 // answerAccess is changeAccess, telling failed of an error as well, for
-// an answer given away from the Access page.
+// an answer given away from the settings.
 func (m *model) answerAccess(req *protocol.Access, done string, failed func(error)) {
 	signal.Set(m.settings.AccessNote, "")
 	signal.Async(func() (*protocol.AccessInfo, error) {
@@ -62,15 +62,15 @@ func (m *model) noteRequests(info *protocol.AccessInfo) {
 			continue
 		}
 		node := r.GetNode()
-		body := Tf("%s asks to be let in. Settings ▸ Access answers it.", node.GetName())
-		ask := Tf("%s asks to be let in. Allow it here, or answer in Settings ▸ Access.", node.GetName())
+		body := Tf("%s asks to be let in. Settings ▸ Your devices answers it.", node.GetName())
+		ask := Tf("%s asks to be let in. Allow it here, or answer in Settings ▸ Your devices.", node.GetName())
 		waiting[id] = m.toaster.Push(ui.Toast(T("Access requested"), ask).Duration(0).Action(T("Allow"), func(ggui.UI) {
 			m.answerAccess(&protocol.Access{Op: "allow", NodeId: node.GetId()}, Tf("%s is let in.", node.GetName()), func(err error) {
 				m.toaster.Push(ui.Toast(T("Could not change access"), err.Error()).Destructive())
 			})
 		}))
 		if signal.Peek(m.Prefs).Notify {
-			m.notify(T("Access requested"), body, settingsTarget("access"))
+			m.notify(T("Access requested"), body, settingsTarget("devices"))
 		}
 	}
 	for _, toast := range m.settings.replaceAskedToasts(waiting) {
@@ -78,33 +78,61 @@ func (m *model) noteRequests(info *protocol.AccessInfo) {
 	}
 }
 
-func accessSettings(m *model) ggui.Widget {
-	return page(T("Access"), T("Who this node lets in. A node it lets in can start programs and read and write files here; trust runs one way, so that node must let this one in for the reverse."),
-		ggui.View(m.settings.AccessNote, func(s string) ggui.Widget {
-			if s == "" {
-				return widget.EmptyBox()
-			}
-			return widget.Text(s).Size(12.5).Color(skin.AccentBright)
-		}),
-		ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
-			if info == nil {
-				return muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(13))
-			}
-			return widget.Column(
-				section(T("Requests"), requestList(m, info.GetRequests())),
-				section(T("Pairing"), pairingSettings(m, info.GetPairing())),
-				section(T("This node"), card(
-					keyRow(m, T("Node key"), T("Another node lets this one in by this key, or by the SSH key below."), info.GetKey()),
-					ownerRow(m, info.GetOwner()),
-				)),
-				section(T("Let in"), keyList(m, info.GetKeys())),
-			).Gap(28).Stretch()
-		}),
-		section(T("SSH key"), card(
-			stackedRow(T("Vouch with an SSH key"), T("The public key of an SSH key of yours, such as ~/.ssh/id_ed25519.pub, its private half in the SSH agent or beside it without a passphrase. Nodes that let the key in let this node in, and the nodes it vouches for let each other in."),
-				ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.SSHKey })).Placeholder("~/.ssh/id_ed25519.pub").Name(T("SSH key"))),
-		)),
-		saveBar(m),
+// accessNote is how the last change to who is let in went.
+func accessNote(m *model) ggui.Widget {
+	return ggui.View(m.settings.AccessNote, func(s string) ggui.Widget {
+		if s == "" {
+			return widget.EmptyBox()
+		}
+		return widget.Text(s).Size(12.5).Color(skin.AccentBright)
+	})
+}
+
+// requestsSection is the devices asking to be let in, while there are any.
+func requestsSection(m *model) ggui.Widget {
+	return ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
+		if len(info.GetRequests()) == 0 {
+			return widget.EmptyBox()
+		}
+		return section(T("Waiting for you"), requestList(m, info.GetRequests()))
+	})
+}
+
+// letInSections is who this computer lets in: phones by a code, and the rest
+// by their keys.
+func letInSections(m *model) ggui.Widget {
+	return ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
+		if info == nil {
+			return section(T("Who may use this computer"),
+				muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(13)))
+		}
+		return widget.Column(
+			section(T("Phones"), pairingSettings(m, info.GetPairing())),
+			section(T("Who may use this computer"),
+				keyList(m, info.GetKeys()),
+				muted(widget.Text(T("A device let in can start programs and read and write files here. Trust runs one way: to use that device from here, it must let this one in too.")).Size(12.5)),
+			),
+		).Gap(pageGap).Stretch()
+	})
+}
+
+// keysCard is the keys other devices know this computer by: its own, and the
+// SSH key that vouches for it.
+func keysCard(m *model) ggui.Widget {
+	keys := ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
+		if info == nil {
+			return row(T("Key"), T("The daemon is not on IVNP, or cannot be reached."), widget.EmptyBox())
+		}
+		return widget.Column(
+			keyRow(m, T("Key"), T("Another device lets this one in by this key, or by the SSH key below."), info.GetKey()),
+			hline(),
+			ownerRow(m, info.GetOwner()),
+		).Stretch()
+	})
+	return card(
+		keys,
+		stackedRow(T("Vouch with an SSH key"), T("The public key of an SSH key of yours, such as ~/.ssh/id_ed25519.pub, its private half in the SSH agent or beside it without a passphrase. Devices that let the key in let this one in, and the devices it vouches for let each other in."),
+			ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.SSHKey })).Placeholder("~/.ssh/id_ed25519.pub").Name(T("SSH key"))),
 	)
 }
 
@@ -119,16 +147,13 @@ func keyRow(m *model, title, hint string, key *protocol.AccessKey) ggui.Widget {
 
 func ownerRow(m *model, owner *protocol.AccessKey) ggui.Widget {
 	if owner == nil {
-		return row(T("Vouched for by"), T("No SSH key vouches for this node."), widget.EmptyBox())
+		return row(T("Vouched for by"), T("No SSH key vouches for this computer."), widget.EmptyBox())
 	}
-	return keyRow(m, T("Vouched for by"), T("The SSH key that vouches for this node."), owner)
+	return keyRow(m, T("Vouched for by"), T("The SSH key that vouches for this computer."), owner)
 }
 
-// requestList shows the nodes asking to be let in, each with its answers.
+// requestList is the nodes asking to be let in, each with its answers.
 func requestList(m *model, requests []*protocol.AccessRequest) ggui.Widget {
-	if len(requests) == 0 {
-		return muted(widget.Text(T("No node is asking to be let in.")).Size(13))
-	}
 	rows := make([]ggui.Widget, 0, len(requests))
 	for _, r := range requests {
 		node := r.GetNode()
@@ -185,7 +210,7 @@ func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 	if len(rows) == 0 {
 		rows = append(rows, row(T("No key is let in yet."), T("Allow a request above, or add a key below."), widget.EmptyBox()))
 	}
-	add := stackedRow(T("Let a key in"), T("A public key as authorized_keys has it: another node's key, which it shows under Settings ▸ Access, or an SSH key."),
+	add := stackedRow(T("Let a key in"), T("A public key as authorized_keys has it: another device's key, which it shows under Settings ▸ This computer, or an SSH key."),
 		widget.Row(
 			widget.Expanded(ui.TextField(m.settings.AccessKey).Placeholder("ssh-ed25519 AAAA… name").Name(T("Let a key in"))),
 			ui.Button(T("Add"), func(turn ggui.UI) {

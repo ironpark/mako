@@ -202,25 +202,37 @@ func agentSettings(m *model) ggui.Widget {
 		return listBeside(list(false), detail, list(true))
 	})
 
-	return listPage(T("Agents"), T("The programs a session can start on this node, the flags and environment each starts with, and profiles: named variations of an agent, such as claude on another model or account. A session picks one as agent:profile. Changes apply to the next session started."),
-		// What waits for approval goes first, a gap of its own under it,
-		// so that the page keeps its spacing while nothing does.
-		widget.Column(heldSecretsCard(m), isolateHomeCard(m)).Stretch(),
-		builtinMCPCard(m),
-		agentSyncCard(m),
+	return page(
+		// What waits for approval goes first.
+		heldSecretsCard(m),
 		agents,
-		handoffBudgetCard(m),
-		saveBar(m),
+		everyAgentSection(m),
 	)
 }
 
-func agentSyncCard(m *model) ggui.Widget {
-	return card(row(
-		T("Sync agents across nodes"),
-		T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
-		ui.Switch(signal.Bind(signal.Getter(m.settings.AgentSync), m.setAgentSync), "").Name(T("Sync agents across nodes")).
-			BindDisabled(ggui.Not(m.settings.WorkspaceSync)),
-	))
+// everyAgentSection is what goes for every agent, whichever is chosen above.
+func everyAgentSection(m *model) ggui.Widget {
+	sleepOff := ggui.Map(m.Prefs, func(p prefs) bool { return !p.SleepIdle })
+	sleepAfter := ggui.Bind(
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).SleepAfter) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.SleepAfter = int(v); return p.normalized() })
+		},
+	)
+	return section(T("Every agent"),
+		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
+			builtinMCPCard(m),
+			card(
+				handoffBudgetRow(m),
+				prefSwitch(m, T("Put idle agents to sleep"), T("Stop the program of an agent out of view once it has rested at its prompt, with no subagent, background task or session of its own at work and nothing asked of you, to free its memory. It picks its conversation up again when you open it."),
+					func(p *prefs) *bool { return &p.SleepIdle }),
+				row(T("After"), T("Minutes at rest before an agent is put to sleep."),
+					widget.Box(ui.NumberInput(sleepAfter).Range(minSleepAfter, maxSleepAfter).Step(1).Name(T("Minutes before sleep")).BindDisabled(sleepOff)).Width(120)),
+				isolateHomeRow(m),
+			),
+		),
+		syncLink(m, m.settings.AgentSync),
+	)
 }
 
 var agentMCPModeOptions = []string{

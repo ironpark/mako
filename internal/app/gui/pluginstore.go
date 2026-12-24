@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The plugin store, in Settings ▸ Plugins: the plugins the daemon's
+// The plugin store, in Settings ▸ Add-ons: the plugins the daemon's
 // registries list, searched across them all, installed, updated and
 // removed by the daemon (internal/plugin/store), and the registries it
 // reads. Nobody reviews a registry, so the store names, for every plugin,

@@ -289,7 +289,7 @@ func TestDaemonSettingsRendersQuitBehaviorControl(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "daemon")
+	signal.Set(m.settings.Section, "general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	defer p.Close()

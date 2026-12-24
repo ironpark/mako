@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
-// Settings ▸ Meta Prompts lists the v2 built-ins (meta, plugin),
+// Settings ▸ Automation ▸ Meta prompts lists the v2 built-ins (meta, plugin),
 // blocks creating a new meta prompt with a built-in's name, and lets Copy to
 // edit create a user override via SaveMetaPrompt that stands in until deleted.
 func TestMetaPromptSettingsBuiltins(t *testing.T) {

@@ -665,8 +665,10 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				for _, w := range []int{width, 900} {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
-						for _, s := range g.sections {
-							steps = append(steps, do(func() { signal.Set(m.settings.Section, s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+						for _, p := range g.pages {
+							for _, s := range p.sections {
+								steps = append(steps, do(func() { m.settings.show(s.id, "") }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+							}
 						}
 					}
 				}
@@ -674,7 +676,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				steps = append(steps,
 					do(func() { p.Resize(ggui.Sz(float64(width), 1000)); img = ggfx.NewImage(width, 1000) }),
 					do(func() { signal.Set(m.settings.Query, "font") }), frames(3), shot("settings-search"),
-					do(func() { m.settings.show("appearance", "Terminal font") }), frames(6), shot("settings-search-found"),
+					do(func() { m.settings.show("terminal", "Terminal font") }), frames(6), shot("settings-search-found"),
 				)
 			}
 			if agentsOnly {

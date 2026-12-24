@@ -21,7 +21,7 @@ import (
 )
 
 // An agent team is agents the user put together once, in Settings ▸
-// Teams, to start together: each by a name, an agent and its role, the
+// Agents ▸ Teams, to start together: each by a name, an agent and its role, the
 // prompt it starts with. A team joins a session from the session's tab,
 // its agents started as ones the session spawned, which shows them in its
 // tab and has them report to it; or starts whole from the new session's
@@ -200,7 +200,7 @@ func dropMenu(glyph, label string, on bool, width float64, name string, items ..
 // checked is a menu item's label, ticked when on.
 func checked(label string, on bool) string { return pick(on, "✓ ", "") + label }
 
-// Settings ▸ Teams -------------------------------------------------------------
+// Settings ▸ Agents ▸ Teams -------------------------------------------------------------
 
 // teamShape is how many teams there are and of how many agents each: the
 // page is built again only when it changes, so a field typed in keeps the
@@ -233,7 +233,7 @@ func teamSettings(m *model) ggui.Widget {
 		sections = append(sections, widget.Row(add).Gap(8))
 		return widget.Column(sections...).Gap(16).Stretch()
 	})
-	return page(T("Teams"), T("Agents to start together: from a session's tab, as ones the session spawned, or with a new session, under the agent it starts."), list)
+	return page(list)
 }
 
 // teamCard is team i's card: its name over its agents, n of them.

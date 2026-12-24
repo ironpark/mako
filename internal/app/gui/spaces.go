@@ -611,7 +611,7 @@ func spacesSettings(m *model) ggui.Widget {
 		return spaceCard(m, signal.Peek(it.Value).ID, owners, sections)
 	}).Handles().Gap(sectionGap).Stretch()
 	none := ggui.Map(m.Spaces, func(l spaceList) bool { return len(l.Spaces) == 0 })
-	return page(T("Spaces"), T("Spaces divide the sidebar's projects, each project in one. A new project goes to the first space holding an owner of its repository, else to the default space; move it to another from its menu, or by dragging it here. Swipe across the sidebar with two fingers, or pick a space from its title, to move between them."),
+	return page(
 		section(T("Every space"), general),
 		section(T("Spaces"),
 			ggui.View(none, func(none bool) ggui.Widget {

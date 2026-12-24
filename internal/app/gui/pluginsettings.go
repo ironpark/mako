@@ -19,41 +19,10 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// Settings ▸ Plugins lists the daemon's plugins, a card each: how it
+// Settings ▸ Add-ons lists the daemon's plugins, a card each: how it
 // stands, what it asks for and the user allowed, and a page of its
 // settings made from the schema its manifest declares. The page is in the
 // settings' list only while the daemon has a plugin.
-
-// pluginsSection is the settings' section of the plugins.
-var pluginsSection = settingsSection{"plugins", "Plugins", "package"}
-
-// settingsGroups are the settings' sections, with Plugins placed in
-// Agents & extensions while there are any (or a store to install from).
-func settingsGroups(hasPlugins bool) []settingsGroup {
-	if !hasPlugins {
-		return settingsNav
-	}
-	out := make([]settingsGroup, len(settingsNav))
-	copy(out, settingsNav)
-	for i, g := range out {
-		if g.title == "Agents & extensions" {
-			secs := make([]settingsSection, 0, len(g.sections)+1)
-			inserted := false
-			for _, s := range g.sections {
-				if s.id == "extensions" {
-					secs = append(secs, pluginsSection)
-					inserted = true
-				}
-				secs = append(secs, s)
-			}
-			if !inserted {
-				secs = append(secs, pluginsSection)
-			}
-			out[i].sections = secs
-		}
-	}
-	return out
-}
 
 func pluginSettings(m *model) ggui.Widget {
 	installed := ggui.View(m.plugins.List, func(list []*protocol.PluginInfo) ggui.Widget {
@@ -72,25 +41,15 @@ func pluginSettings(m *model) ggui.Widget {
 		}
 		return widget.Column(cards...).Gap(sectionGap).Stretch()
 	})
-	installed = widget.Column(pluginSyncCard(m), secretsNote(m), installed).Gap(sectionGap).Stretch()
-	about := T("The plugins this node's daemon runs, each in a sandbox of its own, from the plugins folder beside its configuration. A plugin runs once you allow what it asks for.")
+	installed = widget.Column(secretsNote(m), installed, syncLink(m, m.settings.PluginSync)).Gap(sectionGap).Stretch()
 	if !m.storeOpen() {
-		return page(T("Plugins"), about, installed)
+		return page(installed)
 	}
-	return page(T("Plugins"), about+" "+T("When sync is on, registries, store installs, non-secret settings and enabled states replicate across mutually trusted nodes while permissions and secrets stay on each node."),
+	return page(
 		section(T("Installed"), installed),
 		section(T("Find plugins"), storeSection(m)),
 		section(T("Registries"), registriesSection(m)),
 	)
-}
-
-func pluginSyncCard(m *model) ggui.Widget {
-	return card(row(
-		T("Sync plugins across nodes"),
-		T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-		ui.Switch(signal.Bind(signal.Getter(m.settings.PluginSync), m.setPluginSync), "").Name(T("Sync plugins across nodes")).
-			BindDisabled(ggui.Not(m.settings.WorkspaceSync)),
-	))
 }
 
 // secretsNote says, over the plugins, that this node keeps their secrets
@@ -249,7 +208,7 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 }
 
 // pluginBlockRow lets the user place, focus, or remove a plugin's block from
-// the window layout directly from Settings ▸ Plugins.
+// the window layout directly from Settings ▸ Add-ons.
 func pluginBlockRow(m *model, b *protocol.PluginBlock) ggui.Widget {
 	name, title := b.GetName(), b.GetTitle()
 	return ggui.Reactive(func() ggui.Widget {
