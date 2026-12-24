@@ -149,7 +149,7 @@ func (m *model) dropOnLaunch(l *launchState, paths []string) {
 			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
 		}
 	}
-	if len(files) > 0 {
+	if files = m.keepScreenshots(files); len(files) > 0 {
 		l.attach(files)
 	}
 }
