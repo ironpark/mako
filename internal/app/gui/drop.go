@@ -20,11 +20,11 @@ import (
 
 // Files and folders reach the window two ways: dragged from the desktop,
 // which ggui delivers as a DropEvent, and dragged from the Files tab, as a
-// pathDrag. On a terminal they are typed as paths; on a chat, or a
-// new session's tab, they are attached to its message; on a folder of the
+// pathDrag. On a terminal they are typed as paths; on a chat, or a new
+// session's tab, they are attached to its message; on a folder of the
 // Files tab, or of a node's file browser, they are copied into it, and one
-// dragged within the tab is moved there. Anywhere else a file opens in a tab, and a folder opens a
-// new session in it.
+// dragged within the tab is moved there. Anywhere else a file opens in a
+// tab, and a folder opens a new session in it.
 
 // pathDrag is a file or folder of the Files tab being dragged, or copied
 // or cut for Paste.
