@@ -124,9 +124,9 @@ func (m *model) submitRename() {
 		m.overlays.closeRename()
 		return
 	}
-	m.renameSession(ask.ID, name, false, func(err error, _ bool) {
+	m.renameSession(ask.ID, name, false, func(err error, last bool) {
 		switch {
-		case signal.Peek(m.overlays.Renaming) != ask:
+		case !last || signal.Peek(m.overlays.Renaming) != ask:
 		case err != nil:
 			signal.Set(m.overlays.RenameErr, err.Error())
 		default:
