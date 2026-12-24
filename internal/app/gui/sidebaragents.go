@@ -117,6 +117,7 @@ type sidebarState struct {
 	pinnedProjects ggui.Readable[[]scopeKey]
 	projectMachine ggui.Readable[string]
 	view           ggui.Readable[agentView]
+	slotLabels     ggui.Readable[[]string] // agentSlotLabels
 }
 
 func newSidebarState(m *model) sidebarState {
@@ -128,6 +129,7 @@ func newSidebarState(m *model) sidebarState {
 		view: ggui.Map(m.Prefs, func(p prefs) agentView {
 			return agentView{Group: p.AgentGroup, Sort: p.AgentSort, Filter: p.AgentFilter, Compact: p.AgentCompact}
 		}),
+		slotLabels: ggui.Combine(m.Prefs, m.customActions.List, agentSlotLabels).WithEqual(slices.Equal),
 	}
 }
 
@@ -315,7 +317,9 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
-	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, signal.Get(st.view), signal.Get(list)) })
+	rows := ggui.Reactive(func() ggui.Widget {
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels))
+	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
 	body := widget.FadeEdges(skin.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Gutter(), 0, 0, 56, 0)
@@ -413,14 +417,14 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one.
-func agentRows(m *model, v agentView, l agentList) ggui.Widget {
+// one. slotLabels are the agent shortcuts' labels.
+func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
 	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
 	looks := m.spaces().Looks
-	keys := agentSlotKeys(signal.Get(m.Prefs), l.ids())
+	keys := agentSlotKeys(slotLabels, l.ids())
 	var rows []ggui.Widget
 	for _, g := range l.groups {
 		if g.Pinned || l.by != agentGroupNone {

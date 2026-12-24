@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 	"github.com/ironpark/mako/internal/wire/keymap"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // shortcutSpec defines one customizable window shortcut: its stable ID for
@@ -995,6 +996,43 @@ func (m *model) syncShortcuts() {
 	}
 }
 
+// actionChords are the single chords custom actions take, by shortcut ID.
+type actionChords map[string]keymap.Sequence
+
+func (c actionChords) has(seq keymap.Sequence) bool {
+	for _, s := range c {
+		if s.SameOn(seq, goruntime.GOOS) {
+			return true
+		}
+	}
+	return false
+}
+
+// actionFileChords are the chords the actions of actions.js ask for and get.
+// They are the user's, so they come before the built-in defaults, but after
+// what the settings bind; of two actions asking for one, the first has it.
+func actionFileChords(p prefs, resolved keymap.ResolvedKeymap, actions []*protocol.CustomActionInfo) actionChords {
+	out := actionChords{}
+	for _, info := range actions {
+		key := actionspec.ActionShortcutPrefix + info.GetId()
+		if _, bound := p.Shortcuts[key]; bound || info.GetId() == "" {
+			continue
+		}
+		canon, ok := canonicalShortcutChord(info.GetShortcut())
+		if !ok {
+			continue
+		}
+		seq, err := keymap.ParseSequence(canon)
+		if err != nil || len(seq.Steps) != 1 || out.has(seq) || resolved.UserBinds(seq) {
+			continue
+		}
+		if _, dup := out[key]; !dup {
+			out[key] = seq
+		}
+	}
+	return out
+}
+
 func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	kmCfg := p.keymapConfig()
 	if !st.appliedOnce || !reflect.DeepEqual(st.appliedCfg, kmCfg) {
@@ -1036,22 +1074,24 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 		return false
 	}
 
-	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts))
+	var fileChords actionChords
+	if m.customActions != nil {
+		fileChords = actionFileChords(p, resolved, signal.Peek(m.customActions.List))
+	}
+	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts)+len(fileChords))
 	for _, id := range primaryIDs {
 		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
-		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) {
+		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) || fileChords.has(seq) {
 			continue
 		}
 		target[id] = seq.Steps[0].String()
 	}
 	var customKeys []string
-	seenCustom := map[string]bool{}
 	for id, raw := range p.Shortcuts {
 		if _, ok := isCustomActionShortcutID(id); !ok {
 			continue
 		}
-		seenCustom[id] = true
 		seq, err := keymap.ParseSequence(raw)
 		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) {
 			continue
@@ -1083,21 +1123,9 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 		}
 		return false
 	}
-	if m.customActions != nil {
-		for _, info := range signal.Peek(m.customActions.List) {
-			if info.GetId() == "" || info.GetShortcut() == "" {
-				continue
-			}
-			key := actionspec.ActionShortcutPrefix + info.GetId()
-			if seenCustom[key] {
-				continue
-			}
-			if canon, ok := canonicalShortcutChord(info.GetShortcut()); ok && !chordClaimed(canon) {
-				target[key] = canon
-				customKeys = append(customKeys, key)
-				seenCustom[key] = true
-			}
-		}
+	for key, seq := range fileChords {
+		target[key] = seq.String()
+		customKeys = append(customKeys, key)
 	}
 	slices.Sort(customKeys)
 	for _, sec := range secondaryShortcuts {

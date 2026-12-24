@@ -2,10 +2,12 @@ package gui
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -49,14 +51,59 @@ func TestAgentShortcutsFollowTheSidebarList(t *testing.T) {
 	p.Frame()
 	press("cmd+3", "cat000000")
 	press("cmd+shift+9", "bee000000")
-	keys := agentSlotKeys(signal.Peek(m.Prefs), []string{"cat000000", "ant000000", "bee000000"})
+	keys := agentSlotKeys(agentSlotLabels(signal.Peek(m.Prefs), nil), []string{"cat000000", "ant000000", "bee000000"})
 	want := map[string]string{"cat000000": chordLabel("cmd+1"), "ant000000": chordLabel("cmd+2"), "bee000000": chordLabel("cmd+shift+9")}
 	if !maps.Equal(keys, want) {
 		t.Fatalf("the rows show %v, want %v", keys, want)
 	}
 }
 
+// The user's own bindings come before the agents' defaults, and a row shows
+// a shortcut only where pressing it goes to its agent.
+func TestAgentShortcutsYieldToTheUsersBindings(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat", "dog"))
+	m.setAgentView(func(p *prefs) {
+		p.AgentSort = agentSortName
+		p.KeySequences = map[string]string{"cmd+2": "toggle_sidebar", "cmd+4>a": "open_inbox"}
+	})
+	p := newShortcutsProbe(t, m)
+	m.setCustomActions(&protocol.CustomActions{Actions: []*protocol.CustomActionInfo{
+		{Id: "deploy", Title: "Deploy", Shortcut: "cmd+3"},
+		{Id: "late", Title: "Late", Shortcut: "cmd+2"}, // the settings have it
+	}})
+	p.Frame()
+
+	registered := shortcutStateFor(m, "").registered
+	if got := registered["action:deploy"]; !sameShortcutChord(got, "cmd+3") {
+		t.Errorf("action:deploy is on %q, want cmd+3", got)
+	}
+	for _, id := range []string{"action:late", "go_to_agent_2", "go_to_agent_3", "go_to_agent_4"} {
+		if got, ok := registered[id]; ok {
+			t.Errorf("%s is on %q, want it to yield", id, got)
+		}
+	}
+	labels := signal.Peek(newSidebarState(m).slotLabels)
+	if want := []string{chordLabel("cmd+1"), "", "", "", chordLabel("cmd+5")}; !slices.Equal(labels[:5], want) {
+		t.Errorf("the slots show %q, want %q", labels[:5], want)
+	}
+
+	// Without the action, its chord goes to the agent again.
+	m.setCustomActions(nil)
+	p.Frame()
+	p.Key("cmd+3")
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != "cat000000" {
+		t.Errorf("cmd+3 went to %q, want cat000000", got)
+	}
+	if got := signal.Peek(newSidebarState(m).slotLabels)[2]; got != chordLabel("cmd+3") {
+		t.Errorf("slot 3 shows %q", got)
+	}
+}
+
 func TestAgentShortcutsInSpaceWindow(t *testing.T) {
+	lang := i18n.Current()
+	t.Cleanup(func() { i18n.Set(lang) }) // the window sets the system's
 	m := newShortcutsTestModel(t)
 	signal.Set(m.sessions.Sessions, slotSessions("bee", "ant"))
 	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })

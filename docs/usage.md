@@ -1594,7 +1594,9 @@ mako.every("5m", async () => {
 
 - **Command Palette & Shortcuts.** Custom actions appear under `Action: …` in
   the desktop Command Palette (`⌘K`) and can also be bound in `$MAKO_HOME/gui.json`
-  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`.
+  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`. A `shortcut`
+  in `actions.js` comes before a built-in default on the same chord, and after
+  anything `gui.json` binds to it.
 - **Cross-device prompts.** `await mako.input(...)` and `await mako.pick(...)`
   open in the Command Palette of every connected client (including paired mesh
   peers); the first device to answer resumes QuickJS execution and dismisses the

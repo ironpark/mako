@@ -1,10 +1,12 @@
 package gui
 
 import (
+	goruntime "runtime"
 	"strconv"
 	"strings"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/keymap"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -45,17 +47,31 @@ func agentAtSlot(ids []string, slot int) (id string, ok bool) {
 	return ids[slot-1], true
 }
 
-// agentSlotKeys are the labels of the shortcuts that go to the agents ids
-// lists, by agent: the lowest slot's where several go to one.
-func agentSlotKeys(p prefs, ids []string) map[string]string {
-	keys := map[string]string{}
+// agentSlotLabels are the labels of the keys that go to each slot, that of
+// slot 1 first, "" for a slot whose keys do something else: what the user has
+// bound, in the settings or in actions, comes before the defaults.
+func agentSlotLabels(p prefs, actions []*protocol.CustomActionInfo) []string {
+	labels := make([]string, agentSlots)
+	resolved, err := keymap.Resolve(p.keymapConfig(), goruntime.GOOS)
+	if err != nil {
+		return labels
+	}
+	taken := actionFileChords(p, resolved, actions)
 	for i, action := range agentSlotActions {
-		id, ok := agentAtSlot(ids, i+1)
-		if !ok || keys[id] != "" {
-			continue
+		if b, ok := resolved.BindingOf(action); ok && !taken.has(b.ParsedSequence()) {
+			labels[i] = chordLabel(b.Sequence)
 		}
-		if chord := shortcutChordOf(p, action); chord != "" {
-			keys[id] = chordLabel(chord)
+	}
+	return labels
+}
+
+// agentSlotKeys are the labels, of agentSlotLabels, of the shortcuts that go
+// to the agents ids lists, by agent.
+func agentSlotKeys(labels, ids []string) map[string]string {
+	keys := map[string]string{}
+	for i, label := range labels {
+		if id, ok := agentAtSlot(ids, i+1); ok && label != "" {
+			keys[id] = label
 		}
 	}
 	return keys

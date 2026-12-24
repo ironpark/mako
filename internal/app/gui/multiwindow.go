@@ -1856,7 +1856,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		scope := signal.Get(sw.scope)
 		v := signal.Get(st.view)
 		sessions, where := m.spaceWindowAgents(sw, groups, v.Sort)
-		keys := agentSlotKeys(signal.Get(m.Prefs), sessionIDs(sessions))
+		keys := agentSlotKeys(signal.Get(st.slotLabels), sessionIDs(sessions))
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
 		activeTab := m.spaceWindowActiveTab(sw)
 
