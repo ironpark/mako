@@ -59,16 +59,17 @@ type settingsState struct {
 	// Configuration mirrors edited outside the drafts. WorkspaceSync,
 	// PluginSync, and AgentSync control whether this node shares workspace,
 	// plugin config, and agent config with mutually trusted peers.
-	WorkspaceSync *ggui.StateValue[bool]
-	PluginSync    *ggui.StateValue[bool]
-	AgentSync     *ggui.StateValue[bool]
-	IsolateHome   *ggui.StateValue[bool]
-	AgentMCPMode  *ggui.StateValue[string]
-	HandoffBudget *ggui.StateValue[int]
-	ProjectDirs   *ggui.StateValue[[]string]
-	SSHHosts      *ggui.StateValue[[]config.SSHHost]
-	SSH           *sshHostAsk       // the SSH host dialog; see sshhosts.go
-	HomeMigrate   *homeMigrateState // moving agents' homes; see home_migrate.go
+	WorkspaceSync  *ggui.StateValue[bool]
+	PluginSync     *ggui.StateValue[bool]
+	AgentSync      *ggui.StateValue[bool]
+	IsolateHome    *ggui.StateValue[bool]
+	AgentMCPMode   *ggui.StateValue[string]
+	AdaptiveTitles *ggui.StateValue[bool]
+	HandoffBudget  *ggui.StateValue[int]
+	ProjectDirs    *ggui.StateValue[[]string]
+	SSHHosts       *ggui.StateValue[[]config.SSHHost]
+	SSH            *sshHostAsk       // the SSH host dialog; see sshhosts.go
+	HomeMigrate    *homeMigrateState // moving agents' homes; see home_migrate.go
 
 	// Agents' model catalogs, those loading, those asked for since the
 	// configuration last changed, per-agent/global invalidation generations
@@ -147,6 +148,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		PluginSync:            ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
 		IsolateHome:           ggui.State(cfg.IsolateHome),
+		AdaptiveTitles:        ggui.State(cfg.AdaptiveTitles),
 		AgentMCPMode:          ggui.State(agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", "")),
 		HandoffBudget:         ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
 		ProjectDirs:           ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
@@ -287,6 +289,7 @@ func (s *settingsState) syncFromConfig(cfg *config.Config) {
 	signal.Set(s.PluginSync, cfg.Workspace.PluginsEnabled())
 	signal.Set(s.AgentSync, cfg.Workspace.AgentsEnabled())
 	signal.Set(s.IsolateHome, cfg.IsolateHome)
+	signal.Set(s.AdaptiveTitles, cfg.AdaptiveTitles)
 	signal.Set(s.AgentMCPMode, agentspec.EffectiveMCPMode(cfg.AgentMCPMode, "", ""))
 	signal.Set(s.HandoffBudget, transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
 	signal.Set(s.ProjectDirs, config.NormalizeProjectDirs(cfg.ProjectDirs))

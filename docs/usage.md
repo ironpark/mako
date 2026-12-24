@@ -728,6 +728,13 @@ session name from the first task prompt (refining it asynchronously via
 `mako` MCP server so the agent can name or refine its session after the task it
 is working on without ever overwriting a user-assigned name.
 
+**Auto-refresh session titles (`adaptive_titles`).** Settings ▸ Appearance ▸ Auto-refresh
+session titles, or `"adaptive_titles": true` in `config.json`. It turns automatic
+session naming on and keeps the name on the current topic: each prompt may move
+it, through `text_model` when configured and otherwise by asking Claude Code's
+Haiku once, without tools, on its existing login, whichever agent the session runs.
+Replies such as "yes, go ahead" are skipped. User-assigned names are kept.
+
 **Keyboard shortcuts, multi-step sequences, and modal key modes (`gui.json`).**
 The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`
 (edited in **Settings ▸ Shortcuts** or directly in `gui.json`). Both primary

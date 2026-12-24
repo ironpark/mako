@@ -566,6 +566,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("auto_name_sessions") {
 		dst.AutoNameSessions = cp.AutoNameSessions
 	}
+	if ok("adaptive_titles") {
+		dst.AdaptiveTitles = cp.AdaptiveTitles
+	}
 	if ok("agent_mcp_mode") {
 		dst.AgentMCPMode = cp.AgentMCPMode
 	}

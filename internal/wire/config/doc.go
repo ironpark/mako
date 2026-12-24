@@ -39,6 +39,7 @@ var knownSections = []string{
 	"ssh_hosts",
 	"restore",
 	"auto_name_sessions",
+	"adaptive_titles",
 	"agent_mcp_mode",
 	"pprof_addr",
 	"limits",
@@ -467,6 +468,13 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.AutoNameSessions = b
+	case "adaptive_titles":
+		var b bool
+		if err := json.Unmarshal(val, &b); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.AdaptiveTitles = b
 	case "agent_mcp_mode":
 		var mode string
 		if err := json.Unmarshal(val, &mode); err != nil {
@@ -819,6 +827,10 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V bool `json:"auto_name_sessions,omitempty"`
 		}{c.AutoNameSessions})
+	case "adaptive_titles":
+		return marshalWrappedField(struct {
+			V bool `json:"adaptive_titles,omitempty"`
+		}{c.AdaptiveTitles})
 	case "agent_mcp_mode":
 		norm, _ := agentspec.NormalizeMCPMode(c.AgentMCPMode)
 		return marshalWrappedField(struct {
