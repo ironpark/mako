@@ -152,6 +152,29 @@ func TestRenameAnsweredLateKeepsTheNewerName(t *testing.T) {
 	}
 }
 
+// The row being renamed is not picked up, by its text or by its icon.
+func TestRenamedRowStaysPut(t *testing.T) {
+	for _, from := range []string{"text", "icon"} {
+		t.Run(from, func(t *testing.T) {
+			m, p := renameRig(t)
+			pressRename(p)
+			field, ok := p.Semantics().Find(ggui.RoleTextField, T("Session name"))
+			if !ok {
+				t.Fatal("no field")
+			}
+			at := field.Rect.Center()
+			if from == "icon" {
+				at.X = field.Rect.Origin.X - 20
+			}
+			order := signal.Peek(m.Prefs).AgentOrder
+			dragRow(t, p, at, sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+			if got := signal.Peek(m.Prefs); got.AgentSort == agentSortManual || !slices.Equal(got.AgentOrder, order) {
+				t.Fatalf("moved: sorted by %s, %v", got.AgentSort, got.AgentOrder)
+			}
+		})
+	}
+}
+
 func TestRenameScrollsToTheRow(t *testing.T) {
 	m, p := renameRig(t)
 	var names []string
