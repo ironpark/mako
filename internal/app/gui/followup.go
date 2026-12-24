@@ -47,10 +47,11 @@ func (m *model) followUpMode(other bool) protocol.SubmitMode {
 
 // otherSubmitKeys are what ⌘Enter types in session id's terminal: the agent's
 // second submit key while it works, and Enter while it does not. nil is for a
-// program that has no such key.
+// program that has no such key, and for an agent asking something, where the
+// chord allows its approval.
 func (m *model) otherSubmitKeys(id string) []byte {
 	s, ok := m.session(id)
-	if !ok {
+	if !ok || s.GetApproval() != nil || s.GetDialog() != nil {
 		return nil
 	}
 	qs, ok := registry.As[agent.QueueSteer](s.GetAgent())

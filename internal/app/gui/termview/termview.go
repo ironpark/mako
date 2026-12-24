@@ -284,6 +284,15 @@ func (t *View) OnOtherSubmit(fn func() []byte) *View {
 	return t
 }
 
+// otherSubmit is what ev types as the chord that submits the other way, nil
+// where it is not that chord or there is nothing for it to type.
+func (t *View) otherSubmit(ev ggui.KeyEvent) []byte {
+	if !isOtherSubmit(ev) || t.onOtherSubmit == nil || t.composing() {
+		return nil
+	}
+	return t.onOtherSubmit()
+}
+
 // OnDrop hands over the files dropped on the terminal from the desktop
 // before their paths are typed, as to a session that cannot read them
 // where they are.
@@ -631,13 +640,11 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 				return
 			}
 		}
-		if isOtherSubmit(ev) && t.onOtherSubmit != nil && !t.composing() {
-			if keys := t.onOtherSubmit(); len(keys) > 0 {
-				t.flushText(true)
-				t.conn.clearSelection()
-				t.conn.Send(keys)
-				return
-			}
+		if keys := t.otherSubmit(ev); len(keys) > 0 {
+			t.flushText(true)
+			t.conn.clearSelection()
+			t.conn.Send(keys)
+			return
 		}
 		if ev.Mods.Meta && runtime.GOOS == "darwin" {
 			return // the other ⌘ chords are the app's
@@ -1012,6 +1019,9 @@ func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
 		if st := t.Style(); st.YieldChord != nil && st.YieldChord(ev) {
 			return ev.Key == ggui.KeyTab
 		}
+	}
+	if len(t.otherSubmit(ev)) > 0 {
+		return true // ahead of the app's own ⌘Enter, which allows an approval
 	}
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):

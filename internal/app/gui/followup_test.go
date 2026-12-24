@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -51,5 +52,38 @@ func TestFollowUpMode(t *testing.T) {
 		if got := m.followUpMode(c.other); got != c.want {
 			t.Errorf("%s, other %v: %v, want %v", c.setting, c.other, got, c.want)
 		}
+	}
+}
+
+// ⌘Enter, Ctrl+Enter off macOS, reaches a working agent's terminal ahead of
+// the window's shortcut on it, which it is left to while an approval waits.
+func TestOtherSubmitInTheTerminal(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	p := newShortcutsProbe(t, m)
+	link := attachFakeShellSession(t, m, "s1", "")
+	set := func(status protocol.AgentStatus, approval *protocol.Approval) {
+		s := proto.CloneOf(m.sessions.peekList()[0])
+		s.Agent, s.Status, s.Approval = "codex", status, approval
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		p.Frame()
+	}
+	set(protocol.AgentWorking, nil)
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
+	p.Frame()
+
+	p.Key("cmd+enter")
+	if got := link.typed(); got != "\t" {
+		t.Fatalf("while working it typed %q, want Codex's queue key", got)
+	}
+	set(protocol.AgentIdle, nil)
+	p.Key("cmd+enter")
+	if got := link.typed(); got != "\r" {
+		t.Fatalf("at rest it typed %q, want Enter", got)
+	}
+	set(protocol.AgentWaiting, &protocol.Approval{Id: "a1", Tool: "Bash"})
+	if keys := m.otherSubmitKeys("s1"); keys != nil {
+		t.Fatalf("with an approval waiting it types %q", keys)
 	}
 }
