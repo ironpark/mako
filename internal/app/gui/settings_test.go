@@ -2469,6 +2469,42 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	}
 }
 
+// A search finds an installed plugin by its name or a setting of its, and
+// leads to its card.
+func TestSearchingTheSettingsFindsAPlugin(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newShortcutsTestModel(t)
+	m.setPlugins([]*protocol.PluginInfo{{
+		Id: "definition", Publisher: "local", State: protocol.PluginRunning,
+		Settings: []*protocol.PluginSetting{{Key: "kind", Type: "string", Label: "Type of definitions"}},
+	}})
+	for _, q := range []string{"definition", "type of def"} {
+		hits := searchSettings(q, settingsShown(m), pluginEntries(m)...)
+		if len(hits) == 0 || hits[0].Section != "plugins" || hits[0].Title != "definition" {
+			t.Errorf("%q found %+v, want the plugin first", q, hits)
+		}
+	}
+
+	m.openSettings("general")
+	p := newShortcutsProbe(t, m)
+	probeUntil(t, p, "settings open", func() bool {
+		_, ok := p.FindRole(ggui.RoleTextField, T("Search settings"))
+		return ok
+	})
+	p.Text("definition")
+	probeUntil(t, p, "the plugin found", func() bool {
+		_, ok := p.FindRole(ggui.RoleButton, "definition")
+		return ok
+	})
+	p.Tap("definition")
+	probeUntil(t, p, "its card", func() bool {
+		return strings.Contains(p.Semantics().String(), "Type of definitions")
+	})
+	if got, target := signal.Peek(m.settings.Section), signal.Peek(m.settings.Target); got != "plugins" || target.Title != "definition" {
+		t.Fatalf("the result led to %q, %+v", got, target)
+	}
+}
+
 func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")

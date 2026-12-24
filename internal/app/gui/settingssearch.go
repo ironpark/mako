@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -34,8 +35,9 @@ type settingsHit struct {
 // searchSettings is the settings of the sections shown whose words hold
 // every word of query, in the window's language or in English: those
 // whose title does first, then in the sidebar's order. A section's name
-// finds the section itself.
-func searchSettings(query string, shown map[string]bool) []settingsHit {
+// finds the section itself. The plugins' entries are searched beside the
+// index, which holds only mako's own settings.
+func searchSettings(query string, shown map[string]bool, plugins ...settingsEntry) []settingsHit {
 	words := strings.Fields(strings.ToLower(query))
 	if len(words) == 0 {
 		return nil
@@ -78,7 +80,7 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 			consider(settingsEntry{Section: id}, label[id])
 		}
 	}
-	for _, e := range settingsIndex {
+	for _, e := range slices.Concat(settingsIndex, plugins) {
 		if !shown[e.Section] {
 			continue
 		}
@@ -97,10 +99,27 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 	return hits
 }
 
+// pluginEntries is an entry for each plugin the daemon has, leading to its
+// card, with the names of its blocks and settings as its hint.
+func pluginEntries(m *model) []settingsEntry {
+	var out []settingsEntry
+	for _, p := range signal.Peek(m.plugins.List) {
+		var names []string
+		for _, b := range p.GetBlocks() {
+			names = append(names, b.GetTitle())
+		}
+		for _, s := range p.GetSettings() {
+			names = append(names, s.GetLabel())
+		}
+		out = append(out, settingsEntry{Section: pluginsSection.id, Title: p.GetId(), Hint: strings.Join(names, ", ")})
+	}
+	return out
+}
+
 // settingsResults is what the search found, each leading to its setting.
 func settingsResults(m *model) ggui.Widget {
 	return ggui.View(m.settings.Query, func(q string) ggui.Widget {
-		hits := searchSettings(q, settingsShown(m))
+		hits := searchSettings(q, settingsShown(m), pluginEntries(m)...)
 		if len(hits) == 0 {
 			return widget.Box(widget.Center(muted(widget.Text(Tf("No settings match “%s”", strings.TrimSpace(q))).Size(13)))).Pad(48)
 		}

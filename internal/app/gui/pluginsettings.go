@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -199,7 +200,7 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 		).Gap(3).Stretch()),
 		widget.Row(buttons...).Gap(10).Align(widget.AlignCenter),
 	).Gap(10).Align(widget.AlignCenter)).Pad(14, 16)
-	rows := []ggui.Widget{head}
+	rows := []ggui.Widget{surface.Widget(&settingsRow{title: id, child: head})}
 	if leg := p.GetLegacyApi(); leg != nil && !p.GetBundled() && !p.GetInstalled() {
 		hint := leg.GetMigrationHint()
 		if hint == "" {
