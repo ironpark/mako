@@ -376,17 +376,12 @@ func permissionSettings(m *model) ggui.Widget {
 		)),
 		section(T("Rules"), rulesSection),
 		auditSection,
-		section(T("Set elsewhere"), ggui.View(signal.Derived(func() bool { return settingsHasPlugins(m) }), func(plugins bool) ggui.Widget {
-			rows := []ggui.Widget{
-				row(T("How an agent starts"), T("Its permission mode, its sandbox, and whether other agents and meta prompts may start it."), settingsLink(m, "agents")),
-				row(T("What agents have in the browser"), T("Whether the tabs they open get your sign-ins and your extensions."), settingsLink(m, "browser")),
-				row(T("Which devices may use this computer"), T("The computers and phones you have let in, and those asking to be."), settingsLink(m, "devices")),
-			}
-			if plugins {
-				rows = append(rows, row(T("What a plugin may do"), T("Each asks for what it needs, and runs once you allow it."), settingsLink(m, pluginsSection)))
-			}
-			return card(rows...)
-		})),
+		section(T("Set elsewhere"), card(
+			row(T("How an agent starts"), T("Its permission mode, its sandbox, and whether other agents and meta prompts may start it."), settingsLink(m, "agents")),
+			row(T("What agents have in the browser"), T("Whether the tabs they open get your sign-ins and your extensions."), settingsLink(m, "browser")),
+			row(T("What a plugin may do"), T("Each asks for what it needs, and runs once you allow it."), settingsLink(m, pluginsSection)),
+			row(T("Which devices may use this computer"), T("The computers and phones you have let in, and those asking to be."), settingsLink(m, "devices")),
+		)),
 	)
 }
 

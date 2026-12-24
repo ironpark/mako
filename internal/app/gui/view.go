@@ -90,7 +90,6 @@ func window(m *model) ggui.Widget {
 		paletteDialog(m),
 		m.toaster.Widget(),
 		quickOpenDialog(m),
-		extensionsDialog(m),
 	).Expand())
 }
 

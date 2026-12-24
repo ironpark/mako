@@ -239,7 +239,7 @@ func TestTheSettingsIndexCoversTheSections(t *testing.T) {
 		has[e.Section]++
 	}
 	// These list what the user has, under names of theirs.
-	lists := []string{"teams", "metaprompts", "skills", "routines", "plugins", "extensions"}
+	lists := []string{"teams", "metaprompts", "skills", "routines", "plugins", "browse"}
 	for _, id := range ids {
 		if has[id] == 0 && !slices.Contains(lists, id) {
 			t.Errorf("no setting of %s in the index", id)

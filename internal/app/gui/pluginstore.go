@@ -23,7 +23,6 @@ import (
 // storeState is the store as the window last had it. Its fields are the
 // UI goroutine's.
 type storeState struct {
-	Query   *ggui.StateValue[string]
 	Results *ggui.StateValue[storeSearch]
 	Busy    *ggui.StateValue[map[string]bool] // plugins being installed, updated or removed
 	Err     *ggui.StateValue[string]
@@ -48,9 +47,13 @@ type storeSearch struct {
 	Loading  bool
 }
 
+// unasked is whether the registries have not been searched yet.
+func (r storeSearch) unasked() bool {
+	return r.Query == "" && r.Listings == nil && !r.Loading && r.Err == ""
+}
+
 func newStoreState() *storeState {
 	return &storeState{
-		Query:       ggui.State(""),
 		Results:     ggui.State(storeSearch{}).WithEqual(deepEqual),
 		Busy:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Err:         ggui.State(""),
@@ -119,7 +122,7 @@ func (m *model) changeRegistry(op, url string) {
 		signal.Set(m.store.Registries, regs.GetRegistries())
 		signal.Set(m.store.Known, map[string][]*protocol.PluginListing{})
 		m.store.asking = map[string]bool{}
-		m.searchStore(signal.Peek(m.store.Query))
+		m.searchStore(signal.Peek(m.addons.Query))
 	})
 }
 
@@ -195,4 +198,9 @@ func (m *model) lookUpPlugin(id string) {
 // storeOpen says this window's daemon has registries to install from.
 func (m *model) storeOpen() bool {
 	return m.sessions.peekConn().Self.GetRevision() >= protocol.RevisionPluginStore
+}
+
+// hasStore is storeOpen, for what shows it.
+func (m *model) hasStore() bool {
+	return m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
 }

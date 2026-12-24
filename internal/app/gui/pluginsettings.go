@@ -19,38 +19,9 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// Settings ▸ Add-ons lists the daemon's plugins, a card each: how it
-// stands, what it asks for and the user allowed, and a page of its
-// settings made from the schema its manifest declares. The page is in the
-// settings' list only while the daemon has a plugin.
-
-func pluginSettings(m *model) ggui.Widget {
-	installed := ggui.View(m.plugins.List, func(list []*protocol.PluginInfo) ggui.Widget {
-		cards := make([]ggui.Widget, 0, len(list))
-		for _, p := range list {
-			if m.storeOpen() {
-				// Under the store's headings, a card is named by its own
-				// head, not by a heading of its own.
-				cards = append(cards, pluginCardBody(m, p))
-			} else {
-				cards = append(cards, pluginCard(m, p))
-			}
-		}
-		if len(list) == 0 {
-			cards = append(cards, card(widget.Box(muted(widget.Text(T("No plugins are in this node's plugins folder.")).Size(12.5))).Pad(14, 16)))
-		}
-		return widget.Column(cards...).Gap(sectionGap).Stretch()
-	})
-	installed = widget.Column(secretsNote(m), installed, syncLink(m, m.settings.PluginSync)).Gap(sectionGap).Stretch()
-	if !m.storeOpen() {
-		return page(installed)
-	}
-	return page(
-		section(T("Installed"), installed),
-		section(T("Find plugins"), storeSection(m)),
-		section(T("Registries"), registriesSection(m)),
-	)
-}
+// The daemon's plugins in Settings ▸ Add-ons (addons.go), a card each: how
+// it stands, what it asks for and the user allowed, and its settings, made
+// from the schema its manifest declares.
 
 // secretsNote says, over the plugins, that this node keeps their secrets
 // in files, having no keychain: nothing while it has one.
@@ -101,13 +72,8 @@ func stateTone(state string) string {
 	return "muted"
 }
 
-// pluginCard is a plugin's card, under a heading of its ID.
+// pluginCard is a plugin's card.
 func pluginCard(m *model, p *protocol.PluginInfo) ggui.Widget {
-	return section(p.GetId(), pluginCardBody(m, p))
-}
-
-// pluginCardBody is a plugin's card.
-func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 	id := p.GetId()
 	act := func(op string) func() {
 		return func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: op}) }

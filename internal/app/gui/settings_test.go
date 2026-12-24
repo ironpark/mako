@@ -2410,8 +2410,8 @@ func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			keyRow(m, "Node key", "A fingerprint", &protocol.AccessKey{Fingerprint: strings.Repeat("a", 64)}),
-			extensionsHeader(m),
-			extensionCard(m, extCard{ID: "java", Name: "Java", Version: "6.8.30", Provides: []string{"languages", "grammars", "language-servers", "debug-adapters"}}),
+			addonsHeader(m),
+			extensionCard(m, extCard{ID: "java", Name: "Java", Version: "6.8.30", Provides: []string{"languages", "grammars", "language-servers", "debug-adapters"}}, nil),
 		).Stretch()
 	}, ggui.Sz(375, 600))
 	defer p.Close()
@@ -2422,7 +2422,7 @@ func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 			switch n.Label {
 			case "A fingerprint":
 				labelRect = n.Rect
-			case "Search extensions":
+			case "Search add-ons":
 				searchRect = n.Rect
 			}
 		}

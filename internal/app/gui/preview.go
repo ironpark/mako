@@ -391,11 +391,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(m.toggleSelectedPreview), frames(30), shot("03-markdown-preview"),
 				do(m.toggleSelectedPreview), do(m.openPalette), frames(10), shot("03-palette"),
 				do(func() { signal.Set(m.pickers.PaletteQuery, "side") }), frames(4), shot("03-palette-search"),
-				do(func() { signal.Set(m.pickers.PaletteOpen, false); signal.Set(m.ext.Open, true) }),
+				do(func() { signal.Set(m.pickers.PaletteOpen, false); m.openSettings(addonStoresSection) }),
 				until("the extension store", func() bool { r := signal.Peek(m.ext.Results); return r.Listings != nil || r.Err != "" }),
 				frames(10), shot("03-extensions"),
 				do(func() {
-					signal.Set(m.ext.Open, false)
+					signal.Set(m.settings.Page, "workspace")
 					m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupMachine })
 				}), frames(10), shot("03-sidebar-machine"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupNone, true }) }), frames(4), shot("03-sidebar-compact"),
@@ -500,7 +500,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { signal.Set(m.settings.Section, "daemon") }), frames(2), shot("08-settings-daemon"),
 				do(func() { signal.Set(m.settings.Section, "agents") }), frames(2), shot("08-settings-agents"),
 				do(func() { signal.Set(m.settings.Section, "shortcuts") }), frames(2), shot("09-settings-shortcuts"),
-				do(func() { signal.Set(m.settings.Section, "extensions") }), frames(5), shot("09-settings-extensions"),
+				do(func() { signal.Set(m.settings.Section, addonStoresSection) }), frames(5), shot("09-settings-extensions"),
 				do(setTheme("light")), frames(2), shot("10-light-settings"),
 				do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10), shot("11-light-session"),
 				// Background images under the window and the sessions,
@@ -678,6 +678,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { signal.Set(m.settings.Query, "font") }), frames(3), shot("settings-search"),
 					do(func() { m.settings.show("terminal", "Terminal font") }), frames(6), shot("settings-search-found"),
 				)
+				// The add-ons, as they are with some installed and found.
+				steps = append(steps, do(func() { previewAddons(m) }))
+				for _, id := range []string{pluginsSection, addonStoresSection, addonSourcesSection} {
+					steps = append(steps, do(func() { m.settings.show(id, "") }), frames(3), shot("settings-addons-"+id))
+				}
 				// A profile, if there is one, beside its agent's list.
 				if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.IsProfile }); i >= 0 {
 					name := Tf("%s settings", signal.Peek(m.settings.AgentDraft)[i].target())

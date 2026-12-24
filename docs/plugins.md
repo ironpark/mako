@@ -1067,8 +1067,8 @@ A registry is a git repository anyone keeps, listing plugins' signed
 packages. Nobody reviews what a registry lists, the one mako comes with
 included, so the node keeps itself safe:
 
-- **What you see.** Settings ▸ Add-ons searches every registry the node
-  reads. Each plugin found says which registry lists it, the name its
+- **What you see.** Settings ▸ Add-ons ▸ Browse searches every registry the
+  node reads. Each plugin found says which registry lists it, the name its
   publisher gives itself (which nobody checked), the fingerprint of the
   key that signs it, and what it asks for. Nothing in the store reads as
   "verified": nobody verified it. `mako plugins search`, `install`,
@@ -1136,7 +1136,7 @@ which the window says in its own language, Korean among them; `mako
 plugins` prints the daemon's English.
 
 The node starts with one registry, the project's own, which you may
-remove (Settings ▸ Add-ons ▸ Registries, or `mako plugins registries
+remove (Settings ▸ Add-ons ▸ Sources, or `mako plugins registries
 remove <url>`). A node reads no registry until you open the store or
 install from one.
 

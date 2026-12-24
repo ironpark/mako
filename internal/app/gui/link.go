@@ -627,7 +627,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if plugins != nil && m.link.generation() == gen {
 			m.setPluginList(plugins)
-			if m.settings.showingSection(pluginsSection) {
+			if m.settings.showingSection(addonSourcesSection) {
 				m.loadRegistries()
 			}
 		}

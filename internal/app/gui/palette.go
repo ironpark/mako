@@ -228,7 +228,7 @@ func (m *model) commands() []command {
 		command{ID: "Open current space in new window", Category: "View", Keys: []string{"space", "window", "popout", "multi"},
 			Run: m.openCurrentSpaceWindow},
 		command{ID: "Extensions…", Category: "App", Keys: []string{"zed", "language", "grammar", "highlight", "mcp"},
-			Run: func() { signal.Set(m.ext.Open, true) }},
+			Run: func() { m.openSettings(addonStoresSection) }},
 		command{ID: "Meta Prompts", Category: "App", Keys: []string{"meta", "prompt", "metaprompt", "template", "workflow", "settings"},
 			Run: func() { m.openSettings("metaprompts") }},
 		command{ID: "Built-in skills", Category: "App", Keys: []string{"skill", "mako", "plugin", "meta", "edit", "settings"},

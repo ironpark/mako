@@ -17,43 +17,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// storeSearchDelay is how long typing pauses before the registries are
-// asked.
-const storeSearchDelay = 300 * time.Millisecond
-
-// storeSection is the search across the registries and what it found.
-func storeSection(m *model) ggui.Widget {
-	if r := signal.Peek(m.store.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
-		m.searchStore("")
-		m.loadRegistries()
-	}
-	var pending *time.Timer
-	signal.Effect(func(read ggui.Read) ggui.Cleanup {
-		q := strings.TrimSpace(read.Get(m.store.Query))
-		if q == signal.Peek(m.store.Results).Query {
-			return nil
-		}
-		pending = time.AfterFunc(storeSearchDelay, func() {
-			m.post(func() {
-				if strings.TrimSpace(signal.Peek(m.store.Query)) == q {
-					m.searchStore(q)
-				}
-			})
-		})
-		return func() { pending.Stop() }
-	})
-	search := widget.Box(widget.Row(
-		icon("search").Size(15).Color(skin.Muted),
-		widget.Expanded(widget.TextInput(m.store.Query).Placeholder(T("Search the registries…")).Name(T("Search plugins")).
-			Style(ggui.TextStyle{Size: 13.5}).OnSubmit(m.searchStore)),
-	).Gap(8).Align(widget.AlignCenter)).Pad(8, 12).Border(1, skin.Border).Radius(8).Fill(skin.Surface0)
-	errNote := ggui.View(m.store.Err, func(e string) ggui.Widget {
-		if e == "" {
-			return widget.EmptyBox()
-		}
-		return widget.Box(widget.Row(icon("shield-alert").Size(14).Color(uitheme.Destructive),
-			widget.Expanded(widget.Text(e).Size(12.5).Color(uitheme.Destructive))).Gap(8)).Pad(2, 2)
-	})
+// storeResults is what the search across the registries found.
+func storeResults(m *model) ggui.Widget {
 	type shown struct {
 		Listings []*protocol.PluginListing
 		Err      string
@@ -63,14 +28,14 @@ func storeSection(m *model) ggui.Widget {
 		r := read.Get(m.store.Results)
 		return shown{Listings: r.Listings, Err: r.Err, Loading: r.Loading && r.Listings == nil}
 	}).WithEqual(func(a, b shown) bool { return deepEqual(a, b) })
-	results := ggui.View(list, func(v shown) ggui.Widget {
+	return ggui.View(list, func(v shown) ggui.Widget {
 		switch {
 		case v.Err != "":
 			return noteCard(v.Err)
 		case v.Loading:
 			return widget.Box(ui.Spinner()).Pad(14, 16)
 		case len(v.Listings) == 0:
-			return noteCard(T("No registry of this node lists a plugin of that name. Add a registry below to find more."))
+			return noteCard(T("No registry of this node lists a plugin of that name. Add a registry under Sources to find more."))
 		}
 		out := make([]ggui.Widget, len(v.Listings))
 		for i, l := range v.Listings {
@@ -78,7 +43,6 @@ func storeSection(m *model) ggui.Widget {
 		}
 		return widget.Column(out...).Gap(12).Stretch()
 	})
-	return widget.Column(search, errNote, results).Gap(10).Stretch()
 }
 
 // listingCard is a plugin as a registry lists it: what it is and does,
@@ -185,10 +149,10 @@ func listingAction(m *model, l *protocol.PluginListing) ggui.Widget {
 	})
 }
 
-// registriesSection lists the registries the node reads, to add one by
+// registryList lists the registries the node reads, to add one by
 // its URL or remove one.
-func registriesSection(m *model) ggui.Widget {
-	list := ggui.View(m.store.Registries, func(regs []*protocol.RegistryInfo) ggui.Widget {
+func registryList(m *model) ggui.Widget {
+	return ggui.View(m.store.Registries, func(regs []*protocol.RegistryInfo) ggui.Widget {
 		rows := []ggui.Widget{widget.Box(muted(widget.Text(
 			T("A registry is a git repository anyone can make. Nobody reviews what one lists, the one mako comes with included: a plugin may do only what you allow it, and a registry's blocklist stops what it names on this node, whichever registry it came from.")).Size(12.5))).Pad(14, 16)}
 		for _, r := range regs {
@@ -207,7 +171,6 @@ func registriesSection(m *model) ggui.Widget {
 		).Gap(8).Align(widget.AlignCenter)).Pad(12, 16))
 		return card(rows...)
 	})
-	return list
 }
 
 // registryRow is a registry: its URL, what it says it is, and how its

@@ -184,9 +184,11 @@ func settingsContent(m *model, id string) ggui.Widget {
 	case "routines":
 		return routineSettings(m)
 	case pluginsSection:
-		return pluginSettings(m)
-	case "extensions":
-		return extensionSettings(m)
+		return installedAddons(m)
+	case addonStoresSection:
+		return browseAddons(m)
+	case addonSourcesSection:
+		return addonSources(m)
 	case "devices":
 		return deviceSettings(m)
 	case "computer":

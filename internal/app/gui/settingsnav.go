@@ -10,7 +10,6 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The settings' pages, as the sidebar lists them. A page is one section, or
@@ -69,8 +68,9 @@ var settingsNav = []settingsGroup{
 			{"routines", "Routines", "clock", "Self-hosted scheduled and Forge-triggered agent runs executed by this node's daemon."},
 		}},
 		{"Add-ons", "package", "Plugins, MCP servers and editor languages.", []settingsSection{
-			{pluginsSection, "Plugins", "package", "The plugins this node's daemon runs, each in a sandbox of its own, from the plugins folder beside its configuration. A plugin runs once you allow what it asks for."},
-			{"extensions", "MCP servers & languages", "layers", "Languages for the editor and MCP servers for the agents, from Zed's extensions. Go, Rust, Python, TypeScript and the other languages Zed builds in come with mako."},
+			{pluginsSection, "Installed", "package", "The plugins this node's daemon runs, each in a sandbox of its own once you allow what it asks for, and Zed's extensions, for MCP servers and languages."},
+			{addonStoresSection, "Browse", "search", "Plugins from the registries this node reads, and MCP servers and languages from Zed's extensions."},
+			{addonSourcesSection, "Sources", "database", "Where Browse looks for add-ons."},
 		}},
 	}},
 	{title: "Devices", pages: []settingsPage{
@@ -88,21 +88,27 @@ var settingsNav = []settingsGroup{
 	}},
 }
 
-// pluginsSection is listed only while there are plugins (settingsHasPlugins).
-const pluginsSection = "plugins"
+// The tabs of Add-ons. Sources is listed only while the daemon keeps
+// registries (settingsPage.shown).
+const (
+	pluginsSection      = "plugins"
+	addonStoresSection  = "browse"
+	addonSourcesSection = "registries"
+)
 
 // movedSettingsSections are the sections that have become part of another,
 // which links and scripts may still name.
 var movedSettingsSections = map[string]string{
-	"shell":     "general",
-	"host":      "computer",
-	"daemon":    "computer",
-	"discovery": "network",
-	"nodes":     "devices",
-	"access":    "devices",
-	"apikeys":   "models",
-	"policies":  "permissions",
-	"templates": "metaprompts",
+	"shell":      "general",
+	"host":       "computer",
+	"daemon":     "computer",
+	"discovery":  "network",
+	"nodes":      "devices",
+	"access":     "devices",
+	"apikeys":    "models",
+	"policies":   "permissions",
+	"templates":  "metaprompts",
+	"extensions": addonStoresSection,
 }
 
 // canonicalSettingsSection is the section that has what id had.
@@ -113,20 +119,13 @@ func canonicalSettingsSection(id string) string {
 	return id
 }
 
-// settingsGroups are the settings' pages, without Plugins unless there are
-// any, or a store to install one from.
-func settingsGroups(hasPlugins bool) []settingsGroup {
-	if hasPlugins {
-		return settingsNav
+// shown is the page's sections that there is something for: Sources only
+// while the daemon keeps registries.
+func (p settingsPage) shown(m *model) []settingsSection {
+	if m.hasStore() {
+		return p.sections
 	}
-	out := slices.Clone(settingsNav)
-	for i := range out {
-		out[i].pages = slices.Clone(out[i].pages)
-		for j, p := range out[i].pages {
-			out[i].pages[j].sections = slices.DeleteFunc(slices.Clone(p.sections), func(s settingsSection) bool { return s.id == pluginsSection })
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(p.sections), func(s settingsSection) bool { return s.id == addonSourcesSection })
 }
 
 // has reports whether section id is one of the page's.
@@ -146,22 +145,19 @@ func settingsPageOf(id string) (settingsPage, bool) {
 	return settingsPage{}, false
 }
 
-// settingsHasPlugins is whether Plugins is listed: while the daemon has
-// one, or registries to install one from.
-func settingsHasPlugins(m *model) bool {
-	return len(signal.Get(m.plugins.List)) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
-}
-
 // settingsShown is the sections the sidebar leads to, by id.
 func settingsShown(m *model) map[string]bool {
 	shown := map[string]bool{}
-	for _, g := range settingsGroups(signal.Untrack(func() bool { return settingsHasPlugins(m) })) {
-		for _, p := range g.pages {
-			for _, s := range p.sections {
-				shown[s.id] = true
+	signal.Untrack(func() bool {
+		for _, g := range settingsNav {
+			for _, p := range g.pages {
+				for _, s := range p.shown(m) {
+					shown[s.id] = true
+				}
 			}
 		}
-	}
+		return true
+	})
 	return shown
 }
 
@@ -181,7 +177,7 @@ func settingsSidebar(m *model) ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			current := canonicalSettingsSection(signal.Get(m.settings.Section))
 			var rows []ggui.Widget
-			for _, g := range settingsGroups(settingsHasPlugins(m)) {
+			for _, g := range settingsNav {
 				if g.bottom != bottom {
 					continue
 				}
@@ -251,7 +247,7 @@ func settingsHead(m *model, id string) ggui.Widget {
 		widget.Box(muted(widget.Text(T(cmp.Or(p.sections[at].about, p.about))).Size(13))).MaxWidth(840),
 	).Gap(6).Stretch()
 	tabs := ggui.Reactive(func() ggui.Widget {
-		shown := settingsShownTabs(p, settingsHasPlugins(m))
+		shown := p.shown(m)
 		if len(shown) < 2 {
 			return widget.EmptyBox()
 		}
@@ -262,15 +258,6 @@ func settingsHead(m *model, id string) ggui.Widget {
 		return widget.Padding(widget.Column(widget.Wrap(items...).Gap(4).RunGap(settingsTabGap), hline()).Gap(settingsTabGap).Stretch(), 14, 0, 0, 0)
 	})
 	return widget.Column(title, tabs).Stretch()
-}
-
-// settingsShownTabs is the page's sections, without Plugins unless there are
-// any.
-func settingsShownTabs(p settingsPage, hasPlugins bool) []settingsSection {
-	if hasPlugins {
-		return p.sections
-	}
-	return slices.DeleteFunc(slices.Clone(p.sections), func(s settingsSection) bool { return s.id == pluginsSection })
 }
 
 // settingsTabGap is the room under a tab, for the line that marks it.
