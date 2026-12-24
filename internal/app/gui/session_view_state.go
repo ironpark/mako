@@ -818,7 +818,7 @@ func (s *sessionViewState) launchOf(id string) *launchState {
 	l := s.launches[id]
 	if l == nil {
 		l = &launchState{
-			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false),
+			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), dropOver: ggui.State(false),
 			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
 		}
 		s.launches[id] = l

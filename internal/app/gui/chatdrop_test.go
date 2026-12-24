@@ -3,10 +3,12 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -64,5 +66,79 @@ func TestAFileDroppedOnAChatIsAttached(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Files dropped anywhere on a new session's tab, and an image pasted in its
+// box, show there and go with the first prompt, by the paths the session's
+// node has them at.
+func TestANewSessionStartsWithTheFilesDropped(t *testing.T) {
+	for _, node := range []string{"local", "studio"} {
+		t.Run(node, func(t *testing.T) {
+			m, opened := launchTestModel(t)
+			t.Setenv("TMPDIR", t.TempDir()) // after the daemon's socket, whose path must be short
+			signal.Update(m.sessions.Nodes, func(ns []*protocol.Node) []*protocol.Node {
+				return append(slices.Clone(ns), &protocol.Node{Id: "studio", Name: "studio", Revision: protocol.Revision, Agents: ns[0].GetAgents()})
+			})
+			dir := t.TempDir()
+			shot, extra := filepath.Join(dir, "shot one.png"), filepath.Join(dir, "extra.txt")
+			for _, p := range []string{shot, extra} {
+				if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l := m.openNew(node, dir)
+			id := m.layout.peekActiveTab()
+			p := ggui.ProbeBuilder(func() ggui.Widget { return launchView(m, id) }, ggui.Sz(900, 700))
+			defer p.Close()
+			m.post = p.Post
+			fell := false
+			p.OnDrop(func(ggui.DropEvent) { fell = true })
+			var clip *platform.MemoryClipboard
+			p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*platform.MemoryClipboard) })
+			p.Frame()
+
+			field, ok := p.Semantics().Find(ggui.RoleTextField, T("First prompt"))
+			if !ok || clip == nil {
+				t.Fatalf("no prompt or clipboard:\n%s", p.Semantics().String())
+			}
+			p.DropPaths(ggui.Pt(450, 200), shot) // over the greeting
+			p.DropPaths(field.Rect.Center(), extra)
+			p.Frame()
+			if got := signal.Peek(l.Form).Attached; fell || !slices.Equal(got, []string{shot, extra}) {
+				t.Fatalf("attached %q, fell through to the window: %v", got, fell)
+			}
+			p.Tap(Tf("Remove %s", "extra.txt"))
+			p.Frame()
+
+			field, _ = p.Semantics().Find(ggui.RoleTextField, T("First prompt"))
+			p.Click(field.Rect.Center())
+			clip.WriteImage([]byte("\x89PNG\r\n\x1a\nimage"))
+			p.Type(ggui.Mods{Meta: runtime.GOOS == "darwin", Ctrl: runtime.GOOS != "darwin"}, ggui.KeyV)
+			probeUntil(t, p, "the pasted image attached", func() bool { return len(signal.Peek(l.Form).Attached) == 2 })
+			files := signal.Peek(l.Form).Attached
+			if files[0] != shot || filepath.Dir(files[1]) != clipboardDir() {
+				t.Fatalf("attached %q, want the screenshot and the pasted image", files)
+			}
+
+			p.Text("look")
+			p.Type(ggui.Mods{}, ggui.KeyEnter)
+			var req *protocol.OpenSession
+			probeUntil(t, p, "the session opened", func() bool {
+				select {
+				case req = <-opened:
+				default:
+				}
+				return req != nil
+			})
+			if node != "local" {
+				for i, f := range files {
+					files[i] = "/staged/" + node + "/" + filepath.Base(f)
+				}
+			}
+			if want := "look " + shellQuote(files[0]) + " " + shellQuote(files[1]); req.GetPrompt() != want {
+				t.Fatalf("prompt %q, want %q", req.GetPrompt(), want)
+			}
+		})
 	}
 }

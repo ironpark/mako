@@ -214,7 +214,7 @@ func (m *model) startRace(tab string, f newSession) {
 
 	m.Races.seq++
 	raceID := "race-" + strconv.Itoa(m.Races.seq)
-	prompt := strings.TrimSpace(f.Prompt)
+	prompt := f.firstPrompt()
 	nodeID := m.remoteID(f.NodeID)
 	now := time.Now()
 	group := raceGroup{

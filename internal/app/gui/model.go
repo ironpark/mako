@@ -45,6 +45,9 @@ type newSession struct {
 	Start    string // the commit it starts at, when not Base
 	// Prompt is the agent's first prompt.
 	Prompt string
+	// Attached are the files Prompt goes with, by their paths on this
+	// machine until submitLaunch hands them to the node.
+	Attached []string
 	// Team is the name of the team the agent leads, started with it; ""
 	// for none.
 	Team string
@@ -52,6 +55,13 @@ type newSession struct {
 	// alongside Agent for A/B comparison. Picking another Agent or node
 	// drops them.
 	RaceTargets []string
+}
+
+// firstPrompt is what the agent starts with: Prompt, and the files it goes
+// with by their whole paths, as a new worktree has none of the folder's
+// uncommitted files.
+func (f newSession) firstPrompt() string {
+	return strings.TrimSpace(composed(f.Prompt, f.Attached, ""))
 }
 
 // model is the GUI's state. Signals are touched on the UI goroutine only;
@@ -631,11 +641,31 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
-	if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
-		m.startRace(id, f)
+	start := func() {
+		if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
+			m.startRace(id, f)
+			return
+		}
+		m.startSession(id, f)
+	}
+	if len(f.Attached) == 0 || m.onThisMachine(f.NodeID) {
+		start()
 		return
 	}
-	m.startSession(id, f)
+	signal.Set(l.Err, "")
+	signal.Set(l.Starting, true)
+	m.sendFiles(f.NodeID, f.Attached, func(sent []string, err error) {
+		if m.sessions.peekLaunch(id) != l {
+			return // closed while they were sent
+		}
+		if err != nil {
+			signal.Set(l.Starting, false)
+			signal.Set(l.Err, Tf("Could not send to %s", nodeName(m.sessions.peekNodes(), f.NodeID))+": "+err.Error())
+			return
+		}
+		f.Attached = sent
+		start()
+	})
 }
 
 // startSession starts the session f describes, with its prompt and its
@@ -659,7 +689,7 @@ func (m *model) startSession(tab string, f newSession) {
 	// Without a working directory the node starts the session in its home.
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
-	prompt := strings.TrimSpace(f.Prompt)
+	prompt := f.firstPrompt()
 	req := &protocol.OpenSession{
 		NodeId:          nodeID,
 		Agent:           agent,

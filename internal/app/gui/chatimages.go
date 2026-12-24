@@ -113,18 +113,18 @@ func chatImages(m *model, node string, held, named []string) ggui.Widget {
 	return widget.Wrap(thumbs...).Gap(6).RunGap(6)
 }
 
-// attachmentStrip shows the files a session's draft goes with, over the
-// composer's text: an image as its thumbnail, another file as its name,
-// each with a button that takes it off.
-func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
-	return ggui.View(state.attached, func(paths []string) ggui.Widget {
+// attachmentStrip shows the files on node a draft goes with, over its text:
+// an image as its thumbnail, another file as its name, each with a button
+// that takes it off.
+func attachmentStrip(m *model, attached ggui.Readable[[]string], node func() string, detach func(path string)) ggui.Widget {
+	return ggui.View(attached, func(paths []string) ggui.Widget {
 		if len(paths) == 0 {
 			return widget.EmptyBox()
 		}
-		node := signal.Untrack(func() string { s, _ := m.session(id); return s.GetNodeId() })
+		node := signal.Untrack(node)
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
-			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { m.detachFrom(id, p) }).
+			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { detach(p) }).
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) || isSVG(p) {

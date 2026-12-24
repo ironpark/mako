@@ -709,7 +709,8 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	rows := []ggui.Widget{
 		hostPresence(state),
 		m.ompMediaComposerStatus(id),
-		attachmentStrip(m, id, state),
+		attachmentStrip(m, state.attached, func() string { s, _ := m.session(id); return s.GetNodeId() },
+			func(path string) { m.detachFrom(id, path) }),
 	}
 	gap := 6.0
 	if compact {

@@ -18,10 +18,10 @@ import (
 
 // Files and folders reach the window two ways: dragged from the desktop,
 // which ggui delivers as a DropEvent, and dragged from the Files tab, as a
-// pathDrag. On a terminal they are typed as paths; on a chat they are
-// attached to its message; on a folder of the Files tab, or of a node's
-// file browser, they are copied into it, and one dragged within the tab is
-// moved there. Anywhere else a file opens in a tab, and a folder opens a
+// pathDrag. On a terminal they are typed as paths; on a chat, or a
+// new session's tab, they are attached to its message; on a folder of the
+// Files tab, or of a node's file browser, they are copied into it, and one
+// dragged within the tab is moved there. Anywhere else a file opens in a tab, and a folder opens a
 // new session in it.
 
 // pathDrag is a file or folder of the Files tab being dragged, or copied
@@ -106,7 +106,14 @@ func litDrop(w ggui.Widget, moved func(pathDrag), drop func([]string)) ggui.Widg
 		}
 		return w
 	})
-	var out ggui.Widget = widget.Pointer(lit).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
+	return dropOn(lit, over, moved, drop)
+}
+
+// dropOn makes w take files dropped from the desktop, which go to drop,
+// and when moved is set, rows of the Files tab. over is whether they are
+// held over it.
+func dropOn(w ggui.Widget, over *ggui.StateValue[bool], moved func(pathDrag), drop func([]string)) ggui.Widget {
+	var out ggui.Widget = widget.Pointer(w).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
 		signal.Set(over, false)
 		drop(ev.Paths())
 	})
@@ -134,13 +141,8 @@ func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget 
 		m.openAgent(id, "") // a subagent's conversation has no message box to show them
 		m.attachTo(id, paths)
 	}
-	desktop := widget.Pointer(w).OnDropHover(signal.Setter(state.dropOver)).OnDrop(func(ev ggui.DropEvent) {
-		m.handOver(id, ev.Paths(), attach)
-	})
-	return widget.DropZone(desktop, func(d widget.Dropped[pathDrag]) {
-		signal.Set(state.dropOver, false)
-		attach([]string{d.Value.Path})
-	}).OnHover(signal.Setter(state.dropOver))
+	return dropOn(w, state.dropOver, func(d pathDrag) { attach([]string{d.Path}) },
+		func(paths []string) { m.handOver(id, paths, attach) })
 }
 
 // dropInto takes a row of the Files tab dropped on the folder dir: moved

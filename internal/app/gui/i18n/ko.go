@@ -2039,6 +2039,7 @@ var catalogKo = gguii18n.Catalog{
 		"Clear the comparison to choose a skill":              "스킬을 선택하려면 비교를 해제해 주세요",
 		"Update Mako to browse OMP skills.":                   "OMP 스킬을 찾아보려면 Mako를 업데이트해 주세요.",
 		"Start an OMP session before asking a side question.": "사이드 질문을 하려면 먼저 OMP 세션을 시작해 주세요.",
+		"Only files on this computer can be attached to a new session.": "새 세션에는 이 컴퓨터의 파일만 첨부할 수 있습니다.",
 
 		// Built-in skills editor
 		"Skills":            "스킬",

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"cmp"
+	"image/color"
 	"path"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -51,6 +53,8 @@ type launchState struct {
 	Form     *ggui.StateValue[newSession]
 	Err      *ggui.StateValue[string]
 	Starting *ggui.StateValue[bool]
+	// dropOver is whether files are held over the tab, to be attached.
+	dropOver *ggui.StateValue[bool]
 	Models   launchModelState
 	Skills   launchSkillState
 }
@@ -99,6 +103,20 @@ func (l *launchState) setAgent(target string) {
 	}
 }
 
+// attach adds the files at paths on this machine to what the first prompt
+// goes with.
+func (l *launchState) attach(paths []string) {
+	signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, paths); return f })
+}
+
+// detach takes the file at path off it.
+func (l *launchState) detach(path string) {
+	signal.Update(l.Form, func(f newSession) newSession {
+		f.Attached = slices.DeleteFunc(slices.Clone(f.Attached), func(p string) bool { return p == path })
+		return f
+	})
+}
+
 // closeLaunch closes new session's tab id, forgetting what it held.
 func (m *model) closeLaunch(id string) {
 	m.closeTab(id)
@@ -123,7 +141,15 @@ func launchView(m *model, id string) ggui.Widget {
 			return muted(widget.Text(nodeName(m.sessions.nodes(), f.NodeID) + " · " + where).Size(12.5).NoWrap().Ellipsis())
 		}),
 	).Gap(12).Align(widget.AlignCenter))
-	return widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
+	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
+	// Files dropped anywhere on the tab go with the first prompt.
+	return dropOn(page, l.dropOver, func(d pathDrag) {
+		if !m.onThisMachine(d.Node) {
+			signal.Set(l.Err, T("Only files on this computer can be attached to a new session."))
+			return
+		}
+		l.attach([]string{d.Path})
+	}, l.attach)
 }
 
 // launchBox is the box a new session starts from: where it runs over the
@@ -259,7 +285,10 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
-		editor := launchField(m, prompt, sh, start, claim, key)
+		editor := launchField(m, prompt, sh, start, claim, key).OnPasteImage(func(png []byte) bool {
+			m.keepImage(png, func(path string) { l.attach([]string{path}) })
+			return true
+		})
 		promptInput = editor.Input()
 		return panePrimaryFocus(m, composerField(editor))
 	})
@@ -365,8 +394,10 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		launchCompareMenu(m, l, where, targets, picked),
 		launchTeamMenu(m, l, where, comparing),
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)
+	attached := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).Attached }).WithEqual(slices.Equal)
 	content := widget.Column(
 		top,
+		attachmentStrip(m, attached, m.sessions.selfID, l.detach),
 		field,
 		nameRow,
 		branchRow,
@@ -375,7 +406,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()
-	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
+	box := ggui.View(l.dropOver, func(over bool) ggui.Widget {
+		return widget.Box(content).Fill(skin.Surface1).Border(1, pick[color.Color](over, uitheme.Ring, skin.Border)).Radius(composerRadius).Pad(8, 12, 8, 12)
+	})
 	return surface.Widget(&lane{child: widget.Box(widget.Column(suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
 }
 

@@ -409,7 +409,10 @@ func TestNewSessionControlsModelEffortYoloNameAndWorktreeBase(t *testing.T) {
 	}
 }
 
-func TestNewSessionStartSendsOverrides(t *testing.T) {
+// launchTestModel is a model linked to a daemon that gives the sessions it is
+// asked to open to the channel, and stages files under /staged.
+func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
+	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	sockDir, err := os.MkdirTemp("", "mk*")
 	if err != nil {
@@ -449,6 +452,9 @@ func TestNewSessionStartSendsOverrides(t *testing.T) {
 								{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
 							},
 						})
+					case protocol.TypeStageFile:
+						req, _ := protocol.Body[*protocol.StageFile](env)
+						_ = s.Send(protocol.TypeStaged, env.GetId(), &protocol.Staged{Path: "/staged/" + req.GetNodeId() + "/" + req.GetName()})
 					case protocol.TypeOpenSession:
 						req, _ := protocol.Body[*protocol.OpenSession](env)
 						openCh <- req
@@ -477,6 +483,11 @@ func TestNewSessionStartSendsOverrides(t *testing.T) {
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
 	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 	signal.Set(m.sessions.Agents, []string{"claude"})
+	return m, openCh
+}
+
+func TestNewSessionStartSendsOverrides(t *testing.T) {
+	m, openCh := launchTestModel(t)
 
 	yoloOn := true
 	l := m.openNew("local", "/work/repo")

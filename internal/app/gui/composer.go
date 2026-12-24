@@ -34,15 +34,18 @@ func (m *model) chatTarget() string {
 // attachTo adds the files at paths, on session id's node, to what its draft
 // goes with, each once.
 func (m *model) attachTo(id string, paths []string) {
-	signal.Update(m.chatState(id).attached, func(v []string) []string {
-		v = slices.Clone(v)
-		for _, p := range paths {
-			if !slices.Contains(v, p) {
-				v = append(v, p)
-			}
+	signal.Update(m.chatState(id).attached, func(v []string) []string { return withFiles(v, paths) })
+}
+
+// withFiles is attached, a copy, with those of paths it lacks at its end.
+func withFiles(attached, paths []string) []string {
+	out := slices.Clone(attached)
+	for _, p := range paths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
 		}
-		return v
-	})
+	}
+	return out
 }
 
 // detachFrom takes the file at path off what session id's draft goes with.
