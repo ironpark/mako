@@ -165,6 +165,9 @@ func folderDrop(m *model, w ggui.Widget, dir fileItem) ggui.Widget {
 func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget {
 	return dropOn(framed(w, state.dropOver), state.dropOver, func(d pathDrag) { m.attachDragged(id, d) },
 		func(paths []string) {
+			if len(paths) == 0 {
+				return
+			}
 			m.openAgent(id, "") // a subagent's conversation has no message box to show them
 			m.attachLocal(id, paths)
 		})
@@ -174,6 +177,9 @@ func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget 
 // file of the session's own node as it is, and one of this machine as one
 // dropped from the desktop. One of a third node is refused.
 func (m *model) attachDragged(id string, d pathDrag) {
+	if d.Path == "" {
+		return
+	}
 	s, ok := m.session(id)
 	if !ok {
 		return

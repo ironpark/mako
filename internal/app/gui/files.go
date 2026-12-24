@@ -502,12 +502,21 @@ func readLocalImage(path string) ([]byte, error) {
 		return nil, err
 	} else if !info.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
+	} else if info.Size() > maxLocalImage {
+		return nil, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	} else if info.Size() > maxLocalImage {
+		return nil, nil
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLocalImage+1))
 	if err != nil || len(data) > maxLocalImage {
 		return nil, err

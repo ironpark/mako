@@ -146,7 +146,9 @@ func (m *model) dropOnLaunch(l *launchState, paths []string) {
 			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
 		}
 	}
-	l.attach(files)
+	if len(files) > 0 {
+		l.attach(files)
+	}
 }
 
 // pasteOnLaunch attaches png, an image pasted in new session's tab id, once
@@ -202,6 +204,9 @@ func launchView(m *model, id string) ggui.Widget {
 	).Gap(12).Align(widget.AlignCenter))
 	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
 	return dropOn(framed(page, l.dropOver), l.dropOver, func(d pathDrag) {
+		if signal.Peek(l.Starting) {
+			return
+		}
 		if !m.onThisMachine(d.Node) {
 			signal.Set(l.Err, T("Only files on this computer can be attached to a new session."))
 			return
