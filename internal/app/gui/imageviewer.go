@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggfx"
@@ -10,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/annotate"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -56,8 +58,15 @@ func (m *model) showMedia(name string, media mdview.Image) *imageCanvas {
 		zoom:   ggui.State(1.0),
 		failed: ggui.State(false),
 	}
-	signal.Set(m.files.Viewer, v)
+	m.setViewer(v)
 	return v
+}
+
+// setViewer opens v, or closes the image open for nil. The window's own
+// shortcuts give way to those the viewer has while it is open.
+func (m *model) setViewer(v *imageCanvas) {
+	signal.Set(m.files.Viewer, v)
+	m.syncShortcuts()
 }
 
 func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
@@ -82,7 +91,12 @@ func imageViewer(m *model) ggui.Widget {
 		if m.window != nil {
 			signal.OnCleanup(watchImagePinch(m, v))
 		}
-		closeView := func() { signal.Set(m.files.Viewer, nil) }
+		closeView := func() {
+			if v.annotator != nil {
+				v.annotator.finishTyping(true)
+			}
+			m.setViewer(nil)
+		}
 		open := ggui.Bind(func(read ggui.Read) bool { return read.Get(m.files.Viewer) == v }, func(turn ggui.UI, b bool) {
 			if !b {
 				closeView()
@@ -96,13 +110,17 @@ func imageViewer(m *model) ggui.Widget {
 			size := v.mediaSize(media)
 			return widget.Column(name, muted(widget.Text(fmt.Sprintf("%.0f × %.0f", size.W, size.H)).Size(11).NoWrap().Ellipsis())).Gap(2)
 		})
+		leave := iconButton("x", T("Close"), closeView)
+		if v.annotator != nil {
+			leave = widget.Padding(ui.Button(T("Done"), func(ggui.UI) { closeView() }).Pad(6, 14).Radius(8), 0, 0, 0, 4)
+		}
 		controls := widget.Row(
 			widget.Expanded(title),
 			iconButton("zoom-out", T("Zoom out"), v.zoomOut),
 			widget.Box(widget.Center(widget.TextOf(ggui.Map(v.zoom, func(z float64) string { return fmt.Sprintf("%.0f%%", z*100) })).Size(12).NoWrap())).Size(50, 26),
 			iconButton("zoom-in", T("Zoom in"), v.zoomIn),
 			iconButton("maximize-2", T("Reset zoom"), v.reset),
-			iconButton("x", T("Close"), closeView),
+			leave,
 		).Gap(4)
 		body := ggui.View(v.media, func(media mdview.Image) ggui.Widget {
 			if media.Ready() {
@@ -115,7 +133,13 @@ func imageViewer(m *model) ggui.Widget {
 				return widget.Center(ui.Spinner())
 			})
 		})
-		panel := widget.Column(widget.Padding(controls, 6, 8, 6, 14), widget.Expanded(widget.Box(body).Fill(skin.Surface0).Radius(8))).Stretch()
+		rows := []ggui.Widget{widget.Padding(controls, 6, 8, 6, 14)}
+		var stage ggui.Widget = widget.Box(body).Fill(skin.Surface0).Radius(8)
+		if v.annotator != nil {
+			rows = append(rows, widget.Padding(annotateBar(v.annotator), 0, 8, 6, 8))
+			stage = widget.Row(widget.Expanded(stage), annotateComments(v.annotator)).Stretch()
+		}
+		panel := widget.Column(append(rows, widget.Expanded(stage))...).Stretch()
 		return surface.Present(open, ui.Dialog("", widget.Box(panel).Height(840).Pad(0, 6, 6, 6)).Name(T("Image")).Compact().CloseButton(false).Width(1180))
 	})
 }
@@ -135,11 +159,18 @@ type imageCanvas struct {
 	lastTapAt     time.Time
 	dragged       bool
 	env           ggui.Env
+
+	// annotator, when not nil, draws on the image; see annotator.go.
+	annotator *annotator
+	view      annotate.View // where the image was painted last
 }
 
 func (v *imageCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	v.env = env
 	v.Sync()
+	if v.annotator != nil {
+		v.annotator.layout(c, env)
+	}
 	return c.Constrain(ggui.Sz(1180, 800))
 }
 
@@ -158,7 +189,12 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	size := ggui.Sz(v.fit.W*z, v.fit.H*z)
 	center := r.Center()
 	at := ggui.Pt(center.X+v.pan.X-size.W/2, center.Y+v.pan.Y-size.H/2)
-	v.Hit(dst, r, v, ggui.CursorShapeMove)
+	v.view = annotate.View{Size: natural, Origin: at, Scale: size.W / w}
+	cursor := ggui.CursorShapeMove
+	if v.annotator != nil {
+		cursor = v.annotator.cursor()
+	}
+	v.Hit(dst, r, v, cursor)
 	dst.Shortcut(imageZoomIn, v.zoomIn)
 	dst.Shortcut(imageZoomOut, v.zoomOut)
 	dst.Shortcut(imageZoomReset, v.reset)
@@ -178,6 +214,9 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			labels.Paint(clip, bounds)
 		}
 	}
+	if v.annotator != nil {
+		v.annotator.paint(dst, clip, r)
+	}
 }
 
 func (v *imageCanvas) clampPan(z float64) {
@@ -187,6 +226,9 @@ func (v *imageCanvas) clampPan(z float64) {
 }
 
 func (v *imageCanvas) scale(factor float64, at ggui.Point) {
+	if v.annotator != nil {
+		v.annotator.settleText()
+	}
 	v.lastTapAt = time.Time{}
 	old := signal.Peek(v.zoom)
 	z := min(32, max(.1, old*factor))
@@ -200,6 +242,9 @@ func (v *imageCanvas) scale(factor float64, at ggui.Point) {
 }
 
 func (v *imageCanvas) reset() {
+	if v.annotator != nil {
+		v.annotator.settleText()
+	}
 	v.lastTapAt = time.Time{}
 	v.pan = ggui.Point{}
 	signal.Set(v.zoom, 1)
@@ -207,7 +252,15 @@ func (v *imageCanvas) reset() {
 }
 
 func (v *imageCanvas) CaptureDrag() bool { return true }
+
+// CaptureTouchDrag implements ggui.TouchDragCapturer: a finger or a pen
+// draws as the mouse does.
+func (v *imageCanvas) CaptureTouchDrag() bool { return v.annotator != nil }
+
 func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
+	if v.annotator != nil && v.annotator.pointer(ev) {
+		return v.Pointer(ev, nil)
+	}
 	const tapRadius = 8
 	// ggui also sends PointerTap after a drag ending inside the canvas.
 	if (ev.Kind == ggui.PointerDrag || ev.Kind == ggui.PointerUp) &&
@@ -219,6 +272,9 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 	case ggui.PointerMove, ggui.PointerEnter:
 		if !v.Pressed {
 			v.last = ev.Pos
+			if v.annotator != nil {
+				ggui.Invalidate(v.env) // for the cursor over what is under it
+			}
 		}
 	case ggui.PointerDown:
 		v.down, v.last, v.dragged = ev.Pos, ev.Pos, false
@@ -235,7 +291,7 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		return true
 	case ggui.PointerDrag:
-		if !v.Pressed {
+		if !v.Pressed && v.annotator == nil {
 			return false
 		}
 		v.pan.X += ev.Pos.X - v.last.X
@@ -284,8 +340,31 @@ var (
 	imageZoomIn    = ggui.MustChord("cmd+=")
 	imageZoomOut   = ggui.MustChord("cmd+-")
 	imageZoomReset = ggui.MustChord("cmd+0")
+
+	// imageViewerChords are the chords an open image takes. ggui would
+	// run the window's shortcut on one as well as the image's.
+	imageViewerChords = append(append([]ggui.Chord{imageZoomIn, imageZoomOut, imageZoomReset}, annotateUndo...), annotateRedo...)
 )
 
-func (v *imageCanvas) zoomIn()                    { v.scale(1.25, v.rect.Center()) }
-func (v *imageCanvas) zoomOut()                   { v.scale(.8, v.rect.Center()) }
-func (v *imageCanvas) HandleKey(ev ggui.KeyEvent) { v.Keyboard(ev, nil) }
+// viewerTakes reports whether the image open, if one is, has a shortcut of
+// its own on chord.
+func (m *model) viewerTakes(chord string) bool {
+	return signal.Peek(m.files.Viewer) != nil &&
+		slices.ContainsFunc(imageViewerChords, func(c ggui.Chord) bool { return sameShortcutChord(c.String(), chord) })
+}
+
+func (v *imageCanvas) zoomIn()  { v.scale(1.25, v.rect.Center()) }
+func (v *imageCanvas) zoomOut() { v.scale(.8, v.rect.Center()) }
+func (v *imageCanvas) HandleKey(ev ggui.KeyEvent) {
+	v.Keyboard(ev, nil)
+	if v.annotator != nil {
+		v.annotator.key(ev)
+	}
+}
+
+// HandleKeyRelease implements ggui.KeyReleaseHandler.
+func (v *imageCanvas) HandleKeyRelease(ev ggui.KeyEvent) {
+	if v.annotator != nil {
+		v.annotator.key(ev)
+	}
+}

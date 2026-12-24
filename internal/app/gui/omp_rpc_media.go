@@ -97,26 +97,28 @@ func readOMPLocalImage(path string, limit int) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, int64(limit)+1))
 }
 
-func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt string, attached []string, info *protocol.SessionInfo) bool {
-	if !isOMPRPCSession(info) || !slices.ContainsFunc(attached, ompMediaImagePath) {
+func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt string, taken takenFiles, out outgoing, info *protocol.SessionInfo) bool {
+	if !isOMPRPCSession(info) || !slices.ContainsFunc(taken.paths, ompMediaImagePath) {
 		return false
 	}
 	if signal.Peek(state.ompSteering) {
+		state.putBack(taken)
 		return true
 	}
 	if !m.ompRPCControls(id) {
+		state.putBack(taken)
 		state.host.setSendNote(T("Open a live OMP RPC session on an updated Mako daemon to attach images."))
 		return true
 	}
 	var images, files []string
-	for _, path := range attached {
+	for _, path := range out.files {
 		if ompMediaImagePath(path) {
 			images = append(images, path)
 		} else {
 			files = append(files, path)
 		}
 	}
-	text := composed(prompt, files, info.GetProject())
+	text := out.message(prompt, files, info.GetProject())
 	local, node := m.onThisMachine(info.GetNodeId()), m.remoteID(info.GetNodeId())
 	signal.Set(state.ompSteering, true)
 	state.host.setSendNote("")
@@ -141,6 +143,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 			return
 		}
 		if err != nil {
+			state.putBack(taken)
 			state.host.setSendNote(Tf("Could not send the images: %s", nodeErr(err)))
 			return
 		}
@@ -148,7 +151,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 			(state.host.host.GetClientId() == hostClient.id || state.host.host.GetText() == draft) {
 			m.commitDraft(id, state, "")
 		}
-		m.finishComposerPrompt(id, state, draft, text, attached)
+		m.finishComposerPrompt(id, state, draft, text)
 	})
 	return true
 }

@@ -162,7 +162,8 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // that hosts the session, it goes as the host's action, taken once, and
 // empties the draft there too: tried again until the host answers, and
 // through the terminal only from a host that does not know the action.
-func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mode protocol.SubmitMode) error {
+func (m *model) submitWithMode(id string, conn *termConn, draft string, msg sentMessage, mode protocol.SubmitMode) error {
+	text := msg.text
 	s, ok := m.session(id)
 	rpc := isOMPRPCSession(s)
 	if rpc && signal.Peek(m.chatState(id).ompSteering) {
@@ -239,15 +240,15 @@ func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mo
 			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
 		case mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
-				m.promptRefused(id, text, err)
+				m.promptRefused(id, msg, err)
 				return
 			}
 			if ferr := conn.SendText(text); ferr != nil {
-				m.promptRefused(id, text, ferr)
+				m.promptRefused(id, msg, ferr)
 			}
 		case protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) ||
 			(hosted == nil && mode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !client.Unreachable(err)):
-			m.promptRefused(id, text, err)
+			m.promptRefused(id, msg, err)
 		default:
 			// Lost on the way, after the host may have taken it: not sent
 			// again by another way, which could type it twice.
@@ -257,22 +258,31 @@ func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mo
 	return nil
 }
 
-// promptRefused says why session id's host refused the message text,
-// takes it off the messages sent, and gives it back to the composer if it
-// is empty, to be sent again.
-func (m *model) promptRefused(id, text string, err error) {
+// sentMessage is a message as it was sent, and what it was made of: the
+// words written and the files they went with.
+type sentMessage struct {
+	text   string
+	prompt string
+	files  takenFiles
+}
+
+// promptRefused says why session id's host refused msg, takes it off the
+// messages sent, and gives it back to the composer to be sent again: its
+// files, and its words if none have been written since.
+func (m *model) promptRefused(id string, msg sentMessage, err error) {
 	state := m.chatState(id)
 	state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
-	signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == text }))
+	signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == msg.text }))
 	if !state.host.flying {
 		state.host.hostText = state.host.host.GetText()
 		if state.host.host != nil {
 			state.host.base, state.host.known = state.host.hostText, true
 		}
 	}
+	state.putBack(msg.files)
 	if m.composerDraft(id) == "" {
-		m.composerRestored(state, text)
-		m.setComposerDraft(id, text)
+		m.composerRestored(state, msg.prompt)
+		m.setComposerDraft(id, msg.prompt)
 	}
 }
 

@@ -81,6 +81,13 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		railOnly = true // no daemon either
 		width, height = 960, 1600
 	}
+	// MAKO_PREVIEW_ANNOTATE names an image rendered attached to a draft,
+	// with no daemon: as it is drawn on, and the copy of it sent.
+	annotatePath, annotateState := os.Getenv("MAKO_PREVIEW_ANNOTATE"), newChatState()
+	if annotatePath != "" {
+		railOnly = true // no daemon either
+		width, height = 1280, 900
+	}
 	if settingsOnly {
 		railOnly = true // no daemon either
 		width, height = 1440, 1400
@@ -189,6 +196,9 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				if chatOnly {
 					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
 				}
+				if annotatePath != "" {
+					return annotatePreview(m, annotateState, annotatePath)
+				}
 				if railOnly {
 					var feed ggui.Widget
 					feed, rail = railPreview(m)
@@ -214,6 +224,9 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					m.start(ctx, p.Post)
 				} else {
 					m.post = func(func()) {} // the panel's refreshes, with no daemon, keep the fixed data
+				}
+				if annotatePath != "" {
+					m.post = p.Post // for the image, read as it opens
 				}
 			})
 			img = ggfx.NewImage(width, height)
@@ -619,7 +632,10 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { signal.Set(m.chatState("preview").sonar.selected, "agent:peer-codex") }), do(func() { signal.Set(m.chatState("preview").sonar.view, sonarAll) }), frames(5), shot("chat-sonar-pick"),
 				}
 			}
-			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly {
+			if annotatePath != "" {
+				steps = annotateSteps(m, annotateState, func() *ggui.Probe { return p }, annotatePath, dir, do, frames, shot, setTheme)
+			}
+			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly && annotatePath == "" {
 				tick := func(i int) ggui.Point {
 					return ggui.Pt(10, (float64(height)-rail.gap*float64(len(signal.Peek(rail.prompts))))/2+rail.gap*(float64(i)+0.5))
 				}

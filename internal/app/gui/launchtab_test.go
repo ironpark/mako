@@ -416,6 +416,13 @@ const refusedProject = "refused"
 // asked to open to the channel, and stages files under /staged.
 func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
 	t.Helper()
+	return fakeDaemonModel(t, nil)
+}
+
+// fakeDaemonModel is launchTestModel with the requests answer takes, for
+// which it reports true, answered by it.
+func fakeDaemonModel(t *testing.T, answer func(*transport.Stream, *protocol.Envelope) bool) (*model, <-chan *protocol.OpenSession) {
+	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	sockDir, err := os.MkdirTemp("", "mk*")
 	if err != nil {
@@ -443,6 +450,9 @@ func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
 					env, err := s.Recv()
 					if err != nil {
 						return
+					}
+					if answer != nil && answer(s, env) {
+						continue
 					}
 					switch env.Type() {
 					case protocol.TypeHello:

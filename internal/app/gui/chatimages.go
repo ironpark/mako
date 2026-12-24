@@ -50,19 +50,32 @@ const (
 	thumbH = 180
 )
 
+// thumbBox is the box a thumbnail is read for: a screen of twice the pixels.
+var thumbBox = ggui.Sz(2*thumbW, 2*thumbH)
+
+// chatImageKey is what the thumbnail of the image at path on node is kept
+// under; an SVG's says its colours too.
+func chatImageKey(node, path string) string { return node + "\x00" + path }
+
 // chatImage reads the image at path on node, once for the window, and
 // shows it as a thumbnail. One that cannot be read shows its name, or
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
-	key := node + "\x00" + path
+	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil)
+}
+
+// chatThumb is chatImage opened by show, with what over puts on the picture
+// when it is not nil.
+func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget) ggui.Widget {
+	key := chatImageKey(node, path)
 	if isSVG(path) {
 		key += "\x00" + svgThemeKey(m.svgDrawOptions())
 	}
 	img := m.cachedImage(key, func(done func(decodedImage, error)) {
-		fetchImage(m, node, path, ggui.Sz(2*thumbW, 2*thumbH), done) // for a screen of twice the pixels
+		fetchImage(m, node, path, thumbBox, done)
 	})
 	name := baseName(path)
-	open := func() { m.showChatImage(node, path, signal.Peek(img)) }
+	open := func() { show(signal.Peek(img)) }
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {
@@ -76,6 +89,9 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 			// Size, not the pixels: an SVG's are drawn at twice it.
 			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
 			w = mdview.RenderMedia(v, name, v.Size.W*scale, v.Size.H*scale)
+			if over != nil {
+				w = over(v, w)
+			}
 		}
 		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
 		if m == nil || path == "" {
@@ -113,22 +129,28 @@ func chatImages(m *model, node string, held, named []string) ggui.Widget {
 	return widget.Wrap(thumbs...).Gap(6).RunGap(6)
 }
 
-// attachmentStrip shows the files on node a draft goes with, over its text:
-// an image as its thumbnail, another file as its name, each with a button
-// that takes it off.
-func attachmentStrip(m *model, attached ggui.Readable[[]string], node func() string, detach func(path string)) ggui.Widget {
-	return ggui.View(attached, func(paths []string) ggui.Widget {
+// attachmentStrip shows the files a draft goes with, over its text: an
+// image as its thumbnail, with what is drawn on it, which opens it to be
+// drawn on; another file as its name; each with a button that takes it off.
+func attachmentStrip(m *model, a attachments) ggui.Widget {
+	return ggui.View(a.paths, func(paths []string) ggui.Widget {
 		if len(paths) == 0 {
 			return widget.EmptyBox()
 		}
-		node := signal.Untrack(node)
+		node := signal.Untrack(a.node)
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
-			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { detach(p) }).
+			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { a.detach(m, p) }).
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) || isSVG(p) {
-				item = chatImage(m, node, p, false)
+				item = chatThumb(m, node, p, false, func(v mdview.Image) { a.annotate(m, node, p, v) },
+					func(v mdview.Image, w ggui.Widget) ggui.Widget {
+						if !v.Ready() || !canAnnotate(p, v) {
+							return w
+						}
+						return surface.Widget(&markedThumb{child: w, image: a.marks.of(p), tag: markTag(a.marks.of(p))})
+					})
 			} else {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),

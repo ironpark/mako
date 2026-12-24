@@ -170,6 +170,17 @@ func drawnSVG(f *protocol.File, data []byte, opts svgdraw.Options) decodedImage 
 // fetch makes a daemon call off the window's goroutine and hands done its
 // result back on it.
 func fetch[T any](m *model, timeout time.Duration, call func(context.Context, *client.Client) (T, error), done func(T, error)) {
+	offUI(m, timeout, func(ctx context.Context) (v T, err error) {
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return v, err
+		}
+		return call(ctx, c)
+	}, done)
+}
+
+// offUI is fetch for a call that may do without the daemon.
+func offUI[T any](m *model, timeout time.Duration, call func(context.Context) (T, error), done func(T, error)) {
 	post := m.post
 	if post == nil {
 		return
@@ -177,11 +188,7 @@ func fetch[T any](m *model, timeout time.Duration, call func(context.Context, *c
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var v T
-		c, err := m.link.client(ctx)
-		if err == nil {
-			v, err = call(ctx, c)
-		}
+		v, err := call(ctx)
 		post(func() { done(v, err) })
 	}()
 }

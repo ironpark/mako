@@ -58,6 +58,7 @@ type launchState struct {
 	// submitPasted is whether the session starts once they are.
 	pasting      int
 	submitPasted bool
+	marks        imageMarks // what is drawn on the images attached
 	Models       launchModelState
 	Skills       launchSkillState
 }
@@ -115,15 +116,17 @@ func (l *launchState) attach(paths []string) {
 	signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, paths); return f })
 }
 
-// detach takes the file at path off it.
-func (l *launchState) detach(path string) {
-	if signal.Peek(l.Starting) {
-		return
+// attachments are the files the first prompt goes with, on this machine.
+func (l *launchState) attachments(m *model) attachments {
+	return attachments{
+		paths: ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).Attached }).WithEqual(slices.Equal),
+		node:  m.sessions.selfID,
+		marks: &l.marks,
+		update: func(fn func([]string) []string) {
+			signal.Update(l.Form, func(f newSession) newSession { f.Attached = fn(f.Attached); return f })
+		},
+		locked: func() bool { return signal.Peek(l.Starting) },
 	}
-	signal.Update(l.Form, func(f newSession) newSession {
-		f.Attached = slices.DeleteFunc(slices.Clone(f.Attached), func(p string) bool { return p == path })
-		return f
-	})
 }
 
 // dropOnLaunch takes what is dropped on new session's tab, at paths on this
@@ -457,10 +460,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		launchCompareMenu(m, l, where, targets, picked),
 		launchTeamMenu(m, l, where, comparing),
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)
-	attached := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).Attached }).WithEqual(slices.Equal)
 	content := widget.Column(
 		top,
-		attachmentStrip(m, attached, m.sessions.selfID, l.detach),
+		attachmentStrip(m, l.attachments(m)),
 		field,
 		nameRow,
 		branchRow,

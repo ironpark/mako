@@ -437,6 +437,16 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   message; a folder dropped on a new session's tab is where the session
   works instead, when that is on this machine. A file dropped anywhere
   else opens in a tab.
+- **Marking up images.** Click an image attached to a message or to a new
+  session to comment on it or draw on it before it is sent. Click a spot,
+  or drag over an area, and type the comment; the other tools draw. Each
+  has a key: C comment, V select and move, P pen, H highlighter, A arrow,
+  R rectangle, O ellipse, T text, E eraser. ⌘Z and ⇧⌘Z (Ctrl on Linux and
+  Windows) undo and redo, also after the image is closed and opened again,
+  until the message is sent. Backspace deletes what is selected, and Space
+  held down moves the image. The agent gets a copy with the marks on it,
+  the path of the image itself, which is not changed, and each comment
+  with its position in the image's pixels.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.

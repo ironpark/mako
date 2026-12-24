@@ -353,7 +353,7 @@ func TestANewSessionWaitsForAPastedImage(t *testing.T) {
 	if want := "look " + shellQuote(files[0]) + " " + shellQuote(files[1]); req.GetPrompt() != want {
 		t.Fatalf("prompt %q, want %q", req.GetPrompt(), want)
 	}
-	if l.detach(files[0]); len(signal.Peek(l.Form).Attached) != 2 && signal.Peek(l.Starting) {
+	if l.attachments(m).detach(m, files[0]); len(signal.Peek(l.Form).Attached) != 2 && signal.Peek(l.Starting) {
 		t.Fatal("a file was taken off a session already starting")
 	}
 }
