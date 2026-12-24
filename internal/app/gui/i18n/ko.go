@@ -2823,6 +2823,9 @@ var catalogKo = gguii18n.Catalog{
 
 		"Compact chat": "컴팩트 채팅",
 
+		"Auto-refresh session titles": "세션 제목 자동 갱신",
+		"Rename sessions as their topic changes, in every space. Names you choose yourself are kept.": "모든 스페이스에서 주제가 바뀌면 세션 이름을 바꿉니다. 직접 정한 이름은 유지됩니다.",
+
 		"Tool activity": "도구 활동",
 		"Choose how much tool activity appears in chat. Change it temporarily from the chat menu.": "채팅에 표시할 도구 활동의 양을 선택합니다. 채팅 메뉴에서 임시로 변경할 수 있습니다.",
 		"Verbose · individual calls": "상세 · 호출별",

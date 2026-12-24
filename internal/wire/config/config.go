@@ -103,6 +103,10 @@ type Config struct {
 	// AutoNameSessions enables opt-in automatic session naming for unnamed
 	// agent sessions from their initial task prompt or rename_session tool.
 	AutoNameSessions bool `json:"auto_name_sessions,omitempty"`
+	// AdaptiveTitles keeps automatic session names on the current topic: it
+	// turns automatic naming on and lets later prompts change the name. Names
+	// the user chose are never changed.
+	AdaptiveTitles bool `json:"adaptive_titles,omitempty"`
 	// AgentMCPMode controls how Mako's built-in agent MCP server exposes tools:
 	// "tools" (default, discrete MCP tools), "hybrid" (discrete + Code Mode),
 	// or "code" (only search_mako_api and run_mako_script).

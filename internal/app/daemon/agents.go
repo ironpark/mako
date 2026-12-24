@@ -177,6 +177,7 @@ type agentFile struct {
 	restore          config.Restore
 	limits           config.Limits
 	autoNameSessions bool
+	adaptiveTitles   bool
 	agentMCPMode     string
 }
 
@@ -194,6 +195,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.restore = c.Restore.Clone()
 	f.limits = c.Limits
 	f.autoNameSessions = c.AutoNameSessions
+	f.adaptiveTitles = c.AdaptiveTitles
 	f.agentMCPMode = c.AgentMCPMode
 	f.read = true
 }
@@ -213,6 +215,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.Restore = f.restore.Clone()
 		c.Limits = f.limits
 		c.AutoNameSessions = f.autoNameSessions
+		c.AdaptiveTitles = f.adaptiveTitles
 		c.AgentMCPMode = f.agentMCPMode
 	})
 }
@@ -275,6 +278,11 @@ func (d *Daemon) autoNameSessions() bool {
 	return d.followed().autoNameSessions
 }
 
+// adaptiveTitles reports whether automatic session names follow the topic.
+func (d *Daemon) adaptiveTitles() bool {
+	return d.followed().adaptiveTitles
+}
+
 // contextServers are the MCP servers configured now.
 func (d *Daemon) contextServers() map[string]mcp.Server {
 	return d.followed().servers
@@ -306,13 +314,13 @@ func (d *Daemon) updateConfigFile(mutate func(*config.Config)) error {
 		if !f.read {
 			f.setFromConfigLocked(d.config())
 		}
-		prevAutoName := f.autoNameSessions
+		prevAutoName, prevAdaptive := f.autoNameSessions, f.adaptiveTitles
 		if f.path == "" {
 			d.updateConfig(func(c *config.Config) {
 				mutate(c)
 			})
 			f.setFromConfigLocked(d.config())
-			autoNameChanged = f.autoNameSessions != prevAutoName
+			autoNameChanged = f.autoNameSessions != prevAutoName || f.adaptiveTitles != prevAdaptive
 			return nil
 		}
 		unlock, err := config.LockFile(f.path)
@@ -377,7 +385,7 @@ func (d *Daemon) updateConfigFile(mutate func(*config.Config)) error {
 			f.hasStat = false
 		}
 		d.syncConfigFromAgentFileLocked(f)
-		autoNameChanged = f.autoNameSessions != prevAutoName
+		autoNameChanged = f.autoNameSessions != prevAutoName || f.adaptiveTitles != prevAdaptive
 		return nil
 	}()
 	if err != nil {
@@ -426,6 +434,7 @@ type followedConfig struct {
 	restore          config.Restore
 	limits           config.Limits
 	autoNameSessions bool
+	adaptiveTitles   bool
 	agentMCPMode     string
 }
 
@@ -435,7 +444,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, agentMCPMode: f.agentMCPMode}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -466,7 +475,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, agentMCPMode: f.agentMCPMode}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

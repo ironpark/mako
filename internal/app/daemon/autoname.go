@@ -29,10 +29,10 @@ type renameSessionResult struct {
 }
 
 // sessionAutoNameEnabled reports whether opt-in automatic session naming is
-// active for session id via node config (auto_name_sessions) or per-session
+// active for session id via node config (auto_name_sessions, adaptive_titles) or per-session
 // launch option (OpenSession.auto_name).
 func (d *Daemon) sessionAutoNameEnabled(id string) bool {
-	if d.autoNameSessions() {
+	if d.autoNameSessions() || d.adaptiveTitles() {
 		return true
 	}
 	if id == "" {
@@ -86,6 +86,10 @@ func (d *Daemon) maybeAutoNameSessionFromPrompt(ctx context.Context, s *session.
 func (d *Daemon) autoNameSessionWithPrompt(ctx context.Context, s *session.Session, rawPrompt string) {
 	sessionID := s.ID()
 	if sessionID == "" || !d.sessionAutoNameEnabled(sessionID) {
+		return
+	}
+	if d.adaptiveTitles() {
+		d.adaptSessionTitle(ctx, s, rawPrompt)
 		return
 	}
 	fallback := protocol.CleanTitle(rawPrompt)

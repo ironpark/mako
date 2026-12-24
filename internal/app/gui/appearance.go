@@ -17,10 +17,22 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Settings ▸ Appearance: the theme, the user's own themes and their
 // colours, terminal typography and cursor, panes, and background images.
+
+// setAdaptiveTitles saves whether this node's daemon keeps automatic thread
+// titles on the current topic.
+func (m *model) setAdaptiveTitles(on bool) {
+	signal.Set(m.settings.AdaptiveTitles, on)
+	m.editConfig("adaptive_titles", func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.AdaptiveTitles = on
+		doc.MarkSection("adaptive_titles")
+		return config.MergeReport{}, nil
+	}, func(dst, saved *config.Config) { dst.AdaptiveTitles = saved.AdaptiveTitles }, nil)
+}
 
 func appearanceSettings(m *model) ggui.Widget {
 	theme := ui.Select(prefField(m, func(p *prefs) *string { return &p.Theme })).
@@ -31,6 +43,10 @@ func appearanceSettings(m *model) ggui.Widget {
 	usageMode := ui.Select(prefField(m, func(p *prefs) *string { return &p.UsageDisplay })).
 		Options(usageDisplays).Format(func(s string) string { return T(usageDisplayLabels[s]) }).Name(T("Limit display")).
 		BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.UsageOverlay }))
+	adaptiveTitles := ggui.Bind(
+		func(read ggui.Read) bool { return read.Get(m.settings.AdaptiveTitles) },
+		func(_ ggui.UI, v bool) { m.setAdaptiveTitles(v) },
+	)
 	size := prefField(m, func(p *prefs) *float64 { return &p.FontSize })
 	lineHeight := prefField(m, func(p *prefs) *float64 { return &p.LineHeight })
 	scrollback := ggui.Bind(
@@ -110,6 +126,8 @@ func appearanceSettings(m *model) ggui.Widget {
 					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Compact chat"), T("Start with a single-line message box and show model controls below it."),
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
+				row(T("Auto-refresh session titles"), T("Rename sessions as their topic changes, in every space. Names you choose yourself are kept."),
+					ui.Switch(adaptiveTitles, "").Name(T("Auto-refresh session titles"))),
 				row(T("Tool activity"), T("Choose how much tool activity appears in chat. Change it temporarily from the chat menu."),
 					widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(200)),
 				row(T("Chat font size"), T("Base text size for conversations and the message box, before UI scaling."),
