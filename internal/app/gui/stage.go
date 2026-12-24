@@ -38,7 +38,11 @@ func (m *model) onThisMachine(node string) bool { return m.sessions.onThisMachin
 // be sent, and a toast says what could not.
 func (m *model) handOver(id string, paths []string, done func([]string)) {
 	s, ok := m.session(id)
-	if !ok || len(paths) == 0 {
+	if !ok {
+		return
+	}
+	paths = m.keepScreenshots(paths)
+	if len(paths) == 0 {
 		return
 	}
 	node := s.GetNodeId()
@@ -214,6 +218,56 @@ func saveImage(png []byte, keep []string) (string, error) {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// screenshotDir is where macOS keeps a screenshot or recording while its
+// thumbnail floats over the desktop. A file dragged from the thumbnail is in
+// it: the window may read it, an agent may not, and macOS soon removes it.
+func screenshotDir() string { return filepath.Join(os.TempDir(), "TemporaryItems") }
+
+// keepScreenshots is paths with the files of floating thumbnails replaced by
+// copies an agent can read. One that cannot be copied is left out, which a
+// toast says.
+func (m *model) keepScreenshots(paths []string) []string {
+	kept := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if strings.HasPrefix(p, screenshotDir()+string(filepath.Separator)) {
+			held, err := copyToClipboardDir(p, m.sessions.attachedFiles())
+			if err != nil {
+				m.toaster.Push(ui.Toast(T("Could not copy the file"), err.Error()).Destructive())
+				continue
+			}
+			p = held
+		}
+		kept = append(kept, p)
+	}
+	return kept
+}
+
+// copyToClipboardDir copies the file at path to where pasted images are
+// kept, and for as long, and returns the copy's path.
+func copyToClipboardDir(path string, keep []string) (string, error) {
+	src, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	if err := clearClipboard(keep); err != nil {
+		return "", err
+	}
+	dst, err := os.CreateTemp(clipboardDir(), pastedPrefix+time.Now().Format("20060102-150405-*")+filepath.Ext(path))
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(dst, src)
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(dst.Name())
+		return "", err
+	}
+	return dst.Name(), nil
 }
 
 // pasteImage hands session id png, an image pasted, as a file, and gives
