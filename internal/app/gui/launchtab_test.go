@@ -452,6 +452,9 @@ func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
 								{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
 							},
 						})
+					case protocol.TypeReadFile: // as makod answers for an image over its cap
+						req, _ := protocol.Body[*protocol.ReadFile](env)
+						_ = s.Send(protocol.TypeFile, env.GetId(), &protocol.File{Path: req.GetPath(), Binary: true, Truncated: true})
 					case protocol.TypeStageFile:
 						req, _ := protocol.Body[*protocol.StageFile](env)
 						_ = s.Send(protocol.TypeStaged, env.GetId(), &protocol.Staged{Path: "/staged/" + req.GetNodeId() + "/" + req.GetName()})

@@ -12,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -487,14 +488,25 @@ func (m *model) toggleDir(it fileItem) {
 	signal.Set(m.files.Open, open)
 }
 
+// maxLocalImage caps an image file read from this machine's disk, whose
+// pixels are bounded apart as it is decoded.
+const maxLocalImage = 64 << 20
+
 // fetchImage reads an image file from its node and decodes it, off the
-// window's goroutine, shrunk to fit box (none for an empty one); one too
-// large to send comes without an image.
+// window's goroutine, shrunk to fit box (none for an empty one). One too
+// large to send is read from the disk when it is on this machine, as a
+// screenshot of a 4K display is, and comes without an image from another.
 func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedImage, error)) {
 	svgOpts := m.svgDrawOptions()
+	here := m.onThisMachine(node)
 	req := &protocol.ReadFile{NodeId: m.remoteID(node), Path: path, Image: true}
 	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (decodedImage, error) {
 		f, err := c.ReadFile(ctx, req)
+		if err == nil && here && f.GetTruncated() && f.GetSize() <= maxLocalImage {
+			if f.Data, err = os.ReadFile(path); err == nil {
+				f.Truncated = false
+			}
+		}
 		if err != nil || f.GetData() == nil {
 			return decodedImage{File: f}, err
 		}

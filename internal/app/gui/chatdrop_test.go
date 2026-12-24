@@ -1,6 +1,9 @@
 package gui
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -141,4 +144,43 @@ func TestANewSessionStartsWithTheFilesDropped(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A full-screen screenshot of a 4K display is larger than makod sends: one
+// on this machine still shows as its picture, not as a file name.
+func TestALargeImageDroppedShowsItsPicture(t *testing.T) {
+	m, _ := launchTestModel(t)
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "shot.png")
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 384, 216))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shot, data.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.openNew("local", dir)
+	id := m.layout.peekActiveTab()
+	p := ggui.ProbeBuilder(func() ggui.Widget { return launchView(m, id) }, ggui.Sz(900, 700))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+	p.DropPaths(ggui.Pt(450, 200), shot)
+	for _, node := range []string{"local", "studio"} {
+		var got *decodedImage
+		fetchImage(m, node, shot, ggui.Sz(2*thumbW, 2*thumbH), func(d decodedImage, err error) {
+			if err != nil {
+				t.Error(err)
+			}
+			got = &d
+		})
+		probeUntil(t, p, "the image read", func() bool { return got != nil })
+		if shown := got.Img != nil; shown != (node == "local") || got.File.GetTruncated() == shown {
+			t.Fatalf("on %s: picture %v, truncated %v", node, shown, got.File.GetTruncated())
+		}
+	}
+	probeUntil(t, p, "the thumbnail", func() bool {
+		_, ok := p.Semantics().Find(ggui.RoleImage, "shot.png")
+		return ok
+	})
 }
