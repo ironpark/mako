@@ -84,6 +84,7 @@ type sessionViewState struct {
 	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
 	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
 	departed        []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
+	namings         map[string]*naming          // renames on their way to the daemon; see rename.go
 	undoKey         heldKey                     // the presses of the shortcut that brings them back
 	offeringKey     bool                        // a text box is having its go at that shortcut
 	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
@@ -126,6 +127,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		conns:           map[string]*termConn{},
 		killed:          map[string]time.Time{},
 		opened:          map[string]openedSession{},
+		namings:         map[string]*naming{},
 		subagentParents: map[string]subagentParent{},
 		dialing:         map[string]bool{},
 		redials:         map[string]redial{},
@@ -772,6 +774,7 @@ func (s *sessionViewState) tabHosts(x sessionIndex, tabs []string) map[string]st
 // subagent-parent caches when switching daemons/workspaces.
 func (s *sessionViewState) clearTransientLifecycle() {
 	clear(s.opened)
+	clear(s.namings)
 	s.closed = nil
 	s.departed = nil
 	s.undoKey = heldKey{}

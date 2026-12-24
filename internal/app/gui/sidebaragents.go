@@ -338,7 +338,7 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 // agentsPanel is the sidebar's agents in space i: the heading, the filter,
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
-	reveal := &rowReveal{}
+	reveal := &rowReveal{foot: 44}
 	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		folds := read.Get(m.sessions.Folds)
@@ -352,7 +352,7 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
-	body := widget.FadeEdges(reveal.view(skin.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Gutter(), 44), 0, 0, 56, 0)
+	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 56, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 

@@ -1936,8 +1936,8 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			return btn
 		})
-		list := skin.Scroll(widget.Padding(rows, 0, 8, 12, 8))
-		return widget.Column(head, widget.Expanded(reveal.view(list, 0))).Stretch()
+		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
+		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})
 }
 

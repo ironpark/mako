@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -144,7 +145,7 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 				reply(protocol.TypeUsageAnalytics, env.GetId(), ua)
 			case protocol.TypeRenameSess:
 				req := env.GetRenameSession()
-				if req.GetName() == "refused" {
+				if strings.HasPrefix(req.GetName(), "refused") {
 					fd.mu.Lock()
 					gate := fd.refusalGate
 					fd.mu.Unlock()

@@ -3,6 +3,7 @@ package gui
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -50,7 +52,7 @@ func (m *model) askRenameIn(owner, id string) {
 		return
 	}
 	was := signal.Peek(m.overlays.Renaming)
-	ask := renameAsk{ID: id, Owner: owner, From: s.GetName(), InRow: m.showsAgentRow(owner, id)}
+	ask := renameAsk{ID: id, Owner: owner, From: s.GetName(), InRow: signal.Untrack(func() bool { return m.showsAgentRow(owner, id) })}
 	if was.ID == id && was.Owner == owner && was.InRow == ask.InRow {
 		return
 	}
@@ -68,12 +70,31 @@ func (m *model) askRenameIn(owner, id string) {
 // showsAgentRow reports whether window owner lists session id among its
 // agents, scrolled to or not.
 func (m *model) showsAgentRow(owner, id string) bool {
-	return signal.Untrack(func() bool {
-		if owner == "" {
-			return m.sidebarShown() && slices.Contains(m.listedAgents(), id)
+	if owner == "" {
+		return m.sidebarShown() && slices.Contains(m.listedAgents(), id)
+	}
+	sw := m.layout.spaceWindow(owner)
+	return sw != nil && signal.Get(sw.sidebarOpen) && slices.Contains(m.listedSpaceWindowAgents(sw), id)
+}
+
+// followRename ends a renaming whose session is gone, or whose row its
+// window no longer lists, so that the field does not come back with it.
+func (m *model) followRename() {
+	lost := signal.Derived(func() renameAsk {
+		ask := signal.Get(m.overlays.Renaming)
+		if ask.ID == "" {
+			return renameAsk{}
 		}
-		sw := m.layout.spaceWindow(owner)
-		return sw != nil && signal.Get(sw.sidebarOpen) && slices.Contains(m.listedSpaceWindowAgents(sw), id)
+		_, ok := sessionIn(m.sessions.list(), ask.ID)
+		if ok && (!ask.InRow || m.showsAgentRow(ask.Owner, ask.ID)) {
+			return renameAsk{}
+		}
+		return ask
+	})
+	signal.Watch(lost, func(ask renameAsk) {
+		if ask.ID != "" && signal.Peek(m.overlays.Renaming) == ask {
+			m.overlays.closeRename()
+		}
 	})
 }
 
@@ -98,10 +119,12 @@ func (m *model) submitRename() {
 		m.overlays.closeRename()
 		return
 	}
-	m.renameSession(ask.ID, signal.Peek(m.overlays.RenameText), func(info *protocol.SessionInfo, err error) {
-		if err == nil {
-			m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
-		}
+	name := strings.TrimSpace(signal.Peek(m.overlays.RenameText))
+	if name == ask.From {
+		m.overlays.closeRename()
+		return
+	}
+	m.renameSession(ask.ID, name, false, func(err error, _ bool) {
 		switch {
 		case signal.Peek(m.overlays.Renaming) != ask:
 		case err != nil:
@@ -112,20 +135,66 @@ func (m *model) submitRename() {
 	})
 }
 
-// renameSession has the session's daemon name it, then calls done with what
-// it answers.
-func (m *model) renameSession(id, name string, done func(*protocol.SessionInfo, error)) {
+// naming is a session's renames that its daemon has yet to answer. The last
+// one asked for decides the name shown, whatever order the answers come in.
+type naming struct {
+	asked, waiting int    // the renames asked for, and those not answered
+	answered       bool   // the last one asked for is
+	shown          string // the name the window gave the session itself
+	known          string // the last name its daemon is known to have for it
+	knownBy        int    // the rename that known answers, 0 for none
+}
+
+// renameSession has the session's daemon name it, then calls done with why
+// it was refused, if it was, and whether it was the last rename asked for.
+// With ahead the session has the name at once, and the last one its daemon
+// had for it again if refused. What a daemon the window has left answers is
+// dropped.
+func (m *model) renameSession(id, name string, ahead bool, done func(err error, last bool)) {
 	s, _ := m.session(id)
-	req := &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: strings.TrimSpace(name)}
-	signal.Async(func() (*protocol.SessionInfo, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		c, err := m.link.client(ctx)
-		if err != nil {
-			return nil, err
+	n := m.sessions.namings[id]
+	if n == nil {
+		n = &naming{known: s.GetName()}
+		m.sessions.namings[id] = n
+	}
+	n.asked++
+	n.waiting++
+	n.answered = false
+	turn := n.asked
+	n.shown = s.GetName()
+	if ahead {
+		n.shown = name
+		m.editSession(id, func(s *protocol.SessionInfo) { s.Name = name })
+	}
+	req := &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: name}
+	gen := m.link.generation()
+	// Not signal.Async, whose answer is lost if the window that asked closes.
+	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
+		if m.link.generation() != gen {
+			return nil, context.Canceled // c may be the next daemon's
 		}
 		return c.Rename(ctx, req)
-	}, done)
+	}, func(info *protocol.SessionInfo, err error) {
+		if m.link.generation() != gen {
+			return
+		}
+		if n.waiting--; n.waiting == 0 {
+			delete(m.sessions.namings, id)
+		}
+		if err == nil && turn > n.knownBy {
+			n.known, n.knownBy = info.GetName(), turn
+		}
+		last := turn == n.asked
+		if n.answered = n.answered || last; n.answered {
+			m.editSession(id, func(s *protocol.SessionInfo) {
+				if err == nil || s.GetName() == n.shown { // else a poll has told of a newer one
+					s.Name = n.known
+				}
+			})
+			n.shown = n.known
+		}
+		done(err, last)
+	})
 }
 
 // commitRowRename ends ask, renamed in its row, with what was typed. The row
@@ -137,24 +206,12 @@ func (m *model) commitRowRename(ask renameAsk, text string) {
 	}
 	m.overlays.closeRename()
 	name := strings.TrimSpace(text)
-	s, ok := m.session(ask.ID)
-	if !ok || name == ask.From {
+	if _, ok := m.session(ask.ID); !ok || name == ask.From {
 		return
 	}
-	old := s.GetName()
-	m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = name })
-	m.renameSession(ask.ID, name, func(info *protocol.SessionInfo, err error) {
-		settled := old
-		if err == nil {
-			settled = info.GetName()
-		}
-		m.editSession(ask.ID, func(s *protocol.SessionInfo) {
-			if s.GetName() == name { // not renamed again since
-				s.Name = settled
-			}
-		})
-		if err != nil {
-			m.toaster.Push(ui.Toast(T("Could not rename session"), err.Error()))
+	m.renameSession(ask.ID, name, true, func(err error, last bool) {
+		if err != nil && last {
+			m.toastIn(ask.Owner, ui.Toast(T("Could not rename session"), err.Error()))
 		}
 	})
 }
@@ -197,23 +254,22 @@ func renamingRow(content ggui.Widget, pad float64) ggui.Widget {
 	return widget.Box(content).Pad(pad, 10).Fill(skin.SidebarSel).Radius(8)
 }
 
-// rowReveal scrolls a list to the row being renamed as it opens, which may
-// be out of sight.
+// rowReveal keeps the row being renamed in sight: as it opens, and as rows
+// come and go above it, but not as the user scrolls away from it.
 type rowReveal struct {
-	scroll widget.ScrollController
-	rect   ggui.Rect
-	foot   float64 // what covers the foot of the list
-	turn   int     // the renaming it last scrolled to
+	foot float64 // what covers the foot of the list
+	top  float64 // where the list's rows start, scrolled as they are
+	turn int     // the renaming last scrolled to
+	at   float64 // and how far down the rows it was
 }
 
-func (v *rowReveal) view(s *widget.ScrollWidget, foot float64) ggui.Widget {
-	v.foot = foot
-	s.Controller(&v.scroll)
+// rows is w, the list's rows, inside its Scroll.
+func (v *rowReveal) rows(w ggui.Widget) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
-		return ggui.MeasureWidget(s, c, env)
+		return ggui.MeasureWidget(w, c, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
-		v.rect = r
-		dst.Paint(s, r)
+		v.top = r.Origin.Y
+		dst.Paint(w, r)
 	})
 }
 
@@ -223,17 +279,12 @@ func (v *rowReveal) row(w ggui.Widget, turn int) ggui.Widget {
 		return ggui.MeasureWidget(w, c, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(w, r)
-		if v.turn == turn {
+		at := r.Origin.Y - v.top
+		if v.turn == turn && math.Abs(v.at-at) < 0.5 {
 			return
 		}
-		v.turn = turn
-		above := v.rect.Origin.Y - r.Origin.Y
-		below := r.Origin.Y + r.Size.H - (v.rect.Origin.Y + v.rect.Size.H - v.foot)
-		if above > 0 {
-			v.scroll.JumpTo(v.scroll.Offset() - above)
-		} else if below > 0 {
-			v.scroll.JumpTo(v.scroll.Offset() + below)
-		}
+		v.turn, v.at = turn, at
+		dst.RequestReveal(ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+v.foot)))
 	})
 }
 

@@ -194,7 +194,7 @@ func (m *model) commands() []command {
 			m.openWebTab(webTabOptions{Kind: webTabNormal})
 		}},
 		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || m.sessions.peekResuming(selected), Run: func() { m.resumeSession(selected) }},
-		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Shortcut: m.shortcutChord("rename_session"), Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
+		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Shortcut: shortcutHint(signal.Peek(m.Prefs), signal.Peek(m.customActions.List), "rename_session"), Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
 		{ID: "Fork conversation", Category: "Session", Keys: []string{"clone", "branch", "tip", "duplicate"}, Disabled: !m.canForkConversationTip(selected), Run: func() { m.forkConversationTip(selected) }},
 		{ID: "Move to worktree…", Category: "Session", Keys: []string{"worktree", "promote", "branch", "isolate"}, Disabled: func() bool { ok, _ := m.canPromoteToWorktree(selected); return !ok }(), Run: func() { m.askPromoteWorktree(selected) }},
 		{ID: pick(m.pinned(selected), "Unpin session", "Pin session to the top"), Category: "Session", Keys: []string{"pin", "favorite"},
