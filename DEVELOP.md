@@ -439,6 +439,21 @@ at normal and minimum widths, without starting a daemon or agent.
 `MAKO_PREVIEW_RAIL=1` does the same for Chat's turn rail, over a long
 conversation, with a tick hovered.
 
+A preview draws in Go Regular at one device pixel a logical one, which
+hides what only another font or a fractional display scale shows: a label
+that wraps, or text that runs over its neighbour. These apply to every
+`-render-dir` preview:
+
+| | |
+|---|---|
+| `MAKO_PREVIEW_UI_FONT` | Font files, separated like `PATH`, to draw the interface in: the regular face, then its bold one. `fc-match -f '%{file}' sans-serif` names the one a Linux desktop gives the app |
+| `MAKO_PREVIEW_SCALE` | Device pixels a logical pixel, as `1.5`. A Wayland output at 160% reaches the app as `1.600000023841858` |
+| `MAKO_PREVIEW_AUDIT` | A file to list, as JSON lines, the text of each image that overlaps other text, is clipped where nothing scrolls, or broke a short label across lines |
+| `MAKO_PREVIEW_DUMP` | A widget's label: prints where it and its ancestors were placed in each frame |
+| `MAKO_PREVIEW_WIDTH` | With `MAKO_PREVIEW_SIDEBAR`, the sidebar's width |
+| `MAKO_PREVIEW_WIDTHS` | With `MAKO_PREVIEW_SETTINGS`, the window widths to render the pages at, separated by commas |
+| `MAKO_PREVIEW_LIVE` | With `MAKO_PREVIEW_SETTINGS`, has the pages talk to the daemon, for the ones that list what it runs |
+
 An extension's MCP server (a Zed context server) is started by the
 extension's own wasm, the component Zed would run. `internal/dev/zedhost` runs
 it and implements the parts of Zed's extension API a context server uses:
