@@ -812,7 +812,7 @@ func fastModeSection(m *model, id int, agentName, target string, isProfile bool)
 	})
 }
 
-func claudeOverrideOptionLabel(mode string) string {
+func boolOverrideOptionLabel(mode string) string {
 	switch mode {
 	case "on":
 		return T("On")
@@ -821,6 +821,26 @@ func claudeOverrideOptionLabel(mode string) string {
 	default:
 		return T("Inherit from agent")
 	}
+}
+
+// boolSettingControl edits a draft field that is "on", "off" or unset. An
+// agent's is a switch, which reads as def while unset; a profile's also offers
+// taking the agent's.
+func boolSettingControl(m *model, id int, name string, isProfile, def bool, field func(*agentDraft) *string) ggui.Widget {
+	setting := agentField(m, id, field)
+	if isProfile {
+		return widget.Box(ui.Select(setting).Options([]string{"", "on", "off"}).Format(boolOverrideOptionLabel).
+			Name(name)).Width(200)
+	}
+	on := ggui.Bind(func(read ggui.Read) bool {
+		if v := read.Get(setting); v != "" {
+			return v == "on"
+		}
+		return def
+	}, func(turn ggui.UI, v bool) {
+		turn.Set(setting, pick(v == def, "", pick(v, "on", "off")))
+	})
+	return ui.Switch(on, "").Name(name)
 }
 
 func claudeSettingsSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
@@ -836,75 +856,38 @@ func claudeSettingsSection(m *model, id int, agentName, target string, isProfile
 			widget.Text(T("Claude settings")).Size(12).Weight(ggui.WeightSemibold).Color(skin.Muted),
 			hline(),
 		}
-		if hasCommitSig {
+		addRow := func(label, desc string, ctrl ggui.Widget) {
 			items = append(items, widget.Row(
 				widget.Expanded(widget.Column(
-					widget.Text(T("Commit signature")).Size(12.5).Weight(ggui.WeightMedium),
-					muted(widget.Text(T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.")).Size(11.5)),
+					widget.Text(label).Size(12.5).Weight(ggui.WeightMedium),
+					muted(widget.Text(desc).Size(11.5)),
 				).Gap(2).Stretch()),
-				ui.Switch(agentField(m, id, func(d *agentDraft) *bool { return &d.ClaudeCommitSignature }), "").
-					Name(Tf("%s commit signature", target)),
+				ctrl,
 			).Gap(10).Align(widget.AlignCenter))
+		}
+		if hasCommitSig {
+			desc := T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.")
+			if isProfile {
+				desc = T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Inherits from the agent by default.")
+			}
+			addRow(T("Commit signature"), desc, boolSettingControl(m, id, Tf("%s commit signature", target), isProfile, false,
+				func(d *agentDraft) *string { return &d.ClaudeCommitSignature }))
 		}
 		if hasAgentsMD {
 			desc := T("Read AGENTS.md as project instructions when no CLAUDE.md is present. On by default.")
-			var ctrl ggui.Widget
 			if isProfile {
 				desc = T("Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.")
-				ctrl = widget.Box(ui.Select(agentField(m, id, func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback })).
-					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-					Name(Tf("%s AGENTS.md fallback", target))).Width(200)
-			} else {
-				bind := ggui.Bind(func(read ggui.Read) bool {
-					return m.agentRow(id).ClaudeAgentsMDFallback != "off"
-				}, func(turn ggui.UI, v bool) {
-					rows := slices.Clone(turn.Peek(m.settings.AgentDraft))
-					for i := range rows {
-						if rows[i].ID == id {
-							rows[i].ClaudeAgentsMDFallback = pick(v, "", "off")
-						}
-					}
-					turn.Set(m.settings.AgentDraft, rows)
-				})
-				ctrl = ui.Switch(bind, "").Name(Tf("%s AGENTS.md fallback", target))
 			}
-			items = append(items, widget.Row(
-				widget.Expanded(widget.Column(
-					widget.Text(T("AGENTS.md fallback")).Size(12.5).Weight(ggui.WeightMedium),
-					muted(widget.Text(desc).Size(11.5)),
-				).Gap(2).Stretch()),
-				ctrl,
-			).Gap(10).Align(widget.AlignCenter))
+			addRow(T("AGENTS.md fallback"), desc, boolSettingControl(m, id, Tf("%s AGENTS.md fallback", target), isProfile, true,
+				func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback }))
 		}
 		if hasAutoMemory {
 			desc := T("Allow Claude to automatically save project memories across sessions. On by default.")
-			var ctrl ggui.Widget
 			if isProfile {
 				desc = T("Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.")
-				ctrl = widget.Box(ui.Select(agentField(m, id, func(d *agentDraft) *string { return &d.ClaudeAutoMemory })).
-					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-					Name(Tf("%s auto memory", target))).Width(200)
-			} else {
-				bind := ggui.Bind(func(read ggui.Read) bool {
-					return m.agentRow(id).ClaudeAutoMemory != "off"
-				}, func(turn ggui.UI, v bool) {
-					rows := slices.Clone(turn.Peek(m.settings.AgentDraft))
-					for i := range rows {
-						if rows[i].ID == id {
-							rows[i].ClaudeAutoMemory = pick(v, "", "off")
-						}
-					}
-					turn.Set(m.settings.AgentDraft, rows)
-				})
-				ctrl = ui.Switch(bind, "").Name(Tf("%s auto memory", target))
 			}
-			items = append(items, widget.Row(
-				widget.Expanded(widget.Column(
-					widget.Text(T("Auto memory")).Size(12.5).Weight(ggui.WeightMedium),
-					muted(widget.Text(desc).Size(11.5)),
-				).Gap(2).Stretch()),
-				ctrl,
-			).Gap(10).Align(widget.AlignCenter))
+			addRow(T("Auto memory"), desc, boolSettingControl(m, id, Tf("%s auto memory", target), isProfile, true,
+				func(d *agentDraft) *string { return &d.ClaudeAutoMemory }))
 		}
 		return widget.Box(widget.Column(items...).Gap(8).Stretch()).
 			Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
@@ -1274,29 +1257,37 @@ func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	))
 }
 
+// executionSwitches lets agents and meta prompts run an agent or profile: an
+// agent's two switches share a row, and a profile's choices take one each.
 func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Widget {
-	agentDesc := T("Let AI models discover and spawn this agent's default configuration via MCP.")
-	metaDesc := T("Let meta prompts execute this agent's default configuration via mako.ask or mako.spawn.")
-	if isProfile {
-		agentDesc = T("Let AI models discover and spawn this profile via MCP.")
-		metaDesc = T("Let meta prompts execute this profile via mako.ask or mako.spawn.")
+	title := func() ggui.Widget {
+		return widget.Text(T("Allow execution")).Size(12.5).Weight(ggui.WeightMedium).NoWrap()
 	}
-	agentItem := widget.Row(
-		hintedLabelMuted(T("Agents / Models"), agentDesc),
-		ui.Switch(agentField(m, id, func(d *agentDraft) *bool { return &d.AllowAgent }), "").
-			Name(Tf("%s allow agent spawning", target)),
-	).Gap(8).Align(widget.AlignCenter)
-	metaItem := widget.Row(
-		hintedLabelMuted(T("Meta Prompts"), metaDesc),
-		ui.Switch(agentField(m, id, func(d *agentDraft) *bool { return &d.AllowMetaPrompt }), "").
-			Name(Tf("%s allow meta prompts", target)),
-	).Gap(8).Align(widget.AlignCenter)
+	agentCtrl := boolSettingControl(m, id, Tf("%s allow agent spawning", target), isProfile, true,
+		func(d *agentDraft) *string { return &d.AllowAgent })
+	metaCtrl := boolSettingControl(m, id, Tf("%s allow meta prompts", target), isProfile, true,
+		func(d *agentDraft) *string { return &d.AllowMetaPrompt })
+	if isProfile {
+		row := func(label, hint string, ctrl ggui.Widget) ggui.Widget {
+			return agentSettingCard(agentSettingRow(title(), hintedLabelMuted(label, hint), widget.Spacer(), ctrl))
+		}
+		return widget.Column(
+			row(T("Agents / Models"), T("Let AI models discover and spawn this profile via MCP. Inherits from the agent by default."), agentCtrl),
+			row(T("Meta Prompts"), T("Let meta prompts execute this profile via mako.ask or mako.spawn. Inherits from the agent by default."), metaCtrl),
+		).Gap(12).Stretch()
+	}
 	return agentSettingCard(agentSettingRow(
-		widget.Text(T("Allow execution")).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
+		title(),
 		widget.Spacer(),
-		agentItem,
+		widget.Row(
+			hintedLabelMuted(T("Agents / Models"), T("Let AI models discover and spawn this agent's default configuration via MCP.")),
+			agentCtrl,
+		).Gap(8).Align(widget.AlignCenter),
 		widget.Box(vline()).Height(16),
-		metaItem,
+		widget.Row(
+			hintedLabelMuted(T("Meta Prompts"), T("Let meta prompts execute this agent's default configuration via mako.ask or mako.spawn.")),
+			metaCtrl,
+		).Gap(8).Align(widget.AlignCenter),
 	))
 }
 

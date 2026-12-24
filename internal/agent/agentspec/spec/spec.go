@@ -250,18 +250,26 @@ func InheritedSandbox(parent, own string) string {
 }
 
 // ClaudeSettings holds Claude Code-specific settings for an agent or profile.
+// A nil field is the built-in default on an agent, and the agent's own setting
+// on a profile.
 type ClaudeSettings struct {
 	// CommitSignature allows Claude Code to append its commit and PR
 	// attribution signatures (e.g. Co-Authored-By and Generated with Claude
-	// Code). False (the default) disables both via Claude Code's --settings
-	// flag.
-	CommitSignature bool `json:"commit_signature,omitempty"`
+	// Code). False (the default when nil) disables both via Claude Code's
+	// --settings flag.
+	CommitSignature *bool `json:"commit_signature,omitempty"`
 	// AgentsMDFallback enables Claude Code's AGENTS.md project-instruction
 	// fallback when no CLAUDE.md is present (default true when nil).
 	AgentsMDFallback *bool `json:"agents_md_fallback,omitempty"`
 	// AutoMemory enables Claude Code's automatic memory feature (default true
 	// when nil). False disables it via autoMemoryEnabled=false in --settings.
 	AutoMemory *bool `json:"auto_memory,omitempty"`
+}
+
+// CommitSignatureEnabled reports whether Claude Code signs its commits and PRs
+// (default false).
+func (c ClaudeSettings) CommitSignatureEnabled() bool {
+	return c.CommitSignature != nil && *c.CommitSignature
 }
 
 // AgentsMDFallbackEnabled reports whether Claude Code's AGENTS.md fallback is
@@ -277,20 +285,24 @@ func (c ClaudeSettings) AutoMemoryEnabled() bool {
 }
 
 // IsZero reports whether c has no explicit fields set. This is used by
-// encoding/json omitzero so an explicit true override on a profile is not
+// encoding/json omitzero so an explicit override on a profile is not
 // dropped when marshaling.
 func (c ClaudeSettings) IsZero() bool {
-	return !c.CommitSignature && c.AgentsMDFallback == nil && c.AutoMemory == nil
+	return c.CommitSignature == nil && c.AgentsMDFallback == nil && c.AutoMemory == nil
 }
 
 // IsDefault reports whether c matches an agent's built-in defaults
 // (CommitSignature off, AgentsMDFallback on, AutoMemory on).
 func (c ClaudeSettings) IsDefault() bool {
-	return !c.CommitSignature && c.AgentsMDFallbackEnabled() && c.AutoMemoryEnabled()
+	return !c.CommitSignatureEnabled() && c.AgentsMDFallbackEnabled() && c.AutoMemoryEnabled()
 }
 
 // Clone returns a copy of c with independent pointer fields.
 func (c ClaudeSettings) Clone() ClaudeSettings {
+	if c.CommitSignature != nil {
+		v := *c.CommitSignature
+		c.CommitSignature = &v
+	}
 	if c.AgentsMDFallback != nil {
 		v := *c.AgentsMDFallback
 		c.AgentsMDFallback = &v
@@ -516,10 +528,10 @@ type Profile struct {
 	// picked here is given even when turned off for the node.
 	ContextServers *[]string `json:"context_servers,omitempty"`
 	// AllowAgent controls whether AI models/agents may delegate to this profile
-	// via MCP (spawn_agent / list_agent_profiles). Nil defaults to true.
+	// via MCP (spawn_agent / list_agent_profiles). Nil inherits from the agent.
 	AllowAgent *bool `json:"allow_agent,omitempty"`
 	// AllowMetaPrompt controls whether meta prompts may run this profile via
-	// mako.ask / mako.spawn. Nil defaults to true.
+	// mako.ask / mako.spawn. Nil inherits from the agent.
 	AllowMetaPrompt *bool `json:"allow_meta_prompt,omitempty"`
 	// Claude holds Claude Code-specific settings for this profile.
 	Claude ClaudeSettings `json:"claude,omitzero"`
@@ -527,11 +539,23 @@ type Profile struct {
 	Agy AgySettings `json:"agy,omitzero"`
 }
 
-// AgentAllowed reports whether models/agents may spawn this profile via MCP.
-func (p Profile) AgentAllowed() bool { return p.AllowAgent == nil || *p.AllowAgent }
+// EffectiveAgentAllowed reports whether models/agents may spawn profile p via
+// MCP: p's own setting when set, else a's.
+func (p Profile) EffectiveAgentAllowed(a Agent) bool {
+	if p.AllowAgent != nil {
+		return *p.AllowAgent
+	}
+	return a.AgentAllowed()
+}
 
-// MetaPromptAllowed reports whether meta prompts may execute this profile.
-func (p Profile) MetaPromptAllowed() bool { return p.AllowMetaPrompt == nil || *p.AllowMetaPrompt }
+// EffectiveMetaPromptAllowed reports whether meta prompts may execute profile
+// p: p's own setting when set, else a's.
+func (p Profile) EffectiveMetaPromptAllowed(a Agent) bool {
+	if p.AllowMetaPrompt != nil {
+		return *p.AllowMetaPrompt
+	}
+	return a.MetaPromptAllowed()
+}
 
 // EffectivePermission returns the profile's resolved startup permission mode
 // ("" for the agent's built-in default without extra flags, "yolo" for YOLO,
@@ -601,6 +625,15 @@ func sandboxMode(mode string) (string, error) {
 // p.Args, else a's.
 func (p Profile) EffectiveYolo(name string, a Agent) bool {
 	return p.EffectivePermission(name, a) == PermissionYOLO
+}
+
+// EffectiveCommitSignature reports whether profile p lets Claude Code sign its
+// commits and PRs: p's own setting when set, else a's.
+func (p Profile) EffectiveCommitSignature(a Agent) bool {
+	if p.Claude.CommitSignature != nil {
+		return *p.Claude.CommitSignature
+	}
+	return a.Claude.CommitSignatureEnabled()
 }
 
 // EffectiveAgentsMDFallback reports whether profile p enables Claude Code's

@@ -361,11 +361,11 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 	reqArgs := args
 	if launchCfg != nil {
-		commitSig := a.Claude.CommitSignature
+		commitSig := a.Claude.CommitSignatureEnabled()
 		agentsMD := a.Claude.AgentsMDFallbackEnabled()
 		autoMemory := a.Claude.AutoMemoryEnabled()
 		if profile != "" {
-			commitSig = p.Claude.CommitSignature
+			commitSig = p.EffectiveCommitSignature(a)
 			agentsMD = p.EffectiveAgentsMDFallback(a)
 			autoMemory = p.EffectiveAutoMemory(a)
 		}

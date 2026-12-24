@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -254,9 +255,12 @@ func TestProfileCardLayoutWithoutCatalog(t *testing.T) {
 		t.Errorf("switches misaligned: %+v vs %+v", meta, servers)
 	}
 	step := servers.Center().Y - meta.Center().Y
-	// The tools row sits between sandbox and execution. Hidden optional
-	// sections should not reserve extra gaps before the sandbox.
-	if math.Abs(meta.Center().Y-sandbox.Center().Y-2*step) > 0.5 ||
+	// The tools row and the one for agents sit between sandbox and meta
+	// prompts. Hidden optional sections should not reserve extra gaps before
+	// the sandbox.
+	agents := rect("%s allow agent spawning")
+	if math.Abs(agents.Center().Y-sandbox.Center().Y-2*step) > 0.5 ||
+		math.Abs(meta.Center().Y-agents.Center().Y-step) > 0.5 ||
 		math.Abs(advanced.Center().Y-servers.Center().Y-step) > 0.5 ||
 		sandbox.Center().Y-model.Center().Y > step {
 		t.Errorf("uneven row spacing: model=%v sandbox=%v execution=%v servers=%v advanced=%v", model, sandbox, meta, servers, advanced)
@@ -671,7 +675,8 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 			AllowAgent:      &off,
 			AllowMetaPrompt: &off,
 			Profiles: []agentspec.Profile{
-				{Name: "default-on"},
+				{Name: "inherits"},
+				{Name: "allowed", AllowAgent: new(true), AllowMetaPrompt: new(true)},
 				{Name: "restricted", AllowAgent: &off, AllowMetaPrompt: &off},
 			},
 		},
@@ -692,7 +697,10 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		t.Fatalf("agent-level switches lost in round-trip: %+v", got["claude"])
 	}
 	ps := got["claude"].Profiles
-	if len(ps) != 2 || !ps[0].AgentAllowed() || !ps[0].MetaPromptAllowed() || ps[1].AgentAllowed() || ps[1].MetaPromptAllowed() {
+	claude := got["claude"]
+	if len(ps) != 3 || ps[0].AllowAgent != nil || ps[0].AllowMetaPrompt != nil ||
+		!ps[1].EffectiveAgentAllowed(claude) || !ps[1].EffectiveMetaPromptAllowed(claude) ||
+		ps[2].AllowAgent == nil || *ps[2].AllowAgent || ps[2].AllowMetaPrompt == nil || *ps[2].AllowMetaPrompt {
 		t.Fatalf("round-trip profiles = %+v", ps)
 	}
 
@@ -715,8 +723,6 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	for _, label := range []string{
 		Tf("%s allow agent spawning", "claude"),
 		Tf("%s allow meta prompts", "claude"),
-		Tf("%s allow agent spawning", "claude:reviewer"),
-		Tf("%s allow meta prompts", "claude:reviewer"),
 	} {
 		sw, ok := p.Find(label)
 		if !ok {
@@ -734,9 +740,45 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		t.Fatalf("expected agent-level switches off after toggling, got %+v", after["claude"])
 	}
 	rp := after["claude"].Profiles[0]
-	if rp.AgentAllowed() || rp.MetaPromptAllowed() {
-		t.Fatalf("expected both profile switches off after toggling, got %+v", rp)
+	if rp.AllowAgent != nil || rp.AllowMetaPrompt != nil ||
+		rp.EffectiveAgentAllowed(after["claude"]) || rp.EffectiveMetaPromptAllowed(after["claude"]) {
+		t.Fatalf("expected the profile to inherit both switches off, got %+v", rp)
 	}
+
+	// The profile's own choice wins over the agent's, and going back to
+	// inheriting clears it.
+	for _, step := range []struct {
+		option string
+		want   *bool
+	}{{T("On"), new(true)}, {T("Off"), new(false)}, {T("Inherit from agent"), nil}} {
+		pickSelect(t, p, Tf("%s allow agent spawning", "claude:reviewer"), step.option)
+		pickSelect(t, p, Tf("%s allow meta prompts", "claude:reviewer"), step.option)
+		after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rp := after["claude"].Profiles[0]
+		if !reflect.DeepEqual(rp.AllowAgent, step.want) || !reflect.DeepEqual(rp.AllowMetaPrompt, step.want) {
+			t.Fatalf("after choosing %q: allow_agent=%v allow_meta_prompt=%v", step.option, rp.AllowAgent, rp.AllowMetaPrompt)
+		}
+	}
+}
+
+// pickSelect opens the select called name and chooses option.
+func pickSelect(t *testing.T, p *ggui.Probe, name, option string) {
+	t.Helper()
+	sel, ok := p.Semantics().Find(ggui.RoleSelect, name)
+	if !ok {
+		t.Fatalf("missing select %q:\n%s", name, p.Semantics().String())
+	}
+	p.Click(sel.Rect.Center())
+	p.Settle(time.Second)
+	opt, ok := p.Semantics().Find(ggui.RoleOption, option)
+	if !ok {
+		t.Fatalf("select %q has no option %q:\n%s", name, option, p.Semantics().String())
+	}
+	p.Click(opt.Rect.Center())
+	p.Settle(time.Second)
 }
 
 func TestClaudeCommitSignatureSettings(t *testing.T) {
@@ -744,11 +786,11 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	off, on := false, true
 	in := map[string]agentspec.Agent{
 		"claude": {
-			Claude: agentspec.ClaudeSettings{CommitSignature: true, AgentsMDFallback: &off, AutoMemory: &off},
+			Claude: agentspec.ClaudeSettings{CommitSignature: new(true), AgentsMDFallback: &off, AutoMemory: &off},
 			Profiles: []agentspec.Profile{
-				{Name: "default-off"},
-				{Name: "sig-on", Claude: agentspec.ClaudeSettings{CommitSignature: true, AgentsMDFallback: &on, AutoMemory: &on}},
-				{Name: "force-off", Claude: agentspec.ClaudeSettings{AgentsMDFallback: &off, AutoMemory: &off}},
+				{Name: "inherits"},
+				{Name: "sig-on", Claude: agentspec.ClaudeSettings{CommitSignature: new(true), AgentsMDFallback: &on, AutoMemory: &on}},
+				{Name: "force-off", Claude: agentspec.ClaudeSettings{CommitSignature: &off, AgentsMDFallback: &off, AutoMemory: &off}},
 			},
 		},
 	}
@@ -764,14 +806,14 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got["claude"].Claude.CommitSignature || got["claude"].Claude.AgentsMDFallbackEnabled() || got["claude"].Claude.AutoMemoryEnabled() {
+	if !got["claude"].Claude.CommitSignatureEnabled() || got["claude"].Claude.AgentsMDFallbackEnabled() || got["claude"].Claude.AutoMemoryEnabled() {
 		t.Fatalf("agent ClaudeSettings lost in round-trip: %+v", got["claude"].Claude)
 	}
 	ps := got["claude"].Profiles
 	if len(ps) != 3 ||
-		ps[0].Claude.CommitSignature || ps[0].Claude.AgentsMDFallback != nil || ps[0].Claude.AutoMemory != nil ||
-		!ps[1].Claude.CommitSignature || ps[1].Claude.AgentsMDFallback == nil || !*ps[1].Claude.AgentsMDFallback || ps[1].Claude.AutoMemory == nil || !*ps[1].Claude.AutoMemory ||
-		ps[2].Claude.AgentsMDFallback == nil || *ps[2].Claude.AgentsMDFallback || ps[2].Claude.AutoMemory == nil || *ps[2].Claude.AutoMemory {
+		ps[0].Claude.CommitSignature != nil || ps[0].Claude.AgentsMDFallback != nil || ps[0].Claude.AutoMemory != nil ||
+		ps[1].Claude.CommitSignature == nil || !*ps[1].Claude.CommitSignature || ps[1].Claude.AgentsMDFallback == nil || !*ps[1].Claude.AgentsMDFallback || ps[1].Claude.AutoMemory == nil || !*ps[1].Claude.AutoMemory ||
+		ps[2].Claude.CommitSignature == nil || *ps[2].Claude.CommitSignature || ps[2].Claude.AgentsMDFallback == nil || *ps[2].Claude.AgentsMDFallback || ps[2].Claude.AutoMemory == nil || *ps[2].Claude.AutoMemory {
 		t.Fatalf("profile ClaudeSettings round-trip = %+v", ps)
 	}
 
@@ -794,8 +836,8 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 			codexProfile = r
 		}
 	}
-	if claudeRow.ClaudeCommitSignature || claudeProfile.ClaudeCommitSignature {
-		t.Fatalf("expected commit signature off by default: agent=%v profile=%v", claudeRow.ClaudeCommitSignature, claudeProfile.ClaudeCommitSignature)
+	if claudeRow.ClaudeCommitSignature != "" || claudeProfile.ClaudeCommitSignature != "" {
+		t.Fatalf("expected commit signature unset (default/inherit): agent=%q profile=%q", claudeRow.ClaudeCommitSignature, claudeProfile.ClaudeCommitSignature)
 	}
 	if claudeRow.ClaudeAgentsMDFallback != "" || claudeProfile.ClaudeAgentsMDFallback != "" {
 		t.Fatalf("expected AGENTS.md fallback unset (default/inherit): agent=%q profile=%q", claudeRow.ClaudeAgentsMDFallback, claudeProfile.ClaudeAgentsMDFallback)
@@ -810,7 +852,6 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 
 	for _, label := range []string{
 		Tf("%s commit signature", "claude"),
-		Tf("%s commit signature", "claude:work"),
 		Tf("%s AGENTS.md fallback", "claude"),
 		Tf("%s auto memory", "claude"),
 	} {
@@ -821,8 +862,9 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		p.Click(sw.Center())
 		p.Frame()
 	}
-	// Profile AGENTS.md fallback and auto memory render as Select controls.
+	// A profile's render as Select controls, to inherit or not.
 	for _, label := range []string{
+		Tf("%s commit signature", "claude:work"),
 		Tf("%s AGENTS.md fallback", "claude:work"),
 		Tf("%s auto memory", "claude:work"),
 	} {
@@ -835,8 +877,11 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !after["claude"].Claude.CommitSignature || !after["claude"].Profiles[0].Claude.CommitSignature {
+	if !after["claude"].Claude.CommitSignatureEnabled() {
 		t.Fatalf("expected commit signature enabled after toggling, got %+v", after["claude"])
+	}
+	if work := after["claude"].Profiles[0]; work.Claude.CommitSignature != nil || !work.EffectiveCommitSignature(after["claude"]) {
+		t.Fatalf("expected profile to inherit the enabled commit signature, got %+v", work)
 	}
 	if after["claude"].Claude.AgentsMDFallbackEnabled() {
 		t.Fatalf("expected agent AGENTS.md fallback disabled after toggling, got %+v", after["claude"])

@@ -161,6 +161,15 @@ func canonicalAgentRow(r agentDraft) agentDraft {
 		if spec, err := draftLaunchSpec(r); err == nil {
 			r.Command = agentspec.JoinArgs(spec.Command)
 		}
+		if r.AllowAgent != "off" {
+			r.AllowAgent = ""
+		}
+		if r.AllowMetaPrompt != "off" {
+			r.AllowMetaPrompt = ""
+		}
+		if r.ClaudeCommitSignature != "on" {
+			r.ClaudeCommitSignature = ""
+		}
 		if r.ClaudeAgentsMDFallback != "off" {
 			r.ClaudeAgentsMDFallback = ""
 		}

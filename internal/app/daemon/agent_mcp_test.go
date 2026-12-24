@@ -779,7 +779,8 @@ func TestProfileAllowAgentSwitch(t *testing.T) {
 				AllowAgent: new(false),
 				Env:        map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": claudeRoot, "CLAUDE_CONFIG_DIR": claudeRoot},
 				Profiles: []agentspec.Profile{
-					{Name: "allowed", Description: "Allowed for agents"},
+					{Name: "allowed", Description: "Allowed for agents", AllowAgent: new(true)},
+					{Name: "inherits", Description: "Follows claude, which is off"},
 					{Name: "manual-only", Description: "Manual only", AllowAgent: new(false)},
 				},
 			},
@@ -808,10 +809,10 @@ func TestProfileAllowAgentSwitch(t *testing.T) {
 	}
 	client := projectMCPClient(t, d, parent)
 
-	// list_agent_profiles omits both manual-only profile and bare claude default, keeping claude:allowed.
+	// list_agent_profiles omits manual-only, the profile inheriting claude's off and bare claude, keeping claude:allowed.
 	profiles := callProjectTool[listAgentProfilesResult](t, client, "list_agent_profiles", struct{}{})
 	data, _ := json.Marshal(profiles)
-	if strings.Contains(string(data), "manual-only") || !strings.Contains(string(data), "claude:allowed") {
+	if strings.Contains(string(data), "manual-only") || strings.Contains(string(data), "inherits") || !strings.Contains(string(data), "claude:allowed") {
 		t.Fatalf("unexpected profiles: %s", data)
 	}
 	for _, p := range profiles.Presets {
@@ -849,7 +850,7 @@ func TestProfileAllowAgentSwitch(t *testing.T) {
 		t.Fatalf("missing expected profiles in list_agents: %+v", listed.Available)
 	}
 
-	// spawn_agent rejects bare default and manual-only.
+	// spawn_agent rejects bare default, manual-only and the profile inheriting the default.
 	bareRes, err := client.CallTool(t.Context(), &sdk.CallToolParams{
 		Name:      "spawn_agent",
 		Arguments: spawnAgentArgs{Agent: "claude", Prompt: "hello"},
@@ -862,16 +863,18 @@ func TestProfileAllowAgentSwitch(t *testing.T) {
 		t.Fatalf("expected error spawning disallowed bare default, got isError=%v content=%s", bareRes.IsError, rawBare)
 	}
 
-	res, err := client.CallTool(t.Context(), &sdk.CallToolParams{
-		Name:      "spawn_agent",
-		Arguments: spawnAgentArgs{Agent: "claude", Profile: "manual-only", Prompt: "hello"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawRes, _ := json.Marshal(res.Content)
-	if !res.IsError || !strings.Contains(string(rawRes), "not enabled for agent spawning") {
-		t.Fatalf("expected error spawning disallowed profile, got isError=%v content=%s", res.IsError, rawRes)
+	for _, profile := range []string{"manual-only", "inherits"} {
+		res, err := client.CallTool(t.Context(), &sdk.CallToolParams{
+			Name:      "spawn_agent",
+			Arguments: spawnAgentArgs{Agent: "claude", Profile: profile, Prompt: "hello"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawRes, _ := json.Marshal(res.Content)
+		if !res.IsError || !strings.Contains(string(rawRes), "not enabled for agent spawning") {
+			t.Fatalf("expected error spawning disallowed profile %s, got isError=%v content=%s", profile, res.IsError, rawRes)
+		}
 	}
 }
 
