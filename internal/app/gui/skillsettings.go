@@ -427,11 +427,13 @@ func skillSettings(m *model) ggui.Widget {
 	}
 
 	toolsCard := func(compact bool) ggui.Widget {
-		buttons := widget.Row(
+		// The buttons wrap: the list they stand over is a fixed width, which
+		// three of them are wider than in some fonts and languages.
+		buttons := widget.Wrap(
 			ui.Button(T("Open folder"), signal.Action(openFolder(config.SkillsDir))).Ghost(),
 			ui.Button(T("Reload"), signal.Action(pg.reload)).Ghost(),
 			ui.Button(T("Sync to agents"), signal.Action(syncNow)).Ghost(),
-		).Gap(6)
+		).Gap(6).RunGap(2)
 		hint := T("Customized skills are saved in the skills folder and synced to your agents' skill directories.")
 		if compact {
 			return card(widget.Box(ui.Tooltip(buttons, hint)).Pad(6, 8))
