@@ -269,7 +269,8 @@ func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock
 		m.tellWindowDoc(err)
 		return
 	}
-	body, err := json.Marshal(next)
+	saved := m.layout.arrange(next)
+	body, err := json.Marshal(saved)
 	if err != nil {
 		return
 	}
@@ -277,6 +278,10 @@ func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock
 	if m.spacesNow().shownLayoutName() == docName {
 		if st := m.layout.peekStage(); st == nil || st.GetDocument() != docName {
 			m.showWindowLayout(winSource{body: string(body)})
+			if saved != next {
+				// Agents' blocks may move with the document saved the same.
+				m.drawWindowDoc(saved)
+			}
 		}
 	}
 	if revealBlock != "" {
@@ -331,7 +336,7 @@ func (m *model) closeLayoutBlock(id string) {
 	if id == "" {
 		return
 	}
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	var closedBlock string
 	if n := doc.Node(id); n != nil {
 		closedBlock = n.Block
@@ -353,7 +358,7 @@ func (m *model) closeLayoutBlock(id string) {
 // Bare panel blocks (fromStackID == "" or toStackID naming a KindBlock) are
 // wrapped in a stack lazily before moving.
 func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetIndex int) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	next := doc.Clone()
 	m.syncStackActives(next)
 
@@ -420,7 +425,7 @@ func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetInd
 // above or below targetStackID inside a vertical column with a draggable
 // horizontal resize divider. Bare panel blocks are lazily wrapped in a stack.
 func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, above bool) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	next := doc.Clone()
 	m.syncStackActives(next)
 

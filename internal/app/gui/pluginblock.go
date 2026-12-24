@@ -752,6 +752,12 @@ func (m *model) mountCachedBlockStream(target blockStreamTarget, entry *ggui.Sta
 			if ctx.Err() != nil {
 				return
 			}
+			if u.GetGone() && agentBlockSessionID(target.Block) != "" {
+				// Its tab goes with it, rather than say so until the next listing.
+				m.deleteCachedBlockInstance(target.Block, target.Scope, target.CacheInst)
+				m.hideAgentBlock(target.Block, true)
+				return
+			}
 			recordBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, u.GetTree(), gen)
 			var next blockFeed
 			signal.Update(feed, func(f blockFeed) blockFeed {

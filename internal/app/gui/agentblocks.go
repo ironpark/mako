@@ -1,11 +1,16 @@
 package gui
 
 import (
+	"context"
+	"encoding/json"
+	"maps"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -22,6 +27,7 @@ import (
 // the document drawn again with them, and a block new to the window
 // shown.
 func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
+	list = m.withoutClosing(list)
 	prev := signal.Peek(m.layout.AgentBlocks)
 	if slices.EqualFunc(prev, list, func(a, b *protocol.AgentBlock) bool { return proto.Equal(a, b) }) {
 		return
@@ -36,20 +42,177 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 			Build: func(m *model, _ map[string]any, at blockPlace) blockView {
 				return treeBlockView(m, name, origin, title, "", nil, at)
 			},
-			// It is laid over the document, not in it, so the daemon closes it.
-			OnClose: func(m *model, _ *layoutdoc.Node) { m.blockEvent(name, "", "", protocol.UiClose, "", nil) }})
+			OnClose: func(m *model, _ *layoutdoc.Node) { m.closeAgentBlock(name) }})
 	}
 	m.layout.blocks.replaceOf("agent:", defs)
 	// The window is laid out again only as a block comes, goes or moves:
 	// a new title is the registry's.
 	if !slices.EqualFunc(prev, list, samePlace) {
-		m.setWindowDoc(m.overlaid(m.layout.winBase))
+		m.setWindowDoc(m.keepTabs(m.overlaid(m.layout.winBase)))
 	}
 	for _, b := range list {
 		if !slices.ContainsFunc(prev, func(p *protocol.AgentBlock) bool { return p.GetName() == b.GetName() }) {
 			m.revealBlock(b.GetName())
 		}
 	}
+}
+
+// closeAgentBlock closes an agent's block as the user asks: gone from the
+// window at once, and closed by the daemon, whose it is. One the daemon does
+// not close comes back.
+func (m *model) closeAgentBlock(name string) {
+	m.hideAgentBlock(name, false)
+	req := &protocol.BlockEvent{Block: name, Kind: protocol.UiClose, Locale: m.currentLocale()}
+	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (*protocol.PluginDone, error) {
+		return c.BlockEvent(ctx, req)
+	}, func(_ *protocol.PluginDone, err error) {
+		if err != nil {
+			delete(m.layout.agentClosing, name)
+			m.connErr(err)
+		} else if _, ok := m.layout.agentClosing[name]; ok {
+			m.layout.agentClosing[name] = true
+		}
+		m.listAgentBlocksAgain()
+	})
+}
+
+// hideAgentBlock takes an agent's block away ahead of the listing without
+// it; closed says the daemon has closed it already.
+func (m *model) hideAgentBlock(name string, closed bool) {
+	list := signal.Peek(m.layout.AgentBlocks)
+	if !slices.ContainsFunc(list, func(b *protocol.AgentBlock) bool { return b.GetName() == name }) {
+		return
+	}
+	if m.layout.agentClosing == nil {
+		m.layout.agentClosing = map[string]bool{}
+	}
+	m.layout.agentClosing[name] = false
+	m.setAgentBlocks(list)
+	m.layout.agentClosing[name] = closed
+}
+
+// withoutClosing is the listing without the blocks being closed. One closed
+// yet listed is of a listing made before, or shown anew under its name: the
+// next listing says which.
+func (m *model) withoutClosing(list []*protocol.AgentBlock) []*protocol.AgentBlock {
+	if len(m.layout.agentClosing) == 0 {
+		return list
+	}
+	listed := map[string]bool{}
+	out := make([]*protocol.AgentBlock, 0, len(list))
+	for _, b := range list {
+		name := b.GetName()
+		closed, closing := m.layout.agentClosing[name]
+		if !closing {
+			out = append(out, b)
+			continue
+		}
+		listed[name] = !closed
+		if closed {
+			m.listAgentBlocksAgain()
+		}
+	}
+	maps.DeleteFunc(m.layout.agentClosing, func(name string, _ bool) bool { return !listed[name] })
+	return out
+}
+
+func (m *model) listAgentBlocksAgain() {
+	m.link.agentBlocksStale.Store(true)
+	m.link.pollNow()
+}
+
+// keepTabs is d with each stack showing the tab it shows now, as agents'
+// blocks come and go: where that went, the tab it came over. A block that
+// came is noted with the tab it will cover.
+func (m *model) keepTabs(d *layoutdoc.Doc) *layoutdoc.Doc {
+	was := m.layout.peekWinDoc()
+	shown := map[string]bool{}
+	eachStack(was, func(n *layoutdoc.Node) {
+		name := n.Children[layoutdoc.StackIndex(n, signal.Peek(m.nodeState(n).active))].Block
+		for range len(m.layout.agentCover) + 1 {
+			if d.BlockPath(name) != nil {
+				break
+			}
+			name = m.layout.agentCover[name]
+		}
+		shown[name] = true
+	})
+	d = d.Clone()
+	cover := map[string]string{}
+	eachStack(d, func(n *layoutdoc.Node) {
+		if i := slices.IndexFunc(n.Children, func(c *layoutdoc.Node) bool { return shown[c.Block] }); i >= 0 {
+			n.Active = i
+		}
+		for _, c := range n.Children {
+			if agentBlockSessionID(c.Block) == "" {
+				continue
+			}
+			if over, ok := m.layout.agentCover[c.Block]; ok {
+				cover[c.Block] = over
+			} else if over := n.ActiveBlock(); over != c.Block {
+				cover[c.Block] = over
+			}
+		}
+	})
+	m.layout.agentCover = cover
+	return d
+}
+
+func eachStack(d *layoutdoc.Doc, fn func(n *layoutdoc.Node)) {
+	d.Root.Walk(nil, func(path []*layoutdoc.Node) bool {
+		if n := path[len(path)-1]; n.Kind == layoutdoc.KindStack && len(n.Children) > 0 {
+			fn(n)
+		}
+		return true
+	})
+}
+
+// layoutToEdit is the document a move of the user's edits: the one drawn,
+// agents' blocks and all, when it is the active space's; else the one saved.
+// commitLayoutDoc saves it without them.
+func (m *model) layoutToEdit() (string, *layoutdoc.Doc) {
+	name, saved := m.activeLayoutDoc()
+	if len(signal.Peek(m.layout.AgentBlocks)) > 0 && m.layout.peekStage() == nil &&
+		m.spacesNow().shownLayoutName() == name && docKey(m.layout.winBase) == docKey(saved) {
+		return name, m.layout.peekWinDoc().Clone()
+	}
+	return name, saved
+}
+
+// arrange keeps d as where the user has the agents' blocks, and is d without
+// them, the document to save.
+func (l *layoutState) arrange(d *layoutdoc.Doc) *layoutdoc.Doc {
+	saved := d.Clone()
+	if !dropAgentBlocks(saved, func(string) bool { return true }) {
+		return d
+	}
+	l.arranged, l.arrangedOver = d, docKey(saved)
+	return saved
+}
+
+// dropAgentBlocks takes the agents' blocks which names out of d, and says
+// whether there were any.
+func dropAgentBlocks(d *layoutdoc.Doc, which func(name string) bool) bool {
+	var ids []string
+	d.Root.Walk(nil, func(path []*layoutdoc.Node) bool {
+		if n := path[len(path)-1]; agentBlockSessionID(n.Block) != "" && which(n.Block) {
+			ids = append(ids, n.ID)
+		}
+		return true
+	})
+	for _, id := range ids {
+		removeNodeAndCollapse(d, id)
+	}
+	return len(ids) > 0
+}
+
+// docKey tells documents apart by what they hold.
+func docKey(d *layoutdoc.Doc) string {
+	body, err := json.Marshal(d)
+	if err != nil {
+		return ""
+	}
+	return string(body)
 }
 
 // drawWindowDoc draws d, with the agents' blocks over it.

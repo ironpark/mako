@@ -79,6 +79,15 @@ type layoutState struct {
 	LayoutStage *ggui.StateValue[*protocol.LayoutStage]
 	AgentBlocks *ggui.StateValue[[]*protocol.AgentBlock]
 	winBase     *layoutdoc.Doc
+	// arranged is the document with the agents' blocks where the user moved
+	// them, over the one saved without them as arrangedOver (see arrange).
+	arranged     *layoutdoc.Doc
+	arrangedOver string
+	// agentClosing are the agents' blocks taken away ahead of the daemon's
+	// listing: true once the daemon has closed them.
+	agentClosing map[string]bool
+	// agentCover is the tab each agent's block came over, to go back to.
+	agentCover map[string]string
 
 	// Non-session tabs open in panes: files, diffs, plugin tabs, and browser tabs.
 	Docs       *ggui.StateValue[map[string]docInfo]
@@ -623,7 +632,14 @@ func (l *layoutState) parseWindowDoc(body string) (doc *layoutdoc.Doc, changed b
 func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() string) *layoutdoc.Doc {
 	list := signal.Peek(l.AgentBlocks)
 	if len(list) == 0 || d == nil {
+		l.arranged = nil
 		return d
+	}
+	if l.arranged != nil && docKey(d) == l.arrangedOver {
+		d = l.arranged.Clone()
+		dropAgentBlocks(d, func(name string) bool {
+			return !slices.ContainsFunc(list, func(b *protocol.AgentBlock) bool { return b.GetName() == name })
+		})
 	}
 	shown := shownLayout()
 	for _, b := range list {
