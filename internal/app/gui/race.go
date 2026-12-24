@@ -192,7 +192,7 @@ func raceCommitMessage(target, prompt string) string {
 // side-by-side comparison. On an SSH host without makod it starts nothing: the
 // daemon cannot merge a winner or delete the other worktrees there, so the
 // race could not end.
-func (m *model) startRace(tab string, f newSession, files []string) {
+func (m *model) startRace(tab string, f newSession, files outgoing) {
 	targets := raceTargetSet(f.Agent, f.RaceTargets)
 	if len(targets) < 2 {
 		m.startSession(tab, f, files)

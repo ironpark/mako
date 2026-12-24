@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/annotate"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/shaderfx"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -61,8 +62,8 @@ type newSession struct {
 // firstPrompt is what the agent starts with: Prompt, and files, where its
 // node keeps those attached, by their whole paths, as a new worktree has
 // none of the folder's uncommitted files.
-func (f newSession) firstPrompt(files []string) string {
-	return strings.TrimSpace(composed(f.Prompt, files, ""))
+func (f newSession) firstPrompt(files outgoing) string {
+	return strings.TrimSpace(files.message(f.Prompt, files.files, ""))
 }
 
 // model is the GUI's state. Signals are touched on the UI goroutine only;
@@ -89,6 +90,9 @@ type model struct {
 	// pendingDeepLink holds a mako:// deep link received before the first
 	// daemon poll populates Sessions and Spaces. UI goroutine only.
 	pendingDeepLink *deepLink
+	// renderMarks paints what is drawn on an image, for its copy: on the
+	// GPU, but for a test's.
+	renderMarks func([]annotate.Item, ggui.Size) []annotate.Layer
 	// link is the daemon the window talks to, shared with the workers
 	// that poll it; see link.go.
 	link *daemonLink
@@ -217,6 +221,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
+		renderMarks:   annotate.Render,
 		cfg:           cfg,
 		link:          newDaemonLink(addr, p.Daemon),
 		Prefs:         prefsSig,
@@ -632,7 +637,7 @@ func (m *model) launching() bool { return slices.ContainsFunc(m.layout.peekTabs(
 
 // launch starts a session directly, as the tab bar's quick buttons do.
 func (m *model) launch(agent, nodeID, project string) {
-	m.startSession("", newSession{Agent: agent, NodeID: nodeID, Project: project}, nil)
+	m.startSession("", newSession{Agent: agent, NodeID: nodeID, Project: project}, outgoing{})
 }
 
 // submitLaunch starts the session new session's tab id describes, once the
@@ -649,29 +654,56 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
-	start := func(files []string) {
+	start := func(files outgoing) {
 		if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
 			m.startRace(id, f, files)
 			return
 		}
 		m.startSession(id, f, files)
 	}
-	if len(f.Attached) == 0 || m.onThisMachine(f.NodeID) {
-		start(f.Attached)
+	here, marked := m.onThisMachine(f.NodeID), l.marks.has(f.Attached...)
+	if len(f.Attached) == 0 || here && !marked {
+		start(outgoing{files: f.Attached})
 		return
 	}
 	signal.Set(l.Err, "")
 	signal.Set(l.Starting, true)
-	m.sendFiles(f.NodeID, f.Attached, func(sent []string, err error) {
-		if m.sessions.peekLaunch(id) != l {
-			return // closed while they were sent
-		}
-		if err != nil {
-			signal.Set(l.Starting, false)
-			signal.Set(l.Err, Tf("Could not send to %s", nodeName(m.sessions.peekNodes(), f.NodeID))+": "+err.Error())
+	fail := func(why string) {
+		signal.Set(l.Starting, false)
+		signal.Set(l.Err, why)
+	}
+	// send starts the session with the files, those marked as copies with
+	// their marks. Another node gets the images themselves too.
+	send := func(copies []markedCopy) {
+		if here {
+			start(outgoingOf(f.Attached, copies, copyPaths(copies)))
 			return
 		}
-		start(sent)
+		m.sendFiles(f.NodeID, append(slices.Clone(f.Attached), copyPaths(copies)...), func(sent []string, err error) {
+			if m.sessions.peekLaunch(id) != l {
+				return // closed while they were sent
+			}
+			if err != nil {
+				fail(Tf("Could not send to %s", nodeName(m.sessions.peekNodes(), f.NodeID)) + ": " + err.Error())
+				return
+			}
+			n := len(f.Attached)
+			start(outgoingOf(sent[:n:n], copies, sent[n:]))
+		})
+	}
+	if !marked {
+		send(nil)
+		return
+	}
+	m.copyMarked(m.sessions.selfID(), f.Attached, &l.marks, func(copies []markedCopy, err error) {
+		if m.sessions.peekLaunch(id) != l {
+			return // closed while they were made
+		}
+		if err != nil {
+			fail(Tf("Could not send the images: %s", nodeErr(err)))
+			return
+		}
+		send(copies)
 	})
 }
 
@@ -679,7 +711,7 @@ func (m *model) submitLaunch(id string) {
 // it goes with as the node has them, and its team: in the place of new
 // session's tab tab, or of none, in a tab of its own. A session that does
 // not start says why in its tab, opened for one started from none.
-func (m *model) startSession(tab string, f newSession, files []string) {
+func (m *model) startSession(tab string, f newSession, files outgoing) {
 	fail := func(why string) {
 		if tab == "" || m.sessions.peekLaunch(tab) == nil {
 			tab, _ = m.newLaunch(f)

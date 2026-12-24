@@ -217,7 +217,7 @@ func TestRefusedPromptNoteSurvivesDraftSyncs(t *testing.T) {
 
 	refused := &protocol.CodedError{Code: protocol.CodeNotTaken, Message: "the text ends a paste"}
 	want := Tf("The message was not sent: %s", refused.Error())
-	ht.m.promptRefused("s", "bad prompt", refused)
+	ht.m.promptRefused("s", sentMessage{text: "bad prompt", prompt: "bad prompt"}, refused)
 	// Simulating the draft watcher seeing the restored draft.
 	ht.m.draftWritten("s", ht.state, "bad prompt")
 	ht.composer("bad prompt")
@@ -243,7 +243,7 @@ func TestRefusedPromptNoteSurvivesDraftSyncs(t *testing.T) {
 	}
 
 	// Sending again also clears a refusal note.
-	ht.m.promptRefused("s", "fixed prompt", refused)
+	ht.m.promptRefused("s", sentMessage{text: "fixed prompt", prompt: "fixed prompt"}, refused)
 	if got := signal.Peek(ht.state.host.note); got != want {
 		t.Fatalf("before resend: note %q, want %q", got, want)
 	}

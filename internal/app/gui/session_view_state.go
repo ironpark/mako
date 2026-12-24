@@ -880,6 +880,19 @@ func (s *sessionViewState) ensureChat(id string) *chatState {
 	return state
 }
 
+// attachedFiles are the files every draft goes with, those of a session on
+// another node by their paths there.
+func (s *sessionViewState) attachedFiles() []string {
+	var out []string
+	for _, chat := range s.chats {
+		out = append(out, signal.Peek(chat.attached)...)
+	}
+	for _, l := range s.launches {
+		out = append(out, signal.Peek(l.Form).Attached...)
+	}
+	return out
+}
+
 // isCurrentChat reports whether state is still the active chatState for id.
 func (s *sessionViewState) isCurrentChat(id string, state *chatState) bool {
 	return s.chats[id] == state
@@ -931,6 +944,15 @@ func (s *sessionViewState) cachedImage(key string, read func(done func(decodedIm
 	img := s.chatImages.add(key)
 	read(func(d decodedImage, err error) { s.chatImages.set(key, img, asMDImage(d, err)) })
 	return img
+}
+
+// showThumb makes d the thumbnail of the image at path on node, read again
+// since, where it shows.
+func (s *sessionViewState) showThumb(node, path string, d decodedImage) {
+	key := chatImageKey(node, path)
+	if img, ok := s.chatImages.get(key); ok {
+		s.chatImages.set(key, img, asMDImage(d, nil))
+	}
 }
 
 // usageOf returns the existing usageState for session id, or nil.

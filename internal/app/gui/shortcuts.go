@@ -1149,6 +1149,7 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 			target[sec.key] = sec.chord
 		}
 	}
+	maps.DeleteFunc(target, func(_, chord string) bool { return m.viewerTakes(chord) })
 	if maps.Equal(st.registered, target) {
 		return
 	}

@@ -53,64 +53,75 @@ func (m *model) ompSteerButton(id string, state *chatState, disabled ggui.Readab
 func (m *model) steerOMPQueue(id string, state *chatState) {
 	draft := m.composerDraft(id)
 	attached := signal.Peek(state.attached)
-	if signal.Peek(state.ompSteering) || (strings.TrimSpace(draft) == "" && len(attached) == 0) {
+	if signal.Peek(state.ompSteering) || state.sendingMarks || (strings.TrimSpace(draft) == "" && len(attached) == 0) {
 		return
 	}
 	m.expandDraft(id, state, draft, func(prompt string) {
-		s, _ := m.session(id)
-		if !m.ompRPCControls(id) || s.GetStatus() != protocol.AgentWorking || signal.Peek(state.ompSteering) ||
-			m.composerDraft(id) != draft || !slices.Equal(signal.Peek(state.attached), attached) {
+		steerable := func() bool {
+			s, _ := m.session(id)
+			return m.ompRPCControls(id) && s.GetStatus() == protocol.AgentWorking && !signal.Peek(state.ompSteering)
+		}
+		if !steerable() || m.composerDraft(id) != draft || !slices.Equal(signal.Peek(state.attached), attached) {
 			return
 		}
-		var imagePaths, files []string
-		for _, p := range attached {
-			if ompMediaImagePath(p) {
-				imagePaths = append(imagePaths, p)
-			} else {
-				files = append(files, p)
-			}
-		}
-		message := composed(prompt, files, s.GetProject())
-		node := m.remoteID(s.GetNodeId())
-		local := m.onThisMachine(s.GetNodeId())
-		hostDraft := state.host.host
-		signal.Set(state.ompSteering, true)
-		state.host.setSendNote("")
-		prev, done := submitAfter(id)
-		signal.Async(func() (struct{}, error) {
-			defer submitDone(id, done)
-			<-prev
-			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			defer cancel()
-			c, err := m.link.client(ctx)
-			if err != nil {
-				return struct{}{}, err
-			}
-			images, err := prepareOMPMediaImages(ctx, c, node, imagePaths, local)
-			if err != nil {
-				return struct{}{}, err
-			}
-			return callOMPAction[struct{}](ctx, c, node, id, "queue.steer", ompview.QueueSteerRequest{Message: message, Images: images})
-		}, func(_ struct{}, err error) {
-			signal.Set(state.ompSteering, false)
-			if !m.sessions.isCurrentChat(id, state) {
+		taken := state.takeFiles()
+		m.withMarks(id, state, taken, func(out outgoing) {
+			if !steerable() {
+				state.putBack(taken)
 				return
 			}
-			if err != nil {
-				state.host.setSendNote(Tf("Could not confirm steering: %s", nodeErr(err)))
-				return
+			s, _ := m.session(id)
+			var imagePaths, files []string
+			for _, p := range out.files {
+				if ompMediaImagePath(p) {
+					imagePaths = append(imagePaths, p)
+				} else {
+					files = append(files, p)
+				}
 			}
-			latest := state.host.host
-			unchanged := m.composerDraft(id) == draft
-			newRemoteDraft := unchanged && !proto.Equal(hostDraft, latest) && latest.GetClientId() != hostClient.id && latest.GetText() != draft
-			if unchanged && !newRemoteDraft && m.hostable(id) && (latest.GetClientId() == hostClient.id || latest.GetText() == draft) {
-				m.commitDraft(id, state, "")
-			}
-			m.finishComposerPrompt(id, state, draft, message, attached)
-			if newRemoteDraft {
-				m.takeDraft(id, state, latest.GetText())
-			}
-			m.link.pollNow()
+			message := out.message(prompt, files, s.GetProject())
+			node := m.remoteID(s.GetNodeId())
+			local := m.onThisMachine(s.GetNodeId())
+			hostDraft := state.host.host
+			signal.Set(state.ompSteering, true)
+			state.host.setSendNote("")
+			prev, done := submitAfter(id)
+			signal.Async(func() (struct{}, error) {
+				defer submitDone(id, done)
+				<-prev
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				c, err := m.link.client(ctx)
+				if err != nil {
+					return struct{}{}, err
+				}
+				images, err := prepareOMPMediaImages(ctx, c, node, imagePaths, local)
+				if err != nil {
+					return struct{}{}, err
+				}
+				return callOMPAction[struct{}](ctx, c, node, id, "queue.steer", ompview.QueueSteerRequest{Message: message, Images: images})
+			}, func(_ struct{}, err error) {
+				signal.Set(state.ompSteering, false)
+				if !m.sessions.isCurrentChat(id, state) {
+					return
+				}
+				if err != nil {
+					state.putBack(taken)
+					state.host.setSendNote(Tf("Could not confirm steering: %s", nodeErr(err)))
+					return
+				}
+				latest := state.host.host
+				unchanged := m.composerDraft(id) == draft
+				newRemoteDraft := unchanged && !proto.Equal(hostDraft, latest) && latest.GetClientId() != hostClient.id && latest.GetText() != draft
+				if unchanged && !newRemoteDraft && m.hostable(id) && (latest.GetClientId() == hostClient.id || latest.GetText() == draft) {
+					m.commitDraft(id, state, "")
+				}
+				m.finishComposerPrompt(id, state, draft, message)
+				if newRemoteDraft {
+					m.takeDraft(id, state, latest.GetText())
+				}
+				m.link.pollNow()
+			})
 		})
 	})
 }

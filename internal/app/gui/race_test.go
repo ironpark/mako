@@ -245,7 +245,7 @@ func TestNoRaceStartsOnAnSSHHostWithoutMakod(t *testing.T) {
 	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
 	f := newSession{NodeID: "ssh:box", Project: "~/repo", Agent: "claude", RaceTargets: []string{"codex"}, Prompt: "Fix it", Worktree: true}
 	tab, l := m.newLaunch(f)
-	m.startRace(tab, f, nil)
+	m.startRace(tab, f, outgoing{})
 	if len(signal.Peek(m.Races.Groups)) != 0 {
 		t.Fatal("a race was started on an SSH host without makod")
 	}

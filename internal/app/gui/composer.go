@@ -66,11 +66,15 @@ func withFiles(attached, paths []string) []string {
 	return out
 }
 
-// detachFrom takes the file at path off what session id's draft goes with.
-func (m *model) detachFrom(id, path string) {
-	signal.Update(m.chatState(id).attached, func(v []string) []string {
-		return slices.DeleteFunc(slices.Clone(v), func(p string) bool { return p == path })
-	})
+// attachments are the files session id's draft goes with.
+func (m *model) attachments(id string, state *chatState) attachments {
+	return attachments{
+		paths:  state.attached,
+		node:   func() string { s, _ := m.session(id); return s.GetNodeId() },
+		marks:  &state.marks,
+		update: func(fn func([]string) []string) { signal.Update(state.attached, fn) },
+		locked: func() bool { return false }, // what is being sent is taken off it
+	}
 }
 
 // sendable reports whether the composer has a message to send: text, or
@@ -113,7 +117,7 @@ func (m *model) sendComposer(id string) {
 func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
-	if m.takeOMPRPCCommand(id, state, draft) || signal.Peek(state.ompSteering) {
+	if m.takeOMPRPCCommand(id, state, draft) || signal.Peek(state.ompSteering) || state.sendingMarks {
 		return
 	}
 	s, ok := m.session(id)
@@ -193,27 +197,42 @@ func (s *chatState) openModelPicker() {
 
 // sendPromptWithMode sends prompt, what draft makes, to session id, with the
 // files attached to the draft; and clears the composer, unless it has been
-// written in since, as it may while a template's scripts run.
+// written in since, as it may while a template's scripts run or the images
+// are made ready.
 func (m *model) sendPromptWithMode(id string, state *chatState, draft, prompt string, mode protocol.SubmitMode) {
-	conn := m.sessions.connOf(id)
-	s, ok := m.session(id)
-	if conn == nil && (!ok || !m.link.isLinked()) {
+	if !m.canSubmit(id) {
 		return
 	}
-	attached := signal.Peek(state.attached)
-	if m.ompMediaSendImages(id, state, draft, prompt, attached, s) {
-		return
-	}
-	text := composed(prompt, attached, s.GetProject())
-	if err := m.submitWithMode(id, conn, draft, text, mode); err != nil {
-		state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
-		return
-	}
-	m.notePending(id, text)
-	m.finishComposerPrompt(id, state, draft, text, attached)
+	files := state.takeFiles()
+	m.withMarks(id, state, files, func(out outgoing) {
+		if !m.canSubmit(id) {
+			state.putBack(files)
+			return
+		}
+		s, _ := m.session(id)
+		if m.ompMediaSendImages(id, state, draft, prompt, files, out, s) {
+			return
+		}
+		msg := sentMessage{text: out.message(prompt, out.files, s.GetProject()), prompt: prompt, files: files}
+		if err := m.submitWithMode(id, m.sessions.connOf(id), draft, msg, mode); err != nil {
+			state.putBack(files)
+			state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
+			return
+		}
+		m.notePending(id, msg.text)
+		m.finishComposerPrompt(id, state, draft, msg.text)
+	})
 }
 
-func (m *model) finishComposerPrompt(id string, state *chatState, draft, text string, attached []string) {
+// canSubmit reports whether there is a way to session id for a message.
+func (m *model) canSubmit(id string) bool {
+	_, ok := m.session(id)
+	return m.sessions.connOf(id) != nil || ok && m.link.isLinked()
+}
+
+// finishComposerPrompt keeps text, sent from draft, to be recalled, and
+// clears the draft unless it is another by now.
+func (m *model) finishComposerPrompt(id string, state *chatState, draft, text string) {
 	m.draftReviewSent(id, text)
 	if strings.TrimSpace(text) != "" && (len(state.sent) == 0 || state.sent[len(state.sent)-1] != text) {
 		state.sent = append(state.sent, text)
@@ -224,13 +243,6 @@ func (m *model) finishComposerPrompt(id string, state *chatState, draft, text st
 	if m.composerDraft(id) == draft {
 		m.composerCleared(state)
 		m.setComposerDraft(id, "")
-		if current := signal.Peek(state.attached); slices.Equal(current, attached) {
-			signal.Set(state.attached, nil)
-		} else if len(attached) > 0 {
-			signal.Set(state.attached, slices.DeleteFunc(slices.Clone(current), func(path string) bool {
-				return slices.Contains(attached, path)
-			}))
-		}
 	}
 	// What the agent suggested answers the turn just sent no longer.
 	signal.Set(state.suggestion, "")

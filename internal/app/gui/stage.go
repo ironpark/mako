@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui/ui"
@@ -160,22 +162,46 @@ const clipboardFor = 24 * time.Hour
 // clipboardDir is where pasted images are written on this machine.
 func clipboardDir() string { return filepath.Join(os.TempDir(), "mako-clipboard") }
 
-// saveImage writes png, an image pasted, to a file of its own and returns
-// its path, clearing away those from before clipboardFor.
-func saveImage(png []byte) (string, error) {
+// clearClipboard makes the folder pasted and marked images are written to,
+// and clears away from it those from before clipboardFor but for keep:
+// files a draft still goes with.
+func clearClipboard(keep []string) error {
 	dir := clipboardDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return err
 	}
 	before := time.Now().Add(-clipboardFor)
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if info, err := e.Info(); err == nil && info.ModTime().Before(before) {
-				_ = os.Remove(filepath.Join(dir, e.Name()))
-			}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		if info, err := e.Info(); err != nil || !info.ModTime().Before(before) || slices.Contains(keep, path) {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(e.Name(), pastedPrefix) && !e.IsDir():
+			_ = os.Remove(path)
+		case strings.HasPrefix(e.Name(), markedPrefix) && e.IsDir() &&
+			!slices.ContainsFunc(keep, func(p string) bool { return filepath.Dir(p) == path }):
+			_ = os.RemoveAll(path)
 		}
 	}
-	f, err := os.CreateTemp(dir, time.Now().Format("clipboard-20060102-150405-*.png"))
+	return nil
+}
+
+// The names of what is written there start with these; nothing else in it
+// is cleared away.
+const (
+	pastedPrefix = "clipboard-"
+	markedPrefix = "marked-"
+)
+
+// saveImage writes png, an image pasted, to a file of its own and returns
+// its path, clearing away those from before clipboardFor but for keep.
+func saveImage(png []byte, keep []string) (string, error) {
+	if err := clearClipboard(keep); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(clipboardDir(), pastedPrefix+time.Now().Format("20060102-150405-*.png"))
 	if err != nil {
 		return "", err
 	}
@@ -204,8 +230,9 @@ func (m *model) pasteImage(id string, png []byte, done func([]string)) {
 // UI goroutine, and gives done its path: "" for one that could not be,
 // which a toast says.
 func (m *model) keepImage(png []byte, done func(path string)) {
+	keep := m.sessions.attachedFiles()
 	go func() {
-		path, err := saveImage(png)
+		path, err := saveImage(png, keep)
 		m.post(func() {
 			if err != nil {
 				m.toaster.Push(ui.Toast(T("Could not paste the image"), err.Error()).Destructive())
