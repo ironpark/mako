@@ -52,6 +52,15 @@ var actionCatalog = []ActionSpec{
 	{ID: "zoom_in", Default: "cmd+=", Label: "Zoom in", WindowPrimary: true},
 	{ID: "zoom_out", Default: "cmd+-", Label: "Zoom out", WindowPrimary: true},
 	{ID: "zoom_reset", Default: "cmd+0", Label: "Reset zoom", WindowPrimary: true},
+	{ID: "go_to_agent_1", Default: "cmd+1", Label: "Go to agent 1", WindowPrimary: true},
+	{ID: "go_to_agent_2", Default: "cmd+2", Label: "Go to agent 2", WindowPrimary: true},
+	{ID: "go_to_agent_3", Default: "cmd+3", Label: "Go to agent 3", WindowPrimary: true},
+	{ID: "go_to_agent_4", Default: "cmd+4", Label: "Go to agent 4", WindowPrimary: true},
+	{ID: "go_to_agent_5", Default: "cmd+5", Label: "Go to agent 5", WindowPrimary: true},
+	{ID: "go_to_agent_6", Default: "cmd+6", Label: "Go to agent 6", WindowPrimary: true},
+	{ID: "go_to_agent_7", Default: "cmd+7", Label: "Go to agent 7", WindowPrimary: true},
+	{ID: "go_to_agent_8", Default: "cmd+8", Label: "Go to agent 8", WindowPrimary: true},
+	{ID: "go_to_agent_9", Default: "cmd+9", Label: "Go to agent 9", WindowPrimary: true},
 
 	// Additional pane, tab, and workspace actions for sequence & modal workflows.
 	{ID: "resize_pane_left", Label: "Resize pane left"},

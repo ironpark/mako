@@ -209,3 +209,53 @@ func FuzzEngineStep(f *testing.F) {
 		}
 	})
 }
+
+// FuzzBindingOf checks BindingOf against the engine: the keys it gives for an
+// action run that action, and it gives none only where no binding's keys do.
+func FuzzBindingOf(f *testing.F) {
+	f.Add("cmd+1", "toggle_sidebar", "cmd+2>a", "next_tab", "cmd+3")
+	f.Add("ctrl+1", "go_to_agent_2", "ctrl+b>1", "go_to_agent_1", "ctrl+b")
+	f.Add("cmd+4>a", "go_to_agent_4", "cmd+4>a>b", "go_to_agent_5", "cmd+4")
+	f.Add("f1", "action:deploy", "f1>f2", "go_to_agent_1", "f1>f2")
+
+	f.Fuzz(func(t *testing.T, seqA, actA, seqB, actB, chord string) {
+		cfg := keymap.FileConfig{
+			Shortcuts:    map[string]string{"go_to_agent_1": chord},
+			KeySequences: map[string]string{seqA: actA, seqB: actB},
+		}
+		for _, plat := range []string{"darwin", "linux"} {
+			km, err := keymap.Resolve(cfg, plat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := func(b keymap.ResolvedBinding) bool {
+				eng, now := keymap.NewEngine(km), time.Now()
+				steps := b.ParsedSequence().Steps
+				for i, ch := range steps {
+					res := eng.Step(ch, now)
+					if i == len(steps)-1 {
+						return res.Action == b.Action
+					}
+					if !res.Pending {
+						return false
+					}
+				}
+				return false
+			}
+			for _, spec := range keymap.PrimaryActions() {
+				got, ok := km.BindingOf(spec.ID)
+				if ok && !runs(got) {
+					t.Fatalf("%s: BindingOf(%s) = %q, which does not run it", plat, spec.ID, got.Sequence)
+				}
+				if ok {
+					continue
+				}
+				for _, b := range km.Bindings {
+					if b.Action == spec.ID && runs(b) {
+						t.Fatalf("%s: BindingOf(%s) found none, but %q runs it", plat, spec.ID, b.Sequence)
+					}
+				}
+			}
+		}
+	})
+}

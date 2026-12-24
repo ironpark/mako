@@ -66,6 +66,15 @@ var BuiltinShortcutIDs = []string{
 	"zoom_in",
 	"zoom_out",
 	"zoom_reset",
+	"go_to_agent_1",
+	"go_to_agent_2",
+	"go_to_agent_3",
+	"go_to_agent_4",
+	"go_to_agent_5",
+	"go_to_agent_6",
+	"go_to_agent_7",
+	"go_to_agent_8",
+	"go_to_agent_9",
 }
 
 // Diagnostic describes a single validation issue in actions.js.
