@@ -34,15 +34,36 @@ func (m *model) chatTarget() string {
 // attachTo adds the files at paths, on session id's node, to what its draft
 // goes with, each once.
 func (m *model) attachTo(id string, paths []string) {
-	signal.Update(m.chatState(id).attached, func(v []string) []string {
-		v = slices.Clone(v)
-		for _, p := range paths {
-			if !slices.Contains(v, p) {
-				v = append(v, p)
-			}
+	signal.Update(m.chatState(id).attached, func(v []string) []string { return withFiles(v, paths) })
+}
+
+// attachLocal adds the files at paths on this machine to what session id's
+// draft goes with, sending them over first to a session on another node. A
+// chat closed meanwhile is left closed.
+func (m *model) attachLocal(id string, paths []string) {
+	m.handOver(id, paths, m.attacher(id))
+}
+
+// attacher is attachTo for session id's chat as it is now, for work that
+// ends later: it does nothing once that chat is closed.
+func (m *model) attacher(id string) func(paths []string) {
+	state := m.chatState(id)
+	return func(paths []string) {
+		if m.sessions.isCurrentChat(id, state) {
+			m.attachTo(id, paths)
 		}
-		return v
-	})
+	}
+}
+
+// withFiles is attached, a copy, with those of paths it lacks at its end.
+func withFiles(attached, paths []string) []string {
+	out := slices.Clone(attached)
+	for _, p := range paths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // detachFrom takes the file at path off what session id's draft goes with.

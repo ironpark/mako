@@ -409,7 +409,13 @@ func TestNewSessionControlsModelEffortYoloNameAndWorktreeBase(t *testing.T) {
 	}
 }
 
-func TestNewSessionStartSendsOverrides(t *testing.T) {
+// refusedProject names a folder launchTestModel's daemon starts no session in.
+const refusedProject = "refused"
+
+// launchTestModel is a model linked to a daemon that gives the sessions it is
+// asked to open to the channel, and stages files under /staged.
+func launchTestModel(t *testing.T) (*model, <-chan *protocol.OpenSession) {
+	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	sockDir, err := os.MkdirTemp("", "mk*")
 	if err != nil {
@@ -449,9 +455,20 @@ func TestNewSessionStartSendsOverrides(t *testing.T) {
 								{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
 							},
 						})
+					case protocol.TypeReadFile: // as makod answers for an image over its cap
+						req, _ := protocol.Body[*protocol.ReadFile](env)
+						_ = s.Send(protocol.TypeFile, env.GetId(), &protocol.File{Path: req.GetPath(), Binary: true, Truncated: true})
+					case protocol.TypeStageFile:
+						req, _ := protocol.Body[*protocol.StageFile](env)
+						_ = s.Send(protocol.TypeStaged, env.GetId(), &protocol.Staged{Path: "/staged/" + req.GetNodeId() + "/" + req.GetName()})
 					case protocol.TypeOpenSession:
 						req, _ := protocol.Body[*protocol.OpenSession](env)
 						openCh <- req
+						if filepath.Base(req.GetProject()) == refusedProject {
+							time.Sleep(100 * time.Millisecond) // for a test to close the tab first
+							_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "refused"})
+							continue
+						}
 						_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
 							Id: "s-launch-1", NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), Name: req.GetName(),
 						})
@@ -477,6 +494,11 @@ func TestNewSessionStartSendsOverrides(t *testing.T) {
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
 	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 	signal.Set(m.sessions.Agents, []string{"claude"})
+	return m, openCh
+}
+
+func TestNewSessionStartSendsOverrides(t *testing.T) {
+	m, openCh := launchTestModel(t)
 
 	yoloOn := true
 	l := m.openNew("local", "/work/repo")

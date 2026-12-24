@@ -44,27 +44,37 @@ func (m *model) handOver(id string, paths []string, done func([]string)) {
 		done(paths)
 		return
 	}
-	where := nodeName(m.sessions.peekNodes(), node)
+	m.sendFiles(node, paths, func(sent []string, err error) {
+		if err != nil {
+			where := nodeName(m.sessions.peekNodes(), node)
+			m.toaster.Push(ui.Toast(Tf("Could not send to %s", where), err.Error()).Destructive())
+		}
+		if len(sent) > 0 {
+			done(sent)
+		}
+	})
+}
+
+// sendFiles copies the files at paths on this machine to node, another one,
+// under a toast. done gets the paths of the copies on the UI goroutine, and
+// why any were not made.
+func (m *model) sendFiles(node string, paths []string, done func(sent []string, err error)) {
+	where, remote := nodeName(m.sessions.peekNodes(), node), m.remoteID(node)
 	sending := m.toaster.Push(ui.Toast(Tf("Sending to %s…", where), filesLabel(paths)).Duration(0))
 	go func() {
 		var sent []string
 		var failed error
 		for _, p := range paths {
-			remote, err := m.stage(node, p)
+			copied, err := m.stage(remote, p)
 			if err != nil {
 				failed = errors.Join(failed, err)
 				continue
 			}
-			sent = append(sent, remote)
+			sent = append(sent, copied)
 		}
 		m.post(func() {
 			m.toaster.Dismiss(sending)
-			if failed != nil {
-				m.toaster.Push(ui.Toast(Tf("Could not send to %s", where), failed.Error()).Destructive())
-			}
-			if len(sent) > 0 {
-				done(sent)
-			}
+			done(sent, failed)
 		})
 	}()
 }
@@ -77,9 +87,9 @@ func filesLabel(paths []string) string {
 	return Tf("%d files", len(paths))
 }
 
-// stage sends the file at path to node, a piece at a time, and returns
-// where the node keeps it.
-func (m *model) stage(node, path string) (string, error) {
+// stage sends the file at path to the node a request names remote, a piece
+// at a time, and returns where the node keeps it. Off the UI goroutine.
+func (m *model) stage(remote, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -98,7 +108,7 @@ func (m *model) stage(node, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return stageFile(ctx, c, m.remoteID(node), info.Name(), f)
+	return stageFile(ctx, c, remote, info.Name(), f)
 }
 
 // stageFile sends what r holds to node as a staged file named name.
@@ -181,16 +191,27 @@ func saveImage(png []byte) (string, error) {
 }
 
 // pasteImage hands session id png, an image pasted, as a file, and gives
-// done its path there. The file is written off the UI goroutine.
+// done its path there.
 func (m *model) pasteImage(id string, png []byte, done func([]string)) {
+	m.keepImage(png, func(path string) {
+		if path != "" {
+			m.handOver(id, []string{path}, done)
+		}
+	})
+}
+
+// keepImage writes png, an image pasted, to a file on this machine, off the
+// UI goroutine, and gives done its path: "" for one that could not be,
+// which a toast says.
+func (m *model) keepImage(png []byte, done func(path string)) {
 	go func() {
 		path, err := saveImage(png)
 		m.post(func() {
 			if err != nil {
 				m.toaster.Push(ui.Toast(T("Could not paste the image"), err.Error()).Destructive())
-				return
+				path = ""
 			}
-			m.handOver(id, []string{path}, done)
+			done(path)
 		})
 	}()
 }

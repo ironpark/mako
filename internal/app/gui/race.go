@@ -188,13 +188,14 @@ func raceCommitMessage(target, prompt string) string {
 }
 
 // startRace launches every contestant in its own isolated git worktree with the
-// same prompt and registers a raceGroup for side-by-side comparison. On an
-// SSH host without makod it starts nothing: the daemon cannot merge a
-// winner or delete the other worktrees there, so the race could not end.
-func (m *model) startRace(tab string, f newSession) {
+// same prompt and files, as the node has them, and registers a raceGroup for
+// side-by-side comparison. On an SSH host without makod it starts nothing: the
+// daemon cannot merge a winner or delete the other worktrees there, so the
+// race could not end.
+func (m *model) startRace(tab string, f newSession, files []string) {
 	targets := raceTargetSet(f.Agent, f.RaceTargets)
 	if len(targets) < 2 {
-		m.startSession(tab, f)
+		m.startSession(tab, f, files)
 		return
 	}
 	if m.directSSH(f.NodeID) {
@@ -214,12 +215,12 @@ func (m *model) startRace(tab string, f newSession) {
 
 	m.Races.seq++
 	raceID := "race-" + strconv.Itoa(m.Races.seq)
-	prompt := strings.TrimSpace(f.Prompt)
+	prompt := f.firstPrompt(files)
 	nodeID := m.remoteID(f.NodeID)
 	now := time.Now()
 	group := raceGroup{
 		ID:        raceID,
-		Prompt:    prompt,
+		Prompt:    strings.TrimSpace(f.Prompt), // a commit's message takes it: no paths of files
 		Project:   f.Project,
 		NodeID:    f.NodeID,
 		CreatedAt: now,
@@ -303,6 +304,12 @@ func (m *model) startRace(tab string, f newSession) {
 			signal.Set(l.Err, T("Could not start any race session"))
 		})
 	}
+}
+
+// raceTitle names g by its prompt's first line, or by its folder for one
+// started with files alone.
+func raceTitle(g raceGroup) string {
+	return cmp.Or(firstLine(g.Prompt), baseName(g.Project), T("Race"))
 }
 
 // openRaceDialog opens the race dialog in the main window.
@@ -921,7 +928,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 
 		raceID := cur.ID
 		topRow := []ggui.Widget{
-			widget.Expanded(widget.Text(firstLine(cur.Prompt)).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
+			widget.Expanded(widget.Text(raceTitle(cur)).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 		}
 		if cur.Starting > 0 {
 			topRow = append(topRow, ui.Spinner().Size(13).PauseWhenUnfocused(true), muted(widget.Text(Tf("Starting %d more agent(s)…", cur.Starting)).Size(12).NoWrap()))
@@ -937,7 +944,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			labels := map[string]string{}
 			for i, g := range groups {
 				ids[i] = g.ID
-				labels[g.ID] = fmt.Sprintf("%s (%d)", firstLine(g.Prompt), len(g.Entries))
+				labels[g.ID] = fmt.Sprintf("%s (%d)", raceTitle(g), len(g.Entries))
 			}
 			topRow = append([]ggui.Widget{
 				widget.Box(ui.Select(st.Active).Options(ids).Format(func(id string) string { return labels[id] }).Name(T("Race"))).Width(200),

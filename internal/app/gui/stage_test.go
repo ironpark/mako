@@ -13,7 +13,7 @@ import (
 // A file dropped for a session on another node goes there in pieces, and
 // the session gets the copy's path; one on this machine, its own.
 func TestDroppedFilesReachTheSessionsNode(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	isolateTemp(t)
 	m, _, _, _ := docApp(t, "x")
 	self := signal.Peek(m.sessions.Conn).Self.GetId()
 	if !m.onThisMachine(self) || m.onThisMachine("another-node") {
@@ -26,7 +26,7 @@ func TestDroppedFilesReachTheSessionsNode(t *testing.T) {
 	if err := os.WriteFile(src, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	remote, err := m.stage(self, src)
+	remote, err := m.stage(m.remoteID(self), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestDroppedFilesReachTheSessionsNode(t *testing.T) {
 	if got, err := os.ReadFile(remote); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("the staged copy differs (%d bytes of %d): %v", len(got), len(data), err)
 	}
-	if _, err := m.stage(self, t.TempDir()); err == nil {
+	if _, err := m.stage(m.remoteID(self), t.TempDir()); err == nil {
 		t.Fatal("a folder was sent")
 	}
 }

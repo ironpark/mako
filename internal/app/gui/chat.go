@@ -73,6 +73,8 @@ type chatState struct {
 	// attached are the files the draft goes with, by their paths on the
 	// session's node, shown over its text and sent after it.
 	attached *ggui.StateValue[[]string]
+	// dropOver is whether files are held over the chat, to be attached.
+	dropOver *ggui.StateValue[bool]
 	activity *ggui.StateValue[string]          // temporary display level for this conversation
 	tools    *ggui.StateValue[map[string]bool] // open tool rows, by message key
 	// inTerminal opens the session's terminal in place of the composer, to
@@ -155,6 +157,7 @@ func newChatState() *chatState {
 		older:               ggui.State(chatPages{}).WithEqual(deepEqual),
 		draft:               ggui.State(""),
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
+		dropOver:            ggui.State(false),
 		activity:            ggui.State(""),
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
@@ -806,7 +809,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return agentChatView(m, id, agent)
 	})
 	var width ggui.Readable[int] = ggui.Map(m.Prefs, func(p prefs) int { return p.ChatMaxWidth })
-	return ggui.Provide(chatWidthKey, width, chat)
+	return ggui.Provide(chatWidthKey, width, chatDrop(m, id, state, chat))
 }
 
 // Scale text in place so a font change keeps the scroll position, draft

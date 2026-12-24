@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,17 +13,18 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Files and folders reach the window two ways: dragged from the desktop,
 // which ggui delivers as a DropEvent, and dragged from the Files tab, as a
-// pathDrag. On a terminal they are typed as paths; in the message box they
-// are inserted; on a folder of the Files tab, or of a node's file browser,
-// they are copied into it, and one dragged within the tab is moved there.
-// Anywhere else a file opens in a tab, and a folder opens a new session in
-// it.
+// pathDrag. On a terminal they are typed as paths; on a chat, or a new
+// session's tab, they are attached to its message; on a folder of the
+// Files tab, or of a node's file browser, they are copied into it, and one
+// dragged within the tab is moved there. Anywhere else a file opens in a
+// tab, and a folder opens a new session in it.
 
 // pathDrag is a file or folder of the Files tab being dragged, or copied
 // or cut for Paste.
@@ -106,7 +108,14 @@ func litDrop(w ggui.Widget, moved func(pathDrag), drop func([]string)) ggui.Widg
 		}
 		return w
 	})
-	var out ggui.Widget = widget.Pointer(lit).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
+	return dropOn(lit, over, moved, drop)
+}
+
+// dropOn makes w take files dropped from the desktop, which go to drop,
+// and when moved is set, rows of the Files tab. over is whether they are
+// held over it.
+func dropOn(w ggui.Widget, over *ggui.StateValue[bool], moved func(pathDrag), drop func([]string)) ggui.Widget {
+	var out ggui.Widget = widget.Pointer(w).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
 		signal.Set(over, false)
 		drop(ev.Paths())
 	})
@@ -119,11 +128,66 @@ func litDrop(w ggui.Widget, moved func(pathDrag), drop func([]string)) ggui.Widg
 	return out
 }
 
+// framed draws a frame around w, a whole chat or new session's tab, while
+// files are held over it: white in the dark theme, near black in the light.
+func framed(w ggui.Widget, over ggui.Readable[bool]) ggui.Widget {
+	return ggui.View(over, func(o bool) ggui.Widget { return surface.Widget(&dropFrame{child: w, over: o}) })
+}
+
+type dropFrame struct {
+	child  ggui.Widget
+	over   bool
+	border color.Color
+}
+
+func (f *dropFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	f.border = ggui.ResolveColor(skin.Fg, env)
+	return ggui.MeasureWidget(f.child, c, env)
+}
+
+func (f *dropFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(f.child, r)
+	if f.over {
+		dst.StrokeRoundRect(ggui.Rct(r.Origin.Add(ggui.Pt(4, 4)), ggui.Sz(r.Size.W-8, r.Size.H-8)), 8, 1.5, f.border)
+	}
+}
+
 // folderDrop makes w, a folder of the Files tab, take files: from the
 // desktop, copied in, and from the tab, moved in on the same node and
 // copied from another.
 func folderDrop(m *model, w ggui.Widget, dir fileItem) ggui.Widget {
 	return litDrop(w, func(d pathDrag) { m.dropInto(d, dir) }, func(paths []string) { m.copyInto(dir.Node, dir.Path, paths) })
+}
+
+// chatDrop makes w, session id's chat, take files dropped anywhere on it,
+// from the desktop or the Files tab: they go with the message being
+// written. The whole chat is framed while they are over it.
+func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget {
+	return dropOn(framed(w, state.dropOver), state.dropOver, func(d pathDrag) { m.attachDragged(id, d) },
+		func(paths []string) {
+			m.openAgent(id, "") // a subagent's conversation has no message box to show them
+			m.attachLocal(id, paths)
+		})
+}
+
+// attachDragged attaches a row of the Files tab to session id's draft: a
+// file of the session's own node as it is, and one of this machine as one
+// dropped from the desktop. One of a third node is refused.
+func (m *model) attachDragged(id string, d pathDrag) {
+	s, ok := m.session(id)
+	if !ok {
+		return
+	}
+	switch {
+	case m.remoteID(d.Node) == m.remoteID(s.GetNodeId()):
+		m.openAgent(id, "")
+		m.attachTo(id, []string{d.Path})
+	case m.onThisMachine(d.Node):
+		m.openAgent(id, "")
+		m.attachLocal(id, []string{d.Path})
+	default:
+		m.toaster.Push(ui.Toast(Tf("Could not attach %s", baseName(d.Path)), T("Only files on this computer or on the session's own node can be attached.")).Destructive())
+	}
 }
 
 // dropInto takes a row of the Files tab dropped on the folder dir: moved
