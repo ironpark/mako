@@ -308,7 +308,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 			mainTitle = sessionTitle(main, m.sessions.titles()[id])
 		}
 		box := widget.Box(widget.Column(
-			t.focus.Attach(chatText(m, composerField(field))),
+			t.focus.Attach(chatText(m, composerField(m, field))),
 			widget.Row(
 				ui.Checkbox(t.share, Tf("Share with %s", mainTitle)),
 				widget.Spacer(),

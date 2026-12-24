@@ -756,16 +756,18 @@ const composerMaxHeight = 220
 
 // composerField wraps a multiline text field so it grows up to
 // composerMaxHeight and scrolls smoothly beyond that, both with the mouse
-// wheel / scrollbar and as typing or cursor movement moves the caret.
-func composerField(field *ui.TextFieldWidget) ggui.Widget {
-	return widget.Box(inlineField(field)).MaxHeight(composerMaxHeight)
+// wheel / scrollbar and as typing or cursor movement moves the caret. Its
+// words can be looked up, as the conversation's can.
+func composerField(m *model, field *ui.TextFieldWidget) ggui.Widget {
+	return lookUpDraft(m, field.Input(), widget.Box(inlineField(field)).MaxHeight(composerMaxHeight))
 }
 
 // ghostComposerField is composerField for a session's chat composer: it
 // also paints the agent's inline ghost text suggestion.
 func ghostComposerField(m *model, id string, state *chatState, field *ui.TextFieldWidget, defaultPlaceholder string) ggui.Widget {
 	tracked := panePrimaryFocus(m, state.composerFocus.Attach(inlineField(field)))
-	return widget.Box(surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))).MaxHeight(composerMaxHeight)
+	ghost := surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))
+	return lookUpDraft(m, field.Input(), widget.Box(ghost).MaxHeight(composerMaxHeight))
 }
 
 // inlineField drops a text field's own chrome inside the composer box, so

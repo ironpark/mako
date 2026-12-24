@@ -374,7 +374,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			return true
 		})
 		promptInput = editor.Input()
-		return panePrimaryFocus(m, composerField(editor))
+		return panePrimaryFocus(m, composerField(m, editor))
 	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
