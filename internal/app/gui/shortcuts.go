@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 	"github.com/ironpark/mako/internal/wire/keymap"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // shortcutSpec defines one customizable window shortcut: its stable ID for
@@ -995,6 +996,43 @@ func (m *model) syncShortcuts() {
 	}
 }
 
+// actionChords are the single chords custom actions take, by shortcut ID.
+type actionChords map[string]keymap.Sequence
+
+func (c actionChords) has(seq keymap.Sequence) bool {
+	for _, s := range c {
+		if s.SameOn(seq, goruntime.GOOS) {
+			return true
+		}
+	}
+	return false
+}
+
+// actionFileChords are the chords the actions of actions.js ask for and get.
+// They are the user's, so they come before the built-in defaults, but after
+// what the settings bind; of two actions asking for one, the first has it.
+func actionFileChords(p prefs, resolved keymap.ResolvedKeymap, actions []*protocol.CustomActionInfo) actionChords {
+	out := actionChords{}
+	for _, info := range actions {
+		key := actionspec.ActionShortcutPrefix + info.GetId()
+		if _, bound := p.Shortcuts[key]; bound || info.GetId() == "" {
+			continue
+		}
+		canon, ok := canonicalShortcutChord(info.GetShortcut())
+		if !ok {
+			continue
+		}
+		seq, err := keymap.ParseSequence(canon)
+		if err != nil || len(seq.Steps) != 1 || out.has(seq) || resolved.UserBinds(seq) {
+			continue
+		}
+		if _, dup := out[key]; !dup {
+			out[key] = seq
+		}
+	}
+	return out
+}
+
 func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	kmCfg := p.keymapConfig()
 	if !st.appliedOnce || !reflect.DeepEqual(st.appliedCfg, kmCfg) {
@@ -1036,22 +1074,24 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 		return false
 	}
 
-	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts))
+	var fileChords actionChords
+	if m.customActions != nil {
+		fileChords = actionFileChords(p, resolved, signal.Peek(m.customActions.List))
+	}
+	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts)+len(fileChords))
 	for _, id := range primaryIDs {
 		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
-		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) {
+		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) || fileChords.has(seq) {
 			continue
 		}
 		target[id] = seq.Steps[0].String()
 	}
 	var customKeys []string
-	seenCustom := map[string]bool{}
 	for id, raw := range p.Shortcuts {
 		if _, ok := isCustomActionShortcutID(id); !ok {
 			continue
 		}
-		seenCustom[id] = true
 		seq, err := keymap.ParseSequence(raw)
 		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) {
 			continue
@@ -1083,21 +1123,9 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 		}
 		return false
 	}
-	if m.customActions != nil {
-		for _, info := range signal.Peek(m.customActions.List) {
-			if info.GetId() == "" || info.GetShortcut() == "" {
-				continue
-			}
-			key := actionspec.ActionShortcutPrefix + info.GetId()
-			if seenCustom[key] {
-				continue
-			}
-			if canon, ok := canonicalShortcutChord(info.GetShortcut()); ok && !chordClaimed(canon) {
-				target[key] = canon
-				customKeys = append(customKeys, key)
-				seenCustom[key] = true
-			}
-		}
+	for key, seq := range fileChords {
+		target[key] = seq.String()
+		customKeys = append(customKeys, key)
 	}
 	slices.Sort(customKeys)
 	for _, sec := range secondaryShortcuts {
@@ -1313,6 +1341,9 @@ func (m *model) shortcutAction(id string) func() {
 			}
 		}
 	default:
+		if slot, ok := agentSlotOf(id); ok {
+			return func() { m.goToAgent(slot) }
+		}
 		if actionID, ok := isCustomActionShortcutID(id); ok {
 			return func() { m.runCustomAction(actionID) }
 		}
@@ -1841,21 +1872,27 @@ func shortcutsSettings(m *model) ggui.Widget {
 		}
 	})
 
+	// rowsOf are the rows of the shortcuts that go to an agent by number, or
+	// of the others.
+	rowsOf := func(vs viewState, conflicts map[string][]string, agents bool) []ggui.Widget {
+		var rows []ggui.Widget
+		for _, spec := range shortcutList {
+			if _, ok := agentSlotOf(spec.ID); ok != agents {
+				continue
+			}
+			effective := shortcutChordOf(vs.prefs, spec.ID)
+			customized := !sameShortcutChord(effective, spec.Chord)
+			rows = append(rows, shortcutRow(m, st, spec, effective, vs.recording == spec.ID, customized, conflicts[spec.ID], vs.hint))
+		}
+		return rows
+	}
+
 	windowSection := ggui.View(state, func(vs viewState) ggui.Widget {
 		conflicts := shortcutConflicts(vs.prefs)
 		resolved, _ := keymap.Resolve(vs.prefs.keymapConfig(), goruntime.GOOS)
-		rows := make([]ggui.Widget, 0, len(shortcutList))
-		anyCustomized := false
-		for _, spec := range shortcutList {
-			effective := shortcutChordOf(vs.prefs, spec.ID)
-			recording := vs.recording == spec.ID
-			customized := !sameShortcutChord(effective, spec.Chord)
-			if customized {
-				anyCustomized = true
-			}
-			otherIDs := conflicts[spec.ID]
-			rows = append(rows, shortcutRow(m, st, spec, effective, recording, customized, otherIDs, vs.hint))
-		}
+		anyCustomized := slices.ContainsFunc(shortcutList, func(spec shortcutSpec) bool {
+			return !sameShortcutChord(shortcutChordOf(vs.prefs, spec.ID), spec.Chord)
+		})
 
 		var children []ggui.Widget
 		resetAll := ui.Button(T("Reset all to defaults"), signal.Action(m.resetAllShortcuts)).Outline().Disabled(!anyCustomized)
@@ -1881,8 +1918,11 @@ func shortcutsSettings(m *model) ggui.Widget {
 			).Gap(10).Align(widget.AlignCenter)).Pad(10, 14).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(8)
 			children = append(children, banner)
 		}
-		children = append(children, card(rows...))
+		children = append(children, card(rowsOf(vs, conflicts, false)...))
 		return section(T("Window"), children...)
+	})
+	agentsSection := ggui.View(state, func(vs viewState) ggui.Widget {
+		return section(T("Agents"), card(rowsOf(vs, shortcutConflicts(vs.prefs), true)...))
 	})
 
 	seqTimeoutBinding := ggui.Bind(
@@ -1950,7 +1990,7 @@ func shortcutsSettings(m *model) ggui.Widget {
 	return widePage(
 		T("Shortcuts"),
 		T("Keys the window keeps. Click a shortcut to change it. Every other key, Tab and the Ctrl chords included, goes to the terminal."),
-		twoColumns([]ggui.Widget{windowSection, sequencesSection, modesSection, termSection}, []int{0}, []int{1, 2, 3}),
+		twoColumns([]ggui.Widget{windowSection, agentsSection, sequencesSection, modesSection, termSection}, []int{0}, []int{1, 2, 3, 4}),
 	)
 }
 

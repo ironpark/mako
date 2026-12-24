@@ -117,6 +117,7 @@ type sidebarState struct {
 	pinnedProjects ggui.Readable[[]scopeKey]
 	projectMachine ggui.Readable[string]
 	view           ggui.Readable[agentView]
+	slotLabels     ggui.Readable[[]string] // agentSlotLabels
 }
 
 func newSidebarState(m *model) sidebarState {
@@ -128,6 +129,7 @@ func newSidebarState(m *model) sidebarState {
 		view: ggui.Map(m.Prefs, func(p prefs) agentView {
 			return agentView{Group: p.AgentGroup, Sort: p.AgentSort, Filter: p.AgentFilter, Compact: p.AgentCompact}
 		}),
+		slotLabels: ggui.Combine(m.Prefs, m.customActions.List, agentSlotLabels).WithEqual(slices.Equal),
 	}
 }
 
@@ -158,6 +160,15 @@ func (l agentList) shown() int {
 		n += len(g.Sessions)
 	}
 	return n
+}
+
+// ids are the agents the list shows, from its top.
+func (l agentList) ids() []string {
+	var ids []string
+	for _, g := range l.groups {
+		ids = append(ids, sessionIDs(g.Sessions)...)
+	}
+	return ids
 }
 
 // listAgents lists the agents of space i as v has them.
@@ -306,7 +317,9 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
-	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, signal.Get(st.view), signal.Get(list)) })
+	rows := ggui.Reactive(func() ggui.Widget {
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels))
+	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
 	body := widget.FadeEdges(skin.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Gutter(), 0, 0, 56, 0)
@@ -404,20 +417,21 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one.
-func agentRows(m *model, v agentView, l agentList) ggui.Widget {
+// one. slotLabels are the agent shortcuts' labels.
+func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
 	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
 	looks := m.spaces().Looks
+	keys := agentSlotKeys(slotLabels, l.ids())
 	var rows []ggui.Widget
 	for _, g := range l.groups {
 		if g.Pinned || l.by != agentGroupNone {
 			rows = append(rows, agentGroupHeading(m, l, g, nodes, looks))
 		}
 		for _, s := range g.Sessions {
-			rows = append(rows, agentRow(m, s, s.GetId() == selected, titles[s.GetId()], agentTagOf(m, l, s, nodes), v.Compact))
+			rows = append(rows, agentRow(m, s, s.GetId() == selected, titles[s.GetId()], agentTagOf(m, l, s, nodes), keys[s.GetId()], v.Compact))
 		}
 	}
 	return widget.Column(rows...).Gap(1).Stretch()
@@ -520,9 +534,10 @@ func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protoco
 // agentRow is a session in the agents list: its agent's icon, its title
 // and when it last said something, and under them where it is, its ID and
 // its branch, or in a compact row, after the title, the first of where it
-// is and its machine, if not this one. Its dot is at the end, and on hover
-// a pin and a button that closes it.
-func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, tag agentTag, compact bool) ggui.Widget {
+// is and its machine, if not this one. key is the shortcut that goes to it,
+// "" for none. Its dot is at the end, and on hover a pin and a button that
+// closes it.
+func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, tag agentTag, key string, compact bool) ggui.Widget {
 	id := s.GetId()
 	label := sessionTitle(s, title)
 	titleText := widget.Text(label).Size(pick(compact, 13.0, 13.5)).NoWrap().Ellipsis()
@@ -551,6 +566,9 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 		}
 		return widget.Text(ago(t)).Size(11).Color(skin.ExtraMuted).NoWrap()
 	}))
+	if key != "" {
+		head = append(head, agentKeyHint(key))
+	}
 	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
 	if !compact {
 		lines = append(lines, agentMeta(s, tag))
@@ -578,6 +596,11 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 	}
 	// A row drags into a pane, or to a pane's edge, as a tab does.
 	return sessionDrag(m, widget.Pointer(w).OnHover(signal.Setter(hover)), id)
+}
+
+// agentKeyHint says in an agent's row the shortcut that goes to it.
+func agentKeyHint(key string) ggui.Widget {
+	return widget.Text(key).Size(11).Color(skin.Muted).NoWrap()
 }
 
 // agentMeta is a detailed row's second line, from its left edge: where
