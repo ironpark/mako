@@ -431,12 +431,13 @@ func TestCloseTabKillDialogConfirmsWithEnterAndSpace(t *testing.T) {
 			m.showTab("s1")
 			p.Frame()
 
-			// Twice, as the second dialog must open on Kill session too.
+			// Twice, as the second dialog must open on Kill session too. Asked
+			// directly, as a focused terminal keeps Ctrl+W off macOS.
 			for range 2 {
-				p.Key("cmd+w")
+				m.askKill("s1")
 				c := signal.Peek(m.overlays.Confirmation)
-				if c.Title != "Kill this session?" {
-					t.Fatalf("Cmd+W asked %q", c.Title)
+				if c.Title != T("Kill this session?") {
+					t.Fatalf("closing the tab asked %q", c.Title)
 				}
 				killed := false
 				c.Run = func() { killed = true }
@@ -449,5 +450,40 @@ func TestCloseTabKillDialogConfirmsWithEnterAndSpace(t *testing.T) {
 				settleClosed(p)
 			}
 		})
+	}
+}
+
+// Whether a shell is busy is asked of its node first, so its dialog opens
+// later, over whatever the user went on to type: it opens on Cancel.
+func TestKillDialogOpenedLateIsNotConfirmedByTyping(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	p := newShortcutsProbe(t, m)
+	attachFakeShellSession(t, m, "s1", "")
+	m.showTab("s1")
+	posted := make(chan func(), 64)
+	m.post = func(fn func()) { posted <- fn }
+	p.Frame()
+
+	m.askKill("s1")
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != "" {
+		t.Fatalf("asked %q before the node answered", c.Title)
+	}
+	// There is no daemon, so whether it is idle is not known, and it asks.
+	for signal.Peek(m.overlays.Confirmation).Title != T("Kill this session?") {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(10 * time.Second):
+			t.Fatal("never asked")
+		}
+	}
+	c := signal.Peek(m.overlays.Confirmation)
+	killed := false
+	c.Run = func() { killed = true }
+	signal.Set(m.overlays.Confirmation, c)
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeySpace)
+	if killed {
+		t.Fatal("a space typed as the dialog opened killed the session")
 	}
 }

@@ -77,7 +77,9 @@ func (m *model) askKillIn(owner, id string) {
 		m.kill(id)
 		return
 	}
-	confirm := func() {
+	// atOnce is whether the dialog opens as the user asks, not later, when
+	// what they type meanwhile could reach it.
+	confirm := func(atOnce bool) {
 		m.askConfirm(confirmation{
 			Title:  T("Kill this session?"),
 			Body:   T("The program is stopped on its node. Its output is lost."),
@@ -85,11 +87,11 @@ func (m *model) askKillIn(owner, id string) {
 			Run:    func() { m.kill(id) },
 			Owner:  owner,
 			// The user asked for this by closing the tab: Enter or Space ends it.
-			FocusAction: true,
+			FocusAction: atOnce,
 		})
 	}
 	if !ok || s.GetAgent() != "shell" {
-		confirm()
+		confirm(true)
 		return
 	}
 	// A shell at its prompt loses nothing; whether one is, is asked now
@@ -102,7 +104,7 @@ func (m *model) askKillIn(owner, id string) {
 			m.kill(id)
 			return
 		}
-		confirm()
+		confirm(false)
 	})
 }
 
