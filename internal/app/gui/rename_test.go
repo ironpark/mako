@@ -1,12 +1,15 @@
 package gui
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func renameFieldShown(p *ggui.Probe) bool {
@@ -14,46 +17,171 @@ func renameFieldShown(p *ggui.Probe) bool {
 	return ok
 }
 
-func TestRenameShortcutNamesTheSelectedSession(t *testing.T) {
+func renameDialogShown(p *ggui.Probe) bool {
+	_, ok := p.Semantics().Find(ggui.RoleDialog, "")
+	return ok
+}
+
+// renameRig is the main window with its sidebar, on session bee of two.
+func renameRig(t *testing.T) (*model, *ggui.Probe) {
+	t.Helper()
 	m := newShortcutsTestModel(t)
 	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
 	p := newShortcutsProbe(t, m)
-
-	m.showTab(seedDocTab(m, "/tmp/notes.md", "# Notes\n", false))
-	p.Frame()
-	p.Key("cmd+r")
-	p.Frame()
-	if renameFieldShown(p) {
-		t.Fatal("cmd+r on a document asked for a session's name")
-	}
-
+	m.post = p.Post
 	m.selectSession("bee000000")
 	p.Frame()
-	p.Key("cmd+r")
-	p.Frame()
-	if got := m.overlays.renameTarget(); !renameFieldShown(p) || got != "bee000000" {
-		t.Fatalf("dialog shown = %v, over %q; want it over bee", renameFieldShown(p), got)
-	}
+	return m, p
+}
 
-	// Pressed again it keeps what has been typed.
-	p.Text("hive")
-	typed := signal.Peek(m.overlays.RenameText)
-	if typed == "bee" {
-		t.Fatal("the dialog did not take the keyboard")
-	}
+func pressRename(p *ggui.Probe) {
 	p.Key("cmd+r")
 	p.Frame()
-	if got := signal.Peek(m.overlays.RenameText); got != typed {
-		t.Fatalf("cmd+r in the dialog turned %q into %q", typed, got)
+	p.Frame()
+}
+
+func nameOf(m *model, id string) string {
+	s, _ := m.session(id)
+	return s.GetName()
+}
+
+func TestRenameShortcutEditsTheRow(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		leave func(*model, *ggui.Probe)
+		want  string
+	}{
+		{"enter", func(_ *model, p *ggui.Probe) { p.Type(ggui.Mods{}, ggui.KeyEnter) }, "hive"},
+		{"escape", func(_ *model, p *ggui.Probe) { p.Key("escape") }, "bee"},
+		{"another row", func(_ *model, p *ggui.Probe) { p.Tap("ant") }, "hive"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, p := renameRig(t)
+			pressRename(p)
+			if !renameFieldShown(p) || renameDialogShown(p) {
+				t.Fatalf("field = %v, dialog = %v; want the field in the row alone", renameFieldShown(p), renameDialogShown(p))
+			}
+			p.Text("hi") // over the old name, all of it selected
+			// The list is built again as agents work, and the shortcut may be
+			// pressed again: neither loses what is typed.
+			signal.Set(m.sessions.Sessions, slotSessions("bee", "cat", "ant"))
+			pressRename(p)
+			p.Text("ve")
+			if got := signal.Peek(m.overlays.RenameText); got != "hive" {
+				t.Fatalf("typed %q, want hive", got)
+			}
+			tt.leave(m, p)
+			// Before the daemon answers.
+			if got := nameOf(m, "bee000000"); got != tt.want {
+				t.Fatalf("named %q, want %q", got, tt.want)
+			}
+			p.Frame()
+			if renameFieldShown(p) {
+				t.Fatal("the row is still edited")
+			}
+		})
 	}
 }
 
-func TestRenameShortcutAsksInItsOwnWindow(t *testing.T) {
+// Left as it is, an automatic title is not made the session's name.
+func TestRenameLeftAloneKeepsAutomaticTitles(t *testing.T) {
+	m, p := renameRig(t)
+	m.editSession("bee000000", func(s *protocol.SessionInfo) { s.Name, s.AutoTitle = "", "Fix the hive" })
+	p.Frame()
+	pressRename(p)
+	if got := signal.Peek(m.overlays.RenameText); got != "Fix the hive" {
+		t.Fatalf("the field starts with %q, want the title shown", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if got := nameOf(m, "bee000000"); got != "" {
+		t.Fatalf("named %q", got)
+	}
+}
+
+func TestRenameInTheRowReachesTheDaemon(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	for _, tt := range []struct{ typed, want string }{{"hive", "hive"}, {"refused", "hive"}, {" ", ""}} {
+		pressRename(p)
+		p.Text(tt.typed)
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		probeUntil(t, p, tt.typed+" answered", func() bool {
+			fd.mu.Lock()
+			defer fd.mu.Unlock()
+			return nameOf(m, "s1") == tt.want && (tt.typed == "refused" || len(fd.renames) > 0 && fd.renames[len(fd.renames)-1] == tt.want)
+		})
+	}
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	if want := []string{"hive", ""}; !slices.Equal(fd.renames, want) { // each sent once
+		t.Fatalf("the daemon was told %q, want %q", fd.renames, want)
+	}
+}
+
+func TestRenameScrollsToTheRow(t *testing.T) {
+	m, p := renameRig(t)
+	var names []string
+	for i := range 40 {
+		names = append(names, fmt.Sprintf("agent%02d", i))
+	}
+	signal.Set(m.sessions.Sessions, slotSessions(names...))
+	m.setAgentView(func(v *prefs) { v.AgentSort = agentSortName })
+	p.Frame()
+	for _, id := range []string{"agent39000000", "agent00000000"} {
+		m.selectSession(id)
+		p.Frame()
+		pressRename(p)
+		p.Frame()
+		n, ok := p.Semantics().Find(ggui.RoleTextField, T("Session name"))
+		if !ok || n.Rect.Size.H < 10 {
+			t.Fatalf("%s: the field is out of sight: %v", id, n.Rect)
+		}
+		p.Text("x")
+		if got := signal.Peek(m.overlays.RenameText); got != "x" {
+			t.Fatalf("%s: typed %q, want x", id, got)
+		}
+		p.Key("escape")
+		p.Frame()
+	}
+}
+
+// Where the window lists no such agent there is no row to edit.
+func TestRenameWithoutARowAsksInADialog(t *testing.T) {
+	for name, hide := range map[string]func(*model){
+		"sidebar closed": func(m *model) { signal.Set(m.chrome.SidebarOpen, false) },
+		"filtered out":   func(m *model) { m.setAgentView(func(p *prefs) { p.AgentFilter = agentFilters[1] }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, p := renameRig(t)
+			hide(m)
+			p.Frame()
+			pressRename(p)
+			if !renameDialogShown(p) {
+				t.Fatal("no dialog")
+			}
+			p.Text("hive")
+			typed := signal.Peek(m.overlays.RenameText)
+			pressRename(p)
+			if got := signal.Peek(m.overlays.RenameText); got != typed || got == "bee" {
+				t.Fatalf("pressed again, %q became %q", typed, got)
+			}
+		})
+	}
+}
+
+func TestRenameShortcutLeavesOtherTabsAlone(t *testing.T) {
+	m, p := renameRig(t)
+	m.showTab(seedDocTab(m, "/tmp/notes.md", "# Notes\n", false))
+	p.Frame()
+	pressRename(p)
+	if renameFieldShown(p) {
+		t.Fatal("cmd+r on a document asked for a session's name")
+	}
+}
+
+func TestRenameShortcutStaysInItsOwnWindow(t *testing.T) {
 	lang := i18n.Current()
 	t.Cleanup(func() { i18n.Set(lang) }) // the window sets the system's
-	m := newShortcutsTestModel(t)
-	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
-	main := newShortcutsProbe(t, m)
+	m, main := renameRig(t)
 	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-name", Name: "Names", Projects: []string{dirKey("n1", "/w/app")}}}})
 	m.selectSession("ant000000")
 
@@ -83,25 +211,26 @@ func TestRenameShortcutAsksInItsOwnWindow(t *testing.T) {
 	for _, tt := range []struct {
 		name, want string
 		in, other  *ggui.Probe
+		dialog     bool // a pane's window has no agents list
 		close      func()
 	}{
-		{"pane", "ant000000", pane, spaceWin, func() { m.dockPane(ref) }},
-		{"space", "bee000000", spaceWin, pane, func() { m.closeSpaceWindowDialogs(sw.spaceID) }},
+		{"pane", "ant000000", pane, spaceWin, true, func() { m.dockPane(ref) }},
+		{"space", "bee000000", spaceWin, pane, false, func() { m.closeSpaceWindowDialogs(sw.spaceID) }},
 	} {
 		tt.in.Frame()
-		tt.in.Key("cmd+r")
+		pressRename(tt.in)
 		for _, p := range []*ggui.Probe{tt.in, tt.other, main} {
 			p.Frame()
 			if got := renameFieldShown(p); got != (p == tt.in) {
 				t.Fatalf("%s: shown in its window = %v, in this one = %v", tt.name, p == tt.in, got)
 			}
 		}
-		if got := m.overlays.renameTarget(); got != tt.want {
-			t.Fatalf("%s: over %q, want %q", tt.name, got, tt.want)
+		if got := signal.Peek(m.overlays.Renaming).ID; got != tt.want || renameDialogShown(tt.in) != tt.dialog {
+			t.Fatalf("%s: over %q, dialog = %v; want %q, %v", tt.name, got, renameDialogShown(tt.in), tt.want, tt.dialog)
 		}
 		tt.close()
-		if signal.Peek(m.overlays.RenameOpen) {
-			t.Fatalf("%s: the dialog outlived its window", tt.name)
+		if signal.Peek(m.overlays.Renaming).ID != "" {
+			t.Fatalf("%s: the renaming outlived its window", tt.name)
 		}
 	}
 }

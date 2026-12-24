@@ -437,7 +437,7 @@ func (m *model) closeAllSecondaryWindows() {
 	if _, ok := paneOfOwner(signal.Peek(m.overlays.Confirmation).Owner); ok {
 		signal.Set(m.overlays.Confirmation, confirmation{})
 	}
-	if signal.Peek(m.overlays.RenameOwner) != "" {
+	if signal.Peek(m.overlays.Renaming).Owner != "" {
 		m.overlays.closeRename()
 	}
 	for id, sw := range maps.Clone(m.layout.spaceWindows) {
@@ -1850,6 +1850,7 @@ func (m *model) spaceWindowAgents(st sidebarState, sw *spaceWindowState, i int) 
 
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
 	drags := agentDrags{}
+	reveal := &rowReveal{}
 	return ggui.Reactive(func() ggui.Widget {
 		m.sessions.unread()
 		set := m.spaces()
@@ -1893,7 +1894,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
-		rows := agentGroupRows(m, l, ids, nodes, set.Looks, nil, drags, func(sess *protocol.SessionInfo, rowKey agentRowKey) ggui.Widget {
+		rows := agentGroupRows(m, l, ids, nodes, set.Looks, nil, drags, sw.spaceID, func(sess *protocol.SessionInfo, rowKey agentRowKey) ggui.Widget {
 			sid := sess.GetId()
 			label := sessionTitle(sess, titles[sid])
 			titleText := widget.Text(label).Size(pick(v.Compact, 13.0, 13.5)).NoWrap().Ellipsis()
@@ -1903,7 +1904,11 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			line := []ggui.Widget{
 				widget.Expanded(ui.OverflowTooltip(titleText)),
 			}
-			if key := keys[sid]; key != "" {
+			ask := signal.Get(m.overlays.Renaming)
+			editing := ask.inRowOf(sw.spaceID, sid)
+			if editing {
+				line = []ggui.Widget{widget.Expanded(renameField(m, ask, v.Compact))}
+			} else if key := keys[sid]; key != "" {
 				line = append(line, agentKeyHint(key))
 			}
 			line = append(line, widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
@@ -1920,6 +1925,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				sessionProfileAvatar(m, sess, v.Compact),
 				widget.Expanded(widget.Column(col...).Gap(2).Stretch()),
 			).Gap(pick(v.Compact, 8.0, 10.0)).Align(widget.AlignCenter)
+			if editing {
+				return reveal.row(renamingRow(rowContent, pick(v.Compact, 5.0, 7.0)), ask.Turn)
+			}
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
 			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
@@ -1929,7 +1937,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			return btn
 		})
 		list := skin.Scroll(widget.Padding(rows, 0, 8, 12, 8))
-		return widget.Column(head, widget.Expanded(list)).Stretch()
+		return widget.Column(head, widget.Expanded(reveal.view(list, 0))).Stretch()
 	})
 }
 

@@ -3130,6 +3130,7 @@ var catalogKo = gguii18n.Catalog{
 		"Next tab":                  "다음 탭",
 		"Restore closed session":    "닫은 세션 복원",
 		"Could not restore session": "세션을 복원할 수 없습니다",
+		"Could not rename session":  "세션 이름을 바꿀 수 없습니다",
 		"Go to agent 1":             "에이전트 1(으)로 이동",
 		"Go to agent 2":             "에이전트 2(으)로 이동",
 		"Go to agent 3":             "에이전트 3(으)로 이동",

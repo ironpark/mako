@@ -21,11 +21,10 @@ type overlayState struct {
 	// Session action dialogs.
 	SwitchAgent     *switchAgentState
 	PromoteWorktree *promoteWorktreeState
-	RenameOpen      *ggui.StateValue[bool]
-	RenameOwner     *ggui.StateValue[string] // "" for the main window, spaceID, or paneWindowOwner
+	Renaming        *ggui.StateValue[renameAsk]
+	renameTurns     int
 	RenameText      *ggui.StateValue[string]
 	RenameErr       *ggui.StateValue[string]
-	renaming        string // the session RenameOpen names
 	GoalOpen        *ggui.StateValue[bool]
 	GoalText        *ggui.StateValue[string]
 	GoalErr         *ggui.StateValue[string]
@@ -67,8 +66,7 @@ func newOverlayState() *overlayState {
 	return &overlayState{
 		SwitchAgent:     newSwitchAgentState(),
 		PromoteWorktree: newPromoteWorktreeState(),
-		RenameOpen:      ggui.State(false),
-		RenameOwner:     ggui.State(""),
+		Renaming:        ggui.State(renameAsk{}),
 		RenameText:      ggui.State(""),
 		RenameErr:       ggui.State(""),
 		GoalOpen:        ggui.State(false),
@@ -97,21 +95,19 @@ func newOverlayState() *overlayState {
 
 // Rename & goal dialogs ------------------------------------------------------
 
-func (o *overlayState) openRename(owner, id, currentName string) {
-	o.renaming = id
-	signal.Set(o.RenameOwner, owner)
-	signal.Set(o.RenameText, currentName)
+func (o *overlayState) openRename(ask renameAsk) {
+	o.renameTurns++
+	ask.Turn = o.renameTurns
+	signal.Set(o.RenameText, ask.From)
 	signal.Set(o.RenameErr, "")
-	signal.Set(o.RenameOpen, true)
+	signal.Set(o.Renaming, ask)
 }
 
-func (o *overlayState) renameTarget() string { return o.renaming }
+func (o *overlayState) closeRename() { signal.Set(o.Renaming, renameAsk{}) }
 
-func (o *overlayState) closeRename() { signal.Set(o.RenameOpen, false) }
-
-// closeRenameIn closes the rename dialog if it is the window owner's.
+// closeRenameIn ends the renaming under way in the window owner.
 func (o *overlayState) closeRenameIn(owner string) {
-	if signal.Peek(o.RenameOwner) == owner {
+	if signal.Peek(o.Renaming).Owner == owner {
 		o.closeRename()
 	}
 }

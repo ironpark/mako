@@ -85,12 +85,25 @@ func sessionIDs(sessions []*protocol.SessionInfo) []string {
 	return ids
 }
 
+// listedAgents are the agents the main window's sidebar lists, from the top.
+func (m *model) listedAgents() []string {
+	st := newSidebarState(m)
+	return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).ids()
+}
+
+// listedSpaceWindowAgents is listedAgents of Space window sw.
+func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
+	idx, _, ok := spaceIndexInSet(m.spaces(), sw.spaceID)
+	if !ok {
+		return nil
+	}
+	st := newSidebarState(m)
+	return m.spaceWindowAgents(st, sw, idx).ids()
+}
+
 // goToAgent shows the agent of slot in the main window, ready to type to.
 func (m *model) goToAgent(slot int) {
-	ids := signal.Untrack(func() []string {
-		st := newSidebarState(m)
-		return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).ids()
-	})
+	ids := signal.Untrack(m.listedAgents)
 	if id, ok := agentAtSlot(ids, slot); ok {
 		m.selectSession(id)
 		m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
@@ -99,14 +112,7 @@ func (m *model) goToAgent(slot int) {
 
 // goToAgentInSpaceWindow is goToAgent in Space window sw, by its own list.
 func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot int) {
-	ids := signal.Untrack(func() []string {
-		idx, _, ok := spaceIndexInSet(m.spaces(), sw.spaceID)
-		if !ok {
-			return nil
-		}
-		st := newSidebarState(m)
-		return m.spaceWindowAgents(st, sw, idx).ids()
-	})
+	ids := signal.Untrack(func() []string { return m.listedSpaceWindowAgents(sw) })
 	if id, ok := agentAtSlot(ids, slot); ok {
 		m.spaceWindowSelectSession(sw, id)
 		m.requestPaneKeyboardFocus(owner, sw.peekLayoutKey(), signal.Peek(sw.focusGroup))

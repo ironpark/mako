@@ -3,6 +3,7 @@ package gui
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,39 +14,100 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// A session can be named, from its tab's or its sidebar row's context
-// menu, the header's menu or the palette. The name is kept by the daemon
-// of the session's node, so every window and `mako ls` show it.
+// A session can be named, with its shortcut, from its tab's or its sidebar
+// row's context menu, the header's menu or the palette: in its row of the
+// agents list, or in a dialog where the window shows no such row. The name
+// is kept by the daemon of the session's node, so every window and `mako ls`
+// show it.
 
-// askRename opens the rename dialog over a session, in the window the user
-// is in.
+// renameAsk is a session being renamed; the zero value is none.
+type renameAsk struct {
+	ID    string
+	Owner string // "" for the main window, a Space window's spaceID, or a pane window's paneWindowOwner
+	From  string // the name it started with
+	InRow bool   // in its row of the agents list, rather than in the dialog
+	Turn  int    // tells it from the last one, whose field had the caret elsewhere
+}
+
+// inRowOf reports whether session id is renamed in its row in window owner.
+func (a renameAsk) inRowOf(owner, id string) bool {
+	return a.InRow && a.Owner == owner && a.ID == id
+}
+
+// askRename renames a session in the window the user is in.
 func (m *model) askRename(id string) { m.askRenameIn(m.focusedWindow(), id) }
 
-// askRenameIn is askRename asking in the window owner. A tab that is no
-// session has no name to change, and a dialog already open there keeps what
-// has been typed.
+// askRenameIn is askRename in the window owner. A tab that is no session has
+// no name to change, and a session already being renamed there keeps what has
+// been typed.
 func (m *model) askRenameIn(owner, id string) {
-	if signal.Peek(m.overlays.RenameOpen) && signal.Peek(m.overlays.RenameOwner) == owner {
+	s, ok := m.session(id)
+	if !ok || owner == "" && !m.settings.onWorkspace() {
 		return
 	}
-	if s, ok := m.session(id); ok {
-		m.overlays.openRename(owner, id, s.GetName())
+	was := signal.Peek(m.overlays.Renaming)
+	ask := renameAsk{ID: id, Owner: owner, From: s.GetName(), InRow: m.showsAgentRow(owner, id)}
+	if was.ID == id && was.Owner == owner && was.InRow == ask.InRow {
+		return
 	}
+	if ask.InRow {
+		ask.From = sessionTitle(s, signal.Untrack(m.sessions.titles)[id])
+	}
+	m.overlays.openRename(ask)
+}
+
+// showsAgentRow reports whether window owner lists session id among its
+// agents, scrolled to or not.
+func (m *model) showsAgentRow(owner, id string) bool {
+	return signal.Untrack(func() bool {
+		if owner == "" {
+			return m.sidebarShown() && slices.Contains(m.listedAgents(), id)
+		}
+		sw := m.layout.spaceWindow(owner)
+		return sw != nil && signal.Get(sw.sidebarOpen) && slices.Contains(m.listedSpaceWindowAgents(sw), id)
+	})
+}
+
+// sidebarShown reports whether the main window's layout has the sidebar and
+// it is open.
+func (m *model) sidebarShown() bool {
+	doc := signal.Get(m.layout.ShownDoc)
+	if doc == nil || doc.Node(layoutdoc.SidebarNode) == nil {
+		return false
+	}
+	if standardPanels(doc.Root) {
+		return m.chrome.panelVisible(false)
+	}
+	return signal.Get(m.chrome.SidebarOpen)
 }
 
 // submitRename names the session the dialog is over; a blank name gives
 // it back its own.
 func (m *model) submitRename() {
-	id := m.overlays.renameTarget()
-	s, ok := m.session(id)
-	if !ok {
+	ask := signal.Peek(m.overlays.Renaming)
+	if _, ok := m.session(ask.ID); !ok {
 		m.overlays.closeRename()
 		return
 	}
-	name := strings.TrimSpace(signal.Peek(m.overlays.RenameText))
+	m.renameSession(ask.ID, signal.Peek(m.overlays.RenameText), func(err error) {
+		switch {
+		case signal.Peek(m.overlays.Renaming) != ask:
+		case err != nil:
+			signal.Set(m.overlays.RenameErr, err.Error())
+		default:
+			m.overlays.closeRename()
+		}
+	})
+}
+
+// renameSession has the session's daemon name it, then calls done.
+func (m *model) renameSession(id, name string, done func(error)) {
+	s, _ := m.session(id)
+	req := &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: strings.TrimSpace(name)}
 	signal.Async(func() (*protocol.SessionInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -53,14 +115,113 @@ func (m *model) submitRename() {
 		if err != nil {
 			return nil, err
 		}
-		return c.Rename(ctx, &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: name})
+		return c.Rename(ctx, req)
 	}, func(info *protocol.SessionInfo, err error) {
+		if err == nil {
+			m.editSession(id, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
+		}
+		done(err)
+	})
+}
+
+// commitRowRename ends ask, renamed in its row, with what was typed. The row
+// shows the new name at once, and the old one again if it was refused. A name
+// left as it was is not set, so that an automatic title stays one.
+func (m *model) commitRowRename(ask renameAsk, text string) {
+	if signal.Peek(m.overlays.Renaming) != ask {
+		return
+	}
+	m.overlays.closeRename()
+	name := strings.TrimSpace(text)
+	s, ok := m.session(ask.ID)
+	if !ok || name == ask.From {
+		return
+	}
+	old := s.GetName()
+	m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = name })
+	m.renameSession(ask.ID, name, func(err error) {
 		if err != nil {
-			signal.Set(m.overlays.RenameErr, err.Error())
-			return
+			m.editSession(ask.ID, func(s *protocol.SessionInfo) { s.Name = old })
+			m.toaster.Push(ui.Toast(T("Could not rename session"), err.Error()))
+		}
+	})
+}
+
+// leaveRowRename gives the keyboard back to the pane it was taken from.
+func (m *model) leaveRowRename(owner string) {
+	if sw := m.layout.spaceWindow(owner); sw != nil {
+		m.requestPaneKeyboardFocus(owner, sw.peekLayoutKey(), signal.Peek(sw.focusGroup))
+		return
+	}
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+}
+
+// renameField is the title of ask's row as a field, all of it selected:
+// Enter or leaving it names the session, and Escape does not.
+func renameField(m *model, ask renameAsk, compact bool) ggui.Widget {
+	input := widget.TextInput(m.overlays.RenameText).Name(T("Session name")).Key(ask).
+		Style(ggui.TextStyle{Size: pick(compact, 13.0, 13.5), Weight: pick(compact, ggui.WeightRegular, ggui.WeightMedium)})
+	input.Select(0, len(signal.Peek(m.overlays.RenameText)))
+	escape := func(ev ggui.KeyEvent) bool { return ev.Key == ggui.KeyEscape && plainKey(ev) }
+	input = m.bindKeymapTextInput(input, escape, func(ev ggui.KeyEvent) bool {
+		if ev.Kind != ggui.KeyPress || !escape(ev) {
+			return false
 		}
 		m.overlays.closeRename()
-		m.editSession(id, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
+		m.leaveRowRename(ask.Owner)
+		return true
+	}).
+		OnSubmit(func(text string) {
+			m.commitRowRename(ask, text)
+			m.leaveRowRename(ask.Owner)
+		}).
+		OnBlur(func(text string) { m.commitRowRename(ask, text) })
+	return widget.AutoFocus(input).Key(ask)
+}
+
+// renamingRow is the row around a renameField, padded as the button it
+// stands in for.
+func renamingRow(content ggui.Widget, pad float64) ggui.Widget {
+	return widget.Box(content).Pad(pad, 10).Fill(skin.SidebarSel).Radius(8)
+}
+
+// rowReveal scrolls a list to the row being renamed as it opens, which may
+// be out of sight.
+type rowReveal struct {
+	scroll widget.ScrollController
+	rect   ggui.Rect
+	foot   float64 // what covers the foot of the list
+	turn   int     // the renaming it last scrolled to
+}
+
+func (v *rowReveal) view(s *widget.ScrollWidget, foot float64) ggui.Widget {
+	v.foot = foot
+	s.Controller(&v.scroll)
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		return ggui.MeasureWidget(s, c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		v.rect = r
+		dst.Paint(s, r)
+	})
+}
+
+// row is w, the row renamed in turn.
+func (v *rowReveal) row(w ggui.Widget, turn int) ggui.Widget {
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		return ggui.MeasureWidget(w, c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.Paint(w, r)
+		if v.turn == turn {
+			return
+		}
+		v.turn = turn
+		above := v.rect.Origin.Y - r.Origin.Y
+		below := r.Origin.Y + r.Size.H - (v.rect.Origin.Y + v.rect.Size.H - v.foot)
+		if above > 0 {
+			v.scroll.JumpTo(v.scroll.Offset() - above)
+		} else if below > 0 {
+			v.scroll.JumpTo(v.scroll.Offset() + below)
+		}
 	})
 }
 
@@ -69,11 +230,12 @@ func renameDialog(m *model) ggui.Widget { return renameDialogFor(m, "") }
 // renameDialogFor is the rename dialog of the window owner, open only when
 // it was asked for there.
 func renameDialogFor(m *model, owner string) ggui.Widget {
+	inDialog := func(a renameAsk) bool { return a.ID != "" && !a.InRow && a.Owner == owner }
 	open := ggui.Bind(func(read ggui.Read) bool {
-		return read.Get(m.overlays.RenameOpen) && read.Get(m.overlays.RenameOwner) == owner
+		return inDialog(read.Get(m.overlays.Renaming))
 	}, func(turn ggui.UI, v bool) {
-		if !v && turn.Peek(m.overlays.RenameOwner) == owner {
-			turn.Set(m.overlays.RenameOpen, false)
+		if !v && inDialog(turn.Peek(m.overlays.Renaming)) {
+			turn.Set(m.overlays.Renaming, renameAsk{})
 		}
 	})
 	return nameDialog(nameAsk{
