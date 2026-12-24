@@ -2,6 +2,7 @@ package mdview
 
 import (
 	"bytes"
+	"unicode"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -33,6 +34,8 @@ func (n *drawnRule) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, 
 const minRuleDashes = 5
 
 // parseDrawnRule is the title of the rule line draws, "" for one without.
+// A line of nothing but box drawing is a rule only if it is all dashes:
+// `├──────` is a piece of a tree or a table.
 func parseDrawnRule(line []byte) (title string, ok bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) < 2 || line[0] != '`' || line[len(line)-1] != '`' {
@@ -43,7 +46,17 @@ func parseDrawnRule(line []byte) (title string, ok bool) {
 	if bytes.IndexByte(body, '`') >= 0 || len(body)-len(head) < minRuleDashes*len("─") {
 		return "", false
 	}
-	return string(bytes.TrimSpace(bytes.TrimLeft(head, "─"))), true
+	name := bytes.TrimFunc(head, func(r rune) bool { return r == '─' || unicode.IsSpace(r) })
+	if len(name) > 0 && bytes.IndexFunc(name, notBoxDrawing) < 0 {
+		return "", false
+	}
+	return string(name), true
+}
+
+// notBoxDrawing reports whether r is neither a space nor in Unicode's Box
+// Drawing block.
+func notBoxDrawing(r rune) bool {
+	return !unicode.IsSpace(r) && (r < '\u2500' || r > '\u257f')
 }
 
 type drawnRuleParser struct{}
