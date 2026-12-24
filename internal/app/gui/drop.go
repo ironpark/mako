@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -126,6 +128,30 @@ func dropOn(w ggui.Widget, over *ggui.StateValue[bool], moved func(pathDrag), dr
 	return out
 }
 
+// framed draws a frame around w, a whole chat or new session's tab, while
+// files are held over it: white in the dark theme, near black in the light.
+func framed(w ggui.Widget, over ggui.Readable[bool]) ggui.Widget {
+	return ggui.View(over, func(o bool) ggui.Widget { return surface.Widget(&dropFrame{child: w, over: o}) })
+}
+
+type dropFrame struct {
+	child  ggui.Widget
+	over   bool
+	border color.Color
+}
+
+func (f *dropFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	f.border = ggui.ResolveColor(skin.Fg, env)
+	return ggui.MeasureWidget(f.child, c, env)
+}
+
+func (f *dropFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(f.child, r)
+	if f.over {
+		dst.StrokeRoundRect(ggui.Rct(r.Origin.Add(ggui.Pt(4, 4)), ggui.Sz(r.Size.W-8, r.Size.H-8)), 8, 1.5, f.border)
+	}
+}
+
 // folderDrop makes w, a folder of the Files tab, take files: from the
 // desktop, copied in, and from the tab, moved in on the same node and
 // copied from another.
@@ -135,13 +161,13 @@ func folderDrop(m *model, w ggui.Widget, dir fileItem) ggui.Widget {
 
 // chatDrop makes w, session id's chat, take files dropped anywhere on it,
 // from the desktop or the Files tab: they go with the message being
-// written, whose box is lit while they are over the chat.
+// written. The whole chat is framed while they are over it.
 func chatDrop(m *model, id string, state *chatState, w ggui.Widget) ggui.Widget {
 	attach := func(paths []string) {
 		m.openAgent(id, "") // a subagent's conversation has no message box to show them
 		m.attachTo(id, paths)
 	}
-	return dropOn(w, state.dropOver, func(d pathDrag) { attach([]string{d.Path}) },
+	return dropOn(framed(w, state.dropOver), state.dropOver, func(d pathDrag) { attach([]string{d.Path}) },
 		func(paths []string) { m.handOver(id, paths, attach) })
 }
 

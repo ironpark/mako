@@ -60,6 +60,26 @@ func TestAFileDroppedOnAChatIsAttached(t *testing.T) {
 					signal.Set(state.agent, "a")
 					p.Frame()
 				}
+				field, typing := p.Semantics().Find(ggui.RoleTextField, T("Message"))
+				if typing {
+					p.Click(field.Rect.Center())
+					p.Text("look")
+				}
+				for _, held := range []bool{true, false} {
+					if p.DragEnd(); held {
+						p.DragOver(at)
+					}
+					p.Frame()
+					if signal.Peek(state.dropOver) != held {
+						t.Fatalf("framed %v with files held over it %v", !held, held)
+					}
+				}
+				if typing {
+					p.Text(" here")
+					if got := m.composerDraft("s"); got != "look here" {
+						t.Fatalf("draft %q after files were held over the chat", got)
+					}
+				}
 				p.DropPaths(at, shot)
 				if got := signal.Peek(state.attached); fell || !slices.Equal(got, []string{shot}) {
 					t.Fatalf("attached %q, fell through to the window: %v", got, fell)

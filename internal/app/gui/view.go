@@ -726,23 +726,15 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
 	content := widget.Column(rows...).Gap(gap).Stretch()
-	// Lit while files are over the chat, which takes them: see chatDrop.
-	var box ggui.Widget = ggui.View(state.dropOver, func(o bool) ggui.Widget {
-		var border color.Color = skin.Border
-		if o {
-			border = uitheme.Ring
-		}
-		if compact {
-			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(10).Pad(6, 8)
-		}
-		if docked {
-			if !o {
-				border = skin.BorderAccent
-			}
-			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(dockInner).Pad(10, 10, 8, 14)
-		}
-		return widget.Box(content).Fill(skin.Surface1).Border(1, border).Radius(composerRadius).Pad(12, 12, 8, 12)
-	})
+	var box ggui.Widget
+	switch {
+	case compact:
+		box = widget.Box(content).Fill(skin.Surface2).Border(1, skin.Border).Radius(10).Pad(6, 8)
+	case docked:
+		box = widget.Box(content).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(dockInner).Pad(10, 10, 8, 14)
+	default:
+		box = widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(12, 12, 8, 12)
+	}
 	if compact {
 		sonar := ggui.If(ggui.Derived(func(read ggui.Read) bool { return len(teamOf(m.sessions.list(), id)) == 0 }), func() ggui.Widget {
 			return sonarButton(m, id, state)

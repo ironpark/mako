@@ -2,7 +2,6 @@ package gui
 
 import (
 	"cmp"
-	"image/color"
 	"path"
 	"slices"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -143,7 +141,7 @@ func launchView(m *model, id string) ggui.Widget {
 	).Gap(12).Align(widget.AlignCenter))
 	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
 	// Files dropped anywhere on the tab go with the first prompt.
-	return dropOn(page, l.dropOver, func(d pathDrag) {
+	return dropOn(framed(page, l.dropOver), l.dropOver, func(d pathDrag) {
 		if !m.onThisMachine(d.Node) {
 			signal.Set(l.Err, T("Only files on this computer can be attached to a new session."))
 			return
@@ -406,9 +404,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()
-	box := ggui.View(l.dropOver, func(over bool) ggui.Widget {
-		return widget.Box(content).Fill(skin.Surface1).Border(1, pick[color.Color](over, uitheme.Ring, skin.Border)).Radius(composerRadius).Pad(8, 12, 8, 12)
-	})
+	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
 	return surface.Widget(&lane{child: widget.Box(widget.Column(suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
 }
 
