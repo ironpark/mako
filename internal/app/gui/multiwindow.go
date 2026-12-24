@@ -52,6 +52,7 @@ type spaceWindowState struct {
 	sidebarPage  *ggui.StateValue[string]
 	sidebarWidth *ggui.StateValue[float64]
 	sidebarSplit *ggui.StateValue[float64]
+	sidebarMenu  *ggui.StateValue[float64]
 	win          *ggui.Window
 	toaster      *toaster // notices over this window, such as a file trusted
 }
@@ -1234,6 +1235,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sidebarPage:  ggui.State(""),
 		sidebarWidth: ggui.State(float64(sidebarWidth)),
 		sidebarSplit: ggui.State(signal.Peek(m.Prefs).SidebarSplit),
+		sidebarMenu:  ggui.State(signal.Peek(m.Prefs).SidebarMenu),
 		toaster:      newToaster(),
 	}
 	m.layout.spaceWindows[spaceID] = sw
@@ -1708,17 +1710,9 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 }
 
 func spaceWindowSidebarGrip(sw *spaceWindowState) ggui.Widget {
-	hover := ggui.State(false)
-	handle := ggui.View(hover, func(h bool) ggui.Widget {
-		c := pick[color.Color](h, skin.Surface3, color.Transparent)
-		return widget.Box(widget.Center(widget.EmptyBox().Size(32, 3).Radius(1.5).Fill(c))).Height(8)
-	})
-	var from, start float64
-	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(sw.sidebarSplit) }).
-		OnDrag(func(ev ggui.PointerEvent) {
-			signal.Set(sw.sidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
-		})
+	return heightGrip(signal.Getter(sw.sidebarSplit), func(h float64) {
+		signal.Set(sw.sidebarSplit, min(max(h, minSidebarSplit), maxSidebarSplit))
+	}, nil)
 }
 
 func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {

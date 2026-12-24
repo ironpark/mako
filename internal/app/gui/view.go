@@ -301,9 +301,20 @@ func (b *sidebarBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // sidebarGrip is the divider between the sidebar's projects and its
-// agents, which drags to give either more room; its handle shows under the
-// pointer.
+// agents, which drags to give either more room.
 func sidebarGrip(m *model) ggui.Widget {
+	return heightGrip(signal.Getter(m.chrome.SidebarSplit), func(h float64) {
+		signal.Set(m.chrome.SidebarSplit, min(max(h, minSidebarSplit), maxSidebarSplit))
+	}, func() {
+		h := signal.Peek(m.chrome.SidebarSplit)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+	})
+}
+
+// heightGrip is a divider that drags to set the height of what is over it,
+// height when the drag starts; done, if any, follows the drag. Its handle
+// shows under the pointer.
+func heightGrip(height func() float64, set func(float64), done func()) ggui.Widget {
 	hover := ggui.State(false)
 	handle := ggui.View(hover, func(h bool) ggui.Widget {
 		c := pick[color.Color](h, skin.Surface3, color.Transparent)
@@ -311,13 +322,12 @@ func sidebarGrip(m *model) ggui.Widget {
 	})
 	var from, start float64
 	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(m.chrome.SidebarSplit) }).
-		OnDrag(func(ev ggui.PointerEvent) {
-			signal.Set(m.chrome.SidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
-		}).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, height() }).
+		OnDrag(func(ev ggui.PointerEvent) { set(start + ev.Pos.Y - from) }).
 		OnUp(func(ggui.PointerEvent) {
-			h := signal.Peek(m.chrome.SidebarSplit)
-			signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+			if done != nil {
+				done()
+			}
 		})
 }
 

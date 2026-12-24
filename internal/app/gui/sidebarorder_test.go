@@ -139,3 +139,70 @@ func TestSidebarPageDragsToTheEnd(t *testing.T) {
 		}
 	}
 }
+
+// The divider under a menu that scrolls drags to give the pages more room,
+// no more than they fill, and leaves the projects and agents theirs.
+func TestSidebarMenuDragsTaller(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(m.shutdown)
+	var list []*protocol.PluginInfo
+	for i := range 9 {
+		id := fmt.Sprintf("p%d", i)
+		list = append(list, sidebarPlugin(id, id))
+	}
+	m.setPlugins(list)
+	probe := func(h float64) (*ggui.Probe, func() float64) {
+		p := ggui.ProbeBuilder(func() ggui.Widget { return sidebar(m) }, ggui.Sz(272, h))
+		t.Cleanup(p.Close)
+		menu := func() float64 {
+			for range 3 {
+				p.Frame()
+			}
+			f, ok := p.Semantics().Find(ggui.RoleButton, T("Needs you"))
+			if !ok {
+				t.Fatalf("no menu:\n%s", p.Semantics().String())
+			}
+			// The divider is the first place under the menu to set the resize cursor.
+			for y := f.Rect.Origin.Y; y < h; y++ {
+				if p.Move(ggui.Pt(136, y)); p.Cursor() == ggui.CursorShapeNSResize {
+					return y
+				}
+			}
+			t.Fatal("no divider under the menu")
+			return 0
+		}
+		return p, menu
+	}
+	p, divider := probe(1000)
+	drag := func(by float64) {
+		from := ggui.Pt(136, divider()+3)
+		p.Press(from)
+		p.Move(from.Add(ggui.Pt(0, by)))
+		p.Frame()
+		p.Release(from.Add(ggui.Pt(0, by)))
+	}
+	start := divider()
+	drag(60)
+	if got := divider() - start; got != 60 {
+		t.Fatalf("dragged 60 down, the divider moved %v", got)
+	}
+	if got := signal.Peek(m.Prefs).SidebarMenu; got != sidebarMenu+60 {
+		t.Fatalf("kept %v, want %v", got, sidebarMenu+60)
+	}
+	drag(600)
+	full := divider()
+	drag(-40)
+	if got := full - divider(); got != 40 {
+		t.Fatalf("dragged 40 up from the pages' full height, the divider moved %v", got)
+	}
+	drag(600)
+	_, short := probe(560)
+	if at := short(); at >= full || 560-at < minSidebarSplit+minSidebarAgents {
+		t.Fatalf("in a short window the divider is at %v, of %v in a tall one", at, full)
+	}
+	drag(-600)
+	if got := signal.Peek(m.Prefs).SidebarMenu; got != minSidebarMenu {
+		t.Fatalf("dragged shut, kept %v, want %v", got, minSidebarMenu)
+	}
+}

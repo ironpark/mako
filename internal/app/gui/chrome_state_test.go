@@ -7,7 +7,7 @@ import (
 )
 
 func TestChromeStateScopeAndReveal(t *testing.T) {
-	c := newChromeState(nil, 240)
+	c := newChromeState(nil, 240, sidebarMenu)
 
 	// Nil-safe height defaults when prefsSig is nil.
 	if got := signal.Peek(c.headerHeightVal()); got != float64(headerHeight) {
@@ -60,7 +60,7 @@ func TestChromeStateScopeAndReveal(t *testing.T) {
 }
 
 func TestChromeStateTrayQuitAndShortcut(t *testing.T) {
-	c := newChromeState(nil, 200)
+	c := newChromeState(nil, 200, sidebarMenu)
 
 	// Close-to-tray honors quitAsked once and never hides while quitting.
 	if !c.consumeCloseToTray(true, true) {

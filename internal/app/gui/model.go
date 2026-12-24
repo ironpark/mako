@@ -236,7 +236,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		fontLoader:    newFontLoader(),
 		settings:      newSettingsState(cfg),
 		overlays:      newOverlayState(),
-		chrome:        newChromeState(prefsSig, p.SidebarSplit),
+		chrome:        newChromeState(prefsSig, p.SidebarSplit, p.SidebarMenu),
 		pickers:       newPickerState(),
 		ext:           newExtState(cfg),
 		plugins:       newPluginsState(),
