@@ -772,6 +772,7 @@ func (s *sessionViewState) tabHosts(x sessionIndex, tabs []string) map[string]st
 func (s *sessionViewState) clearTransientLifecycle() {
 	clear(s.opened)
 	s.closed = nil
+	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
 	clear(s.subagentParents)
 }

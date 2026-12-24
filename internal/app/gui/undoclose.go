@@ -162,6 +162,9 @@ func (k *heldKey) press(now time.Time) (fresh, maybe bool) {
 // down, it brings back one session and not all of them.
 func (m *model) pressReopenSession() {
 	key := &m.sessions.undoKey
+	if !key.reopening && !m.takesUndoClose() {
+		return
+	}
 	key.reopening = true
 	fresh, maybe := key.press(shortcutStateOf(m).now())
 	switch n := key.n; {
@@ -184,7 +187,7 @@ func (m *model) pressReopenSession() {
 // the program just started. Any other key ends this.
 func (m *model) continuesUndoClose(ev ggui.KeyEvent) bool {
 	key := &m.sessions.undoKey
-	if !key.reopening || isModifierKey(ev.Key) {
+	if !key.reopening || ev.Kind != ggui.KeyPress || isModifierKey(ev.Key) {
 		return false
 	}
 	chord, err := ggui.ParseChord(shortcutChordOf(signal.Peek(m.Prefs), reopenSessionAction))

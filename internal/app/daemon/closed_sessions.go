@@ -35,6 +35,9 @@ func (c *closedSessions) index(id string) int {
 func (c *closedSessions) add(s closedSession) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if i := c.index(s.rec.ID); i >= 0 {
+		c.list = slices.Delete(c.list, i, i+1)
+	}
 	c.list = append(c.list, s)
 	if over := len(c.list) - maxClosedSessions; over > 0 {
 		c.list = slices.Delete(c.list, 0, over)
