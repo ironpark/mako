@@ -790,6 +790,39 @@ func TestAutoNameSessionsDocumentAndMerge(t *testing.T) {
 	}
 }
 
+func TestAdaptiveTitlesDocumentAndMerge(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	res, err := Edit(EditOptions{}, func(doc *Document) (MergeReport, error) {
+		var rep MergeReport
+		doc.Config.AdaptiveTitles = MergeAdaptiveTitles(false, true, false, &rep)
+		doc.MarkSection("adaptive_titles")
+		return rep, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit adaptive_titles: %v", err)
+	}
+	if !res.Changed || !res.Saved.AdaptiveTitles {
+		t.Fatalf("expected AdaptiveTitles=true, got changed=%v saved=%+v", res.Changed, res.Saved)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !loaded.AdaptiveTitles {
+		t.Fatal("expected reloaded AdaptiveTitles=true")
+	}
+
+	var rep MergeReport
+	if got := MergeAdaptiveTitles(false, false, true, &rep); !got || !rep.Empty() {
+		t.Fatalf("unchanged ours should keep theirs=true cleanly: got=%v rep=%+v", got, rep)
+	}
+	if got := MergeAdaptiveTitles(true, false, false, &rep); got || !rep.Empty() {
+		t.Fatalf("converged false should keep false without conflict: got=%v rep=%+v", got, rep)
+	}
+}
+
 func TestAgentMCPModeDocumentAndMerge(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MAKO_HOME", dir)

@@ -73,6 +73,9 @@ func (*Agent) WithPermission(l *agent.Launch, mode string) {
 // one-shot print mode.
 func (*Agent) SupportsNoToolsOneShot() bool { return true }
 
+// FastOneShotModel returns Claude Code's fast low-cost model for utility tasks.
+func (*Agent) FastOneShotModel() string { return "haiku" }
+
 // filterClaudeNoToolsArgs validates and rebuilds cmd in a SINGLE pass for a
 // zero-tool one-shot run using an explicit allowlist of safe read-only
 // inference options, collecting all --settings operands directly (omitted from

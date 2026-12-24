@@ -696,6 +696,11 @@ func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
 	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
 }
 
+// MergeAdaptiveTitles merges AdaptiveTitles three ways.
+func MergeAdaptiveTitles(base, ours, theirs bool, rep *MergeReport) bool {
+	return MergeScalar("adaptive_titles", base, ours, theirs, eqBool, rep)
+}
+
 func normMCPMode(raw string) string {
 	norm, err := agentspec.NormalizeMCPMode(raw)
 	if err != nil {

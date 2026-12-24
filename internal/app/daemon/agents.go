@@ -446,6 +446,7 @@ func (d *Daemon) followed() followedConfig {
 	}
 	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
 	reloaded := false
+	autoNameChanged := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
 		if err != nil {
@@ -472,11 +473,13 @@ func (d *Daemon) followed() followedConfig {
 								d.log.Warn("invalid limits in config; retaining previous limits", "path", f.path, "err", lerr)
 								file.Limits = f.limits
 							}
+							prevAutoName, prevAdaptive := f.autoNameSessions, f.adaptiveTitles
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
 							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, agentMCPMode: f.agentMCPMode}
 							reloaded = true
+							autoNameChanged = f.autoNameSessions != prevAutoName || f.adaptiveTitles != prevAdaptive
 							d.log.Info("configuration reloaded", "path", f.path)
 						}
 					}
@@ -491,6 +494,9 @@ func (d *Daemon) followed() followedConfig {
 	f.mu.Unlock()
 	if reloaded {
 		d.onConfigReloaded()
+		if autoNameChanged {
+			d.syncProjectAgents()
+		}
 	}
 	return now
 }

@@ -26,11 +26,13 @@ import (
 // setAdaptiveTitles saves whether this node's daemon keeps automatic thread
 // titles on the current topic.
 func (m *model) setAdaptiveTitles(on bool) {
+	base := m.cfg.AdaptiveTitles
 	signal.Set(m.settings.AdaptiveTitles, on)
 	m.editConfig("adaptive_titles", func(doc *config.Document) (config.MergeReport, error) {
-		doc.Config.AdaptiveTitles = on
+		var rep config.MergeReport
+		doc.Config.AdaptiveTitles = config.MergeAdaptiveTitles(base, on, doc.Config.AdaptiveTitles, &rep)
 		doc.MarkSection("adaptive_titles")
-		return config.MergeReport{}, nil
+		return rep, nil
 	}, func(dst, saved *config.Config) { dst.AdaptiveTitles = saved.AdaptiveTitles }, nil)
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,8 +76,10 @@ func TestAdaptiveTitlesAskClaudeWithoutATextModel(t *testing.T) {
 		t.Skip("the fake agent is a shell script")
 	}
 	isolateAutoNameTestEnv(t)
+	projectDir := t.TempDir()
+	cwdFile := filepath.Join(t.TempDir(), "cwd.txt")
 	claude := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\ncase \"$(cat)\" in *'Latest message:'*'boil eggs'*) echo 'Boiling eggs';; *) echo 'Centering a div';; esac\n"
+	script := "#!/bin/sh\npwd > '" + cwdFile + "'\ncase \"$(cat)\" in *'Latest message:'*'boil eggs'*) echo 'Boiling eggs';; *) echo 'Centering a div';; esac\n"
 	if err := os.WriteFile(claude, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +92,7 @@ func TestAdaptiveTitlesAskClaudeWithoutATextModel(t *testing.T) {
 	}
 	d := New(cfg, nil)
 	d.ctx = t.Context()
-	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "plain", Project: t.TempDir()})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "plain", Project: projectDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +109,13 @@ func TestAdaptiveTitlesAskClaudeWithoutATextModel(t *testing.T) {
 				t.Fatalf("after %q Name = %q, want %q", step.prompt, s.Info().GetName(), step.want)
 			}
 		}
+	}
+	gotCWD, err := os.ReadFile(cwdFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(gotCWD)) == projectDir {
+		t.Fatalf("claude title fallback ran inside session project dir %q instead of isolated empty dir", projectDir)
 	}
 }
 
@@ -140,9 +150,113 @@ func TestPromptCarriesTopic(t *testing.T) {
 		"/Users/me/app.go does not compile": true,
 		"로그인 오류 수정":                         true,
 		"أصلح صفحة الدخول":                  true,
+		"진행":                                false,
+		"응, 계속해줘!":                          false,
+		"네 좋아요":                             false,
+		"진행 중인 로그인 버그 수정":                   true,
 	} {
 		if got := promptCarriesTopic(prompt); got != want {
 			t.Errorf("promptCarriesTopic(%q) = %v, want %v", prompt, got, want)
 		}
+	}
+}
+
+func TestAdaptiveTitlesCancelsSupersededAndUsesCAS(t *testing.T) {
+	isolateAutoNameTestEnv(t)
+	firstStarted := make(chan struct{}, 1)
+	firstCanceled := make(chan struct{}, 1)
+	var reqNum atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		n := reqNum.Add(1)
+		if n == 1 {
+			firstStarted <- struct{}{}
+			<-r.Context().Done()
+			firstCanceled <- struct{}{}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"Second topic title"}}]}`))
+	}))
+	defer srv.Close()
+	defer srv.CloseClientConnections()
+
+	cfg := config.Default()
+	cfg.P2P.Disabled = true
+	cfg.AdaptiveTitles = true
+	cfg.TextModel = config.TextModel{Provider: textgen.ProviderOpenAICompatible, BaseURL: srv.URL + "/v1", Model: "mini"}
+	cfg.Agents = map[string]agentspec.Agent{"plain": {Command: []string{"/bin/sh", "-c", "sleep 30"}}}
+	d := New(cfg, nil)
+	d.ctx = t.Context()
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "plain", Project: t.TempDir(), Prompt: "First topic prompt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Unnamed session immediately receives deterministic fallback while request 1 runs.
+	if got := s.Info().GetName(); got != "First topic prompt" {
+		t.Fatalf("immediate fallback Name = %q, want %q", got, "First topic prompt")
+	}
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first adaptive title request never started")
+	}
+
+	// Sending a second prompt cancels request 1 and applies request 2's title.
+	if err := d.sendToSession(t.Context(), s, "Switch to second topic completely", []byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("superseded adaptive title request was not cancelled")
+	}
+	for end := time.Now().Add(3 * time.Second); s.Info().GetName() != "Second topic title"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("Name = %q, want %q", s.Info().GetName(), "Second topic title")
+		}
+	}
+}
+
+func TestAdaptiveTitlesCASPreservesConcurrentAutoRename(t *testing.T) {
+	isolateAutoNameTestEnv(t)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"Stale LLM title"}}]}`))
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.P2P.Disabled = true
+	cfg.AdaptiveTitles = true
+	cfg.TextModel = config.TextModel{Provider: textgen.ProviderOpenAICompatible, BaseURL: srv.URL + "/v1", Model: "mini"}
+	cfg.Agents = map[string]agentspec.Agent{"plain": {Command: []string{"/bin/sh", "-c", "sleep 30"}}}
+	d := New(cfg, nil)
+	d.ctx = t.Context()
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "plain", Project: t.TempDir(), Prompt: "Initial task prompt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("adaptive title request never started")
+	}
+	// Simulate concurrent auto-rename (e.g. MCP rename_session) while LLM call is in flight.
+	if !d.setAutoSessionNameIfAllowed(s.ID(), "Agent chosen title", "Initial task prompt") {
+		t.Fatal("concurrent auto-rename failed")
+	}
+	close(release)
+	time.Sleep(150 * time.Millisecond)
+	if got := s.Info().GetName(); got != "Agent chosen title" {
+		t.Fatalf("stale adaptive title overwrote concurrent auto-rename: got %q, want %q", got, "Agent chosen title")
 	}
 }

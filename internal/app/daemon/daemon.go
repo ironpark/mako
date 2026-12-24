@@ -177,9 +177,11 @@ type Daemon struct {
 	plugins       *plugin.Manager       // the node's plugins; see plugins.go
 	pluginsDir    string                // the folder they are read from
 	store         *store.Store          // the registries the plugins are installed from; see pluginstore.go
-	// titleLatest holds the ticket of each session's newest prompt to title.
-	titleTickets     atomic.Uint64
-	titleLatest      sync.Map
+	// titleJobs tracks each session's in-flight adaptive title refresh so a
+	// newer prompt cancels the superseded call before starting its own.
+	titleMu          sync.Mutex
+	titleTickets     uint64
+	titleJobs        map[string]adaptiveTitleJob
 	decisionsMu      sync.Mutex
 	textModelSetMu   sync.Mutex              // serializes SetTextModel vault + config transitions
 	vault            *providervault.Vault    // shared provider API key vault; see decisions.go

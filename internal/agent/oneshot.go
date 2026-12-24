@@ -43,6 +43,13 @@ type NoToolsOneShot interface {
 	SupportsNoToolsOneShot() bool
 }
 
+// FastOneShotModel is an optional capability implemented by OneShot drivers
+// that provide a fast, low-cost model identifier for background utility tasks
+// such as automatic session titling.
+type FastOneShotModel interface {
+	FastOneShotModel() string
+}
+
 // SideQuestionOneShot prepares a tool-free side question using the active
 // session's model and effort without adding to its transcript.
 type SideQuestionOneShot interface {
