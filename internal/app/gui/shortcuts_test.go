@@ -45,6 +45,8 @@ func newShortcutsProbe(t *testing.T, m *model) *ggui.Probe {
 // if it is below the fold, and taps it.
 func tapInSettings(t *testing.T, p *ggui.Probe, label string) {
 	t.Helper()
+	p.ScrollPixels(ggui.Pt(640, 400), ggui.Pt(0, 1e5), ggui.Mods{}) // from the top
+	p.Frame()
 	for range 50 {
 		if r, ok := p.Find(label); ok && r.Rect.Size.W > 0 && r.Rect.Size.H > 0 {
 			p.Tap(label)
@@ -54,6 +56,28 @@ func tapInSettings(t *testing.T, p *ggui.Probe, label string) {
 		p.Frame()
 	}
 	t.Fatalf("%q does not scroll into view", label)
+}
+
+// Every shortcut is on the page once, whichever heading it is under.
+func TestEveryShortcutIsListedOnce(t *testing.T) {
+	listed := map[string]int{}
+	for _, specs := range [][]shortcutSpec{
+		specsOf(shortcutGroups.sessions), specsOf(shortcutGroups.waiting), specsOf(shortcutGroups.files), otherShortcuts(true), otherShortcuts(false),
+	} {
+		for _, spec := range specs {
+			listed[spec.ID]++
+		}
+	}
+	for _, spec := range shortcutList {
+		if n := listed[spec.ID]; n != 1 {
+			t.Errorf("%s is listed %d times", spec.ID, n)
+		}
+	}
+	for _, id := range slices.Concat(shortcutGroups.sessions, shortcutGroups.waiting, shortcutGroups.files) {
+		if _, ok := shortcutByID(id); !ok {
+			t.Errorf("a group lists %s, which is no shortcut", id)
+		}
+	}
 }
 
 func TestShortcutsPrefsPersistenceAndNormalize(t *testing.T) {
@@ -245,7 +269,7 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	m.setShortcut("toggle_sidebar", "cmd+shift+b")
 	m.setShortcut("toggle_details", "cmd+shift+e")
 	p.Frame()
-	p.Tap(T("Reset all to defaults"))
+	tapInSettings(t, p, T("Reset all to defaults"))
 	if len(signal.Peek(m.Prefs).Shortcuts) != 0 {
 		t.Fatalf("Reset all to defaults left overrides: %#v", signal.Peek(m.Prefs).Shortcuts)
 	}
@@ -728,7 +752,7 @@ func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 		return pr.normalized()
 	})
 	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "shortcuts")
+	signal.Set(m.settings.Section, "sequences")
 	p := newShortcutsProbe(t, m)
 
 	for _, wantText := range []string{
@@ -1651,6 +1675,7 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 
 	// 5. Korean localization of conflict descriptions in `keymapBindingRow`:
 	// verify Korean strings render instead of raw English "shadows ..." / "duplicate of ...".
+	signal.Set(m.settings.Section, "sequences")
 	i18n.Set("ko")
 	t.Cleanup(func() { i18n.Set("en") })
 	signal.Update(m.Prefs, func(pr prefs) prefs {

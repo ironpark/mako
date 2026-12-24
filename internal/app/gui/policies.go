@@ -376,5 +376,23 @@ func permissionSettings(m *model) ggui.Widget {
 		)),
 		section(T("Rules"), rulesSection),
 		auditSection,
+		section(T("Set elsewhere"), ggui.View(signal.Derived(func() bool { return settingsHasPlugins(m) }), func(plugins bool) ggui.Widget {
+			rows := []ggui.Widget{
+				row(T("How an agent starts"), T("Its permission mode, its sandbox, and whether other agents and meta prompts may start it."), settingsLink(m, "agents")),
+				row(T("What agents have in the browser"), T("Whether the tabs they open get your sign-ins and your extensions."), settingsLink(m, "browser")),
+				row(T("Which devices may use this computer"), T("The computers and phones you have let in, and those asking to be."), settingsLink(m, "devices")),
+			}
+			if plugins {
+				rows = append(rows, row(T("What a plugin may do"), T("Each asks for what it needs, and runs once you allow it."), settingsLink(m, pluginsSection)))
+			}
+			return card(rows...)
+		})),
 	)
+}
+
+// settingsLink opens the page that has section id, which it names.
+func settingsLink(m *model, id string) ggui.Widget {
+	page, _ := settingsPageOf(id)
+	return ui.ButtonWith(widget.Row(widget.Text(T(page.label)).Size(13), icon("chevron-right").Size(14).Color(skin.Muted)).Gap(4).Align(widget.AlignCenter),
+		func(ggui.UI) { m.settings.show(id, "") }).Outline().Name(Tf("Open %s", T(page.label)))
 }

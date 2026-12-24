@@ -161,6 +161,10 @@ func settingsContent(m *model, id string) ggui.Widget {
 		return browserSettings(m)
 	case "shortcuts":
 		return shortcutsSettings(m)
+	case "terminalkeys":
+		return terminalKeysSettings()
+	case "sequences":
+		return keySequencesSettings(m)
 	case "spaces":
 		return spacesSettings(m)
 	case "agents":

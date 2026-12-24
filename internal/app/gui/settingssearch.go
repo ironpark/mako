@@ -13,9 +13,10 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// The settings are searched through settingsIndex, every setting's title
+// The settings are searched through settingsEntries: settingsIndex, every setting's title
 // and hint as its section's page writes them, read from this package's
-// source by TestSettingsIndexIsCurrent, beside the sections' own names.
+// source by TestSettingsIndexIsCurrent, and the shortcuts, beside the
+// sections' own names.
 
 // settingsEntry is a setting in the index, its words in English: the
 // section that shows it, the heading it is under there, and its title and
@@ -23,6 +24,16 @@ import (
 type settingsEntry struct {
 	Section, Heading, Title, Hint string
 }
+
+// settingsEntries are the settings to search: those of the index, and each
+// shortcut, which its own list names.
+var settingsEntries = func() []settingsEntry {
+	out := slices.Clone(settingsIndex)
+	for _, spec := range shortcutList {
+		out = append(out, settingsEntry{Section: "shortcuts", Title: spec.Action})
+	}
+	return out
+}()
 
 // settingsHit is a setting a search found, in the window's language.
 type settingsHit struct {
@@ -83,7 +94,7 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 			consider(settingsEntry{Section: id}, label[id])
 		}
 	}
-	for _, e := range settingsIndex {
+	for _, e := range settingsEntries {
 		if !shown[e.Section] {
 			continue
 		}

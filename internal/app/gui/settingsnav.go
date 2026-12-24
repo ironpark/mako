@@ -48,7 +48,11 @@ var settingsNav = []settingsGroup{
 			{"avatars", "Avatars", "smile", ""},
 		}},
 		{"Browser", "globe", "The browser inside Mako, and what agents can see through it.", single("browser")},
-		{"Shortcuts", "keyboard", "Click a shortcut to change it. Every other key goes to the terminal.", single("shortcuts")},
+		{"Shortcuts", "keyboard", "The keys Mako takes. Every other goes to the terminal.", []settingsSection{
+			{"shortcuts", "Mako", "keyboard", "Click a shortcut to change it. Every other key goes to the terminal."},
+			{"terminalkeys", "Terminal", "square-terminal", "How text is selected, copied and pasted in a terminal."},
+			{"sequences", "Sequences & modes", "list", "Keys pressed one after another, and sets of keys that hold until you leave them, as gui.json has them."},
+		}},
 		{"Spaces", "layout-grid", "Groups of projects in the sidebar, in the order you swipe through them.", single("spaces")},
 	}},
 	{title: "AI", pages: []settingsPage{

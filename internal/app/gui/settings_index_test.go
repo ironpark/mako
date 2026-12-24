@@ -232,7 +232,7 @@ func TestTheSettingsIndexCoversTheSections(t *testing.T) {
 		}
 	}
 	has := map[string]int{}
-	for _, e := range settingsIndex {
+	for _, e := range settingsEntries {
 		if !slices.Contains(ids, e.Section) {
 			t.Errorf("an entry of section %q, which the sidebar does not list", e.Section)
 		}
