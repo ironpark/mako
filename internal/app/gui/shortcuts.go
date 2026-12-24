@@ -752,6 +752,9 @@ func (m *model) yieldKeyToKeymapFor(owner string, ev ggui.KeyEvent) bool {
 	if m.isRecordingShortcut() {
 		return false
 	}
+	if owner == "" && m.continuesUndoClose(ev) {
+		return true
+	}
 	ch, ok := keymapChordFromKeyEvent(ev)
 	if !ok {
 		return false
@@ -804,6 +807,9 @@ func (m *model) bindKeymapTextInput(input *widget.TextInputWidget, claim, onKey 
 		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
 			if m != nil && input.ClaimsChord(ev) && m.interceptKeymapFromWidget(ev) {
+				return true
+			}
+			if m != nil && m.undoCloseFromTextInput(input, ev) {
 				return true
 			}
 			return onKey != nil && onKey(ev)
@@ -878,6 +884,10 @@ func (m *model) bindHostKeymap(host ggui.Host, owner string, primaryIDs []string
 func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLookup func(string) func(), ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress || m.isRecordingShortcut() {
 		return false
+	}
+	if owner == "" && m.continuesUndoClose(ev) {
+		m.pressReopenSession()
+		return true
 	}
 	if actionLookup == nil {
 		actionLookup = m.shortcutAction
@@ -1080,6 +1090,9 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	}
 	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts)+len(fileChords))
 	for _, id := range primaryIDs {
+		if id == reopenSessionAction && !m.takesUndoClose() {
+			continue
+		}
 		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
 		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) || fileChords.has(seq) {
@@ -1250,6 +1263,8 @@ func (m *model) shortcutAction(id string) func() {
 				m.askKill(id)
 			}
 		}
+	case reopenSessionAction:
+		return m.pressReopenSession
 	case "save_file":
 		return m.saveSelected
 	case "command_palette":

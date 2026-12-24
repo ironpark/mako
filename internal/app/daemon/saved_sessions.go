@@ -1119,7 +1119,13 @@ func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) err
 	return errors.Join(errs...)
 }
 
-func (d *Daemon) closeSession(id string) error {
+func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id, false) }
+
+// closeReopenable is closeSession for a close the user asked for, which
+// reopenSession can undo.
+func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
+
+func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1213,9 +1219,17 @@ func (d *Daemon) closeSession(id string) error {
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}
-	_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+	var closed closedSession
+	if reopenable {
+		closed, reopenable = d.closedCopy(id, s)
+	}
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
-	})
+	}); err != nil {
+		d.log.Warn("closed session not deleted from the store", "session", id, "err", err)
+	} else if reopenable {
+		d.closed.add(closed)
+	}
 	d.deleteSessionRequestEnv(id)
 	if live {
 		d.sessions.remove(id)
@@ -1353,7 +1367,8 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	return proto.CloneOf(stoppedInfo), nil
 }
 
-// resumeSession restarts an exited or stopped session in place under LeaseResume.
+// resumeSession restarts an exited or stopped session in place under
+// LeaseResume. One that closed meanwhile stays closed; see reopenSession.
 func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session, error) {
 	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseResume)
 	if err != nil {

@@ -324,8 +324,13 @@ func (m *model) togglePinScope(k scopeKey) {
 
 // spaceSections are the project sections of space i, by name.
 func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
+	return m.spaceSectionsOf(st, i, m.sessions.list())
+}
+
+// spaceSectionsOf is spaceSections of sessions in place of those known.
+func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.SessionInfo) []sessionGroup {
 	p := m.spaces()
-	return p.spaceGroups(i, groupProjects(m.sessions.list(), m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names))
+	return p.spaceGroups(i, groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names))
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list

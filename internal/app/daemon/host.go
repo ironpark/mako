@@ -87,8 +87,9 @@ type hostHub struct {
 	n      uint64 // the events numbered this run
 	hosts  map[string]*sessionHost
 	drafts map[string]*protocol.HostDraft
-	// closed are the sessions closed for good, which no host is started
-	// for again; stopped, once the daemon stops, none is.
+	// closed are the sessions closed, which no host is started for: true
+	// while they are, false once reopened, when only the instances closed
+	// before are refused. stopped, once the daemon stops, none is started.
 	closed  map[string]bool
 	stopped bool
 	path    string      // host.json, "" before load
@@ -314,7 +315,7 @@ func (d *Daemon) host(ctx context.Context, s *session.Session) (*sessionHost, fu
 	hub := &d.hosts
 	for {
 		hub.mu.Lock()
-		if hub.stopped || hub.closed[s.ID()] {
+		if hub.refusesLocked(s) {
 			hub.mu.Unlock()
 			return nil, nil, errHostClosed
 		}
@@ -394,8 +395,23 @@ func (h *sessionHost) let() {
 	h.lingerLocked()
 }
 
-// forgetHost stops session id's host, as the session closes for good,
-// drops its draft, and starts it no other.
+// refusesLocked reports whether no host is to be started for s.
+func (hub *hostHub) refusesLocked(s *session.Session) bool {
+	closed, before := hub.closed[s.ID()]
+	return hub.stopped || closed || before && s.CloseRequested()
+}
+
+// reopen has hosts started again for session id, brought back after its close.
+func (hub *hostHub) reopen(id string) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if hub.closed[id] {
+		hub.closed[id] = false
+	}
+}
+
+// forgetHost stops session id's host, as the session closes, drops its
+// draft, and starts it no other unless the session is reopened.
 func (d *Daemon) forgetHost(id string) {
 	hub := &d.hosts
 	hub.mu.Lock()

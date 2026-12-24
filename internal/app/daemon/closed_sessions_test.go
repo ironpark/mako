@@ -1,0 +1,193 @@
+//go:build unix
+
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// closedRig is a daemon whose claude notes each start, with its environment's
+// UNDO_TEST and its arguments, in the file starts.
+func closedRig(t *testing.T) (d *Daemon, project, starts string) {
+	t.Helper()
+	home, bin := t.TempDir(), t.TempDir()
+	project, starts = filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "starts")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	script := "#!/bin/sh\n" +
+		"for a in \"$@\"; do case \"$a\" in --help|-h|--version) exit 0;; esac; done\n" +
+		"echo \"$UNDO_TEST $*\" >> " + starts + "\n" +
+		"exec cat\n"
+	claude := filepath.Join(bin, "claude")
+	if err := os.WriteFile(claude, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d = meshDaemonPrepared(t, "undo", func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{"claude": {Command: []string{claude}}}
+	}, func(d *Daemon) { d.mcp = nil })
+	return d, project, starts
+}
+
+func TestReopenBringsBackClosedSession(t *testing.T) {
+	d, project, starts := closedRig(t)
+	c := dialDaemon(t, d)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "claude", Project: project, Name: "Mine", Env: map[string]string{"UNDO_TEST": "kept"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, conversation := s.ID(), s.Info().GetConversationId()
+	if conversation == "" {
+		t.Fatal("no conversation ID")
+	}
+	s.SetTitle("Fixing the build")
+	startsIn(t, starts, 1)
+
+	if err := c.Kill(t.Context(), &protocol.CloseSession{SessionId: id, Reopenable: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.savedRecord(id); ok || len(d.listSessions()) != 0 {
+		t.Fatal("the closed session is still listed")
+	}
+	// A resume that waited for the close does not undo it.
+	if _, err := c.Resume(t.Context(), &protocol.ResumeSession{SessionId: id}); err == nil {
+		t.Fatal("a plain resume brought the closed session back")
+	}
+
+	got, err := c.Resume(t.Context(), &protocol.ResumeSession{SessionId: id, Reopen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetId() != id || got.GetState() != protocol.StateRunning || got.GetProject() != s.Info().GetProject() ||
+		got.GetName() != "Mine" || got.GetTitle() != "Fixing the build" || got.GetConversationId() != conversation {
+		t.Fatalf("brought back as %+v", got)
+	}
+	if line := startsIn(t, starts, 2)[1]; !strings.Contains(line, conversation) || !strings.HasPrefix(line, "kept ") {
+		t.Fatalf("started again as %q, want conversation %q and its environment", line, conversation)
+	}
+	if _, ok := d.savedRecord(id); !ok {
+		t.Fatal("the session brought back is not saved")
+	}
+
+	// Its host serves it, and not a caller that still holds the closed one.
+	if _, _, err := d.host(t.Context(), s); err != errHostClosed {
+		t.Fatalf("a host for the instance closed: %v", err)
+	}
+	desk := followHost(t, c, &protocol.SubscribeSession{SessionId: id, ClientId: "desk"}, nil)
+	desk.until("the session", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == id })
+	act(t, c, &protocol.SessionAction{SessionId: id, ClientId: "desk", ClientSeq: 1, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "And the tests"}}})
+	desk.until("the draft", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "And the tests" })
+
+	// Closed again it comes back again, asked twice it is the same one, and a
+	// session never closed does not.
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	again, err := d.reopenSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same, err := d.reopenSession(t.Context(), id); err != nil || same != again {
+		t.Fatalf("reopened twice: %v", err)
+	}
+	if _, err := c.Resume(t.Context(), &protocol.ResumeSession{SessionId: "missing", Reopen: true}); !protocol.HasCode(err, protocol.CodeNotKept) {
+		t.Fatalf("reopening a session that never was: %v", err)
+	}
+}
+
+func TestOnlyReopenableClosesAreKept(t *testing.T) {
+	d := meshDaemon(t, "kept")
+	request := &protocol.OpenSession{Agent: "claude"}
+	seedTestRecord(t, d, sessionstore.Record{ID: "mine", Def: sessionstore.Definition{Agent: "claude", Request: request}})
+	for i := range maxClosedSessions + 1 {
+		child := fmt.Sprintf("child-%d", i)
+		seedTestRecord(t, d, sessionstore.Record{ID: child, Def: sessionstore.Definition{Agent: "claude", ParentID: "mine", Request: request}})
+	}
+	seedTestRecord(t, d, sessionstore.Record{ID: "rolled-back", Def: sessionstore.Definition{Agent: "claude", Request: request}})
+	if err := d.closeReopenable("mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeSession("rolled-back"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.closed.list) != 1 || d.closed.list[0].rec.ID != "mine" {
+		t.Fatalf("%d kept, want the one closed as reopenable", len(d.closed.list))
+	}
+}
+
+func TestReopenThatFailsLeavesTheSessionClosed(t *testing.T) {
+	d, project, starts := closedRig(t)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "claude", Project: project, Env: map[string]string{"UNDO_TEST": "kept"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	startsIn(t, starts, 1)
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(project, project+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := d.reopenSession(t.Context(), id); err == nil {
+			t.Fatal("reopened in a folder that is gone")
+		}
+		if d.storeSessions().HasRecord(id) || len(d.listSessions()) != 0 || d.sessionRequestEnv(id) != nil {
+			t.Fatal("the session that did not start stays listed")
+		}
+	}
+	if err := os.Rename(project+"-away", project); err != nil {
+		t.Fatal(err)
+	}
+	back, err := d.reopenSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := startsIn(t, starts, 2)[1]; !strings.HasPrefix(line, "kept ") {
+		t.Fatalf("started again as %q, without its environment", line)
+	}
+	_, let, err := d.host(t.Context(), back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	let()
+}
+
+func TestReopenedShellDoesNotRunItsCommandAgain(t *testing.T) {
+	d, project, _ := closedRig(t)
+	t.Setenv("SHELL", "/bin/sh")
+	ran := filepath.Join(t.TempDir(), "ran")
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "shell", Project: project, Args: []string{"-c", "echo once >> " + ran + "; exec cat"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startsIn(t, ran, 1)
+	if err := d.closeReopenable(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	back, err := d.reopenSession(t.Context(), s.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command := strings.Join(back.Info().GetCommand(), " "); strings.Contains(command, "once") {
+		t.Fatalf("reopened as %q", command)
+	}
+}

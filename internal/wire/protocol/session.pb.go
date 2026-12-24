@@ -2439,9 +2439,13 @@ func (x *QuestionAnswer) GetText() string {
 
 // CloseSession stops a session; the reply is an Exited.
 type CloseSession struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	NodeId    string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	// reopenable has the node keep what the session was started with, in
+	// memory, for a ResumeSession with reopen to bring it back: for a close the
+	// user asked for, and may take back. Revision 96.
+	Reopenable    bool `protobuf:"varint,3,opt,name=reopenable,proto3" json:"reopenable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2488,6 +2492,13 @@ func (x *CloseSession) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+func (x *CloseSession) GetReopenable() bool {
+	if x != nil {
+		return x.Reopenable
+	}
+	return false
 }
 
 // RenameSession names a session; the reply is its SessionInfo.
@@ -2614,9 +2625,13 @@ func (x *SleepSession) GetNodeId() string {
 // current SessionInfo is returned unchanged. The reply is its SessionInfo.
 // Revision 61.
 type ResumeSession struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	NodeId    string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	// reopen brings back a session closed as reopenable, under its ID. Without
+	// it a closed session stays closed, so that a resume on its way as the
+	// session closes does not undo the close. Revision 96.
+	Reopen        bool `protobuf:"varint,3,opt,name=reopen,proto3" json:"reopen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2663,6 +2678,13 @@ func (x *ResumeSession) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+func (x *ResumeSession) GetReopen() bool {
+	if x != nil {
+		return x.Reopen
+	}
+	return false
 }
 
 // SeeSession says the user has looked at a session's attention up to seq,
@@ -6243,11 +6265,14 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\"<\n" +
 	"\x0eQuestionAnswer\x12\x16\n" +
 	"\x06picked\x18\x01 \x03(\x05R\x06picked\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"F\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"f\n" +
 	"\fCloseSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"[\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1e\n" +
+	"\n" +
+	"reopenable\x18\x03 \x01(\bR\n" +
+	"reopenable\"[\n" +
 	"\rRenameSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
@@ -6256,11 +6281,12 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\fSleepSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"G\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"_\n" +
 	"\rResumeSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"V\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x16\n" +
+	"\x06reopen\x18\x03 \x01(\bR\x06reopen\"V\n" +
 	"\n" +
 	"SeeSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +

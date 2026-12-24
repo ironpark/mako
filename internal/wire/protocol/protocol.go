@@ -613,6 +613,9 @@ const (
 	// or in-flight operation with the same identifier is already active (such
 	// as a concurrent ForwardSSHAgent stream or duplicate custom action run_id).
 	CodeConflict = "conflict"
+	// CodeNotKept answers a ResumeSession with reopen of a closed session its
+	// node no longer keeps: asking again will not bring it back.
+	CodeNotKept = "not_kept"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

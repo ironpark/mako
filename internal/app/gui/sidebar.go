@@ -81,7 +81,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 	remove := func() {
 		m.forgetProjects(roots)
 		// A poll before the sessions are gone keeps their folders again.
-		m.killAll(ids, func() { m.forgetProjects(roots) })
+		m.killAll(ids, killAsked, func() { m.forgetProjects(roots) })
 	}
 	items := []ui.MenuEntry{ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
 		if len(ids) == 0 {
@@ -99,7 +99,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 			m.askConfirm(confirmation{
 				Title:  Tf("End %d sessions of %s?", len(ids), name),
 				Body:   T("These sessions end, their output lost:") + "\n" + sessionList(m, ids),
-				Action: T("End sessions"), Run: func() { m.killAll(ids, nil) },
+				Action: T("End sessions"), Run: func() { m.killAll(ids, killAsked, nil) },
 			})
 		}))
 	}

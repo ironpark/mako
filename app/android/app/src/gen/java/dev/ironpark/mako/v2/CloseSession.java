@@ -116,6 +116,50 @@ public  final class CloseSession extends
 
   }
 
+  public static final int REOPENABLE_FIELD_NUMBER = 3;
+  private boolean reopenable_;
+  /**
+   * <pre>
+   * reopenable has the node keep what the session was started with, in
+   * memory, for a ResumeSession with reopen to bring it back: for a close the
+   * user asked for, and may take back. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+   * @return The reopenable.
+   */
+  @java.lang.Override
+  public boolean getReopenable() {
+    return reopenable_;
+  }
+  /**
+   * <pre>
+   * reopenable has the node keep what the session was started with, in
+   * memory, for a ResumeSession with reopen to bring it back: for a close the
+   * user asked for, and may take back. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+   * @param value The reopenable to set.
+   */
+  private void setReopenable(boolean value) {
+    
+    reopenable_ = value;
+  }
+  /**
+   * <pre>
+   * reopenable has the node keep what the session was started with, in
+   * memory, for a ResumeSession with reopen to bring it back: for a close the
+   * user asked for, and may take back. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+   */
+  private void clearReopenable() {
+
+    reopenable_ = false;
+  }
+
   public static dev.ironpark.mako.v2.CloseSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -315,6 +359,52 @@ public  final class CloseSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * reopenable has the node keep what the session was started with, in
+     * memory, for a ResumeSession with reopen to bring it back: for a close the
+     * user asked for, and may take back. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+     * @return The reopenable.
+     */
+    @java.lang.Override
+    public boolean getReopenable() {
+      return instance.getReopenable();
+    }
+    /**
+     * <pre>
+     * reopenable has the node keep what the session was started with, in
+     * memory, for a ResumeSession with reopen to bring it back: for a close the
+     * user asked for, and may take back. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+     * @param value The reopenable to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReopenable(boolean value) {
+      copyOnWrite();
+      instance.setReopenable(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * reopenable has the node keep what the session was started with, in
+     * memory, for a ResumeSession with reopen to bring it back: for a close the
+     * user asked for, and may take back. Revision 96.
+     * </pre>
+     *
+     * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReopenable() {
+      copyOnWrite();
+      instance.clearReopenable();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.CloseSession)
   }
   @java.lang.Override
@@ -333,10 +423,11 @@ public  final class CloseSession extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "sessionId_",
             "nodeId_",
+            "reopenable_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -108,18 +108,26 @@ func (m *model) askKillIn(owner, id string) {
 	})
 }
 
-// kill terminates a session and closes its tab.
-func (m *model) kill(id string) { m.killThen(id, nil) }
+// killReason is who a session is killed for.
+type killReason int
+
+const (
+	killAsked   killReason = iota // the user, who may take it back
+	killCleanup                   // work that goes on to remove what it ran in
+)
+
+// kill terminates a session as the user asked, and closes its tab.
+func (m *model) kill(id string) { m.killThen(id, killAsked, nil) }
 
 // killAll kills sessions without asking, and once every kill has gone
 // through, or failed, calls done if it is not nil. UI goroutine.
-func (m *model) killAll(ids []string, done func()) {
+func (m *model) killAll(ids []string, why killReason, done func()) {
 	left := len(ids)
 	if left == 0 && done != nil {
 		done()
 	}
 	for _, id := range ids {
-		m.killThen(id, func() {
+		m.killThen(id, why, func() {
 			if left--; left == 0 && done != nil {
 				done()
 			}
@@ -129,7 +137,7 @@ func (m *model) killAll(ids []string, done func()) {
 
 // killThen is kill, calling then, if not nil, once it has gone through
 // or failed.
-func (m *model) killThen(id string, then func()) {
+func (m *model) killThen(id string, why killReason, then func()) {
 	info, ok := m.session(id)
 	if !ok {
 		// A tab left over from a session that is gone has nothing to
@@ -143,6 +151,12 @@ func (m *model) killThen(id string, then func()) {
 	}
 	m.sessions.clearOpened(id)
 	m.closeTab(id)
+	m.foldRow(info, false)
+	var closing *closedSession
+	if why == killAsked && m.canReopen(info) {
+		closing = m.noteClosing(info)
+	}
+	gen := m.link.generation()
 	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -150,10 +164,18 @@ func (m *model) killThen(id string, then func()) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, c.Kill(ctx, &protocol.CloseSession{SessionId: id, NodeId: info.GetNodeId()})
+		return struct{}{}, c.Kill(ctx, &protocol.CloseSession{SessionId: id, NodeId: info.GetNodeId(), Reopenable: closing != nil})
 	}, func(_ struct{}, err error) {
 		if err == nil {
 			m.sessions.markKilled(id, time.Now())
+		}
+		if m.link.generation() == gen {
+			if err != nil {
+				m.foldRow(info, true)
+			}
+			if closing == nil || !m.settleClosing(closing, err) {
+				m.settleRow(id)
+			}
 		}
 		if then != nil {
 			then()

@@ -126,7 +126,7 @@ func (d *Daemon) handleOpenSession(ctx context.Context, stream *transport.Stream
 
 func (d *Daemon) handleCloseSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeExited, func(r *protocol.CloseSession) (*protocol.Exited, error) {
-		if err := d.closeSession(r.GetSessionId()); err != nil {
+		if err := d.closeSessionKeeping(r.GetSessionId(), r.GetReopenable()); err != nil {
 			return nil, err
 		}
 		return &protocol.Exited{SessionId: r.GetSessionId()}, nil
@@ -979,10 +979,15 @@ func (d *Daemon) handleSleepSession(ctx context.Context, stream *transport.Strea
 }
 
 // handleResumeSession restarts an exited or stopped session in place, keeping
-// its session ID, saved launch inputs, and native conversation when available.
+// its session ID, saved launch inputs, and native conversation when available,
+// or brings back a closed one when asked to.
 func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.ResumeSession) (*protocol.SessionInfo, error) {
-		s, err := d.resumeSession(ctx, r.GetSessionId())
+		resume := d.resumeSession
+		if r.GetReopen() {
+			resume = d.reopenSession
+		}
+		s, err := resume(ctx, r.GetSessionId())
 		if err != nil {
 			return nil, err
 		}

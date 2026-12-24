@@ -33,4 +33,16 @@ public interface CloseSessionOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNodeIdBytes();
+
+  /**
+   * <pre>
+   * reopenable has the node keep what the session was started with, in
+   * memory, for a ResumeSession with reopen to bring it back: for a close the
+   * user asked for, and may take back. Revision 96.
+   * </pre>
+   *
+   * <code>bool reopenable = 3 [json_name = "reopenable"];</code>
+   * @return The reopenable.
+   */
+  boolean getReopenable();
 }

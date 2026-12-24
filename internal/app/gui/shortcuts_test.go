@@ -160,6 +160,9 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 
+	p.Resize(ggui.Sz(1280, 1000)) // the rows tapped below all in view
+	p.Frame()
+
 	// Start recording Toggle sidebar shortcut.
 	p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
 	if !m.isRecordingShortcut() {

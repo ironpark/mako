@@ -1,0 +1,289 @@
+package gui
+
+import (
+	"errors"
+	"net"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggwd"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func undoCloseRig(t *testing.T, ids ...string) (*model, *ggui.Probe, *fakeRaceDaemon) {
+	t.Helper()
+	fd := startFakeRaceDaemon(t)
+	m := newShortcutsTestModel(t)
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	m.link.setDaemon(fd.sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.Revision}})
+	for _, id := range ids {
+		attachFakeShellSession(t, m, id, "")
+		m.showTab(id)
+	}
+	p.Frame()
+	return m, p, fd
+}
+
+func (fd *fakeRaceDaemon) resumed() []string {
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	return slices.Clone(fd.resumes)
+}
+
+// pressUndoClose presses the shortcut, long enough after the last press.
+func pressUndoClose(p *ggui.Probe) {
+	p.Advance(keyRepeatDelay)
+	p.Key("cmd+z")
+}
+
+func killAndWait(t *testing.T, m *model, p *ggui.Probe, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		m.kill(id)
+		probeUntil(t, p, "the kill of "+id, func() bool {
+			_, listed := m.session(id)
+			return !listed && (len(m.sessions.closed) == 0 || m.sessions.closed[len(m.sessions.closed)-1].settled)
+		})
+	}
+}
+
+// The terminal of the first has the keyboard by the second press, and where the
+// shortcut is Ctrl+Z it would keep it.
+func TestUndoCloseBringsSessionsBackLatestFirst(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1", "s2")
+	pressUndoClose(p) // nothing closed yet
+	killAndWait(t, m, p, "s1", "s2")
+
+	for i, want := range []string{"s2", "s1"} {
+		p.Advance(keyRepeatDelay / 2)
+		p.Key("cmd+z")
+		probeUntil(t, p, want+" back", func() bool { return m.layout.peekActiveTab() == want })
+		if _, ok := m.session(want); !ok || len(fd.resumed()) != i+1 {
+			t.Fatalf("%s listed = %v, resumes = %v", want, ok, fd.resumed())
+		}
+	}
+	pressUndoClose(p)
+	p.Frame()
+	if got := fd.resumed(); !slices.Equal(got, []string{"s2", "s1"}) || m.takesUndoClose() {
+		t.Fatalf("resumes = %v, still binds = %v", got, m.takesUndoClose())
+	}
+}
+
+// A key held down brings back one session, pressed again quickly another.
+func TestUndoCloseIgnoresKeyRepeats(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1", "s2", "s3")
+	killAndWait(t, m, p, "s1", "s2", "s3")
+	pressUndoClose(p)
+	p.Advance(400 * time.Millisecond)
+	for range 5 {
+		p.Key("cmd+z")
+		p.Advance(40 * time.Millisecond)
+	}
+	time.Sleep(2 * keyRepeatGap)
+	probeUntil(t, p, "s3 back", func() bool { return m.layout.peekActiveTab() == "s3" })
+	if got := fd.resumed(); !slices.Equal(got, []string{"s3"}) {
+		t.Fatalf("held down it resumed %v", got)
+	}
+	p.Advance(200 * time.Millisecond)
+	p.Key("cmd+z")
+	probeUntil(t, p, "s2 back", func() bool { return m.layout.peekActiveTab() == "s2" })
+
+	ev := ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyZ, Mods: ggwd.MustChord("cmd+z").Held()}
+	p.Key("a")
+	if m.continuesUndoClose(ev) {
+		t.Fatal("the shortcut is kept from the terminal after typing in it")
+	}
+}
+
+func TestUndoCloseIsForWhatTheUserClosed(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "mine", "loser")
+	m.killAll([]string{"loser"}, killCleanup, nil)
+	m.killAll([]string{"mine"}, killAsked, nil)
+	probeUntil(t, p, "the kills", func() bool { return len(m.sessions.peekList()) == 0 })
+	fd.mu.Lock()
+	reopenable := slices.Clone(fd.reopenable)
+	fd.mu.Unlock()
+	if len(m.sessions.closed) != 1 || !slices.Equal(reopenable, []string{"mine"}) {
+		t.Fatalf("%d to bring back, reopenable %v", len(m.sessions.closed), reopenable)
+	}
+}
+
+func TestUndoCloseIsNotOfferedByOlderNodes(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionReopenSession - 1}})
+	m.kill("s1")
+	probeUntil(t, p, "the kill", func() bool { return len(m.sessions.peekList()) == 0 })
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	if m.takesUndoClose() || len(fd.reopenable) != 0 {
+		t.Fatal("offered to bring back a session its node does not keep")
+	}
+}
+
+func TestUndoCloseThatFailsCanBeAskedAgain(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want []string // what is left to bring back, the next last
+	}{
+		{"cut off", net.ErrClosed, []string{"s1", "s2"}},
+		{"did not start", errors.New("no such folder"), []string{"s2", "s1"}},
+		{"no longer kept", &protocol.CodedError{Code: protocol.CodeNotKept, Message: "gone"}, []string{"s1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, p, fd := undoCloseRig(t, "s1", "s2")
+			killAndWait(t, m, p, "s1", "s2")
+			fd.mu.Lock()
+			fd.resumeErr = func(string) error { return tt.err }
+			fd.mu.Unlock()
+			pressUndoClose(p)
+			probeUntil(t, p, "the answer", func() bool {
+				f, ok := foldOf(signal.Peek(m.sessions.Folds), "s2")
+				return len(fd.resumed()) == 1 && (!ok || !f.open)
+			})
+			var left []string
+			for _, c := range m.sessions.closed {
+				left = append(left, c.info.GetId())
+			}
+			if !slices.Equal(left, tt.want) {
+				t.Fatalf("left %v, want %v", left, tt.want)
+			}
+			fd.mu.Lock()
+			fd.resumeErr = nil
+			fd.mu.Unlock()
+			next := tt.want[len(tt.want)-1]
+			pressUndoClose(p)
+			probeUntil(t, p, next+" back", func() bool { return m.layout.peekActiveTab() == next })
+		})
+	}
+}
+
+// Sessions closed on a daemon the window left are not asked of the next, and
+// what the old one still answers changes nothing.
+func TestUndoCloseEndsWithItsDaemon(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1", "s2")
+	killAndWait(t, m, p, "s1")
+	gate := make(chan struct{})
+	fd.mu.Lock()
+	fd.killGate = gate
+	fd.mu.Unlock()
+	m.kill("s2")
+	pressUndoClose(p) // s2 is to come back once its kill is done
+	m.reconnect(fd.sock)
+	close(gate)
+	if m.takesUndoClose() || len(signal.Peek(m.sessions.Folds)) != 0 {
+		t.Fatal("kept what was closed on the daemon left")
+	}
+	settle := func() {
+		for range 20 {
+			p.Frame()
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	settle()
+	if got := fd.resumed(); len(got) != 0 {
+		t.Fatalf("resumed %v on another daemon", got)
+	}
+
+	// Nor does one under way as the window leaves show up on the next.
+	m.restoreClosed(&closedSession{info: &protocol.SessionInfo{Id: "s1", NodeId: "n1"}, settled: true})
+	m.reconnect(fd.sock)
+	settle()
+	if _, listed := m.session("s1"); listed || m.takesUndoClose() {
+		t.Fatal("the answer to a restore changed the next daemon's window")
+	}
+}
+
+// A session asked back while its kill is on its way is resumed only after it.
+func TestUndoCloseWaitsForTheKill(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	gate := make(chan struct{})
+	fd.mu.Lock()
+	fd.killGate = gate
+	fd.mu.Unlock()
+	m.kill("s1")
+	probeUntil(t, p, "the kill's request", func() bool {
+		fd.mu.Lock()
+		defer fd.mu.Unlock()
+		return len(fd.kills) == 1
+	})
+	pressUndoClose(p)
+	p.Frame()
+	if got := fd.resumed(); len(got) != 0 {
+		t.Fatalf("resumed %v during the kill", got)
+	}
+	close(gate)
+	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
+	if got := fd.resumed(); !slices.Equal(got, []string{"s1"}) {
+		t.Fatalf("resumes = %v", got)
+	}
+}
+
+func TestUndoCloseLeavesTypingAndWebPagesTheirUndo(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	draft := ggui.State("")
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return m.bindKeymapTextField(ui.TextField(draft).Name("Box"), nil, nil)
+	}, ggui.Sz(300, 60))
+	defer p.Close()
+	shortcuts(p, m)
+	p.Frame()
+	p.Click(ggui.Pt(100, 20))
+	info := &protocol.SessionInfo{Id: "s1"}
+	m.noteClosing(info)
+
+	p.Type(ggui.Mods{}, ggui.KeyA)
+	p.Text("hello")
+	p.Frame()
+	if signal.Peek(draft) == "" {
+		t.Fatal("the box took no typing")
+	}
+	p.Key("cmd+a", "backspace")
+	if signal.Peek(draft) != "" {
+		t.Fatalf("draft not cleared: %q", signal.Peek(draft))
+	}
+	pressUndoClose(p)
+	if len(m.sessions.closed) != 1 || signal.Peek(draft) == "" {
+		t.Fatalf("the cleared text did not come back: draft %q, closed %d", signal.Peek(draft), len(m.sessions.closed))
+	}
+	for range 10 { // held down, it stops once the typing is undone
+		p.Advance(40 * time.Millisecond)
+		p.Key("cmd+z")
+	}
+	if len(m.sessions.closed) != 1 || signal.Peek(draft) != "" {
+		t.Fatalf("typing not undone: draft %q, closed %d", signal.Peek(draft), len(m.sessions.closed))
+	}
+	pressUndoClose(p)
+	if len(m.sessions.closed) != 0 {
+		t.Fatal("⌘Z in an empty box did not bring the session back")
+	}
+
+	m.noteClosing(info)
+	signal.Set(m.customActions.List, []*protocol.CustomActionInfo{{Id: "mine", Shortcut: "cmd+z"}})
+	m.syncShortcuts()
+	pressUndoClose(p)
+	if len(m.sessions.closed) != 1 {
+		t.Fatal("⌘Z in an empty box brought the session back though an action of the user's has it")
+	}
+
+	if !m.takesUndoClose() {
+		t.Fatal("not bound with a session closed")
+	}
+	m.showTab(webTabPrefix + "1")
+	if m.takesUndoClose() {
+		t.Fatal("bound over a web page")
+	}
+	m.shortcutAction(reopenSessionAction)() // as a key sequence of the user's runs it
+	if len(m.sessions.closed) != 1 {
+		t.Fatal("a key sequence brought the session back over a web page")
+	}
+}
