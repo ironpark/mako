@@ -1589,10 +1589,7 @@ func (h guiBlockHost) BrowserWidget(block, nodeID, rawURL, tabID, variant string
 		if !onPage {
 			return browser()
 		}
-		return widget.Box(widget.Center(widget.Column(
-			muted(widget.Text(T("Open in the main area.")).Size(12.5)),
-			ui.Button(T("Show here"), func(ggui.UI) { h.m.clearSidebarPage() }).Outline(),
-		).Gap(10).Align(widget.AlignCenter))).Height(height)
+		return webViewElsewhere(height, h.m.clearSidebarPage)
 	})
 }
 
