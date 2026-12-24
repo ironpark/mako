@@ -3311,7 +3311,7 @@ var catalogKo = gguii18n.Catalog{
 		"Clear cookies":                          "쿠키 지우기",
 		"Choose a source browser first.":         "먼저 원본 브라우저를 선택하세요.",
 		"Syncing cookies from external browser…": "외부 브라우저에서 쿠키를 동기화하는 중…",
-		"Synced %d cookies from %s (%s).":        "%s (%s)에서 쿠키 %d개를 동기화했습니다.",
+		"Synced %d cookies from %s (%s).":        "%[2]s (%[3]s)에서 쿠키 %[1]d개를 동기화했습니다.",
 		"Could not sync browser cookies":         "브라우저 쿠키를 동기화하지 못했습니다",
 		"Browser cookies synced with warning":    "브라우저 쿠키 동기화 중 경고가 발생했습니다",
 		"Cleared synced browser cookies.":        "동기화된 브라우저 쿠키를 지웠습니다.",
