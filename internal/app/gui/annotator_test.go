@@ -399,7 +399,9 @@ func sendingEditor(t *testing.T, refuse func() error) (e markEditor, state *chat
 	m := e.m
 	m.renderMarks = dotMarks
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
-	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
+	// A project the image is not in, wherever the temporary folder is: the
+	// path of a file in the project is sent relative to it.
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: t.TempDir()}})
 	sent = make(chan string, 4)
 	m.hostDial = func(context.Context) (hostActor, error) {
 		return hostActorFunc(func(_ context.Context, a *protocol.SessionAction) (*protocol.SessionActionResult, error) {
