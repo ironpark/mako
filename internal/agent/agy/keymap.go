@@ -19,6 +19,7 @@ const (
 	agyActCancel           = "cancel"
 	agyActExpandToolOutput = "expand_tool_output"
 	agyActArtifactReview   = "artifact_review"
+	agyActSubmitAlternate  = "submit_alternate"
 )
 
 type agyKeymap struct {
@@ -50,6 +51,7 @@ func newDefaultAgyKeymap() *agyKeymap {
 	setDef("cli", agyActCancel, "Escape")
 	setDef("cli", agyActExpandToolOutput, "Ctrl+O")
 	setDef("view", agyActArtifactReview, "Ctrl+R")
+	setDef("prompt", agyActSubmitAlternate, "Alt+M")
 	return km
 }
 
@@ -57,6 +59,8 @@ func agyDefaultContextForAction(act string) string {
 	switch act {
 	case agyActArtifactReview:
 		return "view"
+	case agyActSubmitAlternate:
+		return "prompt"
 	default:
 		return "cli"
 	}
@@ -108,6 +112,11 @@ func canonicalAgyAction(raw string) (ctx, act string, ok bool) {
 			ctx = "view"
 		}
 		return ctx, agyActArtifactReview, true
+	case agyActSubmitAlternate:
+		if ctx == "" || ctx == "cli" {
+			ctx = "prompt"
+		}
+		return ctx, agyActSubmitAlternate, true
 	default:
 		if ctx != "" && s != "" {
 			return ctx, "other:" + s, true
@@ -262,6 +271,8 @@ func agyQueryContexts(act string) []string {
 	switch act {
 	case agyActArtifactReview:
 		return []string{"view", "cli"}
+	case agyActSubmitAlternate:
+		return []string{"prompt"}
 	default:
 		return []string{"cli", "view"}
 	}

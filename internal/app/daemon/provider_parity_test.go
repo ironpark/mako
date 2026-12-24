@@ -481,103 +481,6 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 	}
 }
 
-// TestAgentDeliveryUncertainSidecarDoesNotFallbackToPTY verifies that when
-// agy sidecar reads a push message and closes without ack (DeliveryUncertain),
-// deliverAgentMessages settles the batch watermark and does NOT fall back to PTY
-// or re-submit the batch. Also verifies sandboxed sessions bypass sidecar.
-func TestAgentDeliveryUncertainSidecarDoesNotFallbackToPTY(t *testing.T) {
-	dir := t.TempDir()
-	ptyOut := filepath.Join(dir, "pty.out")
-	s, err := session.Start(session.Spec{
-		ID: "agy-sidecar-uncertain", NodeID: "test-node", Agent: "agy", Project: dir,
-		Command: []string{"sh", "-c", `stty -echo; while IFS= read -r line; do printf '%s\n' "$line" >> pty.out; done`},
-		Cols:    80, Rows: 10,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	s.SetConversation("conv-agy-1", "")
-
-	d := New(config.Default(), slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
-	d.sessions.add(s)
-
-	// Wire a mock agy sidecar connection that reads the push frame and immediately closes without ack!
-	serverConn, clientConn := net.Pipe()
-	gotPush := make(chan sidecarPush, 1)
-	go func() {
-		defer serverConn.Close()
-		var p sidecarPush
-		if err := json.NewDecoder(serverConn).Decode(&p); err == nil {
-			gotPush <- p
-		}
-		// Close without writing sidecarAck -> post-write disconnect = DeliveryUncertain!
-	}()
-	go d.serveAgySidecar(t.Context(), clientConn)
-	waitFor(t, "agy sidecar registered", func() bool {
-		d.projectAgents.mu.Lock()
-		defer d.projectAgents.mu.Unlock()
-		return d.projectAgents.agySidecar != nil
-	})
-
-	peerCtx, peerCancel := context.WithCancel(t.Context())
-	defer peerCancel()
-	peer := &agentPeer{id: s.ID(), session: s, ctx: peerCtx}
-	d.projectAgents.mu.Lock()
-	if d.projectAgents.peers == nil {
-		d.projectAgents.peers = map[string]*agentPeer{}
-	}
-	d.projectAgents.peers[s.ID()] = peer
-	d.projectAgents.mu.Unlock()
-
-	// Verify sandboxed check sits strictly before sidecar delivery.
-	seedTestRecord(t, d, sessionstore.Record{
-		ID: s.ID(),
-		Def: sessionstore.Definition{
-			NodeID:  s.Info().GetNodeId(),
-			Agent:   "agy",
-			Sandbox: agentspec.SandboxWorkspace,
-		},
-		Place: sessionstore.Place{Project: s.Info().GetProject()},
-		Conv:  sessionstore.Conversation{ConversationID: "conv-agy-1"},
-	})
-	if st, err := d.deliverNativeAgentMessages(peer, []agentMessage{{ID: 1, From: "other", Text: "blocked by sandbox"}}); st != DeliveryUnsupported || err != nil {
-		t.Fatalf("sandboxed deliverNativeAgentMessages = (%v, %v), want (DeliveryUnsupported, nil)", st, err)
-	}
-
-	// Unsandbox and test uncertain sidecar delivery.
-	seedTestRecord(t, d, sessionstore.Record{
-		ID: s.ID(),
-		Def: sessionstore.Definition{
-			NodeID:  s.Info().GetNodeId(),
-			Agent:   "agy",
-			Sandbox: "",
-		},
-		Place: sessionstore.Place{Project: s.Info().GetProject()},
-		Conv:  sessionstore.Conversation{ConversationID: "conv-agy-1"},
-	})
-
-	st, err := d.deliverNativeAgentMessages(peer, []agentMessage{{ID: 7, From: "other", Text: "hello via sidecar"}})
-	if st != DeliveryUncertain || err == nil {
-		t.Fatalf("deliverNativeAgentMessages after post-write sidecar drop = (%v, %v), want (DeliveryUncertain, non-nil)", st, err)
-	}
-	select {
-	case p := <-gotPush:
-		if p.ID != 7 || p.ConversationID != "conv-agy-1" {
-			t.Fatalf("unexpected sidecar push: %+v", p)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("mock sidecar never received push")
-	}
-
-	// Ensure zero bytes typed into PTY.
-	time.Sleep(100 * time.Millisecond)
-	if body, readErr := os.ReadFile(ptyOut); readErr == nil && len(body) > 0 {
-		t.Fatalf("PTY unexpectedly received bytes after uncertain sidecar delivery: %q", string(body))
-	}
-}
-
 // TestOMPRPCGoalActionPauseResumeDropAndTargetRevision verifies unified
 // GoalAction support for OMP RPC pause, resume, and drop with target_revision
 // validation and CanPause/CanDrop projection.
@@ -721,8 +624,6 @@ func TestOMPRPCGoalActionPauseResumeDropAndTargetRevision(t *testing.T) {
 //  2. A Codex JSON-RPC response whose payload fails decoding is treated as DeliveryAccepted
 //     (never falling back to PTY or retrying), and Call stage errors do not pollute
 //     non-prompt RPC error messages.
-//  3. Real deliverAgentMessages loop records "uncertain" (not "delivered") in message
-//     history when sidecar returns SidecarAck{OK: false, Uncertain: true}.
 func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
@@ -791,71 +692,6 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	}
 	if queueCalls.Load() != 1 {
 		t.Fatalf("queueCalls = %d, want 1 (no fallback/retry)", queueCalls.Load())
-	}
-
-	// 3. Real deliverAgentMessages loop with SidecarAck{OK: false, Uncertain: true}
-	// records "uncertain" (NOT "delivered") in message history without PTY fallback.
-	msgDir := t.TempDir()
-	d2 := New(config.Default(), slog.New(slog.DiscardHandler))
-	d2.ctx = t.Context()
-	if err := d2.projectAgents.messages.load(msgDir); err != nil {
-		t.Fatal(err)
-	}
-	s, err := session.StartHeadless(session.Spec{
-		ID: "agy-loop-1", NodeID: "node-1", Agent: "agy", Project: msgDir,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.ExitHeadless(0)
-	s.SetConversation("conv-loop-1", "")
-	d2.sessions.add(s)
-	seedTestRecord(t, d2, sessionstore.Record{
-		ID: s.ID(),
-		Def: sessionstore.Definition{
-			NodeID: "node-1",
-			Agent:  "agy",
-		},
-		Place: sessionstore.Place{Project: msgDir},
-		Conv:  sessionstore.Conversation{ConversationID: "conv-loop-1"},
-	})
-
-	serverConn, clientConn := net.Pipe()
-	go func() {
-		defer serverConn.Close()
-		dec := json.NewDecoder(serverConn)
-		enc := json.NewEncoder(serverConn)
-		var p sidecarPush
-		if err := dec.Decode(&p); err == nil {
-			_ = enc.Encode(sidecarAck{ID: p.ID, OK: false, Uncertain: true, Error: "agentapi timed out"})
-		}
-	}()
-	go d2.serveAgySidecar(t.Context(), clientConn)
-	waitFor(t, "agy sidecar registered", func() bool {
-		d2.projectAgents.mu.Lock()
-		defer d2.projectAgents.mu.Unlock()
-		return d2.projectAgents.agySidecar != nil
-	})
-
-	peerCtx, peerCancel := context.WithCancel(t.Context())
-	defer peerCancel()
-	peer := &agentPeer{id: s.ID(), session: s, ctx: peerCtx}
-	d2.projectAgents.mu.Lock()
-	if d2.projectAgents.peers == nil {
-		d2.projectAgents.peers = map[string]*agentPeer{}
-	}
-	d2.projectAgents.peers[s.ID()] = peer
-	d2.projectAgents.mu.Unlock()
-	if _, err := d2.projectAgents.messages.send("parent", s.ID(), "check status", msgDir); err != nil {
-		t.Fatal(err)
-	}
-	go d2.deliverAgentMessages(peer)
-	waitFor(t, "uncertain watermark recorded in history", func() bool {
-		pending, history := d2.projectAgents.messages.monitor(msgDir, map[string]bool{s.ID(): true}, 10)
-		return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetState() == "uncertain"
-	})
-	if notice := s.Info().GetNotice(); notice == nil || !strings.Contains(notice.GetTitle(), "uncertain") {
-		t.Fatalf("expected uncertain notice on session, got %+v", notice)
 	}
 }
 

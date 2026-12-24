@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,11 +23,10 @@ var (
 	agyGoalMetaBytes     = []byte(agyGoalSlashMetaMark)
 	agyGoalCompleteBytes = []byte("GOAL_COMPLETE")
 	agyGoalCancelBytes   = []byte("GOAL_CANCELLED")
-	makoInjectedPrefixes = []string{
+	makoMessagePrefixes  = []string{
 		"[Mako message",
 		"[Mako note",
 		"[Mako window event",
-		"[Mako project task",
 	}
 )
 
@@ -235,12 +235,13 @@ func isGoalSpace(b byte) bool {
 }
 
 func isMakoInjectedRequest(body string) bool {
-	for _, prefix := range makoInjectedPrefixes {
-		if strings.HasPrefix(body, prefix) {
-			return true
-		}
-	}
-	return false
+	return isMakoMessage(body) || strings.HasPrefix(body, "[Mako project task")
+}
+
+// isMakoMessage reports whether body is messages mako gave the agent, as
+// agentPrompt heads them, rather than the user's words or a task.
+func isMakoMessage(body string) bool {
+	return slices.ContainsFunc(makoMessagePrefixes, func(prefix string) bool { return strings.HasPrefix(body, prefix) })
 }
 
 // extractAgyGoalObjective verifies that body explicitly invokes the standalone

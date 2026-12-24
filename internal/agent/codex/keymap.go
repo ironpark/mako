@@ -235,7 +235,7 @@ func parseCodexKeymapTOML(data []byte) (map[string]any, bool) {
 
 func loadCodexKeymap(kc agent.KeymapContext) *codexKeymap {
 	km := loadCodexKeymapFiles(kc)
-	if agent.KeymapEnv(kc.Env, agent.QueueOnEnterEnv) == "" {
+	if agent.KeymapEnv(kc.Env, agent.OnEnterEnv) != agent.QueueOnEnter {
 		return km
 	}
 	km = km.clone()

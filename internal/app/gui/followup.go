@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"bytes"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -58,14 +60,19 @@ func (m *model) otherSubmitKeys(id string) []byte {
 	if !ok {
 		return nil
 	}
-	mode := agent.SubmitDefault
-	if protocol.AtWork(s.GetStatus()) {
-		mode = agent.SubmitQueue
-	}
-	// The default keys: swapping what the two do leaves the keys the same.
-	keys, err := agent.SubmitKeys(qs, mode, agent.KeymapContext{})
+	enter, err := agent.SubmitKeys(qs, agent.SubmitDefault, agent.KeymapContext{})
 	if err != nil {
 		return nil
 	}
-	return keys
+	if !protocol.AtWork(s.GetStatus()) {
+		return enter
+	}
+	// The default keys: swapping what the two do leaves the keys the same,
+	// one of them Enter, or both others.
+	for _, mode := range []agent.SubmitMode{agent.SubmitQueue, agent.SubmitSteer} {
+		if keys, err := agent.SubmitKeys(qs, mode, agent.KeymapContext{}); err == nil && !bytes.Equal(keys, enter) {
+			return keys
+		}
+	}
+	return nil
 }

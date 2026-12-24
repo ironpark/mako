@@ -268,6 +268,8 @@ type Session struct {
 	// end of its session was told since. ReportTurnEnd, ReportSessionEnd
 	// and EndUntold tell each once, however many report it.
 	turnAt, convAt, lastTurnEnd int64
+	held                        heldTurn
+	question                    openQuestion
 	turnTold, endTold           bool
 	// screen is what the agent's screen shows, read by its driver's
 	// rules; nil for an agent whose screen is not read.
@@ -827,7 +829,7 @@ func (s *Session) SetStatus(status protocol.AgentStatus) {
 	// row can read the same, and the second would be taken as no newer
 	// than the first. A status set here is the newest there is.
 	seq := max(time.Now().UnixNano(), s.statusSeq+1, s.workEndedAt+1)
-	s.reportStatusLocked(status, seq)
+	s.reportBoundaryLocked(status, seq)
 }
 
 // StatusWatermark returns the highest status/work-end sequence number recorded
@@ -843,6 +845,16 @@ func (s *Session) StatusWatermark() int64 {
 func (s *Session) ReportStatus(status protocol.AgentStatus, seq int64) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
+	return s.reportBoundaryLocked(status, seq)
+}
+
+// reportBoundaryLocked is reportStatusLocked of a report that is not of
+// within a turn. An agent gone idle, its turn canceled or its conversation
+// over, takes no further turn for the work it left.
+func (s *Session) reportBoundaryLocked(status protocol.AgentStatus, seq int64) bool {
+	if status == protocol.AgentIdle && seq > s.held.seq {
+		s.held = heldTurn{}
+	}
 	return s.reportStatusLocked(status, seq)
 }
 
@@ -857,7 +869,13 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 	defer s.unlockLifecycle(&event)
 	// Ordered against the turn's start, not the newest status: another
 	// reporter of this very end may have come first.
-	s.reportStatusLocked(protocol.AgentDone, seq)
+	held := s.held.seq != 0
+	if seq >= s.held.seq {
+		s.held = heldTurn{}
+	}
+	if !s.reportStatusLocked(protocol.AgentDone, seq) && held {
+		s.recomputeLocked(time.Now())
+	}
 	if s.state == protocol.StateExited || (s.turnAt != 0 && s.turnTold) || seq <= max(s.turnAt, s.lastTurnEnd) {
 		return false
 	}
@@ -879,7 +897,7 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 func (s *Session) ReportConversationStart(seq int64) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	ok := s.reportStatusLocked(protocol.AgentIdle, seq)
+	ok := s.reportBoundaryLocked(protocol.AgentIdle, seq)
 	if s.state != protocol.StateExited && seq > s.convAt {
 		s.convAt, s.endTold = seq, false
 	}
@@ -893,7 +911,7 @@ func (s *Session) ReportConversationStart(seq int64) bool {
 func (s *Session) ReportSessionEnd(seq int64) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	s.reportStatusLocked(protocol.AgentIdle, seq)
+	s.reportBoundaryLocked(protocol.AgentIdle, seq)
 	if s.state == protocol.StateExited || s.endTold || seq <= s.convAt {
 		return false
 	}
@@ -939,7 +957,7 @@ func (s *Session) ReportToolStatus(status protocol.AgentStatus, seq int64) bool 
 }
 
 func (s *Session) reportToolLocked(status protocol.AgentStatus, seq int64) bool {
-	if s.approval != nil && !s.approvalDetached {
+	if (s.approval != nil && !s.approvalDetached) || (s.question.open && protocol.AtWork(status)) {
 		return false
 	}
 	return s.reportStatusLocked(status, seq)
@@ -959,8 +977,12 @@ func (s *Session) reportStatusLocked(status protocol.AgentStatus, seq int64) boo
 	}
 	s.status = status
 	s.statusSeq = seq
+	if status != protocol.AgentWaiting {
+		s.question = openQuestion{}
+	}
 	if protocol.AtWork(status) {
 		s.turnAt, s.turnTold = seq, false
+		s.held.since, s.held.quiet = s.statusAt, time.Time{}
 	}
 	if (status == protocol.AgentWorking || status == protocol.AgentDone) && seq > s.authErrorSeq {
 		s.authErrorSeq = seq

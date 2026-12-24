@@ -52,6 +52,9 @@ func assertReplyOutputDecision(t testing.TB, raw []byte, wantDecision string) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("reply.Output invalid JSON %q: %v", raw, err)
 	}
+	if wantDecision == protocol.DecisionAllow {
+		wantDecision = "auto_approve" // what agy runs without asking; its "allow" still asks
+	}
 	if doc.Decision != wantDecision {
 		t.Fatalf("reply.Output decision = %q, want %q (raw=%q)", doc.Decision, wantDecision, raw)
 	}
@@ -214,7 +217,7 @@ func newPreToolFuzzEnv(t testing.TB) *preToolFuzzEnv {
 		t.Fatal("BeginApproval failed")
 	}
 	const seedCheckpointCommit = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	d.turns.start(s.ID(), 1, true)
+	d.turns.start(s.ID(), 1, "go")
 	d.turns.record(s.ID(), gitops.CheckpointEntry{Commit: seedCheckpointCommit}, true)
 
 	env := &preToolFuzzEnv{

@@ -184,9 +184,9 @@ func TestApprovalHookFailsClosedOnUnreadableRules(t *testing.T) {
 
 // runFakeAgyPreToolHarness simulates agy 1.5.25's PreToolUse execution loop:
 // runs helper.RunHook with the trailing flags against sock, interprets the
-// hook's stdout JSON identically to agy 1.5.25 (only executing the tool when
-// decision=="allow" or stdout is empty in YOLO mode; blocking on "deny" or
-// empty "{}"), and if permitted executes the real tool action (creating
+// hook's stdout JSON identically to agy 1.6.4 (executing the tool when
+// decision=="auto_approve", and in YOLO mode, where nothing would be asked,
+// also on "allow" or empty stdout; blocking on "deny" or empty "{}"), and if permitted executes the real tool action (creating
 // sentinelPath on disk). Returns whether the tool actually executed and the
 // elapsed duration.
 func runFakeAgyPreToolHarness(t *testing.T, sock, timeoutMs string, payload []byte, sentinelPath string, yolo bool) (executed bool, hookOut string, elapsed time.Duration) {
@@ -215,8 +215,8 @@ func runFakeAgyPreToolHarness(t *testing.T, sock, timeoutMs string, payload []by
 		var resp struct {
 			Decision string `json:"decision"`
 		}
-		if json.Unmarshal([]byte(trimmed), &resp) == nil && resp.Decision == "allow" {
-			allowRun = true
+		if json.Unmarshal([]byte(trimmed), &resp) == nil {
+			allowRun = resp.Decision == "auto_approve" || (resp.Decision == "allow" && yolo)
 		}
 	}
 	if allowRun {
@@ -274,6 +274,17 @@ func TestAgyPreToolHarnessBlocksRealToolExecutionAcrossFailureModes(t *testing.T
 	ran, out, _ = runFakeAgyPreToolHarness(t, sock, "1500", preToolPayload("echo hi"), sentinel, false)
 	if !ran {
 		t.Fatalf("allow rule did not permit tool execution! hookOut=%q", out)
+	}
+
+	// A rule that allows a command does not let it out of agy's sandbox.
+	var bypass map[string]any
+	if err := json.Unmarshal(preToolPayload("echo hi"), &bypass); err != nil {
+		t.Fatal(err)
+	}
+	bypass["toolCall"].(map[string]any)["args"].(map[string]any)["BypassSandbox"] = true
+	bypassPayload, _ := json.Marshal(bypass)
+	if ran, out, _ = runFakeAgyPreToolHarness(t, sock, "1500", bypassPayload, sentinel, false); ran || out != "" {
+		t.Fatalf("allowed out of the sandbox: ran=%v out=%q, want agy to ask", ran, out)
 	}
 
 	// 3. Unmatched normal tool call passes through (empty stdout): runs in YOLO, blocked in default.

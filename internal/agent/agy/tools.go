@@ -184,6 +184,26 @@ func (*Agent) Tool(name string, args json.RawMessage) (string, map[string]any) {
 	return kind, canon
 }
 
+// LeavesSandbox reports whether a command asks out of agy's own sandbox, for
+// which agy asks the user even where it would run the command unasked.
+func (*Agent) LeavesSandbox(_ string, args json.RawMessage) bool {
+	var in struct {
+		BypassSandbox any `json:"BypassSandbox"`
+	}
+	if json.Unmarshal(args, &in) != nil {
+		return false
+	}
+	switch v := in.BypassSandbox.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return !strings.EqualFold(strings.TrimSpace(v), "false")
+	}
+	return true
+}
+
 // ValidatePreTool implements agent.PreToolValidator, rejecting malformed
 // file:// URIs and missing required path/command subjects so servePreToolHook
 // fails closed.

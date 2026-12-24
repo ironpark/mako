@@ -17,7 +17,6 @@ const (
 	ArgAgentPlugin        = agentcli.ArgAgentPlugin
 	ArgAgentProject       = agentcli.ArgAgentProject
 	ArgAgentOpen          = agentcli.ArgAgentOpen
-	ArgAgySidecar         = agentcli.ArgAgySidecar
 	ArgHook               = agentcli.ArgHook
 	ArgClip               = agentcli.ArgClip
 	ArgStatusLine         = agentcli.ArgStatusLine
@@ -34,7 +33,6 @@ var helperArgs = []string{
 	ArgAgentPlugin,
 	ArgAgentProject,
 	ArgAgentOpen,
-	ArgAgySidecar,
 	ArgHook,
 	ArgClip,
 	ArgStatusLine,

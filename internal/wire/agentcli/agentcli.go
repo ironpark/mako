@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// AgentCLISock is the Unix socket filename for agent CLI and sidecar ops.
+	// AgentCLISock is the Unix socket filename for agent CLI ops.
 	AgentCLISock = "agent-cli.sock"
 	// AgentsSock is the Unix socket filename for the stdio MCP bridge.
 	AgentsSock = "agents.sock"
@@ -30,9 +30,6 @@ const (
 	// AgentTokenDir is the folder beside agents.sock and agent-cli.sock holding
 	// per-session bearer tokens.
 	AgentTokenDir = "agent-tokens"
-	// SidecarTokenFile is the filename beside agent-cli.sock holding the
-	// shared secret for sidecar_subscribe.
-	SidecarTokenFile = "sidecar.token"
 
 	// AgentMCPTokenEnv overrides the per-session agent token file when set.
 	AgentMCPTokenEnv = "MAKO_AGENT_MCP_TOKEN"
@@ -92,13 +89,16 @@ type AgentMCPHello struct {
 
 // HookMessage is sent by hook, statusline, and clip helpers on hooks.sock.
 type HookMessage struct {
-	Session  string          `json:"session"`
-	Token    string          `json:"token,omitempty"`
-	Agent    string          `json:"agent,omitempty"`
-	External bool            `json:"external,omitempty"`
-	Seq      int64           `json:"seq"`
-	Kind     string          `json:"kind,omitempty"`
-	Input    json.RawMessage `json:"input"`
+	Session  string `json:"session"`
+	Token    string `json:"token,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	External bool   `json:"external,omitempty"`
+	Seq      int64  `json:"seq"`
+	Kind     string `json:"kind,omitempty"`
+	// Inject says that the hook prints the reply's Output, so that a message
+	// for the agent can be in it. A hook that does not say so drops it.
+	Inject bool            `json:"inject,omitempty"`
+	Input  json.RawMessage `json:"input"`
 }
 
 // HookReply answers a hook request.
@@ -121,7 +121,7 @@ type AgentOpenInput struct {
 type Request struct {
 	Session string `json:"session"`
 	Token   string `json:"token"`
-	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe, mcp_exec, secret_request, secret_get, secret_drop, project_list, project_dirs, project_add
+	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, mcp_exec, secret_request, secret_get, secret_drop, project_list, project_dirs, project_add
 
 	// wait / read options:
 	AfterID        uint64   `json:"after_id,omitempty"`
@@ -137,10 +137,6 @@ type Request struct {
 	IncludeHistory bool     `json:"include_history,omitempty"`
 	State          string   `json:"state,omitempty"`
 	IncludeSent    bool     `json:"include_sent,omitempty"`
-
-	// sidecar_subscribe options:
-	SidecarHome       string `json:"sidecar_home,omitempty"`
-	SidecarAppDataDir string `json:"sidecar_app_data_dir,omitempty"`
 
 	// send options:
 	To   string `json:"to,omitempty"`
@@ -511,30 +507,4 @@ func ToolUsableInScope(scope string, sc ScopeContext) bool {
 	default:
 		return false
 	}
-}
-
-// SidecarPush is a message delivered from the daemon to agy-sidecar.
-type SidecarPush struct {
-	ID             uint64 `json:"id"`
-	SessionID      string `json:"session_id"`
-	ConversationID string `json:"conversation_id"`
-	Title          string `json:"title"`
-	Text           string `json:"text"`
-	Home           string `json:"home,omitempty"`
-	AppDataDir     string `json:"app_data_dir,omitempty"`
-}
-
-// SidecarAck acknowledges delivery of a SidecarPush from agy-sidecar to the daemon.
-type SidecarAck struct {
-	ID          uint64 `json:"id"`
-	OK          bool   `json:"ok"`
-	Uncertain   bool   `json:"uncertain,omitempty"`
-	Unsupported bool   `json:"unsupported,omitempty"`
-	Error       string `json:"error,omitempty"`
-}
-
-// SidecarFrame is a single newline-delimited JSON frame sent to agy-sidecar.
-type SidecarFrame struct {
-	SidecarPush
-	Error string `json:"error,omitempty"`
 }

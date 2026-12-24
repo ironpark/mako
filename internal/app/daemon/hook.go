@@ -490,7 +490,8 @@ func listenUnix(dir, name string) (net.Listener, string, error) {
 
 func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	served := time.Now()
+	_ = conn.SetDeadline(served.Add(2 * time.Second))
 	msg, err := readHookMessage(conn)
 	if err != nil {
 		return
@@ -499,6 +500,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
 	}
+	var asked *agent.Event // the question the call asks the user, if it does
 	handlePreToolDriver := func(sessionID string, knownSession bool, agentName, project string, hooks agent.Hooks, preTool agent.PreToolHooks) bool {
 		ev, ok := hooks.Event(msg.Input)
 		if !ok {
@@ -515,7 +517,9 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			return true
 		}
 		if ev.Kind == agent.PreTool {
-			d.servePreToolHook(conn, sessionID, knownSession, agentName, project, preTool, ev)
+			if kind := d.servePreToolHook(conn, sessionID, knownSession, agentName, project, preTool, ev); kind == protocol.ToolQuestion {
+				asked = &ev
+			}
 			return true
 		}
 		return false
@@ -660,7 +664,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			if pendingToCheckpoint != nil {
 				d.applyPendingLifecycleLocked(s, curID, pendingToCheckpoint)
 			}
-			d.applyStatusEventLocked(s, statusEv.Kind, msg.Seq)
+			d.applyStatusEventLocked(s, statusEv.Kind, statusEv.Background, msg.Seq)
 			d.conversations.binding.Unlock()
 			if pendingToCheckpoint != nil && pendingToCheckpoint.promptedSeq > 0 && !(statusEv.Kind == agent.Idle && msg.Seq > pendingToCheckpoint.promptedSeq) {
 				d.checkpointTurn(ctx, s, pendingToCheckpoint.promptedSeq, pendingToCheckpoint.promptedEv)
@@ -674,7 +678,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			s.Report(u)
 		}
 		if hasStatusEv {
-			d.applyStatusEventLocked(s, statusEv.Kind, msg.Seq)
+			d.applyStatusEventLocked(s, statusEv.Kind, statusEv.Background, msg.Seq)
 		}
 		d.conversations.binding.Unlock()
 		return
@@ -686,6 +690,9 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	if hookHooks, ok := agentreg.As[agent.Hooks](hookAgent); ok {
 		if preTool, hasPreTool := hookHooks.(agent.PreToolHooks); hasPreTool {
 			if handlePreToolDriver(s.ID(), true, hookAgent, s.Info().GetProject(), hookHooks, preTool) {
+				if asked != nil && hookAgent == name && d.ofForeground(s, *asked) {
+					s.ReportQuestion(asked.CallID, msg.Seq)
+				}
 				return
 			}
 			if msg.Agent != "" && msg.Agent != name {
@@ -735,7 +742,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		if role == agent.ConversationSubAgent {
 			curParent := s.Info().GetConversationId()
 			d.conversations.binding.Unlock()
-			if ev.Kind == agent.Started || ev.Kind == agent.Stopped {
+			if ev.Kind == agent.Started || (ev.Kind == agent.Stopped && !ev.Background) {
 				s.ReportSubagent(curParent, ev.SessionID, ev.Kind == agent.Started, msg.Seq)
 			}
 			return
@@ -780,7 +787,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		return
 	}
 	switch ev.Kind {
-	case agent.Started, agent.Stopped, agent.Ended, agent.Idle:
+	case agent.Started, agent.Ended, agent.Idle:
 		d.turns.end(s.ID(), msg.Seq)
 	}
 	switch ev.Kind {
@@ -793,8 +800,16 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			d.log.Warn("hooks: report dropped", "session", msg.Session, "err", err)
 		}
 	case agent.ToolDone:
+		if ev.CallID != "" {
+			s.ReportAnswered(ev.CallID)
+		}
 		s.ReportToolDone(msg.Seq)
 	case agent.Prompted:
+		// Last, once the turn has its checkpoint.
+		defer d.offerMessages(conn, s, msg, ev, served)
+		if d.turns.resumes(s.ID(), ev.Prompt) {
+			ev.Prompt = ""
+		}
 		d.maybeAutoNameSessionFromPrompt(ctx, s, ev.Prompt)
 		if !s.ReportStatus(protocol.AgentWorking, msg.Seq) {
 			// Codex app-server turn/started or agy statusLine heartbeats can
@@ -826,11 +841,9 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		// waits already, stands.
 		s.ReportToolStatus(protocol.AgentWaiting, msg.Seq)
 	case agent.Stopped:
-		d.refreshActivity(s)
-		// Codex's app server may have told of this end already.
-		if s.ReportTurnEnd(msg.Seq) {
-			d.turnDoneHooks(s)
-		}
+		// Messages waiting have the turn go on, if the agent takes them.
+		offered := d.offerMessages(conn, s, msg, ev, served)
+		d.turnEnded(s, msg.Seq, ev.Background || offered)
 	case agent.Ended, agent.Idle:
 		if ev.Kind == agent.Ended || ev.AuthError != nil {
 			d.live.clearSuggestion(msg.Session)
@@ -1127,15 +1140,16 @@ func isPreToolPayload(raw json.RawMessage) bool {
 // without modifying parent UI state or conversation binding. Policy file
 // discovery is strictly pinned to the trusted project root, while ev.Cwd is
 // passed only via Call.WorkDir for relative-path resolution and project-bounds
-// checks.
-func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession bool, name, project string, preTool agent.PreToolHooks, ev agent.Event) {
+// checks. It returns the kind of a call it leaves to the agent, "" for one it
+// decides or the agent's tools give none.
+func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession bool, name, project string, preTool agent.PreToolHooks, ev agent.Event) (passed string) {
 	writeReply := func(reply hookReply) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
 	}
 	if preTool == nil {
 		writeReply(hookReply{})
-		return
+		return ""
 	}
 	trimmedArgs := bytes.TrimSpace(ev.Input)
 	argsInvalid := len(trimmedArgs) > 0 && !bytes.Equal(trimmedArgs, []byte("null")) && agent.Fields(trimmedArgs) == nil
@@ -1146,7 +1160,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 			Message:  reason,
 			Output:   preTool.PreToolFallbackReply(reason),
 		})
-		return
+		return ""
 	}
 	if invalidReason := strings.TrimSpace(preTool.ValidatePreTool(ev.Tool, ev.Input)); invalidReason != "" {
 		reason := "Blocked by Mako fail-closed policy: " + invalidReason
@@ -1155,7 +1169,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 			Message:  reason,
 			Output:   preTool.PreToolFallbackReply(reason),
 		})
-		return
+		return ""
 	}
 
 	kind, canon := "", agent.Fields(ev.Input)
@@ -1176,6 +1190,9 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 	}
 	dec, evalErr := policy.Evaluate(d.dir, project, call)
 	verdict := policy.DecidePreTool(dec, evalErr, policy.IsInteractive(kind))
+	if verdict == policy.VerdictAllow && preTool.LeavesSandbox(ev.Tool, ev.Input) {
+		verdict = policy.VerdictPass
+	}
 
 	switch verdict {
 	case policy.VerdictDeny:
@@ -1238,7 +1255,22 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 		})
 	default:
 		writeReply(hookReply{Output: preTool.PreToolPassReply()})
+		return kind
 	}
+	return ""
+}
+
+// ofForeground reports whether ev is of the conversation the user sees in s,
+// not of a subagent's, whose hooks run with the same environment.
+func (d *Daemon) ofForeground(s *session.Session, ev agent.Event) bool {
+	path, ok := d.validatedConvLog(s, ev.SessionID, ev.Transcript)
+	if !ok {
+		return false
+	}
+	d.conversations.binding.Lock()
+	defer d.conversations.binding.Unlock()
+	pinned, _ := d.conversations.statusPin(s)
+	return (pinned == "" || pinned == ev.SessionID) && d.classifyConversation(s, ev.SessionID, path) == agent.ConversationForeground
 }
 
 // serveExternalShellHook handles lifecycle and prompt events reported by a
@@ -1269,6 +1301,10 @@ func (d *Daemon) serveExternalShellHook(ctx context.Context, s *session.Session,
 	case agent.Waiting:
 		s.ReportToolStatus(protocol.AgentWaiting, msg.Seq)
 	case agent.Stopped:
+		if ev.Background {
+			d.holdTurn(s, msg.Seq, func() {})
+			return
+		}
 		s.ReportTurnEnd(msg.Seq)
 	case agent.Ended:
 		s.ReportSessionEnd(msg.Seq)
@@ -1280,7 +1316,7 @@ func (d *Daemon) serveExternalShellHook(ctx context.Context, s *session.Session,
 	}
 }
 
-func (d *Daemon) applyStatusEventLocked(s *session.Session, kind agent.EventKind, seq int64) {
+func (d *Daemon) applyStatusEventLocked(s *session.Session, kind agent.EventKind, background bool, seq int64) {
 	switch kind {
 	case agent.Waiting:
 		s.ReportToolStatus(protocol.AgentWaiting, seq)
@@ -1289,7 +1325,8 @@ func (d *Daemon) applyStatusEventLocked(s *session.Session, kind agent.EventKind
 		// clear an active in-app approval (e.g. save_meta_prompt, layout).
 		s.ReportToolStatus(protocol.AgentWorking, seq)
 	case agent.Idle:
-		d.turns.end(s.ID(), seq)
+		d.turns.idle(s.ID(), seq)
+		s.ReportBackground(background, seq)
 		// Clear waiting state once a terminal confirmation finishes,
 		// without clobbering an active in-app approval or AgentDone.
 		if s.Info().GetStatus() == protocol.AgentWaiting {
@@ -1316,7 +1353,7 @@ func (d *Daemon) applyPendingLifecycleLocked(s *session.Session, prevConvID stri
 		}
 	}
 	if p.fromStatus && p.statusSeq > 0 {
-		d.applyStatusEventLocked(s, p.statusKind, p.statusSeq)
+		d.applyStatusEventLocked(s, p.statusKind, p.background, p.statusSeq)
 	}
 }
 

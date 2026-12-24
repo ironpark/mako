@@ -33,6 +33,29 @@ type Tail struct {
 	}
 }
 
+// TailAt is a Tail that reads a log on from offset, the size LogSize said it
+// had.
+func TailAt(offset int64) Tail { return Tail{offset: offset} }
+
+// LogSize is how much of a log there is.
+func LogSize(path string) (int64, error) {
+	stat, err := statLog(path, homefs.InSandbox(path))
+	if err != nil {
+		return 0, err
+	}
+	return stat.Size(), nil
+}
+
+func statLog(path string, confined bool) (os.FileInfo, error) {
+	if !confined {
+		return os.Stat(path)
+	}
+	if err := homefs.CheckConfined(path); err != nil {
+		return nil, err
+	}
+	return homefs.Stat(path)
+}
+
 // Read reads path's records written since the last read, handing each to
 // line, but for one longer than MaxRecord, which it passes over. A replaced, truncated or rewritten log is read again from its
 // start, after reset drops what the caller kept of it.
@@ -44,16 +67,7 @@ func (t *Tail) Read(path string, reset func(), line func([]byte)) {
 	if t.path != path {
 		t.path, t.confined = path, homefs.InSandbox(path)
 	}
-	var stat os.FileInfo
-	var err error
-	if t.confined {
-		if homefs.CheckConfined(path) != nil {
-			return
-		}
-		stat, err = homefs.Stat(path)
-	} else {
-		stat, err = os.Stat(path)
-	}
+	stat, err := statLog(path, t.confined)
 	if err != nil {
 		return
 	}

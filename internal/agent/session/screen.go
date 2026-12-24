@@ -219,7 +219,7 @@ func (s *Session) screenStatusLocked(now time.Time) (status protocol.AgentStatus
 	switch {
 	case w.state == detect.Blocked && (w.visible || unheard) && !w.at.Before(s.statusAt):
 		return protocol.AgentWaiting, w.at, true
-	case w.state == detect.Working && w.visible && !unheard && !protocol.AtWork(s.status) &&
+	case w.state == detect.Working && w.visible && !unheard && !protocol.AtWork(s.status) && !s.question.open &&
 		w.at.After(s.statusAt) && now.Sub(w.at) >= screenWorkSettle:
 		return protocol.AgentWorking, w.at, true
 	case unheard && w.state == detect.Working:

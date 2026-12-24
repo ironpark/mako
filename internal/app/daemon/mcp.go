@@ -159,11 +159,6 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 			if d.projectAgents.cliSocket != "" {
 				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
 			}
-			if sidecar, ok := takes.(agent.SidecarInstaller); ok && launch.Sandbox == "" {
-				if args, ok := d.sidecarArgs(); ok {
-					_ = sidecar.EnsureSidecar(launch.Env, d.hookBinary, args)
-				}
-			}
 		}
 	}
 	// Drivers with a shared MCP configuration file across all sessions have

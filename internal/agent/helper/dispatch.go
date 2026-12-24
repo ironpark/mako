@@ -1,4 +1,4 @@
-// Package helper implements the 11 lightweight, reconnecting client helpers
+// Package helper implements the lightweight, reconnecting client helpers
 // invoked by agent processes (hooks, status lines, clipboard shims, MCP stdio
 // bridges, and agent CLI tools).
 //
@@ -14,7 +14,7 @@ import (
 )
 
 // Dispatch runs the helper subcommand named by args[0] when it matches one of
-// the 11 non-SSH helper commands and returns true (or exits with the helper's
+// the non-SSH helper commands and returns true (or exits with the helper's
 // exit code). Returns false when args is empty or does not name a helper
 // subcommand handled here.
 func Dispatch(args []string) bool {
@@ -48,12 +48,6 @@ func Dispatch(args []string) bool {
 		os.Exit(RunAgentProject(rest, os.Stdin, os.Stdout, os.Stderr))
 	case agentcli.ArgAgentOpen:
 		os.Exit(RunAgentOpen(rest, os.Stdin, os.Stdout, os.Stderr))
-	case agentcli.ArgAgySidecar:
-		if err := RunAgySidecar(rest, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "mako agy-sidecar:", err)
-			os.Exit(1)
-		}
-		return true
 	case agentcli.ArgHook:
 		RunHook(rest, os.Stdin, os.Stdout)
 		return true

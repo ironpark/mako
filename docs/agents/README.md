@@ -4,7 +4,7 @@
 
 ## 개별 에이전트 통합 문서
 
-- [Antigravity CLI (`agy`) 통합 상세](agy/README.md) — `mako-bridge` 사이드카, `agentapi` 네이티브 푸시, `hooks.json` + `SubAgentHooks`, `statusLine` 이중 이벤트, PTY `ScreenLive` 추출, 격리 홈
+- [Antigravity CLI (`agy`) 통합 상세](agy/README.md) — 훅 응답을 통한 턴 중 메시지 전달, `hooks.json` + `SubAgentHooks`, `statusLine` 이중 이벤트, PTY `ScreenLive` 추출, 격리 홈
 - [Codex CLI (`codex`) 통합 상세](codex/README.md) — `codex app-server` + `--remote` JSON-RPC 브리지, 신뢰 해시 기반 `-c hooks.*`, `thread/queue/add` 네이티브 전달, Rollout 로그 & `KeyedAnswers`
 - [Claude Code (`claude`) 통합 상세](claude/README.md) — 내장 `mako-live` Mod(`MAKO_LIVE_SOCKET`), `--settings` 훅/상태줄 병합, `PermissionRequest` 승인 옵션 및 질문 응답, Sidechain 서브에이전트 & `BackgroundTasks`
 - [기타 에이전트 (`pi`, `omp`, `omo`, `opencode`) 통합 상세](other/README.md) — 동적 JS 확장(`--extension`) 및 OpenCode 플러그인 기반 로그 미러링
@@ -42,9 +42,10 @@ Mako의 에이전트 추상화는 `internal/agent/agent.go`에 정의되어 있�
 | `SubAgentHooks` | `agent_id` 필드 필터 | `agent_id` 필드 필터 | `IsSubAgent` 3중 판별 | — | — | — | 플러그인 `parentID` 필터 |
 | `StatusLine` / `StatusLineEvents` | `StatusLine` | — | `StatusLine` + `StatusLineEvents` | — | — | — | — |
 | `ApprovalOptions` / `HookAnswers` | 둘 다 지원 (`PermissionRequest`) | 기본 Allow/Deny (`PermissionRequest`) | — | — | — | — | — |
+| `FollowUpKeys` / `QueueSteer` | `QueueSteer` (`mako-live` Mod) | 둘 다 지원 (`tui.keymap`) | 둘 다 지원 (`queuedMessages` + `Alt+M`) | — | — | — | 둘 다 지원 (`keybinds`) |
 | `KeyedAnswers` | — | 지원 (`request_user_input` 키 입력) | — | — | — | — | — |
 | 실시간 스트리밍 경로 | `LiveReplies` (`mako-live` Mod) | `codex app-server` WebSocket 푸시 | `ScreenLive*` (PTY 화면 폴링) | — (로그 tail) | — (로그 tail) | — (로그 tail) | — (플러그인 JSONL tail) |
-| 네이티브 메시지 전달 | `mako-live` `/messages/poll` + `$.prompt.submit` | `codexBridge` `thread/queue/add` | `agy-sidecar` → `agentapi send-message` | PTY / `mako-msg` | PTY / `mako-msg` | PTY / `mako-msg` | PTY / `mako-msg` |
+| 네이티브 메시지 전달 | `mako-live` `/messages/poll` + `$.prompt.submit` | `codexBridge` `thread/queue/add` | 작업 중: `PreInvocation`/`Stop` 훅 응답 (`TurnInbox`), 대기 중: PTY | PTY / `mako-msg` | PTY / `mako-msg` | PTY / `mako-msg` | PTY / `mako-msg` |
 | `Logs` / `Folders` / `LogStatus` | `Logs` | `Logs` + `LogStatus` | `Logs` + `Folders` | `Logs` | `Logs` | `Logs` | `Logs` (플러그인 생성) |
 | `SubAgents` / `SubAgentLogs` | `SubAgents` + `SubAgentLogs` | `SubAgents` | `SubAgents` | — | — | — | — |
 | `BackgroundTasks` | 지원 (`Bash` background) | — | — | — | — | — | — |
@@ -82,11 +83,12 @@ Mako 바이너리 자체는 멀티콜(multicall) 진입점 `daemon.HookMain()`�
 | `mako agent-mcp <agents.sock>` | stdio 전용 에이전트용 내장 `mako` MCP 브리지 | `agents.sock` |
 | `mako agent-msg <agent-cli.sock> <subcmd>` | `mako-msg` 셸 CLI (`wait`/`read`/`send`/`list`/`profiles`) | `agent-cli.sock` |
 | `mako agent-plugin <agent-cli.sock> <subcmd>` | `mako-plugin` 셸 CLI (`list`/`help`/`call`) | `agent-cli.sock` |
-| `mako agy-sidecar <agent-cli.sock>` | Antigravity 사이드카 슈퍼바이저용 메시지 푸시 브리지 | `agent-cli.sock` |
 | `mako clip <hooks.sock>` | 세션 클립보드 심(shim) | `hooks.sock` |
 
 - **`hooks.sock` 세션 인증**: 위 `hook`/`statusline`/`clip`은 `MAKO_SESSION` 세션의 토큰을 실어 보냅니다. 토큰은 데몬이 시작할 때마다 새로 만드는 랜덤 32바이트 시크릿으로 생성한 `HMAC-SHA256(sessionID)`이며, 데몬이 세션 시작 전에 소켓 옆 `hook-tokens/<SHA-256(sessionID) 앞 16바이트 hex>` 파일(0600)에 씁니다. 환경변수나 명령줄에는 넣지 않습니다(macOS에서는 같은 사용자의 프로세스가 샌드박스 안에서도 다른 프로세스의 환경변수를 읽을 수 있음). 토큰이 없거나 다른 세션의 토큰이면 `serveHook`이 연결을 거부하고 1분에 최대 한 번 로그를 남깁니다.
 - **공통 이벤트 모델 (`agent.EventKind`)**: `Started`, `Prompted`, `ToolDone`, `Approval`, `Compacting`, `Waiting`, `Stopped`, `Ended`, `Idle`, `ChildStarted`, `ChildStopped`.
+- **백그라운드 작업이 남은 턴 (`Event.Background`)**: 턴은 끝났지만 에이전트가 시작한 작업이 계속 돌고, 끝나면 에이전트가 스스로 다음 턴을 시작하는 경우(`agy`의 `fullyIdle: false`)입니다. `ReportTurnHeld`가 세션을 작업 중으로 유지하고 완료 알림과 `on_turn_done` 훅을 미루며, 이어진 턴의 `Stop`에서 한 번만 완료로 보고합니다. 작업이 2분 넘게 이어지면 더 기다리지 않고 완료로 보고합니다.
+- **훅 응답으로 메시지 전달 (`TurnInbox`)**: 훅 응답에 담은 텍스트를 진행 중인 턴이 받아들이는 에이전트의 인터페이스입니다. `TakesMessage`가 그 훅에서 전달할 수 있는지, `MessageReply`가 출력 형식을, `MessageTaken`이 대화 로그 한 줄이 수신 증거인지를 판정합니다. 응답을 출력하는 훅 명령에만 `--inject`를 붙이며, 데몬은 이 표시(`HookMessage.Inject`)가 없는 훅에는 메시지를 맡기지 않습니다.
 - **`HookGate`**: 에이전트 버전에 따라 훅 지원 여부가 다를 때(예: `codex features list`의 `hooks`) 실행 전 1회 프로빙(캐시)합니다.
 - **`SubAgentHooks`**: `agent_id` 필드를 훅 페이로드에 포함하지 않는 에이전트(`agy`)의 서브에이전트/Swarm 워커 훅이 부모 세션의 `conversation_id`나 상태를 덮어쓰지 않도록 `IsSubAgent(parentID, parentLog, childID, childLog)`로 필터링합니다.
 - **`PermissionRequest` 승인 생명주기**: `runHook`은 `PermissionRequest` 이벤트 시 데몬 응답을 무제한 대기(에이전트 타임아웃 `ApprovalTimeout = 24h`에 위임)하며, 사용자가 터미널에서 직접 응답해 훅 프로세스가 종료되면 `serveHook`이 소켓 EOF를 감지해 GUI 승인 카드를 즉시 철회합니다.
@@ -134,10 +136,10 @@ flowchart LR
 **메시지 전달 우선순위 (`deliverAgentMessages`)**:
 1. **네이티브 푸시**:
    - `codex`: `codexBridge.deliverMessage` (`thread/queue/add` → `-32600` 시 `turn/start`)
-   - `agy`: 연결된 `agy-sidecar` 경유 `agentapi send-message` → 실패 시 데몬 직접 `agy.DeliverMessage`
    - `claude`: `mako-live` Mod가 `/messages/poll` 롱폴링 중 `addCLIWaiter` + `markModActive(3s)`로 PTY 타이핑을 억제하고 `$.prompt.submit`으로 직접 제출
-2. **백그라운드 CLI 대기자 억제**: 에이전트가 `mako-msg wait`를 실행 중이면(`hasCLIWaiter`) 중복 전달을 막기 위해 PTY 타이핑을 보류합니다.
-3. **PTY 폴백 타이핑**: 에이전트가 프롬프트에서 1초(`deliverySettle`) 이상 대기 중이고 사용자 키 입력이 2초(`deliveryQuiet`) 이상 없을 때 최대 64KiB 배치를 프롬프트에 입력합니다.
+2. **훅 응답 (`agent_offer.go`, `TurnInbox` 드라이버)**: 작업 중인 `agy`에는 `PreInvocation`/`Stop` 훅의 응답으로 전달합니다. 응답 출력은 수신 증거가 아니므로 메시지를 "제안(offer)" 상태로 디스크에 기록한 뒤 응답하고, 대화 로그에 나타나야 `delivered`로 바꿉니다. 제안이 열려 있는 동안에는 타이핑하지도 다시 제안하지도 않고, 로그가 받지 않았음을 보여 주면 프롬프트에서 타이핑합니다. 로그를 읽을 수 없으면 `uncertain`으로 남기고 다시 보내지 않습니다.
+3. **백그라운드 CLI 대기자 억제**: 에이전트가 `mako-msg wait`를 실행 중이면(`hasCLIWaiter`) 중복 전달을 막기 위해 훅 응답과 PTY 타이핑을 보류합니다.
+4. **PTY 폴백 타이핑**: 에이전트가 프롬프트에서 1초(`deliverySettle`) 이상 대기 중이고 사용자 키 입력이 2초(`deliveryQuiet`) 이상 없을 때 최대 64KiB 배치를 프롬프트에 입력합니다.
 
 > [!NOTE]
 > 플러그인 기여 도구(Contributed Tools)는 MCP 스키마 비대화를 막기 위해 MCP에 등록하지 않고 **`mako-plugin` CLI 전용**(`mako-plugin list` / `help` / `call`)으로 노출되며, 세션 스코프(`global`/`session`/`project`/`space`) 및 `AGENT_MAKO_PLUGINS` 환경변수 필터가 적용됩니다.
@@ -177,7 +179,7 @@ sequenceDiagram
     D->>D: withProjectDirs (--add-dir) & AGENT_MAKO_* 환경변수 주입
     D->>Drv: conversationFor (ArgumentID / Recover / Resume or Pin / Isolate)
     D->>Drv: WithHooks (HookGate 확인 후 훅 + StatusLine 연결)
-    D->>Drv: withContextServers (외부 + 내장 mako MCP, agy EnsureSidecar)
+    D->>Drv: withContextServers (외부 + 내장 mako MCP)
     D->>Drv: withLive (LiveReplies 프로빙 후 --plugin-dir + MAKO_LIVE_*)
     D->>D: PATH에 clipTools(mako-msg, mako-plugin) 추가 & skills.EnsureAgentSkills
     opt agent == "codex"

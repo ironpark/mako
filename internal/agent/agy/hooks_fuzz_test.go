@@ -200,12 +200,13 @@ func FuzzAgyHooksAndBoundedReader(f *testing.F) {
 		assertValidDenyJSON(t, "PreToolReply(deny)", drv.PreToolReply(protocol.DecisionDeny, denyMsg), false)
 		assertValidDenyJSON(t, "PreToolFallbackReply", drv.PreToolFallbackReply(denyMsg), true)
 
-		// PreToolReply("allow", ...) must always unmarshal as valid JSON with decision == "allow".
+		// PreToolReply("allow", ...) must always unmarshal as valid JSON with decision == "auto_approve":
+		// "allow" leaves agy to ask all the same.
 		allowRaw := drv.PreToolReply(protocol.DecisionAllow, denyMsg)
 		var allowDoc struct {
 			Decision string `json:"decision"`
 		}
-		if err := json.Unmarshal(allowRaw, &allowDoc); err != nil || allowDoc.Decision != protocol.DecisionAllow {
+		if err := json.Unmarshal(allowRaw, &allowDoc); err != nil || allowDoc.Decision != "auto_approve" {
 			t.Fatalf("PreToolReply(allow) = %q (err=%v), want valid allow JSON", allowRaw, err)
 		}
 		if pass := drv.PreToolPassReply(); pass != nil {

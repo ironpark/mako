@@ -58,15 +58,19 @@ func (d *Daemon) queuesFollowUps() bool {
 	return d.followed().followUp == config.FollowUpQueue
 }
 
-// withFollowUpKeys has l's agent queue on Enter when follow-ups are queued.
+// withFollowUpKeys has Enter in l's agent do with a follow-up as the setting
+// says.
 func (d *Daemon) withFollowUpKeys(l *agent.Launch, agentName string) {
-	if !d.queuesFollowUps() || len(l.Command) == 0 {
+	keys, ok := agentreg.As[agent.FollowUpKeys](agentName)
+	if !ok || len(l.Command) == 0 {
 		return
 	}
-	if keys, ok := agentreg.As[agent.FollowUpKeys](agentName); ok {
-		if err := keys.QueueOnEnter(l); err != nil {
-			d.log.Warn("follow-ups: Enter still steers", "agent", agentName, "err", err)
-		}
+	mode := agent.SubmitSteer
+	if d.queuesFollowUps() {
+		mode = agent.SubmitQueue
+	}
+	if err := keys.WithFollowUp(l, mode); err != nil {
+		d.log.Warn("follow-ups: Enter keeps the agent's default", "agent", agentName, "err", err)
 	}
 }
 

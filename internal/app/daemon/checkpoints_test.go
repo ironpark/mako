@@ -112,7 +112,7 @@ func TestPromptHooksOutsideARepository(t *testing.T) {
 // agent ran it, though the daemon reads it after.
 func TestALateEndKeepsTheTurnAfterIt(t *testing.T) {
 	var turns turnCheckpoints
-	if !turns.start("s", 10, false) || turns.start("s", 11, false) {
+	if !turns.start("s", 10, "") || turns.start("s", 11, "") {
 		t.Fatal("a turn's later calls start turns")
 	}
 	turns.end("s", 5)
@@ -120,7 +120,7 @@ func TestALateEndKeepsTheTurnAfterIt(t *testing.T) {
 		t.Fatal("an end the agent ran before the turn ended it")
 	}
 	turns.end("s", 12)
-	if underWay(&turns, "s") || !turns.start("s", 13, false) {
+	if underWay(&turns, "s") || !turns.start("s", 13, "") {
 		t.Fatal("the turn did not end")
 	}
 	turns.drop("s")

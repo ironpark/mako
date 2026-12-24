@@ -766,9 +766,10 @@ Replies such as "yes, go ahead" are skipped. User-assigned names are kept.
 working agents, or `"follow_up": "queue"` in `config.json`. It says what Enter does while an agent
 works: `steer` (default) hands the message to the running turn, `queue` holds it
 for the next. ⌘Enter (Ctrl+Enter on Windows and Linux) does the opposite for one
-message, in Chat and in the terminals of Claude Code and Codex. Claude Code follows
-a change at once, through mako's mod; Codex and OpenCode from their next start,
-unless you bound their submit or queue keys yourself.
+message, in Chat and in the terminals of Claude Code, Codex and Antigravity. Claude
+Code follows a change at once, through mako's mod; Codex, OpenCode and Antigravity
+from their next start, unless you bound their submit or queue keys, or set
+Antigravity's `queuedMessages`, yourself.
 
 **Keyboard shortcuts, multi-step sequences, and modal key modes (`gui.json`).**
 The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`

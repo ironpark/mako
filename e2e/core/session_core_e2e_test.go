@@ -175,8 +175,6 @@ func TestSessionCoreSurvival(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCoreFixture(t, "observer", observingAgent, "")
 			f.observe(t, "before")
-			tokPath := filepath.Join(filepath.Dir(f.daemon.sock), "sidecar.token")
-			token := readFile(t, tokPath)
 			markers := []string{"before"}
 			for i := range tc.boots {
 				if tc.graceful {
@@ -189,9 +187,6 @@ func TestSessionCoreSurvival(t *testing.T) {
 				f.restart(t)
 				markers = append(markers, m)
 				f.assertScreen(t, markers...)
-				if readFile(t, tokPath) != token {
-					t.Fatal("sidecar token rotated across reattach")
-				}
 			}
 			f.observe(t, "after")
 			f.assertScreen(t, "after")

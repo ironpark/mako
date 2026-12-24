@@ -164,13 +164,12 @@ type LeasedMCPConfig interface {
 	ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, ownedHashes map[string]string, removeIfHashMatches map[string]string) (owned map[string]string, err error)
 }
 
-// SidecarInstaller is an optional capability for drivers whose runtime
-// supervises a managed sidecar process alongside unsandboxed agent sessions.
-type SidecarInstaller interface {
-	EnsureSidecar(env map[string]string, binary string, args []string) error
-	// RefreshSidecar points an installed sidecar at binary and args, and
-	// installs none. The daemon calls it as it starts.
-	RefreshSidecar(env map[string]string, binary string, args []string) error
+// LegacyCleaner is an agent in whose home earlier releases of Mako
+// installed something Mako no longer uses.
+type LegacyCleaner interface {
+	// CleanLegacy removes it from home, and nothing that is not
+	// recognizably Mako's own.
+	CleanLegacy(home string) error
 }
 
 // LiveReplies is an agent that streams its replies to mako as they are
@@ -184,16 +183,22 @@ type LiveReplies interface {
 	WithLive(l *Launch, folder string)
 }
 
-// FollowUpKeys is an agent whose terminal steers the running turn on Enter
-// and queues for the next on another key.
+// FollowUpKeys is an agent whose terminal, while it works, has a key that
+// steers the running turn and one that queues for the next, Enter one of them.
 type FollowUpKeys interface {
-	// QueueOnEnter has l swap the two keys, unless the user bound them.
-	QueueOnEnter(l *Launch) error
+	// WithFollowUp has Enter do as mode says, SubmitSteer or SubmitQueue,
+	// in l, and the other key the opposite, unless the user chose their own.
+	WithFollowUp(l *Launch, mode SubmitMode) error
 }
 
-// QueueOnEnterEnv is set in the environment of a session launched with
-// FollowUpKeys' keys swapped.
-const QueueOnEnterEnv = "MAKO_QUEUE_ON_ENTER"
+// OnEnterEnv is set in the environment of a session whose Enter was given
+// another meaning than the agent's default as it launched: QueueOnEnter or
+// SteerOnEnter.
+const (
+	OnEnterEnv   = "MAKO_QUEUE_ON_ENTER"
+	QueueOnEnter = "1"
+	SteerOnEnter = "0"
+)
 
 // LiveSocketEnv names, in a session's environment, the socket a live
 // reply goes to.

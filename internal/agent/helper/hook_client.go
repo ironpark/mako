@@ -33,6 +33,15 @@ const (
 	hookRetryMaxBackoff = time.Second
 	hookRetryMaxTotal   = 8 * time.Second
 
+	// reportWait is how long a hook that only reports waits for the daemon
+	// to take the report, and injectWait one that prints what the daemon
+	// answers with. The agent stands still meanwhile, at each call of its
+	// model, so such a call looks for a daemon that is not there only for
+	// injectRetry.
+	reportWait  = time.Second
+	injectWait  = 1500 * time.Millisecond
+	injectRetry = time.Second
+
 	// PreToolProbeFlag is passed as `mako-core hook --probe-pretool` by the
 	// daemon to verify that the helper binary supports --reply, --timeout-ms,
 	// --fallback-b64, and --agent before launching a PreToolHooks session.
@@ -70,6 +79,7 @@ type hookOptions struct {
 	agent    string
 	external bool
 	reply    bool
+	inject   bool
 	timeout  time.Duration
 	fallback []byte
 	nonMako  []byte
@@ -137,7 +147,7 @@ func decodeBase64URL(raw string) ([]byte, error) {
 
 // parseHookArgs parses:
 //
-//	<socket> [event] [--agent <name>] [--reply] [--timeout-ms <ms>] [--fallback-b64 <base64url>] [--non-mako-b64 <base64url>]
+//	<socket> [event] [--agent <name>] [--inject] [--reply] [--timeout-ms <ms>] [--fallback-b64 <base64url>] [--non-mako-b64 <base64url>]
 func parseHookArgs(args []string) (hookOptions, bool) {
 	var opts hookOptions
 	i := 0
@@ -195,6 +205,11 @@ func parseHookArgs(args []string) (hookOptions, bool) {
 			} else {
 				opts.reply = true
 			}
+		case "--inject":
+			if hasEq {
+				return hookOptions{}, false
+			}
+			opts.inject = true
 		case "--timeout-ms":
 			raw, ok := nextVal()
 			if !ok {
@@ -337,8 +352,16 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	var ev struct {
 		Event string `json:"hook_event_name"`
 		Seq   string `json:"mako_hook_seq"`
+		// InvocationNum is which call of the model within its turn a
+		// PreInvocation of agy's comes before: only the first starts one.
+		InvocationNum int `json:"invocationNum"`
 	}
 	_ = json.Unmarshal(input, &ev)
+	turnStarts := startsTurn(ev.Event) && ev.InvocationNum == 0
+	if opts.inject && startsTurn(ev.Event) {
+		policy.maxTotal = min(policy.maxTotal, injectRetry)
+		deadline = start.Add(policy.maxTotal)
+	}
 	if produced, err := strconv.ParseInt(ev.Seq, 10, 64); err == nil && produced > 0 {
 		seq = produced
 	}
@@ -355,6 +378,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 		Token:    tok,
 		Agent:    opts.agent,
 		External: opts.external,
+		Inject:   opts.inject,
 		Seq:      seq,
 		Input:    input,
 	}
@@ -472,20 +496,6 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 		}
 
 		switch {
-		case startsTurn(ev.Event):
-			_ = conn.SetDeadline(time.Now().Add(turnWait))
-			var reply agentcli.HookReply
-			decErr := json.NewDecoder(conn).Decode(&reply)
-			_ = conn.Close()
-			if decErr == nil && reply.Retry {
-				resetRetryWindow()
-				if !sleepBackoff() {
-					return
-				}
-				continue
-			}
-			return
-
 		case ev.Event == "PermissionRequest":
 			_ = conn.SetDeadline(time.Time{})
 			waitStart := time.Now()
@@ -524,7 +534,14 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			return
 
 		default:
-			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			wait := reportWait
+			switch {
+			case turnStarts:
+				wait = turnWait
+			case opts.inject:
+				wait = injectWait
+			}
+			_ = conn.SetDeadline(time.Now().Add(wait))
 			var reply agentcli.HookReply
 			decErr := json.NewDecoder(conn).Decode(&reply)
 			_ = conn.Close()
@@ -534,6 +551,9 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 					return
 				}
 				continue
+			}
+			if decErr == nil && opts.inject {
+				writeHookReplyOutput(out, ev.Event, reply)
 			}
 			return
 		}

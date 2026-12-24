@@ -31,7 +31,8 @@ import (
 //     waiting; work it shows outright for a second since they said a turn
 //     ended, or asked, is working; an agent never reported on is what its
 //     screen shows;
-//  4. a turn reported done or idle while its subagents work is working;
+//  4. a turn reported done or idle while its subagents work, or other work
+//     it left that another turn is to follow, is working;
 //  5. otherwise what was reported.
 
 // published is what recomputeLocked last made of a session's evidence.
@@ -244,8 +245,8 @@ func programAgentStatus(state string) protocol.AgentStatus {
 }
 
 // deriveLocked is what the evidence says the agent is doing, and since
-// when, by the order at the head of this file; its subagents left out
-// unless subagents.
+// when, by the order at the head of this file; its subagents, and the work
+// it left, left out unless subagents.
 func (s *Session) deriveLocked(now time.Time, subagents bool) (protocol.AgentStatus, time.Time) {
 	switch {
 	case s.state == protocol.StateExited:
@@ -256,7 +257,7 @@ func (s *Session) deriveLocked(now time.Time, subagents bool) (protocol.AgentSta
 	if status, at, ok := s.screenStatusLocked(now); ok {
 		return status, at
 	}
-	if subagents && s.agentsWorking && s.status != protocol.AgentWaiting && !protocol.AtWork(s.status) {
+	if subagents && (s.agentsWorking || s.held.seq != 0) && s.status != protocol.AgentWaiting && !protocol.AtWork(s.status) {
 		return protocol.AgentWorking, s.statusAt
 	}
 	if s.status == "" && !s.hasAgentDriverLocked() && s.progStatus != nil {

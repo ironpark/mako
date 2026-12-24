@@ -13,7 +13,7 @@ import (
 func TestQueueOnEnterSwapsKeys(t *testing.T) {
 	dir := t.TempDir()
 	l := agent.Launch{Command: []string{"codex", "resume", "x"}, Env: map[string]string{place.RootEnv: dir}}
-	if err := New().QueueOnEnter(&l); err != nil {
+	if err := New().WithFollowUp(&l, agent.SubmitQueue); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"-c", `tui.keymap.composer.submit="tab"`, "-c", `tui.keymap.composer.queue="enter"`}
@@ -39,10 +39,10 @@ func TestQueueOnEnterLeavesTheUsersKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := agent.Launch{Command: []string{"codex"}, Env: map[string]string{place.RootEnv: dir}}
-	if err := New().QueueOnEnter(&l); err != nil {
+	if err := New().WithFollowUp(&l, agent.SubmitQueue); err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Command) != 1 || l.Env[agent.QueueOnEnterEnv] != "" {
+	if len(l.Command) != 1 || l.Env[agent.OnEnterEnv] != "" {
 		t.Fatalf("launch = %+v", l)
 	}
 }

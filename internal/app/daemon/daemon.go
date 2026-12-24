@@ -221,12 +221,11 @@ type Daemon struct {
 	// lifecycle.go.
 	hookRuns hookRuns
 
-	coreBinary        string
-	coreBuildHash     string
-	coreSearch        core.BinarySearch
-	reuseSidecarToken bool
-	hookBinary        string // the program agents run as their hook; see HookMain
-	hookCommand       string // the shell command agents run as their hook; "" for none
+	coreBinary    string
+	coreBuildHash string
+	coreSearch    core.BinarySearch
+	hookBinary    string // the program agents run as their hook; see HookMain
+	hookCommand   string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
 	hookTokens     sessionTokens
 	hookRun        string                      // the folder of the hook socket and the sessions' token files; "" before it listens
@@ -580,7 +579,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.reconcilePromotions(ctx)
 
 	// Stage 5. Expose the recovered sessions to helpers and front-ends.
-	d.reuseSidecarToken = len(liveIDs) > 0
 	if len(liveIDs) > 0 {
 		d.approvals.setBootWatchGrace(time.Now().Add(10 * time.Second))
 	}
@@ -590,7 +588,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
-	d.refreshSidecars()
+	d.cleanLegacyInstalls()
 	pluginsDone := d.startPlugins(ctx, dir)
 	d.startCustomActions(ctx)
 	d.captureLocalPluginConfig()

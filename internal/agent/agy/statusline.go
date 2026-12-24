@@ -259,18 +259,31 @@ type statusLinePayload struct {
 	CamelTranscriptPath     string `json:"transcriptPath"`
 	AgentState              string `json:"agent_state"`
 	ToolConfirmationPending bool   `json:"tool_confirmation_pending"`
-	IsSubagent              bool   `json:"is_subagent"`
-	CamelIsSubagent         bool   `json:"isSubagent"`
-	AgentID                 string `json:"agent_id"`
-	CamelAgentID            string `json:"agentId"`
-	SubagentID              string `json:"subagent_id"`
-	CamelSubagentID         string `json:"subagentId"`
-	ParentConversationID    string `json:"parent_conversation_id"`
-	CamelParentID           string `json:"parentConversationId"`
+	TaskCount               int    `json:"task_count"`
+	Subagents               []struct {
+		Status string `json:"status"`
+	} `json:"subagents"`
+	IsSubagent           bool   `json:"is_subagent"`
+	CamelIsSubagent      bool   `json:"isSubagent"`
+	AgentID              string `json:"agent_id"`
+	CamelAgentID         string `json:"agentId"`
+	SubagentID           string `json:"subagent_id"`
+	CamelSubagentID      string `json:"subagentId"`
+	ParentConversationID string `json:"parent_conversation_id"`
+	CamelParentID        string `json:"parentConversationId"`
 }
 
 func (s statusLinePayload) convID() string {
 	return cmp.Or(strings.TrimSpace(s.ConversationID), strings.TrimSpace(s.CamelConversationID), strings.TrimSpace(s.SessionID))
+}
+
+// background reports whether tasks or subagents the agent started still run.
+func (s statusLinePayload) background() bool {
+	running := s.TaskCount > 0
+	for _, sub := range s.Subagents {
+		running = running || sub.Status == "running"
+	}
+	return running
 }
 
 func (s statusLinePayload) isExplicitSubAgent() bool {
@@ -312,7 +325,7 @@ func (*Agent) StatusHookEvent(input []byte) (agent.Event, bool) {
 	case state.AgentState == "working" || state.AgentState == "tool_use":
 		return agent.Event{Kind: agent.Prompted, SessionID: convID, Transcript: transcript}, true
 	case state.AgentState == "idle":
-		return agent.Event{Kind: agent.Idle, SessionID: convID, Transcript: transcript}, true
+		return agent.Event{Kind: agent.Idle, SessionID: convID, Transcript: transcript, Background: state.background()}, true
 	case convID != "":
 		return agent.Event{Kind: agent.Started, SessionID: convID, Transcript: transcript}, true
 	}

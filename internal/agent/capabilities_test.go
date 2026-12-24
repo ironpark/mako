@@ -1,8 +1,6 @@
 package agent_test
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,28 +38,6 @@ func TestDriverCapabilities(t *testing.T) {
 	for _, tc := range otherDrivers {
 		if _, ok := tc.drv.(agent.SharedMCPConfig); ok {
 			t.Fatalf("%s should not satisfy agent.SharedMCPConfig", tc.name)
-		}
-	}
-
-	// SidecarInstaller: agy installs a sidecar manifest; others do not.
-	sidecar, ok := agyDrv.(agent.SidecarInstaller)
-	if !ok {
-		t.Fatalf("agy should satisfy agent.SidecarInstaller")
-	}
-	home := t.TempDir()
-	if err := sidecar.EnsureSidecar(map[string]string{"HOME": home}, "/bin/makod", []string{"agy-sidecar", "/tmp/cli.sock"}); err != nil {
-		t.Fatalf("agy EnsureSidecar: %v", err)
-	}
-	manifest := filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
-	if _, err := os.Stat(manifest); err != nil {
-		t.Fatalf("expected sidecar manifest at %s: %v", manifest, err)
-	}
-	if _, ok := codexDrv.(agent.SidecarInstaller); ok {
-		t.Fatalf("codex should not satisfy agent.SidecarInstaller")
-	}
-	for _, tc := range otherDrivers {
-		if _, ok := tc.drv.(agent.SidecarInstaller); ok {
-			t.Fatalf("%s should not satisfy agent.SidecarInstaller", tc.name)
 		}
 	}
 

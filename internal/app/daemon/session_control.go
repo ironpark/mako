@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
@@ -14,7 +13,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -241,94 +239,7 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 	if b := d.codexBridge(peer.id); b != nil {
 		return codexTurnControl{d: d, s: s, b: b}.DeliverAgentMessages(peer.ctx, peer, s, batch)
 	}
-	// Sandboxed sessions never bypass their workspace sandbox via external host
-	// sidecars or agentapi delivery: check d.sandboxed strictly before any
-	// sidecar or MessageDeliverer call.
-	if d.sandboxed(peer.id) {
-		return DeliveryUnsupported, nil
-	}
-	convID := info.GetConversationId()
-	if convID == "" {
-		return DeliveryUnsupported, nil
-	}
-	deliverer, ok := agentreg.As[agent.MessageDeliverer](info.GetAgent())
-	if !ok {
-		return DeliveryUnsupported, nil
-	}
-	title := "Mako message"
-	if len(batch) == 1 {
-		var mesh []*protocol.SessionInfo
-		switch {
-		case batch[0].Event:
-			title = "Mako window event"
-		case batch[0].Note:
-			title = "Mako note about " + d.agentLabel(batch[0].From, &mesh)
-		default:
-			title = "Mako message from " + d.agentLabel(batch[0].From, &mesh)
-		}
-	}
-	body := d.agentPrompt(batch)
-	env := s.TranscriptEnv()
-	logPath := s.TranscriptPath()
-	if logPath == "" {
-		logPath = transcript.ExpectedLogPath(info.GetAgent(), env, convID)
-	}
-	appDataDir := appDataDirFromTranscriptPath(logPath)
-	if _, hasSidecar := agentreg.As[agent.SidecarInstaller](info.GetAgent()); hasSidecar {
-		st, err := d.deliverViaAgySidecarStatus(peer.ctx, sidecarPush{
-			ID:             batch[len(batch)-1].ID,
-			SessionID:      peer.id,
-			ConversationID: convID,
-			Title:          title,
-			Text:           body,
-			Home:           env["HOME"],
-			AppDataDir:     appDataDir,
-		})
-		switch st {
-		case DeliveryAccepted, DeliveryUncertain:
-			return st, err
-		case DeliveryUnsentError:
-			d.log.Warn("sidecar delivery failed; trying direct message deliverer", "session", peer.id, "agent", info.GetAgent(), "err", err)
-		}
-	}
-	if peer.ctx != nil && peer.ctx.Err() != nil {
-		return DeliveryUnsentError, peer.ctx.Err()
-	}
-	if err := deliverer.DeliverMessage(peer.ctx, convID, title, body, env); err != nil {
-		if errors.Is(err, agent.ErrDeliveryUnsupported) {
-			return DeliveryUnsupported, nil
-		}
-		if errors.Is(err, agent.ErrDeliveryUncertain) {
-			return DeliveryUncertain, err
-		}
-		return DeliveryUnsentError, err
-	}
-	return DeliveryAccepted, nil
-}
-
-// appDataDirFromTranscriptPath derives the runtime app data directory (e.g.
-// ~/.gemini/antigravity-cli) from a brain-rooted transcript path
-// (<appDataDir>/brain/<convID>/...).
-func appDataDirFromTranscriptPath(logPath string) string {
-	logPath = strings.TrimSpace(logPath)
-	if logPath == "" {
-		return ""
-	}
-	cur := filepath.Clean(logPath)
-	for {
-		if filepath.Base(cur) == "brain" {
-			parent := filepath.Dir(cur)
-			if parent == cur || parent == "." {
-				return ""
-			}
-			return parent
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return ""
-		}
-		cur = parent
-	}
+	return DeliveryUnsupported, nil
 }
 
 type rewindBackend int

@@ -53,6 +53,40 @@ func (d *Daemon) turnDoneHooks(s *session.Session) {
 	}
 	d.fireLifecycle(lifecycle.TurnDone, s)
 }
+
+// turnEnded is s's agent having ended its turn, as a hook run at seq says:
+// held, but for one to follow of its own, for work it left running or messages
+// the hook replied with.
+func (d *Daemon) turnEnded(s *session.Session, seq int64, held bool) {
+	d.refreshActivity(s)
+	if held {
+		d.turns.hold(s.ID(), seq)
+		d.holdTurn(s, seq, func() {
+			d.turns.end(s.ID(), time.Now().UnixNano())
+			d.turnDoneHooks(s)
+		})
+		return
+	}
+	d.turns.end(s.ID(), seq)
+	// Codex's app server may have told of this end already.
+	if s.ReportTurnEnd(seq) {
+		d.turnDoneHooks(s)
+	}
+}
+
+// holdTurn has s at work until the turn that is to follow the one its agent
+// ended at seq is over. done is called if it turns out that none does.
+func (d *Daemon) holdTurn(s *session.Session, seq int64, done func()) {
+	if !s.ReportTurnHeld(seq) {
+		return
+	}
+	go func() {
+		if s.AwaitBackground(seq) && s.ReportTurnEnd(time.Now().UnixNano()) {
+			done()
+		}
+	}()
+}
+
 func (d *Daemon) sessionEndHooks(s *session.Session) {
 	if d.sandboxed(s.ID()) {
 		d.log.Debug("lifecycle hooks: skipped for sandboxed session", "event", lifecycle.SessionEnd, "session", s.ID())

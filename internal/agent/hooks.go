@@ -37,7 +37,49 @@ type PreToolHooks interface {
 	// subjects). Returning a non-empty reason causes servePreToolHook to fail
 	// closed with VerdictFallback; return "" when valid or unused.
 	ValidatePreTool(name string, args json.RawMessage) string
+	// LeavesSandbox reports whether the call asks to run outside the
+	// agent's own sandbox. A rule that allows the call says nothing of
+	// that, so the agent still asks the user.
+	LeavesSandbox(name string, args json.RawMessage) bool
 }
+
+// TurnInbox is a Hooks driver whose agent takes a message as the reply to a
+// hook, into the turn it is working on, so that it need not wait to be typed
+// at the prompt.
+//
+// The agent says nothing of whether it took what a hook printed, and drops
+// it when the hook was too slow or its reply was not to its liking. Its log
+// tells: what it took is recorded there.
+type TurnInbox interface {
+	// TakesMessage reads the hook input and says whether, and how, a
+	// message can be its reply. false for a hook that takes none, a turn
+	// that failed or the user ended, and one a message continued before,
+	// which another could keep going forever.
+	TakesMessage(input []byte) (HookSlot, bool)
+	// MessageReply is what the hook prints to give the agent text in slot.
+	MessageReply(slot HookSlot, text string) []byte
+	// MessageTaken reads a line the agent logged since the hook ran for
+	// what it says of text, given in slot.
+	MessageTaken(line []byte, slot HookSlot, text string) TakenState
+}
+
+// HookSlot is a place in a turn a message can take as a hook's reply.
+type HookSlot struct {
+	// Ending says the turn was ending, and the message has it go on.
+	Ending bool `json:"ending,omitempty"`
+	// Step is the first step of the agent's log that comes after the hook,
+	// 0 when the hook does not tell.
+	Step int `json:"step,omitempty"`
+}
+
+// TakenState is what a log says of a message a hook replied with.
+type TakenState int
+
+const (
+	TakenUnknown TakenState = iota // nothing
+	Taken                          // the agent has it
+	NotTaken                       // the agent went on without it
+)
 
 // StatusLine is an agent that runs mako as its status line, which tells
 // what its own logs do not.
@@ -114,7 +156,7 @@ const (
 	Approval               // it asks leave to run Event.Tool with Event.Input
 	Compacting             // it compacts the conversation
 	Waiting                // it waits on the user
-	Stopped                // it finished its turn
+	Stopped                // it finished its turn; see Event.Background
 	Ended                  // its session ended
 	Idle                   // back at its prompt without a completed turn
 	ChildStarted           // the parent reports Event.AgentID started
@@ -131,6 +173,13 @@ type Event struct {
 	Cwd        string
 	Tool       string
 	Input      json.RawMessage
+	// CallID is the tool call's, which its PreTool and ToolDone share, for
+	// an agent that hands it its hook.
+	CallID string
+	// Background, of a Stopped turn, says that work the agent started goes
+	// on, and that it takes another turn of its own once that ends; of an
+	// Idle status line, that such work goes on.
+	Background bool
 	// Suggestions are what else than once the agent offers to allow an
 	// Approval with, as it writes them.
 	Suggestions json.RawMessage

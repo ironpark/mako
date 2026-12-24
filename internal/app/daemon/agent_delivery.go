@@ -28,64 +28,16 @@ const (
 	deliveryPoll = 500 * time.Millisecond
 )
 
-// deliverAgentMessages delivers peer's mail to its agent: natively via the
-// session's native deliverer (OMP RPC, ACP, Codex app-server, sidecar, or
-// agent.MessageDeliverer) when available, otherwise typed into its terminal
-// as a prompt once it waits at its prompt.
+// deliverAgentMessages delivers peer's mail to its agent: natively, where the
+// session is a bridge's (OMP RPC, ACP, Codex app-server), otherwise typed into
+// its terminal as a prompt once it waits at its prompt. What an agent at work
+// is given as the reply to its hooks (offerMessages) is confirmed here.
 func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
-	var delivered time.Time
 	for {
-		inbox, changed := d.projectAgents.messages.pending(peer.id)
+		again, changed := d.deliverPending(peer)
 		var poll <-chan time.Time
-		if len(inbox) > 0 {
-			batch := deliveryOf(inbox)
-			st, err := d.deliverNativeAgentMessages(peer, batch)
-			switch st {
-			case DeliveryAccepted:
-				delivered = time.Now()
-				if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
-					d.log.Warn("agent messages: native delivery not recorded", "session", peer.id, "err", err)
-					poll = time.After(deliveryPoll)
-					break
-				}
-				continue
-			case DeliveryUncertain:
-				// Request left on the wire without an ack: never fall back to PTY
-				// and never auto-resend the same batch IDs to prevent duplicate prompts.
-				// Only advance the loop once the uncertain watermark is durably recorded.
-				d.log.Warn("agent messages: native delivery uncertain; recording uncertain watermark without PTY fallback",
-					"session", peer.id, "through", batch[len(batch)-1].ID, "err", err)
-				if recErr := d.projectAgents.messages.deliveredUncertain(peer.id, batch[len(batch)-1].ID); recErr != nil {
-					d.log.Warn("agent messages: uncertain watermark not recorded", "session", peer.id, "err", recErr)
-					poll = time.After(deliveryPoll)
-					break
-				}
-				delivered = time.Now()
-				if s, serr := d.projectCaller(peer); serr == nil {
-					s.PostNotice("Agent message delivery uncertain",
-						fmt.Sprintf("Message batch through #%d was sent but acknowledgment was lost; check the conversation before resending (%s)", batch[len(batch)-1].ID, err.Error()))
-				}
-				continue
-			case DeliveryUnsentError:
-				d.log.Warn("agent messages: native delivery failed before acceptance", "session", peer.id, "err", err)
-			}
-			if (st == DeliveryUnsupported || st == DeliveryUnsentError) && !d.projectAgents.hasCLIWaiter(peer.id) {
-				if s, ok := d.readyForMessages(peer, delivered); ok {
-					batch := deliveryOf(inbox)
-					if err := s.Prompt(d.agentPrompt(batch)); err != nil {
-						d.log.Warn("agent messages: not typed", "session", peer.id, "err", err)
-					} else {
-						delivered = time.Now()
-						if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
-							d.log.Warn("agent messages: delivery not recorded", "session", peer.id, "err", err)
-						}
-						continue
-					}
-				}
-			}
-			if poll == nil {
-				poll = time.After(deliveryPoll)
-			}
+		if again > 0 {
+			poll = time.After(again)
 		}
 		select {
 		case <-changed:
@@ -96,10 +48,79 @@ func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 	}
 }
 
+// deliverPending does what can be done now for peer's mail. It returns when to
+// look again, 0 for not before changed is closed, as any inbox changing does.
+func (d *Daemon) deliverPending(peer *agentPeer) (again time.Duration, changed <-chan struct{}) {
+	if d.settleOffer(peer) {
+		_, changed = d.projectAgents.messages.pending(peer.id)
+		return offerPoll, changed
+	}
+	peer.delivery.mu.Lock()
+	defer peer.delivery.mu.Unlock()
+	messages := &d.projectAgents.messages
+	inbox, changed := messages.pending(peer.id)
+	if len(inbox) == 0 {
+		return 0, changed
+	}
+	if _, offered := messages.offered(peer.id); offered {
+		return offerPoll, changed
+	}
+	batch := deliveryOf(inbox)
+	through := batch[len(batch)-1].ID
+	st, err := d.deliverNativeAgentMessages(peer, batch)
+	switch st {
+	case DeliveryAccepted:
+		peer.delivery.handed = time.Now()
+		if err := messages.delivered(peer.id, through); err != nil {
+			d.log.Warn("agent messages: native delivery not recorded", "session", peer.id, "err", err)
+		}
+		return deliveryPoll, changed
+	case DeliveryUncertain:
+		// Request left on the wire without an ack: never fall back to PTY
+		// and never auto-resend the same batch IDs to prevent duplicate prompts.
+		// Only advance the loop once the uncertain watermark is durably recorded.
+		d.log.Warn("agent messages: native delivery uncertain; recording uncertain watermark without PTY fallback",
+			"session", peer.id, "through", through, "err", err)
+		if recErr := messages.deliveredUncertain(peer.id, through); recErr != nil {
+			d.log.Warn("agent messages: uncertain watermark not recorded", "session", peer.id, "err", recErr)
+			return deliveryPoll, changed
+		}
+		peer.delivery.handed = time.Now()
+		if s, serr := d.projectCaller(peer); serr == nil {
+			noticeUncertain(s, through, err.Error())
+		}
+		return deliveryPoll, changed
+	case DeliveryUnsentError:
+		d.log.Warn("agent messages: native delivery failed before acceptance", "session", peer.id, "err", err)
+	}
+	if d.projectAgents.hasCLIWaiter(peer.id) {
+		return deliveryPoll, changed
+	}
+	if s, ok := d.readyForMessages(peer); ok {
+		text := d.agentPrompt(batch)
+		if err := s.Prompt(text); err != nil {
+			d.log.Warn("agent messages: not typed", "session", peer.id, "err", err)
+			return deliveryPoll, changed
+		}
+		peer.delivery.typedInto(s, text)
+		if err := messages.delivered(peer.id, through); err != nil {
+			d.log.Warn("agent messages: delivery not recorded", "session", peer.id, "err", err)
+		}
+	}
+	return deliveryPoll, changed
+}
+
+// noticeUncertain tells the user that s's agent may not have the messages
+// through, and why that is not known.
+func noticeUncertain(s *session.Session, through uint64, why string) {
+	s.PostNotice("Agent message delivery uncertain",
+		fmt.Sprintf("Message batch through #%d was sent but acknowledgment was lost; check the conversation before resending (%s)", through, why))
+}
+
 // readyForMessages reports whether peer's agent has waited at its prompt a
-// moment, with nobody at its terminal, since a prompt was last typed for it
-// at delivered.
-func (d *Daemon) readyForMessages(peer *agentPeer, delivered time.Time) (*session.Session, bool) {
+// moment, with nobody at its terminal, since messages last went out to it. The
+// caller holds peer's delivery.
+func (d *Daemon) readyForMessages(peer *agentPeer) (*session.Session, bool) {
 	s, err := d.projectCaller(peer)
 	if err != nil {
 		return nil, false
@@ -108,7 +129,7 @@ func (d *Daemon) readyForMessages(peer *agentPeer, delivered time.Time) (*sessio
 		return nil, false
 	}
 	at, since := s.AtPrompt()
-	now := time.Now()
+	now, delivered := time.Now(), peer.delivery.handed
 	return s, at && now.Sub(since) >= deliverySettle && now.Sub(s.LastInput()) >= deliveryQuiet &&
 		(since.After(delivered) || now.Sub(delivered) >= deliveryRetry)
 }

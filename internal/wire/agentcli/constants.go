@@ -11,7 +11,6 @@ const (
 	ArgAgentPlugin        = "agent-plugin"
 	ArgAgentProject       = "agent-project"
 	ArgAgentOpen          = "agent-open"
-	ArgAgySidecar         = "agy-sidecar"
 	ArgHook               = "hook"
 	ArgClip               = "clip"
 	ArgStatusLine         = "statusline"

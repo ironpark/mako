@@ -57,6 +57,9 @@ type messageFile struct {
 	Next    uint64                    `json:"next_id"`
 	Inboxes map[string][]agentMessage `json:"inboxes"`
 	History []agentMessageRecord      `json:"history,omitempty"`
+	// Offers are the messages at the head of an inbox that a hook of its
+	// agent replied with, and the agent may have.
+	Offers map[string]messageOffer `json:"offers,omitempty"`
 }
 
 // proto is msg as the wire carries it, in state.
@@ -287,7 +290,7 @@ func (m *agentMessages) copyLocked() messageFile {
 	if inboxes == nil {
 		inboxes = map[string][]agentMessage{}
 	}
-	return messageFile{Version: m.data.Version, Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History)}
+	return messageFile{Version: m.data.Version, Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History), Offers: maps.Clone(m.data.Offers)}
 }
 
 func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
@@ -419,11 +422,13 @@ func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessag
 
 func (m *agentMessages) remove(id string) error {
 	return m.mutate(func() (messageFile, bool, error) {
-		if _, exists := m.data.Inboxes[id]; !exists {
+		_, exists := m.data.Inboxes[id]
+		if _, offered := m.data.Offers[id]; !exists && !offered {
 			return messageFile{}, false, nil
 		}
 		next := m.copyLocked()
 		delete(next.Inboxes, id)
+		delete(next.Offers, id)
 		for i := range next.History {
 			if next.History[i].Message.To == id && next.History[i].State == "pending" {
 				next.History[i].State = "removed"
@@ -467,7 +472,7 @@ func (m *agentMessages) read(ctx context.Context, id string, after, ack uint64, 
 		m.mu.Lock()
 		messages := make([]agentMessage, 0)
 		for _, msg := range m.data.Inboxes[id] {
-			if msg.ID > after {
+			if msg.ID > max(after, m.data.Offers[id].Through) {
 				messages = append(messages, msg)
 				if len(messages) == limit {
 					break
@@ -622,6 +627,7 @@ func (d *Daemon) readAgentMessages(ctx context.Context, peer *agentPeer, in read
 		return readMessagesResult{Messages: messages, NextAfterID: next, HasMore: hasMore}, nil
 	}
 
+	d.settleOffer(peer)
 	messages, err := d.projectAgents.messages.read(ctx, peer.id, in.AfterID, in.AckThrough, in.Limit, 0)
 	next := max(in.AfterID, in.AckThrough)
 	if len(messages) > 0 {
@@ -691,21 +697,27 @@ func (m *agentMessages) deliveredUncertain(id string, through uint64) error {
 func (m *agentMessages) settle(id string, through uint64, state string) error {
 	return m.mutate(func() (messageFile, bool, error) {
 		next := m.copyLocked()
-		var kept []agentMessage
-		for _, msg := range next.Inboxes[id] {
-			if msg.ID > through {
-				kept = append(kept, msg)
-			}
-		}
-		if len(kept) == len(next.Inboxes[id]) {
-			return messageFile{}, false, nil
-		}
-		next.Inboxes[id] = kept
-		for i := range next.History {
-			if next.History[i].Message.To == id && next.History[i].Message.ID <= through && next.History[i].State == "pending" {
-				next.History[i].State = state
-			}
-		}
-		return next, true, nil
+		return next, next.settle(id, through, state), nil
 	})
+}
+
+// settle takes the messages through out of id's inbox, recorded as state, and
+// reports whether there were any. f is a copy (copyLocked).
+func (f *messageFile) settle(id string, through uint64, state string) bool {
+	var kept []agentMessage
+	for _, msg := range f.Inboxes[id] {
+		if msg.ID > through {
+			kept = append(kept, msg)
+		}
+	}
+	if len(kept) == len(f.Inboxes[id]) {
+		return false
+	}
+	f.Inboxes[id] = kept
+	for i := range f.History {
+		if r := &f.History[i]; r.Message.To == id && r.Message.ID <= through && r.State == "pending" {
+			r.State = state
+		}
+	}
+	return true
 }

@@ -100,6 +100,7 @@ type pendingSwitch struct {
 	promptedSeq int64
 	promptedEv  agent.Event
 	statusKind  agent.EventKind
+	background  bool // of statusKind Idle, as agent.Event has it
 	statusSeq   int64
 	usage       *protocol.Usage
 }
@@ -332,7 +333,7 @@ func (c *conversations) deferCandidate(s *session.Session, seq int64, id, path s
 		if seq >= cur.statusSeq {
 			cur.fromStatus = true
 			cur.statusSeq = seq
-			cur.statusKind = ev.Kind
+			cur.statusKind, cur.background = ev.Kind, ev.Background
 			if usage != nil {
 				cur.usage = proto.CloneOf(usage)
 			}

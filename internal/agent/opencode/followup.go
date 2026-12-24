@@ -70,8 +70,12 @@ func userBindsSubmit(l *agent.Launch) (bool, error) {
 	return false, nil
 }
 
-// QueueOnEnter swaps OpenCode's submit and queue keys for this launch.
-func (*Agent) QueueOnEnter(l *agent.Launch) error {
+// WithFollowUp has Enter queue by swapping OpenCode's submit and queue
+// keys for this launch; it steers as it is.
+func (*Agent) WithFollowUp(l *agent.Launch, mode agent.SubmitMode) error {
+	if mode != agent.SubmitQueue {
+		return nil
+	}
 	content, ok := l.Env[cliConfigEnv]
 	if !ok {
 		content = os.Getenv(cliConfigEnv)

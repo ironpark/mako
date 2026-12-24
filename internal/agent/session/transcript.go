@@ -42,6 +42,7 @@ func (s *Session) SetConversation(id, path string) {
 	s.conversationID, s.transcriptPath = id, path
 	if prev != id {
 		s.agentsWorking = false
+		s.held, s.question = heldTurn{}, openQuestion{}
 		s.childHooks, s.childLogs = nil, nil
 		s.lastMessage = time.Time{}
 		// Only clear on a switch between two bound conversations (e.g. /clear,

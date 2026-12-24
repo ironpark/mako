@@ -59,8 +59,8 @@ func (p coreGCPlan) run(runDir string) error {
 
 // gcCoreArtifacts selectively removes unreferenced per-session configs, token
 // files, core metadata/sockets, and old staged mako-core binaries under runDir
-// while preserving live/quarantined entries, currentBuildHash, sidecar.token,
-// live daemon sockets, and the run/cores/bin directory itself.
+// while preserving live/quarantined entries, currentBuildHash, live
+// daemon sockets, and the run/cores/bin directory itself.
 func gcCoreArtifacts(runDir, currentBuildHash string, keepSessionIDs, keepRunKeys, keepBuilds map[string]bool) error {
 	if runDir == "" {
 		return nil
@@ -87,6 +87,9 @@ func gcCoreArtifacts(runDir, currentBuildHash string, keepSessionIDs, keepRunKey
 	return errors.Join(errs...)
 }
 
+// legacySidecarToken is a secret earlier releases kept for agy's sidecar.
+const legacySidecarToken = "sidecar.token"
+
 func gcRunSessionFiles(runDir string, keepSessionIDs map[string]bool) error {
 	entries, err := os.ReadDir(runDir)
 	if err != nil {
@@ -102,7 +105,7 @@ func gcRunSessionFiles(runDir string, keepSessionIDs map[string]bool) error {
 		}
 		name := e.Name()
 		sessionID, matched := matchRunSessionArtifact(name)
-		if !matched || keepSessionIDs[sessionID] {
+		if name != legacySidecarToken && (!matched || keepSessionIDs[sessionID]) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(runDir, name)); err != nil && !os.IsNotExist(err) {

@@ -220,6 +220,12 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 		id := d.pending[0]
 		d.pending = d.pending[1:]
 		return []*protocol.ChatMessage{{Role: "tool", Id: id, Text: s.Content, Output: true, Error: s.Status == "ERROR"}}
+	case "SYSTEM_MESSAGE":
+		// A message of mako's that had an ending turn go on reads as one
+		// typed or injected does.
+		if text := stopReason(s.Content); text != "" {
+			return []*protocol.ChatMessage{{Role: "user", Text: text}}
+		}
 	case "CHECKPOINT":
 		return []*protocol.ChatMessage{agent.Summary(s.Content)}
 	}

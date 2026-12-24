@@ -2,9 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +29,6 @@ const (
 	agentProjectArg       = protocol.ArgAgentProject
 	agentSecretArg        = protocol.ArgAgentSecret
 	agentSecretAskpassArg = protocol.ArgAgentSecretAskpass
-	agySidecarArg         = protocol.ArgAgySidecar
 	agentCLISock          = agentcli.AgentCLISock
 )
 
@@ -171,7 +167,7 @@ func writeAgentProjectTool(dir, program, socket string) error {
 type agentCLIRequest struct {
 	Session string `json:"session"`
 	Token   string `json:"token"`
-	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe, mcp_exec, secret_request, secret_get, secret_drop
+	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, mcp_exec, secret_request, secret_get, secret_drop
 
 	// wait / read options:
 	AfterID        uint64   `json:"after_id,omitempty"`
@@ -187,10 +183,6 @@ type agentCLIRequest struct {
 	IncludeHistory bool     `json:"include_history,omitempty"`
 	State          string   `json:"state,omitempty"`
 	IncludeSent    bool     `json:"include_sent,omitempty"`
-
-	// sidecar_subscribe options:
-	SidecarHome       string `json:"sidecar_home,omitempty"`
-	SidecarAppDataDir string `json:"sidecar_app_data_dir,omitempty"`
 
 	// send options:
 	To   string `json:"to,omitempty"`
@@ -263,29 +255,8 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	}
 	ln = transport.OwnListener(ln, path)
 
-	tokenPath := filepath.Join(dir, sidecarTokenFile)
-	var tok string
-	if d.reuseSidecarToken {
-		if raw, err := os.ReadFile(tokenPath); err == nil {
-			tok = string(raw)
-		}
-	}
-	if tok == "" {
-		var buf [32]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			_ = ln.Close()
-			return err
-		}
-		tok = hex.EncodeToString(buf[:])
-		if err := fsutil.Write(tokenPath, []byte(tok)); err != nil {
-			_ = ln.Close()
-			return fmt.Errorf("agent CLI token: %w", err)
-		}
-	}
-
 	d.projectAgents.mu.Lock()
 	d.projectAgents.cliSocket = path
-	d.projectAgents.sidecarToken = tok
 	d.projectAgents.mu.Unlock()
 
 	if d.clipTools != "" && d.hookBinary != "" {
@@ -305,11 +276,6 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	}
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
-		d.projectAgents.mu.Lock()
-		if d.projectAgents.sidecarToken == tok {
-			d.projectAgents.sidecarToken = ""
-		}
-		d.projectAgents.mu.Unlock()
 	})
 	go func() {
 		for {
@@ -338,18 +304,6 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 	writeResp := func(r agentCLIResponse) {
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		_ = json.NewEncoder(conn).Encode(r)
-	}
-
-	if req.Op == "sidecar_subscribe" {
-		d.projectAgents.mu.Lock()
-		expected := d.projectAgents.sidecarToken
-		d.projectAgents.mu.Unlock()
-		if expected == "" || subtle.ConstantTimeCompare([]byte(req.Token), []byte(expected)) != 1 {
-			writeResp(agentCLIResponse{Error: "unauthorized sidecar subscription"})
-			return
-		}
-		d.serveAgySidecarWithMeta(ctx, conn, req.SidecarHome, req.SidecarAppDataDir)
-		return
 	}
 
 	peer := d.projectAgents.byToken(req.Token)
@@ -670,7 +624,8 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 	}
 
 	for {
-		inbox, changed := d.projectAgents.messages.pending(peer.id)
+		d.settleOffer(peer)
+		inbox, changed := d.projectAgents.messages.unoffered(peer.id)
 		var matched []agentMessage
 		for _, m := range inbox {
 			if m.ID <= req.AfterID {

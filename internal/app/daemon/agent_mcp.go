@@ -50,17 +50,15 @@ type projectAgents struct {
 	resyncNeeded   atomic.Bool // coalesces re-entrant onConfigReloaded sync requests while syncMu is held
 	mu             sync.Mutex
 	socket         string // the stdio bridge's Unix socket
-	cliSocket      string // agent-cli.sock for mako-msg CLI & agy-sidecar
+	cliSocket      string // agent-cli.sock for the mako-msg CLI
 	tokenRun       string // run dir holding agent-tokens/ for per-session token files
-	sidecarToken   string // shared secret required for sidecar_subscribe on agent-cli.sock
 	peers          map[string]*agentPeer
 	messages       agentMessages
-	waits          map[string]int       // the agents watched with watch_agent / mako-msg wait, how many times each
-	watchSeq       uint64               // monotonic watch_agent ID counter
-	watches        map[string]int       // active watch_agent count per caller session
-	cliWaiters     map[string]int       // active `mako-msg wait` / mod long-poll waiters per session (suppress PTY fallback)
-	modPollUntil   map[string]time.Time // grace window between mod long-poll cycles so PTY fallback never races
-	agySidecar     *agySidecarClient
+	waits          map[string]int          // the agents watched with watch_agent / mako-msg wait, how many times each
+	watchSeq       uint64                  // monotonic watch_agent ID counter
+	watches        map[string]int          // active watch_agent count per caller session
+	cliWaiters     map[string]int          // active `mako-msg wait` / mod long-poll waiters per session (suppress PTY fallback)
+	modPollUntil   map[string]time.Time    // grace window between mod long-poll cycles so PTY fallback never races
 	remoteChildren map[string]*remoteChild // recently spawned remote children before peer NodeState catches up
 	stoppedRemote  map[string]time.Time    // remote children explicitly stopped by their parent
 	codemodeMu     sync.Mutex
@@ -233,6 +231,7 @@ type agentPeer struct {
 	ctx                           context.Context
 	cancel                        context.CancelFunc
 	ready                         chan struct{}
+	delivery                      peerDelivery
 	session                       *session.Session                                                         // guarded by projectAgents.mu
 	servers                       map[*sdk.Server]string                                                   // live SDK servers -> last synced signature or "disabled"; guarded by projectAgents.mu
 	refresh                       func(context.Context, *protocol.SessionInfo)                             // rewrites per-session MCP files on config change; guarded by projectAgents.mu

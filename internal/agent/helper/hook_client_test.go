@@ -622,6 +622,7 @@ func TestRunHook_ProbeNonMakoStdinStaleEnvMalformedArgsAndNoHTMLEscape(t *testin
 func FuzzParseHookArgs(f *testing.F) {
 	f.Add("/tmp/hooks.sock PreToolUse --agent agy --reply --timeout-ms 8000 --fallback-b64 e30")
 	f.Add("/tmp/hooks.sock Stop --agent=agy")
+	f.Add("/tmp/hooks.sock Stop --agent agy --inject")
 	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=-1")
 	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=0")
 	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=9223372036855")

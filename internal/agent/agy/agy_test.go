@@ -3,10 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -152,7 +149,7 @@ func TestHooksJoinTheUsersOwn(t *testing.T) {
 		if name == "mine" {
 			continue
 		}
-		if entry["Stop"][0]["command"] != "/bin/mako hook /s Stop --agent agy" {
+		if entry["Stop"][0]["command"] != "/bin/mako hook /s Stop --agent agy --inject" {
 			t.Errorf("stop %v", entry["Stop"])
 		}
 		if group := entry["PostToolUse"][0]; group["matcher"] != "*" || group["hooks"] == nil {
@@ -758,146 +755,6 @@ func TestStatusLineParsesContextAndQuota(t *testing.T) {
 	}
 	if got := a.UserStatusLine(nil); got != "" {
 		t.Fatalf("disabled UserStatusLine = %q, want empty", got)
-	}
-}
-
-// A refresh points a manifest written before at what runs now, and writes
-// none where the user never installed one, nor turns it back on.
-func TestRefreshSidecarRewritesOnlyWhatIsInstalled(t *testing.T) {
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	manifestPath := filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
-	if err := RefreshSidecar(env, "/run/cores/bin/mako-core", []string{"agy-sidecar", "/mako"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(manifestPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refresh installed a sidecar: %v", err)
-	}
-
-	if err := EnsureSidecar(env, "/old/makod", []string{"agy-sidecar", "/var/folders/T/mako-501-gone/agent-cli.sock"}); err != nil {
-		t.Fatal(err)
-	}
-	cfgPath := filepath.Join(home, ".gemini", "config", "config.json")
-	disabled := []byte(`{"sidecars":{"mako-bridge":{"enabled":false}}}`)
-	if err := os.WriteFile(cfgPath, disabled, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := RefreshSidecar(env, "/run/cores/bin/mako-core", []string{"agy-sidecar", "/mako"}); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-	}
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if manifest.Command != "/run/cores/bin/mako-core" || !slices.Equal(manifest.Args, []string{"agy-sidecar", "/mako"}) {
-		t.Fatalf("manifest after a refresh = %+v", manifest)
-	}
-	if cfg, _ := os.ReadFile(cfgPath); !bytes.Equal(cfg, disabled) {
-		t.Fatalf("a refresh changed config.json: %s", cfg)
-	}
-}
-
-func TestEnsureSidecarAndDeliverMessage(t *testing.T) {
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	if err := EnsureSidecar(env, "/bin/makod", []string{"agy-sidecar", "/run/agent-cli.sock"}); err != nil {
-		t.Fatal(err)
-	}
-	manifestPath := filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
-	body, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest map[string]any
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if manifest["command"] != "/bin/makod" || manifest["restart_policy"] != "always" {
-		t.Fatalf("unexpected sidecar manifest: %+v", manifest)
-	}
-	cfgPath := filepath.Join(home, ".gemini", "config", "config.json")
-	cfgBody, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(cfgBody), `"mako-bridge"`) || !strings.Contains(string(cfgBody), `"enabled": true`) {
-		t.Fatalf("expected mako-bridge enabled in config.json: %s", cfgBody)
-	}
-
-	// Explicit user disable in config.json must not be overwritten.
-	if err := os.WriteFile(cfgPath, []byte(`{"sidecars":{"mako-bridge":{"enabled":false}},"other":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsureSidecar(env, "/bin/makod", []string{"agy-sidecar", "/run/agent-cli.sock"}); err != nil {
-		t.Fatal(err)
-	}
-	cfgBody, _ = os.ReadFile(cfgPath)
-	if !strings.Contains(string(cfgBody), `"enabled":false`) {
-		t.Fatalf("EnsureSidecar overwrote explicit disable: %s", cfgBody)
-	}
-
-	// DeliverMessage refuses delivery without explicit LS credentials and never
-	// leaks ambient ANTIGRAVITY_* variables from the daemon's own environment.
-	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:1")
-	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "ambient-csrf")
-	if err := New().DeliverMessage(t.Context(), "conv-123", "Mako message from worker", "Build passed", env); !errors.Is(err, agent.ErrDeliveryUnsupported) {
-		t.Fatalf("DeliverMessage without explicit LS creds = %v, want agent.ErrDeliveryUnsupported", err)
-	}
-
-	// DeliverMessage prefers $HOME/.gemini/antigravity-cli/bin/agentapi when
-	// given explicit LS credentials and a verified target conversation.
-	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/product.v1.ConversationService/GetConversation" {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Header.Get("x-antigravity-csrf-token") != "test-csrf" {
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"missing csrf"}`))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"conv-123","state":{"runState":"RUN_STATE_RUNNING","updateTime":"2026-12-15T00:00:00Z"}}`))
-	}))
-	defer lsSrv.Close()
-
-	outFile := filepath.Join(home, "delivered.txt")
-	binPath := filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agentapi")
-	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = \"get-conversation-metadata\" ]; then\n" +
-		"  printf '{\"response\":{\"conversationMetadata\":{\"metadata\":{}}}}\\n'\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"printf '%s\\n' \"$@\" > \"" + outFile + "\"\n" +
-		"printf '{\"response\":{\"sendMessage\":{\"recipientId\":\"conv-123\",\"content\":\"ok\"}}}\\n'\n"
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	explicitEnv := map[string]string{
-		"HOME":                   home,
-		"ANTIGRAVITY_LS_ADDRESS": strings.TrimPrefix(lsSrv.URL, "http://"),
-		"ANTIGRAVITY_CSRF_TOKEN": "test-csrf",
-	}
-	if err := New().DeliverMessage(t.Context(), "conv-123", "Mako message from worker", "Build passed", explicitEnv); err != nil {
-		t.Fatalf("DeliverMessage: %v", err)
-	}
-	got, err := os.ReadFile(outFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "send-message\n--title=Mako message from worker\nconv-123\nBuild passed\n"
-	if string(got) != want {
-		t.Fatalf("agentapi args = %q, want %q", string(got), want)
 	}
 }
 

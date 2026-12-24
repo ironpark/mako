@@ -36,6 +36,10 @@ const (
 	// mako-core hook on PreToolUse requests (< preToolHookTimeout).
 	preToolClientTimeoutMs = 8000
 
+	// injectFlag has the hook print what mako has to tell the agent, if
+	// anything, on the events that take it (agent.TurnInbox).
+	injectFlag = " --inject"
+
 	defaultPreToolFallbackReason = "Blocked by Mako fail-closed policy: policy service unavailable"
 )
 
@@ -231,7 +235,9 @@ func writeHooks(path, hook string) error {
 // hookEntry is mako's entry in hooks.json: hook on each event, the event
 // named after it. PreToolUse uses trailing flags (--reply, --timeout-ms,
 // --fallback-b64) so mako-core enforces a single 8s monotonic deadline and
-// fails closed on any outage without shell-quoting hazards. Outside Mako
+// fails closed on any outage without shell-quoting hazards. PreInvocation and
+// Stop print the messages mako has for the agent, and nothing when it has none
+// or does not answer at once: neither may hold up or fail a turn. Outside Mako
 // sessions, mako-core emits empty stdout (empirically verified on agy 1.5.25
 // as the non-interfering pass-through, whereas "{}" causes agy to deny).
 func hookEntry(hook string) map[string]any {
@@ -248,7 +254,10 @@ func hookEntry(hook string) map[string]any {
 	entry := map[string]any{}
 	for _, e := range hookEvents {
 		cmd := hook + " " + e.Name + " --agent agy"
-		if e.Name == "PreToolUse" {
+		switch e.Name {
+		case "PreInvocation", "Stop":
+			cmd += injectFlag
+		case "PreToolUse":
 			cmd = fmt.Sprintf("%s %s --agent agy --reply --timeout-ms %d --fallback-b64 %s",
 				hook, e.Name, preToolClientTimeoutMs, fallbackB64)
 		}
@@ -287,10 +296,40 @@ type hookInput struct {
 	SnakeParentID        string `json:"parent_conversation_id"`
 	IsSubagent           bool   `json:"isSubagent"`
 	SnakeIsSubagent      bool   `json:"is_subagent"`
-	ToolCall             struct {
+	// InvocationNum counts the calls of the model within a turn from 0, on
+	// PreInvocation, and InitialNumSteps the steps logged before it.
+	InvocationNum   *int   `json:"invocationNum"`
+	InitialNumSteps int    `json:"initialNumSteps"`
+	LastUserInput   string `json:"lastUserInput"`
+	// FullyIdle is false on a Stop with background tasks still running,
+	// and ContinuationActive true on one after a Stop hook had the turn go
+	// on.
+	FullyIdle          *bool `json:"fullyIdle"`
+	ContinuationActive bool  `json:"continuationActive"`
+	ToolCall           struct {
+		ID   string          `json:"id"`
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
 	} `json:"toolCall"`
+}
+
+func (in hookInput) eventName() string { return cmp.Or(in.Event, in.CamelEvent) }
+
+func (in hookInput) terminationReason() string {
+	return strings.TrimSpace(cmp.Or(in.TerminationReason, in.SnakeTermReason))
+}
+
+// prompt is the user's words the turn starts with, "" for a call of the model
+// within one, and for a message of mako's, which is not the user's.
+func (in hookInput) prompt() string {
+	if in.InvocationNum == nil || *in.InvocationNum != 0 {
+		return ""
+	}
+	text := userText(in.LastUserInput)
+	if isMakoMessage(text) {
+		return ""
+	}
+	return text
 }
 
 func (*Agent) Event(input []byte) (agent.Event, bool) {
@@ -298,7 +337,7 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	if json.Unmarshal(input, &in) != nil {
 		return agent.Event{}, false
 	}
-	eventName := cmp.Or(in.Event, in.CamelEvent)
+	eventName := in.eventName()
 	convID := cmp.Or(in.ConversationID, in.SnakeConversationID, in.SessionID)
 	transcript := normalizeTranscriptPath(in.TranscriptPath)
 	if transcript == "" {
@@ -324,6 +363,7 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 			Cwd:        strings.TrimSpace(in.Cwd),
 			Tool:       in.ToolCall.Name,
 			Input:      in.ToolCall.Args,
+			CallID:     in.ToolCall.ID,
 		}, true
 	}
 
@@ -351,17 +391,17 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 		Cwd:        strings.TrimSpace(in.Cwd),
 		Tool:       in.ToolCall.Name,
 		Input:      in.ToolCall.Args,
+		CallID:     in.ToolCall.ID,
 	}
 	switch eventName {
 	case "SessionStart":
 		ev.Kind = agent.Started
 	case "PreInvocation":
-		ev.Kind = agent.Prompted
+		ev.Kind, ev.Prompt = agent.Prompted, in.prompt()
 	case "PostToolUse":
 		ev.Kind = agent.ToolDone
 	case "Stop":
-		reason := strings.TrimSpace(cmp.Or(in.TerminationReason, in.SnakeTermReason))
-		switch reason {
+		switch in.terminationReason() {
 		case "ERROR":
 			ev.Kind = agent.Idle
 			ev.AuthError = ClassifyAuthErrorText(in.Error)
@@ -369,6 +409,7 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 			ev.Kind = agent.Idle
 		default:
 			ev.Kind = agent.Stopped
+			ev.Background = in.FullyIdle != nil && !*in.FullyIdle
 		}
 	default:
 		return agent.Event{}, false
@@ -716,10 +757,13 @@ func (*Agent) Reply(decision, message string) []byte {
 }
 
 // PreToolReply formats a PreTool policy verdict as agy PreToolUse stdout JSON.
+// agy takes "allow" for no objection, and still asks the user where its mode
+// says to; "auto_approve" answers that for them, and leaves the rules the user
+// gave agy in force.
 func (*Agent) PreToolReply(decision, reason string) []byte {
 	switch decision {
 	case protocol.DecisionAllow:
-		return []byte("{\"decision\":\"allow\"}\n")
+		return []byte("{\"decision\":\"auto_approve\"}\n")
 	case protocol.DecisionDeny:
 		return preToolDenyReply(reason)
 	default:

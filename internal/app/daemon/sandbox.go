@@ -209,8 +209,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	// live-replies mod, its own MCP configuration and hook token, the hook
 	// extensions of
 	// pi, omp, omo and OpenCode, and the MCP servers of the Zed extensions
-	// installed. Not the agy sidecar's token, with which a sandboxed
-	// sidecar would take the messages of every agy session.
+	// installed.
 	readable := []string{
 		filepath.Join(run, "clip"),
 		filepath.Join(coresDir, "bin"),

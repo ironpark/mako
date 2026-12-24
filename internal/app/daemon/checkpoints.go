@@ -40,25 +40,62 @@ type turnCheckpointRecord struct {
 // checkpoint and records each session's latest turn checkpoint SHA.
 type turnCheckpoints struct {
 	mu      sync.Mutex
-	open    map[string]int64                // the hook seq each session's turn under way started at
+	open    map[string]openTurn             // each session's turn under way
 	records map[string]turnCheckpointRecord // latest turn checkpoint record per session
 	seq     uint64
 }
 
+// openTurn is a turn under way.
+type openTurn struct {
+	seq    int64  // the hook seq it started at
+	prompt string // what it started with, "" where the agent did not say
+	held   bool   // the agent has ended it but for work in the background
+}
+
 // start reports whether a turn of session id starts with a prompt event
-// of hook seq seq, one the agent said the prompt of, or not, marking it
-// under way.
-func (t *turnCheckpoints) start(id string, seq int64, prompted bool) bool {
+// of hook seq seq, prompt being what the agent said of it, marking it under
+// way.
+func (t *turnCheckpoints) start(id string, seq int64, prompt string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, ok := t.open[id]; ok && !prompted {
+	if _, ok := t.open[id]; ok && prompt == "" {
 		return false
 	}
 	if t.open == nil {
-		t.open = map[string]int64{}
+		t.open = map[string]openTurn{}
 	}
-	t.open[id] = seq
+	t.open[id] = openTurn{seq: seq, prompt: prompt}
 	return true
+}
+
+// hold marks session id's turn as ended at seq but for background work: the
+// turn the agent takes once that ends goes on with it.
+func (t *turnCheckpoints) hold(id string, seq int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if turn, ok := t.open[id]; ok && turn.seq <= seq {
+		turn.held = true
+		t.open[id] = turn
+	}
+}
+
+// resumes reports whether a prompt event goes on with the turn held of
+// session id: the agent repeats the prompt of that one.
+func (t *turnCheckpoints) resumes(id, prompt string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	turn := t.open[id]
+	return turn.held && turn.prompt == prompt
+}
+
+// idle is end on word that the agent idles, as it does in a turn held.
+func (t *turnCheckpoints) idle(id string, seq int64) {
+	t.mu.Lock()
+	held := t.open[id].held
+	t.mu.Unlock()
+	if !held {
+		t.end(id, seq)
+	}
 }
 
 // record stores the latest turn checkpoint outcome for session id and returns
@@ -143,7 +180,7 @@ func (t *turnCheckpoints) stampPart(id string) string {
 func (t *turnCheckpoints) end(id string, seq int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if started, ok := t.open[id]; ok && started <= seq {
+	if turn, ok := t.open[id]; ok && turn.seq <= seq {
 		delete(t.open, id)
 	}
 }
@@ -274,7 +311,7 @@ func (c *snapshotTreeCache) invalidate(root string) {
 // starts, if it starts one, within checkpointTimeout of ctx, the daemon's.
 func (d *Daemon) checkpointTurn(ctx context.Context, s *session.Session, seq int64, ev agent.Event) {
 	root := s.Info().GetProject()
-	if root == "" || !d.turns.start(s.ID(), seq, ev.Prompt != "") {
+	if root == "" || !d.turns.start(s.ID(), seq, ev.Prompt) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkpointTimeout)

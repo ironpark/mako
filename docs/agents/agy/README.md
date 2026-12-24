@@ -1,6 +1,6 @@
 # Antigravity CLI (`agy`) 통합 상세
 
-`internal/agent/agy` 드라이버는 Antigravity CLI(`agy`)를 Mako에 통합합니다. `agy`는 설정을 전역 파일(`~/.gemini/config/*`)에서 읽고 대화별 폴더(`~/.gemini/antigravity-cli/brain/<id>`)에 로그를 저장하며, Mako는 **사이드카 + `agentapi` 네이티브 메시지 푸시**, **전역 `hooks.json` + 서브에이전트 필터링**, **인라인 `--settings` 상태줄 이중 활용**, **PTY 화면 기반 실시간 스트리밍(`ScreenLive*`)** 을 조합해 깊은 통합을 제공합니다.
+`internal/agent/agy` 드라이버는 Antigravity CLI(`agy`)를 Mako에 통합합니다. `agy`는 설정을 전역 파일(`~/.gemini/config/*`)에서 읽고 대화별 폴더(`~/.gemini/antigravity-cli/brain/<id>`)에 로그를 저장하며, Mako는 **훅 응답을 통한 턴 중 메시지 전달**, **전역 `hooks.json` + 서브에이전트 필터링**, **인라인 `--settings` 상태줄 이중 활용**, **PTY 화면 기반 실시간 스트리밍(`ScreenLive*`)** 을 조합해 깊은 통합을 제공합니다.
 
 상위 공통 설계는 [공통 인터페이스 설계 문서](../README.md)를 참고하세요.
 
@@ -13,8 +13,7 @@ flowchart TB
     subgraph Daemon["Mako Daemon"]
         SS["startSessionAs / mcp.go"]
         HK["hooks.sock (serveHook)"]
-        CLI["agent-cli.sock (serveAgySidecar)"]
-        DLV["agent_delivery.go"]
+        DLV["agent_delivery.go / agent_offer.go"]
         SLP["screenLivePoller (live_screen.go)"]
         LH["liveHub"]
     end
@@ -22,29 +21,24 @@ flowchart TB
     subgraph Home["~/.gemini (또는 ~/.mako/home/agy/.gemini)"]
         HJ["config/hooks.json (mako-<hash>)"]
         MJ["config/mcp_config.json (mcpServers.mako)"]
-        SJ["config/sidecars/mako-bridge/sidecar.json"]
         BR["antigravity-cli/brain/<id>/.system_generated/"]
     end
 
     subgraph Agy["Antigravity CLI (agy)"]
-        PTY["agy PTY TUI (--settings statusLine)"]
-        SC["mako agy-sidecar (Sidecar Supervisor)"]
-        API["agentapi send-message"]
+        PTY["agy PTY TUI (--settings statusLine, queuedMessages)"]
     end
 
     SS -->|"병합"| HJ
     SS -->|"병합 + Env 토큰"| MJ
-    SS -->|"등록 + config.json 활성화"| SJ
-    PTY -->|"SessionStart/PreInvocation/PostToolUse/Stop"| HK
+    PTY -->|"SessionStart/PreInvocation/PreToolUse/PostToolUse/Stop"| HK
+    HK -->|"PreToolUse 판정, PreInvocation/Stop 메시지"| PTY
     PTY -->|"statusLine JSON (토큰 + 상태)"| HK
     PTY -->|"PTY Screen"| SLP
     BR -->|"transcript_full.jsonl / subagents/*.json"| SLP
     SLP --> LH
-    DLV -->|"1순위: sidecarPush"| CLI
-    CLI <-->|"Unix JSON Stream"| SC
-    SC -->|"실행"| API
-    DLV -.->|"2순위 Fallback: 직접 실행"| API
-    API -->|"네이티브 대화 깨우기"| PTY
+    DLV -->|"작업 중: 훅 응답"| HK
+    DLV -->|"대기 중: 프롬프트 타이핑"| PTY
+    BR -->|"수신 확인"| DLV
 ```
 
 ---
@@ -56,8 +50,10 @@ flowchart TB
 | `Driver`, `Launcher`, `Prompter`, `DirTaker`, `ModelFlag`, `EffortFlag` | `agy.go` (`agent.Flags`) | `--prompt-interactive`, `--conversation`/`--resume`/`-r` 재개, `--add-dir`, `--model`, `--effort` |
 | `ModelEffortNormalizer`, `ModelCatalog` | `catalog.go` | `agy models` 파싱(5분 캐시), 변형 ID(`*-high`)와 `--effort` 충돌 정규화 |
 | `YoloFlag`, `OneShot` | `oneshot.go` | `--dangerously-skip-permissions`, `--print --output-format json --json-schema` |
-| `MessageDeliverer` + 사이드카 | `sidecar.go`, `daemon/agent_cli.go` | `mako-bridge` 사이드카 + `agentapi send-message` 네이티브 푸시 |
-| `Hooks`, `SubAgentHooks` | `hooks.go` | `~/.gemini/config/hooks.json` 병합, 3중 서브에이전트 훅 하이재킹 방지 |
+| `TurnInbox` | `inbox.go`, `daemon/agent_offer.go` | `PreInvocation`/`Stop` 훅 응답으로 턴 중 메시지 전달, 대화 로그로 수신 확인 |
+| `FollowUpKeys`, `QueueSteer` | `followup.go`, `keymap.go` | `queuedMessages` 설정과 `prompt.submit_alternate`(`Alt+M`)로 조향/대기 선택 |
+| `LegacyCleaner` | `legacy.go` | 이전 릴리스가 설치한 `mako-bridge` 사이드카 정리 |
+| `Hooks`, `PreToolHooks`, `SubAgentHooks` | `hooks.go` | `~/.gemini/config/hooks.json` 병합, 정책 판정, 3중 서브에이전트 훅 하이재킹 방지 |
 | `StatusLine`, `StatusLineEvents` | `statusline.go` | `--settings` 인라인 statusLine 주입, 쿼터/토큰 + 실시간 대기/작업 상태 보강 |
 | `Screen`, `ScreenLive`, `ScreenLiveBaseline`, `ScreenLiveTurn`, `ScreenLiveStatus`, `ScreenLiveActivity` | `screen.go`, `live.go` | PTY 화면에서 실시간 응답(불릿·유니코드 테두리/무테두리 GFM 테이블 변환)·기준선·턴 앵커·스피너 라벨·Swarm/Agent/백그라운드 Task 행 추출 |
 | `Recaller` | `recall.go` | `/skills`·`/resume` 등 `Keyboard:` 모달/대체 화면 오버레이에서 `Esc`로 프롬프트 복귀 |
@@ -70,53 +66,45 @@ flowchart TB
 
 ---
 
-## 3. 사이드카(`mako-bridge`) 및 네이티브 메시지 전달
+## 3. 메시지 전달과 후속 메시지
 
-`agy` 세션은 PTY에 텍스트를 억지로 입력하거나 `read_messages` 폴링 루프를 돌지 않고, Antigravity의 사이드카 슈퍼바이저와 `agentapi`를 통해 메시지를 **반응형(reactive)으로 네이티브 푸시**합니다.
+agy CLI는 사이드카를 시작하지 않고, `agentapi send-message`에 필요한 자격 증명도 에이전트가 실행한 셸 명령에만 주어집니다. 그래서 Mako는 작업 중인 agy에는 훅 응답으로, 프롬프트에서 대기 중인 agy에는 타이핑으로 메시지를 전달합니다.
 
-### 3.1 사이드카 매니페스트 자동 등록 (`EnsureSidecar`)
-세션에 내장 `mako` MCP가 활성화되면(`internal/app/daemon/mcp.go`), `agy.EnsureSidecar`가 다음 두 파일을 관리합니다(`HOME` 환경변수 존중):
-1. `~/.gemini/config/sidecars/mako-bridge/sidecar.json`:
-   ```json
-   {
-     "display_name": "Mako Agent Bridge",
-     "description": "Bridges Mako multi-agent messages and notifications directly into Antigravity conversations via agentapi.",
-     "command": "<mako-binary>",
-     "args": ["agy-sidecar", "<runDir>/agent-cli.sock"],
-     "restart_policy": "always"
-   }
-   ```
-2. `~/.gemini/config/config.json`: `sidecars["mako-bridge"]` 항목이 없을 때만 `{"enabled": true}`를 추가하며, 사용자가 이미 설정했거나 파일이 손상된 경우 그대로 보존합니다.
+### 3.1 훅 응답 (`TurnInbox`)
 
-### 3.2 데몬 ↔ 사이드카 ↔ `agentapi` 3단계 전달 흐름
+| 시점 | 훅 응답 | 대화 로그의 기록 |
+| --- | --- | --- |
+| 모델 호출 직전 (`PreInvocation`) | `{"injectSteps":[{"userMessage":"…"}]}` | `USER_INPUT` (`source: SYSTEM_SDK`) |
+| 턴이 끝날 때 (`Stop`) | `{"decision":"continue","reason":"…"}` | `SYSTEM_MESSAGE` (`Stop hook blocked termination: …`) |
+
+- 텍스트는 타이핑할 때와 같은 `agentPrompt` 형식(`[Mako message N from session …]`)이며, Chat도 같은 메시지 카드로 표시합니다.
+- `Stop`은 `terminationReason`이 `NO_TOOL_CALL`이고 `continuationActive`가 아닐 때만 이어 갑니다. 취소되거나 오류로 끝난 턴은 이어 가지 않고, 한 턴은 최대 한 번만 이어지므로 끝없이 반복되지 않습니다.
+- 두 훅의 명령에는 `--inject`가 붙습니다. `PreInvocation`은 데몬을 찾는 데 1초, 응답을 기다리는 데 1.5초(체크포인트를 만드는 턴의 첫 호출은 5초)까지만 쓰고, 데몬이 없거나 늦으면 아무것도 출력하지 않아 턴을 막지 않습니다.
+- sandbox 세션도 같은 방식으로 받습니다. 세션 자신의 토큰으로 인증된 훅이 타이핑할 것과 같은 텍스트를 출력할 뿐, sandbox 밖에서 실행되는 것은 없습니다.
+
+### 3.2 정확히 한 번 전달
 
 ```mermaid
-sequenceDiagram
-    participant D as Daemon (deliverAgentMessages)
-    participant S as agy-sidecar (mako agy-sidecar)
-    participant A as agentapi / agy CLI
-    participant T as agy Conversation
-
-    S->>D: Unix 소켓 연결 (agent-cli.sock) + {"op":"sidecar_subscribe"}
-    Note over D,S: 연결 유지 (끊어지면 2초 간격 자동 재연결)
-
-    D->>S: 1순위: sidecarPush {id, session_id, conversation_id, title, text, home}
-    S->>A: agentapi send-message --title=... <convID> <text> (HOME 적용)
-    A->>T: 대화에 시스템/에이전트 메시지 직접 주입 (즉시 기상)
-    S-->>D: sidecarAck {id, ok: true}
-
-    alt 사이드카 미연결 또는 전송 실패
-        D->>A: 2순위: driver.DeliverMessage() 직접 실행 (10s 타임아웃)
-        A->>T: agentapi send-message
-    end
-
-    alt agentapi 실패 (예: conversationID 미바인딩)
-        D->>T: 3순위: 프롬프트 대기 후 PTY 타이핑 Fallback
-    end
+stateDiagram-v2
+    [*] --> pending
+    pending --> offered: 훅 응답 (디스크에 먼저 기록)
+    offered --> delivered: 로그에 메시지가 나타남
+    offered --> pending: 메시지 없이 모델이 응답했거나 3초 넘게 프롬프트에 있음
+    offered --> uncertain: 프롬프트에 10초 넘게 있지만 로그를 읽을 수 없음
+    pending --> delivered: 프롬프트에 타이핑
 ```
 
-- **`agentapi` 바이너리 탐색 (`resolveAgentAPI`)**: `$HOME/.gemini/antigravity-cli/bin/agentapi` 실행 가능 래퍼를 최우선으로 사용하고, 없으면 `PATH`의 `agy` 바이너리에 `agy agentapi send-message`를 호출합니다.
-- **격리 홈 호환**: `sidecarPush.Home`에 세션의 `HOME`을 실어 보내므로, 격리 홈(`~/.mako/home/agy`)에서 실행 중인 `agy` 대화에도 정확한 `agentapi`와 대화 저장소를 대상으로 전달됩니다.
+- 훅이 응답을 출력한 것은 수신 증거가 아닙니다. agy는 늦거나 형식이 맞지 않는 응답을 버립니다. 그래서 응답 전에 제안(`messageOffer`: 마지막 메시지 ID, 텍스트 앞부분, 로그 위치)을 `agent-messages.json`에 기록하고, 그 위치부터 로그를 읽어 결과를 확인합니다. 데몬이 다시 시작돼도 이어서 확인합니다.
+- 제안은 한 번에 하나만 열리고, 열려 있는 동안에는 타이핑도 다른 제안도 하지 않습니다. 타이핑한 메시지가 로그에 나타나기 전에도 제안하지 않으므로 순서가 바뀌지 않습니다.
+- 받지 않은 메시지는 훅으로 다시 시도하지 않고 프롬프트에 타이핑합니다. `uncertain`은 다시 보내지 않고 사용자에게 알립니다.
+- `mako-msg wait`가 실행 중이면 그쪽이 메시지를 가져가므로 훅 응답과 타이핑을 모두 보류합니다.
+
+### 3.3 이전 릴리스 정리 (`CleanLegacy`)
+이전 릴리스는 `mako-bridge` 사이드카를 설치했습니다. 데몬은 시작할 때 실제 홈과 격리 홈(`~/.mako/home/agy`)에서 Mako가 쓴 것으로 확인되는 `config/sidecars/mako-bridge/`와 `config.json`의 `sidecars["mako-bridge"]` 항목만 지웁니다. 다른 사이드카와 설정, 손상된 파일은 그대로 둡니다. 기본 설정 디렉터리가 아닌 데몬은 사용자의 홈을 건드리지 않습니다.
+
+### 3.4 작업 중에 보낸 사용자 메시지 (`follow_up`)
+- 실행할 때 Mako의 `follow_up` 설정에 맞춰 `--settings`에 `queuedMessages`를 넣습니다: `steer` → `send-immediately`(현재 단계 뒤에 전달), `queue` → `queue`(턴이 끝난 뒤 전달). 사용자가 `--settings`나 `settings.json`에 직접 정한 값이 있으면 그대로 둡니다.
+- 한 메시지만 반대로 보낼 때(⌘Enter, `submit_mode`)는 `prompt.submit_alternate` 키를 씁니다. 기본값은 `Alt+M`이고 `keybindings.json`에서 바꾼 키를 따릅니다. `queue` 설정에서 이 키로 보내면 agy는 앞서 대기 중이던 메시지도 함께 보냅니다.
 
 ---
 
@@ -124,11 +112,12 @@ sequenceDiagram
 
 ### 4.1 전역 `hooks.json` 병합 (`hooks.go`)
 `agy`는 CLI 플래그로 훅을 받지 않고 전역 `~/.gemini/config/hooks.json`을 읽습니다.
-- Mako는 훅 명령어의 SHA-256 앞 4바이트로 생성한 고유 키 `mako-<hex8>` 아래에 4개 이벤트를 병합하며, 사용자의 기존 항목과 BOM(UTF-8)을 보존합니다.
+- Mako는 훅 명령어의 SHA-256 앞 4바이트로 생성한 고유 키 `mako-<hex8>` 아래에 5개 이벤트를 병합하며, 사용자의 기존 항목과 BOM(UTF-8)을 보존합니다.
   - `SessionStart` → `agent.Started`
-  - `PreInvocation` → `agent.Prompted`
+  - `PreInvocation` → `agent.Prompted`. `invocationNum`이 0인 호출이 턴의 시작이며, 이때 `lastUserInput`을 이벤트의 `Prompt`로 채워 세션 자동 이름과 턴 체크포인트에 씁니다. Mako가 전달한 메시지(`[Mako message …]` 등)는 사용자의 말이 아니므로 비워 둡니다.
+  - `PreToolUse` (`matcher: "*"`) → 정책 판정 (4.3), `ask_question`이면 질문 대기 표시 (4.5)
   - `PostToolUse` (`matcher: "*"`) → `agent.ToolDone`
-  - `Stop` → `agent.Stopped`
+  - `Stop` → `agent.Stopped`. `terminationReason`이 `ERROR`/`USER_CANCELED`이면 `agent.Idle`, `fullyIdle: false`이면 `Background` (4.4)
 - `agy` 훅 stdin JSON에는 이벤트명이 들어있지 않으므로, 각 핸들러 명령어 끝에 이벤트명(`... hook <sock> PreInvocation`)을 인자로 붙이고 `daemon.runHook`의 `namedEvent()`가 `hook_event_name`을 주입합니다.
 - Mako 외부에서 실행된 `agy`도 전역 훅을 실행하지만, `MAKO_SESSION` 환경변수가 없으면 `runHook`이 stdin만 비우고 즉시 종료하므로 무해합니다.
 
@@ -140,7 +129,25 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 2. **2차 신호 (Swarm 로스터)**: `<brainDir>/<parentID>/.system_generated/swarm/members.json`에 `"<childID>"` 포함 여부 확인.
 3. **3차 폴백 (트랜스크립트 첫 줄)**: 자식 로그 첫 줄이 `SYSTEM_MESSAGE`(또는 `source: "SYSTEM"`)이고 `content`에 `sender=<parentID>`가 포함되어 있는지 확인.
 
-서브에이전트로 판별되면 `serveHook`은 부모 대화/상태를 절대 변경하지 않고 `Started`/`Stopped`만 `s.ReportSubagent(...)`로 전달해 서브에이전트 활성 카운트만 갱신합니다.
+서브에이전트로 판별되면 `serveHook`은 부모 대화/상태를 절대 변경하지 않고 `Started`/`Stopped`만 `s.ReportSubagent(...)`로 전달해 서브에이전트 활성 카운트만 갱신합니다. 메시지 전달과 질문 대기 표시도 세션의 전경 대화에만 적용됩니다.
+
+### 4.3 정책 판정 (`PreToolUse`)
+| Mako 판정 | agy 응답 | 결과 |
+| --- | --- | --- |
+| 허용 규칙 일치 | `{"decision":"auto_approve"}` | 승인 대화상자 없이 실행. 사용자가 agy에 직접 설정한 규칙은 그대로 적용됩니다. |
+| 거부 규칙 일치, 규칙을 읽을 수 없음, 잘못된 페이로드, 데몬 무응답 | `{"decision":"deny","reason":"…"}` | 차단 (fail-closed) |
+| 일치하는 규칙 없음 | 빈 출력 | agy의 권한 모드에 맡김 |
+
+`{"decision":"allow"}`는 agy에서 "이의 없음"일 뿐이라 승인 대화상자가 그대로 뜨므로 쓰지 않습니다. `BypassSandbox`로 agy 샌드박스 밖 실행을 요청하는 명령은 허용 규칙에 일치해도 agy의 판단에 맡깁니다. Mako 규칙에는 샌드박스 이탈을 허용한다는 뜻이 없기 때문입니다.
+
+### 4.4 백그라운드 작업이 남은 턴
+`Stop`의 `fullyIdle: false`는 에이전트가 시작한 작업이 아직 돌고 있고, 끝나면 agy가 스스로 새 턴(`invocationNum` 0, 새 사용자 입력 없음)을 시작한다는 뜻입니다.
+- 세션은 계속 "작업 중"으로 표시되고 완료 알림과 `on_turn_done` 훅은 이어진 턴의 `Stop`에서 한 번만 나갑니다. 그동안에도 agy는 프롬프트에 있으므로 메시지 타이핑은 가능합니다.
+- 이어진 턴은 같은 `lastUserInput`을 반복하므로 새 체크포인트를 만들지 않고 원래 턴에 포함합니다.
+- 다음 중 하나면 대기를 끝냅니다: 이어진 턴의 최종 `Stop`, 취소·오류·세션 종료·대화 전환, `statusLine`이 `task_count`와 실행 중인 서브에이전트 없이 `idle`을 5초간 유지(작업이 강제 종료된 경우), 또는 턴이 끝난 뒤 2분(`backgroundHold`)이 지났을 때. 개발 서버처럼 끝나지 않는 작업이 완료 알림을 막지 않게 하는 상한이며, 그 뒤 agy가 스스로 시작한 턴은 별도의 턴으로 보고합니다.
+
+### 4.5 질문 대기 (`ask_question`)
+질문 대기는 `statusLine`에 나타나지 않습니다(`agent_state`가 계속 `tool_use`). Mako는 `ask_question`의 `PreToolUse`에서 바로 세션을 "대기"로 바꾸고 `toolCall.id`가 같은 `PostToolUse`나 턴의 끝에서 풉니다. 그 사이의 `tool_use` 하트비트나 다른 도구의 종료는 대기를 풀지 않습니다. 답변은 종전처럼 키 입력(`KeyedAnswers`)으로 넣습니다.
 
 ---
 
@@ -148,7 +155,7 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 
 `agy`의 `hooks.json`에는 권한 승인 대기(`PermissionRequest`/`Notification`) 훅이 없으며, 로그 파일에는 계정 쿼터나 모델 컨텍스트 윈도우 크기가 기록되지 않습니다. Mako는 `--settings` 플래그로 `statusLine`을 인라인 주입해 두 문제를 동시에 해결합니다.
 
-- **비파괴적 `--settings` 주입 (`attachSettingsStatusLine`)**: 디스크의 `settings.json`을 수정하지 않고, 실행 명령어에 `--settings '{"statusLine":{"type":"command","command":"...","enabled":true,"stack_with_default":true}}'`를 추가하거나 기존 `--settings`(파일 경로 또는 인라인 JSON)에 병합합니다(이미 `statusLine`이 있으면 존중).
+- **비파괴적 `--settings` 주입 (`attachSettingsStatusLine`)**: 디스크의 `settings.json`을 수정하지 않고, 실행 명령어에 `--settings '{"statusLine":{"type":"command","command":"...","enabled":true,"stack_with_default":true}}'`를 추가하거나 기존 `--settings`(파일 경로 또는 인라인 JSON)에 병합합니다(이미 `statusLine`이 있으면 존중). 3.4의 `queuedMessages`도 같은 플래그에 병합됩니다.
 - **사용자 기존 `statusLine` 포워딩**: `UserStatusLine`이 `~/.gemini/antigravity-cli/settings.json`에서 활성화된 사용자 커맨드를 읽어 `runStatusLine`이 그 출력을 그대로 stdout에 중계합니다.
 - **사용량 & 쿼터 파싱 (`Status`)**:
   - `context_window` (`total_input_tokens`, `total_output_tokens`, `context_window_size`, `current_usage` 또는 `used_percentage`/`remaining_percentage`), `model`(`display_name`/`id`, `effort`), `cycle_mode`(`auto`/`accept-edits`/`plan`), `cost.total_usd`를 파싱합니다. (`--dangerously-skip-permissions`로 시작된 세션은 `plan` 모드가 아닌 한 Mako UI에 `bypassPermissions`로 표시됩니다.)
@@ -156,7 +163,7 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 - **실시간 상태 보강 (`StatusHookEvent`)**:
   - `tool_confirmation_pending == true` 또는 `agent_state == "reviewing"` → `agent.Waiting` (도구 승인 대기 감지)
   - `agent_state == "working" | "tool_use"` → `agent.Prompted` (`AgentWorking`)
-  - `agent_state == "idle"` → `agent.Idle` (기존 `AgentDone` 미읽음 완료 상태는 덮어쓰지 않음)
+  - `agent_state == "idle"` → `agent.Idle` (기존 `AgentDone` 미읽음 완료 상태는 덮어쓰지 않음). `task_count`와 실행 중인 `subagents`는 `Background`로 전달해 4.4의 대기를 유지하거나 끝냅니다.
   - `conversation_id` / `transcript_path`가 아직 미바인딩이면 즉시 대화를 바인딩합니다.
 
 ---
@@ -187,7 +194,7 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 ### 7.1 대화 로그 (`Folders`) 및 도구 정규화 (`log.go`, `tools.go`)
 - **로그 경로**: `<root>/brain/<id>/.system_generated/logs/transcript_full.jsonl` (`transcript.jsonl`은 긴 필드가 잘리므로 `transcript_full.jsonl`을 사용).
 - **워크스페이스 역추적 (`Whose`)**: 로그 각 줄에 `cwd`가 없으므로 `<root>/history.jsonl`에서 해당 `conversationId`의 `workspace` 필드를 조회합니다.
-- **레코드 디코딩**: `USER_INPUT`(`<USER_REQUEST>` 내부 추출, `<ADDITIONAL_METADATA>` 제거), `PLANNER_RESPONSE`(텍스트 + `tool_calls`, 호출 ID는 `<step_index>.<idx>`), `GENERIC`(선입선출 `pending` 큐와 매칭해 도구 결과로 변환), `CHECKPOINT`(요약).
+- **레코드 디코딩**: `USER_INPUT`(`<USER_REQUEST>` 내부 추출, `<ADDITIONAL_METADATA>` 제거), `PLANNER_RESPONSE`(텍스트 + `tool_calls`, 호출 ID는 `<step_index>.<idx>`), `GENERIC`(선입선출 `pending` 큐와 매칭해 도구 결과로 변환), `CHECKPOINT`(요약), `SYSTEM_MESSAGE`(`Stop` 훅 응답으로 전달한 Mako 메시지만 사용자 쪽 메시지로 표시하고 나머지는 숨김).
 - **도구 정규화**: `run_command`, `edit_file`/`replace_file_content`, `multi_replace_file_content`, `write_file`/`write_to_file`, `read_file`/`view_file`, `grep_search`/`find_by_name`/`list_dir`, `read_url_content`, `search_web`, `invoke_subagent`, `ask_question`(`is_multi_select` 포함), `update_steps`(`ToolPlan` → 컴포저 상단 진행 체크리스트 연동)를 표준 `protocol.Tool*`로 변환하고 타임스탬프·줄번호·`[diff_block_start]` 래퍼를 벗겨냅니다.
 
 ### 7.2 네이티브 서브에이전트 & Swarm 스캔 (`subagents.go`)

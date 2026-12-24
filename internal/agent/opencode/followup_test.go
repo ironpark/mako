@@ -31,7 +31,7 @@ func TestQueueOnEnterLeavesTheKeysOfTheUsersFile(t *testing.T) {
 				}
 			}
 			l := agent.Launch{Command: []string{"opencode"}, Env: map[string]string{configPlace.RootEnv: dir, cliConfigEnv: ""}}
-			if err := New().QueueOnEnter(&l); (err != nil) != c.fails {
+			if err := New().WithFollowUp(&l, agent.SubmitQueue); (err != nil) != c.fails {
 				t.Fatalf("err = %v", err)
 			}
 			if got := l.Env[cliConfigEnv] != ""; got != c.swapped {
@@ -44,7 +44,7 @@ func TestQueueOnEnterLeavesTheKeysOfTheUsersFile(t *testing.T) {
 func TestQueueOnEnterKeepsOtherSettings(t *testing.T) {
 	t.Setenv(configPlace.RootEnv, t.TempDir())
 	l := agent.Launch{Command: []string{"opencode"}, Env: map[string]string{cliConfigEnv: `{"mouse":false,"keybinds":{"app.exit":"ctrl+q"}}`}}
-	if err := New().QueueOnEnter(&l); err != nil {
+	if err := New().WithFollowUp(&l, agent.SubmitQueue); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"keybinds":{"app.exit":"ctrl+q","input.submit":"\u003cleader\u003ereturn","prompt.queue":"return"},"mouse":false}`
@@ -53,7 +53,7 @@ func TestQueueOnEnterKeepsOtherSettings(t *testing.T) {
 	}
 	own := `{"keybinds":{"prompt.queue":"tab"}}`
 	l.Env[cliConfigEnv] = own
-	if err := New().QueueOnEnter(&l); err != nil || l.Env[cliConfigEnv] != own {
+	if err := New().WithFollowUp(&l, agent.SubmitQueue); err != nil || l.Env[cliConfigEnv] != own {
 		t.Fatalf("config = %s (%v)", l.Env[cliConfigEnv], err)
 	}
 }

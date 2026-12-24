@@ -436,9 +436,9 @@ func TestCapQueueSteerBackendEligibilityAndPeerRevisionGate(t *testing.T) {
 			wantCap: true,
 		},
 		{
-			name:    "running native agy PTY (single submit mode in TUI)",
+			name:    "running native agy PTY (queuedMessages and its alternate key)",
 			info:    &protocol.SessionInfo{Id: "s3", NodeId: "local-node", Agent: "agy", State: protocol.StateRunning},
-			wantCap: false,
+			wantCap: true,
 		},
 		{
 			name:    "running OMP native RPC",

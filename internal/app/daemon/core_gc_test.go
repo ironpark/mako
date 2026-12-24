@@ -74,7 +74,6 @@ func TestCoreGCPlanSelectiveCleanup(t *testing.T) {
 		filepath.Join(runDir, "codex-"+liveID+".tok"),
 		filepath.Join(runDir, "codex-"+quarantinedID+".tok"),
 		// Non-session / daemon control files must never be removed.
-		filepath.Join(runDir, sidecarTokenFile),
 		filepath.Join(runDir, "daemon.sock"),
 		filepath.Join(runDir, "hooks.sock"),
 		filepath.Join(runDir, "live.sock"),
@@ -90,6 +89,7 @@ func TestCoreGCPlanSelectiveCleanup(t *testing.T) {
 		filepath.Join(runDir, "mcp-"+deadID+".json"),
 		filepath.Join(runDir, "pi-mcp-"+deadID+".js"),
 		filepath.Join(runDir, "codex-"+deadID+".tok"),
+		filepath.Join(runDir, legacySidecarToken),
 	}
 	for _, p := range append(keptRunFiles, removedRunFiles...) {
 		mustWriteTestFile(t, p, 0o600)
@@ -191,7 +191,6 @@ func TestCoreGCPreservesCurrentBuildWhenZeroLiveSessions(t *testing.T) {
 	currentWinBin := filepath.Join(runDir, "cores", "bin", "mako-core-"+currentHash+".exe")
 	staleBin := filepath.Join(runDir, "cores", "bin", "mako-core-"+staleHash)
 	staleWinBin := filepath.Join(runDir, "cores", "bin", "mako-core-"+staleHash+".exe")
-	sidecar := filepath.Join(runDir, sidecarTokenFile)
 
 	deadMeta := filepath.Join(runDir, "cores", deadKey+".json")
 	sockDir := makoenv.CoreSocketDir(runDir)
@@ -207,7 +206,7 @@ func TestCoreGCPreservesCurrentBuildWhenZeroLiveSessions(t *testing.T) {
 	for _, p := range []string{currentBin, currentWinBin, staleBin, staleWinBin} {
 		mustWriteTestFile(t, p, 0o700)
 	}
-	for _, p := range []string{sidecar, deadMeta, deadSock, deadMCP, deadPiMCP, deadCodexTok, deadHookTok} {
+	for _, p := range []string{deadMeta, deadSock, deadMCP, deadPiMCP, deadCodexTok, deadHookTok} {
 		mustWriteTestFile(t, p, 0o600)
 	}
 
@@ -222,7 +221,6 @@ func TestCoreGCPreservesCurrentBuildWhenZeroLiveSessions(t *testing.T) {
 	assertExists(t, currentBin)
 	assertExists(t, currentWinBin)
 	assertExists(t, filepath.Join(runDir, "cores", "bin"))
-	assertExists(t, sidecar)
 
 	for _, p := range []string{staleBin, staleWinBin, deadMeta, deadSock, deadMCP, deadPiMCP, deadCodexTok, deadHookTok} {
 		assertRemoved(t, p)

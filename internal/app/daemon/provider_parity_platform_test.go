@@ -70,8 +70,8 @@ func TestPlatformSandboxSupportAndDeliveryContract(t *testing.T) {
 		}
 	}
 
-	// 2. deliverNativeAgentMessages must refuse host sidecar/agentapi delivery
-	// strictly before any MessageDeliverer call whenever d.sandboxed(id) is true.
+	// 2. A sandboxed terminal session has no native delivery: its messages go
+	// in as a prompt or a hook's reply, never by a process outside the sandbox.
 	for _, mode := range []string{agentspec.SandboxWorkspace, agentspec.SandboxWorkspaceSSH} {
 		s, err := session.StartHeadless(session.Spec{
 			ID:      "platform-sb-" + mode,

@@ -10,8 +10,12 @@ import (
 
 var _ agent.FollowUpKeys = (*Agent)(nil)
 
-// QueueOnEnter swaps Codex's submit and queue keys for this launch.
-func (*Agent) QueueOnEnter(l *agent.Launch) error {
+// WithFollowUp has Enter queue by swapping Codex's submit and queue
+// keys for this launch; it steers as it is.
+func (*Agent) WithFollowUp(l *agent.Launch, mode agent.SubmitMode) error {
+	if mode != agent.SubmitQueue {
+		return nil
+	}
 	env := map[string]string{}
 	for _, k := range []string{"HOME", "USERPROFILE", place.RootEnv} {
 		env[k] = os.Getenv(k)
@@ -23,7 +27,7 @@ func (*Agent) QueueOnEnter(l *agent.Launch) error {
 	}
 	l.Command = slices.Insert(slices.Clone(l.Command), 1,
 		"-c", `tui.keymap.composer.submit="tab"`, "-c", `tui.keymap.composer.queue="enter"`)
-	l.SetEnv(agent.QueueOnEnterEnv, "1")
+	l.SetEnv(agent.OnEnterEnv, agent.QueueOnEnter)
 	return nil
 }
 
