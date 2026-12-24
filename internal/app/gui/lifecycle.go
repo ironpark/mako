@@ -143,6 +143,7 @@ func (m *model) killThen(id string, then func()) {
 	}
 	m.sessions.clearOpened(id)
 	m.closeTab(id)
+	closing := m.noteClosing(info)
 	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -155,6 +156,7 @@ func (m *model) killThen(id string, then func()) {
 		if err == nil {
 			m.sessions.markKilled(id, time.Now())
 		}
+		m.settleClosing(closing, err)
 		if then != nil {
 			then()
 		}

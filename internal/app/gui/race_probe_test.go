@@ -35,6 +35,8 @@ type fakeRaceDaemon struct {
 	status         map[string]*protocol.GitChanges // by path
 	runs           []*protocol.GitRun
 	kills          []string
+	killGate       chan struct{} // if set, holds each kill until it is closed
+	resumes        []string
 	removing       int // remove_worktree runs under way
 	overlap        bool
 }
@@ -137,8 +139,18 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 			case protocol.TypeCloseSess:
 				fd.mu.Lock()
 				fd.kills = append(fd.kills, env.GetCloseSession().GetSessionId())
+				gate := fd.killGate
 				fd.mu.Unlock()
+				if gate != nil {
+					<-gate
+				}
 				reply(protocol.TypeExited, env.GetId(), &protocol.Exited{SessionId: env.GetCloseSession().GetSessionId()})
+			case protocol.TypeResumeSession:
+				id := env.GetResumeSession().GetSessionId()
+				fd.mu.Lock()
+				fd.resumes = append(fd.resumes, id)
+				fd.mu.Unlock()
+				reply(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{Id: id, NodeId: "n1", Agent: "claude", State: protocol.StateRunning})
 			}
 		}()
 	}

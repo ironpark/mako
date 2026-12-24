@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -173,7 +174,12 @@ func (l agentList) ids() []string {
 
 // listAgents lists the agents of space i as v has them.
 func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
-	groups := m.spaceSections(st, i)
+	return m.listAgentsOf(st, i, v, m.sessions.list(), nil)
+}
+
+// listAgentsOf is listAgents of sessions, folds among them.
+func (m *model) listAgentsOf(st sidebarState, i int, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
+	groups := m.spaceSectionsOf(st, i, sessions)
 	l := agentList{scope: m.scopeIn(i), counts: map[string]int{}, where: map[string]string{}, by: v.Group}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
@@ -195,7 +201,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 			sectionOf[s.GetId()] = gi
 			status := m.statusOf(s)
 			in := l.scope.holds(sessionScope(defs, s))
-			if in {
+			if f, moving := foldOf(folds, s.GetId()); in && (!moving || f.open) {
 				l.counts[""]++
 				for name, fs := range agentFilterStatus {
 					if fs == status {
@@ -222,8 +228,8 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 			}
 		}
 	}
-	m.sortAgents(pinned, v.Sort)
-	m.sortAgents(rest, v.Sort)
+	m.sortAgents(pinned, v.Sort, folds...)
+	m.sortAgents(rest, v.Sort, folds...)
 	if len(pinned) > 0 {
 		l.groups = append(l.groups, agentGroup{Pinned: true, Sessions: pinned})
 	}
@@ -290,12 +296,26 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 	return l
 }
 
-// sortAgents sorts sessions as the sort called by has them.
-func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string) {
+// sortAgents sorts sessions as the sort called by has them, those of folds
+// staying where they were.
+func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string, folds ...rowFold) {
 	printed, titles := m.sessions.printed(), m.sessions.titles()
-	recent := func(a, b *protocol.SessionInfo) int { return printed[b.GetId()].Compare(printed[a.GetId()]) }
+	recent := func(a, b *protocol.SessionInfo) int {
+		at := func(id string) time.Time {
+			if t, ok := printed[id]; ok {
+				return t
+			}
+			f, _ := foldOf(folds, id)
+			return f.printed
+		}
+		return at(b.GetId()).Compare(at(a.GetId()))
+	}
 	name := func(a, b *protocol.SessionInfo) int {
-		return cmp.Compare(strings.ToLower(sessionTitle(a, titles[a.GetId()])), strings.ToLower(sessionTitle(b, titles[b.GetId()])))
+		label := func(s *protocol.SessionInfo) string {
+			f, _ := foldOf(folds, s.GetId())
+			return strings.ToLower(sessionTitle(s, cmp.Or(titles[s.GetId()], f.title)))
+		}
+		return cmp.Compare(label(a), label(b))
 	}
 	slices.SortStableFunc(sessions, func(a, b *protocol.SessionInfo) int {
 		switch by {
@@ -313,7 +333,8 @@ func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string) {
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
-		return m.listAgents(st, i, read.Get(st.view))
+		folds := read.Get(m.sessions.Folds)
+		return m.listAgentsOf(st, i, read.Get(st.view), withFolding(m.sessions.list(), folds), folds)
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
@@ -424,22 +445,60 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string) ggui.Wid
 	}
 	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
 	looks := m.spaces().Looks
-	keys := agentSlotKeys(slotLabels, l.ids())
+	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
+	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
+	keys := agentSlotKeys(slotLabels, slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) }))
 	var rows []ggui.Widget
 	for _, g := range l.groups {
 		if g.Pinned || l.by != agentGroupNone {
-			rows = append(rows, agentGroupHeading(m, l, g, nodes, looks))
+			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
+			if f, ok := groupFold(g, folds); ok {
+				heading = folding(heading, f, true)
+			}
+			rows = append(rows, heading)
 		}
 		for _, s := range g.Sessions {
-			rows = append(rows, agentRow(m, s, s.GetId() == selected, titles[s.GetId()], agentTagOf(m, l, s, nodes), keys[s.GetId()], v.Compact))
+			id := s.GetId()
+			f, moving := foldOf(folds, id)
+			row := agentRow(m, s, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
+			if moving {
+				row = folding(row, f, listed(id))
+			}
+			rows = append(rows, row)
 		}
 	}
 	return widget.Column(rows...).Gap(1).Stretch()
 }
 
-// agentGroupHeading names a group of the list and counts it, with a line
+// staying is how many of the group's sessions are not on their way out.
+func staying(g agentGroup, folds []rowFold) int {
+	n := 0
+	for _, s := range g.Sessions {
+		if f, moving := foldOf(folds, s.GetId()); !moving || f.open {
+			n++
+		}
+	}
+	return n
+}
+
+// groupFold is the fold a group's heading goes with: that of a session
+// coming back if there is one, and none while a row in the group stays put.
+func groupFold(g agentGroup, folds []rowFold) (with rowFold, ok bool) {
+	for _, s := range g.Sessions {
+		f, moving := foldOf(folds, s.GetId())
+		if !moving {
+			return rowFold{}, false
+		}
+		if !ok || f.open {
+			with, ok = f, true
+		}
+	}
+	return with, ok
+}
+
+// agentGroupHeading names a group of the list and says its count, with a line
 // on to the end, where a machine's says how it is.
-func agentGroupHeading(m *model, l agentList, g agentGroup, nodes []*protocol.Node, looks map[string]projectLook) ggui.Widget {
+func agentGroupHeading(m *model, l agentList, g agentGroup, count int, nodes []*protocol.Node, looks map[string]projectLook) ggui.Widget {
 	var lead ggui.Widget
 	name, note := g.Key, ""
 	switch {
@@ -475,7 +534,7 @@ func agentGroupHeading(m *model, l agentList, g agentGroup, nodes []*protocol.No
 	row := []ggui.Widget{
 		lead,
 		widget.Text(name).Size(12).Color(skin.Muted).NoWrap().Ellipsis(),
-		widget.Text(fmt.Sprint(len(g.Sessions))).Size(12).Color(skin.ExtraMuted).NoWrap(),
+		widget.Text(fmt.Sprint(count)).Size(12).Color(skin.ExtraMuted).NoWrap(),
 		widget.Expanded(widget.EmptyBox().Height(1).Fill(skin.Surface3)),
 	}
 	if note != "" {

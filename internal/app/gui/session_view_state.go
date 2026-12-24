@@ -80,9 +80,11 @@ type sessionViewState struct {
 	// Terminal connections, recent open/kill reconciliation, subagent parent
 	// memory, dial/redial tracking, and idle sleep state.
 	conns           map[string]*termConn
-	killed          map[string]time.Time      // sessions killed here, kept out of stale polls until killedLinger
-	opened          map[string]openedSession  // sessions just opened here, kept across stale polls until openedLinger
-	subagentParents map[string]subagentParent // remembered parent link & node metadata for spawned subagents
+	killed          map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
+	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
+	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
+	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
+	subagentParents map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
 	dialing         map[string]bool
 	redials         map[string]redial // see redialDue
 	sleeps          sleeps            // see sleepIdle
@@ -97,6 +99,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
+		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
 		Agents:          ggui.State(targets).WithEqual(slices.Equal),
 		Attached:        ggui.State([]string(nil)).WithEqual(slices.Equal),
 		Resuming:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),

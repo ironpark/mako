@@ -442,6 +442,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   grouped and filtered; each row shows its shortcut. Sort by name to keep
   the numbers from moving with activity. Change the keys in **Settings ▸
   Shortcuts**.
+- **Undo closing a session.** ⌘Z (Ctrl+Z on Linux and Windows) brings back
+  the session you closed last, with its name and conversation, and again the
+  one before it. What its terminal had printed is not kept. In a text box with
+  something typed, and on a web page, ⌘Z undoes the typing as usual. Change
+  the key in **Settings ▸ Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

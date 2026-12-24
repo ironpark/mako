@@ -113,6 +113,7 @@ type Daemon struct {
 	metaPromptAsks metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
 	secretAsks     secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
 	secrets        sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
+	closed         closedSessions     // sessions closed lately, to reopen; see closed_sessions.go
 	reqEnv         sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
 	openTargets    openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines       routineRunner      // the routines' files and the runs they start; see routines.go

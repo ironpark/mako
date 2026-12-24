@@ -29,6 +29,7 @@ var actionCatalog = []ActionSpec{
 	// Primary customizable window shortcuts (matching internal/app/gui/shortcuts.go).
 	{ID: "new_session", Default: "cmd+t", Label: "New session", WindowPrimary: true, Aliases: []string{"new_tab"}},
 	{ID: "close_tab", Default: "cmd+w", Label: "Close tab and session", WindowPrimary: true},
+	{ID: "reopen_session", Default: "cmd+z", Label: "Restore closed session", WindowPrimary: true},
 	{ID: "save_file", Default: "cmd+s", Label: "Save file", WindowPrimary: true},
 	{ID: "command_palette", Default: "cmd+k", Label: "Command palette", WindowPrimary: true},
 	{ID: "toggle_preview", Default: "cmd+shift+v", Label: "Toggle Markdown preview", WindowPrimary: true},

@@ -1213,6 +1213,11 @@ func (d *Daemon) closeSession(id string) error {
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}
+	if live {
+		d.keepClosed(id, s.Info(), s.TranscriptPath())
+	} else {
+		d.keepClosed(id, nil, "")
+	}
 	_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
 	})
@@ -1353,13 +1358,17 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	return proto.CloneOf(stoppedInfo), nil
 }
 
-// resumeSession restarts an exited or stopped session in place under LeaseResume.
+// resumeSession restarts an exited or stopped session in place under
+// LeaseResume, or one closed lately, which it brings back.
 func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session, error) {
 	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseResume)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.Release()
+	if err := d.reopenClosed(lease); err != nil {
+		return nil, err
+	}
 	return d.resumeSessionWithLease(ctx, lease)
 }
 

@@ -806,6 +806,9 @@ func (m *model) bindKeymapTextInput(input *widget.TextInputWidget, claim, onKey 
 			if m != nil && input.ClaimsChord(ev) && m.interceptKeymapFromWidget(ev) {
 				return true
 			}
+			if m != nil && m.undoCloseFromTextInput(input, ev) {
+				return true
+			}
 			return onKey != nil && onKey(ev)
 		})
 }
@@ -1080,6 +1083,9 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	}
 	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts)+len(p.Shortcuts)+len(fileChords))
 	for _, id := range primaryIDs {
+		if id == reopenSessionAction && !m.takesUndoClose() {
+			continue
+		}
 		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
 		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) || fileChords.has(seq) {
@@ -1250,6 +1256,8 @@ func (m *model) shortcutAction(id string) func() {
 				m.askKill(id)
 			}
 		}
+	case reopenSessionAction:
+		return m.reopenClosedSession
 	case "save_file":
 		return m.saveSelected
 	case "command_palette":

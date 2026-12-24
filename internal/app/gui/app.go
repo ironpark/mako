@@ -212,6 +212,7 @@ func setup(m *model) {
 		if isWebTab(id) {
 			m.touchWebTab(id)
 		}
+		m.syncShortcuts() // a web page keeps the undo chord; see takesUndoClose
 	})
 	signal.Watch(m.layout.Layout, func(*layoutNode) { m.syncClientActionsState() })
 	signal.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
