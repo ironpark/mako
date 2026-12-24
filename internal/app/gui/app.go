@@ -122,6 +122,7 @@ func setup(m *model) {
 	m.host = ggui.CurrentHost()
 	if m.window != nil {
 		signal.OnCleanup(m.bindTransferTracker())
+		signal.OnCleanup(watchLookUps(m))
 	}
 	// A click on a notification opens what it was about.
 	m.host.OnNotification(func(r ggui.NotificationResponse) {

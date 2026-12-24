@@ -6,12 +6,14 @@ import (
 	"math"
 	"runtime"
 	"structs"
-	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // These match AppKit's structures in the C ABI.
@@ -31,49 +33,54 @@ type nsRect struct {
 	Size   nsSize
 }
 
-// watchLookUp looks up the word pressed in a on a force click. ggui has no
-// event for one, so AppKit's own are watched, on its thread, for as long as
-// a is shown.
-func watchLookUp(m *model, a *lookUpArea) func() {
+// lookUpWords lets the words in area be looked up with a force click.
+func lookUpWords(m *model, area *widget.SelectionAreaWidget) ggui.Widget {
+	return surface.Widget(newLookUpArea(m, area))
+}
+
+// watchLookUps reports force clicks to m, for as long as the app runs. ggui
+// has no event for one, so AppKit's own are watched, on its thread. One
+// monitor serves every window: which text a press is on, if any, is ggui's
+// to say.
+func watchLookUps(m *model) func() {
 	const (
-		leftMouseUp = 2
-		pressure    = 34
-		mask        = uint64(1)<<leftMouseUp | uint64(1)<<pressure
-		// How far the pointer may stray before a press is a drag, in points.
-		slop = 4
-		// The release reaches the link pressed after it is seen here.
-		settle = 300 * time.Millisecond
+		leftMouseDown = 1
+		pressure      = 34
+		mask          = uint64(1)<<leftMouseDown | uint64(1)<<pressure
 	)
 	var token objc.ID
 	ggwd.RunOnMainThread(func() {
-		var stage int
+		// The press being held: which it is, its window, where it began in
+		// that, and how deep it is.
+		var down uint64
+		var window objc.ID
 		var start nsPoint
+		var stage int
 		handler := objc.NewBlock(func(_ objc.Block, event objc.ID) objc.ID {
-			if objc.Send[uint](event, objc.RegisterName("type")) == leftMouseUp {
-				stage = 0
-				time.AfterFunc(settle, func() { m.post(func() { m.lookedUp = false }) })
-				m.post(func() { a.pressed = false })
+			at := objc.Send[nsPoint](event, objc.RegisterName("locationInWindow"))
+			if objc.Send[uint](event, objc.RegisterName("type")) == leftMouseDown {
+				down, window, start, stage = m.lookUps.downs.Add(1), event.Send(objc.RegisterName("window")), at, 0
 				return event
 			}
 			last := stage
 			stage = objc.Send[int](event, objc.RegisterName("stage"))
-			at := objc.Send[nsPoint](event, objc.RegisterName("locationInWindow"))
-			if last == 0 {
-				start = at
-			}
-			if last >= 2 || stage < 2 || math.Hypot(at.X-start.X, at.Y-start.Y) > slop || !forceClickLooksUp() {
+			if last >= 2 || stage < 2 || window == 0 || event.Send(objc.RegisterName("window")) != window ||
+				math.Hypot(at.X-start.X, at.Y-start.Y) > lookUpSlop || !forceClickLooksUp() {
 				return event
 			}
-			window := event.Send(objc.RegisterName("window"))
-			m.post(func() {
-				word, box, ok := a.pressedWord()
-				if !ok {
-					return
-				}
-				m.lookedUp = true
-				size := a.size
-				ggwd.RunOnMainThread(func() { showDefinition(window, word, box, size) })
-			})
+			bounds := objc.Send[nsRect](window.Send(objc.RegisterName("contentView")), objc.RegisterName("bounds"))
+			if bounds.Size.W <= 0 || bounds.Size.H <= 0 {
+				return event
+			}
+			on := window
+			f := forceClick{
+				down: down,
+				at:   ggui.Pt(start.X/bounds.Size.W, 1-start.Y/bounds.Size.H),
+				show: func(word string, box ggui.Rect, size ggui.Size) {
+					ggwd.RunOnMainThread(func() { showDefinition(on, word, box, size) })
+				},
+			}
+			m.post(func() { m.lookUps.force(f) })
 			return event
 		})
 		defer handler.Release()
@@ -86,10 +93,11 @@ func watchLookUp(m *model, a *lookUpArea) func() {
 	}
 }
 
-// forceClickLooksUp is the system's Trackpad setting for it.
+// forceClickLooksUp is the system's Trackpad setting for it, which is on
+// until it is first changed.
 func forceClickLooksUp() bool {
-	defaults := objc.ID(objc.GetClass("NSUserDefaults")).Send(objc.RegisterName("standardUserDefaults"))
-	return objc.Send[bool](defaults, objc.RegisterName("boolForKey:"), nsString("com.apple.trackpad.forceClick"))
+	defaults, key := objc.ID(objc.GetClass("NSUserDefaults")).Send(objc.RegisterName("standardUserDefaults")), nsString("com.apple.trackpad.forceClick")
+	return defaults.Send(objc.RegisterName("objectForKey:"), key) == 0 || objc.Send[bool](defaults, objc.RegisterName("boolForKey:"), key)
 }
 
 // showDefinition shows the system's look up of word over box, where it is

@@ -1,36 +1,67 @@
 package gui
 
 import (
+	"cmp"
+	"math"
+	"slices"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
-
-	"github.com/ironpark/mako/internal/app/gui/signal"
-	"github.com/ironpark/mako/internal/app/gui/surface"
 )
+
+// lookUps ties the force clicks the platform reports to the presses ggui
+// routes. The two come by different queues, in either order, so neither
+// waits for the other: each notes which press it was, and the frame that
+// paints the text pressed, after its input is routed, puts them together.
+// Only the monitor touches downs outside the UI thread.
+type lookUps struct {
+	downs atomic.Uint64 // left presses the platform has seen, in any window
+
+	press  lookUpPress // the latest press to reach text that can be looked up
+	forced forceClick  // the latest force click
+	taken  uint64      // the press that looked a word up, and is over for the text
+}
+
+type lookUpPress struct {
+	down   uint64 // which of downs it is
+	window *ggui.Window
+	pos    ggui.Point
+}
+
+// forceClick is a press that went on to be a force click.
+type forceClick struct {
+	down uint64
+	// Where the press began, as a fraction of its window from the top left.
+	at ggui.Point
+	// show shows the definition of word, painted at box in a window of size.
+	show func(word string, box ggui.Rect, size ggui.Size)
+}
+
+// force looks up the word under f's press, once that press reaches a text.
+func (l *lookUps) force(f forceClick) {
+	l.forced = f
+	if l.press.down == f.down && l.press.window != nil {
+		l.press.window.Repaint()
+	}
+}
 
 // lookUpArea is selectable text whose words can be looked up: a force
 // click on one selects it and shows what macOS knows of it, as in any
 // native text.
 type lookUpArea struct {
-	area  *widget.SelectionAreaWidget
-	texts []ggui.KeyHandler // what the last whole frame painted in the area
-	size  ggui.Size         // the window's, then
-
-	press   ggui.Point // where the left button went down in the area
-	pressed bool       // it did, and has not been let go
+	m      *model
+	window *ggui.Window // nil under a Probe
+	area   *widget.SelectionAreaWidget
+	keys   []ggui.KeyHandler // what the last whole frame painted in the area
 }
 
-// lookUpWords lets the words in area be looked up, where the platform can.
-func lookUpWords(m *model, area *widget.SelectionAreaWidget) ggui.Widget {
-	a := &lookUpArea{area: area}
-	if m.window != nil {
-		signal.OnCleanup(watchLookUp(m, a))
-	}
-	return surface.Widget(a)
+func newLookUpArea(m *model, area *widget.SelectionAreaWidget) *lookUpArea {
+	return &lookUpArea{m: m, window: ggui.CurrentWindow(), area: area}
 }
 
 func (a *lookUpArea) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -43,105 +74,233 @@ func (a *lookUpArea) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	dst.HitWithin(r, a)
+	if a.lookUp(dst, r) {
+		// The press is over for the text. With no region of its own left to
+		// go to, the pointer neither drags the selection nor taps the link
+		// it is on when it is let go.
+		dst.Inert().Paint(a.area, r)
+		if h := dst.Focused(); h != nil && slices.Contains(a.keys, h) {
+			dst.HitKey(r, h)
+		}
+		a.repaint() // until it is let go, which reaches nothing here
+		return
+	}
 	mark := dst.HitMark()
 	dst.Paint(a.area, r)
-	clear(a.texts)
-	a.texts = dst.KeysSince(mark, a.texts[:0])
-	a.size = dst.Size()
+	clear(a.keys)
+	a.keys = dst.KeysSince(mark, a.keys[:0])
+}
+
+func (a *lookUpArea) repaint() {
+	if a.window != nil {
+		a.window.Repaint()
+	}
 }
 
 // HandlePointerWithin notes each press headed for the area. One on a
 // dialog over it is not, so what the dialog hides is never looked up.
 func (a *lookUpArea) HandlePointerWithin(ev ggui.PointerEvent) bool {
-	if ev.Kind == ggui.PointerDown {
-		a.press, a.pressed = ev.Pos, ev.Button == ggui.MouseButtonLeft
+	if ev.Kind != ggui.PointerDown {
+		return false
+	}
+	l := &a.m.lookUps
+	l.press = lookUpPress{}
+	if ev.Button == ggui.MouseButtonLeft {
+		l.press = lookUpPress{down: l.downs.Load(), window: a.window, pos: ev.Pos}
+		if l.forced.down == l.press.down {
+			a.repaint()
+		}
 	}
 	return false
 }
 
-// pressedWord selects the word being pressed and returns it, with where it
-// is painted.
-func (a *lookUpArea) pressedWord() (word string, at ggui.Rect, ok bool) {
-	if !a.pressed {
+// lookUp looks up the word under a force click still held in the area, and
+// reports whether the press held has looked one up.
+func (a *lookUpArea) lookUp(dst *ggui.Canvas, r ggui.Rect) bool {
+	l := &a.m.lookUps
+	p, f := l.press, l.forced
+	if p.down == 0 || p.window != a.window || !r.Contains(p.pos) || !dst.PointerPressed() {
+		return false
+	}
+	if l.taken == p.down {
+		return true
+	}
+	if f.down != p.down {
+		return false
+	}
+	if len(a.keys) == 0 {
+		a.repaint() // rebuilt under the press, and yet to be painted
+		return false
+	}
+	l.forced = forceClick{}
+	size := dst.Size()
+	if from := ggui.Pt(f.at.X*size.W, f.at.Y*size.H); math.Hypot(from.X-p.pos.X, from.Y-p.pos.Y) > lookUpSlop {
+		return false
+	}
+	word, box, ok := a.pressedWord(dst.Focused(), p.pos)
+	if !ok {
+		return false
+	}
+	l.taken = p.down
+	a.m.post(func() { f.show(word, box, size) })
+	return true
+}
+
+// lookUpSlop is how far apart two points of one press may be.
+const lookUpSlop = 4
+
+// pressedWord selects the word painted at press and returns it, with where
+// it is painted. focused is what the press gave the focus: the text it is
+// on, or the link in it.
+func (a *lookUpArea) pressedWord(focused ggui.KeyHandler, press ggui.Point) (word string, box ggui.Rect, ok bool) {
+	i := slices.Index(a.keys, focused)
+	if focused == nil || i < 0 {
 		return "", ggui.Rect{}, false
 	}
-	tried := map[string]bool{}
-	for _, h := range a.texts {
-		t, isText := h.(*widget.RichTextWidget)
-		if !isText {
-			continue
+	var text *widget.RichTextWidget
+	ev := ggui.PointerEvent{Kind: ggui.PointerDrag, Button: ggui.MouseButtonLeft, Pos: press}
+	if t, isText := focused.(*widget.RichTextWidget); isText {
+		text = t
+	} else {
+		// The links in a text come after it. The press went to the link, so
+		// the text has yet to hear of it; Shift keeps it from counting as a
+		// click of a double click.
+		ev.Kind, ev.Mods.Shift = ggui.PointerDown, true
+		for ; i >= 0 && text == nil; i-- {
+			text, _ = a.keys[i].(*widget.RichTextWidget)
 		}
-		// A text the pointer is not on answers with its nearest word. Only
-		// a word painted under the pointer is the one pressed.
-		word := nearestWord(t, a.press)
-		if word == "" || tried[word] {
-			continue
-		}
-		tried[word] = true
-		for n := 0; ; n++ {
-			at, found := a.area.Find(word, a.press.Y, n)
-			if !found {
-				break
+	}
+	if text == nil {
+		return "", ggui.Rect{}, false
+	}
+	// One end of the selection is now the offset nearest the press.
+	text.HandlePointer(ev)
+	from, to := text.Selection()
+	last := -1
+	for _, at := range []int{from, to} {
+		for _, near := range wordsBeside(text.Text(), at) {
+			if near.lo == last {
+				continue
 			}
-			if at.Contains(a.press) {
-				return a.area.SelectedText(), at, true
+			last = near.lo
+			if box, ok := a.find(text, near); ok && box.Contains(press) {
+				return text.Text()[near.lo:near.hi], box, true
 			}
 		}
 	}
-	a.area.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: a.press})
+	a.area.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: press})
 	return "", ggui.Rect{}, false
 }
 
-// nearestWord is the word of t nearest at, by the double click that selects
-// it. A press elsewhere comes first, so that the clicks count from one
-// whatever t was clicked before.
-func nearestWord(t *widget.RichTextWidget, at ggui.Point) string {
-	for _, pos := range []ggui.Point{at.Add(ggui.Pt(100, 0)), at, at} {
-		t.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: pos})
+// find selects the word w of text and returns where it is painted. The
+// area finds by content, the n-th match from the top, and passes over those
+// inside other words, so the matches before w are counted. A formula or
+// another widget in a text matches by what it stands for, which is not
+// counted: then w is searched for among the matches, which come in the
+// order of the texts and of the offsets in each.
+func (a *lookUpArea) find(text *widget.RichTextWidget, w textWord) (ggui.Rect, bool) {
+	needle, order := text.Text()[w.lo:w.hi], slices.Index(a.keys, ggui.KeyHandler(text))
+	var box ggui.Rect
+	// compare is where match n is, before w, at it or after it.
+	compare := func(n int) int {
+		var ok bool
+		if box, ok = a.area.Find(needle, math.Inf(-1), n); !ok {
+			return 1
+		}
+		for i, h := range a.keys {
+			if t, isText := h.(*widget.RichTextWidget); isText {
+				if lo, hi := t.Selection(); lo < hi {
+					return cmp.Or(cmp.Compare(i, order), cmp.Compare(lo, w.lo))
+				}
+			}
+		}
+		return 1
 	}
-	lo, hi := t.Selection()
-	return wordAround(t.Text(), lo, hi)
+	folded, before := strings.ToLower(needle), 0
+	for i, h := range a.keys[:order+1] {
+		if t, isText := h.(*widget.RichTextWidget); isText {
+			said := t.Text()
+			if i == order {
+				said = said[:w.lo]
+			}
+			before += strings.Count(strings.ToLower(said), folded)
+		}
+	}
+	if compare(before) == 0 {
+		return box, true
+	}
+	beyond := 1
+	for compare(beyond-1) < 0 {
+		beyond *= 2
+	}
+	n, ok := sort.Find(beyond, func(n int) int { return -compare(n) })
+	return box, ok && compare(n) == 0
 }
 
-// wordAround is the word text[lo:hi] is in, "" when it holds no letter. A
-// double click stops at an apostrophe, which a dictionary's words do not:
-// "don't" is one.
-func wordAround(text string, lo, hi int) string {
-	if strings.IndexFunc(text[lo:hi], unicode.IsLetter) < 0 {
-		return ""
-	}
-	for {
-		r, n := utf8.DecodeLastRuneInString(text[:lo])
-		before, _ := utf8.DecodeLastRuneInString(text[:lo-n])
-		if !isApostrophe(r) || !unicode.IsLetter(before) {
-			break
+// textWord is where a word is in a text.
+type textWord struct{ lo, hi int }
+
+// wordsBeside are the words of text that at is in or at an end of, those
+// that hold a letter: none, one, or two that meet there.
+func wordsBeside(text string, at int) []textWord {
+	var words []textWord
+	add := func(lo, hi int) {
+		lo, hi = wordAround(text, lo, hi)
+		if lo < hi && (len(words) == 0 || words[0].lo != lo) {
+			words = append(words, textWord{lo, hi})
 		}
-		lo -= n
-		lo = strings.LastIndexFunc(text[:lo], notLetter)
+	}
+	if r, n := utf8.DecodeLastRuneInString(text[:at]); !notInWord(r) {
+		add(at-n, at)
+	}
+	if r, n := utf8.DecodeRuneInString(text[at:]); !notInWord(r) {
+		add(at, at+n)
+	}
+	return words
+}
+
+// wordAround is where the word text[lo:hi] is in, empty when that holds no
+// letter. A dictionary's words keep the apostrophe inside them: "don't" is
+// one.
+func wordAround(text string, lo, hi int) (int, int) {
+	for {
+		lo = strings.LastIndexFunc(text[:lo], notInWord)
 		if lo < 0 {
 			lo = 0
 			break
 		}
-		_, n = utf8.DecodeRuneInString(text[lo:])
-		lo += n
-	}
-	for {
-		r, n := utf8.DecodeRuneInString(text[hi:])
-		after, _ := utf8.DecodeRuneInString(text[hi+n:])
-		if !isApostrophe(r) || !unicode.IsLetter(after) {
+		r, n := utf8.DecodeRuneInString(text[lo:])
+		before, _ := utf8.DecodeLastRuneInString(text[:lo])
+		after, _ := utf8.DecodeRuneInString(text[lo+n:])
+		if !isApostrophe(r) || !unicode.IsLetter(before) || !unicode.IsLetter(after) {
+			lo += n
 			break
 		}
-		hi += n
-		end := strings.IndexFunc(text[hi:], notLetter)
+	}
+	for {
+		end := strings.IndexFunc(text[hi:], notInWord)
 		if end < 0 {
 			hi = len(text)
 			break
 		}
 		hi += end
+		r, n := utf8.DecodeRuneInString(text[hi:])
+		before, _ := utf8.DecodeLastRuneInString(text[:hi])
+		after, _ := utf8.DecodeRuneInString(text[hi+n:])
+		if !isApostrophe(r) || !unicode.IsLetter(before) || !unicode.IsLetter(after) {
+			break
+		}
+		hi += n
 	}
-	return text[lo:hi]
+	if strings.IndexFunc(text[lo:hi], unicode.IsLetter) < 0 {
+		return lo, lo
+	}
+	return lo, hi
 }
 
 func isApostrophe(r rune) bool { return r == '\'' || r == '’' }
 
-func notLetter(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }
+// notInWord reports whether r ends a word, as a double click has it.
+func notInWord(r rune) bool {
+	return r == utf8.RuneError || !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '_'
+}

@@ -270,7 +270,7 @@ func (h pageHost) openLiteralPathExternal(rawPath string, line int) {
 // referenced line. Unknown URL schemes are refused so Markdown cannot invoke
 // arbitrary OS protocol handlers.
 func (h pageHost) Open(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil || h.m.lookedUp {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
 		return
 	}
 	if hasOtherScheme(dest) {
@@ -290,7 +290,7 @@ func (h pageHost) Open(dest string) {
 // on macOS / Ctrl+click elsewhere), preserving OS open for file links while
 // refusing unknown URL schemes.
 func (h pageHost) OpenExternal(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil || h.m.lookedUp {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
 		return
 	}
 	if hasOtherScheme(dest) {
