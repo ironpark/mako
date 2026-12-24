@@ -153,6 +153,7 @@ type model struct {
 	Devices      *ggui.StateValue[deviceList]
 	devicesAt    time.Time
 	window       *ggui.Window       // nil under a probe
+	lookedUp     bool               // the press being held looked a word up, so letting go follows no link; see lookup.go
 	AccountUsage *accountUsageState // session-independent global account quotas; see accountusage.go
 	Races        *raceState         // multi-agent A/B comparison races; see race.go
 
