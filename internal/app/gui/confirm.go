@@ -15,6 +15,7 @@ type confirmation struct {
 	SecondaryAction     string
 	SecondaryRun        func()
 	Safe                bool   // the action loses nothing, and is not marked as one that does
+	FocusAction         bool   // the dialog opens on the action, so Enter and Space run it, rather than on Cancel
 	Owner               string // "" for the main window, a Space window's spaceID, or a pane window's paneWindowOwner
 }
 
@@ -81,6 +82,7 @@ func confirmDialogFor(m *model, owner string) ggui.Widget {
 			Confirm:         c.Run,
 			SecondaryAction: c.SecondaryAction,
 			SecondaryRun:    c.SecondaryRun,
+			FocusConfirm:    c.FocusAction,
 		})
 	})
 }

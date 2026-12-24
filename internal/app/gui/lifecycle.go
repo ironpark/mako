@@ -84,6 +84,8 @@ func (m *model) askKillIn(owner, id string) {
 			Action: T("Kill session"),
 			Run:    func() { m.kill(id) },
 			Owner:  owner,
+			// The user asked for this by closing the tab: Enter or Space ends it.
+			FocusAction: true,
 		})
 	}
 	if !ok || s.GetAgent() != "shell" {

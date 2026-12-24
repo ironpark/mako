@@ -407,3 +407,47 @@ func TestProjectSettingsDialogKeyboardNav(t *testing.T) {
 		t.Fatal("Enter on Cancel did not close projectSettingsDialog")
 	}
 }
+
+// Closing a session's tab asks with the keyboard on Kill session, so Enter or
+// Space goes through with it, and Escape or moving to Cancel does not.
+func TestCloseTabKillDialogConfirmsWithEnterAndSpace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []ggui.KeyboardKey
+		want bool
+	}{
+		{"enter", []ggui.KeyboardKey{ggui.KeyEnter}, true},
+		{"space", []ggui.KeyboardKey{ggui.KeySpace}, true},
+		{"escape", []ggui.KeyboardKey{ggui.KeyEscape}, false},
+		{"cancel", []ggui.KeyboardKey{ggui.KeyArrowLeft, ggui.KeyEnter}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newShortcutsTestModel(t)
+			p := newShortcutsProbe(t, m)
+			attachFakeShellSession(t, m, "s1", "")
+			for _, s := range m.sessions.peekList() {
+				s.Agent = "claude"
+			}
+			m.showTab("s1")
+			p.Frame()
+
+			// Twice, as the second dialog must open on Kill session too.
+			for range 2 {
+				p.Key("cmd+w")
+				c := signal.Peek(m.overlays.Confirmation)
+				if c.Title != "Kill this session?" {
+					t.Fatalf("Cmd+W asked %q", c.Title)
+				}
+				killed := false
+				c.Run = func() { killed = true }
+				signal.Set(m.overlays.Confirmation, c)
+				p.Frame()
+				p.Type(ggui.Mods{}, tc.keys...)
+				if open := signal.Peek(m.overlays.Confirmation).Title != ""; open || killed != tc.want {
+					t.Fatalf("killed=%v open=%v, want killed=%v and closed", killed, open, tc.want)
+				}
+				settleClosed(p)
+			}
+		})
+	}
+}
