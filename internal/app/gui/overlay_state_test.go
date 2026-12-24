@@ -70,17 +70,17 @@ func TestOverlayStateFindBarLifecycle(t *testing.T) {
 func TestOverlayStateDialogsAndDraftReview(t *testing.T) {
 	o := newOverlayState()
 
-	o.openRename("s1", "old")
-	if o.renameTarget() != "s1" || signal.Peek(o.RenameText) != "old" || !signal.Peek(o.RenameOpen) {
+	o.openRename(renameAsk{ID: "s1", From: "old"})
+	if signal.Peek(o.Renaming).ID != "s1" || signal.Peek(o.RenameText) != "old" {
 		t.Fatal("openRename did not initialize rename dialog")
 	}
 	signal.Set(o.RenameErr, "bad")
-	o.openRename("s2", "next")
-	if o.renameTarget() != "s2" || signal.Peek(o.RenameErr) != "" {
+	o.openRename(renameAsk{ID: "s2", From: "next"})
+	if signal.Peek(o.Renaming).ID != "s2" || signal.Peek(o.RenameErr) != "" {
 		t.Fatal("re-opening rename did not reset target and error")
 	}
 	o.closeRename()
-	if signal.Peek(o.RenameOpen) {
+	if signal.Peek(o.Renaming).ID != "" {
 		t.Fatal("closeRename did not close dialog")
 	}
 

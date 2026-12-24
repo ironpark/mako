@@ -50,6 +50,7 @@ func window(m *model) ggui.Widget {
 	// The selected project's forge is followed whatever the document
 	// places: the Git tab shows its branch too.
 	watchForge(m)
+	m.followRename()
 	// The side panels slide open and closed beside the workspace, as the
 	// window's layout document places them (winview.go).
 	main := windowView(m)
@@ -471,7 +472,7 @@ func workspaceHeader(m *model) ggui.Widget {
 			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func(ggui.UI) { m.resumeSession(id) }).Disabled(resuming))
 		}
 		menuEntries = append(menuEntries,
-			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }),
+			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }).Shortcut(chordLabel(shortcutHint(signal.Get(m.Prefs), signal.Get(m.customActions.List), "rename_session"))),
 		)
 		if ok, _ := m.canSwitchAgent(id); ok {
 			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func(ggui.UI) { m.askSwitchAgent(id, "") }))

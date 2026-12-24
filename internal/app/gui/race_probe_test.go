@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ type fakeRaceDaemon struct {
 	kills          []string
 	killGate       chan struct{} // if set, holds each kill until it is closed
 	resumes        []string
+	renames        []string
+	refusalGate    chan struct{}         // if set, holds the refusal of a rename until it is closed
 	reopenable     []string              // the kills that said the session may come back
 	killErr        error                 // if set, what answers a kill
 	resumeErr      func(id string) error // if set, what answers a resume
@@ -140,6 +143,24 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 					ua = &protocol.UsageAnalytics{Period: req.GetPeriod()}
 				}
 				reply(protocol.TypeUsageAnalytics, env.GetId(), ua)
+			case protocol.TypeRenameSess:
+				req := env.GetRenameSession()
+				if strings.HasPrefix(req.GetName(), "refused") {
+					fd.mu.Lock()
+					gate := fd.refusalGate
+					fd.mu.Unlock()
+					if gate != nil {
+						<-gate
+					}
+					write.Lock()
+					_ = protocol.WriteError(c, env.GetId(), errors.New("no"))
+					write.Unlock()
+					return
+				}
+				fd.mu.Lock()
+				fd.renames = append(fd.renames, req.GetName())
+				fd.mu.Unlock()
+				reply(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{Id: req.GetSessionId(), Name: req.GetName()})
 			case protocol.TypeCloseSess:
 				fd.mu.Lock()
 				fd.kills = append(fd.kills, env.GetCloseSession().GetSessionId())

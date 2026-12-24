@@ -460,6 +460,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   back to another. Change the keys in **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
+- **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of
+  the session you are in, in its row of the agents list, or in a dialog when
+  the list does not show it. Enter keeps the name and Escape does not;
+  clicking elsewhere keeps it in the row and drops it in the dialog. A blank
+  name gives the session back its own. In a terminal Ctrl+R stays the
+  program's. Change the key in **Settings ▸ Shortcuts**.
 - **Undo closing a session.** ⌘Z (Ctrl+Z on Linux and Windows) brings back
   the session you closed last, with its name and conversation, and again the
   one before it. What its terminal had printed is not kept, and a shell opened

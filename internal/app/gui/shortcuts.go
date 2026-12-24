@@ -1043,6 +1043,21 @@ func actionFileChords(p prefs, resolved keymap.ResolvedKeymap, actions []*protoc
 	return out
 }
 
+// shortcutHint is the chord or sequence that runs the built-in action id, ""
+// when its keys do something else: what the user has bound, in the settings
+// or in actions, comes before the defaults.
+func shortcutHint(p prefs, actions []*protocol.CustomActionInfo, id string) string {
+	resolved, err := keymap.Resolve(p.keymapConfig(), goruntime.GOOS)
+	if err != nil {
+		return ""
+	}
+	b, ok := resolved.BindingOf(id)
+	if !ok || actionFileChords(p, resolved, actions).has(b.ParsedSequence()) {
+		return ""
+	}
+	return b.Sequence
+}
+
 func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	kmCfg := p.keymapConfig()
 	if !st.appliedOnce || !reflect.DeepEqual(st.appliedCfg, kmCfg) {
@@ -1266,6 +1281,8 @@ func (m *model) shortcutAction(id string) func() {
 		}
 	case reopenSessionAction:
 		return m.pressReopenSession
+	case "rename_session":
+		return func() { m.askRenameIn("", m.layout.peekActiveTab()) }
 	case "save_file":
 		return m.saveSelected
 	case "command_palette":

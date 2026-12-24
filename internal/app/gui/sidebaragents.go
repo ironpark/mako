@@ -338,6 +338,7 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 // agentsPanel is the sidebar's agents in space i: the heading, the filter,
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
+	reveal := &rowReveal{foot: 44}
 	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		folds := read.Get(m.sessions.Folds)
@@ -347,11 +348,11 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
 	drags := agentDrags{}
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels), drags)
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels), reveal, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
-	body := widget.FadeEdges(skin.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Gutter(), 0, 0, 56, 0)
+	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 56, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
@@ -446,8 +447,9 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one. slotLabels are the agent shortcuts' labels.
-func agentRows(m *model, v agentView, l agentList, slotLabels []string, drags agentDrags) ggui.Widget {
+// one. slotLabels are the agent shortcuts' labels, and reveal scrolls to the
+// row being renamed.
+func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
@@ -457,12 +459,14 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string, drags ag
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
 	ids := slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) })
 	keys := agentSlotKeys(slotLabels, ids)
-	return agentGroupRows(m, l, ids, nodes, looks, folds, drags, func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
+	return agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
 		id := s.GetId()
 		f, moving := foldOf(folds, id)
 		row := agentRow(m, s, key, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
 		if moving {
 			row = folding(row, f, listed(id))
+		} else if ask := signal.Get(m.overlays.Renaming); ask.inRowOf("", id) {
+			row = reveal.row(row, ask.Turn)
 		}
 		return row
 	})
@@ -470,9 +474,12 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string, drags ag
 
 // agentGroupRows are l's groups, each under a heading but the list's one,
 // their rows made by row and reordered within the group. ids are the agents
-// listed, without those on their way out, which stay put.
-func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget) ggui.Widget {
+// listed, without those on their way out, which stay put, as does the one
+// being renamed in window owner, whose text the pointer selects.
+func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, owner string, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget) ggui.Widget {
 	listed := func(id string) bool { return slices.Contains(ids, id) }
+	ask := signal.Get(m.overlays.Renaming)
+	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	var rows []ggui.Widget
 	for _, g := range l.groups {
 		if g.Pinned || l.by != agentGroupNone {
@@ -487,7 +494,7 @@ func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node,
 		for _, s := range g.Sessions {
 			in = append(in, row(s, agentRowKey{drag: drag, id: s.GetId()}))
 		}
-		rows = append(rows, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, listed, func(moved []string) {
+		rows = append(rows, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, movable, func(moved []string) {
 			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}))
 	}
@@ -619,7 +626,8 @@ func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protoco
 // its branch, or in a compact row, after the title, the first of where it
 // is and its machine, if not this one. rowKey is its identity, and
 // key the shortcut that goes to it, "" for none. Its dot is at the end, and
-// on hover a pin and a button that closes it.
+// on hover a pin and a button that closes it. While it is renamed its title
+// is a field, and nothing else in it takes the pointer.
 func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bool, title string, tag agentTag, key string, compact bool) ggui.Widget {
 	id := s.GetId()
 	label := sessionTitle(s, title)
@@ -652,6 +660,11 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if key != "" {
 		head = append(head, agentKeyHint(key))
 	}
+	ask := signal.Get(m.overlays.Renaming)
+	editing := ask.inRowOf("", id)
+	if editing {
+		head = []ggui.Widget{widget.Expanded(renameField(m, ask, compact))}
+	}
 	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
 	if !compact {
 		lines = append(lines, agentMeta(s, tag))
@@ -672,6 +685,9 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
 		end,
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
+	if editing {
+		return renamingRow(content, pick(compact, 5.0, 8.0))
+	}
 	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
 	if selected {
