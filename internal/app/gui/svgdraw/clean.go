@@ -493,11 +493,8 @@ func svgLength(v string, em float64) (float64, bool) {
 	return f * unit, true
 }
 
-// parseSVGColor reads #rgb, #rrggbb, rgb() and the common names.
-func parseSVGColor(v string) (color.Color, bool) {
-	return parseSVGColorWithCurrent(v, color.Black)
-}
-
+// parseSVGColorWithCurrent reads #rgb, #rrggbb, rgb(), the common names, and
+// currentColor as current, or black without one.
 func parseSVGColorWithCurrent(v string, current color.Color) (color.Color, bool) {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if v == "currentcolor" {
