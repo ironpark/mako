@@ -12,6 +12,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "appearance", Heading: "Interface", Title: "Compact chat", Hint: "Start with a single-line message box and show model controls below it."},
 	{Section: "appearance", Heading: "Interface", Title: "Auto-refresh session titles", Hint: "Rename sessions as their topic changes, in every space. Names you choose yourself are kept."},
 	{Section: "appearance", Heading: "Interface", Title: "Tool activity", Hint: "Choose how much tool activity appears in chat. Change it temporarily from the chat menu."},
+	{Section: "appearance", Heading: "Interface", Title: "Tool images", Hint: "Show the images tools give back, such as screenshots, in chat. When off, open a call to see its images."},
 	{Section: "appearance", Heading: "Interface", Title: "Chat font size", Hint: "Base text size for conversations and the message box, before UI scaling."},
 	{Section: "appearance", Heading: "Interface", Title: "Maximum chat width", Hint: "Limit the width of the conversation and message box in pixels, including side margins."},
 	{Section: "appearance", Heading: "Interface", Title: "Always show scrollbars", Hint: "Keep scrollbars visible after scrolling stops."},

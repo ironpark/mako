@@ -53,6 +53,7 @@ func defaultPrefs() prefs {
 		ChatFontSize:    defaultChatFontSize,
 		ChatMaxWidth:    defaultChatMaxWidth,
 		ToolActivity:    activityBalanced,
+		ToolImages:      true,
 		UsageOverlay:    true,
 		UsageCorner:     "top-right",
 		UsageDisplay:    "used",

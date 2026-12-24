@@ -132,6 +132,8 @@ func appearanceSettings(m *model) ggui.Widget {
 					ui.Switch(adaptiveTitles, "").Name(T("Auto-refresh session titles"))),
 				row(T("Tool activity"), T("Choose how much tool activity appears in chat. Change it temporarily from the chat menu."),
 					widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(200)),
+				row(T("Tool images"), T("Show the images tools give back, such as screenshots, in chat. When off, open a call to see its images."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ToolImages }), "").Name(T("Tool images"))),
 				row(T("Chat font size"), T("Base text size for conversations and the message box, before UI scaling."),
 					widget.Row(
 						widget.Box(ui.NumberInput(chatSize).Range(minFontSize, maxFontSize).Step(1).Name(T("Chat font size"))).Width(140),

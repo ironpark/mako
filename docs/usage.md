@@ -392,6 +392,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   calls. Questions, approval prompts and errors remain visible.
   Use the list button above the chat to change the level for that chat
   or return to the appearance setting. Expand a summary to inspect calls.
+  Images a tool gives back, such as a screenshot, show under its call at
+  every level. Turn off **Settings → Appearance → Tool images** to see them
+  only when you open the call.
   In the main chat, press ⌘F or Ctrl+F and enter `tool:go test` to search
   loaded calls and output at any level. Each matching call appears once.
   Closing search restores the selected view.

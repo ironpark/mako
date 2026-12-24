@@ -2836,6 +2836,8 @@ var catalogKo = gguii18n.Catalog{
 
 		"Tool activity": "도구 활동",
 		"Choose how much tool activity appears in chat. Change it temporarily from the chat menu.": "채팅에 표시할 도구 활동의 양을 선택합니다. 채팅 메뉴에서 임시로 변경할 수 있습니다.",
+		"Tool images": "도구 이미지",
+		"Show the images tools give back, such as screenshots, in chat. When off, open a call to see its images.": "스크린샷처럼 도구가 돌려준 이미지를 채팅에 표시합니다. 끄면 호출을 열어야 이미지가 보입니다.",
 		"Verbose · individual calls": "상세 · 호출별",
 		"Compact · same tool":        "간결 · 같은 도구별",
 		"Balanced · per step":        "균형 · 단계별",

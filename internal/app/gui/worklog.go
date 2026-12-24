@@ -273,10 +273,12 @@ func singleCall(m *model, id string, state *chatState, msg *protocol.ChatMessage
 		return row
 	}
 	// What the call gave back to look at, a screenshot say, shows without
-	// unfolding the row.
+	// unfolding the row, unless the user would rather open it.
+	always, open := toolImagesShown(m), state.toolOpen(chatMessageKey(msg), msg.GetError())
+	shown := ggui.Derived(func(read ggui.Read) bool { return read.Get(always) || read.Get(open) })
 	card := row.body
 	row.body = func() ggui.Widget {
-		return widget.Column(workImages(m, id, images), card()).Stretch()
+		return widget.Column(reveal(shown, func() ggui.Widget { return workImages(m, id, images) }), card()).Stretch()
 	}
 	return row
 }
@@ -481,7 +483,7 @@ func readRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
 	if len(images) > 0 {
-		head = widget.Column(head, workImages(m, id, images)).Stretch()
+		head = widget.Column(head, reveal(toolImagesShown(m), func() ggui.Widget { return workImages(m, id, images) })).Stretch()
 	}
 	open := ggui.Map(shown, func(i int) bool { return i >= 0 })
 	return widget.Column(head, reveal(open, func() ggui.Widget {
