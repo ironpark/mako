@@ -341,7 +341,7 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 					hline(),
 				)
 			}
-			body := blockBodyContentIn(m, pt.Block, pt.Key, origin, st, u, form, tb != nil, sw)
+			body := blockBodyContentIn(m, pt.Block, pt.Key, origin, st, u, form, tb != nil, blockPlace{SpaceWindow: sw, Center: true})
 			rows = append(rows, widget.Expanded(widget.Box(body).Fill(skin.Surface0)))
 			return widget.Column(rows...).Stretch()
 		})

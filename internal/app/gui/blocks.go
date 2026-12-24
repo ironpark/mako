@@ -36,6 +36,7 @@ const (
 type blockPlace struct {
 	Solo        bool // only child of a stack, or a bare panel block
 	SpaceWindow *spaceWindowState
+	Center      bool // in the central area, as a sidebar page or a tab, not in a panel
 }
 
 // blockDef is a registered block.
