@@ -15,7 +15,7 @@ import (
 func TestReadTextFileNonLocalRemoteACPRequiresApproval(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("MAKO_HOME", cfgDir)
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{ConfigDir: cfgDir},
 	})
 

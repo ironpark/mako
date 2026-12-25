@@ -271,7 +271,7 @@ func TestThirdPartyACPCLIWireCompatibility(t *testing.T) {
 			acpVersionCache.Delete(acpproto.BinaryCacheKey(cmd))
 
 			approvals := &autoAllowApprovalBroker{}
-			mgr := NewManager(ManagerConfig{
+			mgr := newTestManager(t, ManagerConfig{
 				Hooks: bridgehost.Hooks{
 					Approvals: approvals,
 				},
@@ -384,7 +384,7 @@ func TestThirdPartyACPSessionListDiscovery(t *testing.T) {
 	t.Setenv("MAKO_HOME", makoHome)
 	proj := t.TempDir()
 
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
 			RunDir:    filepath.Join(makoHome, "run"),

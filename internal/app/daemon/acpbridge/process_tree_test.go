@@ -149,7 +149,7 @@ func TestDirectACPSubprocessAndFallbackProbeCleanGrandchildren(t *testing.T) {
 	cmd := []string{os.Args[0], "-test.run=^TestACPProcessTreeHelper$", "--", "unique-tree-probe"}
 	acpVersionCache.Delete(acpprotoCacheKeyForTest(cmd))
 
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
 			RunDir:    filepath.Join(makoHome, "run"),
@@ -224,7 +224,7 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	t.Setenv("MAKO_HOME", makoHome)
 	proj := t.TempDir()
 
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
 			RunDir:    filepath.Join(makoHome, "run"),
@@ -402,7 +402,7 @@ func TestDirectACPSubprocessEarlyExitWithInheritedStderrDoesNotDeadlock(t *testi
 
 			convID := bridgehost.NewUUID()
 			logPath := acp.LogPath(makoHome, convID)
-			mgr := NewManager(ManagerConfig{
+			mgr := newTestManager(t, ManagerConfig{
 				StaticRuntime: bridgehost.RuntimeConfig{
 					ConfigDir: makoHome,
 					RunDir:    filepath.Join(makoHome, "run"),
