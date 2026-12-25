@@ -2,8 +2,11 @@ package gui
 
 import (
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/keymap"
@@ -13,8 +16,8 @@ import (
 // The agents by number: ⌘1 through ⌘9 go to the agents the sidebar lists,
 // counted from its top as it is sorted, grouped and filtered, and each row
 // says the shortcut that goes to it. Pressed again, with its agent showing, a
-// number hides the agent: the window goes back to what it showed before, or
-// to the first page of the sidebar's menu when it has shown nothing else.
+// number hides the agent: the window goes back to the page of the sidebar's
+// menu it had open last.
 
 const (
 	agentSlots      = 9
@@ -103,20 +106,41 @@ func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
 	return m.spaceWindowAgents(st, sw, idx).ids()
 }
 
+// followPages keeps in last the page open last in a window, whose sidebar page
+// is active: it runs under the window's owner.
+func followPages(m *model, active *ggui.StateValue[string], last *string) {
+	signal.Watch(activeSidebarPageDerived(m, active), func(page string) {
+		if page != "" {
+			*last = page
+		}
+	})
+}
+
+// pageBehind is the page an agent hidden gives way to: last, the one open
+// last in its window, or the menu's first when there is none.
+func (m *model) pageBehind(last string) string {
+	pages := signal.Peek(sidebarOrder(m))
+	if slices.Contains(pages, last) {
+		return last
+	}
+	return pages[0]
+}
+
+// showsPage reports, without subscribing, whether active, a window's sidebar
+// page, covers its panes.
+func (m *model) showsPage(active *ggui.StateValue[string]) bool {
+	return signal.Peek(activeSidebarPageDerived(m, active)) != ""
+}
+
 // goToAgent shows the agent of slot in the main window, ready to type to, or
-// what the window showed before when it shows that agent.
+// hides it when it is what the window shows.
 func (m *model) goToAgent(slot int) {
 	id, ok := agentAtSlot(signal.Untrack(m.listedAgents), slot)
 	if !ok {
 		return
 	}
-	var space string
-	var now viewPlace
-	signal.UntrackDo(func() { space, now = m.shownPlace() })
-	if now.Tab == id {
-		if !m.viewTrails[space].back(id, m.showPlace) {
-			m.showPlace(m.firstSidebarPage())
-		}
+	if m.settings.onWorkspace() && !m.showsPage(m.chrome.SidebarPage) && m.layout.peekActiveTab() == id {
+		m.openSidebarPage(m.pageBehind(m.chrome.lastPage))
 		return
 	}
 	m.settings.leaveSettings()
@@ -130,11 +154,8 @@ func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot 
 	if !ok {
 		return
 	}
-	if signal.Untrack(func() viewPlace { return m.shownSpaceWindowPlace(sw) }).Tab == id {
-		show := func(p viewPlace) bool { return m.showPlaceInSpaceWindow(owner, sw, p) }
-		if !sw.trail.back(id, show) {
-			show(m.firstSidebarPage())
-		}
+	if !m.showsPage(sw.sidebarPage) && m.peekSpaceWindowActiveTab(sw) == id {
+		signal.Set(sw.sidebarPage, m.pageBehind(sw.lastPage))
 		return
 	}
 	m.spaceWindowSelectSession(sw, id)

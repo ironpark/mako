@@ -131,7 +131,7 @@ func setup(m *model) {
 		}
 	})
 	followAttention(m)
-	followViews(m)
+	followPages(m, m.chrome.SidebarPage, &m.chrome.lastPage)
 	followFiles(m)
 	followDiffChanges(m)
 	followWindowFocus(m)

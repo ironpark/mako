@@ -458,8 +458,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
   back to another. Press a number again, with its agent showing, to
-  hide it and go back to what you had open before: another agent, a file,
-  or a page such as Needs you. Change the keys in
+  hide it and go back to the page you had open last in the menu above the
+  projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
