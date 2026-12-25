@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/guiprefs"
 )
 
@@ -239,3 +240,32 @@ func TestApplyPartialPaintAwayFromSurface(t *testing.T) {
 	// Only the top corner, far beyond damage reach of the shaded box.
 	p.Draw(win.SubImage(image.Rect(0, 0, 74, 73)).(*ggfx.Image))
 }
+
+// A pass covers the whole image it draws into, so that image must be the
+// surface alone: ggui's Layer reaches past it, and what a pass drew there
+// showed over the widgets around, as a terminal's stars over its tabs.
+func TestApplyKeepsToItsSurface(t *testing.T) {
+	cfg := ggui.State(guiprefs.SurfaceShaders{
+		Enabled: true,
+		Passes:  []guiprefs.ShaderPass{{Shader: "starfield_dark", Enabled: true, Intensity: 1}},
+	})
+	var drawn image.Rectangle
+	child := surface.Widget(&paintSpy{paint: func(c *ggui.Canvas) { drawn = c.Image.Bounds() }})
+	shaded := Apply(NewCatalog(nil), cfg, ggui.State(0), nil, child)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Padding(shaded, 100, 60, 80, 70)
+	}, ggui.Sz(320, 400))
+	defer p.Close()
+
+	p.Draw(ggfx.NewImage(320, 400))
+	if want := image.Rect(70, 100, 260, 320); drawn != want {
+		t.Fatalf("the passes draw over %v, want the surface alone, %v", drawn, want)
+	}
+}
+
+// paintSpy fills the place it is given and tells of each paint.
+type paintSpy struct{ paint func(c *ggui.Canvas) }
+
+func (s *paintSpy) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Max() }
+func (s *paintSpy) Paint(c *ggui.Canvas, _ ggui.Rect)               { s.paint(c) }

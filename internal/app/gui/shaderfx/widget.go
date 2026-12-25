@@ -196,9 +196,12 @@ func (s *shaderView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	scale := float32(dst.Scale())
 	winFocused := ggui.WindowFocused()
 
-	dst.Layer(ggui.LayerOptions{Bounds: r}, func(layer *ggui.Canvas) {
+	// A pass draws over the whole image it is given, and a Layer's reaches
+	// past its Bounds: clipped, both are the surface alone.
+	surf := dst.Clip(r)
+	surf.Layer(ggui.LayerOptions{Bounds: r}, func(layer *ggui.Canvas) {
 		layer.Paint(s.child, r)
-		if layer.Image == nil || layer.Image == dst.Image || layer.Image.Bounds().Empty() {
+		if layer.Image == nil || layer.Image == surf.Image || layer.Image.Bounds().Empty() {
 			return
 		}
 		// Refresh cursor snapshot after child painted so cursor-reactive
