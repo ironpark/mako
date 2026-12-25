@@ -418,18 +418,12 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 	gap := now.Sub(s.last) > swipeGap
 	s.last = now
 	switch phase {
-	case ggui.ScrollPhaseEnded:
-		if s.active {
-			s.release()
-			return true
-		}
-		return false
 	case ggui.ScrollPhaseMomentum, ggui.ScrollPhaseMomentumEnded:
 		// What the fingers threw goes on down the list, not across it.
 		return false
 	case ggui.ScrollPhaseBegan:
 		s.vertical = false
-	case ggui.ScrollPhaseNone:
+	case ggui.ScrollPhaseNone, ggui.ScrollPhaseEnded:
 		if gap {
 			s.vertical = false
 		}
@@ -455,6 +449,11 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 		step *= swipeEdge
 	}
 	s.drag += step
+	// A frame's scrolls come as one, in the phase of the last: after a slow
+	// frame the lift brings the movement before it, even all of the swipe.
+	if phase == ggui.ScrollPhaseEnded {
+		s.release()
+	}
 	return true
 }
 

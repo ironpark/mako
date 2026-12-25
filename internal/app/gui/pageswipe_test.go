@@ -187,6 +187,64 @@ func TestDriftDownTheSidebarIsNoSwipe(t *testing.T) {
 	}
 }
 
+// A frame's scrolls reach a page as one, in the phase of the last: with the
+// window slow, a swipe or the rest of it comes with the lift. It is told
+// from a scroll along as any other is.
+func TestSwipeInOneSlowFrameMovesThePage(t *testing.T) {
+	for name, c := range map[string]struct {
+		frames [][]ggui.Point // of each frame, the last with the lift
+		inner  bool           // what is in the page scrolls across
+		moved  int
+	}{
+		"whole":               {[][]ggui.Point{{{X: -40}, {X: -160}}}, false, 1},
+		"whole, drifting":     {[][]ggui.Point{{{X: -40, Y: 5}, {X: -160, Y: 10}}}, false, 1},
+		"begun before":        {[][]ggui.Point{{{X: -2}}, {{X: -160}}}, false, 1},
+		"under way":           {[][]ggui.Point{{{X: -10}}, {{X: -10}}, {{X: -160}}}, false, 1},
+		"down a list":         {[][]ggui.Point{{{X: -60, Y: 90}, {X: -60, Y: 200}}}, false, 0},
+		"no page that way":    {[][]ggui.Point{{{X: 40}, {X: 160}}}, false, 0},
+		"across what scrolls": {[][]ggui.Point{{{X: -40}, {X: -160}}}, true, 0},
+		"too short":           {[][]ggui.Point{{{X: -10}, {X: -10}}}, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			m := newModel(config.Default(), "")
+			shown := ggui.State(0)
+			s := newPageSwipe(m, func(by int) bool { at := signal.Peek(shown) + by; return at >= 0 && at < 2 },
+				func(by int) { signal.Update(shown, func(at int) int { return at + by }) })
+			child := ggui.Widget(widget.Text("Files"))
+			if c.inner {
+				child = widget.Scroll(widget.Box(child).Width(2000)).Horizontal()
+			}
+			w := ggui.NewWindowProbe(func() ggui.Widget {
+				return s.area(swipePages(s, shown, []ggui.Widget{child, widget.Text("Git")}))
+			}, ggui.Sz(400, 600))
+			t.Cleanup(w.Close)
+			s.post = w.Window().Post
+			w.Run(16*time.Millisecond, 3)
+			// The gesture before this one scrolled along.
+			w.TrackpadGesture(ggui.Pt(200, 300), ggui.Pt(0, -50), ggui.ScrollPhaseBegan)
+			w.Step(16 * time.Millisecond)
+			w.TrackpadGesture(ggui.Pt(200, 300), ggui.Point{}, ggui.ScrollPhaseEnded)
+			w.Step(16 * time.Millisecond)
+			phase := ggui.ScrollPhaseBegan
+			for i, frame := range c.frames {
+				for _, d := range frame {
+					w.TrackpadGesture(ggui.Pt(200, 300), d, phase)
+					phase = ggui.ScrollPhaseChanged
+				}
+				if i == len(c.frames)-1 {
+					w.TrackpadGesture(ggui.Pt(200, 300), ggui.Point{}, ggui.ScrollPhaseEnded)
+				}
+				w.Step(16 * time.Millisecond)
+			}
+			w.Run(16*time.Millisecond, 5)
+			if got := signal.Peek(shown); got != c.moved || s.active {
+				t.Fatalf("shows page %d, still swiped %v; want page %d", got, s.active, c.moved)
+			}
+		})
+	}
+}
+
 func TestOptionsAreOnlyAChoice(t *testing.T) {
 	button := func(id, variant string) *protocol.UiNode {
 		return &protocol.UiNode{Id: "/bar/" + id, Kind: "button", Text: id, Tap: true, Variant: variant}

@@ -311,10 +311,28 @@ func (s *pageSwipe) HandlePointer(ev ggui.PointerEvent) bool {
 		return false
 	case !ev.ScrollPixels || ev.ScrollPhase == ggui.ScrollPhaseNone:
 		return s.alone && s.drive(ev.Scroll.X, ev.ScrollPhase, ev.ScrollPixels)
+	case ev.ScrollPhase == ggui.ScrollPhaseEnded:
+		return s.lifted()
 	case !s.intent.across || !fingersMove(ev.ScrollPhase) || !s.alone && !s.can(pick(s.intent.x < 0, 1, -1)):
 		return false
 	}
 	s.begin()
+	return true
+}
+
+// lifted takes a scroll across that came in one frame with the lift, as a
+// swipe or its start does after a slow one. The way along is yet to come,
+// so what it was is told once the frame's scrolls are in.
+func (s *pageSwipe) lifted() bool {
+	if s.intent.along || !s.alone && !s.can(pick(s.intent.x < 0, 1, -1)) {
+		return false
+	}
+	s.post(func() {
+		if s.intent.judge(); s.intent.across && !s.active {
+			s.begin()
+			s.drive(0, ggui.ScrollPhaseEnded, true)
+		}
+	})
 	return true
 }
 
@@ -326,7 +344,9 @@ func fingersMove(p ggui.ScrollPhase) bool {
 // and reports whether one is.
 func (s *pageSwipe) follow(d ggui.Point, phase ggui.ScrollPhase) bool {
 	// A scroll both ways comes as two, each saying the fingers came down.
-	if phase == ggui.ScrollPhaseBegan && s.phase != ggui.ScrollPhaseBegan {
+	// All of one in a frame says only that they lifted, the way across first.
+	if phase == ggui.ScrollPhaseBegan && s.phase != ggui.ScrollPhaseBegan ||
+		phase == ggui.ScrollPhaseEnded && d.X != 0 && !fingersMove(s.phase) {
 		s.intent = swipeIntent{}
 	}
 	s.phase = phase
@@ -334,7 +354,7 @@ func (s *pageSwipe) follow(d ggui.Point, phase ggui.ScrollPhase) bool {
 		s.drive(d.X, phase, true)
 		return true
 	}
-	if fingersMove(phase) {
+	if fingersMove(phase) || phase == ggui.ScrollPhaseEnded {
 		// The way across comes first of the two, so what came before it is
 		// whole, and what it adds is not until the way along has.
 		if d.X != 0 {
