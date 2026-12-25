@@ -2,18 +2,19 @@ package gui
 
 import (
 	"math"
+	goruntime "runtime"
 	"time"
 
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/blockview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // The wheel turned with ⌘ held, anywhere on the window's page, moves between
-// spaces: down or to the right the next, up or to the left the one before. It
-// is ⌘ on every platform: elsewhere Ctrl and the wheel are the terminal
-// programs'. A block that zooms on it keeps it.
+// spaces: down or to the right the next, up or to the left the one before. A
+// block that zooms on it keeps it.
 const (
 	// spaceWheelRest is the least time between two spaces, so a wheel spun
 	// fast goes through them one by one.
@@ -25,37 +26,52 @@ const (
 	spaceWheelFingers = 80
 )
 
+// spaceWheelOn is whether there is such a wheel: on macOS alone. Elsewhere
+// Ctrl and the wheel are the terminal programs', and Super or Win and the
+// wheel the window manager's. A variable for the tests.
+var spaceWheelOn = goruntime.GOOS == "darwin"
+
 // spaceWheel tells the scrolls that move between spaces from the others. A
 // trackpad's gesture is one or the other from its start to the end of its
 // momentum, so ⌘ pressed for a shortcut while a list still rolls moves
 // nothing, and ⌘ let go first does not scroll what is under the pointer.
 type spaceWheel struct {
-	move func(by int)
-	zoom blockview.WheelZoom // the blocks that keep it
+	// spaces is the space shown, and whether there is another to move to:
+	// with none, the wheel is left to what is under the pointer.
+	spaces func() (shown string, others bool)
+	move   func(by int)
+	zoom   blockview.WheelZoom // the blocks that keep it
 
-	fingers bool      // a trackpad's gesture is under way
-	taken   bool      // the latest gesture is this one's
-	sum     float64   // pixels gone toward the next space
-	last    time.Time // the latest scroll of this one's
-	moved   time.Time // the latest move
+	fingers bool       // a trackpad's gesture is under way
+	taken   bool       // the latest gesture is this one's
+	sum     ggui.Point // pixels gone toward the next space, each way
+	at      string     // the space they were gone in
+	last    time.Time  // the latest scroll of this one's
+	moved   time.Time  // the latest move
 }
 
 func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
-	held := ev.Mods == ggui.Mods{Meta: true}
+	shown, others := s.spaces()
+	if shown != s.at {
+		s.at, s.sum = shown, ggui.Point{}
+	}
+	held := others && ev.Mods == ggui.Mods{Meta: true}
 	switch ev.ScrollPhase {
 	case ggui.ScrollPhaseMomentum, ggui.ScrollPhaseMomentumEnded:
 		return s.taken
 	case ggui.ScrollPhaseNone:
 		if !held || s.zoom.Zooms() {
+			s.sum = ggui.Point{}
 			return false
 		}
 	default:
 		// A slow frame may bring a whole gesture as its lift.
 		if ev.ScrollPhase == ggui.ScrollPhaseBegan || !s.fingers && ev.Scroll != (ggui.Point{}) {
-			s.taken, s.sum = held && !s.zoom.Zooms(), 0
+			s.taken, s.sum = held && !s.zoom.Zooms(), ggui.Point{}
 		}
 		s.fingers = ev.ScrollPhase != ggui.ScrollPhaseEnded
 		if !s.taken || !held {
+			s.sum = ggui.Point{}
 			return s.taken
 		}
 	}
@@ -63,24 +79,33 @@ func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
 	if ev.ScrollPixels {
 		far = pick(ev.ScrollPhase == ggui.ScrollPhaseNone, float64(spaceWheelPixels), spaceWheelFingers)
 	}
-	s.turn(ev.Scroll.X+ev.Scroll.Y, far)
+	s.turn(ev.Scroll, far)
 	return true
 }
 
-// turn moves a space once the scrolls of one way have come to far.
-func (s *spaceWheel) turn(d, far float64) {
+// turn moves a space once the scrolls of one way have come to far. A scroll
+// both ways comes as two, the way across first, so each way is counted by
+// itself, and the one that comes to far first is the way that was meant.
+func (s *spaceWheel) turn(by ggui.Point, far float64) {
 	now := ggui.ClockTime()
-	if now.Sub(s.last) > swipeGap || s.sum*d < 0 {
-		s.sum = 0
+	if now.Sub(s.last) > swipeGap {
+		s.sum = ggui.Point{}
 	}
 	s.last = now
+	d, sum := by.Y, &s.sum.Y
+	if d == 0 {
+		d, sum = by.X, &s.sum.X
+	}
+	if *sum*d < 0 {
+		*sum = 0
+	}
 	if d == 0 || now.Sub(s.moved) < spaceWheelRest {
 		return
 	}
-	if s.sum += d; math.Abs(s.sum) < far {
+	if *sum += d; math.Abs(*sum) < far {
 		return
 	}
-	s.sum, s.moved = 0, now
+	s.sum, s.moved = ggui.Point{}, now
 	s.move(pick(d < 0, 1, -1))
 }
 
@@ -91,8 +116,18 @@ type spaceWheelArea struct {
 	child ggui.Widget
 }
 
+// spacesToWheel is the space shown, and whether the wheel has another to move
+// to. It has none while the search of the chats is open, which finds in all.
+func (m *model) spacesToWheel() (shown string, others bool) {
+	p := m.spacesNow()
+	return p.spaceID(p.Space), (p.hasSpace(p.Space-1) || p.hasSpace(p.Space+1)) && !signal.Peek(m.chatSearch.open)
+}
+
 func newSpaceWheelArea(m *model, child ggui.Widget) ggui.Widget {
-	a := &spaceWheelArea{spaceWheel: spaceWheel{move: m.moveSpace}}
+	if !spaceWheelOn {
+		return child
+	}
+	a := &spaceWheelArea{spaceWheel: spaceWheel{spaces: m.spacesToWheel, move: m.moveSpace}}
 	a.child = ggui.Provide(blockview.WheelZoomKey, &a.zoom, child)
 	return surface.Widget(a)
 }

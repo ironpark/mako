@@ -2628,7 +2628,7 @@ func (g *pluginGraphCanvas) nextNodeInDirection(cur string, key ggui.KeyboardKey
 }
 
 func (g *pluginGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
-	noteWheelZoom(g.env, ev, g.state)
+	noteWheelZoom(g.env, ev, g.state, true)
 	if g.IsInert() {
 		return false
 	}
