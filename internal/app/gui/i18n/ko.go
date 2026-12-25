@@ -2836,6 +2836,10 @@ var catalogKo = gguii18n.Catalog{
 
 		"Tool activity": "도구 활동",
 		"Choose how much tool activity appears in chat. Change it temporarily from the chat menu.": "채팅에 표시할 도구 활동의 양을 선택합니다. 채팅 메뉴에서 임시로 변경할 수 있습니다.",
+
+		"Auto-scroll to latest":                                  "최신 메시지로 자동 스크롤",
+		"Jump to the newest message when you come back to Mako.": "Mako로 돌아오면 최신 메시지로 이동합니다.",
+
 		"Verbose · individual calls": "상세 · 호출별",
 		"Compact · same tool":        "간결 · 같은 도구별",
 		"Balanced · per step":        "균형 · 단계별",
