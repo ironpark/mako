@@ -13,6 +13,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+func takesKeys() bool { return true }
+
 func seedDocTab(m *model, path, content string, preview bool) string {
 	id := docTabID("", path)
 	signal.Set(m.layout.Docs, map[string]docInfo{
@@ -34,7 +36,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	content := "alpha haystack one\nbeta haystack two\ngamma haystack three\n"
 	id := seedDocTab(m, "/tmp/demo.go", content, false)
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return docView(m, id, true) }, ggui.Sz(900, 500))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return docView(m, id, takesKeys) }, ggui.Sz(900, 500))
 	defer p.Close()
 	p.Frame()
 
@@ -179,7 +181,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	b.WriteString("Final needle gamma at the bottom.\n")
 
 	id := seedDocTab(m, "/tmp/README.md", b.String(), true)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return docView(m, id, true) }, ggui.Sz(900, 600))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return docView(m, id, takesKeys) }, ggui.Sz(900, 600))
 	defer p.Close()
 	p.Frame()
 
@@ -270,12 +272,12 @@ func TestWindowShortcutsAndSecondaryWindowFindOwner(t *testing.T) {
 	secOwner := paneWindowOwner(paneRef{Key: "main", GroupID: 2})
 
 	// Build two probes: main window (owner "") and secondary window (owner secOwner).
-	pMain := ggui.ProbeBuilder(func() ggui.Widget { return docViewIn(m, "", id, true) }, ggui.Sz(700, 400))
+	pMain := ggui.ProbeBuilder(func() ggui.Widget { return docViewIn(m, "", id, takesKeys) }, ggui.Sz(700, 400))
 	defer pMain.Close()
 	var secHost *ggui.Probe
 	secHost = ggui.ProbeBuilder(func() ggui.Widget {
 		m.bindWindowShortcuts(secHost, secOwner, nil, func() (string, string) { return "main", id })
-		return docViewIn(m, secOwner, id, true)
+		return docViewIn(m, secOwner, id, takesKeys)
 	}, ggui.Sz(700, 400))
 	defer secHost.Close()
 	pMain.Frame()
@@ -359,7 +361,7 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 				}
 				return docTab(m, id, d, true, true)
 			}),
-			widget.Expanded(docViewIn(m, "", id, true)),
+			widget.Expanded(docViewIn(m, "", id, takesKeys)),
 		).Stretch()
 	}, ggui.Sz(900, 500))
 	defer pMain.Close()
@@ -417,7 +419,7 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	pSec := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(
 			keyedPaneTabBar(m, m.ws.layoutKey, 1, group, true, func() {}, nil, nil),
-			widget.Expanded(docViewIn(m, secOwner, id, true)),
+			widget.Expanded(docViewIn(m, secOwner, id, takesKeys)),
 		).Stretch())
 	}, ggui.Sz(900, 500))
 	defer pSec.Close()
@@ -462,7 +464,7 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 			if _, ok := signal.Get(m.layout.Docs)[id]; !ok {
 				return widget.EmptyBox()
 			}
-			return docView(m, id, true)
+			return docView(m, id, takesKeys)
 		})
 	}, ggui.Sz(800, 400))
 	defer p.Close()

@@ -609,6 +609,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 		g.Active = tabID
 		return g.ID
 	})
+	m.noteOpened(key, tabID)
 	m.layout.noteSessionTab(tabID)
 	m.attach(tabID)
 	return focus
@@ -2259,7 +2260,21 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 		tab := g.Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(attached, tab)}
 	})
-	content := ggui.Remount(current, func(_ ggui.Build, p pane) ggui.Widget {
+	ref := paneRef{Key: key, GroupID: id}
+	owner := ""
+	if focusGroup == nil {
+		owner = paneWindowOwner(ref)
+	} else if sw != nil {
+		owner = sw.spaceID
+	}
+	content := ggui.Remount(current, func(build ggui.Build, p pane) ggui.Widget {
+		// A window of one pane has nothing beside it to type in.
+		focus := func() bool {
+			return focusGroup == nil || signal.Peek(focusGroup) == id && m.mayTakeKeys(owner, ref, p.ID)
+		}
+		if p.Ready {
+			m.notePaneShows(build, ref, p.ID)
+		}
 		switch tabKindOf(p.ID) {
 		case tabKindNone:
 			return widget.Center(widget.Column(
@@ -2273,13 +2288,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 			if m.layout.docModel(p.ID) == nil {
 				return widget.EmptyBox()
 			}
-			owner := ""
-			if focusGroup == nil {
-				owner = paneWindowOwner(paneRef{Key: key, GroupID: id})
-			} else if sw != nil {
-				owner = sw.spaceID
-			}
-			return docViewIn(m, owner, p.ID, focusGroup == nil || signal.Peek(focusGroup) == id)
+			return docViewIn(m, owner, p.ID, focus)
 		case tabKindDiff:
 			return diffTabView(m, p.ID)
 		case tabKindPlugin:
@@ -2301,9 +2310,9 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		}
-		return sessionView(m, p.ID, id)
+		return sessionView(m, p.ID, id, focus)
 	})
-	provided := ggui.Provide(paneRefKey, paneRef{Key: key, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
+	provided := ggui.Provide(paneRefKey, ref, ggui.View(current, func(p pane) ggui.Widget {
 		if !p.Ready {
 			return content
 		}
