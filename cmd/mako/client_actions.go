@@ -23,7 +23,7 @@ const clientCmdUsage = `Usage:
 
 Inspect connected UI clients and trigger opt-in UI actions on a desktop client.
 
-Supported actions (requires "Allow remote control" in Settings ▸ General):
+Supported actions (requires "Allow remote control" in Settings ▸ Permissions):
   focus-session <session-id>   focus a session tab in the desktop window
   zoom-pane                    maximize the focused split pane
   unzoom-pane                  restore split panes from zoom

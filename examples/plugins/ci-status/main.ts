@@ -74,7 +74,7 @@ async function loadRuns(mako: Mako, s: Pick<CIState, "repo" | "runs" | "error">,
   s.repo = await setting("repo", ctx);
   if (!s.repo) {
     s.runs = [];
-    s.error = "Set the repository in Settings ▸ Plugins.";
+    s.error = "Set the repository in Settings ▸ Add-ons.";
     return;
   }
   try {

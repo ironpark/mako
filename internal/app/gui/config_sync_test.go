@@ -57,7 +57,7 @@ func TestSyncTogglesAndReloadSyncedConfig(t *testing.T) {
 	}
 
 	// Unsaved local edits in AgentDraft are preserved across reloadSyncedConfig.
-	if err := m.addAgent("unsaved-local"); err != nil {
+	if _, err := m.addAgent("unsaved-local"); err != nil {
 		t.Fatal(err)
 	}
 	m.reloadSyncedConfig()

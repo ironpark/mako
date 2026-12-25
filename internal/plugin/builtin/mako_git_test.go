@@ -2147,7 +2147,7 @@ func TestMakoGitAutoFixDefaultSetting(t *testing.T) {
 	r.sendEvent(scopeA, findByKeySuffix(treeA, "op-autofix").GetId(), protocol.UiTap, "", nil)
 	treeA = wA.until("Auto-fix dialog shows default-off note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		note := findByKeySuffix(n, "af-default-note")
-		return note != nil && strings.Contains(note.GetText(), "Settings ▸ Plugins ▸ mako-git") && strings.Contains(note.GetText(), "enable it")
+		return note != nil && strings.Contains(note.GetText(), "Settings ▸ Add-ons ▸ mako-git") && strings.Contains(note.GetText(), "enable it")
 	})
 	r.sendEvent(scopeA, findByKeySuffix(treeA, "dlg-cancel").GetId(), protocol.UiTap, "", nil)
 	wA.until("dialog closed", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {

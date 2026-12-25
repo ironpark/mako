@@ -39,8 +39,8 @@ function renderAutoFixDialog(s: PanelState, d: AutoFixDialog, ui: Ui, ctx: Scope
     ),
     ui.text(
       d.defaultEnabled
-        ? t("Auto-fix is on by default for new pull requests (Settings ▸ Plugins ▸ mako-git).")
-        : t("To turn on Auto-fix by default for new pull requests, enable it in Settings ▸ Plugins ▸ mako-git."),
+        ? t("Auto-fix is on by default for new pull requests (Settings ▸ Add-ons ▸ mako-git).")
+        : t("To turn on Auto-fix by default for new pull requests, enable it in Settings ▸ Add-ons ▸ mako-git."),
       {
         key: "af-default-note",
         size: "small",

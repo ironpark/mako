@@ -119,6 +119,8 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 		t.Fatalf("Section = %q, want diagnostics", got)
 	}
 
+	p.Tap(T("Crash reports"))
+	step()
 	semText := p.Semantics().String()
 	for _, want := range []string{
 		"1 OK · 1 warnings · 1 failed",
@@ -134,7 +136,10 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 		}
 	}
 
-	// Enable anonymize and click 1-click "Export diagnostic bundle".
+	p.Tap(T("Crash reports")) // out of the export's way
+	step()
+
+	// Enable anonymize and click 1-click "Diagnostic bundle".
 	signal.Set(m.settings.BundleAnonymize, true)
 	step()
 	p.Tap(T("Export diagnostic bundle"))

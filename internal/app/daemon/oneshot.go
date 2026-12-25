@@ -147,7 +147,7 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 	if !opts.skipTemplateGate {
 		if a, ok := agentspec.Lookup(agentName, configured); ok {
 			if profName := strings.TrimSpace(req.GetProfile()); profName != "" {
-				if p, ok := a.Profile(profName); ok && !p.MetaPromptAllowed() {
+				if p, ok := a.Profile(profName); ok && !p.EffectiveMetaPromptAllowed(a) {
 					return nil, fmt.Errorf("profile %q is not enabled for meta prompts", profName)
 				}
 			} else if !a.MetaPromptAllowed() {

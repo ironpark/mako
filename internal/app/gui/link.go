@@ -426,7 +426,7 @@ func (m *model) setLink(embedAddr string) {
 }
 
 // tailDaemonLog reads the local daemon's log tail off the UI goroutine while
-// Settings ▸ Daemon is showing the log view, posting to the UI only when the
+// Settings ▸ This computer is showing the log view, posting to the UI only when the
 // tailed lines actually change (or need clearing for a non-default socket).
 func (m *model) tailDaemonLog() {
 	if !m.daemonLog.watched() {
@@ -627,7 +627,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if plugins != nil && m.link.generation() == gen {
 			m.setPluginList(plugins)
-			if m.settings.showingSection(pluginsSection.id) {
+			if m.settings.showingSection(addonSourcesSection) {
 				m.loadRegistries()
 			}
 		}

@@ -50,6 +50,7 @@ func cloneAgent(a agentspec.Agent) agentspec.Agent {
 	a.Enabled = cloneBoolPtr(a.Enabled)
 	a.AllowAgent = cloneBoolPtr(a.AllowAgent)
 	a.AllowMetaPrompt = cloneBoolPtr(a.AllowMetaPrompt)
+	a.Claude = a.Claude.Clone()
 	a.ACP = a.ACP.Clone()
 	if a.Profiles != nil {
 		profiles := make([]agentspec.Profile, len(a.Profiles))
@@ -60,6 +61,7 @@ func cloneAgent(a agentspec.Agent) agentspec.Agent {
 			p.ContextServers = cloneStringSlicePtr(p.ContextServers)
 			p.AllowAgent = cloneBoolPtr(p.AllowAgent)
 			p.AllowMetaPrompt = cloneBoolPtr(p.AllowMetaPrompt)
+			p.Claude = p.Claude.Clone()
 			profiles[i] = p
 		}
 		a.Profiles = profiles
@@ -606,8 +608,8 @@ func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 			details := make([]*protocol.AgentProfileInfo, len(a.Profiles))
 			for j, p := range a.Profiles {
 				yolo := p.EffectiveYolo(name, a)
-				allowAgent := p.AgentAllowed()
-				allowMetaPrompt := p.MetaPromptAllowed()
+				allowAgent := p.EffectiveAgentAllowed(a)
+				allowMetaPrompt := p.EffectiveMetaPromptAllowed(a)
 				details[j] = &protocol.AgentProfileInfo{
 					Name:                 p.Name,
 					Description:          p.Description,

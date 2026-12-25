@@ -22,21 +22,21 @@ import (
 // one, or the code waiting to be read.
 func pairingSettings(m *model, pairing *protocol.Pairing) ggui.Widget {
 	if pairing == nil {
-		return card(row(T("Pair a phone"), T("Show a QR code for mako's Android app to scan. The phone that reads it is let in at once, without a request to allow."),
+		return row(T("Pair a phone"), T("With a QR code for Mako's Android app. The phone that scans it is let in at once."),
 			ui.Button(T("Show QR code"), func(ggui.UI) {
 				m.changeAccess(&protocol.Access{Op: "pair"}, "")
-			})))
+			}))
 	}
 	code, err := qr.Encode(pairing.GetLink(), qr.M)
 	if err != nil {
-		return card(row(T("Pair a phone"), err.Error(), widget.EmptyBox()))
+		return row(T("Pair a phone"), err.Error(), widget.EmptyBox())
 	}
 	expires := protocol.TimeOf(pairing.GetExpires()).Local().Format("15:04")
-	return card(widget.Box(widget.Row(
+	return widget.Box(widget.Row(
 		surface.Widget(&qrWidget{code: code, size: 196}),
 		widget.Expanded(widget.Column(
 			widget.Text(T("Scan with the phone")).Size(13.5),
-			muted(widget.Text(T("In mako's Android app, open Computers and tap Scan QR code. The phone that reads this code is let in, and the code is then used up.")).Size(12)),
+			muted(widget.Text(T("In Mako's Android app, open Computers and tap Scan QR code. The code works once.")).Size(12)),
 			muted(widget.Text(Tf("Valid until %s.", expires)).Size(12)),
 			widget.EmptyBox().Height(6),
 			widget.Row(
@@ -48,7 +48,7 @@ func pairingSettings(m *model, pairing *protocol.Pairing) ggui.Widget {
 				}).Ghost(),
 			).Gap(8),
 		).Gap(6).Stretch()),
-	).Gap(20)).Pad(16, 16))
+	).Gap(20)).Pad(16, 16)
 }
 
 // qrWidget draws a QR code, dark on light whatever the theme, as cameras

@@ -84,7 +84,7 @@ func BuiltinSource(name string) []byte {
 
 // Reference is the Meta Prompts (v2) language reference, in Markdown: what the
 // built-in //meta tells the agent of it, in its raw block, and what
-// docs/usage.md and Settings ▸ Meta Prompts show.
+// docs/usage.md and Settings ▸ Automation ▸ Meta prompts show.
 func Reference() string {
 	src := string(BuiltinSource(MetaName))
 	start := strings.Index(src, "\n{#raw}\n")

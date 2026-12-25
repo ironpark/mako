@@ -18,7 +18,7 @@ import (
 // metaPromptPreview renders the built-in //meta workflow through the window:
 // the // list with the built-ins; the call as Chat sends it to the agent;
 // the save_meta_prompt approval in Chat and over the terminal; saved via the
-// daemon; then the refreshed // list and Settings ▸ Meta Prompts.
+// daemon; then the refreshed // list and Settings ▸ Automation ▸ Meta prompts.
 func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func(func()) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
 	waitFor := func(what string, cond func() bool) previewStep {

@@ -19,7 +19,7 @@ import (
 const defaultHTTPTimeout = 45 * time.Second
 
 // ErrNoKey is returned when no decision model provider has an API key configured.
-var ErrNoKey = errors.New("no decision model API key is configured; add one in Settings ▸ API keys")
+var ErrNoKey = errors.New("no decision model API key is configured; add one in Settings ▸ Models & API keys")
 
 // Request describes a decision evaluation call from a prompt template or caller.
 type Request struct {
@@ -209,7 +209,7 @@ func (s *Store) resolveProvider(req Request, cfg config.Decision) (provider, mod
 			return "", "", "", err
 		}
 		if key == "" {
-			return "", "", "", fmt.Errorf("no API key configured for %s; add one in Settings ▸ API keys", p)
+			return "", "", "", fmt.Errorf("no API key configured for %s; add one in Settings ▸ Models & API keys", p)
 		}
 		return p, pickModel(p, req.Model, cfg), key, nil
 	}

@@ -26,8 +26,8 @@ func TestPaletteOpensExtensions(t *testing.T) {
 	}
 	p.Tap(label)
 	p.Frame()
-	if signal.Peek(m.pickers.PaletteOpen) || !signal.Peek(m.ext.Open) {
-		t.Fatalf("palette open %v, extensions open %v", signal.Peek(m.pickers.PaletteOpen), signal.Peek(m.ext.Open))
+	if signal.Peek(m.pickers.PaletteOpen) || !m.settings.showingSection(addonStoresSection) {
+		t.Fatalf("palette open %v, settings at %q", signal.Peek(m.pickers.PaletteOpen), signal.Peek(m.settings.Section))
 	}
 }
 
@@ -50,7 +50,7 @@ func TestPaletteListsRecentCommandsFirstAndMatchesLetters(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Frame()
-	if !signal.Peek(m.ext.Open) {
+	if !m.settings.showingSection(addonStoresSection) {
 		t.Fatal("Enter did not run the command")
 	}
 }

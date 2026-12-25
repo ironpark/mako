@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -44,7 +45,7 @@ func storePreview(m *model, id string, semantics func() string, sig string, do f
 	theme := func(t string) func() {
 		return func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = t; return p }) }
 	}
-	settings := do(func() { m.openSettings(pluginsSection.id) })
+	settings := do(func() { m.openSettings(addonStoresSection) })
 	workspace := do(func() { signal.Set(m.settings.Page, "workspace") })
 	listed := func() bool {
 		for _, l := range signal.Peek(m.store.Results).Listings {
@@ -100,4 +101,28 @@ func storePreview(m *model, id string, semantics func() string, sig string, do f
 		workspace, frames(30), shot("98-store-blocked-block"),
 		notifyStep("done"),
 	}
+}
+
+// previewAddons fills Settings ▸ Add-ons, with no daemon and no store asked.
+func previewAddons(m *model) {
+	const registry, key = "https://github.com/ironpark/mako", "3f9a-12c4-77be-9d01-55aa-e210"
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Name: "studio", Revision: protocol.Revision}})
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{
+		{Id: "kanban", Version: "1.2.0", Publisher: "mako", State: protocol.PluginRunning, Bundled: true},
+		{Id: "ci-status", Version: "0.4.1", Publisher: "mako", State: protocol.PluginWaiting, Installed: true, Source: registry, Update: "0.5.0",
+			Permissions: []string{"net:api.github.com", "storage"}, Asked: []string{"net:api.github.com", "storage"},
+			Settings: []*protocol.PluginSetting{{Key: "repo", Type: "string", Label: "Repository"}}},
+	})
+	signal.Set(m.ext.Installed, []zed.Extension{
+		{ID: "context7", Name: "Context7", Version: "1.0.3", Description: "Current documentation for libraries.", ContextServers: map[string]struct{}{"context7": {}}},
+		{ID: "svelte", Name: "Svelte", Version: "0.2.7", Languages: []string{"languages/svelte"}},
+	})
+	signal.Set(m.ext.Results, extSearch{Listings: []zed.Listing{
+		{ID: "svelte", Name: "Svelte", Version: "0.2.8", Description: "Svelte support.", Provides: []string{"languages", "language-servers"}, Authors: []string{"Zed"}, DownloadCount: 812_000},
+		{ID: "postgres", Name: "Postgres", Version: "1.4.0", Description: "Query a database.", Provides: []string{"context-servers"}, Authors: []string{"Zed"}, DownloadCount: 90_500},
+	}})
+	signal.Set(m.store.Results, storeSearch{Listings: []*protocol.PluginListing{
+		{Id: "okf", Version: "0.3.0", Publisher: "mako", Fingerprint: key, Registry: registry, Description: "Notes of a project, as pages.", Permissions: []string{"storage"}},
+	}})
+	signal.Set(m.store.Registries, []*protocol.RegistryInfo{{Url: registry, Name: "mako", Builtin: true, Plugins: 6, FetchedAt: 1_767_000_000}})
 }

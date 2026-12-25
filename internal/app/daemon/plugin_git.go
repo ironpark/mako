@@ -741,19 +741,19 @@ func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req pl
 	if !ok {
 		return &plugin.GitDraftResult{
 			Available: false,
-			Error:     "Configure a lightweight text model in Settings ▸ API keys to generate drafts.",
+			Error:     "Configure a lightweight text model in Settings ▸ Models & API keys to generate drafts.",
 		}, nil
 	}
 	if kind == "commit" && !cfg.Tasks.CommitMessageEnabled() {
 		return &plugin.GitDraftResult{
 			Available: false,
-			Error:     "Commit message generation is disabled in Settings ▸ API keys.",
+			Error:     "Commit message generation is disabled in Settings ▸ Models & API keys.",
 		}, nil
 	}
 	if kind == "pr" && !cfg.Tasks.PRDescriptionEnabled() {
 		return &plugin.GitDraftResult{
 			Available: false,
-			Error:     "PR description generation is disabled in Settings ▸ API keys.",
+			Error:     "PR description generation is disabled in Settings ▸ Models & API keys.",
 		}, nil
 	}
 	if _, _, err := textgen.ResolveKeyContext(ctx, cfg, d.providerVault()); err != nil {

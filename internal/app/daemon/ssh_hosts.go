@@ -243,7 +243,7 @@ func (m *sshManager) reconnect(ctx context.Context, nodeID string) error {
 	e.mu.Lock()
 	if e.host.Disabled {
 		e.mu.Unlock()
-		return fmt.Errorf("%s is disabled; enable it in Settings ▸ Nodes", e.host.DisplayName())
+		return fmt.Errorf("%s is disabled; enable it in Settings ▸ Your devices", e.host.DisplayName())
 	}
 	e.fails = 0
 	e.relinkAt = time.Time{}

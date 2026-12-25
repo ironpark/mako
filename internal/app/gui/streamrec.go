@@ -211,27 +211,18 @@ func developerSettings(m *model) ggui.Widget {
 			}
 		}()
 	}).Outline()
-	return page(T("Developer"), T("Options for working on mako itself."),
-		section(T("mako-core processes"),
-			coreProcessesCard(m),
-		),
-		section(T("Daemon profiling"),
-			daemonPprofCard(m),
-		),
-		section(T("JavaScript runtimes"),
-			jsRuntimeSettingsCard(m),
-		),
-		section(T("Terminal streams"),
-			card(
-				row(T("Record terminal streams"), T("Keep every byte the terminals of this window receive, by agent and the system of the session's node, to train compression dictionaries on. Recording stops at 10 GB."),
-					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.RecordStreams }), "").Name(T("Record terminal streams"))),
-				row(T("Recordings"), dir, widget.Row(usage, open).Gap(12).Align(widget.AlignCenter)),
-			),
-		),
+	return page(
+		section(T("Profiling"), card(daemonProfiling(m), coreProcesses(m))),
+		section(T("Script limits"), jsRuntimeSettingsCard(m)),
+		section(T("Terminal recording"), card(
+			prefSwitch(m, T("Record terminal streams"), T("Every byte, to train compression. Stops at 10 GB."), func(p *prefs) *bool { return &p.RecordStreams }),
+			row(T("Recordings"), dir, widget.Row(usage, open).Gap(12).Align(widget.AlignCenter)),
+		)),
 	)
 }
 
-func coreProcessesCard(m *model) ggui.Widget {
+// coreProcesses are the mako-core that run, each to be stopped.
+func coreProcesses(m *model) ggui.Widget {
 	procs := ggui.State([]*protocol.CoreProcessInfo(nil))
 	loading := ggui.State(false)
 	errMsg := ggui.State("")
@@ -283,77 +274,76 @@ func coreProcessesCard(m *model) ggui.Widget {
 		return nil
 	})
 
-	return card(ggui.Reactive(func() ggui.Widget {
-		list := signal.Get(procs)
-		isLoading := signal.Get(loading)
-		errText := signal.Get(errMsg)
-		killingKey := signal.Get(killing)
-
-		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
-		if isLoading {
-			refreshIcon = ui.Spinner().Size(13)
+	open := ggui.State(false)
+	summary := func() string {
+		if e := signal.Get(errMsg); e != "" {
+			return e
 		}
-		header := widget.Row(
-			widget.Expanded(muted(widget.Text(Tf("%d running", len(list))).Size(12.5))),
-			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), signal.Action(refresh)).
-				Ghost().Pad(4, 8).Radius(6).Disabled(isLoading),
-		).Gap(8).Align(widget.AlignCenter)
-
-		items := []ggui.Widget{header}
-		if errText != "" {
-			items = append(items, widget.Text(errText).Size(12).Color(skin.DotDown).Selectable())
+		if n := len(signal.Get(procs)); n > 0 {
+			return Tf("%d running", n)
 		}
-		if len(list) == 0 && !isLoading {
-			items = append(items, muted(widget.Text(T("No running mako-core processes.")).Size(12.5)))
-			return widget.Column(items...).Gap(8).Stretch()
-		}
+		return T("None running")
+	}
+	return foldRow(open, T("mako-core processes"), summary, func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			list := signal.Get(procs)
+			isLoading := signal.Get(loading)
+			errText := signal.Get(errMsg)
+			killingKey := signal.Get(killing)
 
-		for _, p := range list {
-			ver := cmp.Or(p.GetVersion(), p.GetBuild(), "unknown")
-			if p.GetVersion() != "" && p.GetBuild() != "" {
-				ver = fmt.Sprintf("%s (%s)", p.GetVersion(), p.GetBuild())
+			var items []ggui.Widget
+			if errText != "" {
+				items = append(items, widget.Box(widget.Text(errText).Size(12).Color(skin.DotDown).Selectable()).Pad(12, 16))
 			}
-			role := cmp.Or(p.GetRole(), p.GetMode(), "core")
-			proj := T("Orphaned")
-			if p.GetProject() != "" {
-				proj = projectName(p.GetProject())
-			}
-			sess := p.GetSessionId()
-			if p.GetSessionName() != "" {
-				sess = p.GetSessionName()
-			}
-			if p.GetAgent() != "" {
-				sess = fmt.Sprintf("%s · %s", targetLabel(p.GetAgent()), sess)
-			}
+			for _, p := range list {
+				ver := cmp.Or(p.GetVersion(), p.GetBuild(), "unknown")
+				if p.GetVersion() != "" && p.GetBuild() != "" {
+					ver = fmt.Sprintf("%s (%s)", p.GetVersion(), p.GetBuild())
+				}
+				role := cmp.Or(p.GetRole(), p.GetMode(), "core")
+				proj := T("Orphaned")
+				if p.GetProject() != "" {
+					proj = projectName(p.GetProject())
+				}
+				sess := p.GetSessionId()
+				if p.GetSessionName() != "" {
+					sess = p.GetSessionName()
+				}
+				if p.GetAgent() != "" {
+					sess = fmt.Sprintf("%s · %s", targetLabel(p.GetAgent()), sess)
+				}
 
-			metaLine := Tf("PID %d · %s · %s", p.GetPid(), ver, role)
-			locLine := fmt.Sprintf("%s · %s", proj, sess)
+				metaLine := Tf("PID %d · %s · %s", p.GetPid(), ver, role)
+				locLine := fmt.Sprintf("%s · %s", proj, sess)
 
-			key := fmt.Sprintf("%d:%s", p.GetPid(), p.GetRunId())
-			isKilling := killingKey == key
-			btnLabel := T("Terminate")
-			if isKilling {
-				btnLabel = T("Terminating…")
+				key := fmt.Sprintf("%d:%s", p.GetPid(), p.GetRunId())
+				isKilling := killingKey == key
+				btnLabel := T("Terminate")
+				if isKilling {
+					btnLabel = T("Terminating…")
+				}
+				procCopy := p
+				killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func(ggui.UI) { killProc(procCopy) }).
+					Ghost().Pad(4, 10).Radius(6).Disabled(isKilling)
+
+				items = append(items, widget.Box(widget.Row(
+					widget.Expanded(widget.Column(
+						widget.Text(locLine).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
+						muted(widget.Text(metaLine).Size(11.5).NoWrap().Ellipsis()),
+					).Gap(2).Stretch()),
+					killBtn,
+				).Gap(10).Align(widget.AlignCenter)).Pad(10, 16))
 			}
-			procCopy := p
-			killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func(ggui.UI) { killProc(procCopy) }).
-				Ghost().Pad(4, 10).Radius(6).Disabled(isKilling)
-
-			items = append(items, widget.Box(widget.Row(
-				widget.Expanded(widget.Column(
-					widget.Text(locLine).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
-					muted(widget.Text(metaLine).Size(11.5).NoWrap().Ellipsis()),
-				).Gap(2).Stretch()),
-				killBtn,
-			).Gap(10).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 12))
-		}
-		return widget.Column(items...).Gap(8).Stretch()
-	}))
+			items = append(items, widget.Box(ui.Button(T("Refresh"), signal.Action(refresh)).Outline().Disabled(isLoading)).Pad(10, 16))
+			return ruled(items...)
+		})
+	})
 }
 
 const defaultDaemonPprofAddr = "127.0.0.1:6061"
 
-func daemonPprofCard(m *model) ggui.Widget {
+// daemonProfiling serves the daemon's Go profiles, on a loopback address.
+func daemonProfiling(m *model) ggui.Widget {
 	cur := strings.TrimSpace(m.cfg.PprofAddr)
 	enabled := ggui.State(cur != "")
 	addr := ggui.State(pick(cur != "", cur, defaultDaemonPprofAddr))
@@ -428,7 +418,7 @@ func daemonPprofCard(m *model) ggui.Widget {
 			return widget.Text(st.err).Size(12).Color(skin.DotDown)
 		}
 		if !st.on {
-			return muted(widget.Text(T("Off. Applies immediately to the running makod without restarting.")).Size(12))
+			return widget.EmptyBox()
 		}
 		url := fmt.Sprintf("http://%s/debug/pprof/", strings.TrimSpace(st.addr))
 		return widget.Row(
@@ -439,14 +429,16 @@ func daemonPprofCard(m *model) ggui.Widget {
 		).Gap(8).Align(widget.AlignCenter)
 	})
 
-	return card(
-		row(T("Enable makod pprof"), T("Serve Go net/http/pprof endpoints from makod on a loopback address to inspect daemon heap and CPU profiles."),
-			ui.Switch(sw, "").Name(T("Enable makod pprof"))),
-		row(T("Listen address"), T("Loopback host:port only (for example 127.0.0.1:6061)."),
-			widget.Row(
-				widget.Box(ui.TextField(addrField).Placeholder(defaultDaemonPprofAddr).Name(T("Listen address"))).Width(180),
-				applyBtn,
-			).Gap(8).Align(widget.AlignCenter)),
-		row(T("Endpoint"), "", statusRow),
+	return ruled(
+		row(T("Serve daemon profiles"), T("Go's pprof, on this computer only."),
+			ui.Switch(sw, "").Name(T("Serve daemon profiles"))),
+		rowsUnder(enabled,
+			row(T("Address"), T("A loopback host and port."),
+				widget.Row(
+					widget.Box(ui.TextField(addrField).Placeholder(defaultDaemonPprofAddr).Name(T("Listen address"))).Width(180),
+					applyBtn,
+				).Gap(8).Align(widget.AlignCenter)),
+			row(T("Endpoint"), "", statusRow),
+		),
 	)
 }
