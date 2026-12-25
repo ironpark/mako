@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -1103,6 +1104,11 @@ func (m *model) followSections() {
 			}
 		}
 	}
+	// A pick of a section gone lists every agent, and is kept for when its
+	// sessions are back.
+	m.chrome.moveScopes(func(section string) string {
+		return cmp.Or(sectionNow(section, groups, l.Projects, kept), section)
+	})
 }
 
 // sectionNow is the section with ID id as the sidebar has it now: itself,
