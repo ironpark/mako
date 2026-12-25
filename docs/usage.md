@@ -488,8 +488,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   is how many of its messages have it; the latest 50 can be listed. Click a
   message, or pick one with the arrows and press Enter, to go to it in its
   chat. Escape, Cancel or a swipe up over the field or the header above it
-  puts the search away. It is in the main window only. Change the key in
-  **Settings ▸ Shortcuts**.
+  puts the search away. In a terminal Ctrl+Shift+K stays the program's. It is
+  in the main window only. Change the key in **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of

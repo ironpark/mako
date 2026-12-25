@@ -718,13 +718,18 @@ func TestSeekOfAMessage(t *testing.T) {
 }
 
 // Without a trackpad the shortcut and the command palette open the search,
-// the sidebar hidden or not, ready to type in; Escape gives the keyboard back.
+// the sidebar hidden or not, ready to type in; Escape gives the keyboard to the
+// pane. The shortcut is pressed in a text box, as off macOS a terminal keeps it.
 func TestSearchOpensByKeyAndPalette(t *testing.T) {
 	for name, open := range map[string]func(*model, *ggui.Probe){
-		"key": func(_ *model, p *ggui.Probe) { p.Key("cmd+shift+k") },
+		"key": func(_ *model, p *ggui.Probe) {
+			focusBox(p)
+			p.Key("cmd+shift+k")
+		},
 		"key, sidebar hidden": func(m *model, p *ggui.Probe) {
 			signal.Set(m.chrome.SidebarOpen, false)
 			probeFrames(p, 30)
+			focusBox(p)
 			p.Key("cmd+shift+k")
 		},
 		"palette": func(m *model, p *ggui.Probe) {
