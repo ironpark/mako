@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/blockview"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -20,6 +21,7 @@ import (
 // session; shown by show_ui in a block too, it moves there, and comes back
 // once the block is out of sight.
 func TestAgentBrowserTabShowsInOnePlace(t *testing.T) {
+	i18n.Set("en")
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
