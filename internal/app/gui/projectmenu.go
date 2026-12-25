@@ -191,12 +191,32 @@ func (p spaceSet) showsSection(i int, key string, owners []string) bool {
 	return at == i
 }
 
-// spaceGroups keeps the sections space i shows.
+// spaceGroups keeps the sections space i shows, each with the sessions it
+// has there: a session kept in another space than its section's shows its
+// section there too, with that session alone.
 func (p spaceSet) spaceGroups(i int, groups []sessionGroup) []sessionGroup {
 	if _, ok := p.spaceOf(i); !ok {
 		return groups
 	}
-	return slices.DeleteFunc(slices.Clone(groups), func(g sessionGroup) bool { return !p.showsGroup(i, g) })
+	var all []*protocol.SessionInfo
+	for _, g := range groups {
+		all = append(all, g.Sessions...)
+	}
+	byID := sessionsByID(all)
+	var out []sessionGroup
+	for _, g := range groups {
+		home := p.showsGroup(i, g)
+		g.Sessions = slices.DeleteFunc(slices.Clone(g.Sessions), func(s *protocol.SessionInfo) bool {
+			if at, ok := p.sessionSpace(s, byID); ok {
+				return at != i
+			}
+			return !home
+		})
+		if home || len(g.Sessions) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // placeSections moves the sections of IDs keys into the space of ID to,
@@ -222,7 +242,7 @@ func (m *model) moveToSpace(to string, keys ...string) {
 // into the spaces after the first, as moveSections does.
 func (m *model) moveGroupsTo(i int, name string, groups ...sessionGroup) {
 	if spaces := signal.Peek(m.Spaces).Spaces; i >= 0 && i < len(spaces) {
-		m.moveSections(spaces[i].ID, name, sectionKeys(groups)...)
+		m.moveSections(spaces[i].ID, name, append(sectionKeys(groups), m.keptSessionKeys(groups)...)...)
 	}
 }
 

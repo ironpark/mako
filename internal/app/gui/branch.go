@@ -150,6 +150,7 @@ func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, 
 	m.noteRepoHooks(newInfo)
 	m.noteOpenedSession(newInfo)
 	m.sessions.appendIfMissing(newInfo)
+	m.keepSessionIn(m.launchSpace(""), newInfo)
 	// Select the session first so showContext/showLayout inserts newID into the
 	// active layout before we populate ChatModes and chatState (otherwise
 	// forgetClosedTabs during a project-context switch would discard them).

@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"slices"
-
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -36,35 +34,24 @@ func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, sessions []*pr
 	if sec == "" {
 		return ""
 	}
-	var owners []string
-	if o := s.GetOwner(); o != "" {
-		owners = append(owners, o)
-	}
-	for _, other := range sessions {
-		if o := other.GetOwner(); o != "" && sectionID(set.Projects, other) == sec && !slices.Contains(owners, o) {
-			owners = append(owners, o)
-		}
-	}
+	at := set.placeOfSession(s, sessions)
 	ctx := projectContext(sec)
 	if set.Space == allSpace && len(set.Spaces) > 0 {
 		allKey := layoutKey(allSpaceID, ctx)
 		if m.ws.layoutKey == allKey || m.ws.layouts[allKey] != nil {
 			return allKey
 		}
-		idx, _ := set.placeOf(sec, owners)
-		owningSpaceID := set.spaceID(idx)
+		owningSpaceID := set.spaceID(at)
 		owningKey := layoutKey(owningSpaceID, ctx)
 		if m.layout.spaceWindow(owningSpaceID) != nil || m.ws.layouts[owningKey] != nil {
 			return owningKey
 		}
 		return allKey
 	}
-	spaceID := set.spaceID(set.Space)
-	if !set.showsSection(set.Space, sec, owners) {
-		idx, _ := set.placeOf(sec, owners)
-		spaceID = set.spaceID(idx)
+	if set.Space == allSpace {
+		at = allSpace
 	}
-	return layoutKey(spaceID, ctx)
+	return layoutKey(set.spaceID(at), ctx)
 }
 
 // adoptExternalSessions adds newly discovered externally-created top-level

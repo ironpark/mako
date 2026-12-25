@@ -39,7 +39,8 @@ type space struct {
 	// space holding one of its owners.
 	Owners []string `json:"owners,omitempty"`
 	// Projects are the sections moved to the space, by ID: in the first
-	// space listing one, whatever its owners. Hidden are those older
+	// space listing one, whatever its owners; and the sessions kept in it
+	// apart from their section, by sessionKey. Hidden are those older
 	// windows left out of the space though its owners hold them, which no
 	// owner of its places there.
 	Projects []string `json:"projects,omitempty"`
@@ -189,7 +190,7 @@ func (m *model) newSpace(name string, owners ...string) { m.newSpaceOf(name, own
 
 // newSpaceOf adds a space holding owners, moves groups to it and shows it.
 func (m *model) newSpaceOf(name string, owners []string, groups ...sessionGroup) {
-	m.addSpace(space{ID: newSpaceID(), Name: name, Owners: owners}, sectionKeys(groups)...)
+	m.addSpace(space{ID: newSpaceID(), Name: name, Owners: owners}, append(sectionKeys(groups), m.keptSessionKeys(groups)...)...)
 	m.setSpace(len(signal.Peek(m.Spaces).Spaces))
 }
 

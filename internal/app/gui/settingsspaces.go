@@ -514,7 +514,7 @@ func sectionsOf(groups []sessionGroup, l spaceList) []spaceSection {
 	}
 	for _, sp := range l.Spaces {
 		for _, id := range sp.Projects {
-			if !seen[id] {
+			if !seen[id] && !strings.HasPrefix(id, sessionKeyPrefix) {
 				out = append(out, spaceSection{Key: id, Name: projectLabel(l.Projects, id)})
 				seen[id] = true
 			}

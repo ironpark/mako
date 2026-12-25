@@ -308,21 +308,12 @@ func (m *model) openInboxSession(sw *spaceWindowState, id string, chat bool) {
 	var targetSpaceIdx int
 	if hasSess {
 		set := m.spacesNow()
-		sec := sectionID(set.Projects, s)
-		var owners []string
-		if o := s.GetOwner(); o != "" {
-			owners = append(owners, o)
-		}
-		for _, other := range m.sessions.peekList() {
-			if o := other.GetOwner(); o != "" && sectionID(set.Projects, other) == sec && !slices.Contains(owners, o) {
-				owners = append(owners, o)
-			}
-		}
 		if !inThisSpace {
-			if idx, _, ok := spaceIndexInSet(set, sw.spaceID); ok && set.showsSection(idx, sec, owners) {
+			at := set.placeOfSession(s, m.sessions.peekList())
+			if idx, _, ok := spaceIndexInSet(set, sw.spaceID); ok && idx == at {
 				inThisSpace = true
 			} else {
-				targetSpaceIdx, _ = set.placeOf(sec, owners)
+				targetSpaceIdx = at
 				targetSpaceID = set.spaceID(targetSpaceIdx)
 			}
 		}

@@ -233,6 +233,7 @@ func (m *model) startRace(tab string, f newSession, files outgoing) {
 
 	stamp, suffix := now.Format("20060102-150405"), raceSuffix()
 	remaining := len(targets)
+	spaceID := m.launchSpace(tab)
 	started := 0
 	for idx, tgt := range targets {
 		agentName, profile := agentspec.SplitTarget(tgt)
@@ -258,6 +259,7 @@ func (m *model) startRace(tab string, f newSession, files outgoing) {
 				started++
 				m.noteOpenedSession(info)
 				m.sessions.appendIfMissing(info)
+				m.keepSessionIn(spaceID, info)
 				m.noteSkippedHooks(info)
 				m.noteRepoHooks(info)
 				entry = &raceEntry{

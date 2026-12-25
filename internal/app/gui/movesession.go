@@ -31,14 +31,19 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	if dir == "" {
 		dir = s.GetProject()
 	}
+	windowID := m.windowOwnerForSession(id)
+	spaceID := m.launchSpace("")
+	if m.layout.spaceWindow(windowID) != nil {
+		spaceID = windowID
+	}
 	if s.GetNodeId() == g.NodeID && s.GetProject() == dir {
+		m.keepInSpace(spaceID, id, g.Key, groupOwners(g)) // in another space
 		return
 	}
 	if s.GetNodeId() != g.NodeID || s.GetAgent() == agentspec.ShellName {
 		m.launch(agentspec.Target(s.GetAgent(), s.GetProfile()), g.NodeID, dir)
 		return
 	}
-	windowID := m.windowOwnerForSession(id)
 	fail := func(why string) {
 		m.toastIn(windowID, ui.Toast(Tf("Could not move %s", sessionLabel(s)), why).Destructive())
 	}
@@ -66,6 +71,7 @@ func (m *model) moveSession(id string, g sessionGroup) {
 			fail(nodeErr(err))
 			return
 		}
+		m.keepInSpace(spaceID, id, g.Key, groupOwners(g))
 		m.showSwitchedSession(id, res)
 		detail := ""
 		if h := res.GetHandoff(); h != nil {

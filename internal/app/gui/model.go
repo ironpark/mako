@@ -815,6 +815,7 @@ func (m *model) startSession(tab string, f newSession, files outgoing) {
 // the tab is replaced where it is, without taking over the main window;
 // in the main window, or with no tab, the session is selected.
 func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
+	m.keepSessionIn(m.launchSpace(tab), info)
 	inMain := m.layout.hasTab(tab)
 	otherKey := ""
 	if tab != "" && !inMain {
