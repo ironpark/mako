@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image/color"
@@ -828,7 +829,18 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return m.gitViewerSessionParams(at.SpaceWindow, read.Get(resolved))
 	})
 
+	// held is what the body draws in place of what the plugin last sent,
+	// as a swipe takes it out.
+	held := ggui.State[*protocol.BlockUpdate](nil)
+	var swipe *optionSwipe
 	body := ggui.Component(func(build ggui.Build) ggui.Widget {
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
+			read.Get(feed)
+			if m.post != nil {
+				m.post(swipe.show)
+			}
+			return nil
+		})
 		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			scopeKey := read.Get(resolved)
 			return m.mountCachedBlockStream(blockStreamTarget{
@@ -842,7 +854,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		})
 		return ggui.Reactive(func() ggui.Widget {
 			scopeKey := signal.Get(resolved)
-			u := currentUpdate()
+			u := cmp.Or(signal.Get(held), currentUpdate())
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
 			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at)
 		})
@@ -923,9 +935,32 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return items
 	}
 
+	swipe = newOptionSwipe(m, func() (opts []blockview.Option, picked int) {
+		picked = -1
+		signal.UntrackDo(func() {
+			u := currentUpdate()
+			if !pluginUpdateShowsTree(u) {
+				return
+			}
+			v := blockview.NewTreeView(guiBlockHost{m: m, sw: at.SpaceWindow}, name, signal.Get(resolved), formOf(), u.GetTree())
+			v.SetPlugin(origin.plugin)
+			v.SetInstance(viewerInst)
+			opts, picked = v.Options(u.GetTree())
+		})
+		return opts, picked
+	}, func(on bool) {
+		signal.UntrackDo(func() {
+			if on {
+				signal.Set(held, currentUpdate())
+			} else {
+				signal.Set(held, nil)
+			}
+		})
+	})
+
 	return blockView{
-		Body:           body,
-		Tools:          tools,
+		Body:           swipe.body(body),
+		Tools:          swipe.area(tools),
 		Accessory:      accessory,
 		Menu:           menu,
 		hasTools:       hasTools,

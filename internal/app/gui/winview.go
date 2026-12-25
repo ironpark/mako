@@ -372,8 +372,12 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 		return out
 	}).WithEqual(slices.Equal)
 	choose := func(i int) { signal.Set(st.active, n.Children[i].Block) }
+	beside := func(by int) int { return signal.Peek(shown) + by }
+	swipe := newPageSwipe(v.m,
+		func(by int) bool { return beside(by) >= 0 && beside(by) < len(n.Children) },
+		func(by int) { choose(beside(by)) })
 	body := widget.Stack(
-		ggui.Remount(shown, func(_ ggui.Build, i int) ggui.Widget { return pages[i] }),
+		swipe.areaOverWeb(v.m, swipePages(swipe, shown, pages)),
 		ggui.If(v.m.layout.StackDragging, func() ggui.Widget { return surface.Widget(newStackDropZones(v.m, n)) }),
 	).Expand()
 	return widget.Box(widget.Column(
