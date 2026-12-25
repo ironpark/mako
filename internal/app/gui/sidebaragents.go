@@ -388,7 +388,7 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 		widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
 		widget.Spacer(),
-		sort,
+		widget.Shrinkable(sort),
 		view,
 		widget.EmptyBox().Size(1, 14).Fill(skin.Border),
 		add,
@@ -400,7 +400,7 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 func toolFace(glyph, label string) ggui.Widget {
 	face := []ggui.Widget{icon(glyph).Size(13)}
 	if label != "" {
-		face = append(face, widget.Text(label).Size(12).Color(skin.Muted).NoWrap())
+		face = append(face, widget.Shrinkable(widget.Text(label).Size(12).Color(skin.Muted).NoWrap().Ellipsis()))
 	}
 	face = append(face, icon("chevron-down").Size(10).Color(skin.ExtraMuted))
 	return widget.Box(widget.Row(face...).Gap(4).Align(widget.AlignCenter)).Pad(0, 6).Height(26)
@@ -430,24 +430,32 @@ func (m *model) newInScope(l agentList) {
 }
 
 // agentFilter picks the status the agents are of, each but All counting
-// those of the scope.
+// those of the scope. A cell is as wide as its label and count, and the
+// cells share what the row has beyond that; in a sidebar too narrow for
+// them the labels of those that count are cut short, All and the counts
+// kept.
 func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 	cells := make([]ggui.Widget, len(agentFilters))
 	for i, f := range agentFilters {
 		on := f == current
-		face := []ggui.Widget{widget.Text(T(agentFilterLabels[f])).Size(12).Color(pick[color.Color](on, skin.Fg, skin.Muted)).NoWrap()}
+		label := widget.Text(T(agentFilterLabels[f])).Size(12).Color(pick[color.Color](on, skin.Fg, skin.Muted)).NoWrap()
+		face := []ggui.Widget{label}
 		if f != "" {
+			face[0] = widget.Shrinkable(label.Ellipsis())
 			face = append(face, widget.Text(fmt.Sprint(counts[f])).Size(11).Color(pick[color.Color](on, skin.Muted, skin.ExtraMuted)).NoWrap())
 		}
-		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26),
+		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26).Pad(0, 6),
 			func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentFilter = f }) }).Ghost().Pad(0).Radius(6).Name(T(agentFilterLabels[f]))
 		var cell ggui.Widget = btn
 		if on {
 			cell = widget.Box(btn).Fill(skin.Surface3).Radius(6)
 		}
-		cells[i] = widget.Expanded(cell)
+		cells[i] = cell
+		if f != "" {
+			cells[i] = widget.Shrinkable(cell)
+		}
 	}
-	return widget.Box(widget.Box(widget.Row(cells...).Gap(2)).Pad(2).Radius(8).Fill(skin.Surface2)).Pad(0, 8, 6, 8)
+	return widget.Box(widget.Box(widget.Row(cells...).Gap(2).Justify(widget.SpaceBetween)).Pad(2).Radius(8).Fill(skin.Surface2)).Pad(0, 8, 6, 8)
 }
 
 // agentRows are the list's groups, each under a heading but the list's
