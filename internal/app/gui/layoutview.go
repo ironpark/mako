@@ -165,6 +165,7 @@ func paneWatchFor(m *model, ref paneRef, child ggui.Widget, current func()) ggui
 			m.layout.pendingPaneFocus = paneRef{}
 			m.layout.pendingPaneOwner = ""
 			m.layout.focusingPane = paneRef{}
+			m.layout.panelFocus = nil
 			current()
 		}).
 		OnFocus(func(in bool) {

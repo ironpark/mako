@@ -105,6 +105,7 @@ type webTab struct {
 	CertPrompt *ggui.StateValue[*certChallenge]
 	LastActive time.Time
 	Children   []string
+	keys       ggui.KeyHandler // the page's own, as last painted
 
 	certMu    sync.Mutex
 	allowCert map[string]bool // hosts explicitly accepted once on this tab

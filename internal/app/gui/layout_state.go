@@ -34,7 +34,7 @@ type layoutState struct {
 	paneShows        map[paneRef]string            // tab each pane drawn has up, its terminal attached
 	openedTab        string                        // tab the user opened, to take the keyboard as it comes up
 	panelFocus       *panelFocus                   // the right panel's wait for the keyboard, nil without one
-	panelHasKeys     bool                          // the keyboard's focus is in the right panel
+	panelKeys        []ggui.KeyHandler             // key handlers the right panel was painted with
 
 	// Tab and stack drag-and-drop state (see layoutview.go, stackdrag.go).
 	Dragging      *ggui.StateValue[bool]       // a tab is being dragged
