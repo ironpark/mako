@@ -279,7 +279,7 @@ func TestMarksStayWithTheAttachedImage(t *testing.T) {
 // The shortcut that closes a tab closes the image open over it first, keeping
 // a comment half typed, and leaves the tab for the next press.
 func TestCloseTabShortcutClosesTheImageFirst(t *testing.T) {
-	for _, chord := range []string{"cmd+w", "cmd+shift+y"} {
+	for _, chord := range []string{"cmd+w", "cmd+shift+u"} {
 		t.Run(chord, func(t *testing.T) {
 			m, _, _ := linkedTestModel(t)
 			signal.Update(m.Prefs, func(pr prefs) prefs {
