@@ -122,6 +122,8 @@ func chatSettings(m *model) ggui.Widget {
 	return page(card(
 		row(T("Tool activity"), T("The chat menu changes it for one conversation."),
 			widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(fieldWidth)),
+		prefSwitch(m, T("Tool images"), T("Screenshots and other images show without opening their call."),
+			func(p *prefs) *bool { return &p.ToolImages }),
 		prefSwitch(m, T("Compact message box"), T("One line, with the model controls below it."),
 			func(p *prefs) *bool { return &p.CompactChat }),
 		row(T("Chat font size"), "",

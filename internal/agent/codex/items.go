@@ -80,6 +80,7 @@ func (d *decoder) item(payload json.RawMessage) []*protocol.ChatMessage {
 		call = agent.ToolCall("", it.Server+"."+it.Tool, it.Arguments)
 		if it.Result != nil {
 			result = agent.ContentText(it.Result.Content)
+			call.Images = agent.ContentImages(it.Result.Content)
 		}
 		if it.Error != nil {
 			result = it.Error.Message

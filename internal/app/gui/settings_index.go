@@ -19,6 +19,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "text", Heading: "Layout", Title: "Swap sidebars", Hint: "Sessions on the right, files and Git on the left."},
 	{Section: "text", Heading: "Layout", Title: "Always show scrollbars", Hint: ""},
 	{Section: "chat", Heading: "", Title: "Tool activity", Hint: "The chat menu changes it for one conversation."},
+	{Section: "chat", Heading: "", Title: "Tool images", Hint: "Screenshots and other images show without opening their call."},
 	{Section: "chat", Heading: "", Title: "Compact message box", Hint: "One line, with the model controls below it."},
 	{Section: "chat", Heading: "", Title: "Chat font size", Hint: ""},
 	{Section: "chat", Heading: "", Title: "Maximum chat width", Hint: "In pixels, margins included."},
