@@ -105,6 +105,7 @@ type webTab struct {
 	CertPrompt *ggui.StateValue[*certChallenge]
 	LastActive time.Time
 	Children   []string
+	keys       ggui.KeyHandler // the page's own, as last painted
 
 	certMu    sync.Mutex
 	allowCert map[string]bool // hosts explicitly accepted once on this tab
@@ -169,6 +170,10 @@ type webManager struct {
 	// browser nodes inside show_ui / plugin blocks (UI goroutine only).
 	blockTabs map[string]*webTab
 
+	// embeds are the agents' blocks that hold each agent browser tab, by the
+	// tab's ID (see blockShowingWebTab).
+	embeds *ggui.StateValue[map[string][]string]
+
 	writer *fileWriter
 	now    func() time.Time // optional clock override for tests
 
@@ -195,6 +200,7 @@ func newWebManager() *webManager {
 		proxies:   make(map[webProxyKey]*webproxy.Server),
 		panelTabs: make(map[string]*webTab),
 		blockTabs: make(map[string]*webTab),
+		embeds:    ggui.State(map[string][]string{}),
 		writer:    &fileWriter{what: "browser tabs"},
 	}
 }
@@ -204,6 +210,22 @@ func (wm *webManager) clock() time.Time {
 		return wm.now()
 	}
 	return time.Now()
+}
+
+// panelHasKeys reports whether a page shown outside the panes has the
+// keyboard, which it holds natively.
+func (wm *webManager) panelHasKeys() bool {
+	if wm == nil {
+		return false
+	}
+	for _, tabs := range []map[string]*webTab{wm.panelTabs, wm.blockTabs} {
+		for _, wt := range tabs {
+			if wt.Ctrl != nil && signal.Peek(wt.Ctrl.Focused()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (wm *webManager) closeAll() {

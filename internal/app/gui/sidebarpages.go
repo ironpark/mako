@@ -171,6 +171,14 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 	return aside.Block
 }
 
+// onSidebarPage reports whether the window's open sidebar page shows block, as
+// the page itself or as its aside. Reactive: reads the page and
+// m.plugins.List.
+func onSidebarPage(m *model, block string) bool {
+	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
+	return ok && (pg.Block == block || activeAside(m, m.chrome.SidebarPage) == block)
+}
+
 // asidePanelView draws the aside named in the window's right panel: its
 // title over the block, as a panel's block is drawn, without the handle
 // that moves one, the aside being no node of the layout.
@@ -222,6 +230,16 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 	})
 }
 
+// tabInView is tab, the active one of a window, or "" while the window's
+// sidebar page, active, covers it: the lists mark only what the window shows.
+// Reactive as activeSidebarPageDef.
+func (m *model) tabInView(tab string, active *ggui.StateValue[string]) string {
+	if _, covered := activeSidebarPageDef(m, active); covered {
+		return ""
+	}
+	return tab
+}
+
 // openSidebarPage activates blockName in the central content area ("" returns
 // to the workspace panes) and exits Settings if open.
 func (m *model) openSidebarPage(blockName string) {
@@ -247,25 +265,62 @@ func sidebarPluginMenu(m *model, active *ggui.StateValue[string]) ggui.Widget {
 func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
 	order := sidebarOrder(m)
 	long := ggui.Map(order, func(blocks []string) bool { return len(blocks) > 5 })
-	return widget.HugY(widget.Column(
-		widget.Box(ggui.View(long, func(long bool) ggui.Widget {
-			// Made for each branch: a Reorderable is not to be mounted twice.
-			pages := widget.Reorderable(order, func(block string) string { return block }, func(it widget.EachItem[string]) ggui.Widget {
-				block := signal.Peek(it.Value)
-				if block == sidebarPageInbox {
-					return inboxSidebarRow(m, sw)
-				}
-				return sidebarPageRow(m, block, active, sw)
-			}).Gap(2).Stretch()
-			list := surface.Widget(&dropPastEnd{pages})
-			if long {
-				return widget.Box(skin.Scroll(list)).MaxHeight(180)
+	return widget.HugY(ggui.View(long, func(long bool) ggui.Widget {
+		// Made for each branch: a Reorderable is not to be mounted twice.
+		pages := widget.Reorderable(order, func(block string) string { return block }, func(it widget.EachItem[string]) ggui.Widget {
+			block := signal.Peek(it.Value)
+			if block == sidebarPageInbox {
+				return inboxSidebarRow(m, sw)
 			}
-			return list
-		})).Pad(6, 8),
-		hline(),
-	).Stretch())
+			return sidebarPageRow(m, block, active, sw)
+		}).Gap(2).Stretch()
+		list := surface.Widget(&dropPastEnd{pages})
+		if !long {
+			return widget.Column(widget.Box(list).Pad(6, 8), hline()).Stretch()
+		}
+		height := m.chrome.SidebarMenu
+		if sw != nil {
+			height = sw.sidebarMenu
+		}
+		menu := &sidebarMenuList{list: skin.Scroll(list), height: height}
+		// Dragged from the height shown: the pages may take less than height.
+		grip := heightGrip(func() float64 { return menu.shown }, func(h float64) {
+			signal.Set(height, min(max(h, minSidebarMenu), maxSidebarMenu))
+		}, func() {
+			if sw == nil {
+				h := signal.Peek(height)
+				signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarMenu = h; return p })
+			}
+		})
+		return widget.Column(widget.Box(surface.Widget(menu)).Pad(6, 8), grip).Stretch()
+	}))
 }
+
+// The sidebar's pages scroll past sidebarMenu until the divider under them
+// is dragged, within these bounds; a window too short for that and
+// minSidebarBody under them takes the room from the pages.
+const (
+	sidebarMenu                    = 180
+	minSidebarMenu, maxSidebarMenu = 60, 900
+	minSidebarBody                 = minSidebarSplit + minSidebarAgents + 60
+)
+
+// sidebarMenuList lays list as tall as its pages, up to height.
+type sidebarMenuList struct {
+	list   ggui.Widget
+	height ggui.Readable[float64]
+
+	shown float64
+}
+
+func (l *sidebarMenuList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	c.MinH, c.MaxH = 0, max(min(signal.Get(l.height), c.MaxH-minSidebarBody), minSidebarMenu)
+	size := ggui.MeasureWidget(l.list, c.Hugging(ggui.AxisY), env)
+	l.shown = size.H
+	return size
+}
+
+func (l *sidebarMenuList) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(l.list, r) }
 
 // dropPastEnd paints list, a Reorderable, in a little more than its height.
 // ggui keeps a row dragged within the list and drops it after the rows whose
@@ -375,9 +430,11 @@ func renderSidebarPageView(m *model, pg sidebarPageDef, sw *spaceWindowState) gg
 
 // workspaceCenterView renders either the active sidebar page filling
 // the central workspace area or the normal workspace panes when none is active.
+// They change at once: a page fading out would still hold the web view its
+// panel takes over.
 func workspaceCenterView(m *model) ggui.Widget {
 	active := activeSidebarPageDerived(m, m.chrome.SidebarPage)
-	return crossfade(active, func(blockName string) ggui.Widget {
+	return ggui.Remount(active, func(_ ggui.Build, blockName string) ggui.Widget {
 		if blockName == "" {
 			return layoutView(m)
 		}
@@ -441,7 +498,7 @@ func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggu
 // pluginPageBody draws a block of a sidebar page, the page's own or its
 // aside: any leading toolbar row lifted into a strip over the body.
 func pluginPageBody(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
-	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw})
+	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw, Center: true})
 	showScope := isScoped(pg.Scope)
 	toolbar := ggui.Reactive(func() ggui.Widget {
 		hasBar := bv.hasToolbar != nil && signal.Get(bv.hasToolbar)

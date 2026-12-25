@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -78,6 +79,88 @@ func checkAgentText(text string) error {
 		return fmt.Errorf("text must be non-empty and at most %d bytes", maxAgentMessage)
 	}
 	return nil
+}
+
+// sessionNames are the names peer's session has and had.
+func (d *Daemon) sessionNames(peer *agentPeer) []string {
+	names := []string{peer.session.Info().GetName()}
+	if rec, ok := d.storeSessions().Get(peer.id); ok {
+		names = append(append(names, rec.Meta.Name), rec.Meta.FormerNames...)
+	}
+	return names
+}
+
+// openerQuotes are the marks an agent puts round a session's name.
+var openerQuotes = [][2]string{{`"`, `"`}, {"“", "”"}, {"'", "'"}, {"‘", "’"}, {"`", "`"}, {"**", "**"}}
+
+// trimSenderOpener is text without an opening such as `From "Fix the parser".`
+// that gives one of the sender's own names. Mako heads each message with the
+// sender's current name, while an agent may go on writing one it had before a
+// rename. Only a quoted name that a period, colon or line break ends is taken
+// for an opener: anything else may be part of what the message says.
+func trimSenderOpener(text string, names []string) string {
+	rest, ok := cutPrefixFold(strings.TrimLeftFunc(text, unicode.IsSpace), "from ")
+	if !ok {
+		return text
+	}
+	for _, noun := range []string{"session ", "agent "} {
+		if after, ok := cutPrefixFold(rest, noun); ok {
+			rest = after
+			break
+		}
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		for _, q := range openerQuotes {
+			after, ok := cutPrefixFold(rest, q[0]+name+q[1])
+			if !ok {
+				continue
+			}
+			if body, ok := cutOpenerEnd(after); ok {
+				return body
+			}
+			return text
+		}
+	}
+	return text
+}
+
+// cutOpenerEnd is what follows an opener that a period or colon with space
+// after it, or a line break, ends. The body is as written, the indentation of
+// its first line included; ok is false when the opener goes on, or is all.
+func cutOpenerEnd(s string) (body string, ok bool) {
+	marked := strings.HasPrefix(s, ".") || strings.HasPrefix(s, ":")
+	if marked {
+		s = s[1:]
+	}
+	if strings.TrimSpace(s) == "" {
+		return "", false
+	}
+	line, rest, _ := strings.Cut(s, "\n")
+	if strings.TrimSpace(line) != "" {
+		body = strings.TrimLeft(line, " \t")
+		if !marked || body == line {
+			return "", false
+		}
+		return s[len(line)-len(body):], true
+	}
+	for {
+		line, after, _ := strings.Cut(rest, "\n")
+		if strings.TrimSpace(line) != "" {
+			return rest, true
+		}
+		rest = after
+	}
+}
+
+// cutPrefixFold is strings.CutPrefix, ignoring case.
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
 }
 
 // Messages are kept until explicitly acknowledged. Reconnecting a tool

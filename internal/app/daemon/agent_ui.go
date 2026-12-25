@@ -276,8 +276,15 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 
 // agentUIEvent gives an agent the user's action on its block, as a
 // message of the window's in its inbox, which is typed in at its prompt
-// as any message is.
+// as any message is. The user closing the block closes it, untold: the agent
+// learns of it as it next changes the block.
 func (d *Daemon) agentUIEvent(ev *protocol.BlockEvent) (*protocol.PluginDone, error) {
+	if ev.GetKind() == protocol.UiClose {
+		if err := d.agentUI.CloseBlock(ev.GetBlock()); err != nil {
+			return nil, err
+		}
+		return &protocol.PluginDone{}, nil
+	}
 	sid, text, err := d.agentUI.Event(ev)
 	if err != nil {
 		return nil, err

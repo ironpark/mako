@@ -170,6 +170,11 @@ func TestSidebarSizesStayInBounds(t *testing.T) {
 	if p.SidebarWidth != maxSidebarWidth || p.SidebarSplit != minSidebarSplit {
 		t.Fatalf("sidebar width %v, split %v", p.SidebarWidth, p.SidebarSplit)
 	}
+	for kept, want := range map[float64]float64{0: sidebarMenu, 2: minSidebarMenu, 5000: maxSidebarMenu} {
+		if p := (prefs{SidebarMenu: kept}).normalized(); p.SidebarMenu != want {
+			t.Fatalf("sidebar menu kept as %v is %v, want %v", kept, p.SidebarMenu, want)
+		}
+	}
 	if p := (prefs{AgentGroup: "nope", AgentSort: "nope", AgentFilter: "nope"}).normalized(); p.AgentGroup != agentGroupFolder || p.AgentSort != agentSortRecent || p.AgentFilter != "" {
 		t.Fatalf("agent view %q %q %q", p.AgentGroup, p.AgentSort, p.AgentFilter)
 	}

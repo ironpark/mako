@@ -30,6 +30,7 @@ type lookUps struct {
 type lookUpPress struct {
 	down   uint64 // which of downs it is
 	window *ggui.Window
+	field  any // the HitID of the editor it is headed for, nil in a lookUpArea
 	pos    ggui.Point
 }
 
@@ -48,6 +49,43 @@ func (l *lookUps) force(f forceClick) {
 	if l.press.down == f.down && l.press.window != nil {
 		l.press.window.Repaint()
 	}
+}
+
+// note keeps ev, a press headed for text in window, and reports whether its
+// force click came first.
+func (l *lookUps) note(ev ggui.PointerEvent, window *ggui.Window, field any) bool {
+	l.press = lookUpPress{}
+	l.taken = 0
+	if ev.Button != ggui.MouseButtonLeft {
+		return false
+	}
+	l.press = lookUpPress{down: l.downs.Load(), window: window, field: field, pos: ev.Pos}
+	return l.forced.down == l.press.down
+}
+
+// holds reports whether the latest press is one on the text painted at r,
+// and still held. One let go is forgotten.
+func (l *lookUps) holds(dst *ggui.Canvas, r ggui.Rect, window *ggui.Window, field any) bool {
+	p := l.press
+	if p.down == 0 || p.window != window || p.field != field || !r.Contains(p.pos) {
+		return false
+	}
+	if !dst.PointerPressed() || p.down != l.downs.Load() {
+		l.press = lookUpPress{}
+		if l.taken == p.down {
+			l.taken = 0
+		}
+		return false
+	}
+	return true
+}
+
+// claim hands over the force click of the press held, in a window of size,
+// unless the platform saw it begin elsewhere.
+func (l *lookUps) claim(size ggui.Size) (forceClick, bool) {
+	f, pos := l.forced, l.press.pos
+	l.forced = forceClick{}
+	return f, math.Hypot(f.at.X*size.W-pos.X, f.at.Y*size.H-pos.Y) <= lookUpSlop
 }
 
 // lookUpArea is selectable text whose words can be looked up: a force
@@ -103,14 +141,8 @@ func (a *lookUpArea) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	if ev.Kind != ggui.PointerDown {
 		return false
 	}
-	l := &a.m.lookUps
-	l.press = lookUpPress{}
-	l.taken = 0
-	if ev.Button == ggui.MouseButtonLeft {
-		l.press = lookUpPress{down: l.downs.Load(), window: a.window, pos: ev.Pos}
-		if l.forced.down == l.press.down {
-			a.repaint()
-		}
+	if a.m.lookUps.note(ev, a.window, nil) {
+		a.repaint()
 	}
 	return false
 }
@@ -119,30 +151,23 @@ func (a *lookUpArea) HandlePointerWithin(ev ggui.PointerEvent) bool {
 // reports whether the press held has looked one up.
 func (a *lookUpArea) lookUp(dst *ggui.Canvas, r ggui.Rect) bool {
 	l := &a.m.lookUps
-	p, f := l.press, l.forced
-	if p.down == 0 || p.window != a.window || !r.Contains(p.pos) {
+	if !l.holds(dst, r, a.window, nil) {
 		return false
 	}
-	if !dst.PointerPressed() || p.down != l.downs.Load() {
-		l.press = lookUpPress{}
-		if l.taken == p.down {
-			l.taken = 0
-		}
-		return false
-	}
+	p := l.press
 	if l.taken == p.down {
 		return true
 	}
-	if f.down != p.down {
+	if l.forced.down != p.down {
 		return false
 	}
 	if len(a.keys) == 0 {
 		a.repaint() // rebuilt under the press, and yet to be painted
 		return false
 	}
-	l.forced = forceClick{}
 	size := dst.Size()
-	if from := ggui.Pt(f.at.X*size.W, f.at.Y*size.H); math.Hypot(from.X-p.pos.X, from.Y-p.pos.Y) > lookUpSlop {
+	f, ok := l.claim(size)
+	if !ok {
 		return false
 	}
 	word, box, ok := a.pressedWord(dst.Focused(), p.pos)

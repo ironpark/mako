@@ -280,9 +280,15 @@ func (d *Daemon) handleReadAccountUsage(ctx context.Context, stream *transport.S
 	})
 }
 
+// buildAccountUsageSpecs is what to read the account usage of: the agents
+// that report one, less those turned off in the settings, whose program must
+// not be run.
 func buildAccountUsageSpecs(configured map[string]agentspec.Agent, isolate bool) []usage.AgentSpec {
 	specs := make([]usage.AgentSpec, 0, len(accountUsageAgents))
 	for _, name := range accountUsageAgents {
+		if on := configured[name].Enabled; on != nil && !*on {
+			continue
+		}
 		callEnv := agentspec.IsolatedHomeEnvForAgent(name, isolate, configured)
 		program := ""
 		var command []string

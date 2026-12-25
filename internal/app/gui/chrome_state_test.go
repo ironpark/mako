@@ -7,7 +7,7 @@ import (
 )
 
 func TestChromeStateScopeAndReveal(t *testing.T) {
-	c := newChromeState(nil, 240)
+	c := newChromeState(nil, 240, sidebarMenu)
 
 	// Nil-safe height defaults when prefsSig is nil.
 	if got := signal.Peek(c.headerHeightVal()); got != float64(headerHeight) {
@@ -26,8 +26,8 @@ func TestChromeStateScopeAndReveal(t *testing.T) {
 	}
 	want := sidebarScope{Space: "sp1", scopeKey: scopeKey{Section: "proj"}}
 	c.markScopeSynced(syncKey, want)
-	if c.peekScope() != want {
-		t.Fatalf("peekScope = %+v, want %+v", c.peekScope(), want)
+	if got := c.scopeOf(want.Space); got != want.scopeKey {
+		t.Fatalf("scopeOf(%q) = %+v, want %+v", want.Space, got, want.scopeKey)
 	}
 	if c.shouldSyncScope(syncKey, false) {
 		t.Fatal("duplicate sync without force should be suppressed")
@@ -36,7 +36,7 @@ func TestChromeStateScopeAndReveal(t *testing.T) {
 		t.Fatal("forced sync should proceed")
 	}
 
-	// withPickingScope suppresses bounce-back syncs during fn and updates lastScopeSync after.
+	// withPickingScope suppresses bounce-back syncs during fn and records the synced tab after.
 	c.withPickingScope(func() {
 		if c.shouldSyncScope(scopeSync{space: "sp1", tab: "s2"}, true) {
 			t.Fatal("shouldSyncScope must be false while pickingScope is active")
@@ -45,7 +45,7 @@ func TestChromeStateScopeAndReveal(t *testing.T) {
 		return scopeSync{space: "sp1", tab: "s2"}
 	})
 	if c.shouldSyncScope(scopeSync{space: "sp1", tab: "s2"}, false) {
-		t.Fatal("lastScopeSync from withPickingScope was not recorded")
+		t.Fatal("synced tab from withPickingScope was not recorded")
 	}
 
 	if !c.claimRevealScope(0, scopeKey{Section: "proj"}) {
@@ -60,7 +60,7 @@ func TestChromeStateScopeAndReveal(t *testing.T) {
 }
 
 func TestChromeStateTrayQuitAndShortcut(t *testing.T) {
-	c := newChromeState(nil, 200)
+	c := newChromeState(nil, 200, sidebarMenu)
 
 	// Close-to-tray honors quitAsked once and never hides while quitting.
 	if !c.consumeCloseToTray(true, true) {
