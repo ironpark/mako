@@ -22,9 +22,11 @@ import (
 )
 
 // The sidebar's search finds words in the conversations of every session
-// listed, in all spaces. It is pulled down over the sidebar's pages; see
-// searchpull.go. While it is open it reads the conversations through, the
-// latest messages of each first, and what it finds grows as they come in.
+// listed, in all spaces. It is pulled down over the sidebar's pages, see
+// searchpull.go, or opened by its shortcut or the command palette. Once
+// something is typed it reads the conversations through, the latest messages
+// of every one first and then a page further back of each in turn, and what
+// it finds grows as they come in.
 
 const (
 	// chatSearchReads is how many conversations are read at a time.
@@ -34,27 +36,45 @@ const (
 	chatSearchKept, chatSearchShown = 50, 3
 	// chatSeekWait is how long a chat opened at a message looks for it.
 	chatSeekWait = 20 * time.Second
+	// chatSearchKeep is how long what was read is kept once the search is
+	// closed, for one opened again soon.
+	chatSearchKeep = 5 * time.Minute
 )
 
 // chatWords is a message searched, and the start of the read it came in.
 type chatWords struct {
-	Role, Text string
-	At, Start  int64
+	Role, Text, ID string
+	At, Start      int64
+}
+
+// is reports whether msg is the message w: by its ID where the log gives
+// both one, else by what it says and when.
+func (w chatWords) is(msg *protocol.ChatMessage) bool {
+	if msg.GetRole() != w.Role {
+		return false
+	}
+	if id := msg.GetId(); id != "" && w.ID != "" {
+		return id == w.ID
+	}
+	return msg.GetAt() == w.At && msg.GetText() == w.Text
 }
 
 // searchedChat is what has been read of a conversation, as three parts of
 // its log: whole, from its beginning up to wholeEnd; then what is not read
 // yet, up to cursor; then rest, up to latestStart; and the latest messages.
+// Each part is the pages it was read in: whole's from the oldest, rest's from
+// the latest, so that a page read is added at the end of either.
 type searchedChat struct {
 	conversation        string
 	digest              uint64
-	whole, rest, latest []chatWords
+	whole, rest         [][]chatWords
+	latest              []chatWords
 	wholeEnd            int64
 	cursor, latestStart int64
 }
 
-// takeLatest puts in the latest messages, and reports whether what was read
-// before still stands.
+// takeLatest puts in the latest messages, letting go of what was read before
+// if it no longer stands.
 func (c *searchedChat) takeLatest(chat *protocol.Chat) {
 	start := chat.GetStart()
 	if chat.GetConversation() != c.conversation || start < c.wholeEnd {
@@ -69,30 +89,41 @@ func (c *searchedChat) takeLatest(chat *protocol.Chat) {
 }
 
 // takeOlder puts in the messages before cursor, and reports whether the read
-// got anywhere.
+// got anywhere: one of another conversation does not.
 func (c *searchedChat) takeOlder(chat *protocol.Chat) bool {
-	if chat.GetStart() >= c.cursor {
+	if chat.GetConversation() != c.conversation || chat.GetStart() >= c.cursor {
 		return false
 	}
-	c.rest, c.cursor = slices.Concat(wordsOf(chat), c.rest), chat.GetStart()
+	c.rest, c.cursor = append(c.rest, wordsOf(chat)), chat.GetStart()
 	c.settle()
 	return true
 }
 
 func (c *searchedChat) settle() {
 	if c.cursor <= c.wholeEnd {
-		c.whole, c.rest = slices.Concat(c.whole, c.rest), nil
+		for _, page := range slices.Backward(c.rest) {
+			c.whole = append(c.whole, page)
+		}
+		c.rest = nil
 		c.wholeEnd, c.cursor = c.latestStart, c.latestStart
 	}
 }
 
 func (c *searchedChat) complete() bool { return c.wholeEnd == c.latestStart }
 
+// pages are what has been read, the latest page first. They stay as they are
+// while more is read.
+func (c *searchedChat) pages() [][]chatWords {
+	whole := slices.Clone(c.whole)
+	slices.Reverse(whole)
+	return slices.Concat([][]chatWords{c.latest}, c.rest, whole)
+}
+
 func wordsOf(chat *protocol.Chat) []chatWords {
 	var out []chatWords
 	for _, msg := range chat.GetMessages() {
 		if r := msg.GetRole(); (r == "user" || r == "assistant") && strings.TrimSpace(msg.GetText()) != "" {
-			out = append(out, chatWords{Role: r, Text: msg.GetText(), At: msg.GetAt(), Start: chat.GetStart()})
+			out = append(out, chatWords{Role: r, Text: msg.GetText(), ID: msg.GetId(), At: msg.GetAt(), Start: chat.GetStart()})
 		}
 	}
 	return out
@@ -110,7 +141,7 @@ type chatFound struct {
 // chatSearched is a conversation as a search goes through it.
 type chatSearched struct {
 	id, title string
-	parts     [3][]chatWords
+	pages     [][]chatWords // the latest first
 }
 
 // searchChats finds needle in chats, those with the latest message found
@@ -123,8 +154,8 @@ func searchChats(ctx context.Context, chats []chatSearched, needle string) []cha
 		if lo, _ := match.Index(c.title, 0); lo >= 0 {
 			f.InTitle = true
 		}
-		for _, part := range slices.Backward(c.parts[:]) {
-			for _, w := range slices.Backward(part) {
+		for _, page := range c.pages {
+			for _, w := range slices.Backward(page) {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -156,12 +187,73 @@ func (f chatFound) latest() int64 {
 	return f.Hits[0].At
 }
 
-// chatSearchView is what the search shows: what it found for Query, and
-// whether conversations are still being read.
+// chatSearchView is what the search shows: what it found for Query, whether
+// conversations are still being read, and whether some could not be.
 type chatSearchView struct {
 	Query   string
 	Found   []chatFound
 	Reading bool
+	Unread  bool
+}
+
+// chatRowKey tells a row of the results from the others, wherever it moves
+// to as more is found: a chat's own by Chat alone, a message's by its Words
+// too, and by Nth among the chat's messages just like it.
+type chatRowKey struct {
+	Chat  string
+	Words chatWords // without Start, which is another in another read
+	Nth   int
+	More  bool // the row that unfolds the chat
+}
+
+// chatRow is a row of the results.
+type chatRow struct {
+	key  chatRowKey
+	chat chatFound
+	hit  *chatWords // the message, in a message's row
+	more int        // how many messages the row unfolds, if it does
+}
+
+// chatRows are the rows of found, with the messages of the chat unfolded all
+// listed.
+func chatRows(found []chatFound, unfolded string) []chatRow {
+	var rows []chatRow
+	for _, f := range found {
+		rows = append(rows, chatRow{key: chatRowKey{Chat: f.ID}, chat: f})
+		hits := f.Hits
+		if unfolded != f.ID && len(hits) > chatSearchShown {
+			hits = hits[:chatSearchShown]
+		}
+		alike := map[chatWords]int{}
+		for i := range hits {
+			words := hits[i]
+			words.Start = 0
+			rows = append(rows, chatRow{key: chatRowKey{Chat: f.ID, Words: words, Nth: alike[words]}, chat: f, hit: &hits[i]})
+			alike[words]++
+		}
+		if more := len(f.Hits) - len(hits); more > 0 {
+			rows = append(rows, chatRow{key: chatRowKey{Chat: f.ID, More: true}, chat: f, more: more})
+		}
+	}
+	return rows
+}
+
+// chatRowAt is where the row picked is in rows: its chat's own row once it is
+// gone, and the first row when that is gone too, or none was picked.
+func chatRowAt(rows []chatRow, picked chatRowKey) int {
+	for _, key := range []chatRowKey{picked, {Chat: picked.Chat}} {
+		if i := slices.IndexFunc(rows, func(r chatRow) bool { return r.key == key }); i >= 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// chatRead is a read to come of a conversation: of its latest messages, or
+// of the page before what has been read.
+type chatRead struct {
+	id    string
+	older bool
 }
 
 // chatSearch is the sidebar's search. Its fields are the UI goroutine's.
@@ -171,64 +263,68 @@ type chatSearch struct {
 	query *ggui.StateValue[string]
 	typed ggui.Readable[bool] // whether query has any words
 	view  *ggui.StateValue[chatSearchView]
-	// unfolded are the conversations showing every message found, and sel
-	// the row the arrows picked.
+	// unfolded is the conversation showing every message found, and picked
+	// the row the arrows picked, the first until they do.
 	unfolded *ggui.StateValue[string]
-	sel      *ggui.StateValue[int]
+	picked   *ggui.StateValue[chatRowKey]
 	focus    ggui.FocusRef
+	input    *widget.TextInputWidget // the field's, once built
 
-	read    func(req *protocol.ReadChat, done func(*protocol.Chat, error))
-	chats   map[string]*searchedChat
-	turn    int // counts the openings: a read of one before is let go
-	queue   []string
-	reading int
+	// read asks the daemon for a conversation, until ctx is done.
+	read   func(ctx context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error))
+	chats  map[string]*searchedChat
+	forget *time.Timer // lets go of chats, once closed a while
 
-	stop    context.CancelFunc // of the search under way, if any
-	stale   bool               // more was read since it began
-	targets []func()           // what each row does, in order
+	// reads is done once the reading it is of is over, as the search closes;
+	// nil before it begins. A reply that comes later is let go.
+	reads     context.Context
+	stopReads context.CancelFunc
+	queue     []chatRead
+	reading   int
+	unread    map[string]bool // the conversations that could not be read
+
+	stop  context.CancelFunc // of the search under way, if any
+	stale bool               // more was read since it began
 }
 
 func newChatSearch(m *model) *chatSearch {
 	s := &chatSearch{
 		m: m, open: ggui.State(false), query: ggui.State(""),
-		view: ggui.State(chatSearchView{}).WithEqual(deepEqual), unfolded: ggui.State(""), sel: ggui.State(0),
+		view: ggui.State(chatSearchView{}).WithEqual(deepEqual), unfolded: ggui.State(""), picked: ggui.State(chatRowKey{}),
 		chats: map[string]*searchedChat{},
 	}
 	s.typed = ggui.Map(s.query, func(q string) bool { return strings.TrimSpace(q) != "" })
-	s.read = func(req *protocol.ReadChat, done func(*protocol.Chat, error)) {
+	s.read = func(reads context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
+			ctx, stop := context.WithCancel(ctx)
+			defer stop()
+			defer context.AfterFunc(reads, stop)()
 			return readChat(ctx, c, req)
 		}, done)
 	}
 	return s
 }
 
-// show opens the search, its field ready to type in, and begins to read.
+// openChatSearch opens the search from anywhere in the main window, bringing
+// out the sidebar it is in.
+func (m *model) openChatSearch() {
+	m.settings.leaveSettings()
+	if !signal.Untrack(func() bool { return m.chrome.panelVisible(false) }) {
+		m.chrome.toggleSidebar()
+	}
+	m.chatSearch.show()
+}
+
+// show opens the search, its field ready to type in.
 func (s *chatSearch) show() {
+	s.focus.Focus()
 	if signal.Peek(s.open) {
 		return
 	}
-	s.turn++
-	s.queue, s.reading = nil, 0
-	listed := map[string]bool{}
-	nodes := s.m.sessions.peekNodes()
-	for _, info := range s.m.sessions.peekList() {
-		if sessionChatCapable(nodes, info) {
-			listed[info.GetId()] = true
-			s.queue = append(s.queue, info.GetId())
-		}
-	}
-	for id := range s.chats {
-		if !listed[id] {
-			delete(s.chats, id)
-		}
+	if s.forget != nil {
+		s.forget.Stop()
 	}
 	signal.Set(s.open, true)
-	s.focus.Focus()
-	for range chatSearchReads {
-		s.readNext()
-	}
-	s.refresh()
 }
 
 // hide closes the search, and gives the keyboard it had back to the pane.
@@ -236,73 +332,124 @@ func (s *chatSearch) hide() {
 	if !signal.Peek(s.open) {
 		return
 	}
-	s.turn++
-	s.queue, s.reading = nil, 0
-	s.cancel()
-	signal.Set(s.open, false)
-	signal.Set(s.query, "")
-	signal.Set(s.unfolded, "")
-	signal.Set(s.view, chatSearchView{})
-	if s.focus.Focused() {
-		s.m.requestPaneKeyboardFocus("", s.m.ws.layoutKey, s.m.layout.peekFocusGroup())
+	// The field tells by itself: focus tells by where the field shows, which
+	// is nowhere yet as it begins to come out.
+	focused := s.input != nil && s.input.Focused()
+	s.close()
+	if focused {
+		s.focusPane()
 	}
 }
 
-// readNext reads the next conversation of the queue: its latest messages if
-// they changed, then the rest of it, back to its beginning.
-func (s *chatSearch) readNext() {
-	if len(s.queue) == 0 {
-		return
+func (s *chatSearch) focusPane() {
+	s.m.requestPaneKeyboardFocus("", s.m.ws.layoutKey, s.m.layout.peekFocusGroup())
+}
+
+// close closes the search, and lets go of its reads.
+func (s *chatSearch) close() {
+	s.cancel()
+	if s.stopReads != nil {
+		s.stopReads()
 	}
-	id := s.queue[0]
-	s.queue = s.queue[1:]
-	info, ok := s.m.session(id)
-	if !ok {
-		s.readNext()
-		return
-	}
-	turn := s.turn
-	s.reading++
-	next := func() {
-		s.reading--
-		s.readNext()
-		s.refresh()
-	}
-	node := s.m.remoteID(info.GetNodeId())
-	chat := s.chats[id]
-	if chat == nil {
-		chat = &searchedChat{}
-		s.chats[id] = chat
-	}
-	var older func()
-	older = func() {
-		if chat.complete() {
-			next()
-			return
-		}
-		s.read(&protocol.ReadChat{NodeId: node, SessionId: id, Before: chat.cursor, After: chat.wholeEnd}, func(got *protocol.Chat, err error) {
-			switch {
-			case turn != s.turn:
-			case err != nil || !chat.takeOlder(got):
-				next()
-			default:
-				s.refresh()
-				older()
-			}
+	s.reads, s.stopReads, s.queue, s.reading = nil, nil, nil, 0
+	signal.Set(s.open, false)
+	signal.Set(s.query, "")
+	signal.Set(s.unfolded, "")
+	signal.Set(s.picked, chatRowKey{})
+	signal.Set(s.view, chatSearchView{})
+	if post := s.m.post; post != nil {
+		s.forget = time.AfterFunc(chatSearchKeep, func() {
+			post(func() {
+				if !signal.Peek(s.open) {
+					clear(s.chats)
+				}
+			})
 		})
 	}
-	s.read(&protocol.ReadChat{NodeId: node, SessionId: id, Seen: chat.digest}, func(got *protocol.Chat, err error) {
-		switch {
-		case turn != s.turn:
-			return
-		case err != nil:
-			next()
-			return
-		case !got.GetUnchanged():
-			chat.takeLatest(got)
-			s.refresh()
+}
+
+// leaveDaemon closes the search and forgets what it read, which is of the
+// daemon the window leaves.
+func (s *chatSearch) leaveDaemon() {
+	s.hide()
+	clear(s.chats)
+}
+
+// begin starts reading the conversations of the sessions listed, unless they
+// are being read already.
+func (s *chatSearch) begin() {
+	if s.reads != nil {
+		return
+	}
+	s.reads, s.stopReads = context.WithCancel(context.Background())
+	s.unread = map[string]bool{}
+	listed := map[string]bool{}
+	nodes := s.m.sessions.peekNodes()
+	for _, info := range s.m.sessions.peekList() {
+		if sessionChatCapable(nodes, info) {
+			listed[info.GetId()] = true
+			s.queue = append(s.queue, chatRead{id: info.GetId()})
 		}
-		older()
+	}
+	for id := range s.chats {
+		if !listed[id] {
+			delete(s.chats, id)
+		}
+	}
+	s.readMore()
+}
+
+// readMore takes reads off the queue, as many as may be out at a time.
+func (s *chatSearch) readMore() {
+	for s.reading < chatSearchReads && len(s.queue) > 0 {
+		next := s.queue[0]
+		s.queue = s.queue[1:]
+		if info, ok := s.m.session(next.id); ok {
+			s.reading++
+			s.readPage(info, next)
+		}
+	}
+}
+
+// readPage does the read next, of session info. What is before it, if
+// anything, goes to the end of the queue, behind the other conversations.
+func (s *chatSearch) readPage(info *protocol.SessionInfo, next chatRead) {
+	chat := s.chats[next.id]
+	if chat == nil {
+		chat = &searchedChat{}
+		s.chats[next.id] = chat
+	}
+	req := &protocol.ReadChat{NodeId: s.m.remoteID(info.GetNodeId()), SessionId: next.id}
+	if next.older {
+		req.Before, req.After = chat.cursor, chat.wholeEnd
+	} else {
+		req.Seen = chat.digest
+	}
+	reads := s.reads
+	s.read(reads, req, func(got *protocol.Chat, err error) {
+		if reads.Err() != nil {
+			return
+		}
+		s.reading--
+		switch {
+		case err != nil:
+			s.unread[next.id] = true
+		case next.older && got.GetConversation() != chat.conversation:
+			// The session began another meanwhile: that one is read instead.
+			*chat = searchedChat{}
+			s.queue = append(s.queue, chatRead{id: next.id})
+		case next.older && !chat.takeOlder(got):
+			s.unread[next.id] = true
+		default:
+			if !next.older && !got.GetUnchanged() {
+				chat.takeLatest(got)
+			}
+			if !chat.complete() {
+				s.queue = append(s.queue, chatRead{id: next.id, older: true})
+			}
+		}
+		s.readMore()
+		s.refresh()
 	})
 }
 
@@ -318,7 +465,10 @@ func (s *chatSearch) cancel() {
 func (s *chatSearch) changed() {
 	s.cancel()
 	signal.Set(s.unfolded, "")
-	signal.Set(s.sel, 0)
+	signal.Set(s.picked, chatRowKey{})
+	if signal.Peek(s.typed) {
+		s.begin()
+	}
 	s.refresh()
 }
 
@@ -342,42 +492,51 @@ func (s *chatSearch) refresh() {
 	for _, info := range s.m.sessions.peekList() {
 		c := chatSearched{id: info.GetId(), title: sessionTitle(info, titles[info.GetId()])}
 		if read := s.chats[c.id]; read != nil {
-			c.parts = [3][]chatWords{read.whole, read.rest, read.latest}
+			c.pages = read.pages()
 		}
 		chats = append(chats, c)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	s.stop = stop
 	offUI(s.m, time.Minute, func(context.Context) ([]chatFound, error) {
-		found := searchChats(ctx, chats, needle)
-		return found, ctx.Err()
-	}, func(found []chatFound, err error) {
-		if err != nil {
-			return // stopped for another
+		return searchChats(ctx, chats, needle), nil
+	}, func(found []chatFound, _ error) {
+		if ctx.Err() != nil {
+			// Stopped for another, if only once it was done: s.stop is that
+			// one's now.
+			return
 		}
 		again := s.stale
 		s.cancel()
-		signal.Set(s.view, chatSearchView{Query: needle, Found: found, Reading: s.reading > 0})
+		found = slices.DeleteFunc(found, func(f chatFound) bool {
+			_, listed := s.m.session(f.ID)
+			return !listed // gone meanwhile
+		})
+		signal.Set(s.view, chatSearchView{Query: needle, Found: found, Reading: s.reading > 0, Unread: len(s.unread) > 0})
 		if again {
 			s.refresh()
 		}
 	})
 }
 
-// openChat goes to a conversation, at a message found if there is one.
-func (s *chatSearch) openChat(id string, hit *chatWords) {
-	needle := strings.TrimSpace(signal.Peek(s.query))
-	s.hide()
-	s.m.selectSession(id)
-	if hit == nil {
+// openChat goes to a conversation, at a message found for needle if there is
+// one.
+func (s *chatSearch) openChat(id string, hit *chatWords, needle string) {
+	if _, ok := s.m.session(id); !ok {
+		s.refresh() // gone since it was found
 		return
 	}
-	// The message is in the conversation, not on the terminal's screen, nor
-	// in the subagent's that was open.
-	s.m.setChatMode(id, true)
-	state := s.m.chatState(id)
-	signal.Set(state.agent, "")
-	signal.Set(state.seek, chatSeek{Words: *hit, Needle: needle, Until: time.Now().Add(chatSeekWait)})
+	s.close()
+	s.m.selectSession(id)
+	if hit != nil {
+		// The message is in the conversation, not on the terminal's screen,
+		// nor in the subagent's that was open.
+		s.m.setChatMode(id, true)
+		state := s.m.chatState(id)
+		signal.Set(state.agent, "")
+		signal.Set(state.seek, chatSeek{Words: *hit, Needle: needle, Until: time.Now().Add(chatSeekWait)})
+	}
+	s.focusPane()
 }
 
 // field is the search's field, with the way out of it.
@@ -385,6 +544,7 @@ func (s *chatSearch) field() ggui.Widget {
 	field := s.m.bindKeymapTextField(
 		ui.TextField(s.query).Placeholder(T("Search chats")).Name(T("Search chats")).OnChange(func(string) { s.changed() }),
 		nil, s.key)
+	s.input = field.Input()
 	return widget.Box(widget.Row(
 		widget.Expanded(s.focus.Attach(field)),
 		ui.ButtonWith(widget.Text(T("Cancel")).Size(12.5).NoWrap(), signal.Action(s.hide)).Ghost().Pad(5, 6).Radius(6).Name(T("Cancel")),
@@ -395,22 +555,46 @@ func (s *chatSearch) key(ev ggui.KeyEvent) bool {
 	if ev.Kind == ggui.KeyRelease || ev.Mods != (ggui.Mods{}) {
 		return false
 	}
-	at := signal.Peek(s.sel)
+	// What was found for other words than those typed is not what Enter is
+	// pressed for.
+	var rows []chatRow
+	v := signal.Peek(s.view)
+	if v.Query == strings.TrimSpace(signal.Peek(s.query)) {
+		rows = chatRows(v.Found, signal.Peek(s.unfolded))
+	}
+	at := chatRowAt(rows, signal.Peek(s.picked))
+	step := func(to int) {
+		if to >= 0 && to < len(rows) {
+			signal.Set(s.picked, rows[to].key)
+		}
+	}
 	switch ev.Key {
 	case ggui.KeyEscape:
 		s.hide()
 	case ggui.KeyArrowDown:
-		signal.Set(s.sel, min(at+1, max(len(s.targets)-1, 0)))
+		step(at + 1)
 	case ggui.KeyArrowUp:
-		signal.Set(s.sel, max(at-1, 0))
+		step(at - 1)
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
-		if at < len(s.targets) {
-			s.targets[at]()
+		if at < len(rows) {
+			s.run(rows[at], v)
 		}
 	default:
 		return false
 	}
 	return true
+}
+
+// run does what row, of view v, is for: goes to its chat or message, or
+// unfolds the chat, picking the first message that brings out.
+func (s *chatSearch) run(row chatRow, v chatSearchView) {
+	if row.more == 0 {
+		s.openChat(row.chat.ID, row.hit, v.Query)
+		return
+	}
+	signal.Set(s.unfolded, row.chat.ID)
+	rows := chatRows(v.Found, row.chat.ID)
+	signal.Set(s.picked, rows[chatRowAt(rows, chatRowKey{Chat: row.chat.ID})+1+chatSearchShown].key)
 }
 
 // results lists what was found, under the chats it is in.
@@ -420,52 +604,61 @@ func (s *chatSearch) results() ggui.Widget {
 	}
 	return skin.Scroll(ggui.Reactive(func() ggui.Widget {
 		v, unfolded := signal.Get(s.view), signal.Get(s.unfolded)
-		s.targets = nil
-		switch {
-		case v.Query == "":
+		if v.Query == "" {
 			return widget.EmptyBox() // nothing typed, or on its way
+		}
+		var list []ggui.Widget
+		switch {
 		case len(v.Found) == 0 && v.Reading:
-			return widget.Box(widget.Center(ui.Spinner().Size(16))).Height(60)
+			list = append(list, widget.Box(widget.Center(ui.Spinner().Size(16))).Height(60))
 		case len(v.Found) == 0:
-			return note(T("Nothing found."))
+			list = append(list, note(T("Nothing found.")))
 		}
+		rows := chatRows(v.Found, unfolded)
+		at := ggui.Map(s.picked, func(picked chatRowKey) int { return chatRowAt(rows, picked) })
 		titles := s.m.sessions.peekTitles()
-		var rows []ggui.Widget
-		for _, f := range v.Found {
-			info, ok := s.m.session(f.ID)
-			if !ok {
-				continue
-			}
-			title := sessionTitle(info, titles[f.ID])
-			head := []ggui.Widget{
-				agentGlyph(info.GetAgent(), skin.Muted).Size(14),
-				widget.Expanded(foundText(title, v.Query, false).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
-			}
-			if f.Count > 0 {
-				head = append(head, widget.Text(countLabel(f.Count)).Size(11).Color(skin.ExtraMuted).NoWrap())
-			}
-			rows = append(rows, s.row(title, widget.Row(head...).Gap(8).Align(widget.AlignCenter), 10, func() { s.openChat(f.ID, nil) }))
-			hits := f.Hits
-			if unfolded != f.ID && len(hits) > chatSearchShown {
-				hits = hits[:chatSearchShown]
-			}
-			for _, hit := range hits {
-				lines := []ggui.Widget{foundText(hit.Text, v.Query, true).Size(12).MaxLines(2)}
-				who := pick(hit.Role == "user", T("You"), T("Agent"))
-				if hit.At > 0 {
-					who += " · " + ago(time.UnixMilli(hit.At))
+		for i, r := range rows {
+			name, content, indent := "", ggui.Widget(nil), 32.0
+			switch {
+			case r.more > 0:
+				name = Tf("%d more", r.more)
+				content = widget.Row(muted(widget.Text(name).Size(12)), widget.Spacer())
+			case r.hit != nil:
+				who := pick(r.hit.Role == "user", T("You"), T("Agent"))
+				if r.hit.At > 0 {
+					who += " · " + ago(time.UnixMilli(r.hit.At))
 				}
-				lines = append(lines, widget.Text(who).Size(11).Color(skin.ExtraMuted).NoWrap().Ellipsis())
-				rows = append(rows, s.row(foundSnippet(hit.Text, v.Query).String(), widget.Column(lines...).Gap(2).Stretch(), 32, func() { s.openChat(f.ID, &hit) }))
+				name = foundSnippet(r.hit.Text, v.Query).String()
+				content = widget.Column(
+					foundText(r.hit.Text, v.Query, true).Size(12).MaxLines(2),
+					widget.Text(who).Size(11).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
+				).Gap(2).Stretch()
+			default:
+				info, _ := s.m.session(r.chat.ID)
+				name, indent = sessionTitle(info, titles[r.chat.ID]), 10
+				head := []ggui.Widget{
+					agentGlyph(info.GetAgent(), skin.Muted).Size(14),
+					widget.Expanded(foundText(name, v.Query, false).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
+				}
+				if r.chat.Count > 0 {
+					head = append(head, widget.Text(countLabel(r.chat.Count)).Size(11).Color(skin.ExtraMuted).NoWrap())
+				}
+				content = widget.Row(head...).Gap(8).Align(widget.AlignCenter)
 			}
-			if more := len(f.Hits) - len(hits); more > 0 {
-				rows = append(rows, s.row(Tf("%d more", more), widget.Row(muted(widget.Text(Tf("%d more", more)).Size(12)), widget.Spacer()), 32, func() { signal.Set(s.unfolded, f.ID) }))
+			picked := ggui.Map(at, func(at int) bool { return at == i })
+			list = append(list, foundRow(name, content, indent, picked, i > 0, func() { s.run(r, v) }))
+			last := i == len(rows)-1 || rows[i+1].key.Chat != r.chat.ID
+			if last && unfolded == r.chat.ID && r.chat.Count > len(r.chat.Hits) {
+				list = append(list, widget.Box(muted(widget.Text(Tf("Only the latest %d are listed.", len(r.chat.Hits))).Size(11.5))).Pad(4, 10, 6, 32))
 			}
 		}
-		if v.Reading {
-			rows = append(rows, widget.Box(widget.Center(ui.Spinner().Size(14))).Height(32))
+		if len(v.Found) > 0 && v.Reading {
+			list = append(list, widget.Box(widget.Center(ui.Spinner().Size(14))).Height(32))
 		}
-		return widget.Box(widget.Column(rows...).Gap(1).Stretch()).Pad(0, 8, 8, 8)
+		if v.Unread {
+			list = append(list, note(T("Some chats could not be read.")))
+		}
+		return widget.Box(widget.Column(list...).Gap(1).Stretch()).Pad(0, 8, 8, 8)
 	}))
 }
 
@@ -477,18 +670,17 @@ func countLabel(n int) string {
 	return strconv.Itoa(n)
 }
 
-// row is a row of the results, filled while the arrows have it picked.
-func (s *chatSearch) row(name string, content ggui.Widget, indent float64, run func()) ggui.Widget {
-	i := len(s.targets)
-	s.targets = append(s.targets, run)
+// foundRow is a row of the results, filled while the arrows have it picked
+// and, if reveal is set, brought into view.
+func foundRow(name string, content ggui.Widget, indent float64, picked ggui.Readable[bool], reveal bool, run func()) ggui.Widget {
 	btn := ui.ButtonWith(content, signal.Action(run)).Ghost().Pad(5, 10, 5, indent).Radius(7).Name(name)
-	return ggui.View(ggui.Map(s.sel, func(at int) bool { return at == i }), func(on bool) ggui.Widget {
+	return ggui.View(picked, func(on bool) ggui.Widget {
 		if !on {
 			return btn
 		}
 		box := widget.Box(btn).Fill(skin.SidebarSel).Radius(7)
 		return surface.Widget(&onPaint{child: box, fn: func(dst *ggui.Canvas, r ggui.Rect) {
-			if i > 0 { // the first is picked before the arrows are touched
+			if reveal { // the first is picked before the arrows are touched
 				dst.RequestReveal(r)
 			}
 		}})
@@ -593,19 +785,19 @@ func (m *model) seekMessage(id string, state *chatState, find *chatFinder) {
 	if seek == (chatSeek{}) {
 		return
 	}
+	if time.Now().After(seek.Until) {
+		signal.Set(state.seek, chatSeek{})
+		return
+	}
 	for _, t := range slices.Backward(signal.Peek(find.turns)) {
 		if len(t.Messages) != 1 || t.Sending {
 			continue
 		}
-		if msg := t.Messages[0]; msg.GetRole() == seek.Words.Role && msg.GetAt() == seek.Words.At && msg.GetText() == seek.Words.Text {
+		if seek.Words.is(t.Messages[0]) {
 			signal.Set(state.seek, chatSeek{})
 			find.show(seek.Needle, t.Key)
 			return
 		}
-	}
-	if time.Now().After(seek.Until) {
-		signal.Set(state.seek, chatSeek{})
-		return
 	}
 	start := signal.Peek(state.result).Chat.GetStart()
 	if older := signal.Peek(state.older); older.End > 0 {

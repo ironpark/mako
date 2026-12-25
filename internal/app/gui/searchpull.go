@@ -16,8 +16,12 @@ import (
 // the fingers and the field comes into the room they leave. Let go far
 // enough down, the search opens and takes the keyboard; short of that, the
 // pages go back. They stay under the field, and in use, until something is
-// typed: then what is found takes their place. Two fingers up over the field
-// put it away.
+// typed: then what is found takes their place. Two fingers up over the header
+// or the field put it away.
+//
+// Only a scroll that says where the fingers are on their way is a pull. A
+// wheel's does not, nor does any on Windows or X11, touchpads' included: there
+// the shortcut and the command palette open the search.
 
 const (
 	// pullCommit is how much of the field is to show for it to open, and
@@ -36,7 +40,6 @@ type searchPull struct {
 	near            *ggui.StateValue[bool] // the search shows, or is on its way
 	menu            *ggui.Rect             // the sidebar's pages, as last painted
 	menuTop         func() bool            // whether they are scrolled to their top
-	post            func(func())
 	window          *ggui.Window
 	env             ggui.Env
 	at              ggui.Rect
@@ -55,8 +58,14 @@ type searchPull struct {
 	cover   ggui.Motion // 1 while the results are over the page
 }
 
-func newSearchPull(m *model, search *chatSearch, header, page ggui.Widget, menu *ggui.Rect, menuTop func() bool) ggui.Widget {
-	p := &searchPull{search: search, header: header, page: page, near: ggui.State(false), menu: menu, menuTop: menuTop, post: m.post}
+func newSearchPull(search *chatSearch, header, page ggui.Widget, menu *ggui.Rect, menuTop func() bool) ggui.Widget {
+	p := &searchPull{search: search, header: header, page: page, near: ggui.State(false), menu: menu, menuTop: menuTop}
+	// Opened by other means than a pull, the field comes out by itself.
+	signal.Watch(search.open, func(open bool) {
+		if open {
+			signal.Set(p.near, true)
+		}
+	})
 	shown := ggui.Combine(p.near, search.open, func(near, open bool) bool { return near || open })
 	p.field = ggui.If(shown, search.field)
 	p.results = ggui.If(shown, search.results)
@@ -153,7 +162,7 @@ func (p *searchPull) offset(now time.Time, open bool) (out, cover float64) {
 	p.place.MoveTo(pick(open, p.fieldH, 0), now, settle)
 	out = p.place.Value(now)
 	if out == 0 && cover == 0 && !open && signal.Peek(p.near) {
-		p.post(func() {
+		p.search.m.post(func() {
 			if !p.active && !signal.Peek(p.search.open) {
 				signal.Set(p.near, false)
 			}
@@ -181,7 +190,7 @@ func (p *searchPull) follow(pos, d ggui.Point, phase ggui.ScrollPhase) bool {
 		return p.coast
 	}
 	if phase == ggui.ScrollPhaseNone {
-		return false // a wheel, whose turns are no gesture
+		return false // no gesture: a wheel, or a window system that tells of none
 	}
 	moved := d != (ggui.Point{})
 	if phase == ggui.ScrollPhaseBegan && p.phase != ggui.ScrollPhaseBegan ||

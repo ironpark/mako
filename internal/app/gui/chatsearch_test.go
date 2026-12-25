@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -51,7 +53,7 @@ func searchProbe(t *testing.T, plugins int, logs map[string]*chatLog) (*model, *
 		infos = append(infos, &protocol.SessionInfo{Id: id, Project: "/w/x", Agent: "claude", Name: "Chat " + id, Caps: protocol.CapChat, State: protocol.StateRunning})
 	}
 	signal.Set(m.sessions.Sessions, infos)
-	m.chatSearch.read = func(req *protocol.ReadChat, done func(*protocol.Chat, error)) {
+	m.chatSearch.read = func(_ context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
 		m.post(func() { done(logs[req.GetSessionId()].read(req), nil) })
 	}
 	var list []*protocol.PluginInfo
@@ -259,8 +261,10 @@ func TestSearchedChatHoldsTheLogOnce(t *testing.T) {
 			c.takeOlder(log.read(&protocol.ReadChat{Before: c.cursor, After: c.wholeEnd}))
 		}
 		var got []string
-		for _, w := range slices.Concat(c.whole, c.rest, c.latest) {
-			got = append(got, w.Text)
+		for _, page := range slices.Backward(c.pages()) {
+			for _, w := range page {
+				got = append(got, w.Text)
+			}
 		}
 		if !slices.Equal(got, log.texts) {
 			t.Fatalf("seed %d: %v, want %v", seed, got, log.texts)
@@ -370,5 +374,385 @@ func TestMessageFoundIsNotLeftForTheLatest(t *testing.T) {
 			}
 			w.Close()
 		}
+	}
+}
+
+// heldSearch is a search of chats a, b, c… of the model it returns, which has
+// no window: what is posted waits in posts, and reads wait in reads.
+type heldRead struct {
+	ctx  context.Context
+	req  *protocol.ReadChat
+	done func(*protocol.Chat, error)
+}
+
+type heldSearch struct {
+	*chatSearch
+	posts chan func()
+	reads []heldRead
+}
+
+func newHeldSearch(t *testing.T, chats int) *heldSearch {
+	t.Helper()
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(m.shutdown)
+	s := &heldSearch{chatSearch: m.chatSearch, posts: make(chan func(), 100)}
+	m.post = func(fn func()) { s.posts <- fn }
+	var infos []*protocol.SessionInfo
+	for i := range chats {
+		id := string(rune('a' + i))
+		infos = append(infos, &protocol.SessionInfo{Id: id, Project: "/w/" + id, Agent: "claude", Name: "Chat " + id, Caps: protocol.CapChat, State: protocol.StateRunning})
+	}
+	signal.Set(m.sessions.Sessions, infos)
+	s.read = func(ctx context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
+		s.reads = append(s.reads, heldRead{ctx, req, done})
+	}
+	return s
+}
+
+func (s *heldSearch) typeIn(query string) {
+	signal.Set(s.query, query)
+	s.changed()
+}
+
+// posted is the next function posted, not run yet.
+func (s *heldSearch) posted(t *testing.T) func() {
+	t.Helper()
+	select {
+	case fn := <-s.posts:
+		return fn
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing posted")
+		return nil
+	}
+}
+
+// settle runs searches until none is under way.
+func (s *heldSearch) settle(t *testing.T) {
+	t.Helper()
+	for s.stop != nil {
+		s.posted(t)()
+	}
+}
+
+// answer replies to the read out longest.
+func (s *heldSearch) answer(chat *protocol.Chat, err error) heldRead {
+	r := s.reads[0]
+	s.reads = s.reads[1:]
+	r.done(chat, err)
+	return r
+}
+
+func saying(conversation string, start int64, texts ...string) *protocol.Chat {
+	out := &protocol.Chat{Supported: true, Conversation: conversation, Start: start, Digest: uint64(start) + 1}
+	for i, text := range texts {
+		out.Messages = append(out.Messages, &protocol.ChatMessage{Role: "assistant", Text: text, At: start + int64(i) + 1})
+	}
+	return out
+}
+
+// A search done just as new words are typed leaves the one for those alone,
+// and Enter meanwhile opens nothing found for the old words.
+func TestSearchOvertakenIsLetGo(t *testing.T) {
+	s := newHeldSearch(t, 2)
+	s.show()
+	s.typeIn("chat a")
+	overtaken := s.posted(t)
+	s.typeIn("chat b")
+	overtaken()
+	if s.stop == nil {
+		t.Fatal("the search under way was stopped")
+	}
+	if v := signal.Peek(s.view); v.Query == "chat a" {
+		t.Fatalf("shows %+v", v)
+	}
+	s.settle(t)
+	if v := signal.Peek(s.view); v.Query != "chat b" || len(v.Found) != 1 || v.Found[0].ID != "b" {
+		t.Fatalf("shows %+v", v)
+	}
+	s.typeIn("chat a")
+	s.key(ggui.KeyEvent{Key: ggui.KeyEnter})
+	if !signal.Peek(s.open) || s.m.layout.peekActiveTab() == "b" {
+		t.Fatal("Enter opened what was found for other words")
+	}
+	s.settle(t)
+	s.key(ggui.KeyEvent{Key: ggui.KeyEnter})
+	if signal.Peek(s.open) || s.m.layout.peekActiveTab() != "a" {
+		t.Fatalf("Enter shows %q", s.m.layout.peekActiveTab())
+	}
+}
+
+// Nothing is read before something is typed; then every chat's latest
+// messages come before any chat's older ones, a few reads at a time.
+func TestSearchReadsTheLatestOfEveryChatFirst(t *testing.T) {
+	s := newHeldSearch(t, 6)
+	s.show()
+	if len(s.reads) > 0 {
+		t.Fatal("reads before anything is typed")
+	}
+	s.typeIn("x")
+	var order []string
+	for len(s.reads) > 0 {
+		if len(s.reads) > chatSearchReads {
+			t.Fatalf("%d reads at a time", len(s.reads))
+		}
+		req := s.reads[0].req
+		start := int64(20)
+		if req.GetBefore() > 0 {
+			start = req.GetBefore() - 10
+		}
+		order = append(order, fmt.Sprint(req.GetSessionId(), start))
+		s.answer(saying("c", start, "x"), nil)
+	}
+	want := strings.Fields("a20 b20 c20 d20 e20 f20 a10 b10 c10 d10 e10 f10 a0 b0 c0 d0 e0 f0")
+	if !slices.Equal(order, want) {
+		t.Fatalf("read %v, want %v", order, want)
+	}
+	s.settle(t)
+	if v := signal.Peek(s.view); v.Reading || v.Unread || len(v.Found) != 6 || v.Found[0].Count != 3 {
+		t.Fatalf("shows %+v", v)
+	}
+}
+
+// Closing the search calls its reads off, and what still comes of them is let
+// go; the daemon left takes what was read with it.
+func TestSearchClosedLetsGoOfItsReads(t *testing.T) {
+	for name, end := range map[string]func(*heldSearch){
+		"closed":      func(s *heldSearch) { s.hide() },
+		"daemon left": func(s *heldSearch) { s.m.leaveWorkspace() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newHeldSearch(t, 5)
+			s.show()
+			s.typeIn("x")
+			s.answer(saying("c", 0, "x"), nil)
+			old := s.reads
+			end(s)
+			if signal.Peek(s.open) || signal.Peek(s.view).Query != "" {
+				t.Fatal("the search is still there")
+			}
+			if kept := len(s.chats) > 0; kept != (name == "closed") {
+				t.Fatalf("kept %v", s.chats)
+			}
+			s.reads = nil
+			s.show()
+			s.typeIn("x")
+			for _, r := range old {
+				if r.ctx.Err() == nil {
+					t.Fatal("a read goes on")
+				}
+				r.done(saying("c", 0, "of the old one"), nil)
+			}
+			if s.reading != chatSearchReads || len(s.reads) != chatSearchReads {
+				t.Fatalf("%d reads out, %d counted", len(s.reads), s.reading)
+			}
+			for id, chat := range s.chats {
+				if slices.ContainsFunc(chat.latest, func(w chatWords) bool { return w.Text == "of the old one" }) {
+					t.Fatalf("%s took a reply to a read called off", id)
+				}
+			}
+		})
+	}
+}
+
+// A chat gone since it was found is not gone to.
+func TestSearchDoesNotOpenAChatGone(t *testing.T) {
+	s := newHeldSearch(t, 1)
+	s.show()
+	s.typeIn("chat")
+	s.settle(t)
+	signal.Set(s.m.sessions.Sessions, nil)
+	s.key(ggui.KeyEvent{Key: ggui.KeyEnter})
+	if !signal.Peek(s.open) || s.m.layout.peekActiveTab() == "a" {
+		t.Fatal("went to a session that is gone")
+	}
+	s.settle(t)
+	if v := signal.Peek(s.view); len(v.Found) > 0 {
+		t.Fatalf("still lists %+v", v.Found)
+	}
+}
+
+// Chats that could not be read are owned up to, not passed off as holding
+// nothing.
+func TestSearchSaysWhatItCouldNotRead(t *testing.T) {
+	s := newHeldSearch(t, 2)
+	s.show()
+	s.typeIn("pelican")
+	s.answer(nil, errors.New("timed out"))
+	s.answer(saying("c", 0, "a pelican"), nil)
+	s.settle(t)
+	if v := signal.Peek(s.view); !v.Unread || v.Reading || len(v.Found) != 1 {
+		t.Fatalf("shows %+v", v)
+	}
+}
+
+// A session that begins another conversation while its log is read back is
+// read from the new one's latest, the two not mixed.
+func TestSearchFollowsAConversationReplaced(t *testing.T) {
+	s := newHeldSearch(t, 1)
+	s.show()
+	s.typeIn("x")
+	s.answer(saying("old", 20, "old x"), nil)
+	s.answer(saying("new", 10, "new x"), nil)
+	if r := s.reads[0].req; r.GetBefore() != 0 || r.GetSeen() != 0 {
+		t.Fatalf("asks for %v", r)
+	}
+	s.answer(saying("new", 10, "new y"), nil)
+	s.answer(saying("new", 0, "new x"), nil)
+	var got []string
+	for _, page := range s.chats["a"].pages() {
+		for _, w := range page {
+			got = append(got, w.Text)
+		}
+	}
+	if want := []string{"new y", "new x"}; !slices.Equal(got, want) || len(s.reads) > 0 {
+		t.Fatalf("holds %v, want %v", got, want)
+	}
+}
+
+// Going to a message found in another project leaves the keyboard for the
+// pane it is shown in.
+func TestFoundChatTakesTheKeys(t *testing.T) {
+	s := newHeldSearch(t, 2)
+	s.m.selectSession("a")
+	was := s.m.ws.layoutKey
+	s.show()
+	s.openChat("b", &chatWords{Role: "assistant", Text: "x"}, "x")
+	if s.m.ws.layoutKey == was {
+		t.Fatal("both chats are in one layout")
+	}
+	if want := (paneRef{Key: s.m.ws.layoutKey, GroupID: s.m.layout.peekFocusGroup()}); s.m.layout.pendingPaneFocus != want {
+		t.Fatalf("the keys go to %+v, want %+v", s.m.layout.pendingPaneFocus, want)
+	}
+}
+
+// However the results change, the row picked stays the one picked while it is
+// there, and there is always one to go on from.
+func TestPickedRowStaysPicked(t *testing.T) {
+	for seed := range uint64(500) {
+		r := rand.New(rand.NewPCG(seed, 2))
+		var found []chatFound
+		for i := range 1 + r.IntN(5) {
+			f := chatFound{ID: string(rune('a' + i)), InTitle: true}
+			for range r.IntN(7) {
+				// Few texts and no times: messages just alike.
+				f.Hits = append(f.Hits, chatWords{Role: "user", Text: fmt.Sprint(r.IntN(3)), Start: r.Int64()})
+			}
+			f.Count = len(f.Hits)
+			found = append(found, f)
+		}
+		unfolded := pick(r.IntN(2) == 0, "a", "")
+		rows := chatRows(found, unfolded)
+		for i, row := range rows {
+			if at := chatRowAt(rows, row.key); at != i {
+				t.Fatalf("seed %d: row %d is taken for row %d", seed, i, at)
+			}
+		}
+		picked := rows[r.IntN(len(rows))]
+		// Read again, the messages are of other reads.
+		for i := range found {
+			for j := range found[i].Hits {
+				found[i].Hits[j].Start++
+			}
+		}
+		r.Shuffle(len(found), func(i, j int) { found[i], found[j] = found[j], found[i] })
+		if rows = chatRows(found, unfolded); rows[chatRowAt(rows, picked.key)].key != picked.key {
+			t.Fatalf("seed %d: %+v is lost", seed, picked.key)
+		}
+		found = found[:r.IntN(len(found)+1)]
+		if rows = chatRows(found, ""); len(rows) > 0 {
+			at := rows[chatRowAt(rows, picked.key)]
+			if slices.ContainsFunc(rows, func(r chatRow) bool { return r.chat.ID == picked.chat.ID }) && at.chat.ID != picked.chat.ID {
+				t.Fatalf("seed %d: left %s for %s", seed, picked.chat.ID, at.chat.ID)
+			}
+		}
+	}
+}
+
+// Unfolding a chat from its row goes on from the first message it brings out.
+func TestUnfoldingPicksTheNextMessage(t *testing.T) {
+	s := newHeldSearch(t, 1)
+	s.show()
+	s.typeIn("x")
+	s.answer(saying("c", 0, "x0", "x1", "x2", "x3", "x4"), nil)
+	s.settle(t)
+	for range chatSearchShown + 5 { // no further than the last row
+		s.key(ggui.KeyEvent{Key: ggui.KeyArrowDown})
+	}
+	s.key(ggui.KeyEvent{Key: ggui.KeyEnter})
+	if got := signal.Peek(s.picked).Words.Text; got != "x1" || signal.Peek(s.unfolded) != "a" {
+		t.Fatalf("picked %q", got)
+	}
+}
+
+// A message is known by its ID where there is one, and is gone to only while
+// the search for it still stands.
+func TestSeekOfAMessage(t *testing.T) {
+	words := chatWords{Role: "user", Text: "go on", ID: "2"}
+	for _, c := range []struct {
+		msg  *protocol.ChatMessage
+		want bool
+	}{
+		{&protocol.ChatMessage{Role: "user", Text: "go on", Id: "2"}, true},
+		{&protocol.ChatMessage{Role: "user", Text: "go on", Id: "1"}, false},
+		{&protocol.ChatMessage{Role: "user", Text: "go on"}, true},
+		{&protocol.ChatMessage{Role: "user", Text: "go on", At: 5}, false},
+		{&protocol.ChatMessage{Role: "assistant", Text: "go on", Id: "2"}, false},
+	} {
+		if got := words.is(c.msg); got != c.want {
+			t.Errorf("%v: %v", c.msg, got)
+		}
+	}
+
+	s := newHeldSearch(t, 1)
+	state := s.m.chatState("a")
+	turns := ggui.State([]chatTurnItem{{Key: "k", Messages: []*protocol.ChatMessage{{Role: "user", Text: "go on", Id: "2"}}}})
+	for _, late := range []bool{true, false} {
+		find := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
+		signal.Set(state.seek, chatSeek{Words: words, Needle: "go", Until: time.Now().Add(pick(late, -time.Second, time.Minute))})
+		s.m.seekMessage("a", state, find)
+		if signal.Peek(state.seek) != (chatSeek{}) || (find.pending == nil) != late {
+			t.Errorf("late %v: goes to %+v", late, find.pending)
+		}
+	}
+}
+
+// Without a trackpad the shortcut and the command palette open the search,
+// the sidebar hidden or not, ready to type in; Escape gives the keyboard back.
+func TestSearchOpensByKeyAndPalette(t *testing.T) {
+	for name, open := range map[string]func(*model, *ggui.Probe){
+		"key": func(_ *model, p *ggui.Probe) { p.Key("cmd+shift+k") },
+		"key, sidebar hidden": func(m *model, p *ggui.Probe) {
+			signal.Set(m.chrome.SidebarOpen, false)
+			probeFrames(p, 30)
+			p.Key("cmd+shift+k")
+		},
+		"palette": func(m *model, p *ggui.Probe) {
+			m.openPalette()
+			probeFrames(p, 30)
+			p.Text("Search chats")
+			probeFrames(p, 3)
+			p.Key("enter")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, p, s1, _ := panelBoxProbe(t)
+			m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+			probeFrames(p, 3)
+			open(m, p)
+			probeFrames(p, 30)
+			p.Text("pelican")
+			probeFrames(p, 30)
+			if got := signal.Peek(m.chatSearch.query); got != "pelican" || s1.typed() != "" {
+				t.Fatalf("the search holds %q, the terminal was sent %q", got, s1.typed())
+			}
+			p.Key("escape")
+			probeFrames(p, 30)
+			p.Text("ls")
+			probeFrames(p, 3)
+			if signal.Peek(m.chatSearch.open) || s1.typed() != "ls" {
+				t.Fatalf("the terminal was sent %q after the search closed", s1.typed())
+			}
+		})
 	}
 }

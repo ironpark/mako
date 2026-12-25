@@ -1115,7 +1115,7 @@ func chatSearchPreview(m *model) {
 		}
 		return list
 	})
-	m.chatSearch.read = func(req *protocol.ReadChat, done func(*protocol.Chat, error)) {
+	m.chatSearch.read = func(_ context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
 		chat := &protocol.Chat{Supported: true, Conversation: req.GetSessionId(), Digest: 1}
 		if req.GetSessionId()[0] == '5' {
 			at := time.Now().Add(-40 * time.Minute).UnixMilli()

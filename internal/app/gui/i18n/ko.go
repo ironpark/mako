@@ -479,6 +479,8 @@ var catalogKo = gguii18n.Catalog{
 		"Could not send to %s":                   "%s(으)로 보내지 못했습니다",
 		"Could not paste the image":              "이미지를 붙여넣지 못했습니다",
 		"Could not copy the file":                "파일을 복사하지 못했습니다",
+		"Some chats could not be read.":          "일부 대화를 읽지 못했습니다.",
+		"Only the latest %d are listed.":         "최근 %d개만 표시합니다.",
 		"Could not open %s":                      "%s을(를) 열지 못했습니다",
 		"Subagent":                               "서브에이전트",
 		"Finished":                               "완료",

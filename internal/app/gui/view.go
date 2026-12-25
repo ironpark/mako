@@ -251,7 +251,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		widget.Expanded(defaultBody),
 	).Stretch()
 	column := widget.Column(
-		widget.Expanded(newSearchPull(m, m.chatSearch, widget.Column(header, hline()).Stretch(), pages, menuAt,
+		widget.Expanded(newSearchPull(m.chatSearch, widget.Column(header, hline()).Stretch(), pages, menuAt,
 			func() bool { return menuAtTop(m.chrome.menuScroll) })),
 		hline(),
 		sidebarFooter(m),
