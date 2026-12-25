@@ -639,9 +639,9 @@ func (t treeRows) project(g sessionGroup) []ggui.Widget {
 	row := widget.Row(cells...).Gap(0).Align(widget.AlignCenter)
 	var w ggui.Widget = t.selectedRow(row, t.scope == key)
 	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry { return projectRowMenu(m, g, name, key) }).Name(Tf("%s actions", name))
-	// A session dropped on the row starts again there; a project dropped
-	// on it merges there.
-	w = projectDragged(m, sectionDrop(m, w, g.NodeID, g.Project), g)
+	// A session dropped on the row moves there; a project dropped on it
+	// merges there.
+	w = projectDragged(m, sectionDrop(m, w, g), g)
 	rows := []ggui.Widget{widget.Pointer(w).OnHover(signal.Setter(hover))}
 	if !g.multiRoot() {
 		return rows

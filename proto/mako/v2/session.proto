@@ -818,6 +818,11 @@ message SwitchSessionAgent {
   // note is an optional instruction or focus note included in the handoff
   // prompt for the new agent.
   string note = 8;
+  // project, when set, moves the session to this folder of its node: the
+  // agent starts there, knowing the conversation. Without model and effort
+  // a session staying with its agent keeps the ones it was started with. A
+  // session at work, or sandboxed, is not moved (revision 97).
+  string project = 9;
 }
 
 // SwitchSessionAgentResult answers SwitchSessionAgent (revision 60).

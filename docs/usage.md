@@ -360,8 +360,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   branch and last activity. A repository cloned on several machines, in
   folders of any name, is one project, by the repository its origin
   remote is of. Sessions can be pinned, searched and dragged
-  into panes. Dropping a session onto another project or host starts the
-  same agent there.
+  into panes. Dropping a session onto another project moves it there: the
+  same session, its agent now working in that folder. Claude Code, Codex
+  and agy go on with the same conversation; other agents have it handed off
+  to them, as when switching agents. A session at work moves once
+  it is done. A shell, or a session dropped on another host's project,
+  starts again there instead.
 - **Tabs and panes.** Open sessions as tabs, and drag them to split, move
   or reorder panes. Each pane's tab bar has a launcher for every agent the
   node can start.

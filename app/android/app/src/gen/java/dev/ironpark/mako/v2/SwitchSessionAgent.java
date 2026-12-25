@@ -29,6 +29,7 @@ public  final class SwitchSessionAgent extends
     model_ = "";
     effort_ = "";
     note_ = "";
+    project_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -422,6 +423,88 @@ public  final class SwitchSessionAgent extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     note_ = value.toStringUtf8();
+
+  }
+
+  public static final int PROJECT_FIELD_NUMBER = 9;
+  private java.lang.String project_;
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @return The project.
+   */
+  @java.lang.Override
+  public java.lang.String getProject() {
+    return project_;
+  }
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @return The bytes for project.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProjectBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(project_);
+  }
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @param value The project to set.
+   */
+  private void setProject(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    project_ = value;
+  }
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   */
+  private void clearProject() {
+
+    project_ = getDefaultInstance().getProject();
+  }
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @param value The bytes for project to set.
+   */
+  private void setProjectBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    project_ = value.toStringUtf8();
 
   }
 
@@ -940,6 +1023,90 @@ public  final class SwitchSessionAgent extends
       return this;
     }
 
+    /**
+     * <pre>
+     * project, when set, moves the session to this folder of its node: the
+     * agent starts there, knowing the conversation. Without model and effort
+     * a session staying with its agent keeps the ones it was started with. A
+     * session at work, or sandboxed, is not moved (revision 97).
+     * </pre>
+     *
+     * <code>string project = 9 [json_name = "project"];</code>
+     * @return The project.
+     */
+    @java.lang.Override
+    public java.lang.String getProject() {
+      return instance.getProject();
+    }
+    /**
+     * <pre>
+     * project, when set, moves the session to this folder of its node: the
+     * agent starts there, knowing the conversation. Without model and effort
+     * a session staying with its agent keeps the ones it was started with. A
+     * session at work, or sandboxed, is not moved (revision 97).
+     * </pre>
+     *
+     * <code>string project = 9 [json_name = "project"];</code>
+     * @return The bytes for project.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProjectBytes() {
+      return instance.getProjectBytes();
+    }
+    /**
+     * <pre>
+     * project, when set, moves the session to this folder of its node: the
+     * agent starts there, knowing the conversation. Without model and effort
+     * a session staying with its agent keeps the ones it was started with. A
+     * session at work, or sandboxed, is not moved (revision 97).
+     * </pre>
+     *
+     * <code>string project = 9 [json_name = "project"];</code>
+     * @param value The project to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProject(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProject(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * project, when set, moves the session to this folder of its node: the
+     * agent starts there, knowing the conversation. Without model and effort
+     * a session staying with its agent keeps the ones it was started with. A
+     * session at work, or sandboxed, is not moved (revision 97).
+     * </pre>
+     *
+     * <code>string project = 9 [json_name = "project"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProject() {
+      copyOnWrite();
+      instance.clearProject();
+      return this;
+    }
+    /**
+     * <pre>
+     * project, when set, moves the session to this folder of its node: the
+     * agent starts there, knowing the conversation. Without model and effort
+     * a session staying with its agent keeps the ones it was started with. A
+     * session at work, or sandboxed, is not moved (revision 97).
+     * </pre>
+     *
+     * <code>string project = 9 [json_name = "project"];</code>
+     * @param value The bytes for project to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProjectBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProjectBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SwitchSessionAgent)
   }
   @java.lang.Override
@@ -964,10 +1131,11 @@ public  final class SwitchSessionAgent extends
             "effort_",
             "budgetTokens_",
             "note_",
+            "project_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0004\b\u0208";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0004\b\u0208\t\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
