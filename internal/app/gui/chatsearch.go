@@ -17,7 +17,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
-	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -269,6 +268,12 @@ type chatSearch struct {
 	picked   *ggui.StateValue[chatRowKey]
 	focus    ggui.FocusRef
 	input    *widget.TextInputWidget // the field's, once built
+	scroll   widget.ScrollController
+	// revealSeq advances only when the user moves or unfolds the pick, so
+	// streaming results do not pull a scrolled list back, while moving to
+	// row 0 still reveals it.
+	revealSeq   uint64
+	revealedSeq uint64
 
 	// read asks the daemon for a conversation, until ctx is done.
 	read   func(ctx context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error))
@@ -281,6 +286,7 @@ type chatSearch struct {
 	stopReads context.CancelFunc
 	queue     []chatRead
 	reading   int
+	queued    map[string]bool // sessions already queued or read in this search
 	unread    map[string]bool // the conversations that could not be read
 
 	stop  context.CancelFunc // of the search under way, if any
@@ -295,10 +301,14 @@ func newChatSearch(m *model) *chatSearch {
 	}
 	s.typed = ggui.Map(s.query, func(q string) bool { return strings.TrimSpace(q) != "" })
 	s.read = func(reads context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
-		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
+		offUI(m, 15*time.Second, func(ctx context.Context) (*protocol.Chat, error) {
 			ctx, stop := context.WithCancel(ctx)
 			defer stop()
 			defer context.AfterFunc(reads, stop)()
+			c, err := m.link.client(ctx)
+			if err != nil {
+				return nil, err
+			}
 			return readChat(ctx, c, req)
 		}, done)
 	}
@@ -341,6 +351,16 @@ func (s *chatSearch) hide() {
 	}
 }
 
+// dismiss closes the search from an explicit user control (Escape or Cancel)
+// and hands the keyboard back to the pane.
+func (s *chatSearch) dismiss() {
+	if !signal.Peek(s.open) {
+		return
+	}
+	s.close()
+	s.focusPane()
+}
+
 func (s *chatSearch) focusPane() {
 	s.m.requestPaneKeyboardFocus("", s.m.ws.layoutKey, s.m.layout.peekFocusGroup())
 }
@@ -351,7 +371,9 @@ func (s *chatSearch) close() {
 	if s.stopReads != nil {
 		s.stopReads()
 	}
-	s.reads, s.stopReads, s.queue, s.reading = nil, nil, nil, 0
+	s.reads, s.stopReads, s.queue, s.reading, s.queued, s.unread = nil, nil, nil, 0, nil, nil
+	s.scroll.JumpTo(0)
+	s.revealedSeq = s.revealSeq
 	signal.Set(s.open, false)
 	signal.Set(s.query, "")
 	signal.Set(s.unfolded, "")
@@ -373,30 +395,59 @@ func (s *chatSearch) close() {
 func (s *chatSearch) leaveDaemon() {
 	s.hide()
 	clear(s.chats)
+	s.m.sessions.forEachChat(func(st *chatState) {
+		if signal.Peek(st.seek) != (chatSeek{}) {
+			signal.Set(st.seek, chatSeek{})
+		}
+	})
 }
 
-// begin starts reading the conversations of the sessions listed, unless they
-// are being read already.
-func (s *chatSearch) begin() {
-	if s.reads != nil {
-		return
+// begin queues reads for any listed chat-capable sessions not yet queued in
+// this search, and when retryUnread is set also retries sessions whose prior
+// read failed. It reports whether the queued or cached set changed.
+func (s *chatSearch) begin(retryUnread bool) bool {
+	changed := false
+	if s.reads == nil {
+		s.reads, s.stopReads = context.WithCancel(context.Background())
+		s.queued = map[string]bool{}
+		s.unread = map[string]bool{}
+		changed = true
 	}
-	s.reads, s.stopReads = context.WithCancel(context.Background())
-	s.unread = map[string]bool{}
 	listed := map[string]bool{}
 	nodes := s.m.sessions.peekNodes()
 	for _, info := range s.m.sessions.peekList() {
-		if sessionChatCapable(nodes, info) {
-			listed[info.GetId()] = true
-			s.queue = append(s.queue, chatRead{id: info.GetId()})
+		if !sessionChatCapable(nodes, info) {
+			continue
+		}
+		id := info.GetId()
+		listed[id] = true
+		if !s.queued[id] || (retryUnread && s.unread[id]) {
+			delete(s.unread, id)
+			s.queued[id] = true
+			s.queue = append(s.queue, chatRead{id: id})
+			changed = true
 		}
 	}
 	for id := range s.chats {
 		if !listed[id] {
 			delete(s.chats, id)
+			changed = true
+		}
+	}
+	for id := range s.queued {
+		if !listed[id] {
+			delete(s.queued, id)
+			changed = true
+		}
+	}
+	for id := range s.unread {
+		if !listed[id] {
+			delete(s.unread, id)
+			changed = true
 		}
 	}
 	s.readMore()
+	return changed
 }
 
 // readMore takes reads off the queue, as many as may be out at a time.
@@ -464,10 +515,12 @@ func (s *chatSearch) cancel() {
 // changed searches for new words, in place of the search under way.
 func (s *chatSearch) changed() {
 	s.cancel()
+	s.scroll.JumpTo(0)
+	s.revealedSeq = s.revealSeq
 	signal.Set(s.unfolded, "")
 	signal.Set(s.picked, chatRowKey{})
 	if signal.Peek(s.typed) {
-		s.begin()
+		s.begin(true)
 	}
 	s.refresh()
 }
@@ -534,7 +587,21 @@ func (s *chatSearch) openChat(id string, hit *chatWords, needle string) {
 		s.m.setChatMode(id, true)
 		state := s.m.chatState(id)
 		signal.Set(state.agent, "")
-		signal.Set(state.seek, chatSeek{Words: *hit, Needle: needle, Until: time.Now().Add(chatSeekWait)})
+		var targetPane paneRef
+		owner := ""
+		if key := s.m.ws.layoutKey; key != "" {
+			targetPane = paneRef{Key: key, GroupID: s.m.layout.peekFocusGroup()}
+			if s.m.isPaneDetached(targetPane) {
+				owner = paneWindowOwner(targetPane)
+			}
+		}
+		signal.Set(state.seek, chatSeek{
+			Words:  *hit,
+			Needle: needle,
+			Until:  time.Now().Add(chatSeekWait),
+			Owner:  owner,
+			Pane:   targetPane,
+		})
 	}
 	s.focusPane()
 }
@@ -547,7 +614,7 @@ func (s *chatSearch) field() ggui.Widget {
 	s.input = field.Input()
 	return widget.Box(widget.Row(
 		widget.Expanded(s.focus.Attach(field)),
-		ui.ButtonWith(widget.Text(T("Cancel")).Size(12.5).NoWrap(), signal.Action(s.hide)).Ghost().Pad(5, 6).Radius(6).Name(T("Cancel")),
+		ui.ButtonWith(widget.Text(T("Cancel")).Size(12.5).NoWrap(), signal.Action(s.dismiss)).Ghost().Pad(5, 6).Radius(6).Name(T("Cancel")),
 	).Gap(4).Align(widget.AlignCenter)).Pad(8, 6, 6, 10)
 }
 
@@ -565,12 +632,13 @@ func (s *chatSearch) key(ev ggui.KeyEvent) bool {
 	at := chatRowAt(rows, signal.Peek(s.picked))
 	step := func(to int) {
 		if to >= 0 && to < len(rows) {
+			s.revealSeq++
 			signal.Set(s.picked, rows[to].key)
 		}
 	}
 	switch ev.Key {
 	case ggui.KeyEscape:
-		s.hide()
+		s.dismiss()
 	case ggui.KeyArrowDown:
 		step(at + 1)
 	case ggui.KeyArrowUp:
@@ -588,17 +656,28 @@ func (s *chatSearch) key(ev ggui.KeyEvent) bool {
 // run does what row, of view v, is for: goes to its chat or message, or
 // unfolds the chat, picking the first message that brings out.
 func (s *chatSearch) run(row chatRow, v chatSearchView) {
+	if !signal.Peek(s.open) || v.Query == "" || v.Query != strings.TrimSpace(signal.Peek(s.query)) {
+		return
+	}
 	if row.more == 0 {
 		s.openChat(row.chat.ID, row.hit, v.Query)
 		return
 	}
 	signal.Set(s.unfolded, row.chat.ID)
 	rows := chatRows(v.Found, row.chat.ID)
-	signal.Set(s.picked, rows[chatRowAt(rows, chatRowKey{Chat: row.chat.ID})+1+chatSearchShown].key)
+	if idx := chatRowAt(rows, chatRowKey{Chat: row.chat.ID}) + 1 + chatSearchShown; idx < len(rows) {
+		s.revealSeq++
+		signal.Set(s.picked, rows[idx].key)
+	}
 }
 
 // results lists what was found, under the chats it is in.
 func (s *chatSearch) results() ggui.Widget {
+	signal.Watch(s.m.sessions.Sessions, func([]*protocol.SessionInfo) {
+		if signal.Peek(s.open) && signal.Peek(s.typed) && s.begin(false) {
+			s.refresh()
+		}
+	})
 	note := func(text string) ggui.Widget {
 		return widget.Box(muted(widget.Text(text).Size(12.5))).Pad(10, 14)
 	}
@@ -646,7 +725,12 @@ func (s *chatSearch) results() ggui.Widget {
 				content = widget.Row(head...).Gap(8).Align(widget.AlignCenter)
 			}
 			picked := ggui.Map(at, func(at int) bool { return at == i })
-			list = append(list, foundRow(name, content, indent, picked, i > 0, func() { s.run(r, v) }))
+			list = append(list, foundRow(name, content, indent, picked, func(dst *ggui.Canvas, rect ggui.Rect) {
+				if s.revealSeq > s.revealedSeq {
+					s.revealedSeq = s.revealSeq
+					dst.RequestReveal(rect)
+				}
+			}, func() { s.run(r, v) }))
 			last := i == len(rows)-1 || rows[i+1].key.Chat != r.chat.ID
 			if last && unfolded == r.chat.ID && r.chat.Count > len(r.chat.Hits) {
 				list = append(list, widget.Box(muted(widget.Text(Tf("Only the latest %d are listed.", len(r.chat.Hits))).Size(11.5))).Pad(4, 10, 6, 32))
@@ -659,7 +743,7 @@ func (s *chatSearch) results() ggui.Widget {
 			list = append(list, note(T("Some chats could not be read.")))
 		}
 		return widget.Box(widget.Column(list...).Gap(1).Stretch()).Pad(0, 8, 8, 8)
-	}))
+	})).Controller(&s.scroll)
 }
 
 // countLabel is how many messages of a chat were found.
@@ -671,19 +755,15 @@ func countLabel(n int) string {
 }
 
 // foundRow is a row of the results, filled while the arrows have it picked
-// and, if reveal is set, brought into view.
-func foundRow(name string, content ggui.Widget, indent float64, picked ggui.Readable[bool], reveal bool, run func()) ggui.Widget {
+// and brought into view when reveal requests it.
+func foundRow(name string, content ggui.Widget, indent float64, picked ggui.Readable[bool], reveal func(*ggui.Canvas, ggui.Rect), run func()) ggui.Widget {
 	btn := ui.ButtonWith(content, signal.Action(run)).Ghost().Pad(5, 10, 5, indent).Radius(7).Name(name)
 	return ggui.View(picked, func(on bool) ggui.Widget {
 		if !on {
 			return btn
 		}
 		box := widget.Box(btn).Fill(skin.SidebarSel).Radius(7)
-		return surface.Widget(&onPaint{child: box, fn: func(dst *ggui.Canvas, r ggui.Rect) {
-			if reveal { // the first is picked before the arrows are touched
-				dst.RequestReveal(r)
-			}
-		}})
+		return surface.Widget(&onPaint{child: box, fn: reveal})
 	})
 }
 
@@ -764,25 +844,76 @@ type chatSeek struct {
 	Words  chatWords
 	Needle string
 	Until  time.Time
+	Owner  string  // target window owner ("" = main window)
+	Pane   paneRef // target pane when set; zero matches any pane in Owner
+}
+
+// seekTarget identifies the mounted chatView's window and pane.
+type seekTarget struct {
+	owner string
+	pane  paneRef
+	ready bool
+}
+
+func (s chatSeek) matches(where seekTarget) bool {
+	if s.Owner != where.owner {
+		return false
+	}
+	return s.Pane == (paneRef{}) || s.Pane == where.pane
+}
+
+// captureSeekTarget records windowOwnerKey and paneRefKey from Layout env so
+// followSeek only consumes seeks targeted at this mounted view.
+type captureSeekTarget struct {
+	child  ggui.Widget
+	target *ggui.StateValue[seekTarget]
+}
+
+func (c *captureSeekTarget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	owner, _ := env.Get(windowOwnerKey)
+	ref, _ := env.Get(paneRefKey)
+	next := seekTarget{owner: owner, pane: ref, ready: true}
+	if signal.Peek(c.target) != next {
+		signal.Set(c.target, next)
+	}
+	return ggui.MeasureWidget(c.child, cs, env)
+}
+
+func (c *captureSeekTarget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(c.child, r)
 }
 
 // followSeek takes the chat id to the message its state seeks, reading older
-// ones until it is there.
-func followSeek(m *model, id string, state *chatState, find *chatFinder) {
+// ones until it is there, when this view matches the seek's target window/pane.
+func followSeek(m *model, id string, state *chatState, find *chatFinder, target *ggui.StateValue[seekTarget]) {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		seek, loaded := read.Get(state.seek), read.Get(state.result).Loaded
+		where := seekTarget{ready: true}
+		if target != nil {
+			where = read.Get(target)
+		}
 		read.Get(state.older)
 		read.Get(find.turns)
-		if seek != (chatSeek{}) && loaded && m.post != nil {
-			m.post(func() { m.seekMessage(id, state, find) })
+		if seek != (chatSeek{}) && loaded && where.ready && seek.matches(where) && m.post != nil {
+			alive := true
+			m.post(func() {
+				if alive {
+					m.seekMessageFor(id, state, find, where)
+				}
+			})
+			return func() { alive = false }
 		}
 		return nil
 	})
 }
 
 func (m *model) seekMessage(id string, state *chatState, find *chatFinder) {
+	m.seekMessageFor(id, state, find, seekTarget{ready: true})
+}
+
+func (m *model) seekMessageFor(id string, state *chatState, find *chatFinder, where seekTarget) {
 	seek := signal.Peek(state.seek)
-	if seek == (chatSeek{}) {
+	if seek == (chatSeek{}) || !seek.matches(where) {
 		return
 	}
 	if time.Now().After(seek.Until) {

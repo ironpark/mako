@@ -307,7 +307,7 @@ func TestChatGoesToTheMessageFound(t *testing.T) {
 			scroll = &widget.ScrollController{}
 			find = &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 			_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), find)
-			followSeek(m, "s", state, find)
+			followSeek(m, "s", state, find, nil)
 			return widget.Stack(feed, surface.Widget(&afterPaint{fn: find.painted})).Expand()
 		})
 	}, ggui.Sz(700, 500))
@@ -351,7 +351,7 @@ func TestMessageFoundIsNotLeftForTheLatest(t *testing.T) {
 					_, turns := conversationTurns(c.state, false)
 					find = &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 					_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), find)
-					followSeek(c.m, "s", c.state, find)
+					followSeek(c.m, "s", c.state, find, nil)
 					return widget.Stack(feed, surface.Widget(&afterPaint{fn: find.painted})).Expand()
 				})
 			}, ggui.Sz(700, 500))
@@ -759,5 +759,216 @@ func TestSearchOpensByKeyAndPalette(t *testing.T) {
 				t.Fatalf("the terminal was sent %q after the search closed", s1.typed())
 			}
 		})
+	}
+}
+
+// Clicking Cancel moves focus onto the button before closing, yet still hands
+// the keyboard back to the pane.
+func TestSearchCancelClickRestoresPaneFocus(t *testing.T) {
+	m, p, s1, _ := panelBoxProbe(t)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	probeFrames(p, 3)
+	m.openChatSearch()
+	probeFrames(p, 30)
+	p.Text("pelican")
+	probeFrames(p, 10)
+	btn, ok := p.Find(T("Cancel"))
+	if !ok {
+		t.Fatal("Cancel button not found")
+	}
+	p.Click(btn.Rect.Center())
+	probeFrames(p, 30)
+	p.Text("ls")
+	probeFrames(p, 3)
+	if signal.Peek(m.chatSearch.open) || s1.typed() != "ls" {
+		t.Fatalf("open=%v, terminal typed %q, want ls", signal.Peek(m.chatSearch.open), s1.typed())
+	}
+}
+
+// Navigating back up to row 0 reveals it, narrowing a query resets scroll to
+// the top, and streaming result updates do not snap a manual scroll back.
+func TestSearchScrollResetAndRowZeroReveal(t *testing.T) {
+	logs := map[string]*chatLog{}
+	for i := range 24 {
+		id := fmt.Sprintf("c%02d", i)
+		msg := "hello world"
+		if i < 2 {
+			msg = "helloz match"
+		}
+		logs[id] = &chatLog{page: 2, texts: []string{msg}}
+	}
+	m, w := searchProbe(t, 2, logs)
+	m.openChatSearch()
+	w.Run(16*time.Millisecond, 30)
+	w.Text("hello")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		v := signal.Peek(m.chatSearch.view)
+		if v.Query == "hello" && !v.Reading && len(v.Found) == 24 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for hello results: %+v", v)
+		}
+		w.Step(16 * time.Millisecond)
+	}
+	w.Run(16*time.Millisecond, 3)
+
+	// Arrow down deep into the list so it scrolls.
+	for range 30 {
+		w.Key("down")
+		w.Step(16 * time.Millisecond)
+	}
+	w.Run(16*time.Millisecond, 3)
+	if off := m.chatSearch.scroll.Offset(); off <= 0 {
+		t.Fatalf("expected positive scroll offset after moving down, got %v", off)
+	}
+
+	// Arrow all the way back up to row 0; row 0 must be revealed at the top.
+	for range 30 {
+		w.Key("up")
+		w.Step(16 * time.Millisecond)
+	}
+	w.Run(16*time.Millisecond, 3)
+	if off := m.chatSearch.scroll.Offset(); off > 1 {
+		t.Fatalf("expected row 0 revealed near top after arrowing back up, got offset %v", off)
+	}
+
+	// Scroll down again, then simulate a streaming view update: scroll must stay.
+	for range 30 {
+		w.Key("down")
+		w.Step(16 * time.Millisecond)
+	}
+	w.Run(16*time.Millisecond, 3)
+	m.chatSearch.scroll.JumpTo(120)
+	w.Run(16*time.Millisecond, 2)
+	scrolled := m.chatSearch.scroll.Offset()
+	v := signal.Peek(m.chatSearch.view)
+	v.Reading = true
+	signal.Set(m.chatSearch.view, v)
+	w.Run(16*time.Millisecond, 3)
+	if got := m.chatSearch.scroll.Offset(); got != scrolled {
+		t.Fatalf("streaming update pulled scroll from %v to %v", scrolled, got)
+	}
+
+	// Narrow the query: scroll must reset to 0 so the newly selected row 0 is visible.
+	w.Text("z")
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		v := signal.Peek(m.chatSearch.view)
+		if v.Query == "helloz" && !v.Reading && len(v.Found) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for helloz results: %+v", v)
+		}
+		w.Step(16 * time.Millisecond)
+	}
+	w.Run(16*time.Millisecond, 3)
+	if off := m.chatSearch.scroll.Offset(); off != 0 {
+		t.Fatalf("expected scroll offset 0 after narrowing query, got %v", off)
+	}
+}
+
+// Clicking a row left over from an earlier query while the new query is in
+// flight must not open that stale result.
+func TestSearchIgnoresStaleRowClick(t *testing.T) {
+	s := newHeldSearch(t, 1)
+	s.show()
+	s.typeIn("hello")
+	s.answer(saying("c", 0, "hello world"), nil)
+	s.settle(t)
+	oldView := signal.Peek(s.view)
+	rows := chatRows(oldView.Found, "")
+	if len(rows) < 2 {
+		t.Fatalf("expected hit row, got %+v", rows)
+	}
+	// Type a new query without letting the new view settle yet.
+	signal.Set(s.query, "helloz")
+	s.run(rows[1], oldView)
+	if !signal.Peek(s.open) {
+		t.Fatal("stale row click closed the search")
+	}
+	if seek := signal.Peek(s.m.chatState("a").seek); seek != (chatSeek{}) {
+		t.Fatalf("stale row click set seek %+v", seek)
+	}
+}
+
+// Sessions arriving after typing begins, and chats whose prior read failed,
+// are queued on subsequent queries rather than staying permanently unread.
+func TestSearchReadsNewAndRetriedSessions(t *testing.T) {
+	s := newHeldSearch(t, 0)
+	s.show()
+	s.typeIn("pelican")
+	if len(s.reads) != 0 {
+		t.Fatalf("unexpected reads before sessions exist: %d", len(s.reads))
+	}
+	// Session "a" arrives and fails once.
+	signal.Set(s.m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "a", Project: "/w/a", Agent: "claude", Caps: protocol.CapChat, State: protocol.StateRunning},
+	})
+	s.typeIn("pelicans")
+	if len(s.reads) != 1 || s.reads[0].req.GetSessionId() != "a" {
+		t.Fatalf("expected read for newly arrived session a, got %d", len(s.reads))
+	}
+	s.answer(nil, errors.New("boom"))
+	s.settle(t)
+	if !signal.Peek(s.view).Unread {
+		t.Fatal("expected Unread after failure")
+	}
+	// Session "b" also arrives; clearing and retyping reads b and retries a.
+	signal.Set(s.m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "a", Project: "/w/a", Agent: "claude", Caps: protocol.CapChat, State: protocol.StateRunning},
+		{Id: "b", Project: "/w/b", Agent: "claude", Caps: protocol.CapChat, State: protocol.StateRunning},
+	})
+	s.typeIn("")
+	s.typeIn("pelican")
+	if len(s.reads) != 2 {
+		t.Fatalf("expected 2 reads (retry a + new b), got %d", len(s.reads))
+	}
+	s.answer(saying("ca", 0, "a pelican"), nil)
+	s.answer(saying("cb", 0, "b pelican"), nil)
+	s.settle(t)
+	if v := signal.Peek(s.view); v.Unread || len(v.Found) != 2 {
+		t.Fatalf("expected both chats found with Unread=false, got %+v", v)
+	}
+}
+
+// A seek targeted at one window/pane is ignored by another window showing the
+// same chat, and leaving the workspace clears any pending seek.
+func TestSeekScopedToTargetWindowAndClearedOnLeave(t *testing.T) {
+	s := newHeldSearch(t, 1)
+	state := s.m.chatState("a")
+	words := chatWords{Role: "user", Text: "go on", ID: "2"}
+	turns := ggui.State([]chatTurnItem{{Key: "k", Messages: []*protocol.ChatMessage{{Role: "user", Text: "go on", Id: "2"}}}})
+
+	mainTarget := seekTarget{owner: "", pane: paneRef{Key: "all|project:a", GroupID: 1}, ready: true}
+	spaceTarget := seekTarget{owner: "sp1", pane: paneRef{Key: "sp1|project:a", GroupID: 1}, ready: true}
+	findMain := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
+	findSpace := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
+
+	signal.Set(state.seek, chatSeek{
+		Words:  words,
+		Needle: "go",
+		Until:  time.Now().Add(time.Minute),
+		Owner:  mainTarget.owner,
+		Pane:   mainTarget.pane,
+	})
+	// Space window ticks first and must not steal or clear the main window's seek.
+	s.m.seekMessageFor("a", state, findSpace, spaceTarget)
+	if findSpace.pending != nil || signal.Peek(state.seek) == (chatSeek{}) {
+		t.Fatalf("space window stole seek: pending=%+v seek=%+v", findSpace.pending, signal.Peek(state.seek))
+	}
+	// Main window consumes it.
+	s.m.seekMessageFor("a", state, findMain, mainTarget)
+	if findMain.pending == nil || signal.Peek(state.seek) != (chatSeek{}) {
+		t.Fatalf("main window failed to consume seek: pending=%+v seek=%+v", findMain.pending, signal.Peek(state.seek))
+	}
+
+	// Leaving the workspace clears any pending seek.
+	signal.Set(state.seek, chatSeek{Words: words, Needle: "go", Until: time.Now().Add(time.Minute)})
+	s.m.leaveWorkspace()
+	if got := signal.Peek(state.seek); got != (chatSeek{}) {
+		t.Fatalf("leaveWorkspace left pending seek %+v", got)
 	}
 }

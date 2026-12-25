@@ -778,6 +778,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return widget.Padding(widget.Column(rows...).Gap(chatGap).Stretch(), 0, 0, chatGap, 0)
 	})
 	find := &chatFinder{turns: raw, toolHit: hit, scroll: scroll, marks: map[string]rowMark{}}
+	seekDest := ggui.State(seekTarget{})
 	// The conversation starts below the controls floating over the feed's
 	// top. The room is the feed's own, above its head: what scrolls up
 	// passes under the controls, and the scroll, its bar and the rail keep
@@ -785,7 +786,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
 	scrolling.BindOffset(offset)
 	returnToLatest(m, state, scroll)
-	followSeek(m, id, state, find)
+	followSeek(m, id, state, find, seekDest)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
 	// latest at the bottom.
@@ -818,7 +819,10 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return agentChatView(m, id, agent)
 	})
 	var width ggui.Readable[int] = ggui.Map(m.Prefs, func(p prefs) int { return p.ChatMaxWidth })
-	return ggui.Provide(chatWidthKey, width, chatDrop(m, id, state, chat))
+	return surface.Widget(&captureSeekTarget{
+		child:  ggui.Provide(chatWidthKey, width, chatDrop(m, id, state, chat)),
+		target: seekDest,
+	})
 }
 
 // Scale text in place so a font change keeps the scroll position, draft
