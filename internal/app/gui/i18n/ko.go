@@ -3156,6 +3156,10 @@ var catalogKo = gguii18n.Catalog{
 		"Marks %d":                    "표시 %d",
 		"Mark up":                     "표시하기",
 
+		// Copying an image.
+		"Copy image":               "이미지 복사",
+		"Could not copy the image": "이미지를 복사하지 못했습니다",
+
 		"Check automatically": "자동으로 확인",
 		"Add a device":        "기기 추가",
 		"Check that each answers, and which Mako it runs.": "각 서버가 응답하는지와 실행 중인 Mako 버전을 확인합니다.",

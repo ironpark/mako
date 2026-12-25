@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image"
 	"maps"
 	"math"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/annotate"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/shaderfx"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -93,6 +95,8 @@ type model struct {
 	// renderMarks paints what is drawn on an image, for its copy: on the
 	// GPU, but for a test's.
 	renderMarks func([]annotate.Item, ggui.Size) []annotate.Layer
+	// mediaPixels reads an image shown back, for its copy: on the GPU too.
+	mediaPixels func(mdview.Image) image.Image
 	// link is the daemon the window talks to, shared with the workers
 	// that poll it; see link.go.
 	link *daemonLink
@@ -225,6 +229,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	doc := layoutdoc.Default()
 	m := &model{
 		renderMarks:   annotate.Render,
+		mediaPixels:   mediaPixels,
 		cfg:           cfg,
 		link:          newDaemonLink(addr, p.Daemon),
 		Prefs:         prefsSig,

@@ -159,6 +159,7 @@ func (a attachments) annotate(m *model, node, path string, thumb mdview.Image) {
 	v, img := m.showMedia(baseName(path), thumb), a.marks.of(path)
 	v.original = thumb.Size
 	v.annotator = newAnnotator(m, v, img)
+	v.copy = func() { m.copyImageFile(node, path, img) }
 	ggui.RequestFocus(v) // for its keys
 	read := m.originalReader(node)
 	offUI(m, stageTimeout, func(ctx context.Context) (originalImage, error) { return read(ctx, path) }, func(o originalImage, err error) {
@@ -193,21 +194,28 @@ func (o originalImage) size() ggui.Size {
 // goroutine: from the disk on this machine, and from another in pieces, as
 // it may be larger than one reply holds.
 func (m *model) originalReader(node string) func(ctx context.Context, path string) (originalImage, error) {
-	here, remote := m.onThisMachine(node), m.remoteID(node)
+	read := m.imageReader(node)
 	return func(ctx context.Context, path string) (o originalImage, err error) {
-		var data []byte
-		if here {
-			data, err = readLocalImage(path)
-			if err == nil && data == nil {
-				err = errImageTooLarge()
-			}
-		} else {
-			data, err = readRemoteImage(ctx, m.link, remote, path)
-		}
+		data, err := read(ctx, path)
 		if err != nil {
 			return o, err
 		}
 		return decodeOriginal(data)
+	}
+}
+
+// imageReader is originalReader for the file's bytes.
+func (m *model) imageReader(node string) func(ctx context.Context, path string) ([]byte, error) {
+	here, remote := m.onThisMachine(node), m.remoteID(node)
+	return func(ctx context.Context, path string) ([]byte, error) {
+		if !here {
+			return readRemoteImage(ctx, m.link, remote, path)
+		}
+		data, err := readLocalImage(path)
+		if err == nil && data == nil {
+			err = errImageTooLarge()
+		}
+		return data, err
 	}
 }
 
@@ -232,7 +240,7 @@ func decodeOriginal(data []byte) (o originalImage, err error) {
 		return o, err
 	}
 	if d.Img == nil || d.Anim != nil {
-		return o, errors.New(T("Not an image this can show."))
+		return o, errNotAnImage()
 	}
 	return originalImage{pixels: d.Img, thumb: shrinkImage(d, thumbBox), sum: sha256.Sum256(data)}, nil
 }
