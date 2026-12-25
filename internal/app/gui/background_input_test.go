@@ -34,6 +34,7 @@ func panelBoxProbe(t *testing.T) (m *model, p *ggui.Probe, s1, s2 *fakeLink) {
 	t.Cleanup(func() { watchBlockFunc = prev })
 	m = newShortcutsTestModel(t)
 	p = newShortcutsProbe(t, m)
+	m.post = p.Post // the block comes on a goroutine of its own
 	const block = "plugin:music/player"
 	m.setPlugins([]*protocol.PluginInfo{{Id: "music", State: protocol.PluginRunning, Blocks: []*protocol.PluginBlock{{Name: block, Title: "Player"}}}})
 	src := `{"version":1,"root":{"id":"window","row":[
