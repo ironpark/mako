@@ -71,6 +71,20 @@ func (m *model) setViewer(v *imageCanvas) {
 	m.syncShortcuts()
 }
 
+// closeViewer closes the image open, if one is, keeping what was being
+// typed on it, and reports whether there was one.
+func (m *model) closeViewer() bool {
+	v := signal.Peek(m.files.Viewer)
+	if v == nil {
+		return false
+	}
+	if v.annotator != nil {
+		v.annotator.finishTyping(true)
+	}
+	m.setViewer(nil)
+	return true
+}
+
 func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
 	var media mdview.Image
 	if img != nil {
@@ -93,12 +107,7 @@ func imageViewer(m *model) ggui.Widget {
 		if m.window != nil {
 			signal.OnCleanup(watchImagePinch(m, v))
 		}
-		closeView := func() {
-			if v.annotator != nil {
-				v.annotator.finishTyping(true)
-			}
-			m.setViewer(nil)
-		}
+		closeView := func() { m.closeViewer() }
 		open := ggui.Bind(func(read ggui.Read) bool { return read.Get(m.files.Viewer) == v }, func(turn ggui.UI, b bool) {
 			if !b {
 				closeView()

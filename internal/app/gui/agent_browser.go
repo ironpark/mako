@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -731,8 +733,7 @@ func (m *model) renderBlockBrowser(block, nodeID, rawURL, tabID, variant string,
 	// expose user tabs or another session's tabs).
 	if tabID != "" && sessionID != "" {
 		if wt, err := m.findAgentWebTabLocked(sessionID, tabID); err == nil && wt != nil {
-			return widget.Box(browserSurfaceViewWithMode(m, wt, true, minimal)).
-				Height(height).Radius(8).Border(1, skin.Border)
+			return m.embeddedWebTab(block, wt, minimal, height)
 		}
 	}
 
@@ -745,6 +746,64 @@ func (m *model) renderBlockBrowser(block, nodeID, rawURL, tabID, variant string,
 	}
 	return widget.Box(browserSurfaceViewWithMode(m, wt, true, minimal)).
 		Height(height).Radius(8).Border(1, skin.Border)
+}
+
+// blockShowingWebTab is the agent's block in sight that shows the browser tab
+// id, or "". The tab is one native view, which cannot be drawn in two places:
+// that block has it, rather than the browser beside the session. Reactive.
+func (m *model) blockShowingWebTab(id string) string {
+	for _, block := range signal.Get(m.web.embeds)[id] {
+		if m.blockShown(block) {
+			return block
+		}
+	}
+	return ""
+}
+
+// embeddedWebTab draws an agent's browser tab in its block, unless the tab
+// stands in the workspace.
+func (m *model) embeddedWebTab(block string, wt *webTab, minimal bool, height float64) ggui.Widget {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
+		hold := func(change func([]string) []string) {
+			signal.Update(m.web.embeds, func(v map[string][]string) map[string][]string {
+				v = maps.Clone(v)
+				if v[wt.ID] = change(slices.Clone(v[wt.ID])); len(v[wt.ID]) == 0 {
+					delete(v, wt.ID)
+				}
+				return v
+			})
+		}
+		build.Effect(func(ggui.Read) ggui.Cleanup {
+			hold(func(blocks []string) []string { return append(blocks, block) })
+			return func() {
+				hold(func(blocks []string) []string {
+					if i := slices.Index(blocks, block); i >= 0 {
+						return slices.Delete(blocks, i, i+1)
+					}
+					return blocks
+				})
+			}
+		})
+		inTab := ggui.Derived(func(read ggui.Read) bool { return slices.Contains(read.Get(m.layout.Tabs), wt.ID) })
+		here := ggui.Derived(func(ggui.Read) bool { return m.blockShowingWebTab(wt.ID) == block })
+		return ggui.View(inTab, func(inTab bool) ggui.Widget {
+			if inTab {
+				return webViewElsewhere(height, func() { m.closeTab(wt.ID) })
+			}
+			return widget.Box(ggui.If(here, func() ggui.Widget {
+				return browserSurfaceViewWithMode(m, wt, true, minimal)
+			})).Height(height).Radius(8).Border(1, skin.Border)
+		})
+	})
+}
+
+// webViewElsewhere stands in a block for its web view while the main area
+// has it, with a button that takes it back.
+func webViewElsewhere(height float64, take func()) ggui.Widget {
+	return widget.Box(widget.Center(widget.Column(
+		muted(widget.Text(T("Open in the main area.")).Size(12.5)),
+		ui.Button(T("Show here"), func(ggui.UI) { take() }).Outline(),
+	).Gap(10).Align(widget.AlignCenter))).Height(height)
 }
 
 func (m *model) ensureBlockBrowserTab(key, block, sessionID, rawURL string) *webTab {

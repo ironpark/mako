@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"image/color"
 	"testing"
 	"time"
 
@@ -485,5 +486,59 @@ func TestKillDialogOpenedLateIsNotConfirmedByTyping(t *testing.T) {
 	p.Type(ggui.Mods{}, ggui.KeySpace)
 	if killed {
 		t.Fatal("a space typed as the dialog opened killed the session")
+	}
+}
+
+// A dialog that opens over something the system animates, such as the dot of
+// an agent at work, is painted twice in its first frame. It still opens on its
+// action, and going to Cancel after that keeps the keyboard there.
+func TestDialogOpensOnItsActionOverAnAnimation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		want bool
+	}{
+		{"enter", []string{"enter"}, true},
+		{"space", []string{"space"}, true},
+		{"cancel", []string{"left", "enter"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open := ggui.State(false)
+			confirmed, paints := false, 0
+			loop := ggui.NextNativeLoopID()
+			animated := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+				return c.Max()
+			}, func(dst *ggui.Canvas, r ggui.Rect) {
+				paints++
+				dst.NativeLoop(ggui.Rct(r.Center(), ggui.Sz(20, 20)), ggui.NativeLoopSpec{
+					ID: loop, Color: color.White, Kind: ggui.NativeLoopPulse, Period: time.Second,
+				})
+			})
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return widget.Stack(animated, alertDialog(alertAsk{
+					Open:         open,
+					Title:        "Kill this session?",
+					Confirm:      func() { confirmed = true },
+					FocusConfirm: true,
+				})).Expand()
+			}, ggui.Sz(640, 480))
+			defer p.Close()
+			p.SetMotionHook(func([]ggui.MotionLayer) bool { return true })
+			p.Step(0)
+
+			signal.Set(open, true)
+			paints = 0
+			p.Step(16 * time.Millisecond)
+			if paints != 2 {
+				t.Fatalf("the frame the dialog opened in was painted %d times, want 2", paints)
+			}
+			for _, key := range tc.keys {
+				p.Key(key)
+				p.Step(16 * time.Millisecond)
+			}
+			if signal.Peek(open) || confirmed != tc.want {
+				t.Fatalf("confirmed=%v open=%v, want confirmed=%v and closed", confirmed, signal.Peek(open), tc.want)
+			}
+		})
 	}
 }

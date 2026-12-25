@@ -146,7 +146,7 @@ func TestSwipeMovesWhenTheFingersLift(t *testing.T) {
 		move: func(by int) { at += by; moves = append(moves, by) },
 		post: func(fn func()) {}, moving: ggui.State(false),
 	}
-	s.width = 200
+	s.at.Size.W = 200
 	gesture := func(steps ...ggui.Point) {
 		s.settle, s.drag = ggui.Motion{}, 0
 		for i, d := range steps {

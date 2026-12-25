@@ -448,11 +448,11 @@ func docTab(m *model, id string, d docInfo, selected, focused bool) ggui.Widget 
 // docView is a file's tab content: a line about the file and the caret,
 // a banner while it reads, or when it cannot be edited or saved, and the
 // editor, or for Markdown the page it renders.
-func docView(m *model, id string, focus bool) ggui.Widget {
+func docView(m *model, id string, focus func() bool) ggui.Widget {
 	return docViewIn(m, "", id, focus)
 }
 
-func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
+func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 	doc := m.layout.docModel(id)
 	info := ggui.Derived(func(read ggui.Read) docInfo { return read.Get(m.layout.Docs)[id] })
 	state := ggui.Derived(func(read ggui.Read) string {
@@ -482,7 +482,7 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 			return ggui.View(doc.text, func(text string) ggui.Widget { return markdownView(m, id, text) })
 		}
 		e := m.docEditor(id)
-		e.ReadOnly(d.ReadOnly()).AutoFocus(focus && !m.findActiveFor(owner, id))
+		e.ReadOnly(d.ReadOnly()).AutoFocus(focus() && !m.findActiveFor(owner, id))
 		return panePrimaryFocus(m, e.Widget())
 	})
 	banner := ggui.Reactive(func() ggui.Widget {

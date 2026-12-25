@@ -163,7 +163,7 @@ func browserSurfaceViewWithMode(m *model, wt *webTab, compact, minimal bool) ggu
 			// Always mount the WebView widget as the base layer so ggui's
 			// lazy attach/reconcile initializes the native view or reports
 			// unavailability via LastError.
-			ggui.WebView(ctrl),
+			watchPageKeys(wt, ggui.WebView(ctrl)),
 			browserOverlayState(m, wt),
 		).Expand()
 

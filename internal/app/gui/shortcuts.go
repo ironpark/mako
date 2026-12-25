@@ -901,6 +901,11 @@ func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLook
 		if isModifierKey(ev.Key) {
 			return st.engine.HasPending() || st.engine.InExclusiveMode()
 		}
+		if owner == "" {
+			// Typing on where the keyboard is, the user no longer waits for
+			// the right panel to take it.
+			m.layout.panelFocus = nil
+		}
 		// Any earlier single-press text marker in this frame had no trailing
 		// KeyText once the next physical KeyPress arrives.
 		st.suppressNextText = false
@@ -1275,6 +1280,9 @@ func (m *model) shortcutAction(id string) func() {
 		}
 	case "close_tab":
 		return func() {
+			if m.closeViewer() {
+				return // the image was over the tab
+			}
 			if id := m.layout.peekActiveTab(); id != "" {
 				m.askKill(id)
 			}
@@ -1305,7 +1313,7 @@ func (m *model) shortcutAction(id string) func() {
 	case "toggle_sidebar":
 		return func() { signal.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
-		return func() { signal.Toggle(m.chrome.DetailsOpen) }
+		return m.toggleDetailsByKey
 	case "toggle_pane_zoom":
 		return m.toggleCurrentPaneZoom
 	case "open_settings":
@@ -1504,12 +1512,15 @@ func (w *windowKeyFocusTracker) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 
 func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst == nil {
-
 		return
 	}
-	if dst.TakesInput() {
-		noteProbeOwner(w.m, w.owner)
+	if !dst.TakesInput() {
+		// A frame painted in part, as for an agent's dot, registers no
+		// input: the keyboard stays where the last whole frame had it.
+		dst.Paint(w.child, r)
+		return
 	}
+	noteProbeOwner(w.m, w.owner)
 	st := shortcutStateFor(w.m, w.owner)
 	if w.m.layout.pendingPaneFocus == (paneRef{}) {
 		w.m.layout.focusingPane = paneRef{}

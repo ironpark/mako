@@ -18,7 +18,7 @@ aside = "inspector"
 [[contributes.block]]
 id = "inspector"
 title = "Agent Inspector"
-icon = "panel-right"
+icon = "info"
 slots = ["right"]
 
 # Records every session's status changes, also while the view is closed, so
