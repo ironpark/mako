@@ -61,4 +61,6 @@ runs:
     - name: Test and lint Android
       working-directory: app/android
       shell: bash
-      run: ./gradlew :app:testDebugUnitTest :app:lintDebug
+      # The screen tests need a device, which there is none of here: compiled
+      # only, so that a change to what they use does not leave them behind.
+      run: ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
