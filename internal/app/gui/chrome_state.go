@@ -30,6 +30,7 @@ type chromeState struct {
 	DetailsWidth  *ggui.StateValue[float64] // right panel width following edge drag
 	SidebarWidth  *ggui.StateValue[float64] // left sidebar width following edge drag
 	SidebarSplit  *ggui.StateValue[float64] // sidebar projects' height
+	SidebarMenu   *ggui.StateValue[float64] // height the sidebar's pages scroll from
 	DetailTab     *ggui.StateValue[string]  // active block in details stack
 	AgentsSplit   *ggui.StateValue[float64] // agents panel's agents over messages split
 
@@ -58,7 +59,7 @@ type chromeState struct {
 	GlobalToggleShortcut *ggui.StateValue[string] // optional OS-wide toggle-window shortcut; "" disables it
 }
 
-func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float64) *chromeState {
+func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit, initialSidebarMenu float64) *chromeState {
 	c := &chromeState{
 		panelBudget:          ggui.State(float64(ggui.Unbounded)),
 		preferDetails:        ggui.State(false),
@@ -68,6 +69,7 @@ func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float6
 		DetailsWidth:         ggui.State(float64(detailsWidth)),
 		SidebarWidth:         ggui.State(float64(sidebarWidth)),
 		SidebarSplit:         ggui.State(initialSidebarSplit),
+		SidebarMenu:          ggui.State(initialSidebarMenu),
 		DetailTab:            ggui.State(""),
 		AgentsSplit:          ggui.State(0.4),
 		scopes:               ggui.State(map[string]scopeKey{}),
