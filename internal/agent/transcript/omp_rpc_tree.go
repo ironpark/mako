@@ -479,6 +479,7 @@ func decodeOMPBranchRecords(f *os.File, a agent.Logs, records []ompRecord, stopA
 					call := messages[idx]
 					call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
 					call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+					call.Images = append(call.Images, m.GetImages()...)
 					if tools != nil {
 						res, exit := tools.Output(call.GetKind(), call.GetResult())
 						call.Result = res

@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"image"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,15 +29,15 @@ func TestActivityBoundaries(t *testing.T) {
 		{Role: "tool", Id: "new"},
 	}
 	raw := chatTurns(msgs, map[string]*protocol.SubAgent{"task": a})
-	quiet := presentActivity(raw, activityQuiet)
+	quiet := presentActivity(raw, activityQuiet, true)
 	if len(quiet) != 10 || quiet[2].Messages[0] != msgs[4] || len(quiet[3].Messages) != 2 || quiet[3].Agents[1] != a || quiet[5].Messages[0] != msgs[6] || quiet[6].Messages[0] != msgs[7] || quiet[8].Messages[0] != msgs[9] {
 		t.Fatalf("quiet misplaced a request or prompt: %+v", quiet)
 	}
-	ghost := presentActivity(raw, activityGhost)
+	ghost := presentActivity(raw, activityGhost, true)
 	if len(ghost) != 7 || ghost[4].Messages[0] != msgs[6] || ghost[5].Messages[0] != msgs[7] || ghost[5].Activity != activityVerbose {
 		t.Fatalf("ghost lost an exception: %+v", ghost)
 	}
-	balanced := presentActivity(raw, activityBalanced)
+	balanced := presentActivity(raw, activityBalanced, true)
 	if len(balanced) != 11 || balanced[3].Agents[0] != a || len(raw[6].Messages) != 3 || raw[1].Activity != "" {
 		t.Fatal("projection changed source or merged across prose")
 	}
@@ -61,8 +63,8 @@ func TestActivityFindHiddenCall(t *testing.T) {
 	if len(hits) != 1 {
 		t.Fatalf("matches %v", hits)
 	}
-	shown := presentActivity(revealToolMatch(raw, hits[0]), activityGhost)
-	if len(shown) != 2 || shown[0].Excerpt != "unique_marker" || shown[0].Messages[0].Id != "2" || len(presentActivity(raw, activityGhost)) != 1 {
+	shown := presentActivity(revealToolMatch(raw, hits[0]), activityGhost, true)
+	if len(shown) != 2 || shown[0].Excerpt != "unique_marker" || shown[0].Messages[0].Id != "2" || len(presentActivity(raw, activityGhost, true)) != 1 {
 		t.Fatal("selected call should be visible only during search")
 	}
 }
@@ -174,7 +176,7 @@ func TestActivityCallsContinueOnSummarySpine(t *testing.T) {
 	for _, level := range []string{activityCompact, activityBalanced} {
 		t.Run(level, func(t *testing.T) {
 			s := m.chatState(level)
-			turn := presentActivity(chatTurns(calls, nil), level)[0]
+			turn := presentActivity(chatTurns(calls, nil), level, true)[0]
 			p := ggui.ProbeBuilder(func() ggui.Widget { return activityLog(m, level, s, turn) }, ggui.Sz(380, 520))
 			defer p.Close()
 			p.Frame()
@@ -211,5 +213,59 @@ func TestActivityCallsContinueOnSummarySpine(t *testing.T) {
 				t.Fatal("call remained after summary collapsed")
 			}
 		})
+	}
+}
+
+// A screenshot shows under its call at every level without opening
+// anything. With the setting off its call folds away like any other, and
+// opening the call shows it.
+func TestToolImagesSetting(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	calls := []*protocol.ChatMessage{
+		{Role: "tool", Id: "a", Tool: "shell", Kind: protocol.ToolShell},
+		{Role: "tool", Id: "b", Tool: "screenshot", Images: []string{"/tmp/shot.png"}},
+		{Role: "tool", Id: "c", Tool: "shell", Kind: protocol.ToolShell},
+	}
+	for _, level := range []string{activityCompact, activityBalanced, activityQuiet, activityGhost} {
+		alone := func(images bool) bool {
+			return slices.ContainsFunc(presentActivity(chatTurns(calls, nil), level, images), func(t chatTurnItem) bool {
+				return len(t.Messages) == 1 && t.Messages[0] == calls[1] && t.Activity == activityVerbose
+			})
+		}
+		if !alone(true) || alone(false) {
+			t.Errorf("%s: screenshot in view %v with the setting on, %v with it off", level, alone(true), alone(false))
+		}
+	}
+
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	if !signal.Peek(m.Prefs).ToolImages {
+		t.Fatal("tool images are off by default")
+	}
+	m.cachedImage("\x00/tmp/shot.png", func(done func(decodedImage, error)) {
+		done(decodedImage{Img: image.NewRGBA(image.Rect(0, 0, 480, 300))}, nil)
+	})
+	s := m.chatState("s")
+	turn := chatTurns(calls[1:2], nil)[0]
+	p := ggui.ProbeBuilder(func() ggui.Widget { return workLog(m, "s", s, turn) }, ggui.Sz(600, 600))
+	defer p.Close()
+	shows := func() bool {
+		p.Settle(time.Second)
+		return strings.Contains(p.Semantics().String(), `image "shot.png"`)
+	}
+	if !shows() {
+		t.Fatalf("no screenshot under its call: %s", p.Semantics().String())
+	}
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ToolImages = false; return p })
+	if shows() {
+		t.Fatal("the screenshot still shows with the setting off")
+	}
+	call, ok := p.Find("screenshot")
+	if !ok {
+		t.Fatalf("no call: %s", p.Semantics().String())
+	}
+	p.Click(call.Center())
+	if !shows() {
+		t.Fatalf("no screenshot in the opened call: %s", p.Semantics().String())
 	}
 }

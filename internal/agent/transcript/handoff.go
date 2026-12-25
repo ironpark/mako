@@ -405,6 +405,7 @@ func (f *branchFold) takeRecord(line []byte, decoded []*protocol.ChatMessage) {
 				oldBytes := approxMsgBytes(call)
 				call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
 				call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+				call.Images = append(call.Images, m.GetImages()...)
 				if f.tools != nil {
 					res, exit := f.tools.Output(call.GetKind(), call.GetResult())
 					call.Result = clipDisplayText(res)
@@ -675,6 +676,7 @@ func readLogRange(r io.ReadSeeker, a agent.Logs, start, end int64, skipFirst, st
 					call := messages[i]
 					call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
 					call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+					call.Images = append(call.Images, m.GetImages()...)
 					if tools != nil {
 						res, exit := tools.Output(call.GetKind(), call.GetResult())
 						call.Result = res

@@ -60,14 +60,16 @@ func activityMenu(m *model, s *chatState) ggui.Widget {
 
 func activityFeed(m *model, s *chatState, raw ggui.Readable[[]chatTurnItem]) ggui.Readable[[]chatTurnItem] {
 	level := ggui.Map(m.Prefs, func(p prefs) string { return p.ToolActivity })
+	images := toolImagesShown(m)
 	return ggui.Derived(func(read ggui.Read) []chatTurnItem {
-		return presentActivity(read.Get(raw), cmp.Or(read.Get(s.activity), read.Get(level), activityBalanced))
+		return presentActivity(read.Get(raw), cmp.Or(read.Get(s.activity), read.Get(level), activityBalanced), read.Get(images))
 	})
 }
 
 // Project only after pagination, handoff indexing and live updates. The
 // source slices are shared by the reader, the turn rail and the composer.
-func presentActivity(raw []chatTurnItem, level string) []chatTurnItem {
+// With images, a call that gave some back stays in view.
+func presentActivity(raw []chatTurnItem, level string, images bool) []chatTurnItem {
 	if level == activityVerbose {
 		return raw
 	}
@@ -97,7 +99,7 @@ func presentActivity(raw []chatTurnItem, level string) []chatTurnItem {
 		// Split a run around these rather than burying them in the summary.
 		start := 0
 		for i := 0; i <= len(t.Messages); i++ {
-			if i < len(t.Messages) && !activityStandalone(t.Messages[i]) {
+			if i < len(t.Messages) && !activityStandalone(t.Messages[i], images) {
 				continue
 			}
 			if start < i {
@@ -146,12 +148,17 @@ func activitySlice(t chatTurnItem, lo, hi int) chatTurnItem {
 	return t
 }
 
-func activityStandalone(msg *protocol.ChatMessage) bool {
+func activityStandalone(msg *protocol.ChatMessage, images bool) bool {
 	switch msg.GetKind() {
 	case protocol.ToolQuestion, protocol.ToolExitPlan, protocol.ToolSecret, protocol.ToolCommand, protocol.ToolSummary:
 		return true
 	}
-	return len(msg.GetQuestions()) > 0 || len(msg.GetImages()) > 0
+	return len(msg.GetQuestions()) > 0 || images && len(msg.GetImages()) > 0
+}
+
+// toolImagesShown is whether calls show the images they gave back unopened.
+func toolImagesShown(m *model) ggui.Readable[bool] {
+	return ggui.Map(m.Prefs, func(p prefs) bool { return p.ToolImages })
 }
 
 // Only an unambiguous standalone grep/rg with no output gets the

@@ -395,6 +395,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   A chat at its latest message stays there as the agent writes; scroll up to
   read back. Turn on **Settings → Appearance → Chat → Auto-scroll
   to latest** to go to the end whenever you come back to Mako.
+  Images a tool gives back, such as a screenshot, show under its call at
+  every level. Turn off **Settings → Appearance → Chat → Tool images** to
+  see them only when you open the call.
   In the main chat, press ⌘F or Ctrl+F and enter `tool:go test` to search
   loaded calls and output at any level. Each matching call appears once.
   Closing search restores the selected view.

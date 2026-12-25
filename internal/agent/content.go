@@ -42,7 +42,7 @@ func ParseMessage(raw json.RawMessage, tools Tools) []*protocol.ChatMessage {
 		return []*protocol.ChatMessage{Call(tools, cmp.Or(m.CallID, m.ID), m.Name, input)}
 	case "function_call_output", "custom_tool_call_output":
 		return []*protocol.ChatMessage{{
-			Role: "tool", Id: m.CallID, Text: ContentText(m.Output), Output: true,
+			Role: "tool", Id: m.CallID, Text: ContentText(m.Output), Images: ContentImages(m.Output), Output: true,
 			Error: m.Success != nil && !*m.Success,
 		}}
 	}
@@ -58,12 +58,7 @@ func ParseMessage(raw json.RawMessage, tools Tools) []*protocol.ChatMessage {
 		IsError   bool            `json:"is_error"`
 		Input     json.RawMessage `json:"input"`
 		Content   json.RawMessage `json:"content"`
-		Source    struct {
-			Type      string `json:"type"`
-			MediaType string `json:"media_type"`
-			Data      string `json:"data"`
-		} `json:"source"`
-		ImageURL string `json:"image_url"`
+		imageBlock
 	}
 	if json.Unmarshal(m.Content, &blocks) != nil {
 		if text := ContentText(m.Content); strings.TrimSpace(text) != "" {
@@ -79,16 +74,9 @@ func ParseMessage(raw json.RawMessage, tools Tools) []*protocol.ChatMessage {
 		case "tool_use":
 			msg = Call(tools, b.ID, b.Name, b.Input)
 		case "tool_result":
-			msg = &protocol.ChatMessage{Role: "tool", Id: b.ToolUseID, Text: ContentText(b.Content), Output: true, Error: b.IsError}
+			msg = &protocol.ChatMessage{Role: "tool", Id: b.ToolUseID, Text: ContentText(b.Content), Images: ContentImages(b.Content), Output: true, Error: b.IsError}
 		case "image", "input_image":
-			var path string
-			var err error
-			if b.Source.Type == "base64" {
-				path, err = KeepImage(b.Source.MediaType, b.Source.Data)
-			} else {
-				path, err = KeepDataURL(b.ImageURL)
-			}
-			if err != nil {
+			if path, err := b.keep(); err != nil {
 				msg.Text = "[image]"
 			} else {
 				msg.Images = []string{path}
@@ -419,6 +407,53 @@ func ContentText(raw json.RawMessage) string {
 		return strings.Join(parts, "\n")
 	}
 	return ""
+}
+
+// imageBlock is an image inline in a block of content, in the form of the
+// Messages API (source), the Responses API (image_url) or MCP (data).
+type imageBlock struct {
+	Source struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	} `json:"source"`
+	ImageURL string `json:"image_url"`
+	Data     string `json:"data"`
+	MIMEType string `json:"mimeType"`
+}
+
+// keep keeps the block's image as a file, and returns its path.
+func (b *imageBlock) keep() (string, error) {
+	switch {
+	case b.Source.Type == "base64":
+		return KeepImage(b.Source.MediaType, b.Source.Data)
+	case b.Data != "":
+		return KeepImage(b.MIMEType, b.Data)
+	}
+	return KeepDataURL(b.ImageURL)
+}
+
+// ContentImages keeps the images inline in a result's content as files, as
+// a screenshot tool gives them back, and returns their paths. One mako
+// does not show is left out.
+func ContentImages(raw json.RawMessage) []string {
+	var blocks []struct {
+		Type string `json:"type"`
+		imageBlock
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	var paths []string
+	for _, b := range blocks {
+		if b.Type != "image" && b.Type != "input_image" {
+			continue
+		}
+		if path, err := b.keep(); err == nil {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 // DropTags is s without its tags of names and their content.
