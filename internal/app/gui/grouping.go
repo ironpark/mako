@@ -84,12 +84,64 @@ func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
 // with no sessions, whose groups would not bring it back.
 func (m *model) forgetProject(r fileRoot) { m.forgetProjects([]fileRoot{r}) }
 
-// forgetProjects drops folders from the sidebar.
-func (m *model) forgetProjects(roots []fileRoot) {
+// forgetProjects drops folders from the sidebar. restore keeps them again,
+// and reports whether any was not kept already; it is nil if none was dropped.
+func (m *model) forgetProjects(roots []fileRoot) (restore func() bool) {
+	var gone []keptProject
+	for _, o := range signal.Peek(m.Prefs).Projects {
+		if slices.Contains(roots, o.fileRoot) {
+			gone = append(gone, o)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
 	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = slices.DeleteFunc(slices.Clone(p.Projects), func(o keptProject) bool { return slices.Contains(roots, o.fileRoot) })
 		return p
 	})
+	return func() bool {
+		kept := signal.Peek(m.Prefs).Projects
+		back := slices.DeleteFunc(slices.Clone(gone), func(r keptProject) bool {
+			return slices.ContainsFunc(kept, func(o keptProject) bool { return o.fileRoot == r.fileRoot })
+		})
+		if len(back) == 0 {
+			return false
+		}
+		signal.Update(m.Prefs, func(p prefs) prefs {
+			p.Projects = append(slices.Clone(p.Projects), back...)
+			return p
+		})
+		return true
+	}
+}
+
+// removeSection takes section g, which has no sessions, off the sidebar.
+func (m *model) removeSection(g sessionGroup) {
+	restore := restoreAll(m.forgetProjects(g.Roots), m.dropProjects(g))
+	switch {
+	case restore == nil:
+	case g.Def == nil:
+		m.noteRemoved(restore)
+	default:
+		m.toastRemoved(Tf("Ungrouped %s", groupName(g)), restore)
+	}
+}
+
+// restoreAll calls every one of restores that is not nil, and reports whether
+// any had something to put back; it is nil if they all are.
+func restoreAll(restores ...func() bool) func() bool {
+	restores = slices.DeleteFunc(restores, func(f func() bool) bool { return f == nil })
+	if len(restores) == 0 {
+		return nil
+	}
+	return func() bool {
+		restored := false
+		for _, f := range restores {
+			restored = f() || restored
+		}
+		return restored
+	}
 }
 
 // projectOf is the folder a session's section is for: the main work tree
