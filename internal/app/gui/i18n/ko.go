@@ -3338,5 +3338,9 @@ var catalogKo = gguii18n.Catalog{
 		"Comments %d":                 "코멘트 %d",
 		"Marks %d":                    "표시 %d",
 		"Mark up":                     "표시하기",
+
+		// Copying an image.
+		"Copy image":               "이미지 복사",
+		"Could not copy the image": "이미지를 복사하지 못했습니다",
 	},
 }

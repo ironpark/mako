@@ -46,6 +46,12 @@ type LinkMenuHost interface {
 	LinkMenu(dest string) []ui.MenuEntry
 }
 
+// ImageMenuHost is an optional Host capability that supplies context-menu
+// entries for a picture that is not a link.
+type ImageMenuHost interface {
+	ImageMenu(dest, label string, img Image) []ui.MenuEntry
+}
+
 // Base is a host for a page with nowhere to go: links lead nowhere, no
 // pictures are read, code is plain and folds are forgotten.
 type Base struct{}

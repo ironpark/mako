@@ -68,7 +68,7 @@ func (r *mdRenderer) image(p mdPicture) ggui.Widget {
 		label := cmp.Or(p.alt, "svg")
 		pic := fit(v, ggui.Sz(p.width, p.height), label)
 		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
-			return widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
+			return r.withImageMenu(widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer), p.dest, label, v)
 		}
 		return surface.Widget(pic)
 	}
@@ -89,10 +89,19 @@ func (r *mdRenderer) image(p mdPicture) ggui.Widget {
 		}
 		pic := fit(v, ggui.Sz(p.width, p.height), label)
 		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
-			return widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
+			return r.withImageMenu(widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer), p.dest, label, v)
 		}
 		return surface.Widget(pic)
 	})
+}
+
+// withImageMenu gives w, the picture v, the context menu its host has for it.
+func (r *mdRenderer) withImageMenu(w ggui.Widget, dest, label string, v Image) ggui.Widget {
+	host, ok := r.host.(ImageMenuHost)
+	if !ok {
+		return w
+	}
+	return ui.ContextMenuFunc(w, func() []ui.MenuEntry { return host.ImageMenu(dest, label, v) }).Name(label)
 }
 
 // fit is the picture v at its own size, or want's, no wider than the page.

@@ -449,6 +449,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   held down moves the image. The agent gets a copy with the marks on it,
   the path of the image itself, which is not changed, and each comment
   with its position in the image's pixels.
+- **Copying an image.** On macOS, ⌘C copies the image that is open, and
+  **Copy image** in the menu of a right click copies one in the chat. It is
+  the whole image, with any marks drawn on it, to paste into another app.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.

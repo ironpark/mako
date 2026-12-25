@@ -24,6 +24,7 @@ import (
 func (m *model) showChatImage(node, path string, thumb mdview.Image) {
 	v := m.showMedia(baseName(path), thumb)
 	v.original = thumb.Size
+	v.copy = func() { m.copyImageFile(node, path, nil) }
 	switch {
 	case thumb.SVG != nil:
 		return // live vector AST is already resolution-independent
@@ -58,6 +59,7 @@ func (m *model) showMedia(name string, media mdview.Image) *imageCanvas {
 		zoom:   ggui.State(1.0),
 		failed: ggui.State(false),
 	}
+	v.copy = func() { m.copyMedia(signal.Peek(v.media)) }
 	m.setViewer(v)
 	return v
 }
@@ -159,6 +161,7 @@ type imageCanvas struct {
 	lastTapAt     time.Time
 	dragged       bool
 	env           ggui.Env
+	copy          func() // puts the image on the clipboard
 
 	// annotator, when not nil, draws on the image; see annotator.go.
 	annotator *annotator
@@ -198,6 +201,9 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Shortcut(imageZoomIn, v.zoomIn)
 	dst.Shortcut(imageZoomOut, v.zoomOut)
 	dst.Shortcut(imageZoomReset, v.reset)
+	if v.annotator == nil || signal.Peek(v.annotator.typing) == nil { // else it copies the text
+		dst.Shortcut(imageCopy, v.copyImage)
+	}
 	clip := dst.Clip(r)
 	bounds := ggui.Rct(at, size)
 	switch {
@@ -340,10 +346,11 @@ var (
 	imageZoomIn    = ggui.MustChord("cmd+=")
 	imageZoomOut   = ggui.MustChord("cmd+-")
 	imageZoomReset = ggui.MustChord("cmd+0")
+	imageCopy      = ggui.MustChord("cmd+c")
 
 	// imageViewerChords are the chords an open image takes. ggui would
 	// run the window's shortcut on one as well as the image's.
-	imageViewerChords = append(append([]ggui.Chord{imageZoomIn, imageZoomOut, imageZoomReset}, annotateUndo...), annotateRedo...)
+	imageViewerChords = append(append([]ggui.Chord{imageZoomIn, imageZoomOut, imageZoomReset, imageCopy}, annotateUndo...), annotateRedo...)
 )
 
 // viewerTakes reports whether the image open, if one is, has a shortcut of
@@ -351,6 +358,12 @@ var (
 func (m *model) viewerTakes(chord string) bool {
 	return signal.Peek(m.files.Viewer) != nil &&
 		slices.ContainsFunc(imageViewerChords, func(c ggui.Chord) bool { return sameShortcutChord(c.String(), chord) })
+}
+
+func (v *imageCanvas) copyImage() {
+	if canCopyImages(ggui.CurrentClipboard()) {
+		v.copy()
+	}
 }
 
 func (v *imageCanvas) zoomIn()  { v.scale(1.25, v.rect.Center()) }

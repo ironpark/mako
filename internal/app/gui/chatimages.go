@@ -61,12 +61,13 @@ func chatImageKey(node, path string) string { return node + "\x00" + path }
 // shows it as a thumbnail. One that cannot be read shows its name, or
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
-	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil)
+	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil)
 }
 
 // chatThumb is chatImage opened by show, with what over puts on the picture
-// when it is not nil.
-func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget) ggui.Widget {
+// when it is not nil. marked, when not nil, is what is drawn on the image,
+// which a copy of it has too.
+func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage) ggui.Widget {
 	key := chatImageKey(node, path)
 	if isSVG(path) {
 		key += "\x00" + svgThemeKey(m.svgDrawOptions())
@@ -98,18 +99,7 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 			return thumb
 		}
 		return ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
-			items := []ui.MenuEntry{
-				ui.MenuItem(T("Open"), signal.Action(open)),
-			}
-			if ext := m.pathExternalMenuItems(node, path, false, "", nil, m.toastEditorErr); len(ext) > 0 {
-				items = append(items, ui.MenuSeparator())
-				items = append(items, ext...)
-			}
-			if cp := m.pathCopyMenuItems(node, path, ""); len(cp) > 0 {
-				items = append(items, ui.MenuSeparator())
-				items = append(items, cp...)
-			}
-			return items
+			return m.imageMenu(node, path, open, marked)
 		})
 	})
 }
@@ -150,7 +140,7 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 							return w
 						}
 						return surface.Widget(&markedThumb{child: w, image: a.marks.of(p), tag: markTag(a.marks.of(p))})
-					})
+					}, a.marks.of(p))
 			} else {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),
