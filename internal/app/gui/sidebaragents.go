@@ -347,8 +347,11 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
 	drags := agentDrags{}
+	launches := ggui.Derived(func(read ggui.Read) []string {
+		return m.spaceLaunches(i, read.Get(st.view).Filter)
+	}).WithEqual(slices.Equal)
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels), reveal, drags)
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
@@ -378,13 +381,14 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 		ui.MenuItem(T("Detailed"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = false }) }).Checked(!v.Compact),
 		ui.MenuItem(T("Compact"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = true }) }).Checked(v.Compact))
 	summary := pick(l.by == agentGroupNone, T("List"), T(agentGroupLabels[l.by]))
-	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Name(Tf("View: %s", summary)), 0)
+	// Wide enough for a label and the hint beside it, at any interface scale.
+	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Width(280*signal.Get(m.appearance).scale).Name(Tf("View: %s", summary)), 0)
 	add := ui.Tooltip(ui.ButtonWith(icon("plus").Size(15), func(ggui.UI) { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
 	return widget.Box(widget.Row(
 		widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
 		widget.Spacer(),
-		sort,
+		widget.Shrinkable(sort),
 		view,
 		widget.EmptyBox().Size(1, 14).Fill(skin.Border),
 		add,
@@ -396,7 +400,7 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 func toolFace(glyph, label string) ggui.Widget {
 	face := []ggui.Widget{icon(glyph).Size(13)}
 	if label != "" {
-		face = append(face, widget.Text(label).Size(12).Color(skin.Muted).NoWrap())
+		face = append(face, widget.Shrinkable(widget.Text(label).Size(12).Color(skin.Muted).NoWrap().Ellipsis()))
 	}
 	face = append(face, icon("chevron-down").Size(10).Color(skin.ExtraMuted))
 	return widget.Box(widget.Row(face...).Gap(4).Align(widget.AlignCenter)).Pad(0, 6).Height(26)
@@ -426,40 +430,48 @@ func (m *model) newInScope(l agentList) {
 }
 
 // agentFilter picks the status the agents are of, each but All counting
-// those of the scope.
+// those of the scope. A cell is as wide as its label and count, and the
+// cells share what the row has beyond that; in a sidebar too narrow for
+// them the labels of those that count are cut short, All and the counts
+// kept.
 func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 	cells := make([]ggui.Widget, len(agentFilters))
 	for i, f := range agentFilters {
 		on := f == current
-		face := []ggui.Widget{widget.Text(T(agentFilterLabels[f])).Size(12).Color(pick[color.Color](on, skin.Fg, skin.Muted)).NoWrap()}
+		label := widget.Text(T(agentFilterLabels[f])).Size(12).Color(pick[color.Color](on, skin.Fg, skin.Muted)).NoWrap()
+		face := []ggui.Widget{label}
 		if f != "" {
+			face[0] = widget.Shrinkable(label.Ellipsis())
 			face = append(face, widget.Text(fmt.Sprint(counts[f])).Size(11).Color(pick[color.Color](on, skin.Muted, skin.ExtraMuted)).NoWrap())
 		}
-		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26),
+		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26).Pad(0, 6),
 			func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentFilter = f }) }).Ghost().Pad(0).Radius(6).Name(T(agentFilterLabels[f]))
 		var cell ggui.Widget = btn
 		if on {
 			cell = widget.Box(btn).Fill(skin.Surface3).Radius(6)
 		}
-		cells[i] = widget.Expanded(cell)
+		cells[i] = cell
+		if f != "" {
+			cells[i] = widget.Shrinkable(cell)
+		}
 	}
-	return widget.Box(widget.Box(widget.Row(cells...).Gap(2)).Pad(2).Radius(8).Fill(skin.Surface2)).Pad(0, 8, 6, 8)
+	return widget.Box(widget.Box(widget.Row(cells...).Gap(2).Justify(widget.SpaceBetween)).Pad(2).Radius(8).Fill(skin.Surface2)).Pad(0, 8, 6, 8)
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one. slotLabels are the agent shortcuts' labels, and reveal scrolls to the
-// row being renamed.
-func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
-	if l.shown() == 0 {
+// one, and under them the new sessions' tabs launches. slotLabels are the
+// agent shortcuts' labels, and reveal scrolls to the row being renamed.
+func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
+	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
-	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
+	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.tabInView(m.layout.activeTab(), m.chrome.SidebarPage)
 	looks := m.spaces().Looks
 	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
 	ids := slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) })
-	keys := agentSlotKeys(slotLabels, ids)
-	return agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
+	keys := agentSlotKeys(slotLabels, slices.Concat(ids, launches))
+	rows := agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
 		id := s.GetId()
 		f, moving := foldOf(folds, id)
 		row := agentRow(m, s, key, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
@@ -470,6 +482,10 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *
 		}
 		return row
 	})
+	if len(launches) == 0 {
+		return rows
+	}
+	return widget.Column(rows, launchRows(m, launches, selected, keys, v.Compact, m.selectSession)).Gap(agentRowGap).Stretch()
 }
 
 // agentGroupRows are l's groups, each under a heading but the list's one,

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,5 +121,22 @@ func TestAccountUsageSpecsExpandTheAgentsEnv(t *testing.T) {
 	t.Setenv("MAKO_TEST_USAGE_KEY", "sk-ant-test")
 	if acc := claudeUsage(); !strings.Contains(acc.GetDetail(), "May be billed to ANTHROPIC_API_KEY") {
 		t.Fatalf("a set $MAKO_TEST_USAGE_KEY was not read as a key: %q", acc.GetDetail())
+	}
+}
+
+// An agent turned off in the settings is left out of the account usage, so its
+// program is not run; one turned on, or left unset, is kept.
+func TestAccountUsageSpecsSkipAgentsTurnedOff(t *testing.T) {
+	on, off := true, false
+	var got []string
+	for _, s := range buildAccountUsageSpecs(map[string]agentspec.Agent{
+		"claude": {Enabled: &on},
+		"codex":  {},
+		"agy":    {Enabled: &off},
+	}, false) {
+		got = append(got, s.Name)
+	}
+	if want := []string{"claude", "codex"}; !slices.Equal(got, want) {
+		t.Fatalf("specs = %v, want %v", got, want)
 	}
 }

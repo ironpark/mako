@@ -78,6 +78,7 @@ const (
 	UiSubmit    = "submit"
 	UiDrop      = "drop"
 	UiDoubleTap = "double_tap"
+	UiClose     = "close" // of an agent's block itself, not a node of it
 )
 
 // The codes of the errors the plugin store and plugins' actions return

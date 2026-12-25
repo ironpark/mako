@@ -75,6 +75,133 @@ func TestEachSpaceKeepsItsTabs(t *testing.T) {
 	}
 }
 
+// Each space keeps the project picked in it: moving to a space whose open tab
+// picks its own project, and back, leaves the first's as it was, whether or
+// not a tab of its own could bring it back.
+func TestEachSpaceKeepsItsScope(t *testing.T) {
+	hubKey, idleKey, busyKey := dirKey("n", "/w/hub"), dirKey("n", "/w/idle"), dirKey("n", "/w/busy")
+	setup := func(t *testing.T) (*model, *ggui.Probe) {
+		m, p := workspaceModel(t)
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+			{Id: "hub1", NodeId: "n", Project: "/w/hub"},
+			{Id: "busy1", NodeId: "n", Project: "/w/busy"},
+		})
+		signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+			{ID: "hub", Name: "Hub", Projects: []string{hubKey}},
+			{ID: "work", Name: "Work", Projects: []string{idleKey, busyKey}},
+		}})
+		m.setSpace(1)
+		p.Frame()
+		m.pickScope(scopeKey{Section: hubKey})
+		m.setSpace(2)
+		p.Frame()
+		return m, p
+	}
+	awayAndBack := func(m *model, p *ggui.Probe) {
+		m.setSpace(1)
+		p.Frame()
+		if got := m.scopeIn(1); got.Section != hubKey {
+			t.Fatalf("hub shows %+v picked, want %q", got, hubKey)
+		}
+		m.setSpace(2)
+		p.Frame()
+	}
+	t.Run("a project with no tabs", func(t *testing.T) {
+		m, p := setup(t)
+		want := scopeKey{Section: idleKey}
+		m.pickScope(want)
+		awayAndBack(m, p)
+		if got := m.scopeIn(2); got != want {
+			t.Fatalf("back in the space, %+v is picked, want %+v", got, want)
+		}
+	})
+	t.Run("no project, beside an open tab", func(t *testing.T) {
+		m, p := setup(t)
+		m.selectSession("busy1")
+		awayAndBack(m, p)
+		if got := m.scopeIn(2); got != (scopeKey{}) {
+			t.Fatalf("back in the space, %+v is picked, want none", got)
+		}
+	})
+}
+
+// The window started again picks, in each space, the project or folder picked
+// there last, in the space's own window too, though no tab of it is open to
+// pick it. That window opened again picks it as well.
+func TestScopesCarryOver(t *testing.T) {
+	m, p := workspaceModel(t)
+	idle := dirKey("n", "/w/idle")
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+		{ID: "hub", Name: "Hub"},
+		{ID: "work", Name: "Work", Projects: []string{idle}},
+	}})
+	m.setSpace(2)
+	p.Frame()
+	m.pickScope(scopeKey{Section: idle})
+	m.setSpace(1)
+	folder := scopeKey{Section: "pj", Root: "github.com/acme/api"}
+	sw := m.openSpaceWindow("hub")
+	m.spaceWindowPickScope(sw, folder)
+	if got := m.scopeIn(1); got != (scopeKey{}) {
+		t.Fatalf("a pick in the space's own window picked %+v in the main one", got)
+	}
+	m.closeSpaceWindow("hub")
+	if got := signal.Peek(m.openSpaceWindow("hub").scope); got != folder {
+		t.Fatalf("the space's window opened again picks %+v, want %+v", got, folder)
+	}
+	m.writeWorkspace()
+	m.ws.writer.wait()
+
+	again := newModel(config.Default(), "")
+	again.post = func(func()) {}
+	p2 := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+	p2.Setup(func() { setupWorkspace(again) })
+	defer func() { p2.Close(); again.shutdown() }()
+	p2.Frame()
+	if got, want := again.scopeIn(2), (scopeKey{Section: idle}); got != want {
+		t.Fatalf("started again, %+v is picked in the space, want %+v", got, want)
+	}
+	if got := again.scopeIn(1); got != folder {
+		t.Fatalf("started again, %+v is picked in the other space, want %+v", got, folder)
+	}
+	if got := again.scopeIn(0); got != (scopeKey{}) {
+		t.Fatalf("started again, %+v is picked in the space none was picked in", got)
+	}
+}
+
+// A session selected with no project picked leaves every agent listed, and so
+// does the window started again.
+func TestNoScopeCarriesOver(t *testing.T) {
+	m, p := workspaceModel(t)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "a1", NodeId: "n", Project: "/w/a"},
+		{Id: "b1", NodeId: "n", Project: "/w/b"},
+	})
+	p.Frame()
+	m.selectSession("a1")
+	m.selectSession("b1")
+	if got := m.scopeIn(0); got != (scopeKey{}) {
+		t.Fatalf("a session selected picked %+v", got)
+	}
+	sw := m.openSpaceWindow(allSpaceID)
+	m.spaceWindowSelectSession(sw, "a1")
+	if got := signal.Peek(sw.scope); got != (scopeKey{}) {
+		t.Fatalf("a session selected in the space's own window picked %+v", got)
+	}
+	m.writeWorkspace()
+	m.ws.writer.wait()
+
+	again := newModel(config.Default(), "")
+	again.post = func(func()) {}
+	p2 := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+	p2.Setup(func() { setupWorkspace(again) })
+	defer func() { p2.Close(); again.shutdown() }()
+	p2.Frame()
+	if got := again.scopeIn(0); got != (scopeKey{}) {
+		t.Fatalf("started again, %+v is picked, want none", got)
+	}
+}
+
 // The daemon's workspace is taken up, spaces and panes, but for tabs that
 // cannot come back; taking it up is no edit of the window's.
 func TestTheDaemonsWorkspaceIsTakenUp(t *testing.T) {
@@ -269,6 +396,7 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{dir}; return p })
 	m.ws.contexts[allSpaceID] = projectContext(dirKey("n1", "/src/api"))
 	m.ws.contexts["w1"] = projectContext(dirKey("n1", "/gone"))
+	m.pickScopes(nil)
 	merged := project{ID: "pj", Name: "both", Roots: []projectRoot{
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/api"}}},
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/web"}}},
@@ -282,6 +410,9 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	m.takeWorkspace(&protocol.Workspace{State: stateOf(t, doc)})
 	if got := m.ws.contexts[allSpaceID]; got != projectContext("pj") {
 		t.Fatalf("the context followed to %q", got)
+	}
+	if got := m.chrome.scopeOf(allSpaceID); got != (scopeKey{Section: "pj"}) {
+		t.Fatalf("the project picked followed to %+v", got)
 	}
 	if got := m.ws.contexts["w1"]; got != "" {
 		t.Fatalf("a context of nothing is %q", got)
