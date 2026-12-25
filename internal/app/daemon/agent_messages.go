@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -98,7 +99,7 @@ var openerQuotes = [][2]string{{`"`, `"`}, {"“", "”"}, {"'", "'"}, {"‘", "
 // rename. Only a quoted name that a period, colon or line break ends is taken
 // for an opener: anything else may be part of what the message says.
 func trimSenderOpener(text string, names []string) string {
-	rest, ok := cutPrefixFold(strings.TrimSpace(text), "from ")
+	rest, ok := cutPrefixFold(strings.TrimLeftFunc(text, unicode.IsSpace), "from ")
 	if !ok {
 		return text
 	}
@@ -117,16 +118,41 @@ func trimSenderOpener(text string, names []string) string {
 			if !ok {
 				continue
 			}
-			body := strings.TrimLeft(after, ".:")
-			trimmed := strings.TrimSpace(body)
-			ended := body != after || strings.HasPrefix(strings.TrimLeft(body, " \t\r"), "\n")
-			if !ended || trimmed == "" || !strings.ContainsAny(body[:1], " \t\r\n") {
-				return text
+			if body, ok := cutOpenerEnd(after); ok {
+				return body
 			}
-			return trimmed
+			return text
 		}
 	}
 	return text
+}
+
+// cutOpenerEnd is what follows an opener that a period or colon with space
+// after it, or a line break, ends. The body is as written, the indentation of
+// its first line included; ok is false when the opener goes on, or is all.
+func cutOpenerEnd(s string) (body string, ok bool) {
+	marked := strings.HasPrefix(s, ".") || strings.HasPrefix(s, ":")
+	if marked {
+		s = s[1:]
+	}
+	if strings.TrimSpace(s) == "" {
+		return "", false
+	}
+	line, rest, _ := strings.Cut(s, "\n")
+	if strings.TrimSpace(line) != "" {
+		body = strings.TrimLeft(line, " \t")
+		if !marked || body == line {
+			return "", false
+		}
+		return s[len(line)-len(body):], true
+	}
+	for {
+		line, after, _ := strings.Cut(rest, "\n")
+		if strings.TrimSpace(line) != "" {
+			return rest, true
+		}
+		rest = after
+	}
 }
 
 // cutPrefixFold is strings.CutPrefix, ignoring case.

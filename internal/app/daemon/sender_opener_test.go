@@ -12,12 +12,16 @@ func TestTrimSenderOpener(t *testing.T) {
 		{`From session "Fix the parser": the tests pass.`, "the tests pass."},
 		{"from agent “fix the parser”:\n\n- one\n- two", "- one\n- two"},
 		{"From **Parser docs**\nDone.", "Done."},
+		// The rest is as written, down to its spacing.
+		{"From \"Fix the parser\":\r\n\n    if ok {\n        return\n    }\n", "    if ok {\n        return\n    }\n"},
 		{`From "Say "hi"". Done.`, "Done."},
 		// Another's name, or words the message needs, stay.
 		{`From "Release notes". Copy the intro.`, `From "Release notes". Copy the intro.`},
 		{`From "Fix the parser" I learned two things.`, `From "Fix the parser" I learned two things.`},
 		{`From "Fix the parser", take the first commit.`, `From "Fix the parser", take the first commit.`},
 		{`From "Fix the parser".go, line 3`, `From "Fix the parser".go, line 3`},
+		{`From "Fix the parser"... I learned two things.`, `From "Fix the parser"... I learned two things.`},
+		{`From "Fix the parser".. /old`, `From "Fix the parser".. /old`},
 		{`From Fix the parser: done`, `From Fix the parser: done`},
 		{`Done. From "Fix the parser".`, `Done. From "Fix the parser".`},
 		{`From "Fix the parser".`, `From "Fix the parser".`},
@@ -35,7 +39,7 @@ func FuzzTrimSenderOpener(f *testing.F) {
 	f.Add("from session “ı”:\nx", "İ")
 	f.Fuzz(func(t *testing.T, text, name string) {
 		got := trimSenderOpener(text, []string{name})
-		if !strings.HasSuffix(strings.TrimSpace(text), strings.TrimSpace(got)) {
+		if !strings.HasSuffix(text, got) {
 			t.Fatalf("%q became %q", text, got)
 		}
 		if strings.TrimSpace(text) != "" && strings.TrimSpace(got) == "" {
