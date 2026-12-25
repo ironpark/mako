@@ -11,8 +11,9 @@ import (
 )
 
 // The agents by number: ⌘1 through ⌘9 go to the agents the sidebar lists,
-// counted from its top as it is sorted, grouped and filtered, and each row
-// says the shortcut that goes to it.
+// counted from its top as it is sorted, grouped and filtered, then to the new
+// sessions under them (launchrows.go), and each row says the shortcut that
+// goes to it.
 
 const (
 	agentSlots      = 9
@@ -101,9 +102,21 @@ func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
 	return m.spaceWindowAgents(st, sw, idx).ids()
 }
 
+// slotTabs are what the main window's numbers go to: the agents its sidebar
+// lists, then the new sessions under them.
+func (m *model) slotTabs() []string {
+	filter := signal.Get(newSidebarState(m).view).Filter
+	return append(m.listedAgents(), m.spaceLaunches(m.spaces().Space, filter)...)
+}
+
+// spaceWindowSlotTabs is slotTabs of Space window sw.
+func (m *model) spaceWindowSlotTabs(sw *spaceWindowState) []string {
+	return append(m.listedSpaceWindowAgents(sw), m.spaceWindowLaunches(sw)...)
+}
+
 // goToAgent shows the agent of slot in the main window, ready to type to.
 func (m *model) goToAgent(slot int) {
-	ids := signal.Untrack(m.listedAgents)
+	ids := signal.Untrack(m.slotTabs)
 	if id, ok := agentAtSlot(ids, slot); ok {
 		m.selectSession(id)
 		m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
@@ -112,7 +125,7 @@ func (m *model) goToAgent(slot int) {
 
 // goToAgentInSpaceWindow is goToAgent in Space window sw, by its own list.
 func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot int) {
-	ids := signal.Untrack(func() []string { return m.listedSpaceWindowAgents(sw) })
+	ids := signal.Untrack(func() []string { return m.spaceWindowSlotTabs(sw) })
 	if id, ok := agentAtSlot(ids, slot); ok {
 		m.spaceWindowSelectSession(sw, id)
 		m.requestPaneKeyboardFocus(owner, sw.peekLayoutKey(), signal.Peek(sw.focusGroup))

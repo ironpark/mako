@@ -454,7 +454,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   from a file's or a diff's tab at its line.
 - **Agents by number.** ⌘1 to ⌘9 (Ctrl on Linux and Windows) go to the
   agents in the sidebar's list, counted from the top as it is sorted,
-  grouped and filtered; each row shows its shortcut. Drag a row up or down
+  grouped and filtered; each row shows its shortcut. A new session not
+  started yet is listed under them, with the number after theirs, while the
+  list shows All. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
   back to another. Change the keys in **Settings ▸ Shortcuts**.

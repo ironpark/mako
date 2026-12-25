@@ -347,8 +347,11 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
 	drags := agentDrags{}
+	launches := ggui.Derived(func(read ggui.Read) []string {
+		return m.spaceLaunches(i, read.Get(st.view).Filter)
+	}).WithEqual(slices.Equal)
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(st.slotLabels), reveal, drags)
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
@@ -447,10 +450,10 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one. slotLabels are the agent shortcuts' labels, and reveal scrolls to the
-// row being renamed.
-func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
-	if l.shown() == 0 {
+// one, and under them the new sessions' tabs launches. slotLabels are the
+// agent shortcuts' labels, and reveal scrolls to the row being renamed.
+func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
+	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
 	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
@@ -458,8 +461,8 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *
 	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
 	ids := slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) })
-	keys := agentSlotKeys(slotLabels, ids)
-	return agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
+	keys := agentSlotKeys(slotLabels, slices.Concat(ids, launches))
+	rows := agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
 		id := s.GetId()
 		f, moving := foldOf(folds, id)
 		row := agentRow(m, s, key, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
@@ -470,6 +473,10 @@ func agentRows(m *model, v agentView, l agentList, slotLabels []string, reveal *
 		}
 		return row
 	})
+	if len(launches) == 0 {
+		return rows
+	}
+	return widget.Column(rows, launchRows(m, launches, selected, keys, v.Compact, m.selectSession)).Gap(agentRowGap).Stretch()
 }
 
 // agentGroupRows are l's groups, each under a heading but the list's one,

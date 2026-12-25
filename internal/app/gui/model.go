@@ -372,6 +372,7 @@ func prettyPath(dir string) string {
 
 // selectSession shows a session: in the pane that has it as a tab, or as a
 // new tab of the current pane, attaching its terminal if it is not already.
+// A new session's tab, not started yet, is shown among the tabs it is with.
 func (m *model) selectSession(id string) {
 	if id == "" {
 		return
@@ -380,6 +381,11 @@ func (m *model) selectSession(id string) {
 	// sidebar's active project follows the tab shown.
 	if s, ok := m.session(id); ok {
 		m.showContext(s)
+	} else if space := m.spacesNow().spaceID(m.spacesNow().Space); isLaunchTab(id) {
+		if ctx, ok := m.launchContext(space, id); ok {
+			m.ws.contexts[space] = ctx
+			m.showLayout(layoutKey(space, ctx))
+		}
 	}
 	m.showTab(id)
 }
