@@ -53,7 +53,7 @@ func window(m *model) ggui.Widget {
 	m.followRename()
 	// The side panels slide open and closed beside the workspace, as the
 	// window's layout document places them (winview.go).
-	main := windowView(m)
+	main := newSpaceWheelArea(m, windowView(m))
 	return trackWindowKeyFocus(m, "", widget.Stack(
 		m.withWindowShaders(backdropped(m, windowBackdrop, main, ggui.Const(false))),
 		// Outside the document, so that no layout hides it.
