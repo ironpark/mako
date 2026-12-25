@@ -227,7 +227,7 @@ func (wm *webManager) panelHasKeys() bool {
 	}
 	for _, tabs := range []map[string]*webTab{wm.panelTabs, wm.blockTabs} {
 		for _, wt := range tabs {
-			if wt.Ctrl != nil && signal.Peek(wt.Ctrl.Focused()) {
+			if wt.Ctrl != nil && !wt.Ctrl.Closed() && signal.Peek(wt.Ctrl.Focused()) {
 				return true
 			}
 		}
