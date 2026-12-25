@@ -28,7 +28,7 @@ type stackTabDrag struct {
 // stackTabs draws a KindStack's tab strip identically to panelTabs when idle,
 // while letting the user drag any tab to reorder it within the stack, move it
 // to another stack, or drag it onto a stack's body to split top/bottom.
-// Third-party plugin tabs get a compact package glyph before the label, and
+// Third-party plugin tabs get their own compact glyph before the label, and
 // each tab carries a right-click context menu.
 func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ui.MenuEntry) ggui.Widget {
 	return ggui.View(chosen, func(current int) ggui.Widget {
@@ -42,7 +42,7 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			}
 			var content []ggui.Widget
 			if isThirdPartyPluginBlock(m, child.Block) {
-				content = append(content, icon("package").Size(12).Color(fg))
+				content = append(content, pluginIcon(blockIconName(m, child.Block)).Size(12).Color(fg))
 			}
 			if glyph := tabGlyph(child.Block, i == current); glyph != nil {
 				content = append(content, glyph)
@@ -269,14 +269,20 @@ func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock
 		m.tellWindowDoc(err)
 		return
 	}
-	body, err := json.Marshal(next)
+	saved := m.layout.arrange(next)
+	body, err := json.Marshal(saved)
 	if err != nil {
 		return
 	}
 	m.setWindowLayout(docName, body)
 	if m.spacesNow().shownLayoutName() == docName {
 		if st := m.layout.peekStage(); st == nil || st.GetDocument() != docName {
+			was := m.layout.peekWinDoc()
 			m.showWindowLayout(winSource{body: string(body)})
+			if saved != next && m.layout.peekWinDoc() == was {
+				// Agents' blocks may move with the document saved the same.
+				m.drawWindowDoc(saved)
+			}
 		}
 	}
 	if revealBlock != "" {
@@ -331,7 +337,7 @@ func (m *model) closeLayoutBlock(id string) {
 	if id == "" {
 		return
 	}
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	var closedBlock string
 	if n := doc.Node(id); n != nil {
 		closedBlock = n.Block
@@ -353,7 +359,7 @@ func (m *model) closeLayoutBlock(id string) {
 // Bare panel blocks (fromStackID == "" or toStackID naming a KindBlock) are
 // wrapped in a stack lazily before moving.
 func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetIndex int) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	next := doc.Clone()
 	m.syncStackActives(next)
 
@@ -420,7 +426,7 @@ func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetInd
 // above or below targetStackID inside a vertical column with a draggable
 // horizontal resize divider. Bare panel blocks are lazily wrapped in a stack.
 func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, above bool) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	next := doc.Clone()
 	m.syncStackActives(next)
 

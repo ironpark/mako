@@ -390,7 +390,7 @@ func TestSessionBrowserPersistsAcrossTerminalAndChatSwitch(t *testing.T) {
 	wt := m.layout.webTab(nav.TabID)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, sessionView(m, sessID, 1))
+		return ggui.Provide(ggui.ReducedMotionKey, true, sessionView(m, sessID, 1, takesKeys))
 	}, ggui.Sz(1200, 620))
 	t.Cleanup(func() {
 		p.Close()

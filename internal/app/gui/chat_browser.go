@@ -117,8 +117,9 @@ func newSessionBrowserState() *sessionBrowserState {
 }
 
 // sessionInlineWebTabs returns the live agent-owned browser tabs for sessionID
-// that are NOT currently mounted as top-level workspace tabs (so a single
-// WebViewController is never painted in two slots at once).
+// that are NOT currently mounted as top-level workspace tabs, nor shown in one
+// of its blocks (so a single WebViewController is never painted in two slots
+// at once).
 func (m *model) sessionInlineWebTabs(sessionID string, wtabs map[string]webTabInfo, workspaceTabs []string) []webTabInfo {
 	if sessionID == "" || len(wtabs) == 0 {
 		return nil
@@ -128,7 +129,7 @@ func (m *model) sessionInlineWebTabs(sessionID string, wtabs map[string]webTabIn
 		if info.Kind != webTabAgentVerify || info.OwnerSession != sessionID {
 			continue
 		}
-		if slices.Contains(workspaceTabs, id) {
+		if slices.Contains(workspaceTabs, id) || m.blockShowingWebTab(id) != "" {
 			continue
 		}
 		if wt := m.layout.webTab(id); wt == nil || wt.Ctrl == nil || wt.Ctrl.Closed() {

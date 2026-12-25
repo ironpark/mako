@@ -238,7 +238,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		fontLoader:    newFontLoader(),
 		settings:      newSettingsState(cfg),
 		overlays:      newOverlayState(),
-		chrome:        newChromeState(prefsSig, p.SidebarSplit),
+		chrome:        newChromeState(prefsSig, p.SidebarSplit, p.SidebarMenu),
 		pickers:       newPickerState(),
 		ext:           newExtState(cfg),
 		plugins:       newPluginsState(),
@@ -282,6 +282,10 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
+	m.chrome.Scope = ggui.Combine(m.spaceSet, m.chrome.scopes, func(p spaceSet, scopes map[string]scopeKey) sidebarScope {
+		id := p.spaceID(p.Space)
+		return sidebarScope{Space: id, scopeKey: scopes[id]}
+	})
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
@@ -375,6 +379,7 @@ func prettyPath(dir string) string {
 
 // selectSession shows a session: in the pane that has it as a tab, or as a
 // new tab of the current pane, attaching its terminal if it is not already.
+// A new session's tab, not started yet, is shown among the tabs it is with.
 func (m *model) selectSession(id string) {
 	if id == "" {
 		return
@@ -383,6 +388,11 @@ func (m *model) selectSession(id string) {
 	// sidebar's active project follows the tab shown.
 	if s, ok := m.session(id); ok {
 		m.showContext(s)
+	} else if space := m.spacesNow().spaceID(m.spacesNow().Space); isLaunchTab(id) {
+		if ctx, ok := m.launchContext(space, id); ok {
+			m.ws.contexts[space] = ctx
+			m.showLayout(layoutKey(space, ctx))
+		}
 	}
 	m.showTab(id)
 }

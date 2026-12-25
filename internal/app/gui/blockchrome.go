@@ -62,6 +62,26 @@ func isThirdPartyPluginBlock(m *model, blockName string) bool {
 	return !m.isBundledPlugin(pid)
 }
 
+// blockIconName is the icon a plugin's block declares, "package" when it
+// declares none or isn't listed yet.
+func blockIconName(m *model, blockName string) string {
+	if def, ok := m.layout.blocks.lookup(blockName); ok && def.Icon != "" {
+		return def.Icon
+	}
+	return "package"
+}
+
+// pluginIconName is the icon of the plugin's first block that declares one,
+// "package" when none does.
+func pluginIconName(m *model, pluginID string) string {
+	for _, b := range m.pluginOf(pluginID).GetBlocks() {
+		if b.GetIcon() != "" {
+			return b.GetIcon()
+		}
+	}
+	return "package"
+}
+
 // blockLabel returns the display title for a block node. Reactive when
 // def.Label reads model state.
 func blockLabel(m *model, def *blockDef, blockName string) string {
