@@ -111,6 +111,7 @@ type webTab struct {
 	allowCert map[string]bool // hosts explicitly accepted once on this tab
 	closedCh  chan struct{}
 	closeOnce sync.Once
+	unwatch   ggui.Cleanup // ends watchPageFocus
 }
 
 func (wt *webTab) close() {
@@ -123,6 +124,9 @@ func (wt *webTab) close() {
 		}
 		if wt.Ctrl != nil {
 			wt.Ctrl.Close()
+		}
+		if wt.unwatch != nil {
+			wt.unwatch()
 		}
 		if wt.OwnedProxy && wt.Proxy != nil {
 			_ = wt.Proxy.Close()
@@ -173,6 +177,9 @@ type webManager struct {
 	// embeds are the agents' blocks that hold each agent browser tab, by the
 	// tab's ID (see blockShowingWebTab).
 	embeds *ggui.StateValue[map[string][]string]
+
+	// scope is the app's, for what lasts longer than the view of a page.
+	scope ggui.Scope
 
 	writer *fileWriter
 	now    func() time.Time // optional clock override for tests
@@ -226,6 +233,31 @@ func (wm *webManager) panelHasKeys() bool {
 		}
 	}
 	return false
+}
+
+// watchPageFocus has the shortcuts follow the keyboard into the page of wt,
+// shown outside the panes, and out of it; see takesUndoClose. The page
+// outlives the view showing it, and loses the keyboard only after that has
+// gone, so the watch is the app's and not the view's.
+func (m *model) watchPageFocus(wt *webTab) {
+	if m.web.scope.IsZero() {
+		return
+	}
+	m.web.scope.Run(func() {
+		had := false
+		stop := signal.Watch(wt.Ctrl.Focused(), func(has bool) {
+			if has != had {
+				had = has
+				m.syncShortcuts()
+			}
+		})
+		wt.unwatch = func() {
+			stop()
+			if had { // closed with the keyboard in it
+				m.syncShortcuts()
+			}
+		}
+	})
 }
 
 func (wm *webManager) closeAll() {

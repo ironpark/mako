@@ -287,3 +287,46 @@ func TestUndoCloseLeavesTypingAndWebPagesTheirUndo(t *testing.T) {
 		t.Fatal("a key sequence brought the session back over a web page")
 	}
 }
+
+// A plugin's page, such as a canvas, undoes its own changes while it has the
+// keyboard, and gives the shortcut back once it has not, or closes.
+func TestUndoCloseLeavesAPluginsPageItsUndo(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	wt := m.ensureBlockBrowserTab("plugin:canvas/web", "plugin:canvas/web", "", "http://localhost:4173")
+	if wt == nil {
+		t.Fatal("no page")
+	}
+	t.Cleanup(m.web.closeAll)
+	focused := wt.Ctrl.Focused().(*ggui.StateValue[bool])
+	bound := func() bool {
+		p.Frame()
+		return shortcutStateOf(m).registered[reopenSessionAction] != ""
+	}
+
+	killAndWait(t, m, p, "s1")
+	if !bound() {
+		t.Fatal("not bound with a session closed")
+	}
+	p.Post(func() { signal.Set(focused, true) })
+	if p.Frame(); bound() {
+		t.Fatal("bound while the page has the keyboard")
+	}
+	pressUndoClose(p)
+	if p.Frame(); len(fd.resumed()) != 0 || len(m.sessions.closed) != 1 {
+		t.Fatal("undo in the page brought the session back")
+	}
+	p.Post(func() { signal.Set(focused, false) })
+	if p.Frame(); !bound() {
+		t.Fatal("not bound again once the page lost the keyboard")
+	}
+	p.Post(func() { signal.Set(focused, true) })
+	if p.Frame(); bound() {
+		t.Fatal("bound while the page has the keyboard again")
+	}
+	p.Post(wt.close)
+	if p.Frame(); !bound() {
+		t.Fatal("not bound again once the page closed")
+	}
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
+}
