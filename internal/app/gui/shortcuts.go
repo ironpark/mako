@@ -1305,7 +1305,7 @@ func (m *model) shortcutAction(id string) func() {
 	case "toggle_sidebar":
 		return func() { signal.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
-		return func() { signal.Toggle(m.chrome.DetailsOpen) }
+		return m.toggleDetailsByKey
 	case "toggle_pane_zoom":
 		return m.toggleCurrentPaneZoom
 	case "open_settings":
