@@ -384,6 +384,7 @@ type spaceSwipe struct {
 	drag     float64   // where the fingers have the list, while active
 	active   bool      // a gesture is moving the list
 	vertical bool      // the gesture began down the list, and scrolls it
+	lifted   float64   // how far across a gesture all in its lift's frame went, until that is judged
 	last     time.Time // the latest scroll
 	width    float64   // the list's, as last painted
 	commit   int       // a move made, for the list to come in at the next paint
@@ -426,16 +427,30 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 		return false
 	case ggui.ScrollPhaseBegan:
 		s.vertical = false
-	case ggui.ScrollPhaseNone, ggui.ScrollPhaseEnded:
+	case ggui.ScrollPhaseNone:
 		if gap {
 			s.vertical = false
 		}
+	case ggui.ScrollPhaseEnded:
+		if s.lifted != 0 {
+			// The way down of a slanted gesture, which comes after its way
+			// across: one more down than across scrolls the list.
+			down := math.Abs(d.Y) >= s.lifted
+			s.lifted = 0
+			if down {
+				s.active, s.drag = false, 0
+			}
+			return !down
+		}
+		// The next gesture may begin in this frame too, and not say so.
+		defer func() { s.vertical = false }()
 	}
 	if !s.active && (s.vertical || math.Abs(d.X) <= math.Abs(d.Y)) {
 		s.vertical = s.vertical || d != (ggui.Point{})
 		return false // scrolling the list
 	}
-	if !s.active {
+	begins := !s.active
+	if begins {
 		s.active = true
 		signal.Set(s.moving, true)
 		s.drag = s.settle.Value(ggui.FrameTime())
@@ -454,7 +469,17 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 	s.drag += step
 	// A frame's scrolls come as one, in the phase of the last: after a slow
 	// frame the lift brings the movement before it, even all of the swipe.
-	if phase == ggui.ScrollPhaseEnded {
+	switch {
+	case phase != ggui.ScrollPhaseEnded:
+	case begins:
+		s.lifted = math.Abs(d.X)
+		s.post(func() {
+			s.lifted = 0
+			if s.active {
+				s.release()
+			}
+		})
+	default:
 		s.release()
 	}
 	return true
