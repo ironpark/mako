@@ -51,6 +51,7 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 	d.Spaces = diffEntities(p.GetSpaces(), n.GetSpaces(), func(id string, ps, ns *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
 		return diffSpace(cur, id, ps, ns)
 	}, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{DeletedAt: mark()} })
+	settleReferences(cur, p, n, d)
 	rankEntities(p.GetSpaces(), n.GetSpaces(), cur.GetSpaces(), (*protocol.SpaceEntry).GetRank, func(id, rank string) {
 		entry(&d.Spaces, id, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} }).Rank = &protocol.StringReg{Value: rank}
 	})
@@ -173,6 +174,69 @@ func diffSpace(cur *protocol.WorkspaceState, id string, p, n *protocol.SpaceEntr
 		e.CreatedAt = mark()
 	}
 	return e, proto.Size(e) > 0
+}
+
+// settleReferences keeps in d a project deleted and created again in one
+// space. While it is deleted the spaces of cur keep listing it unseen, and
+// the window may have moved its section, or created a space again as it was
+// before the move, without a removal from the others.
+func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
+	edit := func(space string) *protocol.SpaceEntry {
+		return entry(&d.Spaces, space, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} })
+	}
+	holds := func(space, id string) bool {
+		return slices.Contains(Members(cur.GetSpaces()[space].GetProjects()), id)
+	}
+	// A space created again does not take a project still deleted from the
+	// space that has it by now.
+	for sid, sp := range n.GetSpaces() {
+		if p.GetSpaces()[sid] != nil || !deletedSpace(cur, sid) {
+			continue
+		}
+		for id := range sp.GetProjects() {
+			if n.GetProjects()[id] != nil || !deletedProject(cur, id) {
+				continue
+			}
+			for other := range n.GetSpaces() {
+				if other != sid && !deletedSpace(cur, other) && holds(other, id) {
+					put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
+				}
+			}
+		}
+	}
+	for id := range n.GetProjects() {
+		if p.GetProjects()[id] != nil || !deletedProject(cur, id) {
+			continue
+		}
+		var holders []string
+		claimed := false
+		for sid, sp := range n.GetSpaces() {
+			if _, ok := sp.GetProjects()[id]; ok {
+				claimed = true
+			} else if holds(sid, id) {
+				holders = append(holders, sid)
+			}
+		}
+		if !claimed && len(holders) > 0 {
+			// Where it was moved last.
+			added := func(sid string) crdt.HLC { return hlc(cur.GetSpaces()[sid].GetProjects()[id].GetAddedAt()) }
+			last := slices.MaxFunc(holders, func(a, b string) int {
+				return cmp.Or(crdt.Compare(added(a), added(b), id), cmp.Compare(b, a))
+			})
+			holders = slices.DeleteFunc(holders, func(sid string) bool { return sid == last })
+		}
+		for _, sid := range holders {
+			put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
+		}
+		if !claimed {
+			continue
+		}
+		for sid, sp := range n.GetSpaces() {
+			if _, ok := sp.GetHidden()[id]; !ok && slices.Contains(Members(cur.GetSpaces()[sid].GetHidden()), id) {
+				put(&edit(sid).Hidden, id, &protocol.ElementMeta{RemovedAt: mark()})
+			}
+		}
+	}
 }
 
 func diffProject(cur *protocol.WorkspaceState, id string, p, n *protocol.ProjectEntry) (*protocol.ProjectEntry, bool) {

@@ -81,9 +81,13 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 			remove()
 			return
 		}
+		body := T("Its folders leave the sidebar, and these sessions end, their output lost:")
+		if projects := projectNames(o.Groups); projects != "" {
+			body = Tf("Its folders leave the sidebar, %s is ungrouped, and these sessions end, their output lost:", projects)
+		}
 		m.askConfirm(confirmation{
 			Title:  Tf("Remove %s from the sidebar?", name),
-			Body:   T("Its folders leave the sidebar, and these sessions end, their output lost:") + "\n" + sessionList(m, ids),
+			Body:   body + "\n" + sessionList(m, ids),
 			Action: T("Remove"), Run: remove,
 		})
 	})}
@@ -100,29 +104,49 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 }
 
 // removeOwner takes an owner's sections, groups, off the sidebar, the
-// projects among them ungrouped, ending the sessions ids in them.
+// projects among them ungrouped, with a notice of it, ending the sessions ids
+// in them.
 func (m *model) removeOwner(ids []string, groups []sessionGroup) {
 	var roots []fileRoot
 	for _, g := range groups {
 		roots = append(roots, g.Roots...)
 	}
-	regroup, keep := m.dropProjects(groups...), m.forgetProjects(roots)
-	ended, undone := false, false
+	restore := restoreAll(m.forgetProjects(roots), m.dropProjects(groups...))
+	if restore == nil && len(ids) == 0 {
+		return
+	}
+	ended, undone, gen := false, false, m.link.generation()
 	// A poll before the sessions are gone keeps their folders again.
 	m.killAll(ids, killAsked, func() {
 		ended = true
-		if !undone {
+		if !undone && m.link.generation() == gen { // else they are another daemon's by now
 			m.forgetProjects(roots)
 		}
 	})
-	// Noted after the sessions, so the folders are the first to come back.
-	m.noteRemoved(func() bool {
+	putBack := func() bool {
 		undone = true
-		kept := keep()
+		restored := restore != nil && restore()
 		// Until the sessions have ended this keeps their folders from
 		// leaving, though a poll may have kept them again already.
-		return regroup() || kept || !ended
-	})
+		return restored || !ended
+	}
+	// Noted after the sessions, so the folders are the first to come back.
+	if projects := projectNames(groups); projects != "" {
+		m.toastRemoved(Tf("Ungrouped %s", projects), putBack)
+	} else {
+		m.noteRemoved(putBack)
+	}
+}
+
+// projectNames names the projects among groups; "" for none.
+func projectNames(groups []sessionGroup) string {
+	var names []string
+	for _, g := range groups {
+		if g.Def != nil {
+			names = append(names, groupName(g))
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // sessionList names sessions a line each, by title and where they run,

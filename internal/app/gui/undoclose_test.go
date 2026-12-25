@@ -540,3 +540,53 @@ func TestUndoCloseOfAFolderLeavesTheTerminalItsKey(t *testing.T) {
 		t.Fatal("the folder's turn after the session's ended it")
 	}
 }
+
+// A clone brought back joins the root its repository has by then.
+func TestUndoOfAProjectJoinsItsRepositorysRoot(t *testing.T) {
+	m, p, _ := undoCloseRig(t)
+	a, b := fileRoot{Node: "n1", Path: "/r"}, fileRoot{Node: "n2", Path: "/r"}
+	clones := func(at ...fileRoot) []project {
+		return []project{{ID: "p", Roots: []projectRoot{{Remote: "h/o/r", Locations: at}}}}
+	}
+	signal.Set(m.Spaces, spaceList{Projects: clones(a, b)})
+	m.ungroup(projectGroup(m.projectsNow()[0], nil))
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Projects = clones(a); return l })
+	pressUndoClose(p)
+	if got := m.projectsNow(); len(got) != 1 || len(got[0].Roots) != 1 || !slices.Equal(got[0].locations(), []fileRoot{a, b}) {
+		t.Fatalf("came back as %+v", got)
+	}
+	if pl := placeIn(m.projectsNow(), "n3", "/new", "/new", "h/o/r"); pl.At != 0 || !pl.Join {
+		t.Fatalf("a new clone goes to %+v", pl)
+	}
+}
+
+// An owner's sessions that end after the window went to another daemon leave
+// that one's folders alone.
+func TestRemovedOwnerLeavesTheNextDaemonsFolders(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1")
+	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
+	keep := func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p }) }
+	keep()
+	m.removeOwner([]string{"s1"}, []sessionGroup{{Roots: []fileRoot{kept.fileRoot}}})
+	m.link.hangUp()
+	keep()
+	// The answer to the kill comes while these are drawn.
+	for range 30 {
+		p.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := signal.Peek(m.Prefs).Projects; !slices.Equal(got, []keptProject{kept}) {
+		t.Fatalf("folders %v", got)
+	}
+}
+
+// Taking off what the sidebar does not keep leaves nothing to undo.
+func TestRemovingNothingIsNotUndone(t *testing.T) {
+	m, _, _ := undoCloseRig(t)
+	g := sessionGroup{Roots: folderRoot("/w/web").Locations}
+	m.removeSection(g)
+	m.removeOwner(nil, []sessionGroup{g})
+	if m.takesUndoClose() {
+		t.Fatal("the shortcut is taken for nothing")
+	}
+}

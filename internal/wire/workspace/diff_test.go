@@ -330,3 +330,57 @@ func TestWhatIsCreatedAgainIsAsTheWindowHasIt(t *testing.T) {
 		t.Fatalf("a holds %v", got)
 	}
 }
+
+// However a window moves sections between spaces, and deletes and creates
+// again projects and spaces, a section placed in one space at a time never
+// comes to show in two.
+func TestASectionShowsInOneSpace(t *testing.T) {
+	r := seeded(t)
+	ids := []string{"p", "q", "s"}
+	for range 200 {
+		n := newNode("n", realTime, true)
+		for range 25 {
+			next := edited(t, n.st, func(d *document) {
+				id, sid := ids[r.IntN(len(ids))], []string{"a", "b", "c"}[r.IntN(3)]
+				at := slices.IndexFunc(d.Spaces, func(s docSpace) bool { return s.ID == sid })
+				drop := func() {
+					for i := range d.Spaces {
+						d.Spaces[i].Projects = slices.DeleteFunc(d.Spaces[i].Projects, func(o string) bool { return o == id })
+					}
+				}
+				switch op := r.IntN(3); {
+				case op == 0: // a project is deleted, or created
+					if i := slices.IndexFunc(d.Projects, func(p docProject) bool { return p.ID == id }); i >= 0 {
+						d.Projects = slices.Delete(d.Projects, i, i+1)
+						drop()
+					} else {
+						d.Projects = append(d.Projects, docProject{ID: id, Roots: []docRoot{{Locations: []docFolder{{"n", "/" + id}}}}})
+					}
+				case op == 1 && at >= 0:
+					d.Spaces = slices.Delete(d.Spaces, at, at+1)
+				default: // a section moves to a space, there or not
+					drop()
+					if at < 0 {
+						at = len(d.Spaces)
+						d.Spaces = append(d.Spaces, docSpace{ID: sid, Name: sid})
+					}
+					d.Spaces[at].Projects = append(d.Spaces[at].Projects, id)
+				}
+			})
+			delta, err := Diff(n.st, View(n.st), next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.edit(t, delta)
+			in := map[string]string{}
+			for _, sp := range Spaces(n.st) {
+				for _, id := range SpaceProjects(n.st, sp) {
+					if o, ok := in[id]; ok {
+						t.Fatalf("%s shows in %s and %s after\n%s", id, o, sp.GetId(), next)
+					}
+					in[id] = sp.GetId()
+				}
+			}
+		}
+	}
+}

@@ -581,11 +581,33 @@ func (m *model) putBackRoots(p project, i int, roots ...projectRoot) bool {
 		return false
 	}
 	p = p.clone()
-	p.Roots = slices.Insert(p.Roots, min(i, len(p.Roots)), free...)
+	i = min(i, len(p.Roots))
+	for _, r := range free {
+		if !joinRoot(p.Roots, r) {
+			p.Roots = slices.Insert(p.Roots, i, r)
+			i++
+		}
+	}
 	m.changeProjects("", nil, func(l spaceList) spaceList {
 		l.Projects = setProject(l.Projects, p)
 		return l
 	})
+	return true
+}
+
+// joinRoot puts the folders of r into the one of roots that is the same root
+// or of the same repository, and reports whether there is one: two roots of
+// one repository would keep its new clones from joining either.
+func joinRoot(roots []projectRoot, r projectRoot) bool {
+	at := slices.IndexFunc(roots, func(o projectRoot) bool {
+		return o.ID != "" && o.ID == r.ID || o.Remote != "" && strings.EqualFold(o.Remote, r.Remote)
+	})
+	if at < 0 {
+		return false
+	}
+	into := &roots[at]
+	into.Locations = append(into.Locations, r.Locations...)
+	into.Declined = slices.DeleteFunc(into.Declined, func(l fileRoot) bool { return slices.Contains(r.Locations, l) })
 	return true
 }
 
@@ -615,7 +637,8 @@ func (m *model) ungroup(g sessionGroup) {
 
 // dropProjects drops the projects that groups are, passing over the sections
 // the sidebar grouped itself. restore puts back their folders, but those
-// another project has by then, and reports whether there were any.
+// another project has by then, and reports whether there were any; it is nil
+// if no project was dropped.
 func (m *model) dropProjects(groups ...sessionGroup) (restore func() bool) {
 	var gone []project
 	for _, g := range groups {
@@ -624,7 +647,7 @@ func (m *model) dropProjects(groups ...sessionGroup) (restore func() bool) {
 		}
 	}
 	if len(gone) == 0 {
-		return func() bool { return false }
+		return nil
 	}
 	m.changeProjects("", nil, func(l spaceList) spaceList {
 		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return projectByID(gone, p.ID) >= 0 })

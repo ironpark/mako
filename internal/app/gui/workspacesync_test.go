@@ -986,6 +986,60 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	}
 }
 
+// A project ungrouped and brought back shows in one space, the one its section
+// was moved to last, though the daemon kept the others' listings of it.
+func TestAProjectBroughtBackIsInOneSpace(t *testing.T) {
+	const id = "repo:h/o/r"
+	undo := func(m *model, i int) {
+		c := m.sessions.closed[i]
+		m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
+		c.restore()
+	}
+	ungroup := func(m *model) { m.ungroup(projectGroup(m.projectsNow()[0], nil)) }
+	for name, steps := range map[string][]func(m *model){
+		"section moved while ungrouped": {
+			ungroup,
+			func(m *model) { m.moveToSpace("B", id) },
+			func(m *model) { undo(m, 0) },
+		},
+		"its old space brought back first": {
+			func(m *model) { m.deleteSpace(0) },
+			func(m *model) { m.moveToSpace("B", id) },
+			ungroup,
+			func(m *model) { undo(m, 0) },
+			func(m *model) { undo(m, 0) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newFakeDaemon("a", true)
+			m, p := windowOn(t, d)
+			settle := func() { p.Frame(); m.saveWorkspace(); p.Frame() }
+			signal.Set(m.Spaces, spaceList{
+				Projects: []project{{ID: id, Roots: []projectRoot{folderRoot("/r")}}},
+				Spaces:   []space{{ID: "A", Name: "A", Projects: []string{id}}, {ID: "B", Name: "B"}},
+			})
+			settle()
+			for _, step := range steps {
+				step(m)
+				settle()
+			}
+			var doc workspaceDoc
+			if err := json.Unmarshal(shared.View(d.st), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for where, l := range map[string]spaceList{"window": signal.Peek(m.Spaces), "daemon": doc.spaceList} {
+				got := map[string][]string{}
+				for _, sp := range l.Spaces {
+					got[sp.ID] = sp.Projects
+				}
+				if want := map[string][]string{"A": nil, "B": {id}}; len(l.Projects) != 1 || !reflect.DeepEqual(got, want) {
+					t.Errorf("the %s has %d projects and spaces %v, want %v", where, len(l.Projects), got, want)
+				}
+			}
+		})
+	}
+}
+
 // What an undo puts back is what the daemon has after too: a section or
 // folder that went elsewhere since does not come back with it from what the
 // daemon kept of the deleted.
