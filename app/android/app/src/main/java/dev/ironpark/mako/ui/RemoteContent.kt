@@ -36,11 +36,18 @@ internal fun <T> remoteLoad(vararg keys: Any?, quiet: Int = 0, load: suspend () 
 }
 
 @Composable
-internal fun <T> RemoteContent(result: RemoteLoad<T>, retry: () -> Unit, content: @Composable (T) -> Unit) {
+internal fun <T> RemoteContent(
+    result: RemoteLoad<T>, retry: () -> Unit,
+    secondary: String? = null, onSecondary: () -> Unit = {},
+    content: @Composable (T) -> Unit,
+) {
     Box(Modifier.fillMaxSize()) {
         when (result) {
             RemoteLoad.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            is RemoteLoad.Failed -> Message(stringResource(R.string.files_failed), result.message, stringResource(R.string.retry), retry)
+            is RemoteLoad.Failed -> Message(
+                stringResource(R.string.files_failed), result.message, stringResource(R.string.retry), retry,
+                secondary = secondary, onSecondary = onSecondary,
+            )
             is RemoteLoad.Ready -> content(result.value)
         }
     }
