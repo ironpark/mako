@@ -151,3 +151,39 @@ func TestAgentShortcutsAreRecordedInSettings(t *testing.T) {
 		t.Fatalf("go_to_agent_1 = %q, want cmd+shift+1", got)
 	}
 }
+
+// An agent's row is marked only while its window shows it: a page of the
+// sidebar's menu opened over it takes the mark, and going back returns it.
+func TestAgentRowsAreMarkedOnlyWhileShown(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-mark", Name: "Marks", Projects: []string{dirKey("n1", "/w/app")}}}})
+	sw := m.openSpaceWindow("sp-mark")
+	if sw == nil {
+		t.Fatal("openSpaceWindow returned nil")
+	}
+	const ant = "ant000000"
+	m.selectSession(ant)
+	m.spaceWindowSelectSession(sw, ant)
+	check := func(when, main, space string) {
+		t.Helper()
+		got := signal.Untrack(func() [2]string {
+			return [2]string{
+				m.tabInView(m.layout.activeTab(), m.chrome.SidebarPage),
+				m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage),
+			}
+		})
+		if want := [2]string{main, space}; got != want {
+			t.Fatalf("%s: marked %q, want %q", when, got, want)
+		}
+	}
+	check("shown", ant, ant)
+	m.openSidebarPage(sidebarPageInbox)
+	check("a page in the main window", "", ant)
+	signal.Set(sw.sidebarPage, sidebarPageInbox)
+	check("a page in both", "", "")
+	m.clearSidebarPage()
+	check("back in the main window", ant, "")
+	m.openSidebarPage("plugin:gone/main")
+	check("a page whose plugin is gone", ant, "")
+}

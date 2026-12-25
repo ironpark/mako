@@ -1865,7 +1865,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		ids := l.ids()
 		keys := agentSlotKeys(signal.Get(st.slotLabels), ids)
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
-		activeTab := m.spaceWindowActiveTab(sw)
+		activeTab := m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage)
 
 		head := widget.Box(widget.Row(
 			widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
