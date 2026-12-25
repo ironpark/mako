@@ -9,9 +9,11 @@ name: Release
 #     SLSA v1.0 build provenance via GitHub
 #     Artifact Attestations (actions/attest + Sigstore), and publishes a GitHub
 #     Release atomically.
-#   - Pull request touching release or app files: executes the full test, build,
-#     packaging, and release-note dry-run pipeline with
-#     read-only permissions (no signing secrets, no attestations, no publish).
+#   - Pull request touching release or app files: executes the build, packaging,
+#     and release-note dry-run pipeline with read-only permissions (no signing
+#     secrets, no attestations, no publish). The Go workflow has its tests. One
+#     that touches app/ but nothing that packages the desktop app builds and
+#     tests Android alone (.github/ci-scope.sh).
 #   - Manual workflow_dispatch: always runs as a read-only dry run, even when
 #     dispatched against a tag, so manual runs can never publish accidentally.
 #
@@ -37,6 +39,7 @@ on:
       - '.github/workflows/release.yml'
       - '.github/actions/**'
       - '.github/test-root.sh'
+      - '.github/ci-scope.sh'
       - 'release/**'
       - 'app/**'
       - 'ggui.toml'
@@ -49,7 +52,8 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces its run; a release is never cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Resolves checkout ref, commit SHA, release metadata, SOURCE_DATE_EPOCH, and
@@ -64,6 +68,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       app_name: ${{ steps.meta.outputs.app_name }}
       publish_mode: ${{ steps.meta.outputs.publish_mode }}
+      desktop: ${{ steps.files.outputs.desktop || 'true' }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
       go_version: ${{ steps.meta.outputs.go_version }}
@@ -82,6 +87,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Find what a pull request affects
+        id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          .github/ci-scope.sh < "$RUNNER_TEMP/files" | tee -a "$GITHUB_OUTPUT"
       - name: Resolve release metadata
         id: meta
         env:
@@ -171,9 +183,11 @@ jobs:
           echo "tag=$target_tag version=$version mode=$publish_mode prerelease=$prerelease epoch=$epoch"
           echo "toolchain=go$GO_VERSION ggui-cli=$GGUI_CLI_VERSION"
 
-  # Test alongside packaging. Both final jobs require a successful test.
+  # Test alongside packaging. Publishing requires a successful test; a pull
+  # request's tests are the Go workflow's.
   test:
     needs: prepare
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -201,6 +215,7 @@ jobs:
   build-cli:
     name: build-cli ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: prepare
+    if: needs.prepare.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -248,6 +263,7 @@ jobs:
   build-macos:
     name: build-macos ${{ matrix.goarch }}
     needs: prepare
+    if: needs.prepare.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -347,6 +363,7 @@ jobs:
   # Builds Windows portable zips and setup installers (amd64 and arm64).
   build-windows:
     needs: prepare
+    if: needs.prepare.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -393,6 +410,7 @@ jobs:
   # tests installing the .deb.
   build-linux:
     needs: prepare
+    if: needs.prepare.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -531,7 +549,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       needs.prepare.result == 'success' &&
-      needs.test.result == 'success' &&
+      (needs.test.result == 'success' || github.event_name == 'pull_request' && needs.test.result == 'skipped') &&
       needs.build-cli.result == 'success' &&
       needs.build-macos.result == 'success' &&
       needs.build-windows.result == 'success' &&
