@@ -564,6 +564,8 @@ var catalogKo = gguii18n.Catalog{
 		"Note for the agent (optional)": "에이전트에게 남길 메모 (선택)",
 		"Note for the agent":            "에이전트에게 남길 메모",
 		"Nothing found.":                "찾은 결과가 없습니다.",
+		"Search chats":                  "대화 검색",
+		"%d more":                       "%d개 더",
 		"Notifications":                 "알림",
 		"Keep in the menu bar":          "메뉴 막대에 두기",
 		"Find":                          "찾기",

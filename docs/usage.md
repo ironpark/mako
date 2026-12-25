@@ -479,6 +479,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
+- **Search every chat.** Swipe down with two fingers over the top of the
+  sidebar, above Needs you, and a search field comes out as on a phone's home
+  screen, with the sidebar still under it. As you type, it finds the word in
+  the conversations of all your sessions, in every space. Click a message, or pick one with the arrows and press
+  Enter, to go to it in its chat. Escape, Cancel or a swipe up puts the
+  search away.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of

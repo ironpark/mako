@@ -17,6 +17,7 @@ import (
 type latestKeeper struct {
 	child  ggui.Widget
 	scroll *widget.ScrollController
+	find   *chatFinder // may be nil; what it goes to is not to be left for the latest
 	// atLatest is whether the reader was at the end before a layout since
 	// the last paint.
 	atLatest bool
@@ -48,7 +49,7 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	keep := k.atLatest || k.moving && k.scroll.Offset() >= k.end-0.5
 	k.moving, k.atLatest, k.end = false, false, k.scroll.MaxOffset()
-	if !keep || !k.short() {
+	if !keep || !k.short() || k.find != nil && k.find.pending != nil {
 		return
 	}
 	// After the paint, which has the offset it began with.

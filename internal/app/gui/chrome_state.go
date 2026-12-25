@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 )
@@ -31,6 +32,7 @@ type chromeState struct {
 	SidebarWidth  *ggui.StateValue[float64] // left sidebar width following edge drag
 	SidebarSplit  *ggui.StateValue[float64] // sidebar projects' height
 	SidebarMenu   *ggui.StateValue[float64] // height the sidebar's pages scroll from
+	menuScroll    *widget.ScrollController  // the main window's, while its pages scroll; nil while they do not
 	DetailTab     *ggui.StateValue[string]  // active block in details stack
 	AgentsSplit   *ggui.StateValue[float64] // agents panel's agents over messages split
 
