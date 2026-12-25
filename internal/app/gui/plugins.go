@@ -360,7 +360,7 @@ func (m *model) activeLayoutDoc() (string, *layoutdoc.Doc) {
 // placePluginBlock puts a plugin block into the active window layout document
 // ("right-stack", "right-column", or "bottom") directly as the user's own edit.
 func (m *model) placePluginBlock(blockName, placement string) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	// Remove any existing occurrence first so switching placement moves cleanly.
 	var ops []layoutdoc.Op
 	if path := doc.BlockPath(blockName); len(path) > 0 {
@@ -408,7 +408,7 @@ func (m *model) placePluginBlock(blockName, placement string) {
 
 // removePluginBlock removes a plugin block from the active window layout document.
 func (m *model) removePluginBlock(blockName string) {
-	docName, doc := m.activeLayoutDoc()
+	docName, doc := m.layoutToEdit()
 	path := doc.BlockPath(blockName)
 	if len(path) == 0 {
 		return

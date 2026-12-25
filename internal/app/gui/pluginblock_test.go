@@ -502,7 +502,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Selecting project Beta in the sidebar updates Follow mode to project:beta.
-	signal.Set(m.chrome.Scope, sidebarScope{Space: "sp1", Section: "beta"})
+	m.chrome.setScope(sidebarScope{Space: "sp1", Section: "beta"})
 	if got := m.resolveActiveScope(protocol.ScopeProject); got != "project:beta" {
 		t.Fatalf("resolveActiveScope(project) with sidebar scope = %q, want project:beta", got)
 	}

@@ -360,22 +360,24 @@ func spaceDot(current ggui.Readable[int], i int, c color.Color) ggui.Widget {
 }
 
 // The trackpad swipe that moves between spaces. The list follows the
-// fingers, pixel for pixel, or swipePixels to a wheel's unit; when they lift past swipeCommit of
-// its width it moves to the space beside, and short of that springs back.
+// fingers, pixel for pixel, or swipePixels to a wheel's unit; when they lift
+// past swipeCommit of its width, or swipeFar of a wide one, it moves to the
+// space beside, and short of that springs back.
 // Past the first or last space the list gives only swipeEdge of the way. A
 // scroll that says nothing of the fingers, a wheel's, ends at a pause of
 // swipeGap.
 const (
 	swipePixels = 10
 	swipeCommit = 0.15
+	swipeFar    = 48
 	swipeEdge   = 0.3
 	swipeGap    = 200 * time.Millisecond
 	swipeSettle = 220 * time.Millisecond
 )
 
 // spaceSwipe is a two-finger swipe across the sidebar, moving its list
-// between spaces. Its area takes the swipe over the whole sidebar and
-// leaves it every other input; its slide is the list that moves.
+// between spaces. Its slide is the list that moves; pageSwipe has where it
+// is taken.
 type spaceSwipe struct {
 	can  func(by int) bool // whether there is a space that way
 	move func(by int)      // shows the space that way
@@ -384,9 +386,9 @@ type spaceSwipe struct {
 	drag     float64   // where the fingers have the list, while active
 	active   bool      // a gesture is moving the list
 	vertical bool      // the gesture began down the list, and scrolls it
-	lifted   float64   // how far across a gesture all in its lift's frame went, until that is judged
 	last     time.Time // the latest scroll
-	width    float64   // the list's, as last painted
+	at       ggui.Rect // the list, as last painted
+	rest     func()    // told as the list comes to rest, if set
 	commit   int       // a move made, for the list to come in at the next paint
 	settle   ggui.Motion
 	// moving is set while the list is off its place, so the lists beside
@@ -394,20 +396,14 @@ type spaceSwipe struct {
 	moving *ggui.StateValue[bool]
 }
 
-func newSpaceSwipe(m *model) *spaceSwipe {
-	return &spaceSwipe{
-		can: func(by int) bool {
-			p := m.spacesNow()
-			return p.hasSpace(p.Space + by)
-		},
-		move:   m.moveSpace,
-		post:   m.post,
-		moving: ggui.State(false),
-	}
+func newSpaceSwipe(m *model) *pageSwipe {
+	s := newPageSwipe(m, func(by int) bool {
+		p := m.spacesNow()
+		return p.hasSpace(p.Space + by)
+	}, m.moveSpace)
+	s.alone = true
+	return s
 }
-
-// area lays the swipe's input over child.
-func (s *spaceSwipe) area(child ggui.Widget) ggui.Widget { return surface.Widget(&swipeArea{s, child}) }
 
 // slide is the list of the space shown, moved as the swipe has it, with
 // the list of the space it moves toward, prev or next, beside it.
@@ -427,30 +423,16 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 		return false
 	case ggui.ScrollPhaseBegan:
 		s.vertical = false
-	case ggui.ScrollPhaseNone:
+	case ggui.ScrollPhaseNone, ggui.ScrollPhaseEnded:
 		if gap {
 			s.vertical = false
 		}
-	case ggui.ScrollPhaseEnded:
-		if s.lifted != 0 {
-			// The way down of a slanted gesture, which comes after its way
-			// across: one more down than across scrolls the list.
-			down := math.Abs(d.Y) >= s.lifted
-			s.lifted = 0
-			if down {
-				s.active, s.drag = false, 0
-			}
-			return !down
-		}
-		// The next gesture may begin in this frame too, and not say so.
-		defer func() { s.vertical = false }()
 	}
 	if !s.active && (s.vertical || math.Abs(d.X) <= math.Abs(d.Y)) {
 		s.vertical = s.vertical || d != (ggui.Point{})
 		return false // scrolling the list
 	}
-	begins := !s.active
-	if begins {
+	if !s.active {
 		s.active = true
 		signal.Set(s.moving, true)
 		s.drag = s.settle.Value(ggui.FrameTime())
@@ -469,17 +451,7 @@ func (s *spaceSwipe) scroll(d ggui.Point, phase ggui.ScrollPhase, pixels bool) b
 	s.drag += step
 	// A frame's scrolls come as one, in the phase of the last: after a slow
 	// frame the lift brings the movement before it, even all of the swipe.
-	switch {
-	case phase != ggui.ScrollPhaseEnded:
-	case begins:
-		s.lifted = math.Abs(d.X)
-		s.post(func() {
-			s.lifted = 0
-			if s.active {
-				s.release()
-			}
-		})
-	default:
+	if phase == ggui.ScrollPhaseEnded {
 		s.release()
 	}
 	return true
@@ -506,7 +478,7 @@ func (s *spaceSwipe) watchEnd() {
 func (s *spaceSwipe) release() {
 	s.active = false
 	by := pick(s.drag < 0, 1, -1)
-	if s.width > 0 && math.Abs(s.drag) >= s.width*swipeCommit && s.can(by) {
+	if w := s.at.Size.W; w > 0 && math.Abs(s.drag) >= min(w*swipeCommit, swipeFar) && s.can(by) {
 		s.commit = by
 		s.move(by)
 	}
@@ -520,7 +492,7 @@ func (s *spaceSwipe) offset(now time.Time) float64 {
 	case s.commit != 0:
 		// The next space's list comes in from the side the fingers left,
 		// from as far as the old one had gone.
-		s.settle.MoveTo(s.drag+float64(s.commit)*s.width, now, 0)
+		s.settle.MoveTo(s.drag+float64(s.commit)*s.at.Size.W, now, 0)
 		s.settle.MoveTo(0, now, swipeSettle)
 		s.commit = 0
 	case s.drag != 0:
@@ -531,33 +503,16 @@ func (s *spaceSwipe) offset(now time.Time) float64 {
 	x := s.settle.Value(now)
 	if x == 0 && signal.Peek(s.moving) {
 		s.post(func() {
-			if !s.active {
-				signal.Set(s.moving, false)
+			if s.active || s.commit != 0 {
+				return
+			}
+			signal.Set(s.moving, false)
+			if s.rest != nil {
+				s.rest()
 			}
 		})
 	}
 	return x
-}
-
-// swipeArea is a spaceSwipe's input over its child.
-type swipeArea struct {
-	s     *spaceSwipe
-	child ggui.Widget
-}
-
-func (a *swipeArea) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return ggui.MeasureWidget(a.child, c, env)
-}
-
-// Paint paints the child, then the region over it, which sees a scroll
-// first and passes on all it does not take.
-func (a *swipeArea) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(a.child, r)
-	dst.HitPointer(r, a)
-}
-
-func (a *swipeArea) HandlePointer(ev ggui.PointerEvent) bool {
-	return ev.Kind == ggui.PointerScroll && a.s.scroll(ev.Scroll, ev.ScrollPhase, ev.ScrollPixels)
 }
 
 // swipeSlide is the lists a spaceSwipe moves: the space shown, and the
@@ -577,7 +532,7 @@ func (l *swipeSlide) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (l *swipeSlide) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	l.s.width = r.Size.W
+	l.s.at = r
 	// FrameTime, not Now: the settle asks for frames itself while it
 	// moves, and the list at rest asks for none. Now kept the window
 	// painting every frame for as long as the sidebar showed.
@@ -592,9 +547,15 @@ func (l *swipeSlide) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if x > 0 {
 		beside, at = l.prev, x-r.Size.W
 	}
+	// Drawn where they are, on whole pixels, their text is as sharp as at
+	// rest; through a Transform it would be blurred as it moved.
 	clip := dst.Clip(r)
-	clip.Transform(ggui.Affine{}.Translate(x, 0), func(c *ggui.Canvas) { c.Paint(l.cur, r) })
-	clip.Transform(ggui.Affine{}.Translate(at, 0), func(c *ggui.Canvas) { c.Paint(beside, r) })
+	draw := func(w ggui.Widget, by float64) {
+		by = math.Round(by*dst.Scale()) / dst.Scale()
+		clip.Paint(w, ggui.Rect{Origin: r.Origin.Add(ggui.Pt(by, 0)), Size: r.Size})
+	}
+	draw(l.cur, x)
+	draw(beside, at)
 }
 
 // ownerSpaceItems are an owner heading's menu entries for the spaces:

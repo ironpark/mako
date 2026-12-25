@@ -171,6 +171,14 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 	return aside.Block
 }
 
+// onSidebarPage reports whether the window's open sidebar page shows block, as
+// the page itself or as its aside. Reactive: reads the page and
+// m.plugins.List.
+func onSidebarPage(m *model, block string) bool {
+	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
+	return ok && (pg.Block == block || activeAside(m, m.chrome.SidebarPage) == block)
+}
+
 // asidePanelView draws the aside named in the window's right panel: its
 // title over the block, as a panel's block is drawn, without the handle
 // that moves one, the aside being no node of the layout.
@@ -220,6 +228,16 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 		}
 		return ""
 	})
+}
+
+// tabInView is tab, the active one of a window, or "" while the window's
+// sidebar page, active, covers it: the lists mark only what the window shows.
+// Reactive as activeSidebarPageDef.
+func (m *model) tabInView(tab string, active *ggui.StateValue[string]) string {
+	if _, covered := activeSidebarPageDef(m, active); covered {
+		return ""
+	}
+	return tab
 }
 
 // openSidebarPage activates blockName in the central content area ("" returns
@@ -375,9 +393,11 @@ func renderSidebarPageView(m *model, pg sidebarPageDef, sw *spaceWindowState) gg
 
 // workspaceCenterView renders either the active sidebar page filling
 // the central workspace area or the normal workspace panes when none is active.
+// They change at once: a page fading out would still hold the web view its
+// panel takes over.
 func workspaceCenterView(m *model) ggui.Widget {
 	active := activeSidebarPageDerived(m, m.chrome.SidebarPage)
-	return crossfade(active, func(blockName string) ggui.Widget {
+	return ggui.Remount(active, func(_ ggui.Build, blockName string) ggui.Widget {
 		if blockName == "" {
 			return layoutView(m)
 		}
@@ -441,7 +461,7 @@ func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggu
 // pluginPageBody draws a block of a sidebar page, the page's own or its
 // aside: any leading toolbar row lifted into a strip over the body.
 func pluginPageBody(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
-	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw})
+	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw, Center: true})
 	showScope := isScoped(pg.Scope)
 	toolbar := ggui.Reactive(func() ggui.Widget {
 		hasBar := bv.hasToolbar != nil && signal.Get(bv.hasToolbar)
