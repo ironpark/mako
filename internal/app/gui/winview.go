@@ -18,10 +18,16 @@ import (
 // it changes. The default document draws the window as it was before
 // there was one: see internal/layoutdoc.
 func windowView(m *model) ggui.Widget {
-	return ggui.Remount(m.layout.ShownDoc, func(_ ggui.Build, d *layoutdoc.Doc) ggui.Widget {
-		v := &layoutDraw{m: m}
-		body := v.node(d.Root, true)
-		return surface.Widget(&workspaceFrame{child: body, chrome: m.chrome, adaptive: standardPanels(d.Root)})
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
+		kept := &keptNodes{scope: ggui.CurrentScope(), kept: map[string]*keptNode{}}
+		build.OnCleanup(kept.disposeAll)
+		return ggui.Remount(m.layout.ShownDoc, func(_ ggui.Build, d *layoutdoc.Doc) ggui.Widget {
+			v := &layoutDraw{m: m, kept: kept}
+			kept.pass++
+			body := v.node(d.Root, true)
+			kept.sweep()
+			return surface.Widget(&workspaceFrame{child: body, chrome: m.chrome, adaptive: standardPanels(d.Root)})
+		})
 	})
 }
 
@@ -101,7 +107,10 @@ func (m *model) leadingPanelOpen(d *layoutdoc.Doc) bool {
 }
 
 // layoutDraw draws one document.
-type layoutDraw struct{ m *model }
+type layoutDraw struct {
+	m    *model
+	kept *keptNodes
+}
 
 func (v *layoutDraw) node(n *layoutdoc.Node, root bool) ggui.Widget {
 	switch n.Kind {
@@ -110,15 +119,26 @@ func (v *layoutDraw) node(n *layoutdoc.Node, root bool) ggui.Widget {
 	case layoutdoc.KindStack:
 		return v.stack(n)
 	case layoutdoc.KindPanes:
-		return workspaceCenterView(v.m)
+		return v.kept.node(n, leafKey(n), func(*keptNode) ggui.Widget { return workspaceCenterView(v.m) }).widget
 	}
-	return v.renderBlockNode(nil, n, blockPlace{Solo: true}, nil)
+	return v.blockNode(nil, n, true).widget
 }
 
 // isDynamicBlock reports whether a block name comes from a plugin or an agent,
 // whose registration may appear or disappear at runtime.
 func isDynamicBlock(name string) bool {
 	return strings.HasPrefix(name, "plugin:") || strings.HasPrefix(name, "agent:")
+}
+
+// blockNode is the kept part of a block, in stackNode or on its own.
+func (v *layoutDraw) blockNode(stackNode, child *layoutdoc.Node, solo bool) *keptNode {
+	in := ""
+	if solo && stackNode != nil { // its header moves it out of the stack by ID
+		in = stackNode.ID
+	}
+	return v.kept.node(child, leafKey(child, solo, in), func(kn *keptNode) ggui.Widget {
+		return v.renderBlockNode(stackNode, child, blockPlace{Solo: solo}, func(fn func() []ui.MenuEntry) { kn.menu = fn })
+	})
 }
 
 // renderBlockNode draws a block node inside its placement chrome (solo dock
@@ -151,7 +171,7 @@ func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockP
 		return bv.Body
 	}
 	if def, ok := v.m.layout.blocks.lookup(child.Block); (ok && def.Dynamic) || (!ok && isDynamicBlock(child.Block)) {
-		return ggui.View(v.m.layout.blocks.rev, func(int) ggui.Widget { return build() })
+		return ggui.View(v.m.layout.blocks.revOf(child.Block), func(int) ggui.Widget { return build() })
 	}
 	return build()
 }
@@ -230,7 +250,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 	}
 	var child ggui.Widget
 	if n.Kind == layoutdoc.KindBlock {
-		child = ggui.Component(func(ggui.Build) ggui.Widget {
+		build := func(*keptNode) ggui.Widget {
 			if !isDynamicBlock(n.Block) {
 				if def, ok := v.m.layout.blocks.lookup(n.Block); ok {
 					bv := def.Build(v.m, n.Props, blockPlace{Solo: true})
@@ -242,7 +262,12 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 				}
 			}
 			return arrange(blockView{Body: v.renderBlockNode(nil, n, blockPlace{Solo: true}, nil)})
-		})
+		}
+		if n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode {
+			child = v.kept.node(n, leafKey(n, vertical, trailing, leading), build).widget
+		} else { // its edge is of a state made anew with each document
+			child = ggui.Component(func(ggui.Build) ggui.Widget { return build(nil) })
+		}
 	} else {
 		child = arrange(blockView{Body: v.node(n, false)})
 	}
@@ -321,20 +346,17 @@ func resizeEdge(m *model, edge ggui.Widget, st *nodeState, dir float64, vertical
 // open folders across tabs.
 func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	if len(n.Children) == 1 {
-		return v.renderBlockNode(n, n.Children[0], blockPlace{Solo: true}, nil)
+		return v.blockNode(n, n.Children[0], true).widget
 	}
 	st := v.m.nodeState(n)
 	pages := make([]ggui.Widget, len(n.Children))
-	pageMenus := make([]func() []ui.MenuEntry, len(n.Children))
 	menuRefs := make([]func() []ui.MenuEntry, len(n.Children))
 	for i, c := range n.Children {
-		idx := i
-		pages[i] = v.renderBlockNode(n, c, blockPlace{Solo: false}, func(fn func() []ui.MenuEntry) {
-			pageMenus[idx] = fn
-		})
+		page := v.blockNode(n, c, false)
+		pages[i] = page.widget
 		menuRefs[i] = func() []ui.MenuEntry {
-			if fn := pageMenus[idx]; fn != nil {
-				return fn()
+			if page.menu != nil {
+				return page.menu()
 			}
 			return nil
 		}
@@ -350,8 +372,12 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 		return out
 	}).WithEqual(slices.Equal)
 	choose := func(i int) { signal.Set(st.active, n.Children[i].Block) }
+	beside := func(by int) int { return signal.Peek(shown) + by }
+	swipe := newPageSwipe(v.m,
+		func(by int) bool { return beside(by) >= 0 && beside(by) < len(n.Children) },
+		func(by int) { choose(beside(by)) })
 	body := widget.Stack(
-		ggui.Remount(shown, func(_ ggui.Build, i int) ggui.Widget { return pages[i] }),
+		swipe.areaOverWeb(v.m, swipePages(swipe, shown, pages)),
 		ggui.If(v.m.layout.StackDragging, func() ggui.Widget { return surface.Widget(newStackDropZones(v.m, n)) }),
 	).Expand()
 	return widget.Box(widget.Column(
