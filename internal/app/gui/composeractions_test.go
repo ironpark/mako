@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func TestTheCompactComposersActionsStayAtTheBottom(t *testing.T) {
+func TestTheCompactComposersButtonsStayAtTheBottom(t *testing.T) {
 	useEnglish(t)
 	m := newModel(config.Default(), "")
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", State: protocol.StateRunning}})
@@ -47,11 +47,14 @@ func TestTheCompactComposersActionsStayAtTheBottom(t *testing.T) {
 			t.Errorf("%s is %v off Send beside one line", name, off)
 		}
 	}
-	text, _, send = rects(strings.Repeat("line\n", 6) + "line")
+	text, attach, send = rects(strings.Repeat("line\n", 6) + "line")
 	if text.Size.H < 2*roundButtonSize {
 		t.Fatalf("the text did not grow: %v", text)
 	}
 	if off := math.Abs(bottom(text) - bottom(send)); off > 1 {
 		t.Errorf("Send ends %v from the bottom of the text", off)
+	}
+	if off := math.Abs(attach.Center().Y - send.Center().Y); off > 1 {
+		t.Errorf("Attach is %v off Send beside many lines", off)
 	}
 }
