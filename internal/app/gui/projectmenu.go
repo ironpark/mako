@@ -93,13 +93,7 @@ func projectMenu(m *model, g sessionGroup, name string) []ui.MenuEntry {
 	// A section with no sessions has nothing to bring it back once it
 	// leaves, so its menu can drop it.
 	if len(g.Sessions) == 0 {
-		roots := g.Roots
-		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
-			if own {
-				m.ungroup(g)
-			}
-			m.forgetProjects(roots)
-		}))
+		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) { m.removeSection(g) }))
 	}
 	return append(items, projectSpaceItems(m, g, name)...)
 }

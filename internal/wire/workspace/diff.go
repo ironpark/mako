@@ -23,7 +23,9 @@ import (
 // Stamp. A prev that is no document counts as an empty one. A list whose
 // order changed is ranked anew against cur's ranks, rewriting as few as it
 // takes (crdt.Rerank): a move rewrites the moved item's rank, and two
-// items that two nodes ranked alike are set apart.
+// items that two nodes ranked alike are set apart. What next creates again
+// after a deletion, whose entry cur keeps with all it held, is as next has
+// it: the rest the entry held is removed.
 func Diff(cur *protocol.WorkspaceState, prev, next []byte) (*protocol.WorkspaceState, error) {
 	n, err := fromDocument(next)
 	if err != nil {
@@ -46,7 +48,10 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 		NoAll:        diffBool(p.GetNoAll(), n.GetNoAll()),
 		DefaultSpace: diffStr(p.GetDefaultSpace(), n.GetDefaultSpace()),
 	}
-	d.Spaces = diffEntities(p.GetSpaces(), n.GetSpaces(), diffSpace, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{DeletedAt: mark()} })
+	d.Spaces = diffEntities(p.GetSpaces(), n.GetSpaces(), func(id string, ps, ns *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
+		return diffSpace(cur, id, ps, ns)
+	}, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{DeletedAt: mark()} })
+	settleReferences(cur, p, n, d)
 	rankEntities(p.GetSpaces(), n.GetSpaces(), cur.GetSpaces(), (*protocol.SpaceEntry).GetRank, func(id, rank string) {
 		entry(&d.Spaces, id, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} }).Rank = &protocol.StringReg{Value: rank}
 	})
@@ -60,7 +65,9 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 		rankSet(ps.GetHidden(), ns.GetHidden(), cs.GetHidden(), func() *map[string]*protocol.ElementMeta { return &get().Hidden })
 	}
 
-	d.Projects = diffEntities(p.GetProjects(), n.GetProjects(), diffProject, func() *protocol.ProjectEntry { return &protocol.ProjectEntry{DeletedAt: mark()} })
+	d.Projects = diffEntities(p.GetProjects(), n.GetProjects(), func(id string, pp, np *protocol.ProjectEntry) (*protocol.ProjectEntry, bool) {
+		return diffProject(cur, id, pp, np)
+	}, func() *protocol.ProjectEntry { return &protocol.ProjectEntry{DeletedAt: mark()} })
 	rankEntities(p.GetProjects(), n.GetProjects(), cur.GetProjects(), (*protocol.ProjectEntry).GetRank, func(id, rank string) {
 		entry(&d.Projects, id, func() *protocol.ProjectEntry { return &protocol.ProjectEntry{} }).Rank = &protocol.StringReg{Value: rank}
 	})
@@ -104,9 +111,9 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 			put(&d.Looks, key, &protocol.LookEntry{Icon: &protocol.StringReg{}, Color: &protocol.StringReg{}})
 		}
 	}
-	d.PinnedProjects = diffSet(p.GetPinnedProjects(), n.GetPinnedProjects())
+	d.PinnedProjects = diffSet(p.GetPinnedProjects(), n.GetPinnedProjects(), nil)
 	rankSet(p.GetPinnedProjects(), n.GetPinnedProjects(), cur.GetPinnedProjects(), func() *map[string]*protocol.ElementMeta { return &d.PinnedProjects })
-	d.PinnedSessions = diffSet(p.GetPinnedSessions(), n.GetPinnedSessions())
+	d.PinnedSessions = diffSet(p.GetPinnedSessions(), n.GetPinnedSessions(), nil)
 	rankSet(p.GetPinnedSessions(), n.GetPinnedSessions(), cur.GetPinnedSessions(), func() *map[string]*protocol.ElementMeta { return &d.PinnedSessions })
 
 	for key, nl := range n.GetLayouts() {
@@ -135,10 +142,10 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 // diffEntities are the entities created, changed or deleted from p to n:
 // diffOne gives what changed of one, nil for nothing, and deleted the
 // deletion of one n no longer has.
-func diffEntities[E any](p, n map[string]E, diffOne func(p, n E) (E, bool), deleted func() E) map[string]E {
+func diffEntities[E any](p, n map[string]E, diffOne func(id string, p, n E) (E, bool), deleted func() E) map[string]E {
 	var out map[string]E
 	for id, ne := range n {
-		if e, ok := diffOne(p[id], ne); ok {
+		if e, ok := diffOne(id, p[id], ne); ok {
 			put(&out, id, e)
 		}
 	}
@@ -150,14 +157,18 @@ func diffEntities[E any](p, n map[string]E, diffOne func(p, n E) (E, bool), dele
 	return out
 }
 
-func diffSpace(p, n *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
+func diffSpace(cur *protocol.WorkspaceState, id string, p, n *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
+	var old *protocol.SpaceEntry // the deleted space n creates again
+	if p == nil && deletedSpace(cur, id) {
+		old = cur.GetSpaces()[id]
+	}
 	e := &protocol.SpaceEntry{
 		Name:     diffStr(p.GetName(), n.GetName()),
 		Color:    diffStr(p.GetColor(), n.GetColor()),
 		Layout:   diffStr(p.GetLayout(), n.GetLayout()),
-		Owners:   diffSet(p.GetOwners(), n.GetOwners()),
-		Projects: diffSet(p.GetProjects(), n.GetProjects()),
-		Hidden:   diffSet(p.GetHidden(), n.GetHidden()),
+		Owners:   diffSet(p.GetOwners(), n.GetOwners(), Members(old.GetOwners())),
+		Projects: diffSet(p.GetProjects(), n.GetProjects(), SpaceProjects(cur, old)),
+		Hidden:   diffSet(p.GetHidden(), n.GetHidden(), SpaceHidden(cur, old)),
 	}
 	if p == nil {
 		e.CreatedAt = mark()
@@ -165,14 +176,100 @@ func diffSpace(p, n *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
 	return e, proto.Size(e) > 0
 }
 
-func diffProject(p, n *protocol.ProjectEntry) (*protocol.ProjectEntry, bool) {
+// settleReferences keeps in d a project deleted and created again in one
+// space. While it is deleted the spaces of cur keep listing it unseen, and
+// the window may have moved its section, or created a space again as it was
+// before the move, without a removal from the others.
+func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
+	edit := func(space string) *protocol.SpaceEntry {
+		return entry(&d.Spaces, space, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} })
+	}
+	holds := func(space, id string) bool {
+		return slices.Contains(Members(cur.GetSpaces()[space].GetProjects()), id)
+	}
+	// A space created again does not take a project still deleted from the
+	// space that has it by now.
+	for sid, sp := range n.GetSpaces() {
+		if p.GetSpaces()[sid] != nil || !deletedSpace(cur, sid) {
+			continue
+		}
+		for id := range sp.GetProjects() {
+			if n.GetProjects()[id] != nil || !deletedProject(cur, id) {
+				continue
+			}
+			for other := range n.GetSpaces() {
+				if other != sid && !deletedSpace(cur, other) && holds(other, id) {
+					put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
+				}
+			}
+		}
+	}
+	for id := range n.GetProjects() {
+		if p.GetProjects()[id] != nil || !deletedProject(cur, id) {
+			continue
+		}
+		var holders []string
+		claimed := false
+		for sid, sp := range n.GetSpaces() {
+			if _, ok := sp.GetProjects()[id]; ok {
+				claimed = true
+			} else if holds(sid, id) {
+				holders = append(holders, sid)
+			}
+		}
+		var inferredAdded crdt.HLC
+		inferred := false
+		if !claimed && len(holders) > 0 {
+			// Where it was moved last.
+			added := func(sid string) crdt.HLC { return hlc(cur.GetSpaces()[sid].GetProjects()[id].GetAddedAt()) }
+			last := slices.MaxFunc(holders, func(a, b string) int {
+				return cmp.Or(crdt.Compare(added(a), added(b), id), cmp.Compare(b, a))
+			})
+			inferredAdded, inferred = added(last), true
+			holders = slices.DeleteFunc(holders, func(sid string) bool { return sid == last })
+		}
+		for _, sid := range holders {
+			put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
+		}
+		if !claimed && !inferred {
+			continue
+		}
+		for sid, sp := range n.GetSpaces() {
+			if _, ok := sp.GetHidden()[id]; !ok && slices.Contains(Members(cur.GetSpaces()[sid].GetHidden()), id) {
+				if inferred && !claimed {
+					hiddenAt := hlc(cur.GetSpaces()[sid].GetHidden()[id].GetAddedAt())
+					if crdt.Compare(hiddenAt, inferredAdded, id) > 0 {
+						continue
+					}
+				}
+				put(&edit(sid).Hidden, id, &protocol.ElementMeta{RemovedAt: mark()})
+			}
+		}
+	}
+}
+
+func diffProject(cur *protocol.WorkspaceState, id string, p, n *protocol.ProjectEntry) (*protocol.ProjectEntry, bool) {
+	was := cur.GetProjects()[id]
+	again := p == nil && deletedProject(cur, id)
+	deleted := func() *protocol.ProjectRootEntry { return &protocol.ProjectRootEntry{DeletedAt: mark()} }
 	e := &protocol.ProjectEntry{
 		Name:     diffStr(p.GetName(), n.GetName()),
 		NoJoin:   diffBool(p.GetNoJoin(), n.GetNoJoin()),
 		GiveDirs: diffBool(p.GetGiveDirs(), n.GetGiveDirs()),
-		Roots: diffEntities(p.GetRoots(), n.GetRoots(), diffRoot, func() *protocol.ProjectRootEntry {
-			return &protocol.ProjectRootEntry{DeletedAt: mark()}
-		}),
+		Roots: diffEntities(p.GetRoots(), n.GetRoots(), func(rid string, pr, nr *protocol.ProjectRootEntry) (*protocol.ProjectRootEntry, bool) {
+			var old *protocol.ProjectRootEntry // the root n creates again, deleted itself or with its project
+			if r := was.GetRoots()[rid]; pr == nil && (again || !visible(r.GetCreatedAt(), r.GetDeletedAt(), rootKey(projectKey(id), rid))) {
+				old = r
+			}
+			return diffRoot(old, pr, nr)
+		}, deleted),
+	}
+	if again {
+		for _, r := range Roots(was) {
+			if _, ok := n.GetRoots()[r.GetId()]; !ok {
+				put(&e.Roots, r.GetId(), deleted())
+			}
+		}
 	}
 	if p == nil {
 		e.CreatedAt = mark()
@@ -180,13 +277,15 @@ func diffProject(p, n *protocol.ProjectEntry) (*protocol.ProjectEntry, bool) {
 	return e, proto.Size(e) > 0
 }
 
-func diffRoot(p, n *protocol.ProjectRootEntry) (*protocol.ProjectRootEntry, bool) {
+// diffRoot is the edit from p to n; old is the deleted root n creates
+// again, if it does.
+func diffRoot(old, p, n *protocol.ProjectRootEntry) (*protocol.ProjectRootEntry, bool) {
 	e := &protocol.ProjectRootEntry{
 		Label:     diffStr(p.GetLabel(), n.GetLabel()),
 		Remote:    diffStr(p.GetRemote(), n.GetRemote()),
 		Owner:     diffStr(p.GetOwner(), n.GetOwner()),
-		Locations: diffSet(p.GetLocations(), n.GetLocations()),
-		Declined:  diffSet(p.GetDeclined(), n.GetDeclined()),
+		Locations: diffSet(p.GetLocations(), n.GetLocations(), Members(old.GetLocations())),
+		Declined:  diffSet(p.GetDeclined(), n.GetDeclined(), Members(old.GetDeclined())),
 	}
 	if p == nil {
 		e.CreatedAt = mark()
@@ -210,18 +309,25 @@ func diffBool(p, n *protocol.BoolReg) *protocol.BoolReg {
 }
 
 // diffSet is the adds of the elements n has and p does not, and the
-// removals of those p has and n does not.
-func diffSet(p, n map[string]*protocol.ElementMeta) map[string]*protocol.ElementMeta {
+// removals of those p has and n does not, and of those of old, what the set
+// held as its entity was deleted, that n does not have.
+func diffSet(p, n map[string]*protocol.ElementMeta, old []string) map[string]*protocol.ElementMeta {
 	var out map[string]*protocol.ElementMeta
 	for k := range n {
 		if _, ok := p[k]; !ok {
 			put(&out, k, &protocol.ElementMeta{AddedAt: mark()})
 		}
 	}
-	for k := range p {
+	removed := func(k string) {
 		if _, ok := n[k]; !ok {
 			put(&out, k, &protocol.ElementMeta{RemovedAt: mark()})
 		}
+	}
+	for k := range p {
+		removed(k)
+	}
+	for _, k := range old {
+		removed(k)
 	}
 	return out
 }

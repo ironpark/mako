@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -552,13 +553,124 @@ func (m *model) removeRoot(g sessionGroup, i int) {
 	if g.Def == nil || i < 0 || i >= len(g.Def.Roots) {
 		return
 	}
-	p := g.Def.clone()
-	label := p.Roots[i].label()
+	before := g.Def.clone()
+	p := before.clone()
+	root := p.Roots[i]
 	p.Roots = slices.Delete(p.Roots, i, i+1)
-	m.changeProjects(Tf("Took %s out of %s", label, groupName(g)), nil, func(l spaceList) spaceList {
+	m.changeProjects("", nil, func(l spaceList) spaceList {
 		l.Projects = setProject(l.Projects, p)
 		return l
 	})
+	m.toastRemoved(Tf("Took %s out of %s", root.label(), groupName(g)), func() bool {
+		return m.putBackRoots(before, i, i)
+	})
+}
+
+// putBackRoots puts the roots of snapshot at indexes pick (all roots when pick
+// is empty), minus folders another project has now, back into snapshot's
+// project at index i, and reports whether any were restored. A project gone
+// since comes back with only the restored roots.
+func (m *model) putBackRoots(snapshot project, i int, pick ...int) bool {
+	defs := m.projectsNow()
+	var p project
+	if at := projectByID(defs, snapshot.ID); at >= 0 {
+		p = defs[at].clone()
+	} else {
+		p = snapshot.clone()
+		p.Roots = nil
+	}
+	if len(pick) == 0 {
+		pick = make([]int, len(snapshot.Roots))
+		for k := range snapshot.Roots {
+			pick[k] = k
+		}
+	}
+	type candidate struct {
+		idx  int
+		root projectRoot
+	}
+	var free []candidate
+	for _, k := range pick {
+		if k < 0 || k >= len(snapshot.Roots) {
+			continue
+		}
+		if got := freeRoots(defs, []projectRoot{snapshot.Roots[k]}); len(got) > 0 {
+			free = append(free, candidate{idx: k, root: got[0]})
+		}
+	}
+	if len(free) == 0 {
+		return false
+	}
+	// Only roots already present before this restore are join targets; newly
+	// inserted roots from this snapshot stay distinct.
+	existing := make([]bool, len(p.Roots))
+	for j := range existing {
+		existing[j] = true
+	}
+	i = min(i, len(p.Roots))
+	for _, c := range free {
+		if !joinRoot(p.Roots, existing, snapshot.Roots, c.idx, c.root) {
+			p.Roots = slices.Insert(p.Roots, i, c.root)
+			existing = slices.Insert(existing, i, false)
+			i++
+		}
+	}
+	m.changeProjects("", nil, func(l spaceList) spaceList {
+		l.Projects = setProject(l.Projects, p)
+		return l
+	})
+	return true
+}
+
+// joinRoot puts the folders of r (root at index self in snapshot) into the
+// pre-existing root of roots that is the same root, or a newly created root of
+// the same repository. A root that was already a separate sibling of r in
+// snapshot is never fused into r.
+func joinRoot(roots []projectRoot, existing []bool, snapshot []projectRoot, self int, r projectRoot) bool {
+	wasSibling := func(o projectRoot) bool {
+		for j, s := range snapshot {
+			if j == self {
+				continue
+			}
+			if o.ID != "" && s.ID == o.ID && s.ID != r.ID {
+				return true
+			}
+			if slices.ContainsFunc(o.Locations, func(l fileRoot) bool { return slices.Contains(s.Locations, l) }) {
+				return true
+			}
+		}
+		return false
+	}
+	for idx, o := range roots {
+		if !existing[idx] {
+			continue
+		}
+		sameID := o.ID != "" && o.ID == r.ID
+		sameRemote := o.Remote != "" && strings.EqualFold(o.Remote, r.Remote) && !wasSibling(o)
+		if !sameID && !sameRemote {
+			continue
+		}
+		into := &roots[idx]
+		into.Locations = append(into.Locations, r.Locations...)
+		into.Declined = slices.DeleteFunc(into.Declined, func(l fileRoot) bool { return slices.Contains(r.Locations, l) })
+		return true
+	}
+	return false
+}
+
+// freeRoots is roots without the folders a project has now, and without the
+// roots that leaves with none.
+func freeRoots(defs []project, roots []projectRoot) []projectRoot {
+	var out []projectRoot
+	for _, r := range roots {
+		r.Locations = slices.DeleteFunc(slices.Clone(r.Locations), func(at fileRoot) bool {
+			return slices.ContainsFunc(defs, func(p project) bool { return slices.Contains(p.locations(), at) })
+		})
+		if len(r.Locations) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ungroup ends project section g: its folders go back to the sidebar's
@@ -567,11 +679,34 @@ func (m *model) ungroup(g sessionGroup) {
 	if g.Def == nil {
 		return
 	}
-	id := g.Def.ID
-	m.changeProjects(Tf("Ungrouped %s", groupName(g)), nil, func(l spaceList) spaceList {
-		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return p.ID == id })
+	m.toastRemoved(Tf("Ungrouped %s", groupName(g)), m.dropProjects(g))
+}
+
+// dropProjects drops the projects that groups are, passing over the sections
+// the sidebar grouped itself. restore puts back their folders, but those
+// another project has by then, and reports whether there were any; it is nil
+// if no project was dropped.
+func (m *model) dropProjects(groups ...sessionGroup) (restore func() bool) {
+	var gone []project
+	for _, g := range groups {
+		if g.Def != nil {
+			gone = append(gone, g.Def.clone())
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	m.changeProjects("", nil, func(l spaceList) spaceList {
+		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return projectByID(gone, p.ID) >= 0 })
 		return l
 	})
+	return func() bool {
+		restored := false
+		for _, p := range gone {
+			restored = m.putBackRoots(p, math.MaxInt) || restored
+		}
+		return restored
+	}
 }
 
 // moveContexts gives the tabs and panes a space kept for each section in

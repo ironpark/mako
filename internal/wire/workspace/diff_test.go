@@ -259,3 +259,167 @@ func TestDiffAndViewPreservePaneFocusAndZoom(t *testing.T) {
 		t.Fatalf("View() after unzoom = %+v, want Focused=2 Zoomed=0", gotTree)
 	}
 }
+
+// Whatever a window deletes and creates again, with what it held changed or
+// not, the state then shows as the window has it, and nothing its entries
+// kept from before. A reference to a project still deleted stays kept.
+func TestWhatIsCreatedAgainIsAsTheWindowHasIt(t *testing.T) {
+	r := seeded(t)
+	some := func(from []string) []string {
+		var out []string
+		for _, i := range r.Perm(len(from)) {
+			if r.IntN(2) == 0 {
+				out = append(out, from[i])
+			}
+		}
+		return out
+	}
+	folders := func(from ...string) []docFolder {
+		var out []docFolder
+		for _, path := range some(from) {
+			out = append(out, docFolder{"n", path})
+		}
+		return out
+	}
+	random := func() []byte {
+		var spaces []docSpace
+		for _, id := range some([]string{"a", "b"}) {
+			spaces = append(spaces, docSpace{ID: id, Name: id, Owners: some([]string{"o1", "o2"}), Projects: some([]string{"x", "y", "z"}), Hidden: some([]string{"x", "y"})})
+		}
+		var projects []docProject
+		for _, id := range some([]string{"p", "q"}) {
+			p := docProject{ID: id}
+			for _, rid := range some([]string{"r1", "r2", "r3"}) {
+				p.Roots = append(p.Roots, docRoot{ID: rid, Locations: folders("/1", "/2", "/3"), Declined: folders("/4", "/5")})
+			}
+			projects = append(projects, p)
+		}
+		return docOf(spaces, projects, nil)
+	}
+	for range 50 {
+		n := newNode("n", realTime, true)
+		for range 12 {
+			next := random()
+			delta, err := Diff(n.st, View(n.st), next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.edit(t, delta)
+			if got := View(n.st); string(got) != string(next) {
+				t.Fatalf("the view is\n%s\nnot\n%s", got, next)
+			}
+		}
+	}
+
+	n := newNode("n", realTime, true)
+	give := func(spaces []docSpace, projects []docProject) {
+		t.Helper()
+		delta, err := Diff(n.st, View(n.st), docOf(spaces, projects, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+	}
+	p := []docProject{{ID: "p", Roots: []docRoot{{ID: "r", Locations: []docFolder{{"n", "/p"}}}}}}
+	give([]docSpace{{ID: "a", Projects: []string{"p", "x"}}}, p)
+	give([]docSpace{{ID: "a", Projects: []string{"p", "x"}}}, nil)
+	give(nil, nil)
+	give([]docSpace{{ID: "a", Projects: []string{"x"}}}, nil) // as the view has it, without p
+	give([]docSpace{{ID: "a", Projects: []string{"x"}}}, p)
+	if got := SpaceProjects(n.st, n.st.GetSpaces()["a"]); !slices.Contains(got, "p") || !slices.Contains(got, "x") {
+		t.Fatalf("a holds %v", got)
+	}
+}
+
+// However a window moves sections between spaces, and deletes and creates
+// again projects and spaces, a section placed in one space at a time never
+// comes to show in two.
+func TestASectionShowsInOneSpace(t *testing.T) {
+	r := seeded(t)
+	ids := []string{"p", "q", "s"}
+	for range 200 {
+		n := newNode("n", realTime, true)
+		for range 25 {
+			next := edited(t, n.st, func(d *document) {
+				id, sid := ids[r.IntN(len(ids))], []string{"a", "b", "c"}[r.IntN(3)]
+				at := slices.IndexFunc(d.Spaces, func(s docSpace) bool { return s.ID == sid })
+				drop := func() {
+					for i := range d.Spaces {
+						d.Spaces[i].Projects = slices.DeleteFunc(d.Spaces[i].Projects, func(o string) bool { return o == id })
+					}
+				}
+				switch op := r.IntN(3); {
+				case op == 0: // a project is deleted, or created
+					if i := slices.IndexFunc(d.Projects, func(p docProject) bool { return p.ID == id }); i >= 0 {
+						d.Projects = slices.Delete(d.Projects, i, i+1)
+						drop()
+					} else {
+						d.Projects = append(d.Projects, docProject{ID: id, Roots: []docRoot{{Locations: []docFolder{{"n", "/" + id}}}}})
+					}
+				case op == 1 && at >= 0:
+					d.Spaces = slices.Delete(d.Spaces, at, at+1)
+				default: // a section moves to a space, there or not
+					drop()
+					if at < 0 {
+						at = len(d.Spaces)
+						d.Spaces = append(d.Spaces, docSpace{ID: sid, Name: sid})
+					}
+					d.Spaces[at].Projects = append(d.Spaces[at].Projects, id)
+				}
+			})
+			delta, err := Diff(n.st, View(n.st), next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.edit(t, delta)
+			in := map[string]string{}
+			for _, sp := range Spaces(n.st) {
+				for _, id := range SpaceProjects(n.st, sp) {
+					if o, ok := in[id]; ok {
+						t.Fatalf("%s shows in %s and %s after\n%s", id, o, sp.GetId(), next)
+					}
+					in[id] = sp.GetId()
+				}
+			}
+		}
+	}
+}
+
+// Recreating a project whose implicit section moved to another space clears
+// an older hidden exclusion on the original space even when View hid both
+// references while the project was deleted.
+func TestRecreatedProjectClearsStaleHiddenAfterInferredMove(t *testing.T) {
+	n := newNode("n", realTime, true)
+	apply := func(next []byte) {
+		t.Helper()
+		delta, err := Diff(n.st, View(n.st), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+	}
+	id := "repo:h/o/r"
+	proj := []docProject{{ID: id, Roots: []docRoot{{ID: "r", Locations: []docFolder{{"n", "/r"}}}}}}
+	// Project exists with A hiding it.
+	apply(docOf([]docSpace{{ID: "a", Hidden: []string{id}}, {ID: "b"}}, proj, nil))
+	// Ungroup (delete project).
+	apply(docOf([]docSpace{{ID: "a", Hidden: []string{id}}, {ID: "b"}}, nil, nil))
+	// Move the now-implicit section to B.
+	apply(edited(t, n.st, func(d *document) {
+		for i := range d.Spaces {
+			if d.Spaces[i].ID == "b" {
+				d.Spaces[i].Projects = append(d.Spaces[i].Projects, id)
+			}
+		}
+	}))
+	// Recreate the project from View (where both B.Projects and A.Hidden hid id).
+	apply(edited(t, n.st, func(d *document) {
+		d.Projects = proj
+	}))
+	if got := SpaceProjects(n.st, n.st.GetSpaces()["b"]); !slices.Equal(got, []string{id}) {
+		t.Fatalf("b projects = %v, want [%s]", got, id)
+	}
+	if got := SpaceHidden(n.st, n.st.GetSpaces()["a"]); len(got) != 0 {
+		t.Fatalf("stale a.Hidden remained: %v", got)
+	}
+}
