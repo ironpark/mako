@@ -171,7 +171,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 	t.Run("confines_workDir_and_sandbox_roots_to_tempDir_ignoring_caller_cwd", func(t *testing.T) {
 		sensitiveCallerDir := t.TempDir()
 		sbox := &recordingTestSandboxer{}
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			Sandboxer: sbox,
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir:   makoHome,
@@ -220,7 +220,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 	})
 
 	t.Run("enforces_probe_timeout_even_when_caller_context_has_longer_forwardWithin_deadline", func(t *testing.T) {
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
 				RunDir:    filepath.Join(makoHome, "run"),
@@ -255,7 +255,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 
 	t.Run("coalesces_concurrent_identical_probes_and_survives_single_follower_cancel", func(t *testing.T) {
 		spawnDir := t.TempDir()
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
 				RunDir:    filepath.Join(makoHome, "run"),
@@ -315,7 +315,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 	t.Run("cancels_in_flight_probe_on_daemon_lifetime_shutdown", func(t *testing.T) {
 		lifeCtx, lifeCancel := context.WithCancel(t.Context())
 		defer lifeCancel()
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				Lifetime:  lifeCtx,
 				ConfigDir: makoHome,
@@ -371,7 +371,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 		logPath := acp.LogPath(makoHome, convID)
 		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "hydrate-order"}
 
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
 				RunDir:    filepath.Join(makoHome, "run"),
@@ -466,7 +466,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 	})
 
 	t.Run("bounds_in_memory_hydration_record_count_and_byte_budget", func(t *testing.T) {
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
 				RunDir:    filepath.Join(makoHome, "run"),
@@ -520,7 +520,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 	})
 
 	t.Run("non_imported_empty_transcript_uses_session_resume_while_hydrateExternal_enforces_requireResume", func(t *testing.T) {
-		mgr := NewManager(ManagerConfig{
+		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
 				RunDir:    filepath.Join(makoHome, "run"),
@@ -615,7 +615,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 func TestObserveStdioSurfacesMalformedSessionUpdateAndSkipsUnknownTag(t *testing.T) {
 	makoHome := t.TempDir()
 	proj := t.TempDir()
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
 			RunDir:    filepath.Join(makoHome, "run"),

@@ -18,7 +18,7 @@ import (
 // control reads, transcript path reads, and manager registry operations under
 // -race to prove deadlock-freedom and race-freedom.
 func TestBridgeCollapsedLockDomainsConcurrentRace(t *testing.T) {
-	mgr := NewManager(ManagerConfig{
+	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: t.TempDir(),
 			RunDir:    t.TempDir(),
