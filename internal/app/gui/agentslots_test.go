@@ -58,6 +58,52 @@ func TestAgentShortcutsFollowTheSidebarList(t *testing.T) {
 	}
 }
 
+// A number pressed again, with its agent showing, opens the page as far down
+// the sidebar's menu, and once more goes back to the agent.
+func TestAgentShortcutsPressedAgainOpenPages(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat"))
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	m.setPlugins([]*protocol.PluginInfo{sidebarPlugin("a", "Alpha")})
+	p := newShortcutsProbe(t, m)
+
+	const alpha = "plugin:a/main"
+	press := func(chord, agent, page string) {
+		t.Helper()
+		p.Key(chord)
+		p.Frame()
+		if got := m.layout.peekActiveTab(); got != agent {
+			t.Fatalf("%s went to agent %q, want %q", chord, got, agent)
+		}
+		if got := m.chrome.peekSidebarPage(); got != page {
+			t.Fatalf("%s opened page %q, want %q", chord, got, page)
+		}
+	}
+	press("cmd+1", "ant000000", "")
+	press("cmd+1", "ant000000", sidebarPageInbox)
+	press("cmd+1", "ant000000", "")
+	press("cmd+2", "bee000000", "")
+	press("cmd+2", "bee000000", alpha)
+	press("cmd+1", "ant000000", "") // another agent's number leaves the page
+
+	// The pages count in the order the user gave them.
+	signal.Set(sidebarOrder(m), []string{alpha, sidebarPageInbox})
+	p.Frame()
+	press("cmd+1", "ant000000", alpha)
+
+	// There is no third page: the agent stays.
+	press("cmd+3", "cat000000", "")
+	press("cmd+3", "cat000000", "")
+
+	// With the settings over the agent, its number goes back to it first.
+	signal.Set(m.settings.Page, "settings")
+	p.Frame()
+	press("cmd+3", "cat000000", "")
+	if !m.settings.onWorkspace() {
+		t.Fatal("cmd+3 left the settings open")
+	}
+}
+
 // The user's own bindings come before the agents' defaults, and a row shows
 // a shortcut only where pressing it goes to its agent.
 func TestAgentShortcutsYieldToTheUsersBindings(t *testing.T) {
@@ -129,6 +175,19 @@ func TestAgentShortcutsInSpaceWindow(t *testing.T) {
 	}
 	if got := m.layout.peekActiveTab(); got != main {
 		t.Fatalf("the main window moved to %q", got)
+	}
+
+	p.Key("cmd+1")
+	p.Frame()
+	for _, want := range []string{sidebarPageInbox, ""} {
+		p.Key("cmd+1")
+		p.Frame()
+		if got := signal.Peek(sw.sidebarPage); got != want {
+			t.Fatalf("cmd+1 again opened page %q, want %q", got, want)
+		}
+		if got := m.chrome.peekSidebarPage(); got != "" {
+			t.Fatalf("the main window opened page %q", got)
+		}
 	}
 }
 
