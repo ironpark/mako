@@ -273,6 +273,9 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	return composerParts{attach: attach, controls: widget.HugX(leftScroll), actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
 }
 
+// roundButtonSize is how high and wide a roundButton is.
+const roundButtonSize = 30
+
 // roundButton is the composer's main button: a light disc with glyph.
 func roundButton(glyph, name string, fn func(), disabled ggui.Readable[bool]) ggui.Widget {
 	return ui.ButtonWith(iconColored(glyph, uitheme.PrimaryFg).Size(16), signal.Action(fn)).
