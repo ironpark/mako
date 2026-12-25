@@ -41,13 +41,6 @@ type ImageData struct {
 	Data     string
 }
 
-// TokenUsage carries normalized per-turn token counts.
-type TokenUsage struct {
-	InputTokens      uint64
-	CachedReadTokens uint64
-	OutputTokens     uint64
-}
-
 // TurnError describes a terminal turn error reported via v2 StateUpdateIdle.
 type TurnError struct {
 	Code         int
@@ -57,7 +50,6 @@ type TurnError struct {
 
 // IdleState describes the terminal payload of a v2 StateUpdateIdle transition.
 type IdleState struct {
-	Usage     *TokenUsage
 	Cancelled bool
 	Error     *TurnError
 }
@@ -150,6 +142,15 @@ type (
 	SessionInfoUpdate struct {
 		Title string
 	}
+	// TokenUsage reports the tokens of model calls not reported before.
+	// Input leaves out what was read from the prompt cache, as mako counts
+	// the two apart.
+	TokenUsage struct {
+		Input       uint64
+		CachedInput uint64
+		Output      uint64
+	}
+
 	// UsageUpdate reports context window utilization and USD cost.
 	UsageUpdate struct {
 		Used    uint64
@@ -195,6 +196,7 @@ func (AvailableCommandsUpdate) isUpdateBody() {}
 func (CurrentModeUpdate) isUpdateBody()       {}
 func (ConfigOptionsUpdate) isUpdateBody()     {}
 func (SessionInfoUpdate) isUpdateBody()       {}
+func (TokenUsage) isUpdateBody()              {}
 func (UsageUpdate) isUpdateBody()             {}
 func (NoticeUpdate) isUpdateBody()            {}
 func (CompactionUpdate) isUpdateBody()        {}
@@ -374,6 +376,9 @@ func NormalizeV1Update(params *acp1.SessionNotification) (SessionUpdate, bool) {
 			costUSD = c.Amount
 		}
 		upd.Body = UsageUpdate{Used: u.Used, Size: u.Size, CostUSD: costUSD}
+	case acp1.SessionUpdateTokenUsage:
+		n := u.Usage
+		upd.Body = normalizeTokenUsage(n.TotalTokens, n.InputTokens, n.OutputTokens, n.GetCachedReadTokens())
 	case acp1.SessionUpdateNotice:
 		upd.Body = NoticeUpdate{Title: u.Title, Description: u.GetDescription()}
 	case acp1.SessionUpdateCompactionUpdate:
@@ -533,6 +538,9 @@ func NormalizeV2Update(params *acp2.UpdateSessionNotification) (SessionUpdate, b
 			costUSD = cost.Amount
 		}
 		upd.Body = UsageUpdate{Used: u.GetUsed(), Size: u.GetSize(), CostUSD: costUSD}
+	case acp2.SessionUpdateTokenUsage:
+		n := u.Usage
+		upd.Body = normalizeTokenUsage(n.TotalTokens, n.InputTokens, n.OutputTokens, n.GetCachedReadTokens())
 	case acp2.SessionUpdateNotice:
 		upd.Body = NoticeUpdate{Title: u.Title, Description: u.GetDescription()}
 	case acp2.SessionUpdateCompactionUpdate:
@@ -565,6 +573,27 @@ func NormalizeV2Update(params *acp2.UpdateSessionNotification) (SessionUpdate, b
 	return upd, upd.Body != nil
 }
 
+// normalizeTokenUsage reads the counts of a token_usage update, of which an
+// agent need send the total alone: one of input and output it leaves out is
+// the rest of the total, and with neither the total counts as input.
+func normalizeTokenUsage(total uint64, input, output *uint64, cached uint64) TokenUsage {
+	var in, out uint64
+	switch {
+	case input != nil && output != nil:
+		in, out = *input, *output
+	case input != nil:
+		in = *input
+		out = total - min(in, total)
+	case output != nil:
+		out = *output
+		in = total - min(out, total)
+	default:
+		in = total
+	}
+	cached = min(cached, in)
+	return TokenUsage{Input: in - cached, CachedInput: cached, Output: out}
+}
+
 func normalizeCompactionStatus(raw string) CompactionStatus {
 	switch CompactionStatus(raw) {
 	case CompactionInProgress, CompactionCompleted, CompactionFailed, CompactionCancelled:
@@ -580,30 +609,12 @@ func normalizeV2StateUpdate(st acp2.StateUpdate) (StateUpdate, bool) {
 		return StateUpdate{Running: true}, true
 	case acp2.StateUpdateIdle:
 		idle := &IdleState{}
-		var usage *acp2.Usage
 		var errObj *acp2.Error
 		switch iv := v.Value.Variant().(type) {
-		case acp2.IdleStateUpdateEndTurn:
-			usage = iv.GetUsage()
-		case acp2.IdleStateUpdateMaxTokens:
-			usage = iv.GetUsage()
-		case acp2.IdleStateUpdateMaxTurnRequests:
-			usage = iv.GetUsage()
 		case acp2.IdleStateUpdateCancelled:
-			usage = iv.GetUsage()
 			idle.Cancelled = true
 		case acp2.IdleStateUpdateError:
-			usage = iv.GetUsage()
 			errObj = iv.GetError()
-		case acp2.IdleStateUpdateRefusal:
-			usage = iv.GetUsage()
-		}
-		if usage != nil {
-			idle.Usage = &TokenUsage{
-				InputTokens:      usage.InputTokens,
-				CachedReadTokens: usage.GetCachedReadTokens(),
-				OutputTokens:     usage.OutputTokens,
-			}
 		}
 		if errObj != nil {
 			idle.Error = &TurnError{

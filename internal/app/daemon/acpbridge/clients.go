@@ -306,6 +306,8 @@ func (b *Bridge) HandleSessionUpdate(_ context.Context, upd acpproto.SessionUpda
 		if u.Title != "" {
 			b.hooks().SetAutoTitle(b.run, b.sessionID, u.Title)
 		}
+	case acpproto.TokenUsage:
+		b.recordTokenUsage(u)
 	case acpproto.UsageUpdate:
 		b.recordContextUsage(u.Used, u.Size, u.CostUSD)
 	case acpproto.NoticeUpdate:
@@ -466,9 +468,6 @@ func (b *Bridge) handleStateUpdate(st acpproto.StateUpdate) {
 	seq := b.nextSeq()
 	b.hooks().EndTurn(b.sessionID, seq)
 
-	if u := st.Idle.Usage; u != nil {
-		b.recordTokenUsage(u.InputTokens, u.CachedReadTokens, u.OutputTokens)
-	}
 	if s == nil {
 		return
 	}

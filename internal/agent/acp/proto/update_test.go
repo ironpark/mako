@@ -545,13 +545,11 @@ func TestVersionSpecificUpdatesAndDecodeJSON(t *testing.T) {
 	if !ok || !uRun.Body.(StateUpdate).Running {
 		t.Fatalf("v2 StateUpdateRunning = %#v", uRun)
 	}
-	cached := uint64(3)
 	uIdle, ok := NormalizeV2Update(&acp2.UpdateSessionNotification{
 		SessionID: "s2",
 		Update: acp2.NewSessionUpdate(acp2.SessionUpdateStateUpdate{
 			Value: acp2.NewStateUpdate(acp2.StateUpdateIdle{
 				Value: acp2.NewIdleStateUpdate(acp2.IdleStateUpdateError{
-					Usage: &acp2.Usage{InputTokens: 10, CachedReadTokens: &cached, OutputTokens: 20},
 					Error: &acp2.Error{Code: acp2.ErrorCodeAuthenticationRequired, Message: "login please"},
 				}),
 			}),
@@ -561,11 +559,8 @@ func TestVersionSpecificUpdatesAndDecodeJSON(t *testing.T) {
 		t.Fatal("v2 StateUpdateIdle(Error) returned ok=false")
 	}
 	idle := uIdle.Body.(StateUpdate).Idle
-	if idle == nil || idle.Usage == nil || idle.Usage.InputTokens != 10 || idle.Usage.CachedReadTokens != 3 || idle.Usage.OutputTokens != 20 {
-		t.Fatalf("v2 Idle usage = %#v", idle)
-	}
-	if idle.Error == nil || !idle.Error.AuthRequired || idle.Error.Message != "login please" {
-		t.Fatalf("v2 Idle error = %#v", idle.Error)
+	if idle == nil || idle.Error == nil || !idle.Error.AuthRequired || idle.Error.Message != "login please" {
+		t.Fatalf("v2 Idle error = %#v", idle)
 	}
 
 	uCancel, ok := NormalizeV2Update(&acp2.UpdateSessionNotification{
@@ -671,5 +666,40 @@ func TestClientAdapters(t *testing.T) {
 	}
 	if sel, ok := r2.Outcome.Variant().(acp2.RequestPermissionOutcomeSelected); !ok || sel.OptionID != "allow-once" {
 		t.Fatalf("v2 response = %#v", r2)
+	}
+}
+
+// Both versions report tokens the same way, with only the total required and
+// cached input counted within the input.
+func TestNormalizeTokenUsage(t *testing.T) {
+	n := func(v uint64) *uint64 { return &v }
+	for name, tc := range map[string]struct {
+		total                 uint64
+		input, output, cached *uint64
+		want                  TokenUsage
+	}{
+		"all counts":        {120, n(100), n(20), n(70), TokenUsage{Input: 30, CachedInput: 70, Output: 20}},
+		"no cache":          {120, n(100), n(20), nil, TokenUsage{Input: 100, Output: 20}},
+		"no output":         {120, n(100), nil, nil, TokenUsage{Input: 100, Output: 20}},
+		"no input":          {120, nil, n(20), n(70), TokenUsage{Input: 30, CachedInput: 70, Output: 20}},
+		"total alone":       {120, nil, nil, nil, TokenUsage{Input: 120}},
+		"total too small":   {5, n(100), nil, nil, TokenUsage{Input: 100}},
+		"cache over input":  {120, n(100), n(20), n(900), TokenUsage{CachedInput: 100, Output: 20}},
+		"nothing was spent": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v1, ok := NormalizeV1Update(&acp1.SessionNotification{SessionID: "s", Update: acp1.NewSessionUpdate(acp1.SessionUpdateTokenUsage{
+				Usage: acp1.Usage{TotalTokens: tc.total, InputTokens: tc.input, OutputTokens: tc.output, CachedReadTokens: tc.cached},
+			})})
+			if !ok || v1.Body != tc.want {
+				t.Errorf("v1 = %#v, want %#v", v1.Body, tc.want)
+			}
+			v2, ok := NormalizeV2Update(&acp2.UpdateSessionNotification{SessionID: "s", Update: acp2.NewSessionUpdate(acp2.SessionUpdateTokenUsage{
+				Usage: acp2.Usage{TotalTokens: tc.total, InputTokens: tc.input, OutputTokens: tc.output, CachedReadTokens: tc.cached},
+			})})
+			if !ok || v2.Body != tc.want {
+				t.Errorf("v2 = %#v, want %#v", v2.Body, tc.want)
+			}
+		})
 	}
 }

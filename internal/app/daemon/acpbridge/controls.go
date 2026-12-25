@@ -379,9 +379,6 @@ func (b *Bridge) executeV1Turn(q acpQueuedPrompt) {
 		return
 	}
 
-	if resp != nil && resp.Usage != nil {
-		b.recordTokenUsage(resp.Usage.InputTokens, resp.Usage.GetCachedReadTokens(), resp.Usage.OutputTokens)
-	}
 	if s := b.session(); s != nil {
 		b.hooks().RefreshActivity(s)
 		if resp != nil && resp.StopReason == acp1.StopReasonCancelled {
@@ -1236,15 +1233,15 @@ func formatRawJSON(raw []byte) string {
 	return trimmed
 }
 
-func (b *Bridge) recordTokenUsage(in, cached, out uint64) {
-	if in == 0 && cached == 0 && out == 0 {
+func (b *Bridge) recordTokenUsage(u acpproto.TokenUsage) {
+	if b.replaying.Load() || u == (acpproto.TokenUsage{}) {
 		return
 	}
 	b.appendRecord(acp.Record{
 		Type:        "usage",
-		Input:       int64(in),
-		CachedInput: int64(cached),
-		Output:      int64(out),
+		Input:       int64(u.Input),
+		CachedInput: int64(u.CachedInput),
+		Output:      int64(u.Output),
 	})
 }
 

@@ -458,6 +458,12 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 			Size: optional.Of[uint64](128000),
 			Cost: optional.Of(acp2.Cost{Amount: 0.012, Currency: "USD"}),
 		}))
+		// Two model calls, which add up to the turn's tokens.
+		for _, n := range []struct{ in, cached, out uint64 }{{100, 30, 25}, {90, 40, 20}} {
+			send(acp2.NewSessionUpdate(acp2.SessionUpdateTokenUsage{Usage: acp2.Usage{
+				TotalTokens: n.in + n.out, InputTokens: &n.in, CachedReadTokens: &n.cached, OutputTokens: &n.out,
+			}}))
+		}
 		send(acp2.NewSessionUpdate(acp2.SessionUpdatePromptSuggestionsUpdate{
 			Suggestions: []acp2.PromptSuggestion{{Prompt: []acp2.ContentBlock{acp2.TextBlock("Run the test suite")}}},
 		}))
@@ -465,9 +471,7 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 
 	send(acp2.NewSessionUpdate(acp2.SessionUpdateStateUpdate{
 		Value: acp2.NewStateUpdate(acp2.StateUpdateIdle{
-			Value: acp2.NewIdleStateUpdate(acp2.IdleStateUpdateEndTurn{
-				Usage: &acp2.Usage{InputTokens: 120, OutputTokens: 45},
-			}),
+			Value: acp2.NewIdleStateUpdate(acp2.IdleStateUpdateEndTurn{}),
 		}),
 	}))
 }
@@ -475,14 +479,20 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 // Fake ACP v1-only agent (also exercises fs/* and terminal/* client callbacks).
 
 type fakeACPV1Agent struct {
-	conn     *acp1.AgentSideConnection
-	mu       sync.Mutex
-	sessions map[acp1.SessionID]bool
-	curMode  string
-	nextID   int
+	conn       *acp1.AgentSideConnection
+	mu         sync.Mutex
+	sessions   map[acp1.SessionID]bool
+	curMode    string
+	nextID     int
+	tokenUsage bool // the client takes token_usage updates
 }
 
-func (a *fakeACPV1Agent) Initialize(_ context.Context, _ *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+func (a *fakeACPV1Agent) Initialize(_ context.Context, params *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+	if caps := params.ClientCapabilities; caps != nil && caps.Session != nil && caps.Session.TokenUsage != nil {
+		a.mu.Lock()
+		a.tokenUsage = true
+		a.mu.Unlock()
+	}
 	if logPath := os.Getenv("MAKO_TEST_ACP_PROBE_LOG"); logPath != "" {
 		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			_, _ = f.WriteString("v1-init\n")
@@ -745,12 +755,23 @@ func (a *fakeACPV1Agent) Prompt(ctx context.Context, params *acp1.PromptRequest)
 				},
 			}),
 		})
+		a.mu.Lock()
+		tokenUsage := a.tokenUsage
+		a.mu.Unlock()
+		if tokenUsage { // an agent may send it only to a client that says so
+			in, out := uint64(50), uint64(20)
+			_ = a.conn.SessionUpdate(ctx, &acp1.SessionNotification{
+				SessionID: params.SessionID,
+				Update: acp1.NewSessionUpdate(acp1.SessionUpdateTokenUsage{
+					Usage: acp1.Usage{TotalTokens: in + out, InputTokens: &in, OutputTokens: &out},
+				}),
+			})
+		}
 		sendText("Hello from ACP v1: " + text)
 	}
 
 	return &acp1.PromptResponse{
 		StopReason: acp1.StopReasonEndTurn,
-		Usage:      &acp1.Usage{InputTokens: 50, OutputTokens: 20},
 	}, nil
 }
 
@@ -972,7 +993,7 @@ func TestACPV2FullLifecycle(t *testing.T) {
 	if len(chat.GetAgents()) != 1 || chat.GetAgents()[0].GetId() != "sub-1" {
 		t.Fatalf("expected sub-1 in chat.Agents, got %+v", chat.GetAgents())
 	}
-	if u := chat.GetUsage(); u.GetInput() < 120 || u.GetOutput() < 45 || u.GetWindow() != 128000 {
+	if u := chat.GetUsage(); u.GetInput() != 120 || u.GetCachedInput() != 70 || u.GetOutput() != 45 || u.GetWindow() != 128000 {
 		t.Fatalf("unexpected usage: %+v", u)
 	}
 
@@ -1274,6 +1295,9 @@ func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 	}
 	if !sawDiff {
 		t.Fatalf("expected v1 formatted diff in transcript, got %+v", chat.GetMessages())
+	}
+	if u := chat.GetUsage(); u.GetInput() != 50 || u.GetOutput() != 20 {
+		t.Fatalf("unexpected usage: %+v", u)
 	}
 }
 

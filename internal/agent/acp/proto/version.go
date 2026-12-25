@@ -146,6 +146,7 @@ func BuildV1InitRequest(clientName, clientVersion string, allowFS, allowTerm boo
 			Compaction:        &acp1.CompactionCapabilities{},
 			Notices:           &acp1.NoticeCapabilities{},
 			PromptSuggestions: &acp1.PromptSuggestionsCapabilities{},
+			TokenUsage:        &acp1.TokenUsageCapabilities{},
 		},
 		Subagents: &acp1.SubagentCapabilities{},
 		Plan:      &acp1.PlanCapabilities{},
