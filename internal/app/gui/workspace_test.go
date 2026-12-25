@@ -126,6 +126,35 @@ func TestEachSpaceKeepsItsScope(t *testing.T) {
 	})
 }
 
+// The window started again picks, in each space, the project it showed there
+// last, though no tab of the project's is open to pick it.
+func TestScopesCarryOver(t *testing.T) {
+	m, p := workspaceModel(t)
+	idle := dirKey("n", "/w/idle")
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+		{ID: "hub", Name: "Hub"},
+		{ID: "work", Name: "Work", Projects: []string{idle}},
+	}})
+	m.setSpace(2)
+	p.Frame()
+	m.pickScope(scopeKey{Section: idle})
+	m.writeWorkspace()
+	m.ws.writer.wait()
+
+	again := newModel(config.Default(), "")
+	again.post = func(func()) {}
+	p2 := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+	p2.Setup(func() { setupWorkspace(again) })
+	defer func() { p2.Close(); again.shutdown() }()
+	p2.Frame()
+	if got, want := again.scopeIn(2), (scopeKey{Section: idle}); got != want {
+		t.Fatalf("started again, %+v is picked in the space, want %+v", got, want)
+	}
+	if got := again.scopeIn(1); got != (scopeKey{}) {
+		t.Fatalf("started again, %+v is picked in the space none was picked in", got)
+	}
+}
+
 // The daemon's workspace is taken up, spaces and panes, but for tabs that
 // cannot come back; taking it up is no edit of the window's.
 func TestTheDaemonsWorkspaceIsTakenUp(t *testing.T) {

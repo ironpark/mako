@@ -155,6 +155,7 @@ func setupWorkspace(m *model) {
 	}
 	moveOldSpaces(m)
 	m.migrateProjectKeys()
+	m.pickContexts()
 	m.showLayout(m.shownKey())
 	// Another space shows its own, and the sidebar follows its active tab.
 	shown := ggui.Derived(func(read ggui.Read) string { p := m.spaces(); return p.spaceID(p.Space) })
@@ -172,6 +173,17 @@ func setupWorkspace(m *model) {
 	signal.Watch(projects, func([]project) { m.pushProjects(m.sessions.peekNodes()) })
 	signal.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
 	followWindowLayout(m)
+}
+
+// pickContexts picks in each space, in the sidebar, the project whose tabs it
+// showed last, for a window just started; one with no tab open has nothing
+// else to pick it by.
+func (m *model) pickContexts() {
+	for space, context := range m.ws.contexts {
+		if section, ok := strings.CutPrefix(context, "project:"); ok {
+			m.chrome.setScope(sidebarScope{Space: space, scopeKey: scopeKey{Section: section}})
+		}
+	}
 }
 
 // moveOldSpaces moves the spaces the settings kept, before the workspace
