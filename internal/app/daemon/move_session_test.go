@@ -25,6 +25,9 @@ func TestMoveSessionResumesItsConversation(t *testing.T) {
 	waitConversation(t, s)
 	conv, log := s.Info().GetConversationId(), s.TranscriptPath()
 	before, _ := d.savedRecord(id)
+	// What it was opened with, among it which plugins it may call, is kept
+	// in memory only, and goes along.
+	d.setSessionRequestEnv(id, map[string]string{"AGENT_MAKO_PLUGINS": "kanban"})
 
 	var folders []string
 	for range 2 {
@@ -53,6 +56,13 @@ func TestMoveSessionResumesItsConversation(t *testing.T) {
 				t.Fatal("the agent did not go on with its log")
 			}
 		}
+	}
+
+	if got := d.sessionRequestEnv(id)["AGENT_MAKO_PLUGINS"]; got != "kanban" {
+		t.Fatalf("moved with plugins %q, want kanban", got)
+	}
+	if allow := d.sessionPluginAllowByID(id); !allow("kanban", "add") || allow("okf", "read") {
+		t.Fatal("the moved session may call other plugins than before")
 	}
 
 	live, ok := d.sessions.get(id)
