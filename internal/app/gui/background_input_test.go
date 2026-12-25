@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,39 @@ func TestReattachedTerminalLeavesTheKeysToAPanel(t *testing.T) {
 	probeFrames(p, 3)
 	if got := s1.typed(); got != "ls" {
 		t.Fatalf("the terminal was sent %q, want what was typed", got)
+	}
+}
+
+// A frame painted in part, as the dot of an agent at work asks for, has no
+// key handlers to look through, and does not lose who has the keyboard.
+func TestFramePaintedInPartKeepsWhoHasTheKeys(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	inPart := 0
+	loop := ggui.NextNativeLoopID()
+	dot := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+		return c.Constrain(ggui.Sz(20, 20))
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		if !dst.TakesInput() {
+			inPart++
+		}
+		dst.NativeLoop(r, ggui.NativeLoopSpec{ID: loop, Color: color.White, Kind: ggui.NativeLoopPulse, Period: time.Second})
+	})
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return trackWindowKeyFocus(m, "", widget.Column(widget.TextInput(ggui.State("")), dot))
+	}, ggui.Sz(640, 480))
+	t.Cleanup(p.Close)
+	p.Step(0)
+	p.Key("tab")
+	p.Run(16*time.Millisecond, 5)
+	had := shortcutStateFor(m, "").focusedHandler
+	inPart = 0
+	p.Run(100*time.Millisecond, 5)
+	if had == nil || inPart == 0 {
+		t.Fatalf("the box has the keyboard: %v; frames painted in part: %d", had != nil, inPart)
+	}
+	if got := shortcutStateFor(m, "").focusedHandler; got != had {
+		t.Fatalf("after a frame painted in part %v has the keyboard, want the box", got)
 	}
 }
 
@@ -241,5 +275,16 @@ func TestSwipeInOneSlowFrameMoves(t *testing.T) {
 	swipe(5, 0, ggui.ScrollPhaseBegan, ggui.ScrollPhaseChanged, ggui.ScrollPhaseEnded)
 	if at != 2 {
 		t.Fatalf("at %d, moved by a scroll down or a short swipe", at)
+	}
+	// Down the list and drifting across, as a flick does, it scrolls the
+	// list; across and drifting down, it moves.
+	s.last = time.Time{} // after a pause
+	swipe(40, 120, ggui.ScrollPhaseBegan, ggui.ScrollPhaseChanged, ggui.ScrollPhaseEnded)
+	if at != 2 {
+		t.Fatalf("at %d, moved by a slanted scroll down", at)
+	}
+	swipe(40, 10, ggui.ScrollPhaseBegan, ggui.ScrollPhaseChanged, ggui.ScrollPhaseEnded)
+	if at != 1 {
+		t.Fatalf("at %d after a slanted swipe across, want 1", at)
 	}
 }
