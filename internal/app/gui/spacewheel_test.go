@@ -106,6 +106,17 @@ func TestCmdWheelOverAGraphZoomsIt(t *testing.T) {
 	turn(over, -1, 0)
 	turn(ggui.Pt(100, 300), -1, 1)
 	turn(over, 1, 1)
+
+	// Another window's wheel is its own, wherever the pointer left this one.
+	m2 := newShortcutsTestModel(t)
+	p2 := newShortcutsProbe(t, m2)
+	m2.newSpace("a")
+	m2.setSpace(allSpace)
+	probeFrames(p2, 3)
+	if p2.ScrollWith(ggui.Pt(600, 300), ggui.Pt(0, -1), cmdHeld); m2.spacesNow().Space != 1 {
+		t.Fatal("a graph under the pointer in one window keeps the wheel in another")
+	}
+
 	signal.Set(m.chrome.DetailsOpen, false)
 	probeFrames(p, 3)
 	p.Advance(time.Second)

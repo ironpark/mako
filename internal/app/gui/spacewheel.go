@@ -31,6 +31,7 @@ const (
 // nothing, and ⌘ let go first does not scroll what is under the pointer.
 type spaceWheel struct {
 	move func(by int)
+	zoom blockview.WheelZoom // the blocks that keep it
 
 	fingers bool      // a trackpad's gesture is under way
 	taken   bool      // the latest gesture is this one's
@@ -45,13 +46,13 @@ func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
 	case ggui.ScrollPhaseMomentum, ggui.ScrollPhaseMomentumEnded:
 		return s.taken
 	case ggui.ScrollPhaseNone:
-		if !held || blockview.WheelZooms() {
+		if !held || s.zoom.Zooms() {
 			return false
 		}
 	default:
 		// A slow frame may bring a whole gesture as its lift.
 		if ev.ScrollPhase == ggui.ScrollPhaseBegan || !s.fingers && ev.Scroll != (ggui.Point{}) {
-			s.taken, s.sum = held && !blockview.WheelZooms(), 0
+			s.taken, s.sum = held && !s.zoom.Zooms(), 0
 		}
 		s.fingers = ev.ScrollPhase != ggui.ScrollPhaseEnded
 		if !s.taken || !held {
@@ -91,7 +92,9 @@ type spaceWheelArea struct {
 }
 
 func newSpaceWheelArea(m *model, child ggui.Widget) ggui.Widget {
-	return surface.Widget(&spaceWheelArea{spaceWheel: spaceWheel{move: m.moveSpace}, child: child})
+	a := &spaceWheelArea{spaceWheel: spaceWheel{move: m.moveSpace}}
+	a.child = ggui.Provide(blockview.WheelZoomKey, &a.zoom, child)
+	return surface.Widget(a)
 }
 
 func (a *spaceWheelArea) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
