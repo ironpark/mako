@@ -591,11 +591,11 @@ func (m *model) deleteSpace(i int) (undo func()) {
 	}
 	gone := before[i]
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
-	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() {
+	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() bool {
+		if spaceIndex(signal.Peek(m.Spaces).Spaces, gone.ID) >= 0 {
+			return false
+		}
 		m.updateSpaces(func(spaces []space) []space {
-			if spaceIndex(spaces, gone.ID) >= 0 {
-				return spaces
-			}
 			sp := gone
 			// Those moved to another space since stay there.
 			sp.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
@@ -603,6 +603,7 @@ func (m *model) deleteSpace(i int) (undo func()) {
 			})
 			return slices.Insert(spaces, min(i, len(spaces)), sp)
 		})
+		return true
 	})
 }
 

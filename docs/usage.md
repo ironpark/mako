@@ -488,17 +488,18 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   clicking elsewhere keeps it in the row and drops it in the dialog. A blank
   name gives the session back its own. In a terminal Ctrl+R stays the
   program's. Change the key in **Settings ▸ Shortcuts**.
-- **Undo closing a session.** ⌘Z (Ctrl+Z on Linux and Windows) brings back
-  the session you closed last, with its name and conversation, and again the
-  one before it. What its terminal had printed is not kept, and a shell opened
-  to run one command comes back without running it again. In a text box ⌘Z
-  undoes the typing first, on a web page it stays the page's, and in a
-  terminal Ctrl+Z stays the program's, unless you just brought a session back
-  with it. Mako on the session's machine must be
-  up to date and running since you closed it. A folder or project you removed
-  from the sidebar, a folder you took out of a project, a project you
-  ungrouped and a space you deleted come back by ⌘Z too, whichever went last
-  first. Change the key in **Settings ▸ Shortcuts**.
+- **Undo closing or removing.** ⌘Z (Ctrl+Z on Linux and Windows) in the main
+  window brings back what you closed or removed last, and again the one before
+  it: a session, with its name and conversation, a folder or project you
+  removed from the sidebar, a folder you took out of a project, a project you
+  ungrouped, or a space you deleted. An owner you removed from the sidebar
+  comes back folders first, then a session at each press. What a session's
+  terminal had printed is not kept, and a shell opened to run one command comes
+  back without running it again. In a text box ⌘Z undoes the typing first, on a
+  web page it stays the page's, and in a terminal Ctrl+Z stays the program's,
+  unless you just brought a session back with it. For a session, Mako on its
+  machine must be up to date and running since you closed it. Change the key in
+  **Settings ▸ Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

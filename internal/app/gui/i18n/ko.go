@@ -2972,7 +2972,7 @@ var catalogKo = gguii18n.Catalog{
 		"Split pane right":          "오른쪽으로 창 분할",
 		"Split pane down":           "아래로 창 분할",
 		"Next tab":                  "다음 탭",
-		"Restore closed session":    "닫은 세션 복원",
+		"Undo closing or removing":  "닫기 또는 제거 취소",
 		"Could not restore session": "세션을 복원할 수 없습니다",
 		"Could not rename session":  "세션 이름을 바꿀 수 없습니다",
 		"Go to agent 1":             "에이전트 1(으)로 이동",

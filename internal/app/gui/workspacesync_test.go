@@ -985,3 +985,85 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 		t.Fatalf("restructured secondary window active tab = %q, want w2", got)
 	}
 }
+
+// What an undo puts back is what the daemon has after too: a section or
+// folder that went elsewhere since does not come back with it from what the
+// daemon kept of the deleted.
+func TestAnUndoneRemovalStaysAsUndoneAtTheDaemon(t *testing.T) {
+	folder := func(dir string) projectRoot {
+		return projectRoot{Locations: []fileRoot{{Node: "a", Path: dir}}}
+	}
+	section := func(m *model, id string) sessionGroup {
+		return projectGroup(m.projectsNow()[projectByID(m.projectsNow(), id)], nil)
+	}
+	undo := func(m *model) {
+		last := m.sessions.closed[len(m.sessions.closed)-1]
+		m.sessions.closed = m.sessions.closed[:len(m.sessions.closed)-1]
+		last.restore()
+	}
+	for _, tt := range []struct {
+		name         string
+		remove, edit func(m *model)
+		projects     map[string][]string
+		spaces       map[string][]string
+	}{
+		{
+			"space", func(m *model) { m.deleteSpace(0) }, func(m *model) { m.moveToSpace("B", "x") },
+			map[string][]string{"shop": {"/api", "/web"}, "other": {"/c"}}, map[string][]string{"A": {"y"}, "B": {"x"}},
+		},
+		{
+			"project", func(m *model) { m.ungroup(section(m, "shop")) }, func(m *model) { m.addFolder(section(m, "other"), "a", "/web") },
+			map[string][]string{"shop": {"/api"}, "other": {"/c", "/web"}}, map[string][]string{"A": {"x", "y"}, "B": nil},
+		},
+		{
+			"project's ID used again", func(m *model) { m.ungroup(section(m, "shop")) }, func(m *model) {
+				m.addFolder(sessionGroup{Key: "shop", NodeID: "a", Project: "/api", Roots: folder("/api").Locations}, "a", "/d")
+				m.addFolder(section(m, "other"), "a", "/web")
+			},
+			map[string][]string{"shop": {"/api", "/d"}, "other": {"/c", "/web"}}, map[string][]string{"A": {"x", "y"}, "B": nil},
+		},
+		{
+			"folder of a project merged away", func(m *model) { m.removeRoot(section(m, "shop"), 0) }, func(m *model) {
+				m.mergeProjects(section(m, "shop"), section(m, "other"))
+			},
+			map[string][]string{"shop": {"/api"}, "other": {"/c", "/web"}}, map[string][]string{"A": {"x", "y"}, "B": nil},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newFakeDaemon("a", true)
+			m, p := windowOn(t, d)
+			settle := func() { p.Frame(); m.saveWorkspace(); p.Frame() }
+			signal.Set(m.Spaces, spaceList{
+				Projects: []project{{ID: "shop", Roots: []projectRoot{folder("/api"), folder("/web")}}, {ID: "other", Roots: []projectRoot{folder("/c")}}},
+				Spaces:   []space{{ID: "A", Name: "A", Projects: []string{"x", "y"}}, {ID: "B", Name: "B"}},
+			})
+			settle()
+			tt.remove(m)
+			settle()
+			tt.edit(m)
+			settle()
+			undo(m)
+			settle()
+
+			var doc workspaceDoc
+			if err := json.Unmarshal(shared.View(d.st), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for where, l := range map[string]spaceList{"window": signal.Peek(m.Spaces), "daemon": doc.spaceList} {
+				projects, spaces := map[string][]string{}, map[string][]string{}
+				for _, p := range l.Projects {
+					projects[p.ID] = nil
+					for _, at := range p.locations() {
+						projects[p.ID] = append(projects[p.ID], at.Path)
+					}
+				}
+				for _, sp := range l.Spaces {
+					spaces[sp.ID] = sp.Projects
+				}
+				if !reflect.DeepEqual(projects, tt.projects) || !reflect.DeepEqual(spaces, tt.spaces) {
+					t.Errorf("the %s has projects %v and spaces %v, want %v and %v", where, projects, spaces, tt.projects, tt.spaces)
+				}
+			}
+		})
+	}
+}

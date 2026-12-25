@@ -358,7 +358,7 @@ func TestUndoCloseBringsBackAnOwnersFolders(t *testing.T) {
 	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
 	info, _ := m.session("s1")
-	m.removeOwner([]string{info.GetId()}, []fileRoot{kept.fileRoot})
+	m.removeOwner([]string{info.GetId()}, []sessionGroup{{Roots: []fileRoot{kept.fileRoot}}})
 	pressUndoClose(p)
 	probeUntil(t, p, "the kill", func() bool { return len(m.sessions.closed) == 1 && m.sessions.closed[0].settled })
 	if got := signal.Peek(m.Prefs).Projects; !slices.Contains(got, kept) || len(fd.resumed()) != 0 {
@@ -410,5 +410,126 @@ func TestUndoCloseBringsBackProjectsAndSpaces(t *testing.T) {
 	}
 	if m.takesUndoClose() {
 		t.Fatal("still something to bring back")
+	}
+}
+
+func folderRoot(dir string) projectRoot {
+	return projectRoot{Locations: []fileRoot{{Node: "n1", Path: dir}}}
+}
+
+// projectDirs are the folders of the project with id, nil when there is none.
+func projectDirs(m *model, id string) []string {
+	defs := m.projectsNow()
+	at := projectByID(defs, id)
+	if at < 0 {
+		return nil
+	}
+	var out []string
+	for _, l := range defs[at].locations() {
+		out = append(out, l.Path)
+	}
+	return out
+}
+
+// An undo puts a folder back in one place only, whatever became of its
+// project since, and leaves the project's other folders where they are.
+func TestUndoOfAFolderWhoseProjectChanged(t *testing.T) {
+	section := func(m *model, id string) sessionGroup {
+		return projectGroup(m.projectsNow()[projectByID(m.projectsNow(), id)], nil)
+	}
+	implicit := sessionGroup{Key: "p", Project: "/a", NodeID: "n1", Roots: folderRoot("/a").Locations}
+	for _, tt := range []struct {
+		name string
+		edit func(m *model)
+		p, q []string
+	}{
+		{"taken out, then merged away", func(m *model) {
+			m.removeRoot(section(m, "p"), 0)
+			m.mergeProjects(section(m, "p"), section(m, "q"))
+		}, []string{"/a"}, []string{"/c", "/b"}},
+		{"taken out last", func(m *model) {
+			m.removeRoot(section(m, "p"), 0)
+			m.removeRoot(section(m, "p"), 0)
+		}, []string{"/b"}, []string{"/c"}},
+		{"ungrouped, and its ID used again", func(m *model) {
+			m.ungroup(section(m, "p"))
+			m.addFolder(implicit, "n1", "/d")
+		}, []string{"/a", "/d", "/b"}, []string{"/c"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, p, _ := undoCloseRig(t)
+			signal.Set(m.Spaces, spaceList{Projects: []project{
+				{ID: "p", Roots: []projectRoot{folderRoot("/a"), folderRoot("/b")}},
+				{ID: "q", Roots: []projectRoot{folderRoot("/c")}},
+			}})
+			tt.edit(m)
+			pressUndoClose(p)
+			if got := projectDirs(m, "p"); !slices.Equal(got, tt.p) {
+				t.Errorf("p holds %v, want %v", got, tt.p)
+			}
+			if got := projectDirs(m, "q"); !slices.Equal(got, tt.q) {
+				t.Errorf("q holds %v, want %v", got, tt.q)
+			}
+		})
+	}
+}
+
+// An owner's projects leave the sidebar with its folders, and come back so.
+func TestUndoCloseBringsBackAnOwnersProjects(t *testing.T) {
+	m, p, _ := undoCloseRig(t)
+	def := project{ID: "shop", Name: "Shop", Roots: []projectRoot{folderRoot("/w/api"), folderRoot("/w/web")}}
+	signal.Set(m.Spaces, spaceList{Projects: []project{def}})
+	m.removeOwner(nil, []sessionGroup{projectGroup(def, nil)})
+	if got := m.projectsNow(); len(got) != 0 {
+		t.Fatalf("the owner still has %+v", got)
+	}
+	pressUndoClose(p)
+	if got := projectDirs(m, "shop"); !slices.Equal(got, []string{"/w/api", "/w/web"}) || m.projectsNow()[0].Name != "Shop" {
+		t.Fatalf("the project came back as %+v", m.projectsNow())
+	}
+}
+
+// A removal whose folders are back already, as those of sessions that did not
+// end are, takes no press of its own.
+func TestUndoClosePassesOverWhatIsBack(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1")
+	killAndWait(t, m, p, "s1")
+	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
+	m.removeOwner(nil, []sessionGroup{{Roots: []fileRoot{kept.fileRoot}}})
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
+	if got := signal.Peek(m.Prefs).Projects; len(got) != 1 {
+		t.Fatalf("folders %v", got)
+	}
+}
+
+// Only a session that came back keeps the shortcut from the terminal, which
+// has the keyboard by then.
+func TestUndoCloseOfAFolderLeavesTheTerminalItsKey(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1")
+	ev := ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyZ, Mods: ggwd.MustChord("cmd+z").Held()}
+	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
+	remove := func() {
+		signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
+		m.removeSection(sessionGroup{Roots: []fileRoot{kept.fileRoot}})
+	}
+	remove()
+	pressUndoClose(p)
+	if m.continuesUndoClose(ev) {
+		t.Fatal("a folder that came back keeps the shortcut from the terminal")
+	}
+	remove()
+	killAndWait(t, m, p, "s1")
+	pressUndoClose(p)
+	if !m.continuesUndoClose(ev) {
+		t.Fatal("a session that came back does not")
+	}
+	p.Advance(keyRepeatDelay / 2)
+	p.Key("cmd+z")
+	probeUntil(t, p, "the folder back", func() bool { return len(m.sessions.closed) == 0 })
+	if !m.continuesUndoClose(ev) {
+		t.Fatal("the folder's turn after the session's ended it")
 	}
 }

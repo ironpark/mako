@@ -259,3 +259,74 @@ func TestDiffAndViewPreservePaneFocusAndZoom(t *testing.T) {
 		t.Fatalf("View() after unzoom = %+v, want Focused=2 Zoomed=0", gotTree)
 	}
 }
+
+// Whatever a window deletes and creates again, with what it held changed or
+// not, the state then shows as the window has it, and nothing its entries
+// kept from before. A reference to a project still deleted stays kept.
+func TestWhatIsCreatedAgainIsAsTheWindowHasIt(t *testing.T) {
+	r := seeded(t)
+	some := func(from []string) []string {
+		var out []string
+		for _, i := range r.Perm(len(from)) {
+			if r.IntN(2) == 0 {
+				out = append(out, from[i])
+			}
+		}
+		return out
+	}
+	folders := func(from ...string) []docFolder {
+		var out []docFolder
+		for _, path := range some(from) {
+			out = append(out, docFolder{"n", path})
+		}
+		return out
+	}
+	random := func() []byte {
+		var spaces []docSpace
+		for _, id := range some([]string{"a", "b"}) {
+			spaces = append(spaces, docSpace{ID: id, Name: id, Owners: some([]string{"o1", "o2"}), Projects: some([]string{"x", "y", "z"}), Hidden: some([]string{"x", "y"})})
+		}
+		var projects []docProject
+		for _, id := range some([]string{"p", "q"}) {
+			p := docProject{ID: id}
+			for _, rid := range some([]string{"r1", "r2", "r3"}) {
+				p.Roots = append(p.Roots, docRoot{ID: rid, Locations: folders("/1", "/2", "/3"), Declined: folders("/4", "/5")})
+			}
+			projects = append(projects, p)
+		}
+		return docOf(spaces, projects, nil)
+	}
+	for range 50 {
+		n := newNode("n", realTime, true)
+		for range 12 {
+			next := random()
+			delta, err := Diff(n.st, View(n.st), next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.edit(t, delta)
+			if got := View(n.st); string(got) != string(next) {
+				t.Fatalf("the view is\n%s\nnot\n%s", got, next)
+			}
+		}
+	}
+
+	n := newNode("n", realTime, true)
+	give := func(spaces []docSpace, projects []docProject) {
+		t.Helper()
+		delta, err := Diff(n.st, View(n.st), docOf(spaces, projects, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+	}
+	p := []docProject{{ID: "p", Roots: []docRoot{{ID: "r", Locations: []docFolder{{"n", "/p"}}}}}}
+	give([]docSpace{{ID: "a", Projects: []string{"p", "x"}}}, p)
+	give([]docSpace{{ID: "a", Projects: []string{"p", "x"}}}, nil)
+	give(nil, nil)
+	give([]docSpace{{ID: "a", Projects: []string{"x"}}}, nil) // as the view has it, without p
+	give([]docSpace{{ID: "a", Projects: []string{"x"}}}, p)
+	if got := SpaceProjects(n.st, n.st.GetSpaces()["a"]); !slices.Contains(got, "p") || !slices.Contains(got, "x") {
+		t.Fatalf("a holds %v", got)
+	}
+}

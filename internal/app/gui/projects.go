@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -559,17 +560,33 @@ func (m *model) removeRoot(g sessionGroup, i int) {
 		l.Projects = setProject(l.Projects, p)
 		return l
 	})
-	m.toastRemoved(Tf("Took %s out of %s", root.label(), groupName(g)), func() {
-		m.changeProjects("", nil, func(l spaceList) spaceList {
-			now := p.clone() // gone with its last folder
-			if at := projectByID(l.Projects, p.ID); at >= 0 {
-				now = l.Projects[at].clone()
-			}
-			now.Roots = slices.Insert(now.Roots, min(i, len(now.Roots)), freeRoots(l.Projects, []projectRoot{root})...)
-			l.Projects = setProject(l.Projects, now)
-			return l
-		})
+	m.toastRemoved(Tf("Took %s out of %s", root.label(), groupName(g)), func() bool {
+		return m.putBackRoots(p, i, root)
 	})
+}
+
+// putBackRoots puts roots, but for the folders a project has now, back into
+// project p at index i, and reports whether there were any. p is as it is
+// now; one gone since, with its last folder or merged into another, comes
+// back with roots alone, as its other folders went where they are now.
+func (m *model) putBackRoots(p project, i int, roots ...projectRoot) bool {
+	defs := m.projectsNow()
+	if at := projectByID(defs, p.ID); at >= 0 {
+		p = defs[at]
+	} else {
+		p.Roots = nil
+	}
+	free := freeRoots(defs, roots)
+	if len(free) == 0 {
+		return false
+	}
+	p = p.clone()
+	p.Roots = slices.Insert(p.Roots, min(i, len(p.Roots)), free...)
+	m.changeProjects("", nil, func(l spaceList) spaceList {
+		l.Projects = setProject(l.Projects, p)
+		return l
+	})
+	return true
 }
 
 // freeRoots is roots without the folders a project has now, and without the
@@ -593,26 +610,32 @@ func (m *model) ungroup(g sessionGroup) {
 	if g.Def == nil {
 		return
 	}
-	m.toastRemoved(Tf("Ungrouped %s", groupName(g)), m.dropProject(g))
+	m.toastRemoved(Tf("Ungrouped %s", groupName(g)), m.dropProjects(g))
 }
 
-// dropProject drops the project that section g is. restore puts it back,
-// but for the folders another project has by then.
-func (m *model) dropProject(g sessionGroup) (restore func()) {
-	old := g.Def.clone()
+// dropProjects drops the projects that groups are, passing over the sections
+// the sidebar grouped itself. restore puts back their folders, but those
+// another project has by then, and reports whether there were any.
+func (m *model) dropProjects(groups ...sessionGroup) (restore func() bool) {
+	var gone []project
+	for _, g := range groups {
+		if g.Def != nil {
+			gone = append(gone, g.Def.clone())
+		}
+	}
+	if len(gone) == 0 {
+		return func() bool { return false }
+	}
 	m.changeProjects("", nil, func(l spaceList) spaceList {
-		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return p.ID == old.ID })
+		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return projectByID(gone, p.ID) >= 0 })
 		return l
 	})
-	return func() {
-		m.changeProjects("", nil, func(l spaceList) spaceList {
-			if projectByID(l.Projects, old.ID) < 0 {
-				p := old.clone()
-				p.Roots = freeRoots(l.Projects, p.Roots)
-				l.Projects = setProject(l.Projects, p)
-			}
-			return l
-		})
+	return func() bool {
+		restored := false
+		for _, p := range gone {
+			restored = m.putBackRoots(p, math.MaxInt, p.Roots...) || restored
+		}
+		return restored
 	}
 }
 

@@ -11,10 +11,10 @@ import (
 
 // Reading the state. An entity shows while it was created later than it
 // was deleted: a deletion wins over edits made to it meanwhile, which are
-// kept, and come back with it if it is created again. What refers to an
-// entity that does not show, a space listing a deleted project, a pin of
-// it, its name or look, the layouts of a deleted space, is kept too, and
-// left out here.
+// kept. A window that creates it again removes what its document of it does
+// not have (Diff). What refers to an entity that does not show, a space
+// listing a deleted project, a pin of it, its name or look, the layouts of
+// a deleted space, is kept too, and left out here.
 
 // visible reports whether an entity created and deleted at these stamps
 // shows; key is its spaceKey, projectKey or rootKey.

@@ -27,9 +27,10 @@ const (
 )
 
 // closedSession is a session the user killed here, or with restore something
-// else they removed, which restore puts back.
+// else they removed, which restore puts back; it reports false if nothing of
+// it was left to put back.
 type closedSession struct {
-	restore func()
+	restore func() bool
 	info    *protocol.SessionInfo
 	settled bool // the kill has gone through
 	undone  bool // asked back before it had
@@ -60,7 +61,7 @@ func (m *model) pushClosed(c *closedSession) {
 // than a session just removed. It may be long until then, so restore puts back
 // that alone and leaves what changed since. The func returned does it now;
 // between the two it is done once.
-func (m *model) noteRemoved(restore func()) (undo func()) {
+func (m *model) noteRemoved(restore func() bool) (undo func()) {
 	c := &closedSession{restore: restore, settled: true}
 	m.pushClosed(c)
 	return func() {
@@ -75,7 +76,7 @@ func (m *model) noteRemoved(restore func()) (undo func()) {
 }
 
 // toastRemoved is noteRemoved with a notice that offers the undo as well.
-func (m *model) toastRemoved(notice string, restore func()) (undo func()) {
+func (m *model) toastRemoved(notice string, restore func() bool) (undo func()) {
 	undo = m.noteRemoved(restore)
 	if m.toaster != nil {
 		m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), signal.Action(undo)))
@@ -102,7 +103,7 @@ func (m *model) settleClosing(c *closedSession, err error) bool {
 }
 
 // reopenClosedSession brings back the session killed last, or what else was
-// removed since. One whose kill is
+// removed since, passing over what is back already. A session whose kill is
 // still on its way comes back once it is done: resumed before, it would be
 // found running and then killed.
 func (m *model) reopenClosedSession() {
@@ -114,9 +115,12 @@ func (m *model) reopenClosedSession() {
 	m.sessions.closed = slices.Delete(m.sessions.closed, n-1, n)
 	if c.restore != nil {
 		m.syncShortcuts()
-		c.restore()
+		if !c.restore() {
+			m.reopenClosedSession()
+		}
 		return
 	}
+	m.sessions.undoKey.reopening = true
 	m.foldRow(c.info, true)
 	m.syncShortcuts()
 	if c.settled {
@@ -187,7 +191,7 @@ const (
 type heldKey struct {
 	last      time.Time
 	n         int
-	reopening bool // the last press brought a session back, or repeated one that did
+	reopening bool // a session came back by these presses, each soon after the last
 }
 
 // press notes a press at now. It is a new one if fresh, a repeat if neither,
@@ -201,16 +205,16 @@ func (k *heldKey) press(now time.Time) (fresh, maybe bool) {
 }
 
 // pressReopenSession is reopenClosedSession for a press of its shortcut. Held
-// down, it brings back one session and not all of them.
+// down, it brings back one thing and not all of them.
 func (m *model) pressReopenSession() {
 	key := &m.sessions.undoKey
 	if !key.reopening && !m.takesUndoClose() {
 		return
 	}
-	key.reopening = true
 	fresh, maybe := key.press(shortcutStateOf(m).now())
 	switch n := key.n; {
 	case fresh:
+		key.reopening = false
 		m.reopenClosedSession()
 	case maybe:
 		time.AfterFunc(keyRepeatGap, func() {
@@ -224,9 +228,11 @@ func (m *model) pressReopenSession() {
 }
 
 // continuesUndoClose reports whether ev is not for the focused widget, being
-// the shortcut pressed again soon after it brought a session back: that session's terminal
-// has the keyboard by then, and where the shortcut is Ctrl+Z it would suspend
-// the program just started. Any other key ends this.
+// the shortcut pressed again soon after it brought a session back: that
+// session's terminal has the keyboard by then, and where the shortcut is
+// Ctrl+Z it would suspend the program just started. A folder, project or
+// space that came back takes no keyboard and starts none of this. Any other
+// key ends it.
 func (m *model) continuesUndoClose(ev ggui.KeyEvent) bool {
 	key := &m.sessions.undoKey
 	if !key.reopening || ev.Kind != ggui.KeyPress || isModifierKey(ev.Key) {
