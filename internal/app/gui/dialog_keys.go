@@ -49,23 +49,33 @@ func alertDialog(a alertAsk) ggui.Widget {
 // an alert dialog's confirm button, rather than on its first.
 type focusLast struct{ ggui.Overlay }
 
+// focusLastSlot is set once a dialog has asked for the keyboard.
+var focusLastSlot = ggui.NewSlot[bool]("dialog focus asked")
+
 func (f focusLast) OverlaySpec() ggui.OverlaySpec {
 	spec := f.Overlay.OverlaySpec()
 	build := spec.Build
 	spec.Build = func(close func()) ggui.Widget {
-		child, done := build(close), false
+		child, at := build(close), ggui.Anchor{ID: new(byte)}
 		return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 			return ggui.MeasureWidget(child, c, env)
 		}, func(dst *ggui.Canvas, r ggui.Rect) {
 			mark := dst.HitMark()
 			dst.Paint(child, r)
-			if done || !dst.TakesInput() {
-				return
-			}
-			if keys := dst.KeysSince(mark, nil); len(keys) > 0 {
+			// Retained, not a variable: a frame painted twice, as when the
+			// dialog covers an animation, drops what its first paint asked,
+			// and only a slot is still unset for the second.
+			if _, asked := dst.Retained(at, focusLastSlot); !asked {
+				if !dst.TakesInput() {
+					return
+				}
+				keys := dst.KeysSince(mark, nil)
+				if len(keys) == 0 {
+					return
+				}
 				dst.RequestFocus(keys[len(keys)-1])
-				done = true
 			}
+			dst.Retain(at, focusLastSlot, true)
 		})
 	}
 	return spec
