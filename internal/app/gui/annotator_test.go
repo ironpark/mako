@@ -276,6 +276,48 @@ func TestMarksStayWithTheAttachedImage(t *testing.T) {
 	}
 }
 
+// The shortcut that closes a tab closes the image open over it first, keeping
+// a comment half typed, and leaves the tab for the next press.
+func TestCloseTabShortcutClosesTheImageFirst(t *testing.T) {
+	for _, chord := range []string{"cmd+w", "cmd+shift+y"} {
+		t.Run(chord, func(t *testing.T) {
+			m, _, _ := linkedTestModel(t)
+			signal.Update(m.Prefs, func(pr prefs) prefs {
+				pr.Shortcuts = map[string]string{"close_tab": chord}
+				return pr
+			})
+			p := newShortcutsProbe(t, m)
+			m.post = p.Post
+			m.openNew("", "")
+			tab := m.layout.peekActiveTab()
+			p.Frame()
+			path := markable(t, "shot.png", 1000, 800)
+			state := m.chatState("s")
+			m.attachments("s", state).annotate(m, "", path, mdview.Image{})
+			e := openedMarks(t, m, p)
+			e.click(400, 300)
+			p.Frame()
+			p.Text("half typed")
+			p.Key(chord)
+			p.Frame()
+			if e.canvas() != nil {
+				t.Fatal("the image is still open")
+			}
+			if got := m.layout.peekActiveTab(); tab == "" || got != tab {
+				t.Fatalf("the tab behind the image is %q, was %q", got, tab)
+			}
+			if !state.marks.has(path) {
+				t.Fatal("the comment being typed is lost")
+			}
+			p.Key(chord)
+			p.Frame()
+			if got := m.layout.peekActiveTab(); got == tab {
+				t.Fatal("with no image open, the shortcut leaves the tab")
+			}
+		})
+	}
+}
+
 // An image in the conversation, sent already, only opens to be looked at.
 func TestAnImageSentIsNotDrawnOn(t *testing.T) {
 	m, _, _ := linkedTestModel(t)

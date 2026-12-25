@@ -449,6 +449,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   held down moves the image. The agent gets a copy with the marks on it,
   the path of the image itself, which is not changed, and each comment
   with its position in the image's pixels.
+- **Closing an image.** Escape or ⌘W (Ctrl+W on Linux and Windows) closes
+  the image that is open. The tab behind it stays.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
