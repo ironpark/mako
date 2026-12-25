@@ -29,7 +29,7 @@ var actionCatalog = []ActionSpec{
 	// Primary customizable window shortcuts (matching internal/app/gui/shortcuts.go).
 	{ID: "new_session", Default: "cmd+t", Label: "New session", WindowPrimary: true, Aliases: []string{"new_tab"}},
 	{ID: "close_tab", Default: "cmd+w", Label: "Close tab and session", WindowPrimary: true},
-	{ID: "reopen_session", Default: "cmd+z", Label: "Restore closed session", WindowPrimary: true},
+	{ID: "reopen_session", Default: "cmd+z", Label: "Undo closing or removing", WindowPrimary: true},
 	{ID: "rename_session", Default: "cmd+r", Label: "Rename session", WindowPrimary: true},
 	{ID: "save_file", Default: "cmd+s", Label: "Save file", WindowPrimary: true},
 	{ID: "command_palette", Default: "cmd+k", Label: "Command palette", WindowPrimary: true},
@@ -44,6 +44,7 @@ var actionCatalog = []ActionSpec{
 	{ID: "open_settings", Default: "cmd+,", Label: "Open settings", WindowPrimary: true},
 	{ID: "quick_open", Default: "cmd+p", Label: "Go to file", WindowPrimary: true},
 	{ID: "search_project", Default: "cmd+shift+f", Label: "Search the project", WindowPrimary: true},
+	{ID: "search_chats", Default: "cmd+shift+k", Label: "Search chats", WindowPrimary: true},
 	{ID: "find_in_session", Default: "cmd+f", Label: "Find in the session", WindowPrimary: true},
 	{ID: "find_next", Default: "cmd+g", Label: "Next search match", WindowPrimary: true},
 	{ID: "find_prev", Default: "cmd+shift+g", Label: "Previous search match", WindowPrimary: true},

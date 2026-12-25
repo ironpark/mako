@@ -71,20 +71,14 @@ func tail(path string, n int) string {
 // not taken off.
 func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 	var ids []string
-	var roots []fileRoot
 	apart := false // sessions in the folders are listed in another space
 	for _, g := range o.Groups {
 		apart = apart || g.Elsewhere > 0
-		roots = append(roots, g.Roots...)
 		for _, s := range g.Sessions {
 			ids = append(ids, s.GetId())
 		}
 	}
-	remove := func() {
-		m.forgetProjects(roots)
-		// A poll before the sessions are gone keeps their folders again.
-		m.killAll(ids, killAsked, func() { m.forgetProjects(roots) })
-	}
+	remove := func() { m.removeOwner(ids, o.Groups) }
 	var items []ui.MenuEntry
 	if !apart {
 		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
@@ -92,9 +86,15 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 				remove()
 				return
 			}
+			body := T("Its folders leave the sidebar, and these sessions end, their output lost:")
+			if names := projectNamesList(o.Groups); len(names) == 1 {
+				body = Tf("Its folders leave the sidebar, %s is ungrouped, and these sessions end, their output lost:", names[0])
+			} else if len(names) > 1 {
+				body = Tf("Its folders leave the sidebar, %s are ungrouped, and these sessions end, their output lost:", strings.Join(names, ", "))
+			}
 			m.askConfirm(confirmation{
 				Title:  Tf("Remove %s from the sidebar?", name),
-				Body:   T("Its folders leave the sidebar, and these sessions end, their output lost:") + "\n" + sessionList(m, ids),
+				Body:   body + "\n" + sessionList(m, ids),
 				Action: T("Remove"), Run: remove,
 			})
 		}))
@@ -109,6 +109,57 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 		}))
 	}
 	return items
+}
+
+// removeOwner takes an owner's sections, groups, off the sidebar, the
+// projects among them ungrouped, with a notice of it, ending the sessions ids
+// in them.
+func (m *model) removeOwner(ids []string, groups []sessionGroup) {
+	var roots []fileRoot
+	for _, g := range groups {
+		roots = append(roots, g.Roots...)
+	}
+	restore := restoreAll(m.forgetProjects(roots), m.dropProjects(groups...))
+	if restore == nil && len(ids) == 0 {
+		return
+	}
+	ended, undone, gen := false, false, m.link.generation()
+	// A poll before the sessions are gone keeps their folders again.
+	m.killAll(ids, killAsked, func() {
+		ended = true
+		if !undone && m.link.generation() == gen { // else they are another daemon's by now
+			m.forgetProjects(roots)
+		}
+	})
+	putBack := func() bool {
+		undone = true
+		restored := restore != nil && restore()
+		// Until the sessions have ended this keeps their folders from
+		// leaving, though a poll may have kept them again already.
+		return restored || !ended
+	}
+	// Noted after the sessions, so the folders are the first to come back.
+	if projects := projectNames(groups); projects != "" {
+		m.toastRemoved(Tf("Ungrouped %s", projects), putBack)
+	} else {
+		m.noteRemoved(putBack)
+	}
+}
+
+// projectNamesList names the projects among groups.
+func projectNamesList(groups []sessionGroup) []string {
+	var names []string
+	for _, g := range groups {
+		if g.Def != nil {
+			names = append(names, groupName(g))
+		}
+	}
+	return names
+}
+
+// projectNames names the projects among groups; "" for none.
+func projectNames(groups []sessionGroup) string {
+	return strings.Join(projectNamesList(groups), ", ")
 }
 
 // sessionList names sessions a line each, by title and where they run,

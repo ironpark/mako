@@ -137,6 +137,7 @@ type model struct {
 	chrome *chromeState
 
 	pickers    *pickerState // the command palette and quick open; see pickers.go
+	chatSearch *chatSearch  // the sidebar's, pulled down over its pages; see chatsearch.go
 	appearance *ggui.StateValue[windowAppearance]
 	toaster    *toaster // notices over the window, such as a dropped file sent
 
@@ -295,6 +296,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
 	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
+	m.chatSearch = newChatSearch(m)
 	return m
 }
 

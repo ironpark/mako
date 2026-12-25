@@ -705,6 +705,10 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			if sidebarOnly {
 				steps = []previewStep{
 					do(setTheme("dark")), frames(5), shot("sidebar"),
+					do(func() { m.post = func(fn func()) { p.Post(fn) }; chatSearchPreview(m) }), frames(5), shot("sidebar-search-empty"),
+					do(func() { signal.Set(m.chatSearch.query, "range"); m.chatSearch.changed() }), frames(15), shot("sidebar-search"),
+					do(setTheme("light")), frames(5), shot("sidebar-search-light"),
+					do(m.chatSearch.hide), do(setTheme("dark")), frames(5),
 					do(func() { m.setScope(scopeKey{Section: "xxgg"}) }), frames(5), shot("sidebar-project"),
 					do(func() { m.togglePinScope(scopeKey{Section: "xxgg"}) }), frames(5), shot("sidebar-pinned-project"),
 					do(func() { m.togglePinScope(scopeKey{Section: "xxgg"}) }),
@@ -1099,6 +1103,35 @@ func railPreview(m *model) (ggui.Widget, *turnRail) {
 	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), find)
 	scrolling.Controller(scroll)
 	return widget.Box(widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()).Fill(skin.Surface0), rail
+}
+
+// chatSearchPreview opens the sidebar's search over conversations of its own.
+func chatSearchPreview(m *model) {
+	signal.Update(m.sessions.Sessions, func(list []*protocol.SessionInfo) []*protocol.SessionInfo {
+		list = slices.Clone(list)
+		for i, s := range list {
+			list[i] = proto.CloneOf(s)
+			list[i].Caps |= protocol.CapChat
+		}
+		return list
+	})
+	m.chatSearch.read = func(_ context.Context, req *protocol.ReadChat, done func(*protocol.Chat, error)) {
+		chat := &protocol.Chat{Supported: true, Conversation: req.GetSessionId(), Digest: 1}
+		if req.GetSessionId()[0] == '5' {
+			at := time.Now().Add(-40 * time.Minute).UnixMilli()
+			for i, text := range []string{
+				"The range drawer should close when I tap outside it.",
+				"Done. The range drawer now closes on a tap outside.",
+				"I found the bug: when the list is shorter than the window, the visible range is computed before the layout, so the last rows stay blank.\n\nI moved it after the layout.",
+				"Can the range also be typed in?",
+				"Yes, the range has a text field now.",
+			} {
+				chat.Messages = append(chat.Messages, &protocol.ChatMessage{Role: pick(i%3 == 0, "user", "assistant"), Text: text, At: at + int64(i)*60000})
+			}
+		}
+		done(chat, nil)
+	}
+	m.chatSearch.show()
 }
 
 // sidebarPreview gives the sidebar a mesh of four machines, a project of

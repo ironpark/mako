@@ -241,13 +241,18 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		swipe.slide(body(-1), body(0), body(1)),
 		widget.Padding(widget.Align(spaceDots(m)).Bottom(), 0, 0, 6, 0),
 	).Expand()
-	column := widget.Column(
-		header,
-		hline(),
-		sidebarPluginMenu(m, m.chrome.SidebarPage),
+	// Two fingers down over the pages pull the search of the chats out
+	// from above them.
+	menuAt := new(ggui.Rect)
+	pages := widget.Column(
+		notedRect(sidebarPluginMenu(m, m.chrome.SidebarPage), menuAt),
 		// The spaces' dots stay put over the foot of the agents as a
 		// swipe moves the sidebar under them.
 		widget.Expanded(defaultBody),
+	).Stretch()
+	column := widget.Column(
+		widget.Expanded(newSearchPull(m.chatSearch, widget.Column(header, hline()).Stretch(), pages, menuAt,
+			func() bool { return menuAtTop(m.chrome.menuScroll) })),
 		hline(),
 		sidebarFooter(m),
 	).Stretch()

@@ -480,6 +480,17 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
+- **Search every chat.** ⌘⇧K (Ctrl+Shift+K on Linux and Windows), or
+  **Search chats** in the command palette, brings out a search field at the
+  top of the sidebar, with the sidebar still under it. On a Mac trackpad, and
+  on Linux under Wayland, a swipe down with two fingers over the top of the
+  sidebar, above the projects, does too. As you type, it finds the word in the
+  conversations of all your sessions, in every space. The number beside a chat
+  is how many of its messages have it; the latest 50 can be listed. Click a
+  message, or pick one with the arrows and press Enter, to go to it in its
+  chat. Escape, Cancel or a swipe up over the field or the header above it
+  puts the search away. In a terminal Ctrl+Shift+K stays the program's. It is
+  in the main window only. Change the key in **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of
@@ -488,15 +499,18 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   clicking elsewhere keeps it in the row and drops it in the dialog. A blank
   name gives the session back its own. In a terminal Ctrl+R stays the
   program's. Change the key in **Settings ▸ Shortcuts**.
-- **Undo closing a session.** ⌘Z (Ctrl+Z on Linux and Windows) brings back
-  the session you closed last, with its name and conversation, and again the
-  one before it. What its terminal had printed is not kept, and a shell opened
-  to run one command comes back without running it again. In a text box ⌘Z
-  undoes the typing first, on a web page it stays the page's, and in a
-  terminal Ctrl+Z stays the program's, unless you just brought a session back
-  with it. Mako on the session's machine must be
-  up to date and running since you closed it. Change the key in **Settings ▸
-  Shortcuts**.
+- **Undo closing or removing.** ⌘Z (Ctrl+Z on Linux and Windows) in the main
+  window brings back what you closed or removed last, and again the one before
+  it: a session, with its name and conversation, a folder or project you
+  removed from the sidebar, a folder you took out of a project, a project you
+  ungrouped, or a space you deleted. An owner you removed from the sidebar
+  comes back folders first, then a session at each press. What a session's
+  terminal had printed is not kept, and a shell opened to run one command comes
+  back without running it again. In a text box ⌘Z undoes the typing first, on a
+  web page it stays the page's, and in a terminal Ctrl+Z stays the program's,
+  unless you just brought a session back with it. For a session, Mako on its
+  machine must be up to date and running since you closed it. Change the key in
+  **Settings ▸ Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

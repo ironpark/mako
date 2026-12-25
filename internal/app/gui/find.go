@@ -537,6 +537,15 @@ func (c *chatFinder) run(needle string, forward bool) findPlace {
 	return findPlace{At: len(matches) - c.cur, Count: len(matches)}
 }
 
+// show goes to the first match of needle in the turn key, as run would step
+// to it.
+func (c *chatFinder) show(needle, key string) {
+	c.query, c.needle, c.matches = needle, needle, chatMatches(signal.Peek(c.turns), needle)
+	c.cur = max(slices.IndexFunc(c.matches, func(m chatMatch) bool { return m.key == key }), 0)
+	c.pending, c.tries = &chatMatch{key: key}, 0
+	c.scroll.JumpToKey(key)
+}
+
 func (c *chatFinder) end() {
 	c.pending = nil
 	if c.toolHit != nil {

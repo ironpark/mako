@@ -1322,6 +1322,8 @@ func (m *model) shortcutAction(id string) func() {
 		return m.openQuickOpen
 	case "search_project":
 		return m.openSearch
+	case "search_chats":
+		return m.openChatSearch
 	case "find_in_session":
 		return m.openFind
 	case "find_next":

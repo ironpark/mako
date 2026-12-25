@@ -92,6 +92,8 @@ type chatState struct {
 	// scrolled back; paging while a read of them is out.
 	older  *ggui.StateValue[chatPages]
 	paging bool
+	// seek is a message found by the sidebar's search, to go to.
+	seek *ggui.StateValue[chatSeek]
 	// sent is what the composer sent, oldest first, for ↑ and ↓ to bring
 	// back; recall is the one shown, len(sent) for none.
 	sent   []string
@@ -159,6 +161,7 @@ func newChatState() *chatState {
 	return &chatState{
 		result:              ggui.State(chatResult{}).WithEqual(deepEqual),
 		older:               ggui.State(chatPages{}).WithEqual(deepEqual),
+		seek:                ggui.State(chatSeek{}),
 		draft:               ggui.State(""),
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		dropOver:            ggui.State(false),
@@ -775,6 +778,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return widget.Padding(widget.Column(rows...).Gap(chatGap).Stretch(), 0, 0, chatGap, 0)
 	})
 	find := &chatFinder{turns: raw, toolHit: hit, scroll: scroll, marks: map[string]rowMark{}}
+	seekDest := ggui.State(seekTarget{})
 	// The conversation starts below the controls floating over the feed's
 	// top. The room is the feed's own, above its head: what scrolls up
 	// passes under the controls, and the scroll, its bar and the rail keep
@@ -782,6 +786,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
 	scrolling.BindOffset(offset)
 	returnToLatest(m, state, scroll)
+	followSeek(m, id, state, find, seekDest)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
 	// latest at the bottom.
@@ -814,7 +819,10 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return agentChatView(m, id, agent)
 	})
 	var width ggui.Readable[int] = ggui.Map(m.Prefs, func(p prefs) int { return p.ChatMaxWidth })
-	return ggui.Provide(chatWidthKey, width, chatDrop(m, id, state, chat))
+	return surface.Widget(&captureSeekTarget{
+		child:  ggui.Provide(chatWidthKey, width, chatDrop(m, id, state, chat)),
+		target: seekDest,
+	})
 }
 
 // Scale text in place so a font change keeps the scroll position, draft
@@ -856,7 +864,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 	if find != nil && find.scroll != nil {
 		ctrl = find.scroll
 	}
-	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl})).FollowEnd().Controller(ctrl)
+	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl, find: find})).FollowEnd().Controller(ctrl)
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.

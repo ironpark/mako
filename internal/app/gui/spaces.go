@@ -598,26 +598,25 @@ func (m *model) deleteSpace(i int) (undo func()) {
 	if i < 0 || i >= len(before) {
 		return func() {}
 	}
-	gone, name := before[i], spaceLabel(before[i], i+1)
+	gone := before[i]
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
-	undo = func() {
+	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() bool {
+		if spaceIndex(signal.Peek(m.Spaces).Spaces, gone.ID) >= 0 {
+			return false
+		}
 		m.updateSpaces(func(spaces []space) []space {
-			if spaceIndex(spaces, gone.ID) >= 0 {
-				return spaces
-			}
-			// What was moved to another space meanwhile stays there.
-			back := gone
-			back.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
-				return slices.ContainsFunc(spaces, func(sp space) bool { return slices.Contains(sp.Projects, id) })
+			sp := gone
+			// Those moved to another space since stay there.
+			sp.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
+				return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Projects, id) })
 			})
-			back.Sessions = slices.DeleteFunc(slices.Clone(gone.Sessions), func(key string) bool {
-				return slices.ContainsFunc(spaces, func(sp space) bool { return slices.Contains(sp.Sessions, key) })
+			sp.Sessions = slices.DeleteFunc(slices.Clone(gone.Sessions), func(key string) bool {
+				return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Sessions, key) })
 			})
-			return slices.Insert(spaces, min(i, len(spaces)), back)
+			return slices.Insert(spaces, min(i, len(spaces)), sp)
 		})
-	}
-	m.toaster.Push(ui.Toast(Tf("Deleted %s", name), "").Action(T("Undo"), signal.Action(undo)))
-	return undo
+		return true
+	})
 }
 
 // spaceIndex is the index of the space of ID id among the spaces after
