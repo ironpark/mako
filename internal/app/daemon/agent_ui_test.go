@@ -380,6 +380,9 @@ func TestTheUserClosesABlock(t *testing.T) {
 	if list := l.d.agentUI.List(); len(list) != 0 {
 		t.Fatalf("still shown: %v", list)
 	}
+	if _, err := l.d.agentUIEvent(&protocol.BlockEvent{Block: agentstore.Name(l.s.ID(), "note"), Kind: protocol.UiClose}); err != nil {
+		t.Fatalf("closing one closed already: %v", err)
+	}
 	if read := callProjectTool[readMessagesResult](t, l.cs, "read_messages", map[string]any{}); len(read.Messages) != 0 {
 		t.Fatalf("%v", read.Messages)
 	}

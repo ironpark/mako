@@ -106,6 +106,38 @@ func TestSplitAgentBlockFromItsTab(t *testing.T) {
 	}
 }
 
+// Where the user moved an agent's block is forgotten once the block closes,
+// though another stays open, and gives way to a place the user allows its
+// agent later.
+func TestAgentBlockMoveIsForgotten(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(testScope(func() { followWindowLayout(m) }))
+	other := &protocol.AgentBlock{Name: "agent:s1/other", SessionId: "s1", Title: "Other", Index: -1}
+	split := func() {
+		t.Helper()
+		m.splitStackBlock(layoutdoc.DetailsNode, agentForm, layoutdoc.DetailsNode, false)
+		if got := splitOrder(m); len(got) != 2 {
+			t.Fatalf("not split off: %v", got)
+		}
+	}
+	m.setAgentBlocks([]*protocol.AgentBlock{agentFormBlock(), other})
+	split()
+	m.setAgentBlocks([]*protocol.AgentBlock{other})
+	m.setAgentBlocks([]*protocol.AgentBlock{other, agentFormBlock()})
+	if got := splitOrder(m); len(got) != 1 {
+		t.Fatalf("shown anew, it is where the last one was moved: %v", got)
+	}
+
+	split()
+	placed := agentFormBlock()
+	placed.Document, placed.Parent, placed.Index = layoutdoc.DefaultName, m.layout.peekWinDoc().Root.ID, 0
+	m.setAgentBlocks([]*protocol.AgentBlock{other, placed})
+	if first := m.layout.peekWinDoc().Root.Children[0]; first.Block != agentForm {
+		t.Fatalf("not where its agent was allowed to put it: %v", splitOrder(m))
+	}
+}
+
 // Closing an agent's tab takes it away in the next frame, says nothing in
 // its place, and goes back to the tab shown before it came. A listing made
 // before the daemon closed it does not bring it back.

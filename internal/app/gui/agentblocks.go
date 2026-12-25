@@ -32,6 +32,7 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 	if slices.EqualFunc(prev, list, func(a, b *protocol.AgentBlock) bool { return proto.Equal(a, b) }) {
 		return
 	}
+	m.layout.forgetMoves(prev, list)
 	signal.Set(m.layout.AgentBlocks, list)
 	m.cleanupClosedAgentBlockBrowsers(list)
 	defs := make([]blockDef, 0, len(list))
@@ -188,6 +189,27 @@ func (l *layoutState) arrange(d *layoutdoc.Doc) *layoutdoc.Doc {
 	}
 	l.arranged, l.arrangedOver = d, docKey(saved)
 	return saved
+}
+
+// forgetMoves lets go of where the user moved the agents' blocks which are not
+// in list, or which their agent has placed anew since prev, as the user allowed.
+func (l *layoutState) forgetMoves(prev, list []*protocol.AgentBlock) {
+	if l.arranged == nil {
+		return
+	}
+	of := func(list []*protocol.AgentBlock, name string) *protocol.AgentBlock {
+		if i := slices.IndexFunc(list, func(b *protocol.AgentBlock) bool { return b.GetName() == name }); i >= 0 {
+			return list[i]
+		}
+		return nil
+	}
+	d := l.arranged.Clone()
+	if dropAgentBlocks(d, func(name string) bool {
+		was, is := of(prev, name), of(list, name)
+		return is == nil || was != nil && !samePlace(was, is)
+	}) {
+		l.arranged = d
+	}
 }
 
 // dropAgentBlocks takes the agents' blocks which names out of d, and says

@@ -636,10 +636,7 @@ func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() st
 		return d
 	}
 	if l.arranged != nil && docKey(d) == l.arrangedOver {
-		d = l.arranged.Clone()
-		dropAgentBlocks(d, func(name string) bool {
-			return !slices.ContainsFunc(list, func(b *protocol.AgentBlock) bool { return b.GetName() == name })
-		})
+		d = l.arranged
 	}
 	shown := shownLayout()
 	for _, b := range list {
