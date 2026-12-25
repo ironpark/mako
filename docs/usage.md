@@ -392,6 +392,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   calls. Questions, approval prompts and errors remain visible.
   Use the list button above the chat to change the level for that chat
   or return to the appearance setting. Expand a summary to inspect calls.
+  A chat at its latest message stays there as the agent writes; scroll up to
+  read back. Turn on **Settings → Appearance → Chat → Auto-scroll
+  to latest** to go to the end whenever you come back to Mako.
   Images a tool gives back, such as a screenshot, show under its call at
   every level. Turn off **Settings → Appearance → Chat → Tool images** to
   see them only when you open the call.

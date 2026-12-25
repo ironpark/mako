@@ -122,6 +122,8 @@ func chatSettings(m *model) ggui.Widget {
 	return page(card(
 		row(T("Tool activity"), T("The chat menu changes it for one conversation."),
 			widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(fieldWidth)),
+		prefSwitch(m, T("Auto-scroll to latest"), T("Go to the newest message when you come back to Mako."),
+			func(p *prefs) *bool { return &p.ReturnToLatest }),
 		prefSwitch(m, T("Tool images"), T("Screenshots and other images show without opening their call."),
 			func(p *prefs) *bool { return &p.ToolImages }),
 		prefSwitch(m, T("Compact message box"), T("One line, with the model controls below it."),

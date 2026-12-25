@@ -2706,6 +2706,9 @@ var catalogKo = gguii18n.Catalog{
 		"Failed ×%d":                 "실패 ×%d",
 		"Check ×%d":                  "확인 필요 ×%d",
 
+		"Auto-scroll to latest":                                "최신 메시지로 자동 스크롤",
+		"Go to the newest message when you come back to Mako.": "Mako로 돌아오면 최신 메시지로 이동합니다.",
+
 		"Reply":                  "답장",
 		"Always show scrollbars": "스크롤바 항상 표시",
 

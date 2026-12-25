@@ -35,6 +35,9 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	ChatFontSize float64 `json:"chat_font_size,omitempty"`
 	ChatMaxWidth int     `json:"chat_max_width,omitempty"`
 	ToolActivity string  `json:"tool_activity,omitempty"`
+	// ReturnToLatest takes a chat scrolled back to its latest message when
+	// its window is come back to.
+	ReturnToLatest bool `json:"return_to_latest,omitempty"`
 	// ToolImages shows the images tools give back, as a screenshot, in chat
 	// without opening their calls.
 	ToolImages           bool `json:"tool_images"`
