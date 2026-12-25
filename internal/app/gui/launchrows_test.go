@@ -66,7 +66,7 @@ func TestNewSessionsAreListedUnderTheAgents(t *testing.T) {
 	// Started, the session takes its place.
 	started := slotSessions("cow")[0]
 	m.sessions.appendIfMissing(started)
-	m.showStarted(first, started)
+	m.showStarted(m.originOf(first), started)
 	p.Frame()
 	if got, want := signal.Untrack(m.slotTabs), []string{"ant000000", "bee000000", "cow000000"}; !slices.Equal(got, want) {
 		t.Fatalf("started, the numbers go to %q, want %q", got, want)

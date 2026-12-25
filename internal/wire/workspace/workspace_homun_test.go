@@ -66,6 +66,11 @@ func genWorkspaceDelta() homun.Gen[*protocol.WorkspaceState] {
 					s.Draw(gen.OneOf(projIDs...)): {RemovedAt: &protocol.HLC{Logical: 1}},
 				}
 			}
+			if s.Draw(gen.Bool()) {
+				sp.Sessions = map[string]*protocol.ElementMeta{
+					SessionKey(s.Draw(gen.OneOf(nodeIDs...)), "s1"): {AddedAt: &protocol.HLC{Logical: 1}},
+				}
+			}
 			d.Spaces = map[string]*protocol.SpaceEntry{id: sp}
 		case 2: // Delete space
 			id := s.Draw(gen.OneOf(spaceIDs...))

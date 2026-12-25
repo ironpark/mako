@@ -177,12 +177,14 @@ class SessionGroupsTest {
         // grouping.json is what internal/gui's groupProjects and placeOf make
         // of grouping-state.pb and its sessions: every section, the empty
         // projects' too, by name, with its owners, its sessions and the root
-        // of the project each is in, and the space it is placed in.
+        // of the project each is in, and the space it is placed in; and the
+        // space each session is listed in.
         @Suppress("UNCHECKED_CAST")
         val fixture = Json.parse(String(resource("grouping.json"))) as Map<String, List<Map<String, Any?>>>
         val sessions = fixture.getValue("sessions").map {
             SessionInfo.newBuilder().setId(it["ID"] as String).setNodeId(it["Node"] as String).setProject(it["Project"] as String)
-                .setRepo(it["Repo"] as String).setRemote(it["Remote"] as String).setOwner(it["Owner"] as String).build()
+                .setRepo(it["Repo"] as String).setRemote(it["Remote"] as String).setOwner(it["Owner"] as String)
+                .setParentSessionId(it["Parent"] as String).setParentNodeId(it["ParentNode"] as String).build()
         }
         val view = WorkspaceState.parseFrom(resource("grouping-state.pb")).view()
         val got = sections(sessions, view).map { sec ->
@@ -193,5 +195,8 @@ class SessionGroupsTest {
             )
         }
         assertEquals(fixture.getValue("sections"), got)
+        // Each session is where the desktop lists it, which may be apart from its section.
+        val sorted = SessionWorkspace(view, sessions)
+        assertEquals(fixture.getValue("sessions").map { it["Space"] }, sessions.map { sorted.spaceOf(it).toDouble() })
     }
 }

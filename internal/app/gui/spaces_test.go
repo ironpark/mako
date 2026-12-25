@@ -36,15 +36,15 @@ func TestAProjectIsInOneSpace(t *testing.T) {
 		}
 		return out
 	}
-	if got := keys(p.spaceGroups(0, groups)); len(got) != len(groups) {
+	if got := keys(whereaboutsIn(p, groups, nil).groups(0, groups)); len(got) != len(groups) {
 		t.Fatalf("all sessions %v", got)
 	}
-	if got, want := keys(p.spaceGroups(1, groups)), []string{"repo:github.com/acme/api", "notes", "product"}; !slices.Equal(got, want) {
+	if got, want := keys(whereaboutsIn(p, groups, nil).groups(1, groups)), []string{"repo:github.com/acme/api", "notes", "product"}; !slices.Equal(got, want) {
 		t.Fatalf("work %v, want %v", got, want)
 	}
 	// Left out of work by an older window, old goes on to the next space
 	// of its owner.
-	if got, want := keys(p.spaceGroups(2, groups)), []string{"repo:github.com/acme/old", "repo:github.com/acme/moved", "repo:github.com/me/toy"}; !slices.Equal(got, want) {
+	if got, want := keys(whereaboutsIn(p, groups, nil).groups(2, groups)), []string{"repo:github.com/acme/old", "repo:github.com/acme/moved", "repo:github.com/me/toy"}; !slices.Equal(got, want) {
 		t.Fatalf("home %v, want %v", got, want)
 	}
 	for key, want := range map[string]sectionReason{"notes": byProject, "repo:github.com/acme/api": shownByOwner, "repo:github.com/me/toy": byDefault} {

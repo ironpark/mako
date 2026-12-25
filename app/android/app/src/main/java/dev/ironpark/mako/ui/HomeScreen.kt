@@ -231,7 +231,7 @@ internal fun HomeScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     if (searching) {
         val projects = remember(view, sessions, nodes, spaceAt) {
-            projectIndex(view, sessions, mesh::nodeName).filter { it.inSpace(spaceAt) }
+            projectIndex(view, sessions, mesh::nodeName).mapNotNull { it.inSpace(spaceAt) }
         }
         HomeSearch(
             mesh = mesh,

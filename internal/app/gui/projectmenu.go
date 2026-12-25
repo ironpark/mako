@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -90,9 +91,9 @@ func projectMenu(m *model, g sessionGroup, name string) []ui.MenuEntry {
 	if own {
 		items = append(items, ui.MenuItem(T("Ungroup folders"), func(ggui.UI) { m.ungroup(g) }))
 	}
-	// A section with no sessions has nothing to bring it back once it
-	// leaves, so its menu can drop it.
-	if len(g.Sessions) == 0 {
+	// A section with no sessions, in any space, has nothing to bring it
+	// back once it leaves, so its menu can drop it.
+	if len(g.Sessions) == 0 && g.Elsewhere == 0 {
 		roots := g.Roots
 		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
 			if own {
@@ -137,86 +138,46 @@ func startItems(m *model, g sessionGroup, nodes []*protocol.Node) []ui.MenuEntry
 // else the default space. The space of every session shows every one.
 
 // sectionReason is why a section is in the space it is.
-type sectionReason int
+type sectionReason = shared.Reason
 
 const (
-	byDefault    sectionReason = iota // no other space places it
-	byProject                         // it was moved there
-	shownByOwner                      // an owner of its repositories is the space's
+	byDefault    = shared.ByDefault // no other space places it
+	byProject    = shared.ByProject // it was moved there
+	shownByOwner = shared.ByOwner   // an owner of its repositories is the space's
 )
+
+// placement is how the spaces place sections and sessions.
+func (p spaceSet) placement() shared.Placement {
+	out := shared.Placement{Default: p.Default, Spaces: make([]shared.SpacePlaces, len(p.Spaces))}
+	for i, sp := range p.Spaces {
+		out.Spaces[i] = shared.SpacePlaces{ID: sp.ID, Owners: sp.Owners, Projects: sp.Projects, Hidden: sp.Hidden, Sessions: sp.Sessions}
+	}
+	return out
+}
 
 // defaultSpace is the index of the space a section goes to that nothing
 // else places: the one chosen, else the first; allSpace with none.
-func (p spaceSet) defaultSpace() int {
-	if len(p.Spaces) == 0 {
-		return allSpace
-	}
-	return max(slices.IndexFunc(p.Spaces, func(sp space) bool { return sp.ID == p.Default }), 0) + 1
-}
-
-func hasOwner(owners []string, want string) bool {
-	return slices.ContainsFunc(owners, func(o string) bool { return strings.EqualFold(o, want) })
-}
+func (p spaceSet) defaultSpace() int { return p.placement().Fallback() + 1 }
 
 // placeOf is the index of the space the section of ID key, whose
 // repositories owners hold, is in, and why.
 func (p spaceSet) placeOf(key string, owners []string) (int, sectionReason) {
-	for i, sp := range p.Spaces {
-		if slices.Contains(sp.Projects, key) {
-			return i + 1, byProject
-		}
-	}
-	for i, sp := range p.Spaces {
-		// Hidden is what older windows left out of a space by its owners.
-		if !slices.Contains(sp.Hidden, key) && slices.ContainsFunc(owners, func(o string) bool { return hasOwner(sp.Owners, o) }) {
-			return i + 1, shownByOwner
-		}
-	}
-	return p.defaultSpace(), byDefault
+	i, why := p.placement().Section(key, owners)
+	return i + 1, why
 }
 
 // showsGroup reports whether space i shows section g: the space of every
-// session shows every one, the others those in them.
+// session shows every one, the others those in them or listed there.
 func (p spaceSet) showsGroup(i int, g sessionGroup) bool {
-	return p.showsSection(i, g.Key, groupOwners(g))
-}
-
-// showsSection is showsGroup for the section of ID key whose repositories
-// owners hold.
-func (p spaceSet) showsSection(i int, key string, owners []string) bool {
-	if _, ok := p.spaceOf(i); !ok {
+	sp, ok := p.spaceOf(i)
+	if !ok {
 		return true
 	}
-	at, _ := p.placeOf(key, owners)
+	if g.KeptIn != "" {
+		return sp.ID == g.KeptIn
+	}
+	at, _ := p.placeOf(g.Key, groupOwners(g))
 	return at == i
-}
-
-// spaceGroups keeps the sections space i shows, each with the sessions it
-// has there: a session kept in another space than its section's shows its
-// section there too, with that session alone.
-func (p spaceSet) spaceGroups(i int, groups []sessionGroup) []sessionGroup {
-	if _, ok := p.spaceOf(i); !ok {
-		return groups
-	}
-	var all []*protocol.SessionInfo
-	for _, g := range groups {
-		all = append(all, g.Sessions...)
-	}
-	byID := sessionsByID(all)
-	var out []sessionGroup
-	for _, g := range groups {
-		home := p.showsGroup(i, g)
-		g.Sessions = slices.DeleteFunc(slices.Clone(g.Sessions), func(s *protocol.SessionInfo) bool {
-			if at, ok := p.sessionSpace(s, byID); ok {
-				return at != i
-			}
-			return !home
-		})
-		if home || len(g.Sessions) > 0 {
-			out = append(out, g)
-		}
-	}
-	return out
 }
 
 // placeSections moves the sections of IDs keys into the space of ID to,
@@ -234,41 +195,49 @@ func placeSections(spaces []space, to string, keys ...string) []space {
 }
 
 // moveToSpace moves the sections of IDs keys into the space of ID to.
-func (m *model) moveToSpace(to string, keys ...string) {
-	m.updateSpaces(func(spaces []space) []space { return placeSections(spaces, to, keys...) })
-}
+func (m *model) moveToSpace(to string, keys ...string) { m.moveTo(to, keys, nil) }
 
-// moveGroupsTo moves groups, called name together, to space i, an index
-// into the spaces after the first, as moveSections does.
+// moveGroupsTo moves what groups, called name together, list to space i, an
+// index into the spaces after the first, with a notice that names where it
+// went and offers to put it back.
 func (m *model) moveGroupsTo(i int, name string, groups ...sessionGroup) {
 	if spaces := signal.Peek(m.Spaces).Spaces; i >= 0 && i < len(spaces) {
-		m.moveSections(spaces[i].ID, name, append(sectionKeys(groups), m.keptSessionKeys(groups)...)...)
+		sections, sessions := contents(groups)
+		m.moveWithUndo(spaces[i].ID, name, sections, sessions)
 	}
 }
 
-// sectionKeys are the IDs of groups.
-func sectionKeys(groups []sessionGroup) []string {
-	keys := make([]string, len(groups))
-	for i, g := range groups {
-		keys[i] = g.Key
-	}
-	return keys
-}
+// moveSections is moveGroupsTo for the sections of IDs keys, and the space
+// of ID to.
+func (m *model) moveSections(to, name string, keys ...string) { m.moveWithUndo(to, name, keys, nil) }
 
-// moveSections moves the sections of IDs keys, called name together, to the
-// space of ID to, with a notice that names where they went and offers to
-// put them back.
-func (m *model) moveSections(to, name string, keys ...string) {
+func (m *model) moveWithUndo(to, name string, sections []string, sessions []*protocol.SessionInfo) {
 	before := signal.Peek(m.Spaces).Spaces
 	i := spaceIndex(before, to)
 	if i < 0 {
 		return
 	}
-	m.moveToSpace(to, keys...)
-	undo := func() {
-		m.updateSpaces(func(spaces []space) []space { return restoreSections(spaces, before, keys) })
-	}
+	m.moveTo(to, sections, sessions)
+	undo := m.undoMove(before, sections)
 	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
+}
+
+// undoMove puts the sections of IDs sections, and the sessions moved since
+// the spaces were before, back where they were then.
+func (m *model) undoMove(before []space, sections []string) func() {
+	moved := changedSessions(before, signal.Peek(m.Spaces).Spaces)
+	return func() {
+		was := m.whereabouts()
+		m.updateSpaces(func(spaces []space) []space {
+			return restoreSessions(restoreSections(spaces, before, sections), before, moved)
+		})
+		now := m.whereabouts()
+		for _, s := range m.sessions.peekList() {
+			if slices.Contains(moved, shared.KeyOf(s)) {
+				m.moveSessionTab(s, was.of(s), now.of(s))
+			}
+		}
+	}
 }
 
 // restoreSections puts the sections of IDs keys where before had them,

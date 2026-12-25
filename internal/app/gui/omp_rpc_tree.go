@@ -165,19 +165,17 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			fork := ui.Button(T("Branch into new tab"), func(ggui.UI) {
 				begin("fork")
 				source, _ := m.session(id)
+				o := m.originFrom(id)
 				ompAction(m, id, "tree.fork", target, func(result ompview.TreeFork, err error) {
 					if !finish(err) {
 						return
 					}
 					newInfo := result.Session
 					newInfo.NodeId = source.GetNodeId()
-					m.noteRepoHooks(newInfo)
-					m.noteOpenedSession(newInfo)
-					newID := newInfo.GetId()
-					m.sessions.appendIfMissing(newInfo)
+					m.opened(o, newInfo)
 					signal.Set(open, false)
-					m.setChatMode(newID, true)
-					m.selectSession(newID)
+					m.showOpened(o, newInfo)
+					m.setChatMode(newInfo.GetId(), true)
 				})
 			}).Outline().Disabled(locked || !entry.Forkable)
 			buttons := []ggui.Widget{navigate, fork}

@@ -56,7 +56,7 @@ class WorkspaceViewTest {
         fun folders(l: List<Folder>) = l.map { mapOf("node" to it.node, "path" to it.path) }
         out.opt("spaces", v.spaces.map { sp ->
             linkedMapOf<String, Any?>("id" to sp.id, "name" to sp.name).apply {
-                opt("color", sp.color); opt("owners", sp.owners); opt("projects", sp.projects); opt("hidden", sp.hidden); opt("layout", sp.layout)
+                opt("color", sp.color); opt("owners", sp.owners); opt("projects", sp.projects); opt("hidden", sp.hidden); opt("sessions", sp.sessions); opt("layout", sp.layout)
             }
         })
         out.opt("no_all", v.noAll)

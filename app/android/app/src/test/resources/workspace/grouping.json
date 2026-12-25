@@ -39,9 +39,11 @@
    "label": "Home",
    "owners": [],
    "sessions": [
-    "k"
+    "k",
+    "v"
    ],
    "roots": [
+    0,
     0
    ],
    "space": 3
@@ -87,9 +89,11 @@
     "github.com/me"
    ],
    "sessions": [
-    "t"
+    "t",
+    "u"
    ],
    "roots": [
+    0,
     0
    ],
    "space": 2
@@ -185,12 +189,30 @@
     "github.com/acme"
    ],
    "sessions": [
-    "f"
+    "f",
+    "y",
+    "z"
    ],
    "roots": [
+    0,
+    0,
     0
    ],
    "space": 1
+  },
+  {
+   "key": "n1\u0000/scratch",
+   "label": "scratch",
+   "owners": [],
+   "sessions": [
+    "w",
+    "x"
+   ],
+   "roots": [
+    -1,
+    -1
+   ],
+   "space": 3
   },
   {
    "key": "repo:github.com/acme/server",
@@ -252,7 +274,10 @@
    "Project": "/w/server/cmd",
    "Repo": "/w/server",
    "Remote": "github.com/acme/server",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 2
   },
   {
    "ID": "b",
@@ -260,7 +285,10 @@
    "Project": "/srv/server",
    "Repo": "/srv/server",
    "Remote": "github.com/acme/server",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "c",
@@ -268,7 +296,10 @@
    "Project": "/x/server",
    "Repo": "/x/server",
    "Remote": "github.com/acme/server",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "d",
@@ -276,7 +307,10 @@
    "Project": "/w/web/src",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "e",
@@ -284,7 +318,10 @@
    "Project": "/tmp/web-fix",
    "Repo": "/w/web",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "f",
@@ -292,7 +329,10 @@
    "Project": "/w/lib",
    "Repo": "/w/lib",
    "Remote": "github.com/acme/lib",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "g",
@@ -300,7 +340,10 @@
    "Project": "/w/lib",
    "Repo": "/w/lib",
    "Remote": "github.com/acme/lib",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "h",
@@ -308,7 +351,10 @@
    "Project": "/w/twin",
    "Repo": "/w/twin",
    "Remote": "github.com/me/twin",
-   "Owner": "github.com/me"
+   "Owner": "github.com/me",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 2
   },
   {
    "ID": "i",
@@ -316,7 +362,10 @@
    "Project": "/home/me/notes/2026",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "j",
@@ -324,7 +373,10 @@
    "Project": "/home/me/src/app",
    "Repo": "/home/me/src/app",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "k",
@@ -332,7 +384,10 @@
    "Project": "/home/me/Downloads",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "l",
@@ -340,7 +395,10 @@
    "Project": "/tmp/x",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "m",
@@ -348,7 +406,10 @@
    "Project": "/scratch",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "n",
@@ -356,7 +417,10 @@
    "Project": "/b/blog",
    "Repo": "/b/blog",
    "Remote": "github.com/me/blog",
-   "Owner": "github.com/me"
+   "Owner": "github.com/me",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "o",
@@ -364,7 +428,10 @@
    "Project": "/c/blog",
    "Repo": "/c/blog",
    "Remote": "github.com/me/blog",
-   "Owner": "github.com/me"
+   "Owner": "github.com/me",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 1
   },
   {
    "ID": "p",
@@ -372,7 +439,10 @@
    "Project": "/w/legacy",
    "Repo": "/w/legacy",
    "Remote": "github.com/acme/legacy",
-   "Owner": "github.com/acme"
+   "Owner": "github.com/acme",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 2
   },
   {
    "ID": "q",
@@ -380,7 +450,10 @@
    "Project": "/w/gone",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "r",
@@ -388,7 +461,10 @@
    "Project": "/a/app",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "s",
@@ -396,7 +472,10 @@
    "Project": "/b/app",
    "Repo": "",
    "Remote": "",
-   "Owner": ""
+   "Owner": "",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 3
   },
   {
    "ID": "t",
@@ -404,7 +483,76 @@
    "Project": "/w/twin",
    "Repo": "/w/twin",
    "Remote": "github.com/me/twin",
-   "Owner": "github.com/me"
+   "Owner": "github.com/me",
+   "Parent": "",
+   "ParentNode": "",
+   "Space": 2
+  },
+  {
+   "ID": "u",
+   "Node": "n2",
+   "Project": "/w/twin",
+   "Repo": "/w/twin",
+   "Remote": "github.com/me/twin",
+   "Owner": "github.com/me",
+   "Parent": "a",
+   "ParentNode": "n1",
+   "Space": 2
+  },
+  {
+   "ID": "v",
+   "Node": "n2",
+   "Project": "/home/me/x",
+   "Repo": "",
+   "Remote": "",
+   "Owner": "",
+   "Parent": "u",
+   "ParentNode": "",
+   "Space": 2
+  },
+  {
+   "ID": "w",
+   "Node": "n1",
+   "Project": "/scratch",
+   "Repo": "",
+   "Remote": "",
+   "Owner": "",
+   "Parent": "u",
+   "ParentNode": "",
+   "Space": 3
+  },
+  {
+   "ID": "x",
+   "Node": "n1",
+   "Project": "/scratch",
+   "Repo": "",
+   "Remote": "",
+   "Owner": "",
+   "Parent": "ended",
+   "ParentNode": "n9",
+   "Space": 2
+  },
+  {
+   "ID": "y",
+   "Node": "n1",
+   "Project": "/w/lib",
+   "Repo": "",
+   "Remote": "",
+   "Owner": "",
+   "Parent": "z",
+   "ParentNode": "",
+   "Space": 1
+  },
+  {
+   "ID": "z",
+   "Node": "n1",
+   "Project": "/w/lib",
+   "Repo": "",
+   "Remote": "",
+   "Owner": "",
+   "Parent": "y",
+   "ParentNode": "",
+   "Space": 1
   }
  ]
 }

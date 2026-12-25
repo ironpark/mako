@@ -67,7 +67,7 @@ func randomDelta(r *rand.Rand) *protocol.WorkspaceState {
 			}
 		case 3:
 			sp := space(d, pick(r, spacePool))
-			set := pick(r, []*map[string]*protocol.ElementMeta{&sp.Owners, &sp.Projects, &sp.Hidden})
+			set := pick(r, []*map[string]*protocol.ElementMeta{&sp.Owners, &sp.Projects, &sp.Hidden, &sp.Sessions})
 			element(set, pick(r, sections), randomElement(r))
 		case 4:
 			p := project(d, pick(r, projectIDs))

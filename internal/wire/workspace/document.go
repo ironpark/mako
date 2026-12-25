@@ -40,6 +40,7 @@ type docSpace struct {
 	Owners   []string `json:"owners,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Hidden   []string `json:"hidden,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
 	Layout   string   `json:"layout,omitempty"`
 }
 
@@ -109,6 +110,7 @@ func View(st *protocol.WorkspaceState) []byte {
 			Owners:   Members(sp.GetOwners()),
 			Projects: SpaceProjects(st, sp),
 			Hidden:   SpaceHidden(st, sp),
+			Sessions: Members(sp.GetSessions()),
 			Layout:   sp.GetLayout().GetValue(),
 		})
 	}

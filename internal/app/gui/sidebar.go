@@ -67,11 +67,14 @@ func tail(path string, n int) string {
 // ownerMenu is what an owner's heading offers: ending the sessions in its
 // folders, or taking the folders off the sidebar, their sessions ended
 // too, as they would bring the folders back. Either names the sessions it
-// ends and asks first.
+// ends and asks first. Folders with sessions listed in another space are
+// not taken off.
 func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 	var ids []string
 	var roots []fileRoot
+	apart := false // sessions in the folders are listed in another space
 	for _, g := range o.Groups {
+		apart = apart || g.Elsewhere > 0
 		roots = append(roots, g.Roots...)
 		for _, s := range g.Sessions {
 			ids = append(ids, s.GetId())
@@ -82,17 +85,20 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 		// A poll before the sessions are gone keeps their folders again.
 		m.killAll(ids, killAsked, func() { m.forgetProjects(roots) })
 	}
-	items := []ui.MenuEntry{ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
-		if len(ids) == 0 {
-			remove()
-			return
-		}
-		m.askConfirm(confirmation{
-			Title:  Tf("Remove %s from the sidebar?", name),
-			Body:   T("Its folders leave the sidebar, and these sessions end, their output lost:") + "\n" + sessionList(m, ids),
-			Action: T("Remove"), Run: remove,
-		})
-	})}
+	var items []ui.MenuEntry
+	if !apart {
+		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
+			if len(ids) == 0 {
+				remove()
+				return
+			}
+			m.askConfirm(confirmation{
+				Title:  Tf("Remove %s from the sidebar?", name),
+				Body:   T("Its folders leave the sidebar, and these sessions end, their output lost:") + "\n" + sessionList(m, ids),
+				Action: T("Remove"), Run: remove,
+			})
+		}))
+	}
 	if len(ids) > 0 {
 		items = append(items, ui.MenuItem(T("End all sessions…"), func(ggui.UI) {
 			m.askConfirm(confirmation{

@@ -1455,6 +1455,7 @@ func (m *model) rewindSessionThen(id string, info *protocol.SessionInfo, message
 	if nodeSupportsRevision(m.sessions.peekConn(), m.sessions.peekNodes(), info.GetNodeId(), protocol.RevisionProviderParity) {
 		req.ExpectedConversationId = info.GetConversationId()
 	}
+	o := m.originFrom(id)
 	fetch(m, 35*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.RewindSession(ctx, req)
 	}, func(newInfo *protocol.SessionInfo, err error) {
@@ -1468,7 +1469,7 @@ func (m *model) rewindSessionThen(id string, info *protocol.SessionInfo, message
 		if after != nil {
 			after()
 		}
-		m.openRewoundSession(newInfo, promptText)
+		m.openRewoundSession(o, newInfo, promptText)
 	})
 }
 
@@ -1483,6 +1484,7 @@ func (m *model) forkConversationTip(id string) {
 		ForkTip:                true,
 		ExpectedConversationId: info.GetConversationId(),
 	}
+	o := m.originFrom(id)
 	fetch(m, 35*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.RewindSession(ctx, req)
 	}, func(newInfo *protocol.SessionInfo, err error) {
@@ -1490,25 +1492,21 @@ func (m *model) forkConversationTip(id string) {
 			m.toaster.Push(ui.Toast(T("Could not fork conversation"), nodeErr(err)).Destructive())
 			return
 		}
-		m.openRewoundSession(newInfo, "")
+		m.openRewoundSession(o, newInfo, "")
 	})
 }
 
-func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText string) {
+func (m *model) openRewoundSession(o origin, newInfo *protocol.SessionInfo, promptText string) {
 	newID := newInfo.GetId()
 	if newID == "" {
 		return
 	}
-	m.noteRepoHooks(newInfo)
-	m.noteOpenedSession(newInfo)
-	if _, exists := m.session(newID); !exists {
-		m.sessions.appendIfMissing(newInfo)
-	}
+	m.opened(o, newInfo)
+	m.showOpened(o, newInfo)
 	m.setChatMode(newID, true)
 	if strings.TrimSpace(promptText) != "" {
 		signal.Set(m.chatState(newID).draft, promptText)
 	}
-	m.selectSession(newID)
 }
 
 // Reserve the action row even when hidden so hovering never moves the feed.

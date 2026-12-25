@@ -193,6 +193,7 @@ func (m merger) space(dst **protocol.SpaceEntry, src *protocol.SpaceEntry, id st
 	changed = m.set(&d.Hidden, src.GetHidden()) || changed
 	changed = m.str(&d.Color, src.GetColor(), key+"\x00color") || changed
 	changed = m.str(&d.Layout, src.GetLayout(), key+"\x00layout") || changed
+	changed = m.set(&d.Sessions, src.GetSessions()) || changed
 	if changed {
 		*dst = d
 	}

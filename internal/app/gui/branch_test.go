@@ -299,7 +299,7 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 	// 1. Seeded draft recorded as host base so a subsequent remote edit or clear
 	// from another front-end wins during mergeHost instead of being clobbered.
 	branched := &protocol.SessionInfo{Id: "s-branch-1", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
-	m.openBranchedSession(branched, "seeded prompt", "fallback prompt")
+	m.openBranchedSession(m.originOf(""), branched, "seeded prompt", "fallback prompt")
 	st := m.chatState("s-branch-1")
 	if got := signal.Peek(st.draft); got != "seeded prompt" {
 		t.Fatalf("initial branched draft = %q, want %q", got, "seeded prompt")
@@ -323,14 +323,14 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 	m.selectSession("s-branch-2")
 	st2 := m.chatState("s-branch-2")
 	signal.Set(st2.draft, "user already edited")
-	m.openBranchedSession(branched2, "seeded prompt", "fallback prompt")
+	m.openBranchedSession(m.originOf(""), branched2, "seeded prompt", "fallback prompt")
 	if got := signal.Peek(st2.draft); got != "user already edited" {
 		t.Fatalf("openBranchedSession clobbered existing draft: got %q", got)
 	}
 
 	// 3. When hostable and seededDraft is empty, rely on host subscription snapshot rather than fallbackDraft.
 	branched3 := &protocol.SessionInfo{Id: "s-branch-3", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
-	m.openBranchedSession(branched3, "", "fallback prompt")
+	m.openBranchedSession(m.originOf(""), branched3, "", "fallback prompt")
 	if got := signal.Peek(m.chatState("s-branch-3").draft); got != "" {
 		t.Fatalf("hostable session without seededDraft should wait for host snapshot, got %q", got)
 	}

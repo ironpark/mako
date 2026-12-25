@@ -233,7 +233,7 @@ func (m *model) startRace(tab string, f newSession, files outgoing) {
 
 	stamp, suffix := now.Format("20060102-150405"), raceSuffix()
 	remaining := len(targets)
-	spaceID := m.launchSpace(tab)
+	o := m.originOf(tab)
 	started := 0
 	for idx, tgt := range targets {
 		agentName, profile := agentspec.SplitTarget(tgt)
@@ -257,11 +257,8 @@ func (m *model) startRace(tab string, f newSession, files outgoing) {
 				m.toaster.Push(ui.Toast(Tf("%s did not start", targetLabel(tgt)), nodeErr(err)).Destructive())
 			} else {
 				started++
-				m.noteOpenedSession(info)
-				m.sessions.appendIfMissing(info)
-				m.keepSessionIn(spaceID, info)
+				m.opened(o, info)
 				m.noteSkippedHooks(info)
-				m.noteRepoHooks(info)
 				entry = &raceEntry{
 					Target:    tgt,
 					SessionID: info.GetId(),
@@ -286,7 +283,7 @@ func (m *model) startRace(tab string, f newSession, files outgoing) {
 			if entry != nil && started == 1 {
 				// The first to start takes the tab's place, in whichever
 				// window the tab is.
-				m.showStarted(tab, info)
+				m.showStarted(o, info)
 			}
 			if remaining > 0 {
 				return

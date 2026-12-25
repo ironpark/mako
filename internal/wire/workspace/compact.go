@@ -42,6 +42,7 @@ func Compact(st *protocol.WorkspaceState, physNow int64) (changed bool) {
 		changed = c.set(sp.GetOwners(), nil) || changed
 		changed = c.set(sp.GetProjects(), func(id string) bool { return deletedProject(st, id) }) || changed
 		changed = c.set(sp.GetHidden(), func(id string) bool { return deletedProject(st, id) }) || changed
+		changed = c.set(sp.GetSessions(), nil) || changed
 	}
 	for id, p := range st.GetProjects() {
 		if !visible(p.GetCreatedAt(), p.GetDeletedAt(), projectKey(id)) && c.expired(func(fn func(*protocol.HLC)) { projectClocks(p, fn) }) {

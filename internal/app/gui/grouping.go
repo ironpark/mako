@@ -34,6 +34,13 @@ type sessionGroup struct {
 	// itself; RootOf is the root of it each session is in, by ID.
 	Def    *project
 	RootOf map[string]int
+	// In a space, as whereabouts.groups lists them: Owners are the owners
+	// of all its repositories; Elsewhere is how many of its sessions other
+	// spaces list; and KeptIn is the ID of the space, if the section is in
+	// another and shows for the sessions kept there alone.
+	Owners    []string
+	Elsewhere int
+	KeptIn    string
 }
 
 // keptProject is a folder the sidebar keeps, with the owner of its

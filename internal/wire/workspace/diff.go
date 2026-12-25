@@ -55,9 +55,18 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 		get := func() *protocol.SpaceEntry {
 			return entry(&d.Spaces, id, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} })
 		}
+		if ps == nil {
+			// Created again, it does not keep what went elsewhere since.
+			for _, key := range Members(cs.GetSessions()) {
+				if _, ok := ns.GetSessions()[key]; !ok {
+					put(&get().Sessions, key, &protocol.ElementMeta{RemovedAt: mark()})
+				}
+			}
+		}
 		rankSet(ps.GetOwners(), ns.GetOwners(), cs.GetOwners(), func() *map[string]*protocol.ElementMeta { return &get().Owners })
 		rankSet(ps.GetProjects(), ns.GetProjects(), cs.GetProjects(), func() *map[string]*protocol.ElementMeta { return &get().Projects })
 		rankSet(ps.GetHidden(), ns.GetHidden(), cs.GetHidden(), func() *map[string]*protocol.ElementMeta { return &get().Hidden })
+		rankSet(ps.GetSessions(), ns.GetSessions(), cs.GetSessions(), func() *map[string]*protocol.ElementMeta { return &get().Sessions })
 	}
 
 	d.Projects = diffEntities(p.GetProjects(), n.GetProjects(), diffProject, func() *protocol.ProjectEntry { return &protocol.ProjectEntry{DeletedAt: mark()} })
@@ -158,6 +167,7 @@ func diffSpace(p, n *protocol.SpaceEntry) (*protocol.SpaceEntry, bool) {
 		Owners:   diffSet(p.GetOwners(), n.GetOwners()),
 		Projects: diffSet(p.GetProjects(), n.GetProjects()),
 		Hidden:   diffSet(p.GetHidden(), n.GetHidden()),
+		Sessions: diffSet(p.GetSessions(), n.GetSessions()),
 	}
 	if p == nil {
 		e.CreatedAt = mark()

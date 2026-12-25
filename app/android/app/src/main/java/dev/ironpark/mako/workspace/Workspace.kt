@@ -137,6 +137,8 @@ data class Project(val id: String, val name: String, val noJoin: Boolean, val gi
 data class Space(
     val id: String, val name: String, val color: String,
     val owners: List<String>, val projects: List<String>, val hidden: List<String>, val layout: String,
+    /** The sessions kept in it whichever space their section is in, by [sessionKey]. */
+    val sessions: List<String> = emptyList(),
 )
 
 /** A section's icon and colour, by their names among the desktop's; "" for none. */
@@ -164,6 +166,9 @@ data class WorkspaceView(
     val held: Boolean = false,
 )
 
+/** What a space keeps a session by: its computer and its ID (workspace.SessionKey). */
+fun sessionKey(node: String, id: String): String = "$node\u0000$id"
+
 /** The folders of locations' keys. */
 private fun folders(keys: List<String>): List<Folder> = keys.mapNotNull { k ->
     val at = k.indexOf('\u0000')
@@ -188,7 +193,7 @@ fun WorkspaceState.view(): WorkspaceView {
                 sp.id, sp.name.value, sp.color.value, members(sp.ownersMap),
                 members(sp.projectsMap).filterNot { deletedProject(st, it) },
                 members(sp.hiddenMap).filterNot { deletedProject(st, it) },
-                sp.layout.value,
+                sp.layout.value, members(sp.sessionsMap),
             )
         },
         projects = visibleProjects(st).map { p ->

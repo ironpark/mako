@@ -109,7 +109,7 @@ func TestViewRoundTrip(t *testing.T) {
 			t.Fatalf("an unedited view gave %v, %v", d, err)
 		}
 		next := edited(t, n.st, func(d *document) {
-			d.Spaces = append([]docSpace{{ID: "new", Name: "New", Owners: []string{"o"}}}, d.Spaces...)
+			d.Spaces = append([]docSpace{{ID: "new", Name: "New", Owners: []string{"o"}, Sessions: []string{SessionKey("n", "s2"), SessionKey("n", "s1")}}}, d.Spaces...)
 			if len(d.Spaces) > 2 {
 				d.Spaces[1], d.Spaces[2] = d.Spaces[2], d.Spaces[1]
 				d.Spaces[2].Name += " renamed"
@@ -258,4 +258,27 @@ func TestDiffAndViewPreservePaneFocusAndZoom(t *testing.T) {
 	if gotTree = viewed.Layouts["all|"]; gotTree == nil || gotTree.Focused != 2 || gotTree.Zoomed != 0 {
 		t.Fatalf("View() after unzoom = %+v, want Focused=2 Zoomed=0", gotTree)
 	}
+}
+
+// A space created again keeps the sessions the window has it keep, and not
+// those that went to another space while it was deleted.
+func TestASpaceCreatedAgainKeepsWhatTheWindowSays(t *testing.T) {
+	n := newNode("n", realTime, true)
+	s1, s2 := SessionKey("n", "s1"), SessionKey("n", "s2")
+	give := func(spaces ...docSpace) {
+		t.Helper()
+		next := docOf(spaces, nil, nil)
+		delta, err := Diff(n.st, View(n.st), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+		if got := View(n.st); string(got) != string(next) {
+			t.Fatalf("the view is\n%s\nnot\n%s", got, next)
+		}
+	}
+	give(docSpace{ID: "a", Name: "A", Sessions: []string{s1, s2}}, docSpace{ID: "b", Name: "B"})
+	give(docSpace{ID: "b", Name: "B"})
+	give(docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
+	give(docSpace{ID: "a", Name: "A", Sessions: []string{s2}}, docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
 }

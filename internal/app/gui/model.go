@@ -731,6 +731,12 @@ func (m *model) submitLaunch(id string) {
 // session's tab tab, or of none, in a tab of its own. A session that does
 // not start says why in its tab, opened for one started from none.
 func (m *model) startSession(tab string, f newSession, files outgoing) {
+	m.startSessionFrom(m.originOf(tab), f, files)
+}
+
+// startSessionFrom is startSession for what the user asked at o.
+func (m *model) startSessionFrom(o origin, f newSession, files outgoing) {
+	tab := o.tab
 	fail := func(why string) {
 		if tab == "" || m.sessions.peekLaunch(tab) == nil {
 			tab, _ = m.newLaunch(f)
@@ -796,26 +802,24 @@ func (m *model) startSession(tab string, f newSession, files outgoing) {
 			return
 		}
 		m.sessions.noteLastAgent(f.Agent)
-		m.noteRepoHooks(info)
-		m.noteOpenedSession(info)
-		m.sessions.appendIfMissing(info)
+		m.opened(o, info)
 		m.noteSkippedHooks(info)
 		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
 			m.setChatMode(info.GetId(), true)
 		}
-		m.showStarted(tab, info)
+		m.showStarted(o, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
 		}
 	})
 }
 
-// showStarted shows session info, just started from new session's tab
-// tab, in the tab's place: in a secondary Space window or a detached pane
-// the tab is replaced where it is, without taking over the main window;
-// in the main window, or with no tab, the session is selected.
-func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
-	m.keepSessionIn(m.launchSpace(tab), info)
+// showStarted shows session info, just started from o, in its tab's place:
+// in a secondary Space window or a detached pane the tab is replaced where
+// it is, without taking over the main window; in the main window the
+// session is selected. With no tab left it is shown as showOpened does.
+func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
+	tab := o.tab
 	inMain := m.layout.hasTab(tab)
 	otherKey := ""
 	if tab != "" && !inMain {
@@ -829,13 +833,16 @@ func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
 		m.attach(info.GetId())
 		return
 	}
+	if !inMain {
+		m.sessions.deleteLaunch(tab)
+		m.showOpened(o, info)
+		return
+	}
 	targetKey := layoutKey(m.spacesNow().spaceID(m.spacesNow().Space), projectContext(sectionID(m.projectsNow(), info)))
-	if inMain {
-		if m.ws.layoutKey == targetKey {
-			m.replaceTab(tab, info.GetId())
-		} else {
-			m.closeTab(tab)
-		}
+	if m.ws.layoutKey == targetKey {
+		m.replaceTab(tab, info.GetId())
+	} else {
+		m.closeTab(tab)
 	}
 	m.sessions.deleteLaunch(tab)
 	m.selectSession(info.GetId())

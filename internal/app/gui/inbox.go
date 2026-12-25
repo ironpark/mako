@@ -291,50 +291,36 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 // session in sw if it belongs to sw's space, or opens it in its own Space
 // window / main window otherwise without leaving sw stuck on builtin:inbox.
 func (m *model) openInboxSession(sw *spaceWindowState, id string, chat bool) {
-	if sw == nil {
-		m.clearSidebarPage()
-		m.selectSession(id)
-		if chat {
-			m.setChatMode(id, true)
-		}
-		return
-	}
-	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+	if sw != nil && sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
 		signal.Set(sw.sidebarPage, "")
 	}
-	s, hasSess := m.session(id)
-	inThisSpace := sw.spaceID == "" || sw.spaceID == allSpaceID
-	var targetSpaceID string
-	var targetSpaceIdx int
-	if hasSess {
-		set := m.spacesNow()
-		if !inThisSpace {
-			at := set.placeOfSession(s, m.sessions.peekList())
-			if idx, _, ok := spaceIndexInSet(set, sw.spaceID); ok && idx == at {
-				inThisSpace = true
-			} else {
-				targetSpaceIdx = at
-				targetSpaceID = set.spaceID(targetSpaceIdx)
-			}
-		}
+	set := m.spacesNow()
+	here := set.Space
+	if sw != nil {
+		here, _, _ = spaceIndexInSet(set, sw.spaceID)
 	}
-	if inThisSpace {
+	at := here
+	if s, ok := m.session(id); ok && here != allSpace {
+		at = m.whereabouts().of(s)
+	}
+	switch other := m.layout.spaceWindow(set.spaceID(at)); {
+	case sw != nil && at == here:
 		m.spaceWindowSelectSession(sw, id)
-	} else if other := m.layout.spaceWindow(targetSpaceID); other != nil && other != sw {
+	case at != here && other != nil:
+		if sw == nil {
+			m.clearSidebarPage()
+		}
 		m.spaceWindowSelectSession(other, id)
 		if other.win != nil {
 			other.win.Focus()
 		}
-	} else {
+	default:
 		m.clearSidebarPage()
-		if targetSpaceIdx > 0 {
-			set := m.spacesNow()
-			if set.Space != allSpace && set.Space != targetSpaceIdx {
-				m.setSpace(targetSpaceIdx)
-			}
+		if at != allSpace && set.Space != allSpace && set.Space != at {
+			m.setSpace(at)
 		}
 		m.selectSession(id)
-		if m.window != nil {
+		if sw != nil && m.window != nil {
 			m.window.Focus()
 		}
 	}

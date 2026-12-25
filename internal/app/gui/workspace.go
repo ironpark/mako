@@ -359,6 +359,7 @@ func (m *model) sharedSpaceList(p spaceList) spaceList {
 			sp.Owners = slices.Clone(sp.Owners)
 			sp.Projects = slices.DeleteFunc(slices.Clone(sp.Projects), isSSHWorkspaceKey)
 			sp.Hidden = slices.DeleteFunc(slices.Clone(sp.Hidden), isSSHWorkspaceKey)
+			sp.Sessions = slices.DeleteFunc(slices.Clone(sp.Sessions), isSSHWorkspaceKey)
 			out.Spaces[i] = sp
 		}
 	}

@@ -39,12 +39,14 @@ type space struct {
 	// space holding one of its owners.
 	Owners []string `json:"owners,omitempty"`
 	// Projects are the sections moved to the space, by ID: in the first
-	// space listing one, whatever its owners; and the sessions kept in it
-	// apart from their section, by sessionKey. Hidden are those older
+	// space listing one, whatever its owners. Hidden are those older
 	// windows left out of the space though its owners hold them, which no
 	// owner of its places there.
 	Projects []string `json:"projects,omitempty"`
 	Hidden   []string `json:"hidden,omitempty"`
+	// Sessions are those kept in the space whichever their section is in,
+	// by shared.SessionKey; see sessionspace.go.
+	Sessions []string `json:"sessions,omitempty"`
 	// Layout names the window layout document the space shows; "" for
 	// the default (winsync.go).
 	Layout string `json:"layout,omitempty"`
@@ -164,6 +166,7 @@ func (m *model) updateSpaces(fn func([]space) []space) {
 			spaces[i].Owners = slices.Clone(spaces[i].Owners)
 			spaces[i].Projects = slices.Clone(spaces[i].Projects)
 			spaces[i].Hidden = slices.Clone(spaces[i].Hidden)
+			spaces[i].Sessions = slices.Clone(spaces[i].Sessions)
 		}
 		l.Spaces = fn(spaces)
 		return l
@@ -188,16 +191,21 @@ func (m *model) toggleOwner(id, owner string) {
 // newSpace adds a space holding owners and shows it.
 func (m *model) newSpace(name string, owners ...string) { m.newSpaceOf(name, owners) }
 
-// newSpaceOf adds a space holding owners, moves groups to it and shows it.
+// newSpaceOf adds a space holding owners, moves what groups list to it and
+// shows it.
 func (m *model) newSpaceOf(name string, owners []string, groups ...sessionGroup) {
-	m.addSpace(space{ID: newSpaceID(), Name: name, Owners: owners}, append(sectionKeys(groups), m.keptSessionKeys(groups)...)...)
+	sp := space{ID: newSpaceID(), Name: name, Owners: owners}
+	sections, sessions := contents(groups)
+	m.updateSpaces(func(spaces []space) []space { return append(spaces, sp) })
+	m.moveTo(sp.ID, sections, sessions)
 	m.setSpace(len(signal.Peek(m.Spaces).Spaces))
 }
 
 // addSpace adds sp after the others, with the sections of IDs keys moved
 // to it.
 func (m *model) addSpace(sp space, keys ...string) {
-	m.updateSpaces(func(spaces []space) []space { return placeSections(append(spaces, sp), sp.ID, keys...) })
+	m.updateSpaces(func(spaces []space) []space { return append(spaces, sp) })
+	m.moveToSpace(sp.ID, keys...)
 }
 
 // shiftSpace moves the space of ID id to index to among the spaces, or as
@@ -586,13 +594,28 @@ func ownerSpaceItems(m *model, o ownerSection, name string) []ui.MenuEntry {
 // with a notice whose Undo brings it back, as the func returned does. Its
 // projects go where the others place them, or to the default space.
 func (m *model) deleteSpace(i int) (undo func()) {
-	before := slices.Clone(signal.Peek(m.Spaces).Spaces)
+	before := signal.Peek(m.Spaces).Spaces
 	if i < 0 || i >= len(before) {
 		return func() {}
 	}
-	name := spaceLabel(before[i], i+1)
+	gone, name := before[i], spaceLabel(before[i], i+1)
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
-	undo = func() { m.updateSpaces(func([]space) []space { return slices.Clone(before) }) }
+	undo = func() {
+		m.updateSpaces(func(spaces []space) []space {
+			if spaceIndex(spaces, gone.ID) >= 0 {
+				return spaces
+			}
+			// What was moved to another space meanwhile stays there.
+			back := gone
+			back.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
+				return slices.ContainsFunc(spaces, func(sp space) bool { return slices.Contains(sp.Projects, id) })
+			})
+			back.Sessions = slices.DeleteFunc(slices.Clone(gone.Sessions), func(key string) bool {
+				return slices.ContainsFunc(spaces, func(sp space) bool { return slices.Contains(sp.Sessions, key) })
+			})
+			return slices.Insert(spaces, min(i, len(spaces)), back)
+		})
+	}
 	m.toaster.Push(ui.Toast(Tf("Deleted %s", name), "").Action(T("Undo"), signal.Action(undo)))
 	return undo
 }

@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"sync"
+
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -27,14 +29,14 @@ func (m *model) resetExternalTabAdoption() {
 }
 
 // externalSessionLayoutKey returns the workspace layout key where an externally
-// created session s belongs.
-func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, sessions []*protocol.SessionInfo) string {
+// created session s belongs, w being where the sessions are.
+func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, w whereabouts) string {
 	set := m.spacesNow()
 	sec := sectionID(set.Projects, s)
 	if sec == "" {
 		return ""
 	}
-	at := set.placeOfSession(s, sessions)
+	at := w.of(s)
 	ctx := projectContext(sec)
 	if set.Space == allSpace && len(set.Spaces) > 0 {
 		allKey := layoutKey(allSpaceID, ctx)
@@ -85,6 +87,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 	byKey := map[string][]*protocol.SessionInfo{}
 	canCheckWorkspace := m.ws != nil && m.ws.state != nil && !m.ws.giving
 
+	where := sync.OnceValue(func() whereabouts { return m.whereaboutsOf(sessions) })
 	for _, s := range sessions {
 		id := s.GetId()
 		if id == "" || openTabs[id] {
@@ -100,7 +103,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 			continue
 		}
 		nodeID := s.GetNodeId()
-		key := m.externalSessionLayoutKey(s, sessions)
+		key := m.externalSessionLayoutKey(s, where())
 		if key == "" {
 			continue
 		}

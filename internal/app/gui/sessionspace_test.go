@@ -1,23 +1,113 @@
 package gui
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
+
+// placed are the sessions each space lists, by section, as the sidebar has
+// them: "section: ids" for each.
+func placed(m *model, i int) []string {
+	set := m.spacesNow()
+	all := m.sectionsNow(set.spaceList, m.sessions.peekList())
+	var out []string
+	for _, g := range whereaboutsIn(set, all, m.sessions.rememberedParents()).groups(i, all) {
+		out = append(out, g.Key+": "+strings.Join(sessionIDs(g.Sessions), " "))
+	}
+	return out
+}
+
+func listedIn(m *model, i int) (ids []string) {
+	for _, row := range placed(m, i) {
+		_, in, _ := strings.Cut(row, ": ")
+		ids = append(ids, strings.Fields(in)...)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func wantListed(t *testing.T, when string, m *model, i int, want ...string) {
+	t.Helper()
+	if got := listedIn(m, i); !slices.Equal(got, want) {
+		t.Errorf("%s: %s lists %v, want %v", when, m.spacesNow().spaceName(i), got, want)
+	}
+}
+
+func keptKeys(ids ...string) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, shared.SessionKey("local", id))
+	}
+	return out
+}
+
+// hubAndGame has two spaces: hub, with the folder /home/me, and game, with
+// nothing, and a session in /home/me for each of ids; "a<b" is a, which b
+// spawned.
+func hubAndGame(t *testing.T, ids ...string) *model {
+	t.Helper()
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+		{ID: "hub", Name: "hub", Projects: []string{homeSection}}, {ID: "game", Name: "game"}, {ID: "third", Name: "third"},
+	}})
+	var list []*protocol.SessionInfo
+	for _, id := range ids {
+		id, parent, _ := strings.Cut(id, "<")
+		list = append(list, &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: "/home/me", State: protocol.StateRunning, ParentSessionId: parent})
+	}
+	signal.Set(m.sessions.Sessions, list)
+	m.noteSubagentParents(list)
+	m.setSpace(1)
+	return m
+}
+
+var homeSection = dirKey("local", "/home/me")
+
+func (m *model) keepFor(t *testing.T, space string, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		s, ok := m.session(id)
+		if !ok {
+			t.Fatalf("no session %s", id)
+		}
+		m.moveTo(space, nil, []*protocol.SessionInfo{s})
+	}
+}
+
+// groupIn is the section space i lists sessions of /home/me in.
+func groupIn(t *testing.T, m *model, i int) sessionGroup {
+	t.Helper()
+	set := m.spacesNow()
+	all := m.sectionsNow(set.spaceList, m.sessions.peekList())
+	groups := whereaboutsIn(set, all, nil).groups(i, all)
+	at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == homeSection })
+	if at < 0 {
+		t.Fatalf("space %d does not list the section", i)
+	}
+	return groups[at]
+}
 
 // A session started in a space that does not hold its folder is listed in
 // that space, not in its folder's, also once the space has a project.
 func TestASessionStaysInTheSpaceItWasStartedIn(t *testing.T) {
 	m, opened := launchTestModel(t)
-	home := dirKey("local", "/home/me")
-	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "hub", Projects: []string{home}}, {ID: "game"}}})
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "hub", Projects: []string{homeSection}}, {ID: "game"}}})
 	m.setSpace(2)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
 	defer p.Close()
@@ -31,90 +121,522 @@ func TestASessionStaysInTheSpaceItWasStartedIn(t *testing.T) {
 	p.Frame()
 	nextOpen(t, p, opened)
 	probeUntil(t, p, "the session shown", func() bool { return m.sessions.peekLaunch(tab) == nil })
-	in := func(i int) (ids []string) {
-		set := m.spacesNow()
-		for _, g := range set.spaceGroups(i, groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, set.Projects, set.Names)) {
-			for _, s := range g.Sessions {
-				ids = append(ids, s.GetId())
-			}
-		}
-		return ids
-	}
-	check := func(when string, hub, game []string) {
-		t.Helper()
-		if got := in(1); !slices.Equal(got, hub) {
-			t.Errorf("%s: hub lists %v, want %v", when, got, hub)
-		}
-		if got := in(2); !slices.Equal(got, game) {
-			t.Errorf("%s: game lists %v, want %v", when, got, game)
-		}
-	}
-	id := []string{"s-launch-1"}
-	check("started", nil, id)
+	const id = "s-launch-1"
+	wantListed(t, "started", m, 1)
+	wantListed(t, "started", m, 2, id)
 	m.moveToSpace("game", "repo:github.com/me/game")
-	check("with a project added to the space", nil, id)
+	wantListed(t, "with a project added to the space", m, 2, id)
 	if got := m.spacesNow().Space; got != 2 {
 		t.Errorf("space %d shown, want 2", got)
 	}
-	s, _ := m.session(id[0])
-	if got := m.externalSessionLayoutKey(s, m.sessions.peekList()); keySpace(got) != "game" {
+	s, _ := m.session(id)
+	if got := m.externalSessionLayoutKey(s, m.whereabouts()); keySpace(got) != "game" {
 		t.Errorf("its tab goes to %q", got)
 	}
-	// Dropped on its folder's project in the other space, it goes there.
+	// Dropped on its folder's project in the other space, it goes there,
+	// and its tab with it.
 	m.setSpace(1)
-	m.moveSession(id[0], sessionGroup{Key: home, NodeID: "local", Project: "/home/me"})
-	check("moved back to its folder's space", id, nil)
-	if got := m.spacesNow().Spaces[1].Projects; !slices.Equal(got, []string{"repo:github.com/me/game"}) {
-		t.Errorf("the space still keeps %v", got)
+	m.moveSession(id, sessionGroup{Key: homeSection, NodeID: "local", Project: "/home/me"})
+	wantListed(t, "moved back", m, 1, id)
+	wantListed(t, "moved back", m, 2)
+	if got := m.spacesNow().Spaces[1]; len(got.Sessions) != 0 || !slices.Equal(got.Projects, []string{"repo:github.com/me/game"}) {
+		t.Errorf("the space still keeps %+v", got)
+	}
+	if got := keySpace(m.findLayoutOfTab(id)); got != "hub" {
+		t.Errorf("its tab is in %q, want hub", got)
+	}
+}
+
+// A session is kept in the space it was asked for in, though its tab is
+// closed and another space shown by the time it has started, and it does
+// not take that space over.
+func TestASessionKeepsTheSpaceItWasAskedForIn(t *testing.T) {
+	for _, tabless := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tabless=%v", tabless), func(t *testing.T) {
+			m, opened := launchTestModel(t)
+			signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "hub", Projects: []string{homeSection}}, {ID: "game"}}})
+			m.setSpace(2)
+			p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+			defer p.Close()
+			m.post = p.Post
+			p.Post(func() {
+				tab := ""
+				if !tabless {
+					m.openNewAt("local", "/home/me")
+					tab = m.layout.peekActiveTab()
+				}
+				m.startSession(tab, newSession{Agent: "claude", NodeID: "local", Project: "/home/me"}, outgoing{})
+				if tab != "" {
+					m.closeLaunch(tab)
+				}
+				m.setSpace(1)
+			})
+			p.Frame()
+			nextOpen(t, p, opened)
+			probeUntil(t, p, "the session listed", func() bool { _, ok := m.session("s-launch-1"); return ok })
+			wantListed(t, "started", m, 1)
+			wantListed(t, "started", m, 2, "s-launch-1")
+			if set := m.spacesNow(); set.Space != 1 || slices.Contains(m.layout.peekTabs(), "s-launch-1") {
+				t.Errorf("space %d shown with tabs %v: the session took it over", set.Space, m.layout.peekTabs())
+			}
+			if got := keySpace(m.findLayoutOfTab("s-launch-1")); got != "game" {
+				t.Errorf("its tab is in %q, want game", got)
+			}
+		})
+	}
+}
+
+// Every contestant of a race is kept in the space it was started in, the
+// first too, which takes the tab's place.
+func TestARaceKeepsTheSpaceItWasStartedIn(t *testing.T) {
+	n := 0
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeOpenSession {
+			return false
+		}
+		req, _ := protocol.Body[*protocol.OpenSession](env)
+		n++
+		return s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+			Id: "race-" + req.GetAgent(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), State: protocol.StateRunning,
+		}) == nil
+	})
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "hub", Projects: []string{homeSection}}, {ID: "game"}}})
+	m.setSpace(2)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+	defer p.Close()
+	m.post = p.Post
+	p.Post(func() {
+		m.startRace("", newSession{Agent: "claude", RaceTargets: []string{"claude", "codex"}, NodeID: "local", Project: "/home/me"}, outgoing{})
+		m.setSpace(1)
+	})
+	p.Frame()
+	probeUntil(t, p, "both started", func() bool { return len(m.sessions.peekList()) == 2 })
+	wantListed(t, "raced", m, 1)
+	wantListed(t, "raced", m, 2, "race-claude", "race-codex")
+}
+
+// What is made from a session, by a branch, rewind or fork, is listed where
+// that is, and shown in the window it was asked for in.
+func TestASessionMadeFromAnotherIsListedWithIt(t *testing.T) {
+	made := &protocol.SessionInfo{Id: "made", NodeId: "local", Agent: "claude", Project: "/home/me", State: protocol.StateRunning}
+	opens := map[string]func(m *model, o origin){
+		"branch": func(m *model, o origin) { m.openBranchedSession(o, made, "", "") },
+		"rewind": func(m *model, o origin) { m.openRewoundSession(o, made, "again") },
+	}
+	for name, open := range opens {
+		t.Run(name, func(t *testing.T) {
+			m := hubAndGame(t, "lead", "other")
+			m.keepFor(t, "game", "lead")
+			m.setSpace(2)
+			m.selectSession("lead")
+			open(m, m.originFrom("lead"))
+			wantListed(t, "of a kept one", m, 2, "lead", "made")
+			if m.layout.peekActiveTab() != "made" || m.spacesNow().Space != 2 {
+				t.Errorf("%s shown in space %d", m.layout.peekActiveTab(), m.spacesNow().Space)
+			}
+		})
+		t.Run(name+" in a Space window", func(t *testing.T) {
+			m := hubAndGame(t, "lead", "other")
+			m.keepFor(t, "game", "lead")
+			m.selectSession("other")
+			sw := m.openSpaceWindow("game")
+			m.spaceWindowSelectSession(sw, "lead")
+			open(m, m.originFrom("lead"))
+			wantListed(t, "in its window", m, 2, "lead", "made")
+			if got := m.spaceWindowActiveTab(sw); got != "made" {
+				t.Errorf("the Space window shows %q", got)
+			}
+			if got := m.layout.peekActiveTab(); got != "other" {
+				t.Errorf("the main window shows %q", got)
+			}
+		})
 	}
 }
 
 // The agents a kept session starts are listed with it, those of others stay
-// with their section, and moving the section takes a kept session along.
+// with their section.
 func TestAKeptSessionTakesItsSubagents(t *testing.T) {
-	t.Setenv("MAKO_HOME", t.TempDir())
-	p := spaceSet{spaceList: spaceList{Spaces: []space{
-		{ID: "hub", Projects: []string{"home"}},
-		{ID: "game", Projects: []string{sessionKey("lead")}},
-	}}}
-	g := sessionGroup{Key: "home", Sessions: []*protocol.SessionInfo{
-		{Id: "other"}, {Id: "lead"}, {Id: "sub", ParentSessionId: "lead"}, {Id: "deep", ParentSessionId: "sub"},
-	}}
-	ids := func(i int) (out []string) {
-		for _, g := range p.spaceGroups(i, []sessionGroup{g}) {
-			for _, s := range g.Sessions {
-				out = append(out, s.GetId())
-			}
-		}
-		return out
+	m := hubAndGame(t, "other", "lead", "sub<lead", "deep<sub")
+	m.keepFor(t, "game", "lead")
+	wantListed(t, "kept", m, 1, "other")
+	wantListed(t, "kept", m, 2, "deep", "lead", "sub")
+	wantListed(t, "every session", m, allSpace, "deep", "lead", "other", "sub")
+	if got, want := m.spacesNow().Spaces[1].Sessions, keptKeys("lead"); !slices.Equal(got, want) {
+		t.Errorf("game keeps %q, want %q", got, want)
 	}
-	if got, want := ids(1), []string{"other"}; !slices.Equal(got, want) {
-		t.Errorf("hub %v, want %v", got, want)
-	}
-	if got, want := ids(2), []string{"lead", "sub", "deep"}; !slices.Equal(got, want) {
-		t.Errorf("game %v, want %v", got, want)
-	}
-	if got := ids(allSpace); len(got) != 4 {
-		t.Errorf("every session: %v", got)
-	}
-	if len(g.Sessions) != 4 || g.Sessions[1].GetId() != "lead" {
-		t.Error("filtering changed its input")
-	}
-	for _, sec := range sectionsOf([]sessionGroup{g}, p.spaceList) {
-		if sec.Key != "home" {
+	// A session of the same ID on another node is not the one kept.
+	list := append(m.sessions.peekList(), &protocol.SessionInfo{Id: "far", NodeId: "remote", Project: "/r", ParentSessionId: "lead"})
+	signal.Set(m.sessions.Sessions, list)
+	wantListed(t, "a parent of the same ID elsewhere", m, 2, "deep", "lead", "sub")
+	for _, sec := range sectionsOf(m.sectionsNow(m.spacesNow().spaceList, list), m.spacesNow().spaceList) {
+		if strings.Contains(sec.Key, "lead") {
 			t.Errorf("the settings list %q as a project", sec.Key)
 		}
 	}
 }
 
-// A project moved to a new space takes the sessions listed with it along.
-func TestANewSpaceTakesKeptSessions(t *testing.T) {
+// A subagent stays where it is once those between it and the kept one have
+// ended, and still when nothing but the workspace remembers them.
+func TestSubagentsOutliveTheKeptSession(t *testing.T) {
+	m := hubAndGame(t, "lead", "sub<lead", "deep<sub")
+	m.keepFor(t, "game", "lead")
+	left := m.sessions.peekList()[2:]
+	signal.Set(m.sessions.Sessions, left)
+	now, live := time.Now(), map[string]bool{"local": true}
+	poll := func(live map[string]bool) {
+		m.noteSubagentParents(left)
+		m.pruneSubagentParents(left, nil, nil)
+		m.tidyKeptSessions(left, live, now)
+	}
+	poll(live)
+	wantListed(t, "just ended", m, 2, "deep")
+	if got := m.spacesNow().Spaces[1].Sessions; !slices.Equal(got, keptKeys("lead")) {
+		t.Fatalf("let go of too early: %q", got)
+	}
+	now = now.Add(leftoverAfter)
+	poll(live)
+	if got := m.spacesNow().Spaces[1].Sessions; !slices.Equal(got, keptKeys("deep")) {
+		t.Fatalf("game keeps %q, want deep in lead's place", got)
+	}
+	m.sessions.clearTransientLifecycle()
+	wantListed(t, "after a restart", m, 2, "deep")
+	left = nil
+	signal.Set(m.sessions.Sessions, left)
+	poll(live)
+	now = now.Add(time.Hour)
+	poll(nil)
+	if got := m.spacesNow().Spaces[1].Sessions; len(got) != 1 {
+		t.Fatal("let go of a session whose node is out of reach")
+	}
+	poll(live)
+	now = now.Add(leftoverAfter)
+	poll(live)
+	if got := m.spacesNow().Spaces[1].Sessions; len(got) != 0 {
+		t.Fatalf("still keeps %q", got)
+	}
+}
+
+// A session killed here is kept as long as it can be brought back, and is
+// kept again if another window let go of it.
+func TestAKilledSessionComesBackToItsSpace(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1", "s2")
+	s, _ := m.session("s1")
+	home := sectionID(nil, s)
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "hub", Projects: []string{home}}, {ID: "game"}}})
+	m.keepFor(t, "game", "s1")
+	keys := m.spacesNow().Spaces[1].Sessions
+	if len(keys) != 1 {
+		t.Fatalf("game keeps %q", keys)
+	}
+	killAndWait(t, m, p, "s1")
+	now, live := time.Now(), map[string]bool{s.GetNodeId(): true}
+	m.tidyKeptSessions(nil, live, now)
+	m.tidyKeptSessions(nil, live, now.Add(time.Hour))
+	if got := m.spacesNow().Spaces[1].Sessions; !slices.Equal(got, keys) {
+		t.Fatalf("let go of while it can come back: %q", got)
+	}
+	m.updateSpace("game", func(sp *space) { sp.Sessions = nil })
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 back", func() bool { return len(m.spacesNow().Spaces[1].Sessions) > 0 })
+	if got := m.spacesNow().Spaces[1].Sessions; !slices.Equal(got, keys) {
+		t.Fatalf("game keeps %q, want %q", got, keys)
+	}
+}
+
+// A subagent dropped on its section's project leaves the kept session that
+// spawned it, and goes back to it when dropped there.
+func TestASubagentMovesApartFromItsParent(t *testing.T) {
+	m := hubAndGame(t, "lead", "sub<lead", "deep<sub")
+	m.keepFor(t, "game", "lead")
+	m.moveSession("sub", groupIn(t, m, 1))
+	wantListed(t, "sub dropped on the project", m, 1, "deep", "sub")
+	wantListed(t, "sub dropped on the project", m, 2, "lead")
+	m.setSpace(2)
+	m.moveSession("sub", groupIn(t, m, 2))
+	wantListed(t, "dropped back", m, 2, "deep", "lead", "sub")
+	if got := m.spacesNow().Spaces; len(got[0].Sessions) != 0 || !slices.Equal(got[1].Sessions, keptKeys("lead")) {
+		t.Errorf("hub keeps %q and game %q, want lead alone", got[0].Sessions, got[1].Sessions)
+	}
+}
+
+// A project whose sessions are all in other spaces is not offered for
+// removal, as they still run in it.
+func TestAProjectWithSessionsElsewhereIsNotRemoved(t *testing.T) {
+	m := hubAndGame(t, "lead")
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "local", Path: "/home/me"}}}
+		return p
+	})
+	offers := func(g sessionGroup) bool {
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return ui.ContextMenuFunc(widget.Text("project"), func() []ui.MenuEntry { return projectMenu(m, g, "me") })
+		}, ggui.Sz(500, 600))
+		defer p.Close()
+		p.Frame()
+		p.ClickButton(ggui.Pt(10, 10), ggui.MouseButtonRight)
+		for range 3 {
+			p.Frame()
+		}
+		if !strings.Contains(p.Semantics().String(), T("Rename project…")) {
+			t.Fatalf("no menu opened:\n%s", p.Semantics())
+		}
+		return strings.Contains(p.Semantics().String(), T("Remove from sidebar"))
+	}
+	m.keepFor(t, "game", "lead")
+	g := groupIn(t, m, 1)
+	if len(g.Sessions) != 0 || g.Elsewhere != 1 {
+		t.Fatalf("hub lists %v with %d elsewhere", sessionIDs(g.Sessions), g.Elsewhere)
+	}
+	if offers(g) {
+		t.Error("offers to remove a project with a session in another space")
+	}
+	signal.Set(m.sessions.Sessions, nil)
+	if !offers(groupIn(t, m, 1)) {
+		t.Error("does not offer to remove a project with none")
+	}
+}
+
+// A session is placed by the owners a project's folders are set to have,
+// as its section is, though it says none itself.
+func TestASessionIsPlacedByItsProjectsOwners(t *testing.T) {
+	m := hubAndGame(t)
+	def := project{ID: "p", Name: "P", Roots: []projectRoot{{ID: "r", Owner: "github.com/org", Locations: []fileRoot{{Node: "local", Path: "/w/p"}}}}}
+	signal.Set(m.Spaces, spaceList{NoAll: true, Projects: []project{def}, Spaces: []space{{ID: "a"}, {ID: "b", Owners: []string{"github.com/ORG"}}}})
+	s := &protocol.SessionInfo{Id: "s", NodeId: "local", Project: "/w/p/src", State: protocol.StateRunning}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+	wantListed(t, "by its owner", m, 2, "s")
+	if got := m.whereabouts().of(s); got != 2 {
+		t.Errorf("placed in space %d, listed in 2", got)
+	}
+	m.keepFor(t, "a", "s")
+	wantListed(t, "kept in the default space", m, 1, "s")
+	m.keepFor(t, "b", "s")
+	if sp := m.spacesNow().Spaces; len(sp[0].Sessions)+len(sp[1].Sessions) != 0 {
+		t.Errorf("kept in its own space: %+v", sp)
+	}
+}
+
+// Moving a section a space only lists for the sessions kept there moves
+// those alone.
+func TestMovingALentSectionMovesItsSessionsAlone(t *testing.T) {
+	m := hubAndGame(t, "lead", "sub<lead", "other")
+	m.keepFor(t, "game", "lead")
+	was := m.spacesNow().Spaces
+	m.moveGroupsTo(2, "me", groupIn(t, m, 2))
+	wantListed(t, "moved", m, 1, "other")
+	wantListed(t, "moved", m, 2)
+	wantListed(t, "moved", m, 3, "lead", "sub")
+	if got := m.spacesNow().Spaces; !slices.Equal(got[0].Projects, was[0].Projects) || !slices.Equal(got[2].Sessions, keptKeys("lead")) {
+		t.Errorf("spaces %+v", got)
+	}
+	m.newSpaceOf("new", nil, groupIn(t, m, 3))
+	wantListed(t, "in a new space", m, 1, "other")
+	wantListed(t, "in a new space", m, 4, "lead", "sub")
+}
+
+// A project that arrives where a session of it is kept takes the session
+// in, so that the next move, from the settings too, takes both.
+func TestAProjectTakesInTheSessionsKeptWhereItArrives(t *testing.T) {
+	m := hubAndGame(t, "lead", "other")
+	m.keepFor(t, "game", "lead")
+	before := m.spacesNow().Spaces
+	m.moveSections("game", "me", homeSection)
+	undo := m.undoMove(before, []string{homeSection})
+	wantListed(t, "arrived", m, 2, "lead", "other")
+	if got := m.spacesNow().Spaces[1].Sessions; len(got) != 0 {
+		t.Errorf("game still keeps %q", got)
+	}
+	m.moveSections("third", "me", homeSection)
+	wantListed(t, "moved on", m, 3, "lead", "other")
+	undo()
+	wantListed(t, "undone", m, 1, "other")
+	wantListed(t, "undone", m, 2, "lead")
+
+	// Kept where its section came to be by other means, it goes along too.
+	m.updateSpaces(func(spaces []space) []space { return placeSections(spaces, "game", homeSection) })
+	m.moveSections("third", "me", homeSection)
+	wantListed(t, "moved on after a sync", m, 3, "lead", "other")
+}
+
+// Undoing a change of the projects, or the deletion of a space, leaves the
+// sessions kept since then where they are.
+func TestUndoLeavesSessionsKeptSince(t *testing.T) {
+	m := hubAndGame(t, "lead", "late")
+	m.keepFor(t, "game", "lead")
+	undo := m.deleteSpace(1)
+	wantListed(t, "deleted", m, 1, "late", "lead")
+	m.keepFor(t, "third", "late")
+	undo()
+	wantListed(t, "undone", m, 2, "lead")
+	wantListed(t, "undone", m, 3, "late")
+
+	m = hubAndGame(t, "lead", "late")
+	m.keepFor(t, "game", "lead")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box(m.toaster.Widget()).Size(600, 400) }, ggui.Sz(600, 400))
+	defer p.Close()
+	p.Frame()
+	m.changeProjects("Changed", nil, func(l spaceList) spaceList {
+		l.Projects = append(l.Projects, project{ID: "p", Name: "P", Roots: []projectRoot{{ID: "r", Locations: []fileRoot{{Node: "local", Path: "/else"}}}}})
+		return l
+	})
+	m.keepFor(t, "game", "late")
+	for range 5 {
+		p.Frame()
+	}
+	btn, ok := p.Semantics().Find(ggui.RoleButton, T("Undo"))
+	if !ok {
+		t.Fatalf("no Undo:\n%s", p.Semantics())
+	}
+	p.Click(btn.Rect.Center())
+	p.Frame()
+	if len(m.projectsNow()) != 0 {
+		t.Fatal("not undone")
+	}
+	wantListed(t, "projects undone", m, 2, "late", "lead")
+}
+
+// A poll that finds a session before it is kept opens its tab with its
+// section's, on screen or not; kept, the session has the one tab.
+func TestATabOpenedEarlyMovesWithItsSession(t *testing.T) {
+	for _, shown := range []int{1, 3} {
+		m := hubAndGame(t)
+		m.setSpace(shown)
+		m.showProjectTabs(homeSection)
+		live := map[string]bool{"local": true}
+		m.adoptExternalSessions(nil, live)
+		s := &protocol.SessionInfo{Id: "s", NodeId: "local", Agent: "claude", Project: "/home/me", State: protocol.StateRunning}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		m.adoptExternalSessions([]*protocol.SessionInfo{s}, live)
+		if got := keySpace(m.findLayoutOfTab("s")); got != "hub" {
+			t.Fatalf("adopted in %q", got)
+		}
+		m.opened(origin{space: "game", shown: "game"}, s)
+		m.showOpened(origin{space: "game", shown: "game"}, s)
+		var in []string
+		for _, key := range append(keysOf(m.ws.layouts), m.ws.layoutKey) {
+			if m.peekLayoutForKey(key).groupOf("s") != nil {
+				in = append(in, keySpace(key))
+			}
+		}
+		if !slices.Equal(in, []string{"game"}) {
+			t.Errorf("with space %d shown, tabs in %v, want game alone", shown, in)
+		}
+	}
+}
+
+func keysOf(layouts map[string]*layoutNode) (keys []string) {
+	for key := range layouts {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// The main window's inbox goes to the space that lists the session, unless
+// it shows every one, or that space has a window of its own.
+func TestTheInboxGoesToTheSessionsSpace(t *testing.T) {
+	m := hubAndGame(t, "lead", "other")
+	m.keepFor(t, "game", "lead")
+	m.selectSession("other")
+	m.openInboxSession(nil, "lead", false)
+	if set := m.spacesNow(); set.Space != 2 || m.layout.peekActiveTab() != "lead" {
+		t.Errorf("space %d shows %q", set.Space, m.layout.peekActiveTab())
+	}
+	m.setSpace(1)
+	m.selectSession("other")
+	sw := m.openSpaceWindow("game")
+	m.openInboxSession(nil, "lead", false)
+	if set := m.spacesNow(); set.Space != 1 || m.spaceWindowActiveTab(sw) != "lead" {
+		t.Errorf("space %d, its window shows %q", set.Space, m.spaceWindowActiveTab(sw))
+	}
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.NoAll = false; return l })
+	m.setSpace(allSpace)
+	m.openInboxSession(nil, "lead", false)
+	if set := m.spacesNow(); set.Space != allSpace || m.layout.peekActiveTab() != "lead" {
+		t.Errorf("of every session: space %d shows %q", set.Space, m.layout.peekActiveTab())
+	}
+}
+
+// Whatever is moved where, what was moved is listed there, sessions moved
+// alone leave the others that are not theirs where they were, every session
+// is listed once, none is kept needlessly, and Undo puts all back.
+func TestMovesBetweenSpacesHold(t *testing.T) {
+	seed := uint64(time.Now().UnixNano())
+	r := rand.New(rand.NewPCG(seed, 1))
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "hub", Projects: []string{"home"}}, {ID: "game", Projects: []string{sessionKey("lead")}}}})
-	m.newSpaceOf("new", nil, sessionGroup{Key: "home", Sessions: []*protocol.SessionInfo{{Id: "lead"}, {Id: "other"}}})
-	sp := m.spacesNow().Spaces
-	if got, want := sp[2].Projects, []string{"home", sessionKey("lead")}; !slices.Equal(got, want) || len(sp[1].Projects) != 0 {
-		t.Fatalf("spaces %+v, want the new one to hold %v", sp, want)
+	for round := range 60 {
+		sections := []string{dirKey("local", "/a"), dirKey("local", "/b")}
+		var list []*protocol.SessionInfo
+		for i := range 7 {
+			s := &protocol.SessionInfo{Id: fmt.Sprint("s", i), NodeId: "local", Project: []string{"/a", "/b"}[r.IntN(2)], State: protocol.StateRunning}
+			if i > 0 && r.IntN(2) == 0 {
+				s.ParentSessionId = fmt.Sprint("s", r.IntN(i))
+			}
+			list = append(list, s)
+		}
+		signal.Set(m.sessions.Sessions, list)
+		signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "x"}, {ID: "y"}, {ID: "z"}}})
+		where := func() (out []int) {
+			w := m.whereabouts()
+			for _, s := range list {
+				out = append(out, w.of(s))
+			}
+			return out
+		}
+		for step := range 12 {
+			before, was := m.spacesNow().Spaces, where()
+			to := r.IntN(3)
+			fail := func(why string) {
+				t.Fatalf("seed %d, round %d, step %d, to %d: %s\n%+v\n%v\n%+v\n%v", seed, round, step, to+1, why, before, was, m.spacesNow().Spaces, where())
+			}
+			if r.IntN(2) == 0 {
+				sec := sections[r.IntN(2)]
+				home := m.whereabouts().homes[sec]
+				m.moveToSpace(before[to].ID, sec)
+				for i, s := range list {
+					if now := where()[i]; sectionID(nil, s) == sec && was[i] == home && now != to+1 {
+						fail(s.GetId() + " did not go with its section")
+					}
+				}
+			} else {
+				i := r.IntN(len(list))
+				m.moveTo(before[to].ID, nil, list[i:i+1])
+				now := where()
+				if now[i] != to+1 {
+					fail(list[i].GetId() + " did not move")
+				}
+				for j, s := range list {
+					if s.GetParentSessionId() == "" && j != i && now[j] != was[j] {
+						fail(s.GetId() + " moved too")
+					}
+				}
+			}
+			w, seen := m.whereabouts(), map[string]bool{}
+			for _, sp := range m.spacesNow().Spaces {
+				for _, key := range sp.Sessions {
+					if seen[key] {
+						fail(key + " kept twice")
+					}
+					seen[key] = true
+				}
+			}
+			for i := 1; i <= 3; i++ {
+				for _, id := range listedIn(m, i) {
+					s, _ := m.session(id)
+					if w.of(s) != i {
+						fail(id + " listed where it is not")
+					}
+				}
+			}
+			if n := len(listedIn(m, 1)) + len(listedIn(m, 2)) + len(listedIn(m, 3)); n != len(list) {
+				fail(fmt.Sprint(n, " listed"))
+			}
+			if r.IntN(3) == 0 {
+				m.undoMove(before, sections)()
+				if !slices.Equal(where(), was) {
+					fail("not undone")
+				}
+			}
+		}
 	}
 }

@@ -82,6 +82,9 @@ func androidState() *protocol.WorkspaceState {
 					"repo:github.com/me/web": fxIn(t1, "k"),
 				},
 				Hidden: map[string]*protocol.ElementMeta{"free:pNotes": fxIn(t1, "")},
+				Sessions: map[string]*protocol.ElementMeta{
+					"n1\x00s2": fxIn(t1, "k"), "n1\x00s1": fxIn(t1, "V"), "n2\x00s1": fxOut(t1, t2, "F"),
+				},
 			},
 			"home": {
 				Id: "home", CreatedAt: t1, Name: fxS("Home", t1), Rank: fxS("F", t1), Color: fxS("green", t1),
