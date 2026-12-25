@@ -508,7 +508,8 @@ func TestUndoClosePassesOverWhatIsBack(t *testing.T) {
 // Only a session that came back keeps the shortcut from the terminal, which
 // has the keyboard by then.
 func TestUndoCloseOfAFolderLeavesTheTerminalItsKey(t *testing.T) {
-	m, p, _ := undoCloseRig(t, "s1")
+	// No terminal yet: off macOS one with the keyboard keeps Ctrl+Z.
+	m, p, _ := undoCloseRig(t)
 	ev := ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyZ, Mods: ggwd.MustChord("cmd+z").Held()}
 	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
 	remove := func() {
@@ -517,9 +518,15 @@ func TestUndoCloseOfAFolderLeavesTheTerminalItsKey(t *testing.T) {
 	}
 	remove()
 	pressUndoClose(p)
+	if got := signal.Peek(m.Prefs).Projects; !slices.Equal(got, []keptProject{kept}) {
+		t.Fatalf("folders %v", got)
+	}
 	if m.continuesUndoClose(ev) {
 		t.Fatal("a folder that came back keeps the shortcut from the terminal")
 	}
+	attachFakeShellSession(t, m, "s1", "")
+	m.showTab("s1")
+	p.Frame()
 	remove()
 	killAndWait(t, m, p, "s1")
 	pressUndoClose(p)
