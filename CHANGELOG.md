@@ -2,6 +2,49 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.33.0] — 2026-12-26
+
+### Settings
+
+- Rebuilt the settings window with clearer groups and wider pages: background, effects, Chat and Terminal are under **Appearance**.
+- Profiles inherit their agent's settings unless they set their own, with inherit, on and off for each switch.
+- Agents and profiles can have an avatar of their own: a bot in a colour, or a picture.
+- The settings' search finds installed plugins.
+
+### Sessions and sidebar
+
+- Drag a session onto another project to move it there with its conversation. Claude Code, Codex and agy resume it; other agents have it handed off.
+- `Cmd+Z` brings back the session closed last, `Cmd+R` renames the one you are in, and `Cmd+1` to `Cmd+9` go to the sidebar's agents. Press an agent's number again to hide it.
+- Drag the sidebar's pages and agents into your own order, and its list of pages taller.
+- Automatic session titles follow the current topic and stay short.
+- Each space keeps its picked project.
+
+### Chat
+
+- Draw and comment on attached images before sending them, and attach files dropped anywhere on a chat or a new session.
+- Choose whether a message to a working agent steers its turn or waits for the next one, under **Settings ▸ General ▸ Messages to working agents**. `Cmd+Enter` does the opposite for one message.
+- Images that tools give back show in the chat, and can be copied with `Cmd+C`.
+- Chats stay at the latest message, with a setting for auto-scroll.
+- Force click a word to look it up on macOS, in a conversation or the message box.
+
+### Agents and plugins
+
+- Claude Code reports its turn state, permission mode, model and effort directly, and agy takes messages through hooks instead of a sidecar.
+- Swipe between a plugin's options and a panel's tabs. Plugins show their own icon on tabs and badges.
+- ACP agents report tokens for each model call (`acp-go` v0.10.0). Input and output tokens of agents that only report them at the end of a turn are not counted until those agents are updated.
+
+### Terminal
+
+- Updated `gostty` to v0.2.0 (Ghostty `vt-1.1.0`): fixes crashes and hangs when resizing or scrolling a screen full of graphemes or hyperlinks, and starts on Linux arm64 with glibc 2.17 and newer. On macOS, `clear` no longer leaves the old screen in the scrollback, and a triple click selects the whole line, spaces included.
+- Shaders stay inside their own surface instead of showing over the tabs above a terminal.
+
+### Fixes
+
+- Typing and swipes keep going while agents work.
+- A plugin's web view and an agent's browser tab are drawn in one place at a time, so neither goes blank.
+- Two peers that dial each other at once keep the winning connection.
+- Android offers the release page when its update check fails.
+
 ## [v0.32.3] — 2026-12-24
 
 ### Reliability
@@ -219,7 +262,9 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.33.0...HEAD
+[v0.33.0]: https://github.com/ironpark/mako/releases/tag/v0.33.0
+[v0.32.3]: https://github.com/ironpark/mako/releases/tag/v0.32.3
 [v0.32.0]: https://github.com/ironpark/mako/releases/tag/v0.32.0
 [v0.31.2]: https://github.com/ironpark/mako/releases/tag/v0.31.2
 [v0.31.1]: https://github.com/ironpark/mako/releases/tag/v0.31.1
