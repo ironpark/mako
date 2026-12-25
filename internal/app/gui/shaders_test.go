@@ -75,7 +75,7 @@ func TestShadersSettingsUIAndCustomWGSLWorkflow(t *testing.T) {
 	defer p.Close()
 
 	p.Draw(ggfx.NewImage(960, 720))
-	if !strings.Contains(p.Semantics().String(), "WGSL shaders") {
+	if !strings.Contains(p.Semantics().String(), T("WGSL shaders")) {
 		t.Fatalf("Shaders section missing from semantics:\n%s", p.Semantics().String())
 	}
 
