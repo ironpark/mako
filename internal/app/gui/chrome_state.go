@@ -35,6 +35,7 @@ type chromeState struct {
 
 	// Sidebar project/folder scope and scroll reveal state (see sidebartree.go).
 	scopes        *ggui.StateValue[map[string]scopeKey] // scope picked in each space, by the space's ID
+	lastScopes    map[string]scopeKey                   // scope picked last in each space, here or in its own window
 	Scope         *ggui.DerivedValue[sidebarScope]      // that of the space shown; set by newModel
 	pickingScope  bool                                  // true inside setScope so syncing tabs to a sidebar pick doesn't bounce back
 	syncedTab     map[string]string                     // last tab synced to each space's scope, by the space's ID
@@ -70,6 +71,7 @@ func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float6
 		DetailTab:            ggui.State(""),
 		AgentsSplit:          ggui.State(0.4),
 		scopes:               ggui.State(map[string]scopeKey{}),
+		lastScopes:           map[string]scopeKey{},
 		syncedTab:            map[string]string{},
 		revealedScope:        map[int]scopeKey{},
 		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
@@ -139,6 +141,7 @@ func (c *chromeState) scopeOf(space string) scopeKey { return signal.Get(c.scope
 
 // setScope picks s in its space, leaving those of the others as they are.
 func (c *chromeState) setScope(s sidebarScope) {
+	c.lastScopes[s.Space] = s.scopeKey
 	if signal.Peek(c.scopes)[s.Space] == s.scopeKey {
 		return
 	}
@@ -152,11 +155,19 @@ func (c *chromeState) setScope(s sidebarScope) {
 // moveScopes gives the scope picked in each space the section now maps its
 // own to, as projects merge or are keyed anew.
 func (c *chromeState) moveScopes(now func(section string) string) {
-	for space, k := range signal.Peek(c.scopes) {
-		if k.Section != "" {
-			k.Section = now(k.Section)
-			c.setScope(sidebarScope{Space: space, scopeKey: k})
+	move := func(scopes map[string]scopeKey) map[string]scopeKey {
+		scopes = maps.Clone(scopes)
+		for space, k := range scopes {
+			if k.Section != "" {
+				k.Section = now(k.Section)
+				scopes[space] = k
+			}
 		}
+		return scopes
+	}
+	c.lastScopes = move(c.lastScopes)
+	if was := signal.Peek(c.scopes); !maps.Equal(was, move(was)) {
+		signal.Set(c.scopes, move(was))
 	}
 }
 

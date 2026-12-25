@@ -184,7 +184,7 @@ func TestOldProjectKeysMove(t *testing.T) {
 	})
 	m.ws.layouts = map[string]*layoutNode{layoutKey("all", old): newLayout()}
 	m.ws.contexts = map[string]string{"all": old}
-	m.pickContexts()
+	m.pickScopes(nil)
 	m.migrateProjectKeys()
 	now := "project:repo:github.com/acme/server"
 	if got := signal.Peek(m.Spaces).PinnedProjects; !slices.Equal(got, []scopeKey{{Section: "repo:github.com/acme/server"}, {Section: "other"}}) {

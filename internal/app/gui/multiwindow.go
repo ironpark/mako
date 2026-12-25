@@ -1222,14 +1222,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	} else if groups := initTree.groups(); len(groups) > 0 {
 		initFocus = groups[0].ID
 	}
-	var initScope scopeKey
-	if sec, ok := strings.CutPrefix(ctx, "project:"); ok && sec != "" {
-		initScope = scopeKey{Section: sec}
-	}
 	sw := &spaceWindowState{
 		spaceID:      spaceID,
 		context:      ggui.State(ctx),
-		scope:        ggui.State(initScope),
+		scope:        ggui.State(m.chrome.lastScopes[spaceID]),
 		focusGroup:   ggui.State(initFocus),
 		sidebarOpen:  ggui.State(true),
 		sidebarPage:  ggui.State(""),
@@ -1478,7 +1474,7 @@ func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
 	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
 		signal.Set(sw.sidebarPage, "")
 	}
-	signal.Set(sw.scope, k)
+	m.noteSpaceWindowScope(sw, k)
 	if k.Section != "" {
 		ctx := projectContext(k.Section)
 		signal.Set(sw.context, ctx)
@@ -1489,6 +1485,14 @@ func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
 		}
 		m.spaceWindowActivateScopedSession(sw, k)
 	}
+}
+
+// noteSpaceWindowScope sets the scope picked in sw, which the space's window
+// opened again, or the app started again, picks.
+func (m *model) noteSpaceWindowScope(sw *spaceWindowState, k scopeKey) {
+	signal.Set(sw.scope, k)
+	m.chrome.lastScopes[sw.spaceID] = k
+	m.workspaceChanged()
 }
 
 func (m *model) spaceWindowPickScope(sw *spaceWindowState, k scopeKey) {
@@ -1536,8 +1540,8 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if idx < 0 {
 		return
 	}
-	if k, ok := m.tabScope(tabID, idx+1); ok && signal.Peek(sw.scope) != k {
-		signal.Set(sw.scope, k)
+	if k, ok := m.tabScope(tabID, idx+1); ok && !signal.Peek(sw.scope).holds(k) {
+		m.noteSpaceWindowScope(sw, k)
 	}
 }
 
