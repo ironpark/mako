@@ -1507,12 +1507,15 @@ func (w *windowKeyFocusTracker) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 
 func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst == nil {
-
 		return
 	}
-	if dst.TakesInput() {
-		noteProbeOwner(w.m, w.owner)
+	if !dst.TakesInput() {
+		// A frame painted in part, as for an agent's dot, registers no
+		// input: the keyboard stays where the last whole frame had it.
+		dst.Paint(w.child, r)
+		return
 	}
+	noteProbeOwner(w.m, w.owner)
 	st := shortcutStateFor(w.m, w.owner)
 	if w.m.layout.pendingPaneFocus == (paneRef{}) {
 		w.m.layout.focusingPane = paneRef{}

@@ -30,6 +30,9 @@ type layoutState struct {
 	pendingPaneFocus paneRef                       // pane awaiting ggui keyboard focus transfer
 	pendingPaneOwner string                        // window owner ("", spaceID, "pane:...") for pendingPaneFocus
 	focusingPane     paneRef                       // pane whose RequestFocus is in flight this frame
+	panesWithKeys    map[paneRef]bool              // panes the keyboard's focus is in, one a window at most
+	paneShows        map[paneRef]string            // tab each pane drawn has up, its terminal attached
+	openedTab        string                        // tab the user opened, to take the keyboard as it comes up
 
 	// Tab and stack drag-and-drop state (see layoutview.go, stackdrag.go).
 	Dragging      *ggui.StateValue[bool]       // a tab is being dragged

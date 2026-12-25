@@ -169,8 +169,13 @@ func paneWatchFor(m *model, ref paneRef, child ggui.Widget, current func()) ggui
 		}).
 		OnFocus(func(in bool) {
 			if !in {
+				delete(m.layout.panesWithKeys, ref)
 				return
 			}
+			if m.layout.panesWithKeys == nil {
+				m.layout.panesWithKeys = map[paneRef]bool{}
+			}
+			m.layout.panesWithKeys[ref] = true
 			if fp := m.layout.focusingPane; fp != (paneRef{}) {
 				if fp != ref {
 					return
@@ -179,6 +184,46 @@ func paneWatchFor(m *model, ref paneRef, child ggui.Widget, current func()) ggui
 			}
 			current()
 		})
+}
+
+// noteOpened notes that the user opened tab id in the panes of key, for it
+// to take the keyboard as it comes up. One that is up already will not.
+func (m *model) noteOpened(key, id string) {
+	m.layout.openedTab = ""
+	if g := m.peekLayoutForKey(key).groupOf(id); g != nil && m.layout.paneShows[paneRef{Key: key, GroupID: g.ID}] != id {
+		m.layout.openedTab = id
+	}
+}
+
+// notePaneShows notes that pane ref has tab up, until build's part goes.
+func (m *model) notePaneShows(build ggui.Build, ref paneRef, tab string) {
+	if m.layout.paneShows == nil {
+		m.layout.paneShows = map[paneRef]string{}
+	}
+	m.layout.paneShows[ref] = tab
+	build.OnCleanup(func() {
+		if m.layout.paneShows[ref] == tab {
+			delete(m.layout.paneShows, ref)
+		}
+	})
+}
+
+// mayTakeKeys reports whether the terminal or the editor of tab, coming up
+// in pane ref of owner's window, may take the keyboard. They come up of
+// themselves too, as a terminal is dialed again or an agent's session
+// exits, and leave it then to a text box or a web page being typed in
+// outside the pane.
+func (m *model) mayTakeKeys(owner string, ref paneRef, tab string) bool {
+	if m.layout.openedTab == tab {
+		m.layout.openedTab = ""
+		return true
+	}
+	if m.layout.panesWithKeys[ref] {
+		return true
+	}
+	h, ok := shortcutStateFor(m, owner).focusedHandler.(ggui.KeyConsumer)
+	typing := ok && h.ConsumesKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyA})
+	return !typing && (owner != "" || !m.web.panelHasKeys())
 }
 
 var paneRefKey = ggui.NewEnvKey[paneRef]("pane ref")
@@ -698,7 +743,12 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		tab := read.Get(group).Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.sessions.attached(), tab)}
 	})
-	content := ggui.Remount(current, func(_ ggui.Build, p pane) ggui.Widget {
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: id}
+	content := ggui.Remount(current, func(build ggui.Build, p pane) ggui.Widget {
+		focus := func() bool { return m.layout.peekGroupFocused(id) && m.mayTakeKeys("", ref, p.ID) }
+		if p.Ready {
+			m.notePaneShows(build, ref, p.ID)
+		}
 		switch tabKindOf(p.ID) {
 		case tabKindNone:
 			return emptyState(m)
@@ -706,7 +756,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			if m.layout.docModel(p.ID) == nil {
 				return widget.EmptyBox()
 			}
-			return docView(m, p.ID, m.layout.peekGroupFocused(id))
+			return docView(m, p.ID, focus)
 		case tabKindDiff:
 			return diffTabView(m, p.ID)
 		case tabKindPlugin:
@@ -729,9 +779,9 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		}
-		return sessionView(m, p.ID, id)
+		return sessionView(m, p.ID, id, focus)
 	})
-	provided := ggui.Provide(paneRefKey, paneRef{Key: m.ws.layoutKey, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
+	provided := ggui.Provide(paneRefKey, ref, ggui.View(current, func(p pane) ggui.Widget {
 		if !p.Ready {
 			return content
 		}

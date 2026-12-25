@@ -211,6 +211,22 @@ func (wm *webManager) clock() time.Time {
 	return time.Now()
 }
 
+// panelHasKeys reports whether a page shown outside the panes has the
+// keyboard, which it holds natively.
+func (wm *webManager) panelHasKeys() bool {
+	if wm == nil {
+		return false
+	}
+	for _, tabs := range []map[string]*webTab{wm.panelTabs, wm.blockTabs} {
+		for _, wt := range tabs {
+			if wt.Ctrl != nil && signal.Peek(wt.Ctrl.Focused()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (wm *webManager) closeAll() {
 	if wm == nil {
 		return
