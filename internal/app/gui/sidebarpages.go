@@ -275,6 +275,13 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 			return sidebarPageRow(m, block, active, sw)
 		}).Gap(2).Stretch()
 		list := surface.Widget(&dropPastEnd{pages})
+		var scroll *widget.ScrollController
+		if long {
+			scroll = &widget.ScrollController{}
+		}
+		if sw == nil {
+			m.chrome.menuScroll = scroll
+		}
 		if !long {
 			return widget.Column(widget.Box(list).Pad(6, 8), hline()).Stretch()
 		}
@@ -282,7 +289,7 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 		if sw != nil {
 			height = sw.sidebarMenu
 		}
-		menu := &sidebarMenuList{list: skin.Scroll(list), height: height}
+		menu := &sidebarMenuList{list: skin.Scroll(list).Controller(scroll), height: height}
 		// Dragged from the height shown: the pages may take less than height.
 		grip := heightGrip(func() float64 { return menu.shown }, func(h float64) {
 			signal.Set(height, min(max(h, minSidebarMenu), maxSidebarMenu))

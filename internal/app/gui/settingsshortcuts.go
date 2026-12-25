@@ -23,7 +23,7 @@ import (
 // order. Those to an agent by number, and any in none of these, are listed
 // with the agents and the window.
 var shortcutGroups = struct{ sessions, waiting, files []string }{
-	sessions: []string{"new_session", "close_tab", "reopen_session", "rename_session", "toggle_chat", "side_question"},
+	sessions: []string{"new_session", "close_tab", "reopen_session", "rename_session", "toggle_chat", "side_question", "search_chats"},
 	waiting:  []string{"next_waiting", "open_inbox", "allow_approval", "deny_approval"},
 	files: []string{"quick_open", "search_project", "find_in_session", "find_next", "find_prev", "save_file",
 		"toggle_preview", "next_diff", "prev_diff"},

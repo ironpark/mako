@@ -92,6 +92,8 @@ type chatState struct {
 	// scrolled back; paging while a read of them is out.
 	older  *ggui.StateValue[chatPages]
 	paging bool
+	// seek is a message found by the sidebar's search, to go to.
+	seek *ggui.StateValue[chatSeek]
 	// sent is what the composer sent, oldest first, for ↑ and ↓ to bring
 	// back; recall is the one shown, len(sent) for none.
 	sent   []string
@@ -159,6 +161,7 @@ func newChatState() *chatState {
 	return &chatState{
 		result:              ggui.State(chatResult{}).WithEqual(deepEqual),
 		older:               ggui.State(chatPages{}).WithEqual(deepEqual),
+		seek:                ggui.State(chatSeek{}),
 		draft:               ggui.State(""),
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		dropOver:            ggui.State(false),
@@ -782,6 +785,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
 	scrolling.BindOffset(offset)
 	returnToLatest(m, state, scroll)
+	followSeek(m, id, state, find)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
 	// latest at the bottom.
@@ -856,7 +860,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 	if find != nil && find.scroll != nil {
 		ctrl = find.scroll
 	}
-	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl})).FollowEnd().Controller(ctrl)
+	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl, find: find})).FollowEnd().Controller(ctrl)
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.
