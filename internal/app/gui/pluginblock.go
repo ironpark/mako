@@ -838,7 +838,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 			scopeKey := signal.Get(resolved)
 			u := currentUpdate()
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at.SpaceWindow)
+			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at)
 		})
 	})
 
@@ -1388,10 +1388,10 @@ func blockBodyContent(m *model, name string, origin blockOrigin, st blockScopeSt
 }
 
 func blockBodyContentInstance(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool) ggui.Widget {
-	return blockBodyContentIn(m, name, instance, origin, st, u, form, liftTB, nil)
+	return blockBodyContentIn(m, name, instance, origin, st, u, form, liftTB, blockPlace{})
 }
 
-func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool, sw *spaceWindowState) ggui.Widget {
+func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool, at blockPlace) ggui.Widget {
 	if origin.plugin != "" && isScoped(st.BlockScope) && st.Key == "" {
 		return emptyScopeCard(m, name, st)
 	}
@@ -1433,7 +1433,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 				lifted = true
 			}
 		}
-		v := blockview.NewTreeView(guiBlockHost{m: m, sw: sw}, name, st.Key, form, tree)
+		v := blockview.NewTreeView(guiBlockHost{m: m, sw: at.SpaceWindow, panel: !at.Center}, name, st.Key, form, tree)
 		v.SetPlugin(origin.plugin)
 		v.SetInstance(instance)
 		v.SetAnimate(true)
@@ -1515,8 +1515,9 @@ func pluginAsks(m *model, p *protocol.PluginInfo) ggui.Widget {
 
 type guiBlockHost struct {
 	blockview.Base
-	m  *model
-	sw *spaceWindowState
+	m     *model
+	sw    *spaceWindowState
+	panel bool // the block stands in a panel of the layout
 }
 
 var _ blockview.Host = guiBlockHost{}
@@ -1577,7 +1578,23 @@ func (h guiBlockHost) BrowserWidget(block, nodeID, rawURL, tabID, variant string
 	if h.m == nil {
 		return h.Base.BrowserWidget(block, nodeID, rawURL, tabID, variant, height)
 	}
-	return h.m.renderBlockBrowser(block, nodeID, rawURL, tabID, variant, height)
+	browser := func() ggui.Widget { return h.m.renderBlockBrowser(block, nodeID, rawURL, tabID, variant, height) }
+	if !h.panel || h.sw != nil {
+		return browser()
+	}
+	// A block's web view is one native view, which cannot be drawn in two
+	// places: while the block is open as the sidebar page or the page's
+	// aside, that has it.
+	onPage := ggui.Derived(func(ggui.Read) bool { return onSidebarPage(h.m, block) })
+	return ggui.View(onPage, func(onPage bool) ggui.Widget {
+		if !onPage {
+			return browser()
+		}
+		return widget.Box(widget.Center(widget.Column(
+			muted(widget.Text(T("Open in the main area.")).Size(12.5)),
+			ui.Button(T("Show here"), func(ggui.UI) { h.m.clearSidebarPage() }).Outline(),
+		).Gap(10).Align(widget.AlignCenter))).Height(height)
+	})
 }
 
 func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {
