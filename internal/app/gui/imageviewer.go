@@ -201,8 +201,9 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Shortcut(imageZoomIn, v.zoomIn)
 	dst.Shortcut(imageZoomOut, v.zoomOut)
 	dst.Shortcut(imageZoomReset, v.reset)
-	if v.annotator == nil || signal.Peek(v.annotator.typing) == nil { // else it copies the text
-		dst.Shortcut(imageCopy, v.copyImage)
+	typing := v.annotator != nil && signal.Peek(v.annotator.typing) != nil // it copies the text
+	if !typing && canCopyImages(ggui.CurrentClipboard()) {
+		dst.Shortcut(imageCopy, v.copy)
 	}
 	clip := dst.Clip(r)
 	bounds := ggui.Rct(at, size)
@@ -358,12 +359,6 @@ var (
 func (m *model) viewerTakes(chord string) bool {
 	return signal.Peek(m.files.Viewer) != nil &&
 		slices.ContainsFunc(imageViewerChords, func(c ggui.Chord) bool { return sameShortcutChord(c.String(), chord) })
-}
-
-func (v *imageCanvas) copyImage() {
-	if canCopyImages(ggui.CurrentClipboard()) {
-		v.copy()
-	}
 }
 
 func (v *imageCanvas) zoomIn()  { v.scale(1.25, v.rect.Center()) }
