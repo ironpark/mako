@@ -68,9 +68,10 @@ type workspaceFile struct {
 	// Contexts are the window's own, not shared: by space, the owner or
 	// project whose tabs it showed last.
 	Contexts map[string]string `json:"contexts,omitempty"`
-	// Unscoped are the spaces with a context whose sidebar had no project
-	// picked, listing every agent.
-	Unscoped []string `json:"unscoped,omitempty"`
+	// Scopes are the window's own too: by space, the project or folder of one
+	// picked last in the sidebar, zero or left out for none. Null in a file
+	// written before they were kept.
+	Scopes map[string]scopeKey `json:"scopes"`
 }
 
 // allSpaceID is the ID of the space of every session, whose layout is kept
@@ -158,8 +159,8 @@ func setupWorkspace(m *model) {
 		m.ws.base = slices.Clone([]byte(f.Base))
 	}
 	moveOldSpaces(m)
+	m.pickScopes(f.Scopes)
 	m.migrateProjectKeys()
-	m.pickContexts(f.Unscoped)
 	m.showLayout(m.shownKey())
 	// Another space shows its own, and the sidebar follows its active tab.
 	shown := ggui.Derived(func(read ggui.Read) string { p := m.spaces(); return p.spaceID(p.Space) })
@@ -180,32 +181,21 @@ func setupWorkspace(m *model) {
 	followWindowLayout(m)
 }
 
-// pickContexts picks in each space, in the sidebar, the project whose tabs it
-// showed last, for a window just started; one with no tab open has nothing
-// else to pick it by. The spaces unscoped had none picked, and keep it so.
-func (m *model) pickContexts(unscoped []string) {
-	for space, context := range m.ws.contexts {
-		if section, ok := strings.CutPrefix(context, "project:"); ok && !slices.Contains(unscoped, space) {
-			m.chrome.setScope(sidebarScope{Space: space, scopeKey: scopeKey{Section: section}})
+// pickScopes picks in each space, in the sidebar, the scope picked there
+// last, for a window just started: saved, or, of a file that kept none, the
+// project whose tabs the space showed last.
+func (m *model) pickScopes(saved map[string]scopeKey) {
+	if saved == nil {
+		saved = map[string]scopeKey{}
+		for space, context := range m.ws.contexts {
+			if section, ok := strings.CutPrefix(context, "project:"); ok {
+				saved[space] = scopeKey{Section: section}
+			}
 		}
 	}
-}
-
-// unscoped are the spaces with a context but no project picked, in order.
-func (m *model) unscoped() []string {
-	scopes := signal.Peek(m.chrome.scopes)
-	var ids []string
-	for space := range m.ws.contexts {
-		scope := scopes[space]
-		if sw := m.layout.spaceWindow(space); sw != nil {
-			scope = signal.Peek(sw.scope)
-		}
-		if scope == (scopeKey{}) {
-			ids = append(ids, space)
-		}
+	for space, k := range saved {
+		m.chrome.setScope(sidebarScope{Space: space, scopeKey: k})
 	}
-	slices.Sort(ids)
-	return ids
 }
 
 // moveOldSpaces moves the spaces the settings kept, before the workspace
@@ -647,7 +637,7 @@ func (m *model) giveDaemon(ws *protocol.Workspace, done func(*protocol.Workspace
 // writeWorkspace writes the window's document down, with its contexts,
 // which are its own, and the document its edits not given are of.
 func (m *model) writeWorkspace() {
-	f := workspaceFile{Doc: m.workspaceDocNow(), Contexts: m.ws.contexts, Unscoped: m.unscoped()}
+	f := workspaceFile{Doc: m.workspaceDocNow(), Contexts: m.ws.contexts, Scopes: m.chrome.lastScopes}
 	if doc, _ := json.Marshal(f.Doc); !bytes.Equal(doc, m.ws.base) {
 		f.Base = m.ws.base
 	}

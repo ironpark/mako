@@ -125,8 +125,9 @@ func TestEachSpaceKeepsItsScope(t *testing.T) {
 	})
 }
 
-// The window started again picks, in each space, the project it showed there
-// last, though no tab of the project's is open to pick it.
+// The window started again picks, in each space, the project or folder picked
+// there last, in the space's own window too, though no tab of it is open to
+// pick it. That window opened again picks it as well.
 func TestScopesCarryOver(t *testing.T) {
 	m, p := workspaceModel(t)
 	idle := dirKey("n", "/w/idle")
@@ -137,6 +138,17 @@ func TestScopesCarryOver(t *testing.T) {
 	m.setSpace(2)
 	p.Frame()
 	m.pickScope(scopeKey{Section: idle})
+	m.setSpace(1)
+	folder := scopeKey{Section: "pj", Root: "github.com/acme/api"}
+	sw := m.openSpaceWindow("hub")
+	m.spaceWindowPickScope(sw, folder)
+	if got := m.scopeIn(1); got != (scopeKey{}) {
+		t.Fatalf("a pick in the space's own window picked %+v in the main one", got)
+	}
+	m.closeSpaceWindow("hub")
+	if got := signal.Peek(m.openSpaceWindow("hub").scope); got != folder {
+		t.Fatalf("the space's window opened again picks %+v, want %+v", got, folder)
+	}
 	m.writeWorkspace()
 	m.ws.writer.wait()
 
@@ -149,7 +161,10 @@ func TestScopesCarryOver(t *testing.T) {
 	if got, want := again.scopeIn(2), (scopeKey{Section: idle}); got != want {
 		t.Fatalf("started again, %+v is picked in the space, want %+v", got, want)
 	}
-	if got := again.scopeIn(1); got != (scopeKey{}) {
+	if got := again.scopeIn(1); got != folder {
+		t.Fatalf("started again, %+v is picked in the other space, want %+v", got, folder)
+	}
+	if got := again.scopeIn(0); got != (scopeKey{}) {
 		t.Fatalf("started again, %+v is picked in the space none was picked in", got)
 	}
 }
@@ -381,7 +396,7 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{dir}; return p })
 	m.ws.contexts[allSpaceID] = projectContext(dirKey("n1", "/src/api"))
 	m.ws.contexts["w1"] = projectContext(dirKey("n1", "/gone"))
-	m.pickContexts()
+	m.pickScopes(nil)
 	merged := project{ID: "pj", Name: "both", Roots: []projectRoot{
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/api"}}},
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/web"}}},
