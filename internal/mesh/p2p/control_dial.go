@@ -51,7 +51,7 @@ func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, err
 			// The peer replaced sess with a newer session it has already
 			// opened or accepted; it reaches this host's control
 			// listener or dialer shortly.
-			live = h.replacementControl(ctx, pid, sess)
+			live = h.replacementControl(ctx, pid, sess, trustTimeout)
 		}
 		if live != nil && live != sess {
 			h.trust.begin(pid, live)
@@ -61,10 +61,25 @@ func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, err
 	return p, err
 }
 
-// replacementControl waits, for at most trustTimeout, until p's control
-// session is one other than old.
-func (h *Host) replacementControl(ctx context.Context, p PeerID, old *ctrlSession) *ctrlSession {
-	timer := time.NewTimer(trustTimeout)
+// liveControl is p's control session, waiting briefly for the replacement of
+// one the peer has superseded.
+func (h *Host) liveControl(ctx context.Context, p PeerID) *ctrlSession {
+	h.ctrlMu.Lock()
+	cur := h.ctrlPeers[p]
+	h.ctrlMu.Unlock()
+	if cur == nil || !cur.isClosed() {
+		return cur
+	}
+	if !cur.superseded.Load() {
+		return nil
+	}
+	return h.replacementControl(ctx, p, cur, preferredDialGrace)
+}
+
+// replacementControl waits, for at most within, until p's control session is
+// one other than old.
+func (h *Host) replacementControl(ctx context.Context, p PeerID, old *ctrlSession, within time.Duration) *ctrlSession {
+	timer := time.NewTimer(within)
 	defer timer.Stop()
 	for {
 		h.ctrlMu.Lock()
@@ -310,6 +325,10 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 // An inbound handshake can finish while the preferred outbound stream is
 // still dialing. Release all callers once the inbound session is usable,
 // without waiting for the transport to acknowledge cancellation.
+//
+// A dial that wins the tie-break is not canceled at once: the peer may already
+// have accepted it and retired the inbound session in its favor, and a canceled
+// dial sends no reset, which would leave the peer on a stream nobody serves.
 func (h *Host) inboundReady(sess *ctrlSession) {
 	h.ctrlMu.Lock()
 	target := sess.remote
@@ -320,6 +339,10 @@ func (h *Host) inboundReady(sess *ctrlSession) {
 	}
 	h.finishControlDialLocked(target, attempt, sess, nil)
 	h.ctrlMu.Unlock()
+	if h.id < target {
+		time.AfterFunc(preferredDialGrace, attempt.cancel)
+		return
+	}
 	attempt.cancel()
 }
 
