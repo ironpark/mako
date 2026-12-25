@@ -251,11 +251,18 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		hline(),
 		sidebarFooter(m),
 	).Stretch()
-	washed := ggui.View(tint, func(c color.NRGBA) ggui.Widget {
-		return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(c))
-	})
+	washed := washedSidebar(ggui.View(tint, func(c color.NRGBA) ggui.Widget {
+		return widget.EmptyBox().Fill(skin.Sidebar).Gradient(spaceWash(c))
+	}), column)
 	// The menus' faces sit on the sidebar's fill, not the page's.
 	return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, swipe.area(washed))
+}
+
+// washedSidebar lays column over wash, which is made again as the space's
+// colour eases. The column is not in it: put in a new parent, what it had
+// laid out anew, as the pages dragged taller, painted as first laid out.
+func washedSidebar(wash, column ggui.Widget) ggui.Widget {
+	return widget.Stack(column).Expand().Under(wash)
 }
 
 // The sidebar's projects are sidebarSplit tall until the divider under
@@ -300,9 +307,20 @@ func (b *sidebarBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // sidebarGrip is the divider between the sidebar's projects and its
-// agents, which drags to give either more room; its handle shows under the
-// pointer.
+// agents, which drags to give either more room.
 func sidebarGrip(m *model) ggui.Widget {
+	return heightGrip(signal.Getter(m.chrome.SidebarSplit), func(h float64) {
+		signal.Set(m.chrome.SidebarSplit, min(max(h, minSidebarSplit), maxSidebarSplit))
+	}, func() {
+		h := signal.Peek(m.chrome.SidebarSplit)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+	})
+}
+
+// heightGrip is a divider that drags to set the height of what is over it,
+// height when the drag starts; done, if any, follows the drag. Its handle
+// shows under the pointer.
+func heightGrip(height func() float64, set func(float64), done func()) ggui.Widget {
 	hover := ggui.State(false)
 	handle := ggui.View(hover, func(h bool) ggui.Widget {
 		c := pick[color.Color](h, skin.Surface3, color.Transparent)
@@ -310,13 +328,12 @@ func sidebarGrip(m *model) ggui.Widget {
 	})
 	var from, start float64
 	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(m.chrome.SidebarSplit) }).
-		OnDrag(func(ev ggui.PointerEvent) {
-			signal.Set(m.chrome.SidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
-		}).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, height() }).
+		OnDrag(func(ev ggui.PointerEvent) { set(start + ev.Pos.Y - from) }).
 		OnUp(func(ggui.PointerEvent) {
-			h := signal.Peek(m.chrome.SidebarSplit)
-			signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+			if done != nil {
+				done()
+			}
 		})
 }
 
@@ -720,7 +737,11 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			t.Space = ggui.Px(2)
 			t.FieldPad.Left = 2
 		}, editor)
-		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(6).Align(widget.AlignCenter))
+		// The buttons stay at the bottom as the text grows, and level with a
+		// single line of it, which the empty box keeps as high as they are.
+		attach := widget.Box(widget.HugX(widget.Center(bar.attach))).Height(roundButtonSize)
+		text := widget.Row(widget.Box(widget.EmptyBox()).Height(roundButtonSize), widget.Expanded(editor)).Align(widget.AlignCenter)
+		rows = append(rows, widget.Row(attach, widget.Expanded(text), bar.actions).Gap(6).Align(widget.AlignEnd))
 	} else {
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
@@ -755,16 +776,18 @@ const composerMaxHeight = 220
 
 // composerField wraps a multiline text field so it grows up to
 // composerMaxHeight and scrolls smoothly beyond that, both with the mouse
-// wheel / scrollbar and as typing or cursor movement moves the caret.
-func composerField(field *ui.TextFieldWidget) ggui.Widget {
-	return widget.Box(inlineField(field)).MaxHeight(composerMaxHeight)
+// wheel / scrollbar and as typing or cursor movement moves the caret. Its
+// words can be looked up, as the conversation's can.
+func composerField(m *model, field *ui.TextFieldWidget) ggui.Widget {
+	return lookUpDraft(m, field.Input(), widget.Box(inlineField(field)).MaxHeight(composerMaxHeight))
 }
 
 // ghostComposerField is composerField for a session's chat composer: it
 // also paints the agent's inline ghost text suggestion.
 func ghostComposerField(m *model, id string, state *chatState, field *ui.TextFieldWidget, defaultPlaceholder string) ggui.Widget {
 	tracked := panePrimaryFocus(m, state.composerFocus.Attach(inlineField(field)))
-	return widget.Box(surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))).MaxHeight(composerMaxHeight)
+	ghost := surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))
+	return lookUpDraft(m, field.Input(), widget.Box(ghost).MaxHeight(composerMaxHeight))
 }
 
 // inlineField drops a text field's own chrome inside the composer box, so

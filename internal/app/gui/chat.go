@@ -498,8 +498,9 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 
 // sessionView switches only presentation. The attachment and terminal parser
 // stay alive when chat is shown, so switching back has the current screen.
-// The switch between them is in the pane's tab bar; see viewSwitch.
-func sessionView(m *model, id string, group int) ggui.Widget {
+// The switch between them is in the pane's tab bar; see viewSwitch. focus
+// says whether the terminal takes the keyboard as it comes up.
+func sessionView(m *model, id string, group int, focus func() bool) ggui.Widget {
 	isChat := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
 	state := m.chatState(id)
 	cursor := shaderfx.NewCursorTracker()
@@ -508,8 +509,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			cursor.Update(shaderfx.CursorInfo{}, time.Time{})
 			return chatView(m, id, group)
 		}
-		focus := m.layout.peekGroupFocused(group)
-		term := newTerminalView(m.sessions.connOf(id), m.termStyle, focus).
+		term := newTerminalView(m.sessions.connOf(id), m.termStyle, focus()).
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).

@@ -30,6 +30,11 @@ type layoutState struct {
 	pendingPaneFocus paneRef                       // pane awaiting ggui keyboard focus transfer
 	pendingPaneOwner string                        // window owner ("", spaceID, "pane:...") for pendingPaneFocus
 	focusingPane     paneRef                       // pane whose RequestFocus is in flight this frame
+	panesWithKeys    map[paneRef]bool              // panes the keyboard's focus is in, one a window at most
+	paneShows        map[paneRef]string            // tab each pane drawn has up, its terminal attached
+	openedTab        string                        // tab the user opened, to take the keyboard as it comes up
+	panelFocus       *panelFocus                   // the right panel's wait for the keyboard, nil without one
+	panelKeys        []ggui.KeyHandler             // key handlers the right panel was painted with
 
 	// Tab and stack drag-and-drop state (see layoutview.go, stackdrag.go).
 	Dragging      *ggui.StateValue[bool]       // a tab is being dragged
@@ -79,6 +84,15 @@ type layoutState struct {
 	LayoutStage *ggui.StateValue[*protocol.LayoutStage]
 	AgentBlocks *ggui.StateValue[[]*protocol.AgentBlock]
 	winBase     *layoutdoc.Doc
+	// arranged is the document with the agents' blocks where the user moved
+	// them, over the one saved without them as arrangedOver (see arrange).
+	arranged     *layoutdoc.Doc
+	arrangedOver string
+	// agentClosing are the agents' blocks taken away ahead of the daemon's
+	// listing: true once the daemon has closed them.
+	agentClosing map[string]bool
+	// agentCover is the tab each agent's block came over, to go back to.
+	agentCover map[string]string
 
 	// Non-session tabs open in panes: files, diffs, plugin tabs, and browser tabs.
 	Docs       *ggui.StateValue[map[string]docInfo]
@@ -623,7 +637,11 @@ func (l *layoutState) parseWindowDoc(body string) (doc *layoutdoc.Doc, changed b
 func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() string) *layoutdoc.Doc {
 	list := signal.Peek(l.AgentBlocks)
 	if len(list) == 0 || d == nil {
+		l.arranged = nil
 		return d
+	}
+	if l.arranged != nil && docKey(d) == l.arrangedOver {
+		d = l.arranged
 	}
 	shown := shownLayout()
 	for _, b := range list {

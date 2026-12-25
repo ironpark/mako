@@ -377,9 +377,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   the suggestion shows dimmed in the composer: Tab or → takes it, Alt-→
   takes its next word, and Esc hides it. When an agent asks a question,
   its live input screen opens inside Chat so you can select options or
-  type an answer. On a Mac, force click a word in the conversation to look
-  it up, as in other apps, when System Settings ▸ Trackpad has **Look up &
-  data detectors** set to force click.
+  type an answer. On a Mac, force click a word in the conversation or in
+  what you are typing to look it up, as in other apps, when System
+  Settings ▸ Trackpad has **Look up & data detectors** set to force click.
   Click the screen to use the agent's keyboard controls. A rail down the
   left edge has a tick for each prompt: hover one to see the prompt and
   how the reply ended, click it to go there. **Answer the
@@ -452,15 +452,22 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   held down moves the image. The agent gets a copy with the marks on it,
   the path of the image itself, which is not changed, and each comment
   with its position in the image's pixels.
+- **Closing an image.** Escape or ⌘W (Ctrl+W on Linux and Windows) closes
+  the image that is open. The tab behind it stays.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
 - **Agents by number.** ⌘1 to ⌘9 (Ctrl on Linux and Windows) go to the
   agents in the sidebar's list, counted from the top as it is sorted,
-  grouped and filtered; each row shows its shortcut. Drag a row up or down
+  grouped and filtered; each row shows its shortcut. A new session not
+  started yet is listed under them, with the number after theirs, while the
+  list shows All. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
-  back to another. Change the keys in **Settings ▸ Shortcuts**.
+  back to another. Press a number again, with its agent showing, to
+  hide it and go back to the page you had open last in the menu above the
+  projects, such as Needs you. Change the keys in
+  **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of

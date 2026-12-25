@@ -482,6 +482,11 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 			)
 		}
 
+		if sup {
+			// The peer has moved to a newer session this host may not have
+			// installed yet; its streams and standing carry over to that one.
+			h.liveControl(h.hostCtx(), sess.remote)
+		}
 		h.ctrlMu.Lock()
 		cur, inboundSet, stateList := h.detachPeerSessionLocked(sess.remote, sess)
 		h.ctrlMu.Unlock()
