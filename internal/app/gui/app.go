@@ -131,6 +131,7 @@ func setup(m *model) {
 		}
 	})
 	followAttention(m)
+	followViews(m)
 	followFiles(m)
 	followDiffChanges(m)
 	followWindowFocus(m)

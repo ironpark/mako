@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -58,49 +59,90 @@ func TestAgentShortcutsFollowTheSidebarList(t *testing.T) {
 	}
 }
 
-// A number pressed again, with its agent showing, opens the page as far down
-// the sidebar's menu, and once more goes back to the agent.
-func TestAgentShortcutsPressedAgainOpenPages(t *testing.T) {
+// A number pressed again, with its agent showing, hides the agent: the window
+// goes back to what it showed before, however it had come to the agent.
+func TestAgentShortcutsPressedAgainGoBack(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee", "cat"))
+	sessions := slotSessions("ant", "bee", "cat")
+	sessions[2].Project = "/w/other" // its tabs are another set
+	signal.Set(m.sessions.Sessions, sessions)
 	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	const alpha, ant, bee, cat = "plugin:a/main", "ant000000", "bee000000", "cat000000"
 	m.setPlugins([]*protocol.PluginInfo{sidebarPlugin("a", "Alpha")})
 	p := newShortcutsProbe(t, m)
 
-	const alpha = "plugin:a/main"
-	press := func(chord, agent, page string) {
+	shows := func(what, agent, page string) {
 		t.Helper()
-		p.Key(chord)
 		p.Frame()
-		if got := m.layout.peekActiveTab(); got != agent {
-			t.Fatalf("%s went to agent %q, want %q", chord, got, agent)
-		}
 		if got := m.chrome.peekSidebarPage(); got != page {
-			t.Fatalf("%s opened page %q, want %q", chord, got, page)
+			t.Fatalf("%s: page %q, want %q", what, got, page)
+		}
+		if got := m.layout.peekActiveTab(); page == "" && got != agent {
+			t.Fatalf("%s: agent %q, want %q", what, got, agent)
+		}
+		if !m.settings.onWorkspace() {
+			t.Fatalf("%s: the settings show", what)
 		}
 	}
-	press("cmd+1", "ant000000", "")
-	press("cmd+1", "ant000000", sidebarPageInbox)
-	press("cmd+1", "ant000000", "")
-	press("cmd+2", "bee000000", "")
-	press("cmd+2", "bee000000", alpha)
-	press("cmd+1", "ant000000", "") // another agent's number leaves the page
+	// press presses the number of the agent id, which the list may move as
+	// it follows the project shown.
+	press := func(id, agent, page string) {
+		t.Helper()
+		chord := fmt.Sprintf("cmd+%d", 1+slices.Index(signal.Untrack(m.listedAgents), id))
+		p.Key(chord)
+		shows(chord+" for "+id, agent, page)
+	}
 
-	// The pages count in the order the user gave them.
-	signal.Set(sidebarOrder(m), []string{alpha, sidebarPageInbox})
+	// With nothing before the agent, the first page of the menu.
+	press(ant, ant, "")
+	press(ant, "", sidebarPageInbox)
+
+	m.openSidebarPage(alpha)
 	p.Frame()
-	press("cmd+1", "ant000000", alpha)
+	press(ant, ant, "")
+	press(ant, "", alpha)
+	press(ant, ant, "")
 
-	// There is no third page: the agent stays.
-	press("cmd+3", "cat000000", "")
-	press("cmd+3", "cat000000", "")
-
-	// With the settings over the agent, its number goes back to it first.
-	signal.Set(m.settings.Page, "settings")
+	// Another agent, and one of another project.
+	press(bee, bee, "")
+	press(bee, ant, "")
+	m.selectSession(cat)
 	p.Frame()
-	press("cmd+3", "cat000000", "")
-	if !m.settings.onWorkspace() {
-		t.Fatal("cmd+3 left the settings open")
+	press(cat, ant, "")
+	press(ant, cat, "")
+	press(cat, ant, "")
+
+	// The agent was clicked, not gone to by its number.
+	m.openSidebarPage(sidebarPageInbox)
+	p.Frame()
+	m.selectSession(bee)
+	p.Frame()
+	press(bee, "", sidebarPageInbox)
+
+	// What has closed since is passed over.
+	m.openSidebarPage(alpha)
+	p.Frame()
+	press(bee, bee, "")
+	m.setPlugins(nil)
+	p.Frame()
+	press(bee, "", sidebarPageInbox)
+	m.selectSession(ant)
+	p.Frame()
+	m.selectSession(cat)
+	p.Frame()
+	m.closeTab(cat)
+	m.selectSession(bee)
+	p.Frame()
+	press(bee, ant, "")
+
+	// The settings are gone back to as well.
+	m.settings.enter("shortcuts")
+	p.Frame()
+	press(ant, ant, "")
+	p.Key("cmd+1")
+	p.Frame()
+	if !m.settings.showingSection("shortcuts") {
+		t.Fatal("cmd+1 did not go back to the settings")
 	}
 }
 
@@ -177,18 +219,26 @@ func TestAgentShortcutsInSpaceWindow(t *testing.T) {
 		t.Fatalf("the main window moved to %q", got)
 	}
 
-	p.Key("cmd+1")
-	p.Frame()
-	for _, want := range []string{sidebarPageInbox, ""} {
-		p.Key("cmd+1")
+	press := func(chord, agent, page string) {
+		t.Helper()
+		p.Key(chord)
 		p.Frame()
-		if got := signal.Peek(sw.sidebarPage); got != want {
-			t.Fatalf("cmd+1 again opened page %q, want %q", got, want)
+		if got := signal.Peek(sw.sidebarPage); got != page {
+			t.Fatalf("%s: page %q, want %q", chord, got, page)
+		}
+		if got := m.peekSpaceWindowActiveTab(sw); got != agent {
+			t.Fatalf("%s: agent %q, want %q", chord, got, agent)
 		}
 		if got := m.chrome.peekSidebarPage(); got != "" {
-			t.Fatalf("the main window opened page %q", got)
+			t.Fatalf("%s: the main window opened page %q", chord, got)
 		}
 	}
+	press("cmd+2", "bee000000", sidebarPageInbox) // nothing before it
+	press("cmd+1", "ant000000", "")
+	press("cmd+1", "ant000000", sidebarPageInbox)
+	press("cmd+2", "bee000000", "")
+	press("cmd+1", "ant000000", "")
+	press("cmd+1", "bee000000", "")
 }
 
 func TestAgentShortcutsAreRecordedInSettings(t *testing.T) {

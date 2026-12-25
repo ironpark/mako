@@ -457,9 +457,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   grouped and filtered; each row shows its shortcut. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
-  back to another. Press a number again, with its agent showing, to open the
-  page as far down the menu above the projects: ⌘1 twice opens the first
-  one, and once more goes back to the agent. Change the keys in
+  back to another. Press a number again, with its agent showing, to
+  hide it and go back to what you had open before: another agent, a file,
+  or a page such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.

@@ -85,6 +85,9 @@ type model struct {
 	traySupported           func() bool
 	globalShortcutSupported func() bool
 	globalShortcutRegister  func(chord string, fn func()) (func(), error)
+	// viewTrails are what the main window has shown, by space. UI goroutine
+	// only.
+	viewTrails map[string]viewTrail
 	// transfers tracks active file uploads/downloads for Window.SetProgress.
 	transfers *transferTracker
 	// pendingDeepLink holds a mako:// deep link received before the first
@@ -223,6 +226,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	doc := layoutdoc.Default()
 	m := &model{
 		renderMarks:   annotate.Render,
+		viewTrails:    map[string]viewTrail{},
 		cfg:           cfg,
 		link:          newDaemonLink(addr, p.Daemon),
 		Prefs:         prefsSig,
