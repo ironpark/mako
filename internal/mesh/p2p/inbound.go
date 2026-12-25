@@ -445,7 +445,7 @@ func (h *Host) handleMakoConn(conn net.Conn) {
 	}
 	s := &Stream{Conn: conn, remote: remote}
 	s.onClose = func() { h.unregisterInbound(remote, s) }
-	if h.getControl(remote) == nil {
+	if h.liveControl(h.ctx, remote) == nil {
 		_ = s.Reset()
 		return
 	}
@@ -466,7 +466,11 @@ func (h *Host) handleMakoConn(conn net.Conn) {
 	}
 	// Re-check trust and control session after registration so a concurrent
 	// revoke or control drop cannot race past shutInbound.
-	if h.getControl(remote) == nil || !h.trust.trusts(remote) {
+	if h.liveControl(h.ctx, remote) == nil {
+		_ = s.Reset()
+		return
+	}
+	if p, ok := h.trust.arrived(h.ctx, remote); !ok || !p.Trusts {
 		_ = s.Reset()
 		return
 	}

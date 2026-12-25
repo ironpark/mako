@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -67,6 +68,10 @@ type workspaceFile struct {
 	// Contexts are the window's own, not shared: by space, the owner or
 	// project whose tabs it showed last.
 	Contexts map[string]string `json:"contexts,omitempty"`
+	// Scopes are the window's own too: by space, the project or folder of one
+	// picked last in the sidebar, zero or left out for none. Null in a file
+	// written before they were kept.
+	Scopes map[string]scopeKey `json:"scopes"`
 }
 
 // allSpaceID is the ID of the space of every session, whose layout is kept
@@ -154,6 +159,7 @@ func setupWorkspace(m *model) {
 		m.ws.base = slices.Clone([]byte(f.Base))
 	}
 	moveOldSpaces(m)
+	m.pickScopes(f.Scopes)
 	m.migrateProjectKeys()
 	m.showLayout(m.shownKey())
 	// Another space shows its own, and the sidebar follows its active tab.
@@ -171,7 +177,25 @@ func setupWorkspace(m *model) {
 	projects := ggui.Distinct(ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }), slicesEqual)
 	signal.Watch(projects, func([]project) { m.pushProjects(m.sessions.peekNodes()) })
 	signal.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
+	signal.Watch(m.chrome.scopes, func(map[string]scopeKey) { m.workspaceChanged() })
 	followWindowLayout(m)
+}
+
+// pickScopes picks in each space, in the sidebar, the scope picked there
+// last, for a window just started: saved, or, of a file that kept none, the
+// project whose tabs the space showed last.
+func (m *model) pickScopes(saved map[string]scopeKey) {
+	if saved == nil {
+		saved = map[string]scopeKey{}
+		for space, context := range m.ws.contexts {
+			if section, ok := strings.CutPrefix(context, "project:"); ok {
+				saved[space] = scopeKey{Section: section}
+			}
+		}
+	}
+	for space, k := range saved {
+		m.chrome.setScope(sidebarScope{Space: space, scopeKey: k})
+	}
 }
 
 // moveOldSpaces moves the spaces the settings kept, before the workspace
@@ -613,7 +637,7 @@ func (m *model) giveDaemon(ws *protocol.Workspace, done func(*protocol.Workspace
 // writeWorkspace writes the window's document down, with its contexts,
 // which are its own, and the document its edits not given are of.
 func (m *model) writeWorkspace() {
-	f := workspaceFile{Doc: m.workspaceDocNow(), Contexts: m.ws.contexts}
+	f := workspaceFile{Doc: m.workspaceDocNow(), Contexts: m.ws.contexts, Scopes: m.chrome.lastScopes}
 	if doc, _ := json.Marshal(f.Doc); !bytes.Equal(doc, m.ws.base) {
 		f.Base = m.ws.base
 	}
@@ -1091,6 +1115,11 @@ func (m *model) followSections() {
 			}
 		}
 	}
+	// A pick of a section gone lists every agent, and is kept for when its
+	// sessions are back.
+	m.chrome.moveScopes(func(section string) string {
+		return cmp.Or(sectionNow(section, groups, l.Projects, kept), section)
+	})
 }
 
 // sectionNow is the section with ID id as the sidebar has it now: itself,

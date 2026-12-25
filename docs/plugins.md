@@ -420,6 +420,13 @@ Tool arguments can never override or specify another scope:
   lifted toolbar replace the title text in the solo dock header. `ctx.view.standalone`
   reflects whether all active viewers of that `(block, scope)` instance display
   it solo (AND aggregation across viewers).
+- **Swiping between options**: On a trackpad, two fingers across a block move
+  to the option beside the one shown, as a click on it would. The options are
+  a block's `ui.tabs`, or two or more text buttons side by side in its toolbar
+  whose keys begin alike before a hyphen (`filter-all`, `filter-unread`), one
+  of them `primary` and the others `ghost`. What scrolls across in the block
+  keeps its scroll, and a swipe past the last option is left to the panel,
+  which moves to its next tab.
 - **Empty-scope behavior**: When a `space`, `project`, `session`, or `folder`
   block is in Follow mode and no matching target is currently active, the window
   (and Android app) does not open a block stream; instead it renders a native

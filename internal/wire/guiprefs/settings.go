@@ -126,6 +126,9 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// SidebarSplit is how tall the sidebar's projects are over its
 	// agents, as last dragged.
 	SidebarSplit float64 `json:"sidebar_split,omitempty"`
+	// SidebarMenu is how tall the sidebar's list of pages may be before it
+	// scrolls, as its divider was dragged.
+	SidebarMenu float64 `json:"sidebar_menu,omitempty"`
 	// SidebarOrder is the order the sidebar's pages were dragged into, by
 	// block name. It keeps the names of pages not shown now, so a plugin
 	// turned back on returns to its place.

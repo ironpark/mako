@@ -202,6 +202,10 @@ func (p prefs) normalized() prefs {
 		p.SidebarSplit = sidebarSplit
 	}
 	p.SidebarSplit = min(max(p.SidebarSplit, minSidebarSplit), maxSidebarSplit)
+	if p.SidebarMenu == 0 {
+		p.SidebarMenu = sidebarMenu
+	}
+	p.SidebarMenu = min(max(p.SidebarMenu, minSidebarMenu), maxSidebarMenu)
 	if p.DefaultAgent == "" {
 		p.DefaultAgent = d.DefaultAgent
 	}
