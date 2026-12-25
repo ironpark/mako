@@ -378,7 +378,8 @@ func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 		ui.MenuItem(T("Detailed"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = false }) }).Checked(!v.Compact),
 		ui.MenuItem(T("Compact"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = true }) }).Checked(v.Compact))
 	summary := pick(l.by == agentGroupNone, T("List"), T(agentGroupLabels[l.by]))
-	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Name(Tf("View: %s", summary)), 0)
+	// Wide enough for a label and the hint beside it, at any interface scale.
+	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Width(280*signal.Get(m.appearance).scale).Name(Tf("View: %s", summary)), 0)
 	add := ui.Tooltip(ui.ButtonWith(icon("plus").Size(15), func(ggui.UI) { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
 	return widget.Box(widget.Row(
 		widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
