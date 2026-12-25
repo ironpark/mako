@@ -721,7 +721,11 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			t.Space = ggui.Px(2)
 			t.FieldPad.Left = 2
 		}, editor)
-		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(6).Align(widget.AlignCenter))
+		// The buttons stay at the bottom as the text grows, and level with a
+		// single line of it, which the empty box keeps as high as they are.
+		attach := widget.Box(widget.HugX(widget.Center(bar.attach))).Height(roundButtonSize)
+		text := widget.Row(widget.Box(widget.EmptyBox()).Height(roundButtonSize), widget.Expanded(editor)).Align(widget.AlignCenter)
+		rows = append(rows, widget.Row(attach, widget.Expanded(text), bar.actions).Gap(6).Align(widget.AlignEnd))
 	} else {
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
