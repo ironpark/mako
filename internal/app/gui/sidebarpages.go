@@ -171,6 +171,14 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 	return aside.Block
 }
 
+// onSidebarPage reports whether the window's open sidebar page shows block, as
+// the page itself or as its aside. Reactive: reads the page and
+// m.plugins.List.
+func onSidebarPage(m *model, block string) bool {
+	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
+	return ok && (pg.Block == block || activeAside(m, m.chrome.SidebarPage) == block)
+}
+
 // asidePanelView draws the aside named in the window's right panel: its
 // title over the block, as a panel's block is drawn, without the handle
 // that moves one, the aside being no node of the layout.

@@ -115,8 +115,9 @@ func (m *model) blockShown(name string) bool {
 // revealBlock shows the block wherever the document placed it: the nodes
 // it is in opened, and its stack showing it.
 func (m *model) revealBlock(name string) {
-	// One open as the sidebar page moves to its panel rather than show twice.
-	if m.chrome.peekSidebarPage() == name {
+	// One open as the sidebar page, or beside it as its aside, moves to its
+	// panel rather than show twice.
+	if signal.Untrack(func() bool { return onSidebarPage(m, name) }) {
 		m.clearSidebarPage()
 	}
 	for _, n := range signal.Peek(m.layout.WinDoc).BlockPath(name) {

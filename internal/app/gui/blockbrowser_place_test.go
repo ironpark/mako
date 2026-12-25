@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/blockview"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -17,10 +18,18 @@ import (
 // A block's web view is one native view: open both as the sidebar page and in
 // a panel, only the page draws it, and showing the panel closes the page.
 func TestBlockBrowserShowsInOnePlace(t *testing.T) {
+	i18n.Set("en")
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
-	const block = "plugin:music/player"
+	const block, library = "plugin:music/player", "plugin:music/library"
+	list := func(slots ...string) []*protocol.PluginInfo {
+		return []*protocol.PluginInfo{{Id: "music", State: protocol.PluginRunning, Blocks: []*protocol.PluginBlock{
+			{Name: block, Slots: slots},
+			{Name: library, Slots: []string{"sidebar"}, Aside: block},
+		}}}
+	}
+	signal.Set(m.plugins.List, list("sidebar", "right-stack"))
 	tree, err := uiblock.Read([]byte(`{"kind": "column", "children": [
 		{"kind": "browser", "key": "view", "url": "http://localhost:4173", "height": 380}]}`))
 	if err != nil {
@@ -57,11 +66,29 @@ func TestBlockBrowserShowsInOnePlace(t *testing.T) {
 	if s := panel(); !strings.Contains(s, web) {
 		t.Fatalf("the panel did not get the web view back:\n%s", s)
 	}
+
+	// The aside of the page open has the view just as the page would.
+	m.openSidebarPage(library)
+	if s := panel(); strings.Contains(s, web) || !strings.Contains(s, note) {
+		t.Fatalf("the panel still draws the web view the aside has:\n%s", s)
+	}
+	m.revealBlock(block)
+	if s := panel(); !strings.Contains(s, web) {
+		t.Fatalf("the panel did not get the web view back from the aside:\n%s", s)
+	}
+
+	// A page its plugin no longer has is not shown, so it has no view.
+	m.openSidebarPage(block)
+	signal.Set(m.plugins.List, list("right-stack"))
+	if s := panel(); !strings.Contains(s, web) {
+		t.Fatalf("a page not shown keeps the web view from the panel:\n%s", s)
+	}
 }
 
 // Leaving a page takes it down with the same frame that gives its web view to
 // the panel: one still fading out would draw the view in both.
 func TestSidebarPageLeavesAtOnce(t *testing.T) {
+	i18n.Set("en")
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	t.Cleanup(m.shutdown)

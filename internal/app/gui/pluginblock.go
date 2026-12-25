@@ -1583,8 +1583,9 @@ func (h guiBlockHost) BrowserWidget(block, nodeID, rawURL, tabID, variant string
 		return browser()
 	}
 	// A block's web view is one native view, which cannot be drawn in two
-	// places: while the block is open as the sidebar page, the page has it.
-	onPage := ggui.Derived(func(read ggui.Read) bool { return read.Get(h.m.chrome.SidebarPage) == block })
+	// places: while the block is open as the sidebar page or the page's
+	// aside, that has it.
+	onPage := ggui.Derived(func(ggui.Read) bool { return onSidebarPage(h.m, block) })
 	return ggui.View(onPage, func(onPage bool) ggui.Widget {
 		if !onPage {
 			return browser()
