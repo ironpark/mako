@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -45,7 +46,6 @@ type auditFrame struct{ texts []auditText }
 
 // observe keeps what the audit needs of f, whose buffers are the app's.
 func (a *layoutAudit) observe(f *inspect.Frame) {
-	dumpNodes(f, "")
 	af := &auditFrame{}
 	for i := range f.Nodes {
 		n := f.Describe(i)
@@ -113,18 +113,14 @@ func clip(s string, n int) string {
 
 // write lists the findings in the audit's file, a JSON object a line.
 func (a *layoutAudit) write() error {
-	f, err := os.Create(a.path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
 	for _, fd := range a.out {
 		if err := enc.Encode(fd); err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.WriteFile(a.path, b.Bytes(), 0o644)
 }
 
 // settingsPreviewWidths are the window widths the settings pages render
@@ -154,19 +150,15 @@ func related(a, b []string) bool {
 	return len(a)-common <= near && len(b)-common <= near
 }
 
-// dumpNodes prints the painted widgets labelled as MAKO_PREVIEW_DUMP says,
-// each under its ancestors, for working out which of them placed it.
-func dumpNodes(f *inspect.Frame, shot string) {
-	want := os.Getenv("MAKO_PREVIEW_DUMP")
-	if want == "" {
-		return
-	}
+// dumpNodes prints the painted widgets labelled want, each under its
+// ancestors, for working out which of them placed it.
+func dumpNodes(f *inspect.Frame, want string) {
 	for i := range f.Nodes {
 		n := f.Describe(i)
 		if n.Label != want {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "== %s: %s %q\n", shot, n.Name, n.Label)
+		fmt.Fprintf(os.Stderr, "== %s %q\n", n.Name, n.Label)
 		anc := inspect.Ancestors(f.Nodes, i)
 		for k := min(len(anc), 9) - 1; k >= 0; k-- {
 			a := f.Nodes[anc[k]]
