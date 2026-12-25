@@ -269,13 +269,13 @@ func TestDocumentNormalizesLegacyAllowTemplateOnLoadAndSave(t *testing.T) {
 	if claude.MetaPromptAllowed() {
 		t.Fatalf("expected claude.MetaPromptAllowed() == false, got true")
 	}
-	if p, ok := claude.Profile("legacy-off"); !ok || p.MetaPromptAllowed() {
+	if p, ok := claude.Profile("legacy-off"); !ok || p.EffectiveMetaPromptAllowed(claude) {
 		t.Fatalf("expected legacy-off profile MetaPromptAllowed()==false: %+v", p)
 	}
-	if p, ok := claude.Profile("both-explicit"); !ok || !p.MetaPromptAllowed() {
+	if p, ok := claude.Profile("both-explicit"); !ok || !p.EffectiveMetaPromptAllowed(claude) {
 		t.Fatalf("expected both-explicit profile MetaPromptAllowed()==true: %+v", p)
 	}
-	if p, ok := claude.Profile("null-meta"); !ok || p.MetaPromptAllowed() {
+	if p, ok := claude.Profile("null-meta"); !ok || p.EffectiveMetaPromptAllowed(claude) {
 		t.Fatalf("expected null-meta profile MetaPromptAllowed()==false: %+v", p)
 	}
 	if codex := doc.Config.Agents["codex"]; !codex.MetaPromptAllowed() {
@@ -328,10 +328,10 @@ func TestDocumentNormalizesLegacyAllowTemplateOnLoadAndSave(t *testing.T) {
 	if !reloaded.Config.Agents["codex"].MetaPromptAllowed() {
 		t.Fatal("reloaded codex should have MetaPromptAllowed() == true")
 	}
-	if p, _ := reloaded.Config.Agents["claude"].Profile("both-explicit"); !p.MetaPromptAllowed() {
+	if p, _ := reloaded.Config.Agents["claude"].Profile("both-explicit"); !p.EffectiveMetaPromptAllowed(reloaded.Config.Agents["claude"]) {
 		t.Fatal("reloaded both-explicit should keep MetaPromptAllowed() == true")
 	}
-	if p, _ := reloaded.Config.Agents["claude"].Profile("null-meta"); p.MetaPromptAllowed() {
+	if p, _ := reloaded.Config.Agents["claude"].Profile("null-meta"); p.EffectiveMetaPromptAllowed(reloaded.Config.Agents["claude"]) {
 		t.Fatal("reloaded null-meta should have MetaPromptAllowed() == false")
 	}
 }

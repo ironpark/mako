@@ -149,11 +149,6 @@ func TestANewSessionStartsWithTheFilesDropped(t *testing.T) {
 			if got := signal.Peek(l.Form).Attached; fell || !slices.Equal(got, []string{shot, extra}) {
 				t.Fatalf("attached %q, fell through to the window: %v", got, fell)
 			}
-			// The screenshot changes size once read, moving the file after it:
-			// a tap meanwhile would miss its button.
-			picture := m.cachedImage(chatImageKey(signal.Untrack(l.attachments(m).node), shot), nil)
-			probeUntil(t, p, "the screenshot read", func() bool { return !signal.Peek(picture).Loading })
-			p.Frame()
 			p.Tap(Tf("Remove %s", "extra.txt"))
 			p.Frame()
 

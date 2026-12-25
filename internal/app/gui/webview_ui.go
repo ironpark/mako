@@ -436,9 +436,12 @@ type webProgressBar struct {
 	progress *ggui.TweenValue[float64]
 	alpha    float64
 	frac     float64
+	track    color.Color
+	fill     color.Color
 }
 
 func (b *webProgressBar) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	b.track, b.fill = skin.Surface2.Resolve(env), skin.AccentBright.Resolve(env)
 	v := signal.Get(b.vis)
 	p := signal.Get(b.progress)
 	if env.ReducedMotion() {
@@ -460,7 +463,7 @@ func (b *webProgressBar) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if b.alpha < 0.05 || r.Size.H < 0.25 || r.Size.W <= 0 {
 		return
 	}
-	dst.FillRect(r, ggui.LerpColor(color.Transparent, skin.Surface2, b.alpha))
+	dst.FillRect(r, ggui.LerpColor(color.Transparent, b.track, b.alpha))
 	bar := ggui.Rect{Origin: r.Origin, Size: ggui.Sz(r.Size.W*b.frac, r.Size.H)}
-	dst.FillRect(bar, ggui.LerpColor(color.Transparent, skin.AccentBright, b.alpha))
+	dst.FillRect(bar, ggui.LerpColor(color.Transparent, b.fill, b.alpha))
 }

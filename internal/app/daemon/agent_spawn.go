@@ -140,7 +140,7 @@ func (d *Daemon) availableAgents() []availableAgent {
 		for _, p := range a.Profiles {
 			reason := d.sessionlessReason(a, p.Name)
 			available.Profiles = append(available.Profiles, availableProfile{
-				Name: p.Name, Description: p.Description, Spawnable: reason == "" && p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers), Reason: reason,
+				Name: p.Name, Description: p.Description, Spawnable: reason == "" && p.EffectiveAgentAllowed(a) && d.agentMCPEnabled(p.ContextServers), Reason: reason,
 			})
 		}
 		out = append(out, available)
@@ -166,7 +166,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 			})
 		}
 		for _, p := range a.Profiles {
-			if d.sessionlessReason(a, p.Name) != "" || !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
+			if d.sessionlessReason(a, p.Name) != "" || !p.EffectiveAgentAllowed(a) || !d.agentMCPEnabled(p.ContextServers) {
 				continue
 			}
 			out = append(out, spawnablePreset{
@@ -468,7 +468,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		if !ok {
 			return agentSummary{}, errors.New("unknown agent profile")
 		}
-		if !profile.AgentAllowed() {
+		if !profile.EffectiveAgentAllowed(configured) {
 			return agentSummary{}, errors.New("this profile is not enabled for agent spawning")
 		}
 		picks = profile.ContextServers

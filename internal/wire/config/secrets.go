@@ -52,10 +52,13 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 	model := a.Model
 	effort := a.Effort
 	fast := a.Fast
-	commitSig := a.Claude.CommitSignature
+	commitSig := a.Claude.CommitSignatureEnabled()
 	agentsMD := a.Claude.AgentsMDFallbackEnabled()
 	autoMemory := a.Claude.AutoMemoryEnabled()
-	legacyCommitSig := commitSig
+	// Digests written by earlier versions read a profile's signature as either
+	// its own alone (ownCommitSig) or on whenever its agent's was
+	// (unionCommitSig).
+	ownCommitSig, unionCommitSig := commitSig, commitSig
 	var ctxServers *[]string
 	if profile != "" {
 		if p, found := a.Profile(profile); found {
@@ -82,10 +85,9 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 			if p.Fast != nil {
 				fast = p.Fast
 			}
-			commitSig = p.Claude.CommitSignature
-			if p.Claude.CommitSignature {
-				legacyCommitSig = true
-			}
+			commitSig = p.EffectiveCommitSignature(a)
+			ownCommitSig = p.Claude.CommitSignatureEnabled()
+			unionCommitSig = unionCommitSig || ownCommitSig
 			agentsMD = p.EffectiveAgentsMDFallback(a)
 			autoMemory = p.EffectiveAutoMemory(a)
 			ctxServers = p.ContextServers
@@ -156,13 +158,17 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 			c.LegacyDigests = append(c.LegacyDigests, d)
 		}
 	}
-	if legacyCommitSig != commitSig && agentsMD && autoMemory {
-		legacy := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(legacyCommitSig, false, false)}
-		appendLegacy(legacy.Digest())
+	legacyDigest := func(sig, includeOverrides, includeACP bool) string {
+		return secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(sig, includeOverrides, includeACP)}.Digest()
+	}
+	if unionCommitSig != ownCommitSig && agentsMD && autoMemory {
+		appendLegacy(legacyDigest(unionCommitSig, false, false))
+	}
+	if ownCommitSig != commitSig {
+		appendLegacy(legacyDigest(ownCommitSig, true, true))
 	}
 	if a.IsACP() {
-		legacyACP := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(commitSig, true, false)}
-		appendLegacy(legacyACP.Digest())
+		appendLegacy(legacyDigest(ownCommitSig, true, false))
 	}
 	return c, true
 }

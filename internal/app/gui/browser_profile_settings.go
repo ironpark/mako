@@ -198,7 +198,7 @@ func browserProfileSection(m *model) ggui.Widget {
 			return widget.Column(rows...).Gap(6).Stretch()
 		}),
 		widget.Row(
-			widget.Expanded(ui.TextField(domainDraft).Placeholder("github.com, localhost").Name(T("Allowed domains")).
+			widget.Expanded(ui.TextField(domainDraft).Placeholder("github.com, localhost").Name(T("Only these sites")).
 				OnSubmit(func(v string) { addDomains(v) }).
 				BindDisabled(ggui.Not(enabled))),
 			ui.Button(T("Add"), func(turn ggui.UI) { addDomains(turn.Peek(domainDraft)) }).Outline().
@@ -229,38 +229,49 @@ func browserProfileSection(m *model) ggui.Widget {
 			}
 		}
 
-		actions := widget.Row(
-			ui.Button(T("Sync now"), func(ggui.UI) { m.syncBrowserProfileCookies(true) }).
-				BindDisabled(ggui.Derived(func(read ggui.Read) bool {
-					return !read.Get(enabled) || read.Get(m.settings.BrowserProfileSyncing)
-				})),
-			ui.Button(T("Clear cookies"), func(ggui.UI) { m.clearBrowserProfileCookies() }).Outline().
-				BindDisabled(m.settings.BrowserProfileSyncing),
-		).Gap(8)
-
-		items := append(notes, actions)
-		return widget.Box(widget.Column(items...).Gap(8).Stretch()).Pad(12, 16)
+		clear := ui.Button(T("Clear"), func(ggui.UI) { m.clearBrowserProfileCookies() }).Outline().
+			BindDisabled(m.settings.BrowserProfileSyncing).Name(T("Clear cookies"))
+		actions := []ggui.Widget{clear}
+		if cfg.Enabled() {
+			actions = []ggui.Widget{
+				ui.Button(T("Sync now"), func(ggui.UI) { m.syncBrowserProfileCookies(true) }).Outline().
+					BindDisabled(m.settings.BrowserProfileSyncing),
+				clear,
+			}
+		}
+		said := widget.Column(append([]ggui.Widget{widget.Text(T("Copied cookies")).Size(13.5)}, notes...)...).Gap(3).Stretch()
+		return widget.Box(widget.Row(widget.Expanded(said), widget.Row(actions...).Gap(8)).Gap(24).Align(widget.AlignCenter)).Pad(12, 16)
 	})
 
-	return section(T("Browser login profile"),
+	return section(T("Sign-ins"),
 		card(
-			row(T("Source browser"), T("Import login sessions and cookies from an installed desktop browser (Zen, Firefox, Chrome, Brave, Arc, Edge, Chromium, or Vivaldi) into Mako's in-app browser."),
+			row(T("Copy sign-ins from"), T("Uses the cookies of a browser on this computer."),
 				widget.Row(
-					widget.Box(ui.Select(browserBinding).BindOptions(browserOptions).Format(browserDisplayName).Name(T("Source browser"))).Width(170),
+					widget.Box(ui.Select(browserBinding).BindOptions(browserOptions).Format(browserDisplayName).Name(T("Copy sign-ins from"))).Width(fieldWidth),
 					iconButton("refresh-cw", T("Rescan browser profiles"), m.refreshBrowserProfiles),
 				).Gap(6).Align(widget.AlignCenter)),
-			row(T("Browser profile"), T("Which profile from the selected browser to read cookies from."),
-				widget.Box(ui.Select(profileBinding).BindOptions(profileOptions).Format(formatProfile).Name(T("Browser profile")).
-					BindDisabled(ggui.Not(enabled))).Width(210)),
-			stackedRow(T("Allowed domains"), T("Optional domain suffixes to sync (for example github.com or localhost). Leave empty to sync all non-expired cookies."),
-				domainControl),
-			row(T("Sync when opening browser"), T("Automatically refresh cookies from the selected profile when opening a browser tab."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.SyncOnOpen }), "").Name(T("Sync when opening browser")).
-					BindDisabled(ggui.Not(enabled))),
-			row(T("Share with agent browser"), T("Also inject synced login cookies into browser tabs opened by agents. Off by default; proxy and loopback isolation remain active."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.ShareWithAgent }), "").Name(T("Share with agent browser")).
-					BindDisabled(ggui.Not(enabled))),
+			rowsUnder(enabled,
+				row(T("Browser profile"), "",
+					widget.Box(ui.Select(profileBinding).BindOptions(profileOptions).Format(formatProfile).Name(T("Browser profile")).
+						BindDisabled(ggui.Not(enabled))).Width(fieldWidth)),
+				stackedRow(T("Only these sites"), T("Empty copies every site's."),
+					domainControl),
+				row(T("Refresh when a tab opens"), "",
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.SyncOnOpen }), "").Name(T("Refresh when a tab opens")).
+						BindDisabled(ggui.Not(enabled))),
+			),
 			footer,
 		),
 	)
+}
+
+// agentBrowserSection is what the tabs agents open share with the user's.
+func agentBrowserSection(m *model) ggui.Widget {
+	return section(T("What agents may use"), card(
+		row(T("Your sign-ins"), T("Agents' tabs open signed in as you."),
+			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.BrowserProfile.ShareWithAgent }), "").Name(T("Your sign-ins")).
+				BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.BrowserProfile.Enabled() }))),
+		prefSwitch(m, T("Your browser extensions"), "",
+			func(p *prefs) *bool { return &p.BrowserExtensions.ShareWithAgent }),
+	))
 }

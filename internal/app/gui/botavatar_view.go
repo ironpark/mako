@@ -248,11 +248,9 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) 
 			return fallback()
 		}
 		m.sessions.unread()
-		def, col, mood := resolveBotAvatar(cfg, agent)
-		st := m.sessionAvatarState(s)
-		opts := botavatar.Options{Color: col, State: st, Mood: mood, Seed: botavatar.HashString(id)}
-		bot := newLiveBotAvatar(def, opts, size*.78, 15, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, size))
-		return widget.Box(widget.Center(bot)).Size(size, size)
+		return widget.Box(widget.Center(drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{
+			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + id,
+		}))).Size(size, size)
 	})
 }
 
@@ -270,13 +268,8 @@ func launchAvatar(m *model, agent string) ggui.Widget {
 	if !cfg.Enabled {
 		return icon("sparkles").Size(34).Color(skin.ExtraMuted)
 	}
-	def, col, mood := resolveBotAvatar(cfg, cmp.Or(agent, "claude"))
-	opts := botavatar.Options{
-		Color: col,
-		State: botavatar.StateIdle,
-		Mood:  mood,
-	}
-	return newLiveBotAvatar(def, opts, 76, 30, true, fmt.Sprintf("launch-avatar:%s:%s", def.ID, col))
+	agent = cmp.Or(agent, "claude")
+	return drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{Size: 76, State: botavatar.StateIdle, FPS: 30, Follow: true, Key: "launch-avatar"})
 }
 
 // avatarBlockPanel implements the built-in mako.avatar layout block: a large
@@ -301,14 +294,10 @@ func avatarBlockPanel(m *model) ggui.Widget {
 			state = m.sessionAvatarState(s)
 			seed = botavatar.HashString(sel)
 		}
-		def, col, mood := resolveBotAvatar(cfg, cmp.Or(agent, "claude"))
-		opts := botavatar.Options{
-			Color: col,
-			State: state,
-			Mood:  mood,
-			Seed:  seed,
-		}
-		avatar := newLiveBotAvatar(def, opts, 128, 30, true, fmt.Sprintf("block-avatar:%s:%s:%s:%s", sel, def.ID, state, mood))
+		agent = cmp.Or(agent, "claude")
+		own := m.avatarOf(agent)
+		def, _, mood := resolveBotAvatar(cfg.with(own), agent)
+		avatar := drawAvatar(cfg, own, agent, avatarLook{Size: 128, State: state, Seed: seed, FPS: 30, Follow: true, Key: "block-avatar:" + sel})
 
 		moodToggle := ui.Button(pick(mood == botavatar.MoodHappy, T("Happy"), T("Neutral")), func(turn ggui.UI) {
 			next := string(botavatar.MoodHappy)
@@ -344,7 +333,7 @@ func avatarBlockPanel(m *model) ggui.Widget {
 	})
 }
 
-// botAvatarSettings renders the Bot Avatar section inside Settings ▸ Appearance.
+// botAvatarSettings is Settings ▸ Appearance ▸ Avatars.
 func botAvatarSettings(m *model) ggui.Widget {
 	previewState := ggui.State(botavatar.StateIdle)
 
@@ -486,22 +475,23 @@ func botAvatarSettings(m *model) ggui.Widget {
 		}
 	})
 
-	return section(T("Bot avatar"),
-		card(
-			row(T("Show bot avatars"),
-				T("Display animated Open Bot Avatars for AI agents in the sidebar, new-session screen, and avatar block."),
-				ui.Switch(enabled, "").Name(T("Show bot avatars"))),
-			widget.Box(preview).Pad(12, 16),
-			row(T("Mood"), "", widget.Box(moodSelect).Width(160)),
-			row(T("Body color"), T("Optional #rrggbb override; leave empty for the agent or avatar default."),
-				widget.Box(ui.TextField(colorText).Placeholder("#ff6a1a").Name(T("Body color"))).Width(140)),
-			stackedRow(T("Avatar"), "", gallery),
-			stackedRow(T("Custom avatar JSON"),
-				T("Paste an Open Bot Avatar v1 JSON definition to use a custom shape."),
+	custom := ggui.Map(m.Prefs, func(p prefs) bool { return p.BotAvatar.Avatar == "custom" })
+	return page(card(
+		row(T("Show avatars"), T("In the sidebar and the new-session screen."),
+			ui.Switch(enabled, "").Name(T("Show avatars"))),
+		rowsUnder(enabled,
+			row(T("Each agent and profile"), T("Click its avatar in Agents to give it a bot or a picture of its own."),
+				ui.Button(T("Open Agents"), func(ggui.UI) { m.settings.show("agents", "") }).Outline()),
+			stackedRow(T("Everyone else"), T("Agents and profiles without their own."), gallery),
+			rowsUnder(custom, stackedRow(T("Custom avatar JSON"), T("The definition of an Open Bot Avatar v1."),
 				widget.Column(
 					ui.TextField(customText).Lines(3).Placeholder(`{"version":1,"id":"box","name":"Box","body":{"path":"M20 20 H80 V80 H20 Z"},"eyes":{"x":50,"y":46,"spacing":15,"scale":1}}`).Name(T("Custom avatar JSON")),
 					customStatus,
-				).Gap(6).Stretch()),
+				).Gap(6).Stretch())),
+			row(T("Mood"), "", widget.Box(moodSelect).Width(fieldWidth)),
+			row(T("Body color"), T("Empty follows the bot."),
+				widget.Box(ui.TextField(colorText).Placeholder("#ff6a1a").Name(T("Body color"))).Width(numberWidth)),
+			widget.Padding(preview, 12, 16),
 		),
-	)
+	))
 }

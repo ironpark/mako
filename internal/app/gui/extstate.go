@@ -19,15 +19,9 @@ type extState struct {
 	// to the languages they give highlighting.
 	Installed *ggui.StateValue[[]zed.Extension]
 	langGen   int
-	// Open shows the extensions dialog over the window.
-	Open    *ggui.StateValue[bool]
-	Results *ggui.StateValue[extSearch]
-	Busy    *ggui.StateValue[map[string]bool] // extensions being installed
-	Err     *ggui.StateValue[string]
-	// What the extensions list is searched for and narrowed to.
-	Query *ggui.StateValue[string]
-	Show  *ggui.StateValue[string]
-	Kind  *ggui.StateValue[string]
+	Results   *ggui.StateValue[extSearch]
+	Busy      *ggui.StateValue[map[string]bool] // extensions being installed
+	Err       *ggui.StateValue[string]
 	// MCPServers mirrors cfg.ContextServers for the settings page, and
 	// MCPInfo is what the extensions say about setting each up.
 	MCPServers  *ggui.StateValue[map[string]mcp.Server]
@@ -40,13 +34,9 @@ type extState struct {
 func newExtState(cfg *config.Config) *extState {
 	return &extState{
 		Installed:   ggui.State([]zed.Extension(nil)).WithEqual(deepEqual),
-		Open:        ggui.State(false),
 		Results:     ggui.State(extSearch{}).WithEqual(deepEqual),
 		Busy:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Err:         ggui.State(""),
-		Query:       ggui.State(""),
-		Show:        ggui.State(extShowAll),
-		Kind:        ggui.State(""),
 		MCPServers:  ggui.State(maps.Clone(cfg.ContextServers)).WithEqual(deepEqual),
 		MCPInfo:     ggui.State(map[string]mcpInfo(nil)).WithEqual(deepEqual),
 		MCPNote:     ggui.State(""),

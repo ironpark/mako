@@ -46,6 +46,9 @@ type settingsState struct {
 	formBase   hostFormBase
 	HostNote   *ggui.StateValue[string]
 	HostSaves  *ggui.StateValue[int]
+	// Avatars are the avatars the configuration last read or saved gives
+	// each target that has one (agentAvatars).
+	Avatars *ggui.StateValue[map[string]agentspec.Avatar]
 
 	// meshEditsOverABreak is set when a sync read a mesh that no longer
 	// reads while the page held edits of one that did: they are not to be
@@ -145,6 +148,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		formBase:              newHostFormBase(cfg, nil),
 		HostNote:              ggui.State(""),
 		HostSaves:             ggui.State(0),
+		Avatars:               newAvatars(cfg),
 		WorkspaceSync:         ggui.State(workspaceSyncs(cfg)),
 		PluginSync:            ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:             ggui.State(cfg.Workspace.AgentsEnabled()),
@@ -242,6 +246,7 @@ func (s *settingsState) base() *config.Config { return &s.formBase.Config }
 func (s *settingsState) readBase(cfg *config.Config, doc *config.Document) {
 	s.formBase = newHostFormBase(cfg, doc)
 	s.reconcileCatalogs(cfg)
+	s.reconcileAvatars(cfg)
 }
 
 // resetDraftsToBase puts the drafts back to the configuration they were
@@ -259,6 +264,7 @@ func (s *settingsState) resetDraftsToBase() {
 func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]error) {
 	s.formBase = hostFormBase{Config: *cfg.Clone(), SectionErr: maps.Clone(sectionErr)}
 	s.reconcileCatalogs(cfg)
+	s.reconcileAvatars(cfg)
 	clear(s.catalogAsked)
 	s.releaseMeshHold()
 	s.bumpSaves()
@@ -271,6 +277,7 @@ func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]er
 func (s *settingsState) rebaseOnto(base hostFormBase, host hostDraft, agents []agentDraft) {
 	s.formBase = base
 	s.reconcileCatalogs(&base.Config)
+	s.reconcileAvatars(&base.Config)
 	signal.Set(s.Host, host)
 	signal.Set(s.AgentDraft, agents)
 	s.bumpSaves()

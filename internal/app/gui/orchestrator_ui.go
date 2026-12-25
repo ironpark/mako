@@ -445,12 +445,7 @@ func orchestratorRolesPopover(
 // agyOrchestratorSettingsSection renders the Planner + Executor model & effort
 // selectors in Settings ▸ Agents whenever an agy agent or profile uses
 // Orchestrator.
-func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string, catalog []*protocol.AgentModel, isProfile bool) ggui.Widget {
-	defaultLabel := T("The agent's default")
-	if isProfile {
-		defaultLabel = T("Inherit from agent")
-	}
-
+func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string, catalog []*protocol.AgentModel) ggui.Widget {
 	roleRow := func(label, roleName string, isPlanner bool, getSpec func(agentDraft) string, setSpec func(*agentDraft, string)) ggui.Widget {
 		cands := orchestratorCandidates(catalog, isPlanner)
 		row := m.agentRow(rowDraft.ID)
@@ -458,7 +453,7 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 		curBase, curEffort := splitOrchestratorRoleSpec(curSpec, cands)
 
 		modelOpts := []string{""}
-		modelLabels := map[string]string{"": defaultLabel}
+		modelLabels := map[string]string{}
 		for _, cm := range cands {
 			id := cm.GetId()
 			if id == "" || slices.Contains(modelOpts, id) {
@@ -492,10 +487,13 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 			turn.Set(m.settings.AgentDraft, rows)
 		})
 		modelSel := ui.Select(modelBind).Options(modelOpts).Format(func(s string) string {
-			if l, ok := modelLabels[s]; ok {
-				return l
+			if s == "" {
+				return m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string {
+					base, _ := splitOrchestratorRoleSpec(getSpec(a), cands)
+					return cmp.Or(modelLabels[base], base)
+				})
 			}
-			return s
+			return cmp.Or(modelLabels[s], s)
 		}).Name(Tf("%s orchestrator %s model", target, roleName))
 
 		var efforts []string
@@ -545,8 +543,9 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 		).Gap(8).Align(widget.AlignCenter)
 	}
 
-	return widget.Box(widget.Column(
-		hintedLabel(T("Orchestrator"), T("Orchestrator pairs a Planner model (planning and review) with an Executor model (edits, builds, and tests).")),
+	return widget.Column(
+		widget.Text(T("Orchestrator")).Size(13.5),
+		muted(widget.Text(T("One model plans and reviews, another edits, builds and tests.")).Size(12)),
 		roleRow(T("Planner"), "planner", true,
 			func(d agentDraft) string { return d.AgyOrchestratorPlanner },
 			func(d *agentDraft, v string) { d.AgyOrchestratorPlanner = v },
@@ -555,6 +554,5 @@ func agyOrchestratorSettingsSection(m *model, rowDraft agentDraft, target string
 			func(d agentDraft) string { return d.AgyOrchestratorExecutor },
 			func(d *agentDraft, v string) { d.AgyOrchestratorExecutor = v },
 		),
-	).Gap(8).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	).Gap(8).Stretch()
 }

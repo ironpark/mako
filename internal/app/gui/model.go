@@ -173,6 +173,8 @@ type model struct {
 	// store is the plugin store's: the registries' listings and the
 	// registries themselves; see pluginstore.go.
 	store *storeState
+	// addons is what the stores are searched for; see addons.go.
+	addons *addonSearch
 
 	diffChanges *diffChangesState // open diff tabs' change lists; see diffchanges.go
 	diffSearch  *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
@@ -249,6 +251,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		providers:     newProvidersState(),
 		policies:      newPoliciesState(),
 		store:         newStoreState(),
+		addons:        newAddonSearch(),
 		files:         newFilesState(),
 		ws:            newWsState(),
 		layout:        newLayoutState(doc, blocks, prefsSig),
