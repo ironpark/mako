@@ -230,6 +230,16 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 	})
 }
 
+// tabInView is tab, the active one of a window, or "" while the window's
+// sidebar page, active, covers it: the lists mark only what the window shows.
+// Reactive as activeSidebarPageDef.
+func (m *model) tabInView(tab string, active *ggui.StateValue[string]) string {
+	if _, covered := activeSidebarPageDef(m, active); covered {
+		return ""
+	}
+	return tab
+}
+
 // openSidebarPage activates blockName in the central content area ("" returns
 // to the workspace panes) and exits Settings if open.
 func (m *model) openSidebarPage(blockName string) {

@@ -594,7 +594,7 @@ func (m *model) moveContexts(moved map[string]string) {
 
 // rekeyContexts moves the tabs and panes the spaces kept under each layout
 // context in moved to the context it maps to, where that one has none, and
-// the spaces showing the one to the other. The panes shown move too, or
+// the spaces showing or picking the one to the other. The panes shown move too, or
 // give way to the new context's own.
 func (m *model) rekeyContexts(moved map[string]string) {
 	for key, root := range maps.Clone(m.ws.layouts) {
@@ -613,6 +613,12 @@ func (m *model) rekeyContexts(moved map[string]string) {
 			m.ws.contexts[space] = to
 		}
 	}
+	m.chrome.moveScopes(func(section string) string {
+		if to, ok := moved[projectContext(section)]; ok {
+			return strings.TrimPrefix(to, "project:")
+		}
+		return section
+	})
 	if space, ctx, _ := strings.Cut(m.ws.layoutKey, "|"); m.ws.layoutKey != "" {
 		if to, ok := moved[ctx]; ok {
 			nextKey := layoutKey(space, to)

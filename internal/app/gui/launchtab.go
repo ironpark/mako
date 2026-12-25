@@ -199,9 +199,10 @@ func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
 	})
 }
 
-// closeLaunch closes new session's tab id, forgetting what it held.
+// closeLaunch closes new session's tab id, in whichever layout has it,
+// forgetting what it held.
 func (m *model) closeLaunch(id string) {
-	m.closeTab(id)
+	m.closeTabInKey(m.findLayoutOfTab(id), id)
 	m.sessions.deleteLaunch(id)
 }
 

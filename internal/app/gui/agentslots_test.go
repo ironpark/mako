@@ -58,6 +58,66 @@ func TestAgentShortcutsFollowTheSidebarList(t *testing.T) {
 	}
 }
 
+// A number pressed again, with its agent showing, hides the agent: the window
+// goes back to the page open last, whatever it showed since.
+func TestAgentShortcutsPressedAgainGoBackToThePage(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	const alpha, beta = "plugin:a/main", "plugin:b/main"
+	a, b := sidebarPlugin("a", "Alpha"), sidebarPlugin("b", "Beta")
+	m.setPlugins([]*protocol.PluginInfo{a, b})
+	p := newShortcutsProbe(t, m)
+
+	press := func(chord, agent, page string) {
+		t.Helper()
+		p.Key(chord)
+		p.Frame()
+		if got := m.chrome.peekSidebarPage(); got != page {
+			t.Fatalf("%s: page %q, want %q", chord, got, page)
+		}
+		if got := m.layout.peekActiveTab(); got != agent {
+			t.Fatalf("%s: agent %q, want %q", chord, got, agent)
+		}
+		if !m.settings.onWorkspace() {
+			t.Fatalf("%s: the settings show", chord)
+		}
+	}
+	const ant, bee = "ant000000", "bee000000"
+
+	// With no page open before, the first of the menu.
+	press("cmd+1", ant, "")
+	press("cmd+1", ant, sidebarPageInbox)
+
+	m.openSidebarPage(alpha)
+	p.Frame()
+	press("cmd+1", ant, "")
+	press("cmd+1", ant, alpha)
+	press("cmd+1", ant, "")
+
+	// The agents and the settings shown since are not gone back to.
+	press("cmd+2", bee, "")
+	press("cmd+2", bee, alpha)
+	press("cmd+1", ant, "")
+	m.settings.enter("shortcuts")
+	p.Frame()
+	press("cmd+1", ant, "")
+	press("cmd+1", ant, alpha)
+
+	// A click on the agent is as good as its number.
+	m.openSidebarPage(beta)
+	p.Frame()
+	m.selectSession(bee)
+	p.Frame()
+	press("cmd+2", bee, beta)
+
+	// A page whose plugin was turned off is not gone back to.
+	press("cmd+2", bee, "")
+	m.setPlugins([]*protocol.PluginInfo{a})
+	p.Frame()
+	press("cmd+2", bee, sidebarPageInbox)
+}
+
 // The user's own bindings come before the agents' defaults, and a row shows
 // a shortcut only where pressing it goes to its agent.
 func TestAgentShortcutsYieldToTheUsersBindings(t *testing.T) {
@@ -130,6 +190,27 @@ func TestAgentShortcutsInSpaceWindow(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != main {
 		t.Fatalf("the main window moved to %q", got)
 	}
+
+	press := func(chord, agent, page string) {
+		t.Helper()
+		p.Key(chord)
+		p.Frame()
+		if got := signal.Peek(sw.sidebarPage); got != page {
+			t.Fatalf("%s: page %q, want %q", chord, got, page)
+		}
+		if got := m.peekSpaceWindowActiveTab(sw); got != agent {
+			t.Fatalf("%s: agent %q, want %q", chord, got, agent)
+		}
+		if got := m.chrome.peekSidebarPage(); got != "" {
+			t.Fatalf("%s: the main window opened page %q", chord, got)
+		}
+	}
+	press("cmd+2", "bee000000", sidebarPageInbox)
+	press("cmd+1", "ant000000", "")
+	press("cmd+1", "ant000000", sidebarPageInbox)
+	press("cmd+2", "bee000000", "")
+	press("cmd+1", "ant000000", "")
+	press("cmd+1", "ant000000", sidebarPageInbox)
 }
 
 func TestAgentShortcutsAreRecordedInSettings(t *testing.T) {
@@ -150,4 +231,40 @@ func TestAgentShortcutsAreRecordedInSettings(t *testing.T) {
 	if got := m.shortcutChord("go_to_agent_1"); !sameShortcutChord(got, "cmd+shift+1") {
 		t.Fatalf("go_to_agent_1 = %q, want cmd+shift+1", got)
 	}
+}
+
+// An agent's row is marked only while its window shows it: a page of the
+// sidebar's menu opened over it takes the mark, and going back returns it.
+func TestAgentRowsAreMarkedOnlyWhileShown(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-mark", Name: "Marks", Projects: []string{dirKey("n1", "/w/app")}}}})
+	sw := m.openSpaceWindow("sp-mark")
+	if sw == nil {
+		t.Fatal("openSpaceWindow returned nil")
+	}
+	const ant = "ant000000"
+	m.selectSession(ant)
+	m.spaceWindowSelectSession(sw, ant)
+	check := func(when, main, space string) {
+		t.Helper()
+		got := signal.Untrack(func() [2]string {
+			return [2]string{
+				m.tabInView(m.layout.activeTab(), m.chrome.SidebarPage),
+				m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage),
+			}
+		})
+		if want := [2]string{main, space}; got != want {
+			t.Fatalf("%s: marked %q, want %q", when, got, want)
+		}
+	}
+	check("shown", ant, ant)
+	m.openSidebarPage(sidebarPageInbox)
+	check("a page in the main window", "", ant)
+	signal.Set(sw.sidebarPage, sidebarPageInbox)
+	check("a page in both", "", "")
+	m.clearSidebarPage()
+	check("back in the main window", ant, "")
+	m.openSidebarPage("plugin:gone/main")
+	check("a page whose plugin is gone", ant, "")
 }
