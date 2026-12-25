@@ -36,19 +36,111 @@ func (m *model) setAdaptiveTitles(on bool) {
 	}, func(dst, saved *config.Config) { dst.AdaptiveTitles = saved.AdaptiveTitles }, nil)
 }
 
-func appearanceSettings(m *model) ggui.Widget {
+// themeSettings is the window's colours, and what is drawn behind and over
+// them: background images and shaders.
+func themeSettings(m *model) ggui.Widget {
 	theme := ui.Select(prefField(m, func(p *prefs) *string { return &p.Theme })).
 		BindOptions(ggui.Map(m.Themes, skin.Names)).Format(themeLabel).Name(T("Theme"))
-	corner := ui.Select(prefField(m, func(p *prefs) *string { return &p.UsageCorner })).
-		Options(usageCorners).Format(func(s string) string { return T(usageCornerLabels[s]) }).Name(T("Overlay position")).
-		BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.UsageOverlay }))
-	usageMode := ui.Select(prefField(m, func(p *prefs) *string { return &p.UsageDisplay })).
-		Options(usageDisplays).Format(func(s string) string { return T(usageDisplayLabels[s]) }).Name(T("Limit display")).
-		BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.UsageOverlay }))
-	adaptiveTitles := ggui.Bind(
-		func(read ggui.Read) bool { return read.Get(m.settings.AdaptiveTitles) },
-		func(_ ggui.UI, v bool) { m.setAdaptiveTitles(v) },
+	actions := widget.Row(
+		ui.Button(T("Duplicate"), signal.Action(m.duplicateTheme)).Outline(),
+		ui.Button(T("Delete"), signal.Action(m.deleteTheme)).Outline().BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return skin.IsBuiltin(p.Theme) })),
+		ui.Button(T("Open folder"), signal.Action(openFolder(themesDir))).Ghost(),
+		ui.Button(T("Reload"), signal.Action(m.reloadThemes)).Ghost(),
+	).Gap(6)
+	return page(
+		section(T("Colors"),
+			card(
+				row(T("Theme"), T("System follows the desktop."), widget.Box(theme).Width(fieldWidth)),
+				row(T("Make your own"), T("Start from a copy of this theme, saved as JSON in your themes folder."), actions),
+			),
+			themeEditor(m),
+		),
+		section(T("Background images"),
+			card(backdropRows(m, T("Window"), T("Behind the sidebar and workspace."), windowBackdrop)...),
+			card(backdropRows(m, T("Sessions"), T("Behind each terminal and chat."), sessionBackdrop)...),
+			card(prefSwitch(m, T("Blur behind the terminal"), T("Softens the image, not the text."),
+				func(p *prefs) *bool { return &p.TerminalBackgroundBlur })),
+		),
+		shadersSettings(m),
 	)
+}
+
+// textSettings is the interface's size and fonts, and how its panes stand.
+func textSettings(m *model) ggui.Widget {
+	uiScale := ggui.Bind(
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).UIScale) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.UIScale = int(math.Round(v)); return p.normalized() })
+		},
+	)
+	uiFontOpts := ggui.Derived(func(read ggui.Read) []string {
+		return uiFontOptions(readFonts(m, read), read.Get(m.Prefs).UIFont)
+	}).WithEqual(slices.Equal)
+	uiFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.UIFont })).
+		BindOptions(uiFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("UI font"))
+	codeFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.CodeFont })).
+		BindOptions(monoFonts(m, func(p prefs) string { return p.CodeFont })).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("Code font"))
+	return page(
+		section(T("Text"), card(
+			row(T("UI scale"), "",
+				widget.Row(
+					widget.Box(ui.Slider(uiScale, minUIScale, maxUIScale).Step(5).Name(T("UI scale"))).Width(160),
+					widget.Box(ggui.View(uiScale, func(v float64) ggui.Widget {
+						return muted(widget.Text(Tf("%d%%", int(math.Round(v)))).Size(12.5))
+					})).Width(44),
+					ui.Button(T("Reset"), signal.Action(m.zoomReset)).Ghost().
+						BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.UIScale == defaultUIScale })),
+				).Gap(8).Align(widget.AlignCenter)),
+			row(T("UI font"), "",
+				widget.Row(
+					widget.Box(uiFont).Width(fieldWidth),
+					ui.Button(T("Reload"), signal.Action(m.reloadFonts)).Ghost(),
+				).Gap(6).Align(widget.AlignCenter)),
+			row(T("Code font"), T("Editors, diffs and code blocks. The terminal follows it unless you set its own."),
+				widget.Box(codeFont).Width(fieldWidth)),
+		)),
+		section(T("Layout"), card(
+			prefSwitch(m, T("Glow around the current pane"), "",
+				func(p *prefs) *bool { return &p.PaneGlow }),
+			prefSwitch(m, T("Swap sidebars"), T("Sessions on the right, files and Git on the left."),
+				func(p *prefs) *bool { return &p.SwapSidebars }),
+			prefSwitch(m, T("Always show scrollbars"), "",
+				func(p *prefs) *bool { return &p.AlwaysShowScrollbars }),
+		)),
+	)
+}
+
+// chatSettings is how a conversation shows.
+func chatSettings(m *model) ggui.Widget {
+	size := prefField(m, func(p *prefs) *float64 { return &p.ChatFontSize })
+	width := ggui.Bind(
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).ChatMaxWidth) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.ChatMaxWidth = int(math.Round(v)); return p.normalized() })
+		},
+	)
+	return page(card(
+		row(T("Tool activity"), T("The chat menu changes it for one conversation."),
+			widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(fieldWidth)),
+		prefSwitch(m, T("Compact message box"), T("One line, with the model controls below it."),
+			func(p *prefs) *bool { return &p.CompactChat }),
+		row(T("Chat font size"), "",
+			widget.Row(
+				widget.Box(ui.NumberInput(size).Range(minFontSize, maxFontSize).Step(1).Name(T("Chat font size"))).Width(numberWidth),
+				ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(size, defaultChatFontSize) }).Ghost().
+					BindDisabled(ggui.Map(size, func(v float64) bool { return v == defaultChatFontSize })),
+			).Gap(8).Align(widget.AlignCenter)),
+		row(T("Maximum chat width"), T("In pixels, margins included."),
+			widget.Row(
+				widget.Box(ui.NumberInput(width).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(numberWidth),
+				ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(width, defaultChatMaxWidth) }).Ghost().
+					BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.ChatMaxWidth == defaultChatMaxWidth })),
+			).Gap(8).Align(widget.AlignCenter)),
+	))
+}
+
+// terminalSettings is every terminal's text, cursor and scrollback.
+func terminalSettings(m *model) ggui.Widget {
 	size := prefField(m, func(p *prefs) *float64 { return &p.FontSize })
 	lineHeight := prefField(m, func(p *prefs) *float64 { return &p.LineHeight })
 	scrollback := ggui.Bind(
@@ -57,158 +149,76 @@ func appearanceSettings(m *model) ggui.Widget {
 			turn.Update(m.Prefs, func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() })
 		},
 	)
-	chatSize := prefField(m, func(p *prefs) *float64 { return &p.ChatFontSize })
-	chatWidth := ggui.Bind(
-		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).ChatMaxWidth) },
-		func(turn ggui.UI, v float64) {
-			turn.Update(m.Prefs, func(p prefs) prefs { p.ChatMaxWidth = int(math.Round(v)); return p.normalized() })
-		},
-	)
-	uiScale := ggui.Bind(
-		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).UIScale) },
-		func(turn ggui.UI, v float64) {
-			turn.Update(m.Prefs, func(p prefs) prefs { p.UIScale = int(math.Round(v)); return p.normalized() })
-		},
-	)
-	isDefaultScale := ggui.Map(m.Prefs, func(p prefs) bool { return p.UIScale == defaultUIScale })
-	uiFontOpts := ggui.Derived(func(read ggui.Read) []string {
-		var cat fontCatalog
-		if m.Fonts != nil {
-			cat = read.Get(m.Fonts)
-		}
-		return uiFontOptions(cat, read.Get(m.Prefs).UIFont)
-	}).WithEqual(slices.Equal)
-	monoOpts := func(current func(prefs) string) ggui.Readable[[]string] {
-		return ggui.Derived(func(read ggui.Read) []string {
-			var cat fontCatalog
-			if m.Fonts != nil {
-				cat = read.Get(m.Fonts)
+	font := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.TerminalFont })).
+		BindOptions(monoFonts(m, func(p prefs) string { return p.TerminalFont })).
+		Format(func(name string) string {
+			if strings.TrimSpace(name) == "" {
+				return T("Same as code font")
 			}
-			return monoFontOptions(cat, current(read.Get(m.Prefs)))
-		}).WithEqual(slices.Equal)
-	}
-	uiFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.UIFont })).
-		BindOptions(uiFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("UI font"))
-	codeFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.CodeFont })).
-		BindOptions(monoOpts(func(p prefs) string { return p.CodeFont })).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("Code font"))
-	sameAsCode := func(name string) string {
-		if strings.TrimSpace(name) == "" {
-			return T("Same as code font")
-		}
-		return name
-	}
-	termFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.TerminalFont })).
-		BindOptions(monoOpts(func(p prefs) string { return p.TerminalFont })).Format(sameAsCode).Placeholder(T("Same as code font")).Name(T("Terminal font"))
+			return name
+		}).Placeholder(T("Same as code font")).Name(T("Terminal font"))
 	cursor := ui.Select(prefField(m, func(p *prefs) *string { return &p.CursorStyle })).
 		Options([]string{"block", "bar", "underline"}).
 		Format(func(s string) string { return T(cursorLabels[s]) }).Name(T("Cursor style"))
-	actions := widget.Row(
-		ui.Button(T("Duplicate"), signal.Action(m.duplicateTheme)).Outline(),
-		ui.Button(T("Delete"), signal.Action(m.deleteTheme)).Outline().BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return skin.IsBuiltin(p.Theme) })),
-		ui.Button(T("Open folder"), signal.Action(openFolder(themesDir))).Ghost(),
-		ui.Button(T("Reload"), signal.Action(m.reloadThemes)).Ghost(),
-	).Gap(6)
-	return widePage(T("Appearance"), T("The window's theme, terminal, panes and background images."),
-		section(T("Theme"),
-			card(
-				row(T("Theme"), T("System follows the desktop's light or dark appearance."), widget.Box(theme).Width(200)),
-				stackedRow(T("Your themes"), T("A theme of your own starts as a copy of another and keeps its colours in the themes folder, as JSON you can edit or share."), actions),
-			),
-			themeEditor(m),
-		),
-		section(T("Interface"),
-			card(
-				row(T("UI scale"), Tf("Scale the entire interface from %d%% to %d%%, or use the zoom shortcuts.", minUIScale, maxUIScale),
-					widget.Row(
-						widget.Box(ui.Slider(uiScale, minUIScale, maxUIScale).Step(5).Name(T("UI scale"))).Width(160),
-						widget.Box(ggui.View(uiScale, func(v float64) ggui.Widget {
-							return muted(widget.Text(Tf("%d%%", int(math.Round(v)))).Size(12.5))
-						})).Width(44),
-						ui.Button(T("Reset"), signal.Action(m.zoomReset)).Ghost().BindDisabled(isDefaultScale),
-					).Gap(8).Align(widget.AlignCenter)),
-				row(T("Compact chat"), T("Start with a single-line message box and show model controls below it."),
-					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
-				row(T("Auto-refresh session titles"), T("Rename sessions as their topic changes, in every space. Names you choose yourself are kept."),
-					ui.Switch(adaptiveTitles, "").Name(T("Auto-refresh session titles"))),
-				row(T("Tool activity"), T("Choose how much tool activity appears in chat. Change it temporarily from the chat menu."),
-					widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(200)),
-				row(T("Chat font size"), T("Base text size for conversations and the message box, before UI scaling."),
-					widget.Row(
-						widget.Box(ui.NumberInput(chatSize).Range(minFontSize, maxFontSize).Step(1).Name(T("Chat font size"))).Width(140),
-						ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(chatSize, defaultChatFontSize) }).Ghost().
-							BindDisabled(ggui.Map(chatSize, func(v float64) bool { return v == defaultChatFontSize })),
-					).Gap(8).Align(widget.AlignCenter)),
-				row(T("Maximum chat width"), T("Limit the width of the conversation and message box in pixels, including side margins."),
-					widget.Row(
-						widget.Box(ui.NumberInput(chatWidth).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(140),
-						ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(chatWidth, defaultChatMaxWidth) }).Ghost().
-							BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.ChatMaxWidth == defaultChatMaxWidth })),
-					).Gap(8).Align(widget.AlignCenter)),
-				row(T("Always show scrollbars"), T("Keep scrollbars visible after scrolling stops."),
-					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AlwaysShowScrollbars }), "").Name(T("Always show scrollbars"))),
-				row(T("UI font"), T("Font family for the interface. System default uses the platform's interface font."),
-					widget.Row(
-						widget.Box(uiFont).Width(220),
-						ui.Button(T("Reload"), signal.Action(m.reloadFonts)).Ghost(),
-					).Gap(6).Align(widget.AlignCenter)),
-				row(T("Code font"), T("Monospaced font for code editors, diffs, code blocks and what tools print. System default uses the platform's monospaced font."),
-					widget.Box(codeFont).Width(220)),
-			),
-		),
-		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
-			section(T("Panes"),
-				card(
-					row(T("Glow round the current pane"), T("A faint glow of the accent round the edge of the pane you are in, under its tabs, to tell it at a glance among split panes."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.PaneGlow }), "").Name(T("Glow round the current pane"))),
-					row(T("Swap sidebars"), T("Move the sessions sidebar to the right and the panel with Files, Agents, and Source Control to the left in the standard workspace layout."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.SwapSidebars }), "").Name(T("Swap sidebars"))),
-				),
-			),
-			section(T("Agent usage"),
-				card(
-					row(T("Show usage overlay"), T("Float an agent session's context and its account's 5-hour and weekly limits over its terminal and chat, for agents that report them."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.UsageOverlay }), "").Name(T("Show usage overlay"))),
-					row(T("Overlay position"), T("The corner of the session the overlay sits in."), widget.Box(corner).Width(160)),
-					row(T("Limit display"), T("Show account limits as percentage used or remaining."), widget.Box(usageMode).Width(160)),
-					row(T("Auto-refresh account quotas"), T("Fetch account quotas automatically when connected and every 3 minutes while Account usage & quotas is open."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AccountUsageAutoRefresh }), "").Name(T("Auto-refresh account quotas"))),
-				),
-			),
-		),
-		section(T("Terminal"),
-			responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
-				card(
-					row(T("Terminal font"), T("Monospaced font for terminals. Same as code font follows the code font."),
-						widget.Box(termFont).Width(220)),
-					row(T("Font size"), T("In points, for every terminal."),
-						widget.Box(ui.NumberInput(size).Range(minFontSize, maxFontSize).Step(1).Name(T("Font size"))).Width(120)),
-					row(T("Line height"), T("Space between rows, as a multiple of the font size."),
-						widget.Row(
-							widget.Box(ui.Slider(lineHeight, minLineHeight, maxLineHeight).Step(0.05).Name(T("Line height"))).Width(160),
-							widget.Box(widget.Textf("%.2f×", lineHeight).Size(12.5).Color(skin.Muted)).Width(44),
-						).Gap(10)),
-					row(T("Scrollback"), T("Lines each terminal keeps above the screen."),
-						widget.Box(ui.NumberInput(scrollback).Range(minScrollback, maxScrollback).Step(1000).Name(T("Scrollback"))).Width(140)),
-				),
-				card(
-					row(T("Cursor style"), T("The shape shown until a program asks for its own."), widget.Box(cursor).Width(160)),
-					row(T("Cursor blink"), "", ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CursorBlink }), "").Name(T("Cursor blink"))),
-					row(T("Copy on select"), T("Put selected text on the clipboard as soon as the drag ends."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CopyOnSelect }), "").Name(T("Copy on select"))),
-					row(T("Terminal background blur"), T("Softens the session background image behind the terminal. Terminal text and chat stay sharp."),
-						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.TerminalBackgroundBlur }), "").Name(T("Terminal background blur"))),
-				),
-			),
-		),
-		section(T("Background"),
-			responsiveGrid(1140, 2, settingsColumnGap, sectionGap,
-				card(backdropRows(m, T("Window"), T("Apply an image to the sidebar and workspace. Enable Overlay to draw it over the interface."), windowBackdrop)...),
-				card(backdropRows(m, T("Sessions"), T("Apply an image to each terminal and chat. Enable Overlay to draw it over the text."), sessionBackdrop)...),
-			),
-		),
-		shadersSettings(m),
-		botAvatarSettings(m),
+	return page(
+		section(T("Text"), card(
+			row(T("Terminal font"), "",
+				widget.Box(font).Width(fieldWidth)),
+			row(T("Font size"), "",
+				widget.Box(ui.NumberInput(size).Range(minFontSize, maxFontSize).Step(1).Name(T("Font size"))).Width(numberWidth)),
+			row(T("Line height"), "",
+				widget.Row(
+					widget.Box(ui.Slider(lineHeight, minLineHeight, maxLineHeight).Step(0.05).Name(T("Line height"))).Width(160),
+					widget.Box(widget.Textf("%.2f×", lineHeight).Size(12.5).Color(skin.Muted)).Width(44),
+				).Gap(10)),
+		)),
+		section(T("Behavior"), card(
+			row(T("Cursor style"), T("Until a program asks for its own."), widget.Box(cursor).Width(fieldWidth)),
+			prefSwitch(m, T("Cursor blink"), "", func(p *prefs) *bool { return &p.CursorBlink }),
+			prefSwitch(m, T("Copy on select"), "",
+				func(p *prefs) *bool { return &p.CopyOnSelect }),
+			row(T("Scrollback"), T("Lines kept above the screen."),
+				widget.Box(ui.NumberInput(scrollback).Range(minScrollback, maxScrollback).Step(1000).Name(T("Scrollback"))).Width(numberWidth)),
+		)),
 	)
+}
+
+// usageSettings is how a session's context and its account's limits show.
+func usageSettings(m *model) ggui.Widget {
+	on := ggui.Map(m.Prefs, func(p prefs) bool { return p.UsageOverlay })
+	off := ggui.Not(on)
+	corner := ui.Select(prefField(m, func(p *prefs) *string { return &p.UsageCorner })).
+		Options(usageCorners).Format(func(s string) string { return T(usageCornerLabels[s]) }).Name(T("Corner")).
+		BindDisabled(off)
+	limits := ui.Select(prefField(m, func(p *prefs) *string { return &p.UsageDisplay })).
+		Options(usageDisplays).Format(func(s string) string { return T(usageDisplayLabels[s]) }).Name(T("Show limits as")).
+		BindDisabled(off)
+	return page(card(
+		prefSwitch(m, T("Show usage over the session"), T("Context left, and the account's 5-hour and weekly limits."),
+			func(p *prefs) *bool { return &p.UsageOverlay }),
+		rowsUnder(on,
+			row(T("Corner"), "", widget.Box(corner).Width(fieldWidth)),
+			row(T("Show limits as"), "", widget.Box(limits).Width(fieldWidth)),
+		),
+		prefSwitch(m, T("Refresh account quotas automatically"), T("Every 3 minutes while the quotas are open."),
+			func(p *prefs) *bool { return &p.AccountUsageAutoRefresh }),
+	))
+}
+
+// readFonts is the installed fonts, or none before they are read.
+func readFonts(m *model, read ggui.Read) fontCatalog {
+	if m.Fonts == nil {
+		return fontCatalog{}
+	}
+	return read.Get(m.Fonts)
+}
+
+// monoFonts is the monospaced fonts to choose from, current's choice among
+// them.
+func monoFonts(m *model, current func(prefs) string) ggui.Readable[[]string] {
+	return ggui.Derived(func(read ggui.Read) []string {
+		return monoFontOptions(readFonts(m, read), current(read.Get(m.Prefs)))
+	}).WithEqual(slices.Equal)
 }
 
 // themeLabel names a theme: the app's own in the window's language, the
@@ -241,7 +251,7 @@ func themeEditor(m *model) ggui.Widget {
 				rows = nil
 			}
 		}
-		return ggui.Provide(settingsGutterKey, float64(0), widget.Column(groups...).Gap(20).Stretch())
+		return widget.Column(groups...).Gap(20).Stretch()
 	})
 }
 
@@ -425,8 +435,8 @@ func backdropPlacement(m *model, slot backdropSlot) ggui.Widget {
 	}
 	opacity := prefField(m, func(p *prefs) *float64 { return &slot.of(p).Opacity })
 	enabled := prefField(m, func(p *prefs) *bool { return &slot.of(p).Overlay.Enabled })
-	fit := ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &slot.of(p).Fit })).
-		Options(backdropFits).Format(func(s string) string { return T(backdropFitLabels[s]) }).Name(T("Fit"))
+	fit := segmented(ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &slot.of(p).Fit })).
+		Options(backdropFits).Format(func(s string) string { return T(backdropFitLabels[s]) }).Name(T("Fit")))
 	// Reset puts all but the image back as a new one starts.
 	reset := ui.Button(T("Reset"), func(turn ggui.UI) {
 		turn.Update(m.Prefs, func(p prefs) prefs {

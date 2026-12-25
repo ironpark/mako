@@ -362,7 +362,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 		t.Fatalf("daemon log tailed while on workspace: %v", logs)
 	}
 
-	m.openSettings("daemon")
+	m.openSettings("computer")
 	p.Frame()
 	probeUntil(t, p, "daemon log loaded in Settings", func() bool {
 		logs := signal.Peek(m.settings.DaemonLog)
@@ -423,6 +423,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			m := newModel(config.Default(), "")
 			addr := m.externalAddr()
 			signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: addr})
+			signal.Set(m.settings.HostNote, "Saved.")
 			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local"}})
 			node := "peer"
 			if tc.live {
@@ -445,7 +446,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
 
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				return widget.Stack(daemonSettings(m), confirmDialog(m))
+				return widget.Stack(widget.Column(computerSettings(m), saveBar(m)).Stretch(), confirmDialog(m))
 			}, ggui.Sz(1200, 1600))
 			defer p.Close()
 			m.post = p.Post
@@ -560,7 +561,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	}
 
 	// Opening Settings ▸ Daemon tails makod.log as its dialog opens.
-	m.openSettings("daemon")
+	m.openSettings("computer")
 	probeUntil(t, p, "daemon log watched", func() bool { return m.daemonLog.viewers.Load() == 1 })
 	probeUntil(t, p, "initial daemon log tail", func() bool {
 		return slices.Equal(signal.Peek(m.settings.DaemonLog), []string{"first line"})
@@ -606,7 +607,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	}
 
 	// Switching to a non-default socket while viewing clears DaemonLog once.
-	m.openSettings("daemon")
+	m.openSettings("computer")
 	p.Frame()
 	probeUntil(t, p, "reopened daemon log tail", func() bool {
 		return slices.Equal(signal.Peek(m.settings.DaemonLog), []string{"first line", "second line", "third line"})
@@ -657,7 +658,7 @@ func TestDaemonLogInitialEmptyAndNonDefaultSocketSkipPost(t *testing.T) {
 			defer m.shutdown()
 			p.Frame()
 
-			m.openSettings("daemon")
+			m.openSettings("computer")
 			p.Frame()
 			done := make(chan struct{})
 			go func() {

@@ -54,7 +54,7 @@ export default {
 };
 ```
 
-Grant the requested permissions in Settings ▸ Plugins or with
+Grant the requested permissions in Settings ▸ Add-ons or with
 `mako plugins grant <id>`, then open the block from Settings or the palette.
 The daemon reloads the folder after edits. Use `mako plugins inspect <id>`
 or append `--json` to examine the plugin. For bundled development,

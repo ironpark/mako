@@ -51,7 +51,7 @@ func TestProviderSettingsRendersAllProvidersAndLightweightTextModelCard(t *testi
 
 	sem := p.Semantics().String()
 	for _, want := range []string{
-		T("Lightweight text model"),
+		T("Writing model"),
 		T("Session prompts and diffs are sent to this model when enabled. Strictly node-local; never synced to peers."),
 		"OpenRouter", "TypeSafe AI", "OpenAI", "Google AI Studio", "Anthropic",
 		"OPENROUTER_API_KEY", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY",

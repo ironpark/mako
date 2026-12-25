@@ -28,7 +28,7 @@ and opens a session's conversation and its terminal.
   key in. **Ask to join** in the app's list of computers sends the request,
   which mako's window on that computer, or `mako allow <node>`, allows.
   Or **Scan QR code** reads the pairing code the computer shows in
-  Settings ▸ Access ▸ Pairing (or `mako pair` prints): the computer lets
+  Settings ▸ Your devices ▸ Phones (or `mako pair` prints): the computer lets
   the phone in at once, and the phone keeps its address.
   The phone lets no one in: nothing on the mesh can run anything on it.
 - **Chat on the phone.** Subagents start folded into one compact row showing

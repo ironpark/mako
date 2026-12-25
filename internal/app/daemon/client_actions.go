@@ -466,7 +466,7 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 		}
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeRemoteControlDisabled,
-			Message: fmt.Sprintf("remote control is disabled on client %s (enable Allow remote control in Settings ▸ General)", label),
+			Message: fmt.Sprintf("remote control is disabled on client %s (enable Allow remote control in Settings ▸ Permissions)", label),
 			Args:    []string{snap.GetClientId()},
 		}
 	}
