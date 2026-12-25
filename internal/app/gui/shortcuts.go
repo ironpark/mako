@@ -901,6 +901,11 @@ func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLook
 		if isModifierKey(ev.Key) {
 			return st.engine.HasPending() || st.engine.InExclusiveMode()
 		}
+		if owner == "" {
+			// Typing on where the keyboard is, the user no longer waits for
+			// the right panel to take it.
+			m.layout.panelFocus = nil
+		}
 		// Any earlier single-press text marker in this frame had no trailing
 		// KeyText once the next physical KeyPress arrives.
 		st.suppressNextText = false
@@ -1308,7 +1313,7 @@ func (m *model) shortcutAction(id string) func() {
 	case "toggle_sidebar":
 		return func() { signal.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
-		return func() { signal.Toggle(m.chrome.DetailsOpen) }
+		return m.toggleDetailsByKey
 	case "toggle_pane_zoom":
 		return m.toggleCurrentPaneZoom
 	case "open_settings":

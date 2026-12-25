@@ -282,6 +282,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 			}
 			return arrange(blockView{Body: asidePanelView(v.m, name)})
 		})
+		child = surface.Widget(&panelKeys{m: v.m, child: child})
 	}
 	var limit ggui.Readable[float64] = ggui.Const(float64(ggui.Unbounded))
 	if !vertical && n.Collapsible && (n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode) {
