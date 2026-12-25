@@ -9,6 +9,7 @@ import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.WorkspaceView
 import dev.ironpark.mako.workspace.folderName
 import dev.ironpark.mako.workspace.lookOf
+import dev.ironpark.mako.workspace.sessionKey
 
 /** What the home screen groups the sessions by; within a group, the latest first. */
 internal enum class Grouping { Computer, Status, Project, Time }
@@ -232,12 +233,12 @@ internal fun WorkspaceView.defaultSpaceIndex(): Int =
 
 /**
  * The index of the space the section of key, whose repositories owners
- * hold, is in (placeOf): the first it was moved to, else the first that
+ * hold, is in (workspace.Placement.Section): the first it was moved to, else the first that
  * holds one of its owners and did not leave it out, else the default.
  */
 internal fun WorkspaceView.placeOf(key: String, owners: List<String>): Int {
     spaces.forEachIndexed { i, sp -> if (key in sp.projects) return i + 1 }
-    spaces.forEachIndexed { i, sp -> if (key !in sp.hidden && owners.any { it in sp.owners }) return i + 1 }
+    spaces.forEachIndexed { i, sp -> if (key !in sp.hidden && owners.any { o -> sp.owners.any { it.equals(o, ignoreCase = true) } }) return i + 1 }
     return defaultSpaceIndex()
 }
 
@@ -258,12 +259,32 @@ internal class SessionWorkspace(val view: WorkspaceView, sessions: List<SessionI
     val sections: List<Section> = sections(sessions, view)
     private val sectionOf: Map<String, Section> = sections.flatMap { sec -> sec.sessions.map { it.id to sec } }.toMap()
 
-    /** Whether space i shows session s: every session's shows every one, the others the sections placed in them. */
-    fun inSpace(s: SessionInfo, i: Int): Boolean {
-        if (i !in 1..view.spaces.size) return true
-        val sec = sectionOf[s.id] ?: return true
-        return view.placeOf(sec.key, sec.owners) == i
+    private val homes: Map<String, Int> = sections.associate { it.key to view.placeOf(it.key, it.owners) }
+
+    // Which space keeps a session apart from its section, and which session spawned another, both by sessionKey.
+    private val kept: Map<String, Int> = buildMap {
+        view.spaces.forEachIndexed { i, sp -> sp.sessions.forEach { if (it !in this) put(it, i + 1) } }
     }
+    private val parents: Map<String, String> = sessions.filter { it.parentSessionId.isNotEmpty() }
+        .associate { sessionKey(it.nodeId, it.id) to sessionKey(it.parentNodeId.ifEmpty { it.nodeId }, it.parentSessionId) }
+
+    /**
+     * The index of the space that lists session s (workspace.KeptSessions):
+     * the one that keeps it or the nearest of those that spawned it, else
+     * its section's; 0 with none.
+     */
+    fun spaceOf(s: SessionInfo): Int {
+        val seen = mutableSetOf<String>()
+        var key: String? = sessionKey(s.nodeId, s.id)
+        while (key != null && seen.add(key)) {
+            kept[key]?.let { return it }
+            key = parents[key]
+        }
+        return sectionOf[s.id]?.let { homes.getValue(it.key) } ?: 0
+    }
+
+    /** Whether space i shows session s: every session's shows every one, the others those listed in them. */
+    fun inSpace(s: SessionInfo, i: Int): Boolean = i !in 1..view.spaces.size || spaceOf(s).let { it == 0 || it == i }
 
     /**
      * sessions grouped by, as [groupSessions] does, but with the sessions

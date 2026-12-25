@@ -763,6 +763,128 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
     bitField0_ = (bitField0_ & ~0x00000020);
   }
 
+  public static final int SESSIONS_FIELD_NUMBER = 11;
+  private static final class SessionsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, dev.ironpark.mako.v2.ElementMeta> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, dev.ironpark.mako.v2.ElementMeta>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.MESSAGE,
+                dev.ironpark.mako.v2.ElementMeta.getDefaultInstance());
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, dev.ironpark.mako.v2.ElementMeta> sessions_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetSessions() {
+    return sessions_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetMutableSessions() {
+    if (!sessions_.isMutable()) {
+      sessions_ = sessions_.mutableCopy();
+    }
+    return sessions_;
+  }
+  @java.lang.Override
+
+  public int getSessionsCount() {
+    return internalGetSessions().size();
+  }
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsSessions(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetSessions().containsKey(key);
+  }
+  /**
+   * Use {@link #getSessionsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getSessions() {
+    return getSessionsMap();
+  }
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getSessionsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetSessions());
+  }
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getSessionsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetSessions();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  @java.lang.Override
+
+  public dev.ironpark.mako.v2.ElementMeta getSessionsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetSessions();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  private java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getMutableSessionsMap() {
+    return internalGetMutableSessions();
+  }
+
   public static dev.ironpark.mako.v2.SpaceEntry parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1652,6 +1774,141 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
       return this;
     }
 
+    @java.lang.Override
+
+    public int getSessionsCount() {
+      return instance.getSessionsMap().size();
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsSessions(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getSessionsMap().containsKey(key);
+    }
+
+    public Builder clearSessions() {
+      copyOnWrite();
+      instance.getMutableSessionsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+
+    public Builder removeSessions(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableSessionsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getSessionsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getSessions() {
+      return getSessionsMap();
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getSessionsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getSessionsMap());
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getSessionsOrDefault(
+        java.lang.String key,
+        /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getSessionsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    @java.lang.Override
+
+    public dev.ironpark.mako.v2.ElementMeta getSessionsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getSessionsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    public Builder putSessions(
+        java.lang.String key,
+        dev.ironpark.mako.v2.ElementMeta value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableSessionsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+     * project is in
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+     */
+    public Builder putAllSessions(
+        java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> values) {
+      copyOnWrite();
+      instance.getMutableSessionsMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SpaceEntry)
   }
   @java.lang.Override
@@ -1682,11 +1939,13 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
             HiddenDefaultEntryHolder.defaultEntry,
             "color_",
             "layout_",
+            "sessions_",
+            SessionsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\n\u0000\u0001\u0001\n\n\u0003\u0000\u0000\u0001\u0208\u0002\u1009\u0000\u0003" +
-              "\u1009\u0001\u0004\u1009\u0002\u0005\u1009\u0003\u00062\u00072\b2\t\u1009\u0004\n" +
-              "\u1009\u0005";
+              "\u0000\u000b\u0000\u0001\u0001\u000b\u000b\u0004\u0000\u0000\u0001\u0208\u0002\u1009" +
+              "\u0000\u0003\u1009\u0001\u0004\u1009\u0002\u0005\u1009\u0003\u00062\u00072\b2\t\u1009" +
+              "\u0004\n\u1009\u0005\u000b2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

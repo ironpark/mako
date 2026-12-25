@@ -441,6 +441,17 @@ refers to one that does not show is kept, and left out by readers. A
 list's order is its entries' `rank`s, fractional indices compared as
 strings, then their IDs.
 
+**Where sessions show.** A project, or a repository or folder the sidebar
+groups itself, is in the first space whose `projects` hold it, else the
+first whose `owners` hold one of its repositories' and whose `hidden` does
+not, else in `default_space`, or the first with none. Its sessions show
+there too, but for those a space keeps in its `sessions`, by `node_id`, a
+NUL and the session's ID: such a session, and those it spawned that no
+space keeps, shows in the first space that keeps it, whichever its project
+is in. A front-end drops an entry once its session is gone for good. An
+older build leaves `sessions` alone and shows them with their project.
+`internal/wire/workspace/placement.go` is this rule, for every front-end.
+
 **Edits.** Only a daemon stamps: a front-end sends `workspace` with a delta
 in `state`, a `WorkspaceState` holding only what it changed, and the daemon
 stamps every clock in it with one tick of its own clock, whatever the

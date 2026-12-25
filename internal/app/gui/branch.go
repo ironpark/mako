@@ -142,18 +142,16 @@ func buildBranchSessionRequest(nodeID, sourceSessionID string, st *branchDialogS
 // openBranchedSession opens a newly branched session and coordinates its
 // initial composer draft with sessionhost so local fallback seeding never
 // clobbers a host-seeded draft, remote edits, or local typing.
-func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, fallbackDraft string) {
+func (m *model) openBranchedSession(o origin, newInfo *protocol.SessionInfo, seededDraft, fallbackDraft string) {
 	newID := newInfo.GetId()
 	if newID == "" {
 		return
 	}
-	m.noteRepoHooks(newInfo)
-	m.noteOpenedSession(newInfo)
-	m.sessions.appendIfMissing(newInfo)
+	m.opened(o, newInfo)
 	// Select the session first so showContext/showLayout inserts newID into the
 	// active layout before we populate ChatModes and chatState (otherwise
 	// forgetClosedTabs during a project-context switch would discard them).
-	m.selectSession(newID)
+	m.showOpened(o, newInfo)
 	m.setChatMode(newID, true)
 	state := m.chatState(newID)
 	h := &state.host
@@ -186,6 +184,8 @@ func (m *model) submitBranchSession() {
 	targetAgent, targetProfile := agentspec.SplitTarget(target)
 	req := buildBranchSessionRequest(m.remoteID(info.GetNodeId()), id, st, targetAgent, targetProfile)
 	promptFallback := st.PromptText
+	o := m.originFrom(id)
+	o.window = m.dialogOwnerForSpace(signal.Peek(st.WindowID))
 	signal.Set(st.Err, "")
 	signal.Set(st.Branching, true)
 
@@ -205,7 +205,7 @@ func (m *model) submitBranchSession() {
 		}
 		signal.Set(st.Open, false)
 		if res.GetSession() != nil {
-			m.openBranchedSession(res.GetSession(), res.GetDraftPrompt(), promptFallback)
+			m.openBranchedSession(o, res.GetSession(), res.GetDraftPrompt(), promptFallback)
 		}
 	})
 }

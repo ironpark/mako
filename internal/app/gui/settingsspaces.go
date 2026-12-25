@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // Settings ▸ Spaces: a board of the spaces, a column each, holding their
@@ -181,9 +182,10 @@ func (b *spaceBoard) add(keys []string) {
 	if len(keys) == 0 {
 		return
 	}
+	back := m.undoMove(before, keys)
 	undo := func() {
+		back()
 		m.updateSpaces(func(spaces []space) []space {
-			spaces = restoreSections(spaces, before, keys)
 			return slices.DeleteFunc(spaces, func(s space) bool { return s.ID == sp.ID })
 		})
 	}
@@ -323,7 +325,7 @@ func placedBecause(sp space, sec spaceSection, why sectionReason) string {
 	case shownByOwner:
 		var by []string
 		for _, o := range sec.Owners {
-			if hasOwner(sp.Owners, o) {
+			if shared.HasOwner(sp.Owners, o) {
 				name, _ := ownerName(o)
 				by = append(by, name)
 			}

@@ -44,6 +44,9 @@ message SpaceEntry {
   map<string, ElementMeta> hidden = 8;   // project ID -> explicitly hidden
   StringReg color = 9;                // among the look colours, by name
   StringReg layout = 10;              // name of the window layout it uses; "" for the default
+  // node_id + "\x00" + session ID -> kept in the space, whichever its
+  // project is in
+  map<string, ElementMeta> sessions = 11;
 }
 
 // ProjectRootEntry is one repository or folder root inside a project.

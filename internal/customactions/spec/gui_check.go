@@ -57,6 +57,7 @@ type strictGUISpace struct {
 	Owners   []string `json:"owners,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Hidden   []string `json:"hidden,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
 	Layout   string   `json:"layout,omitempty"`
 }
 

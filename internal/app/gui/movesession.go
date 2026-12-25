@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"image/color"
 	"slices"
@@ -31,14 +32,22 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	if dir == "" {
 		dir = s.GetProject()
 	}
+	windowID := m.windowOwnerForSession(id)
+	set := m.spacesNow()
+	o := origin{window: m.dialogOwnerForSpace(windowID), shown: set.spaceID(set.Space)}
+	o.space = cmp.Or(o.window, o.shown)
+	if o.space == allSpaceID { // which keeps none: it goes where g is
+		home, _ := set.placeOf(g.Key, groupOwners(g))
+		o.space = set.spaceID(home)
+	}
 	if s.GetNodeId() == g.NodeID && s.GetProject() == dir {
+		m.moveTo(o.space, nil, []*protocol.SessionInfo{s}) // from another space
 		return
 	}
 	if s.GetNodeId() != g.NodeID || s.GetAgent() == agentspec.ShellName {
-		m.launch(agentspec.Target(s.GetAgent(), s.GetProfile()), g.NodeID, dir)
+		m.startSessionFrom(o, newSession{Agent: agentspec.Target(s.GetAgent(), s.GetProfile()), NodeID: g.NodeID, Project: dir}, outgoing{})
 		return
 	}
-	windowID := m.windowOwnerForSession(id)
 	fail := func(why string) {
 		m.toastIn(windowID, ui.Toast(Tf("Could not move %s", sessionLabel(s)), why).Destructive())
 	}
@@ -66,7 +75,12 @@ func (m *model) moveSession(id string, g sessionGroup) {
 			fail(nodeErr(err))
 			return
 		}
+		from := m.whereabouts().of(s)
 		m.showSwitchedSession(id, res)
+		if now, ok := m.session(id); ok {
+			m.moveTo(o.space, nil, []*protocol.SessionInfo{now})
+			m.moveSessionTab(now, from, m.whereabouts().of(now))
+		}
 		detail := ""
 		if h := res.GetHandoff(); h != nil {
 			detail = handoffDetail(h)

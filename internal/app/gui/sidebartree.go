@@ -279,7 +279,8 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 		return scopeKey{}, false
 	}
 	p := m.spacesNow()
-	groups := p.spaceGroups(spaceIdx, groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, p.Projects, p.Names))
+	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
+	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(spaceIdx, all)
 	return m.tabScopeInGroups(id, p.Projects, groups)
 }
 
@@ -331,7 +332,8 @@ func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 // spaceSectionsOf is spaceSections of sessions in place of those known.
 func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.SessionInfo) []sessionGroup {
 	p := m.spaces()
-	return p.spaceGroups(i, groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names))
+	all := groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
+	return whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all)
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list
@@ -605,7 +607,11 @@ func ownerHeading(m *model, o ownerSection) ggui.Widget {
 	}
 	head := treeHeading(icon(ownerGlyph(host)).Size(14), name, end)
 	return ui.ContextMenuFunc(head, func() []ui.MenuEntry {
-		return append(ownerMenu(m, o, name), ownerSpaceItems(m, o, name)...)
+		items, spaces := ownerMenu(m, o, name), ownerSpaceItems(m, o, name)
+		if len(items) == 0 {
+			spaces = spaces[1:] // no separator over the first
+		}
+		return append(items, spaces...)
 	}).Name(Tf("%s actions", name))
 }
 

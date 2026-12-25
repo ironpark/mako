@@ -65,7 +65,7 @@ class ProjectsTest {
 
     @Test fun homeSearchRespectsSpaceAndKeepsTheWholeProjectWhenATabMatches() {
         val projects = index()
-        val work = projects.filter { it.inSpace(1) }
+        val work = projects.mapNotNull { it.inSpace(1) }
         assertTrue(searchHome(work, "blog").isEmpty())
         val hit = searchHome(work, "  /WEB/src   Shop ").single()
         assertEquals("w2", hit.session?.id)
@@ -93,6 +93,19 @@ class ProjectsTest {
         assertEquals(emptyList<SessionInfo>(), empty.sessions)
         assertEquals(listOf("n2"), empty.nodes)
         assertEquals(listOf(Folder("n2", "/r")), empty.folders)
+    }
+
+    @Test fun aKeptSessionIsListedInItsSpaceAlone() {
+        val kept = workspace.toBuilder().putSpaces("home", space("home", rank = "b", name = "Home")
+            .putOwners("github.com/me", added()).putSessions("n1\u0000w1", added()).build()).build().view()
+        val items = index(kept)
+        fun shop(space: Int) = homeProjects(items, space).singleOrNull { it.label == "Shop" }?.sessions?.map { it.id }
+        assertEquals(listOf("a1", "w1", "w2"), shop(0))
+        assertEquals(listOf("a1", "w2"), shop(1))
+        assertEquals(listOf("w1"), shop(2))
+        // The project itself is still Work's, and Home's own are there whole.
+        assertEquals(listOf("My blog", "notes", "recipes", "Shop"), homeProjects(items, 2).map { it.label })
+        assertNull(items.single { it.label == "My blog" }.inSpace(1))
     }
 
     @Test fun withoutAWorkspaceTheFoldersAreTheProjects() {

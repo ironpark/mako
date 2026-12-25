@@ -1,7 +1,7 @@
 package gui
 
 import (
-	"slices"
+	"sync"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -29,42 +29,31 @@ func (m *model) resetExternalTabAdoption() {
 }
 
 // externalSessionLayoutKey returns the workspace layout key where an externally
-// created session s belongs.
-func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, sessions []*protocol.SessionInfo) string {
+// created session s belongs, w being where the sessions are.
+func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, w whereabouts) string {
 	set := m.spacesNow()
 	sec := sectionID(set.Projects, s)
 	if sec == "" {
 		return ""
 	}
-	var owners []string
-	if o := s.GetOwner(); o != "" {
-		owners = append(owners, o)
-	}
-	for _, other := range sessions {
-		if o := other.GetOwner(); o != "" && sectionID(set.Projects, other) == sec && !slices.Contains(owners, o) {
-			owners = append(owners, o)
-		}
-	}
+	at := w.of(s)
 	ctx := projectContext(sec)
 	if set.Space == allSpace && len(set.Spaces) > 0 {
 		allKey := layoutKey(allSpaceID, ctx)
 		if m.ws.layoutKey == allKey || m.ws.layouts[allKey] != nil {
 			return allKey
 		}
-		idx, _ := set.placeOf(sec, owners)
-		owningSpaceID := set.spaceID(idx)
+		owningSpaceID := set.spaceID(at)
 		owningKey := layoutKey(owningSpaceID, ctx)
 		if m.layout.spaceWindow(owningSpaceID) != nil || m.ws.layouts[owningKey] != nil {
 			return owningKey
 		}
 		return allKey
 	}
-	spaceID := set.spaceID(set.Space)
-	if !set.showsSection(set.Space, sec, owners) {
-		idx, _ := set.placeOf(sec, owners)
-		spaceID = set.spaceID(idx)
+	if set.Space == allSpace {
+		at = allSpace
 	}
-	return layoutKey(spaceID, ctx)
+	return layoutKey(set.spaceID(at), ctx)
 }
 
 // adoptExternalSessions adds newly discovered externally-created top-level
@@ -98,6 +87,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 	byKey := map[string][]*protocol.SessionInfo{}
 	canCheckWorkspace := m.ws != nil && m.ws.state != nil && !m.ws.giving
 
+	where := sync.OnceValue(func() whereabouts { return m.whereaboutsOf(sessions) })
 	for _, s := range sessions {
 		id := s.GetId()
 		if id == "" || openTabs[id] {
@@ -113,7 +103,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 			continue
 		}
 		nodeID := s.GetNodeId()
-		key := m.externalSessionLayoutKey(s, sessions)
+		key := m.externalSessionLayoutKey(s, where())
 		if key == "" {
 			continue
 		}

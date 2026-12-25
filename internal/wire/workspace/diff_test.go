@@ -284,7 +284,7 @@ func TestWhatIsCreatedAgainIsAsTheWindowHasIt(t *testing.T) {
 	random := func() []byte {
 		var spaces []docSpace
 		for _, id := range some([]string{"a", "b"}) {
-			spaces = append(spaces, docSpace{ID: id, Name: id, Owners: some([]string{"o1", "o2"}), Projects: some([]string{"x", "y", "z"}), Hidden: some([]string{"x", "y"})})
+			spaces = append(spaces, docSpace{ID: id, Name: id, Owners: some([]string{"o1", "o2"}), Projects: some([]string{"x", "y", "z"}), Hidden: some([]string{"x", "y"}), Sessions: some([]string{SessionKey("n", "s1"), SessionKey("n", "s2")})})
 		}
 		var projects []docProject
 		for _, id := range some([]string{"p", "q"}) {
@@ -422,4 +422,35 @@ func TestRecreatedProjectClearsStaleHiddenAfterInferredMove(t *testing.T) {
 	if got := SpaceHidden(n.st, n.st.GetSpaces()["a"]); len(got) != 0 {
 		t.Fatalf("stale a.Hidden remained: %v", got)
 	}
+}
+
+// A space created again keeps the sessions the window has it keep, and not
+// those that went to another space while it was deleted.
+func TestASpaceCreatedAgainKeepsWhatTheWindowSays(t *testing.T) {
+	n := newNode("n", realTime, true)
+	s1, s2 := SessionKey("n", "s1"), SessionKey("n", "s2")
+	give := func(spaces ...docSpace) {
+		t.Helper()
+		next := docOf(spaces, nil, nil)
+		delta, err := Diff(n.st, View(n.st), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+		if got := View(n.st); string(got) != string(next) {
+			t.Fatalf("the view is\n%s\nnot\n%s", got, next)
+		}
+	}
+	give(docSpace{ID: "a", Name: "A", Sessions: []string{s1, s2}}, docSpace{ID: "b", Name: "B"})
+	give(docSpace{ID: "b", Name: "B"})
+	give(docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
+	give(docSpace{ID: "a", Name: "A", Sessions: []string{s2}}, docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
+
+	// Its projects, owners and the sections left out of it too.
+	hub := docSpace{ID: "hub", Name: "Hub", Projects: []string{"p", "q"}, Owners: []string{"o", "u"}, Hidden: []string{"h", "i"}}
+	give(hub, docSpace{ID: "game", Name: "Game"})
+	give(docSpace{ID: "game", Name: "Game"})
+	game := docSpace{ID: "game", Name: "Game", Projects: []string{"p"}, Owners: []string{"o"}, Hidden: []string{"h"}}
+	give(game)
+	give(docSpace{ID: "hub", Name: "Hub", Projects: []string{"q"}, Owners: []string{"u"}, Hidden: []string{"i"}}, game)
 }

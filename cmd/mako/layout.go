@@ -1235,6 +1235,8 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 		}
 	}
 
+	places := workspace.PlacementOf(st)
+	kept, parents := places.Kept(), workspace.ParentsOf(sessions)
 	tree := workspace.NewPaneTree()
 	g := tree.Groups()[0]
 	for _, s := range sessions {
@@ -1252,7 +1254,8 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 			continue
 		}
 		sec := sectionByID[s.GetId()]
-		if !sessionMatchesLayoutKey(st, projs, key, s, sec, ownersBySec[sec]) {
+		space := sessionSpaceID(places, kept, parents, s, sec, ownersBySec[sec])
+		if !sessionMatchesLayoutKey(projs, key, s, sec, space) {
 			continue
 		}
 		g.Tabs = append(g.Tabs, s.GetId())
@@ -1322,47 +1325,25 @@ func sessionSectionID(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) s
 	return impKey
 }
 
-// sectionSpaceID mirrors internal/app/gui.spaceSet.placeOf to determine which
-// custom space owns section sec. When no custom spaces exist, it returns AllSpaceID.
-func sectionSpaceID(st *protocol.WorkspaceState, sec string, owners []string) string {
-	spaces := workspace.Spaces(st)
-	if len(spaces) == 0 {
+// sessionSpaceID is the custom space that lists session s of section sec,
+// whose repositories owners hold; AllSpaceID when there are none.
+func sessionSpaceID(places workspace.Placement, kept workspace.KeptSessions, parents workspace.SessionParents, s *protocol.SessionInfo, sec string, owners []string) string {
+	i, ok := kept.Space(workspace.KeyOf(s), parents)
+	if !ok {
+		i, _ = places.Section(sec, owners)
+	}
+	if i < 0 {
 		return workspace.AllSpaceID
 	}
-	for _, sp := range spaces {
-		if slices.Contains(workspace.SpaceProjects(st, sp), sec) {
-			return sp.GetId()
-		}
-	}
-	for _, sp := range spaces {
-		if slices.Contains(workspace.SpaceHidden(st, sp), sec) {
-			continue
-		}
-		spOwners := workspace.Members(sp.GetOwners())
-		hasMatch := slices.ContainsFunc(owners, func(o string) bool {
-			return slices.ContainsFunc(spOwners, func(so string) bool {
-				return strings.EqualFold(o, so)
-			})
-		})
-		if hasMatch {
-			return sp.GetId()
-		}
-	}
-	def := st.GetDefaultSpace().GetValue()
-	for _, sp := range spaces {
-		if sp.GetId() == def {
-			return sp.GetId()
-		}
-	}
-	return spaces[0].GetId()
+	return places.Spaces[i].ID
 }
 
-func sessionMatchesLayoutKey(st *protocol.WorkspaceState, projs []*protocol.ProjectEntry, key string, s *protocol.SessionInfo, sec string, owners []string) bool {
-	spaceID, ctxStr := workspace.SplitLayoutKey(key)
-	if spaceID != "" && spaceID != workspace.AllSpaceID {
-		if sectionSpaceID(st, sec, owners) != spaceID {
-			return false
-		}
+// sessionMatchesLayoutKey reports whether session s of section sec, listed
+// in space spaceID, is among those layout key seeds.
+func sessionMatchesLayoutKey(projs []*protocol.ProjectEntry, key string, s *protocol.SessionInfo, sec, spaceID string) bool {
+	keySpace, ctxStr := workspace.SplitLayoutKey(key)
+	if keySpace != "" && keySpace != workspace.AllSpaceID && keySpace != spaceID {
+		return false
 	}
 	if ctxStr == "" {
 		return true

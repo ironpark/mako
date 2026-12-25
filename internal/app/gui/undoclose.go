@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // Undoing a kill: ⌘Z in the main window brings back the session killed last,
@@ -32,8 +33,9 @@ const (
 type closedSession struct {
 	restore func() bool
 	info    *protocol.SessionInfo
-	settled bool // the kill has gone through
-	undone  bool // asked back before it had
+	space   string // the ID of the space that kept it, "" for none
+	settled bool   // the kill has gone through
+	undone  bool   // asked back before it had
 }
 
 // canReopen reports whether the session's daemon can bring it back once
@@ -45,6 +47,10 @@ func (m *model) canReopen(info *protocol.SessionInfo) bool {
 // noteClosing remembers a session as its kill starts.
 func (m *model) noteClosing(info *protocol.SessionInfo) *closedSession {
 	c := &closedSession{info: info}
+	set := m.spacesNow()
+	if i, ok := set.placement().Kept()[shared.KeyOf(info)]; ok {
+		c.space = set.Spaces[i].ID
+	}
 	m.pushClosed(c)
 	return c
 }
@@ -130,6 +136,11 @@ func (m *model) reopenClosedSession() {
 	}
 }
 
+// canUndoClose reports whether session id, killed here, can be brought back.
+func (s *sessionViewState) canUndoClose(id string) bool {
+	return slices.ContainsFunc(s.closed, func(c *closedSession) bool { return c.info.GetId() == id })
+}
+
 func (m *model) restoreClosed(c *closedSession) {
 	req := &protocol.ResumeSession{SessionId: c.info.GetId(), NodeId: m.remoteID(c.info.GetNodeId()), Reopen: true}
 	gen := m.link.generation()
@@ -150,6 +161,7 @@ func (m *model) restoreClosed(c *closedSession) {
 		m.keepRowTime(info.GetId())
 		m.applyResumedSession(info)
 		m.settleRow(info.GetId())
+		m.moveTo(c.space, nil, []*protocol.SessionInfo{info}) // another window may have let go of it
 		m.showTab(info.GetId())
 		m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 	})

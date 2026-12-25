@@ -623,6 +623,7 @@ func (m *model) poll(ctx context.Context) {
 			m.takeWorkspace(ws) // not of a daemon the window has left
 		}
 		if m.link.generation() == gen {
+			m.tidyKeptSessions(sessions, live, now)
 			m.adoptExternalSessions(sessions, live)
 		}
 		if plugins != nil && m.link.generation() == gen {

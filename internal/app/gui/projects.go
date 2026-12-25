@@ -371,6 +371,9 @@ func (g sessionGroup) rootOf(s *protocol.SessionInfo) *projectRoot {
 // groupOwners are the owners of a section's repositories: its own, its
 // sessions' and its roots'.
 func groupOwners(g sessionGroup) []string {
+	if g.Owners != nil {
+		return g.Owners
+	}
 	owners := []string{g.Owner}
 	for _, s := range g.Sessions {
 		owners = append(owners, s.GetOwner())
@@ -449,6 +452,8 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 		return l
 	})
 	m.moveContexts(moved)
+	m.settleSections(slices.Collect(maps.Values(moved))...)
+	after := signal.Peek(m.Spaces).Spaces
 	if notice == "" || m.toaster == nil {
 		return
 	}
@@ -463,7 +468,7 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 					spaces[i].Projects, spaces[i].Hidden = before.Spaces[j].Projects, before.Spaces[j].Hidden
 				}
 			}
-			now.Spaces = spaces
+			now.Spaces = restoreSessions(spaces, before.Spaces, after)
 			return now
 		})
 		back := map[string]string{}

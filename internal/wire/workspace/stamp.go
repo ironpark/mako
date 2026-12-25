@@ -34,7 +34,7 @@ func Stamp(delta *protocol.WorkspaceState, clock *crdt.Clock, physNow int64) crd
 		s.intent(&sp.CreatedAt)
 		s.intent(&sp.DeletedAt)
 		s.str(sp.Name, sp.Rank, sp.Color, sp.Layout)
-		s.set(sp.Owners, sp.Projects, sp.Hidden)
+		s.set(sp.Owners, sp.Projects, sp.Hidden, sp.Sessions)
 	}
 	for id, p := range delta.GetProjects() {
 		if p == nil {
@@ -210,6 +210,7 @@ func spaceClocks(sp *protocol.SpaceEntry, fn func(*protocol.HLC)) {
 	setClocks(sp.GetOwners(), fn)
 	setClocks(sp.GetProjects(), fn)
 	setClocks(sp.GetHidden(), fn)
+	setClocks(sp.GetSessions(), fn)
 }
 
 // projectClocks calls fn with every stamp of a project and its roots.

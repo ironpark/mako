@@ -434,7 +434,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 			t.Fatalf("precondition Tabs = %v, want [s0 %s s-new]", got, launchTab)
 		}
 
-		m.showStarted(launchTab, sNew)
+		m.showStarted(m.originOf(launchTab), sNew)
 
 		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s-new"}) {
 			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
@@ -466,7 +466,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 			return g.ID
 		})
 
-		m.showStarted(launchTab, sNew)
+		m.showStarted(m.originOf(launchTab), sNew)
 
 		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s-new"}) {
 			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
@@ -540,7 +540,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 				signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sMain, s0, sNew})
 				m.adoptExternalSessions([]*protocol.SessionInfo{sMain, s0, sNew}, live)
 
-				m.showStarted(launchTab, sNew)
+				m.showStarted(m.originOf(launchTab), sNew)
 
 				root := m.ws.layouts[otherKey]
 				if root == nil {
@@ -593,7 +593,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sA, sB})
 		m.adoptExternalSessions([]*protocol.SessionInfo{sA, sB}, live)
 
-		m.showStarted(launchTab, sB)
+		m.showStarted(m.originOf(launchTab), sB)
 
 		if m.ws.layoutKey != keyB {
 			t.Fatalf("layoutKey = %q, want %q", m.ws.layoutKey, keyB)

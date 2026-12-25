@@ -1174,6 +1174,31 @@ func TestLayoutSeedingFiltersByProjectAndSpaceAndSplitRollsBackOnSaveFailure(t *
 		t.Fatalf("expected SpaceB to seed only [%s], got %v", sBeta, view.Panes[0].Tabs)
 	}
 
+	// Kept in SpaceB, sAlpha is seeded there, not with its project in SpaceA.
+	keep := func(e *protocol.ElementMeta) {
+		t.Helper()
+		if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+			"space-b": {Sessions: map[string]*protocol.ElementMeta{workspace.SessionKey(c.Node().GetId(), sAlpha): e}},
+		}}}); err != nil {
+			t.Fatalf("SetWorkspace kept: %v", err)
+		}
+	}
+	keep(&protocol.ElementMeta{AddedAt: &protocol.HLC{Logical: 1}})
+	for space, want := range map[string][]string{"SpaceA": nil, "SpaceB": {sAlpha, sBeta}} {
+		out.Reset()
+		view = layoutViewJSON{}
+		if err := layoutCmd(ctx, c, "", betaDir, []string{"show", "--space", space, "--json"}, &out); err != nil {
+			t.Fatalf("show %s: %v", space, err)
+		}
+		if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+			t.Fatalf("unmarshal %s: %v", space, err)
+		}
+		if got := slices.Sorted(slices.Values(view.Panes[0].Tabs)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("%s seeds %v, want %v", space, got, want)
+		}
+	}
+	keep(&protocol.ElementMeta{RemovedAt: &protocol.HLC{Logical: 1}})
+
 	// Finding 11 (P2.2): If saving the layout fails during `layout split` auto-spawn,
 	// the newly spawned shell session is closed/rolled back rather than leaked.
 	testSavePaneLayoutHook = func(string) error {

@@ -279,4 +279,65 @@ dev.ironpark.mako.v2.ElementMeta defaultValue);
    * @return The layout.
    */
   dev.ironpark.mako.v2.StringReg getLayout();
+
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  int getSessionsCount();
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  boolean containsSessions(
+      java.lang.String key);
+  /**
+   * Use {@link #getSessionsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getSessions();
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getSessionsMap();
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+
+  /* nullable */
+dev.ironpark.mako.v2.ElementMeta getSessionsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue);
+  /**
+   * <pre>
+   * node_id + "&#92;x00" + session ID -&gt; kept in the space, whichever its
+   * project is in
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; sessions = 11 [json_name = "sessions"];</code>
+   */
+
+  dev.ironpark.mako.v2.ElementMeta getSessionsOrThrow(
+      java.lang.String key);
 }

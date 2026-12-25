@@ -25,8 +25,9 @@ import dev.ironpark.mako.workspace.lookOf
  * it is on; pins those of the workspace naming it, or a folder of it;
  * scope what pinning it pins, null where it cannot be pinned. tags name a
  * session's folder where the project has several; space is the index of
- * the space it is placed in, 0 for none. folders are where a session of it
- * may start.
+ * the space it is placed in, 0 for none, and elsewhere the spaces that
+ * list a session of it apart, by the session's ID. folders are where a
+ * session of it may start.
  */
 internal data class ProjectItem(
     val key: String,
@@ -38,6 +39,7 @@ internal data class ProjectItem(
     val scope: Scope? = null,
     val tags: Map<String, String> = emptyMap(),
     val space: Int = 0,
+    val elsewhere: Map<String, Int> = emptyMap(),
     val folders: List<Folder> = emptyList(),
 ) {
     val pinned: Boolean get() = pins.isNotEmpty()
@@ -69,6 +71,7 @@ internal fun projectIndex(view: WorkspaceView, sessions: List<SessionInfo>, node
             (listOf(Folder(sec.node, sec.folder)) + sec.sessions.map { Folder(it.nodeId, it.sectionFolder()) })
                 .filter { it.node.isNotEmpty() && it.path.isNotEmpty() }
         }.distinct()
+        val space = view.placeOf(sec.key, sec.owners)
         ProjectItem(
             key = "s:" + sec.key,
             label = labels.getValue(sec.key),
@@ -79,7 +82,8 @@ internal fun projectIndex(view: WorkspaceView, sessions: List<SessionInfo>, node
             scope = Scope(sec.key),
             tags = if (roots.size < 2) emptyMap()
             else sec.sessions.mapNotNull { s -> sec.rootOf[s.id]?.let { s.id to "#" + roots[it].label() } }.toMap(),
-            space = view.placeOf(sec.key, sec.owners),
+            space = space,
+            elsewhere = sec.sessions.associate { it.id to sorted.spaceOf(it) }.filterValues { it != space },
             folders = folders,
         )
     }.sortedWith(ByLabel)
@@ -121,9 +125,9 @@ internal fun ProjectItem.summary(): ProjectSummary {
 internal fun SessionInfo.waitingSince(): Long =
     if (hasApproval() && approval.hasSince()) approval.since.millis() else maxOf(statusAt.millis(), lastActive())
 
-/** Projects in this space, with the pinned ones first in pin order. */
+/** Projects this space lists, with the pinned ones first in pin order. */
 internal fun homeProjects(items: List<ProjectItem>, space: Int, pinOrder: List<Scope> = emptyList()): List<ProjectItem> {
-    val shown = items.filter { it.inSpace(space) }
+    val shown = items.mapNotNull { it.inSpace(space) }
     val rank = pinOrder.map { it.section }.distinct().withIndex().associate { (i, k) -> "s:$k" to i }
     val (pinned, rest) = shown.partition { it.pinned }
     return pinned.sortedBy { rank[it.key] ?: Int.MAX_VALUE } + rest
@@ -255,7 +259,16 @@ internal class LastTabs(private val load: () -> String, private val save: (Strin
     }
 }
 
-internal fun ProjectItem.inSpace(index: Int) = index == 0 || space == 0 || space == index
+/**
+ * The project as space index lists it, with the sessions it has there; null
+ * where the space lists neither it nor a session of it. Every session's
+ * space, 0, lists it whole.
+ */
+internal fun ProjectItem.inSpace(index: Int): ProjectItem? {
+    if (index == 0 || space == 0) return this
+    val here = sessions.filter { (elsewhere[it.id] ?: space) == index }
+    return if (space == index || here.isNotEmpty()) copy(sessions = here) else null
+}
 
 internal data class HomeHit(val project: ProjectItem, val session: SessionInfo? = null)
 

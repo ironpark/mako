@@ -99,6 +99,9 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 		PinnedProjects: map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: old}},
 		Spaces: map[string]*protocol.SpaceEntry{
 			"s": {Id: "s", CreatedAt: older, DeletedAt: old, Name: &protocol.StringReg{Value: "S", Clock: old}},
+			"kept": {Id: "kept", CreatedAt: old, Sessions: map[string]*protocol.ElementMeta{
+				"n\x00ended": {AddedAt: older, RemovedAt: old}, "n\x00runs": {AddedAt: old},
+			}},
 		},
 		Layouts: map[string]*protocol.LayoutEntry{
 			"s|main":     {Doc: []byte(`{}`), Clock: old},
@@ -119,6 +122,9 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 	}
 	if roots := slices.Sorted(maps.Keys(st.GetProjects()["live"].GetRoots())); !slices.Equal(roots, []string{"kept"}) {
 		t.Fatalf("roots of live project = %v", roots)
+	}
+	if ids := slices.Sorted(maps.Keys(st.GetSpaces()["kept"].GetSessions())); !slices.Equal(ids, []string{"n\x00runs"}) {
+		t.Fatalf("sessions kept = %q", ids)
 	}
 	if names := slices.Sorted(maps.Keys(st.GetNames())); !slices.Equal(names, []string{"group"}) {
 		t.Fatalf("names kept = %v", names)

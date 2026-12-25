@@ -98,6 +98,7 @@ func convert(doc document, at crdt.HLC) *protocol.WorkspaceState {
 			Owners:    c.set(sp.Owners),
 			Projects:  c.set(sp.Projects),
 			Hidden:    c.set(sp.Hidden),
+			Sessions:  c.set(sp.Sessions),
 			Color:     c.str(sp.Color),
 			Layout:    c.str(sp.Layout),
 		}

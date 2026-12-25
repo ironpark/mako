@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // sessionViewState owns the UI-goroutine-only mesh connection, node/session
@@ -89,6 +90,7 @@ type sessionViewState struct {
 	offeringKey     bool                        // a text box is having its go at that shortcut
 	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
 	subagentParents map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
+	keptMissing     map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
 	dialing         map[string]bool
 	redials         map[string]redial // see redialDue
 	sleeps          sleeps            // see sleepIdle
@@ -115,6 +117,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
 		ChatModes:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		chats:           map[string]*chatState{},
+		keptMissing:     map[string]time.Time{},
 		chatImages:      newImageCache(),
 		usages:          map[string]*usageState{},
 		UsagesRev:       ggui.State(0),
@@ -721,6 +724,16 @@ func (s *sessionViewState) noteSubagentParent(info *protocol.SessionInfo) {
 	}
 }
 
+// rememberedParents are the parents remembered of subagents, those not
+// listed any more too.
+func (s *sessionViewState) rememberedParents() shared.SessionParents {
+	out := make(shared.SessionParents, len(s.subagentParents))
+	for id, p := range s.subagentParents {
+		out[shared.SessionKey(p.nodeID, id)] = shared.SessionKey(p.parentNodeID, p.parentID)
+	}
+	return out
+}
+
 // noteSubagentParents remembers parent-child links for every subagent in sessions.
 func (s *sessionViewState) noteSubagentParents(sessions []*protocol.SessionInfo) {
 	if s.subagentParents == nil {
@@ -780,6 +793,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
 	clear(s.subagentParents)
+	clear(s.keptMissing)
 }
 
 // readyForSleepCheck reports whether sleepCheck has elapsed since the last
