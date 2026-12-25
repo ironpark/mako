@@ -2,6 +2,9 @@ package dev.ironpark.mako.ui
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -9,6 +12,7 @@ import dev.ironpark.mako.NotificationPreferences
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.AndroidRelease
 import dev.ironpark.mako.net.AppUpdates
+import dev.ironpark.mako.net.LATEST_RELEASE_PAGE
 import dev.ironpark.mako.net.latestAndroidRelease
 import org.json.JSONArray
 import org.json.JSONObject
@@ -84,6 +88,19 @@ class SettingsScreenTest {
             compose.onNodeWithText(label(R.string.install_update)).assertIsDisplayed()
             compose.runOnIdle { assertEquals(2, attempts) }
         } finally { apk.delete() }
+    }
+
+    @Test fun aFailedUpdateCheckOffersTheReleasePage() {
+        val opened = mutableListOf<String>()
+        val browser = object : UriHandler { override fun openUri(uri: String) { opened += uri } }
+        val updates = object : AppUpdates {
+            override suspend fun latest(): AndroidRelease? = throw IOException("response too large")
+            override suspend fun download(release: AndroidRelease, progress: (Float) -> Unit): File = throw IOException("unused")
+        }
+        compose.setContent { MaterialTheme { CompositionLocalProvider(LocalUriHandler provides browser) { UpdatesScreen(updates) {} } } }
+        awaitText("response too large")
+        compose.onNodeWithText(label(R.string.github_release)).performClick()
+        compose.runOnIdle { assertEquals(listOf(LATEST_RELEASE_PAGE), opened) }
     }
 
     @Test fun stableAndroidReleaseSelectionIgnoresDesktopOnlyDraftAndIncompleteAssets() {

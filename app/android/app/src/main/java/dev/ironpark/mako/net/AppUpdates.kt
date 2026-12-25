@@ -81,6 +81,9 @@ private fun androidReleaseFromObject(release: JSONObject): AndroidRelease? {
     )
 }
 
+/** Where the newest release is, for when the app cannot read it itself. */
+internal const val LATEST_RELEASE_PAGE = "https://github.com/ironpark/mako/releases/latest"
+
 private fun releaseAssetUrl(url: String): Boolean = url.startsWith("https://github.com/ironpark/mako/releases/download/")
 
 internal fun checksumFor(name: String, sums: String): String? = sums.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }

@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import dev.ironpark.mako.BuildConfig
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.AppUpdates
+import dev.ironpark.mako.net.LATEST_RELEASE_PAGE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
@@ -67,7 +68,12 @@ internal fun UpdatesScreen(updates: AppUpdates, onBack: () -> Unit) {
         })
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            RemoteContent(release, retry = { refresh++ }) { latest ->
+            // A check that fails leaves the browser as the way to a newer build:
+            // an installed build whose check is broken cannot fix itself.
+            RemoteContent(
+                release, retry = { refresh++ },
+                secondary = stringResource(R.string.github_release), onSecondary = { uri.openUri(LATEST_RELEASE_PAGE) },
+            ) { latest ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                     UpdateSummary {
                         val newer = latest?.newerThan(BuildConfig.VERSION_NAME) == true
