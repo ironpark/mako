@@ -71,6 +71,11 @@ const (
 	// wedged writer unblocks deterministically.
 	retireWriteTimeout = 500 * time.Millisecond
 
+	// preferredDialGrace is how long a dial that wins the simultaneous-dial
+	// tie-break may still complete after an inbound session settled first,
+	// and how long a session the peer superseded holds its place meanwhile.
+	preferredDialGrace = 2 * time.Second
+
 	// maxNetChangeRetries bounds retries of NotifyNetworkChange on DeadlineExceeded.
 	maxNetChangeRetries = 2
 

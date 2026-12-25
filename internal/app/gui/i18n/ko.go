@@ -2089,6 +2089,8 @@ var catalogKo = gguii18n.Catalog{
 		"Move to split below":                "아래 분할로 이동",
 		"Move to":                            "이동",
 		"Close panel":                        "패널 닫기",
+		"Open in the main area.":             "메인 영역에 열려 있습니다.",
+		"Show here":                          "여기에 표시",
 		"Pin scope":                          "범위 고정",
 		"Follow active folder":               "활성 폴더 따라가기",
 		"No folder":                          "폴더 없음",

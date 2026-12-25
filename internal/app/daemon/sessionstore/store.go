@@ -808,7 +808,9 @@ func (tx *Tx) SetName(id, name string) (*Record, error) {
 	if rec == nil {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
+	prev := rec.Meta.Name
 	rec.Meta.Name = name
+	rec.Meta.noteRename(prev)
 	rec.Meta.AutoNamed = false
 	rec.Meta.UserNamed = true
 	rec.Meta.Rev++
@@ -830,6 +832,7 @@ func (tx *Tx) UpdateMeta(id string, fn func(*Meta) bool) (*Record, bool, error) 
 	if !fn(&meta) {
 		return cur.Clone(), false, nil
 	}
+	meta.noteRename(cur.Meta.Name)
 	rec := tx.mutRecord(id)
 	meta.Rev = rec.Meta.Rev + 1
 	rec.Meta = meta

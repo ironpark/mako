@@ -149,13 +149,17 @@ func TestANewSessionStartsWithTheFilesDropped(t *testing.T) {
 			if got := signal.Peek(l.Form).Attached; fell || !slices.Equal(got, []string{shot, extra}) {
 				t.Fatalf("attached %q, fell through to the window: %v", got, fell)
 			}
-			// The screenshot changes size once read, moving the file after it:
-			// a tap meanwhile would miss its button.
-			picture := m.cachedImage(chatImageKey(signal.Untrack(l.attachments(m).node), shot), nil)
-			probeUntil(t, p, "the screenshot read", func() bool { return !signal.Peek(picture).Loading })
-			p.Frame()
+			// The thumbnail changes size once its file is read, which moves the
+			// button beside it.
+			probeUntil(t, p, "the screenshot read", func() bool {
+				img, ok := m.sessions.chatImages.get(chatImageKey(m.sessions.selfID(), shot))
+				return ok && !signal.Peek(img).Loading
+			})
 			p.Tap(Tf("Remove %s", "extra.txt"))
 			p.Frame()
+			if got := signal.Peek(l.Form).Attached; !slices.Equal(got, []string{shot}) {
+				t.Fatalf("attached %q after extra.txt was removed", got)
+			}
 
 			field, _ = p.Semantics().Find(ggui.RoleTextField, T("First prompt"))
 			p.Click(field.Rect.Center())

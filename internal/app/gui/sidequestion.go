@@ -755,7 +755,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			}
 			composerBox := widget.Box(
 				widget.Row(
-					widget.Expanded(sq.focus.Attach(chatText(m, composerField(field)))),
+					widget.Expanded(sq.focus.Attach(chatText(m, composerField(m, field)))),
 					sendBtn,
 				).Gap(8).Align(widget.AlignEnd),
 			).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)

@@ -40,7 +40,7 @@ type sidebarScope struct {
 	scopeKey
 }
 
-// scopeSync records the last (space, tab) synced to the sidebar's active project.
+// scopeSync is a tab to sync the sidebar's active project to, in its space.
 type scopeSync struct {
 	space string
 	tab   string
@@ -130,11 +130,7 @@ func (k scopeKey) holds(in scopeKey) bool {
 // scopeIn is the scope picked for space i, zero when none was picked
 // there.
 func (m *model) scopeIn(i int) scopeKey {
-	s := m.chrome.scope()
-	if s.Space != m.spaces().spaceID(i) {
-		return scopeKey{}
-	}
-	return s.scopeKey
+	return m.chrome.scopeOf(m.spaces().spaceID(i))
 }
 
 // pickScope scopes the agents to k in the space shown, and shows the
@@ -156,7 +152,7 @@ func (m *model) setScope(k scopeKey) {
 	m.clearSidebarPage()
 	m.chrome.withPickingScope(func() {
 		p := m.spacesNow()
-		signal.Set(m.chrome.Scope, sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
+		m.chrome.setScope(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
 		if k.Section != "" {
 			m.showProjectTabs(k.Section)
 			m.activateScopedSession(k)
@@ -288,7 +284,9 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 }
 
 // syncScopeToTab moves the left sidebar's active project (or sub-project) to
-// match tab id in the space shown. When force is false, it skips work if
+// match tab id in the space shown, unless the one picked takes the tab in
+// already: with none picked every agent stays listed, and with a parent
+// project its other sub-projects do. When force is false, it skips work if
 // (space, id) was already synced so background polls do not undo an explicit
 // unscope or parent-project click in the sidebar.
 func (m *model) syncScopeToTab(id string, force bool) {
@@ -304,6 +302,9 @@ func (m *model) syncScopeToTab(id string, force bool) {
 	k, ok := m.tabScope(id, p.Space)
 	if !ok {
 		return
+	}
+	if cur := signal.Peek(m.chrome.scopes)[spaceID]; cur.holds(k) {
+		k = cur
 	}
 	m.chrome.markScopeSynced(syncKey, sidebarScope{Space: spaceID, scopeKey: k})
 }
