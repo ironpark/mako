@@ -149,12 +149,6 @@ func TestANewSessionStartsWithTheFilesDropped(t *testing.T) {
 			if got := signal.Peek(l.Form).Attached; fell || !slices.Equal(got, []string{shot, extra}) {
 				t.Fatalf("attached %q, fell through to the window: %v", got, fell)
 			}
-			// The screenshot changes size once read, moving the file beside it
-			// and its button, which a tap meanwhile would miss.
-			probeUntil(t, p, "the screenshot read", func() bool {
-				_, loading := p.Semantics().Find(ggui.RoleStatus, "Loading")
-				return !loading
-			})
 			p.Tap(Tf("Remove %s", "extra.txt"))
 			p.Frame()
 
