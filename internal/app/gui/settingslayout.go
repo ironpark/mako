@@ -74,7 +74,9 @@ func (s *settingsColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(w, y))
 }
 
-func (s *settingsColumn) Paint(dst *ggui.Canvas, r ggui.Rect) {
+func (s *settingsColumn) Paint(dst *ggui.Canvas, r ggui.Rect) { s.paintRows(dst, r) }
+
+func (s *settingsColumn) paintRows(dst *ggui.Canvas, r ggui.Rect) {
 	for _, y := range s.rules {
 		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+y), ggui.Sz(r.Size.W, 1)), s.line)
 	}
@@ -123,7 +125,7 @@ func (d *dependentRows) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (d *dependentRows) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if len(d.rects) > 0 {
-		d.settingsColumn.Paint(dst, r)
+		d.paintRows(dst, r)
 	}
 }
 
