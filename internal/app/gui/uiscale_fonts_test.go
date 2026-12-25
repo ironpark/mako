@@ -275,24 +275,26 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 	signal.Set(m.Fonts, cat)
 	signal.Set(m.FontsGen, 1)
 	signal.Set(m.settings.Page, "settings")
-	signal.Set(m.settings.Section, "appearance")
+	signal.Set(m.settings.Section, "text")
 
 	p, env := newSpyProbe(t, m)
 
 	// Verify Appearance controls exist in the accessibility tree.
-	sem := p.Semantics()
-	if _, ok := p.Find("Chat font size"); !ok {
-		t.Fatal("missing chat font size control")
-	}
-	if _, ok := sem.Find(ggui.RoleSlider, "UI scale"); !ok {
-		t.Fatal("missing UI scale slider in Appearance settings")
-	}
-	if _, ok := sem.Find(ggui.RoleCombobox, "UI font"); !ok {
-		t.Fatal("missing UI font combobox in Appearance settings")
-	}
-	for _, name := range []string{"Code font", "Terminal font"} {
-		if _, ok := sem.Find(ggui.RoleCombobox, name); !ok {
-			t.Fatalf("missing %s combobox in Appearance settings", name)
+	for _, c := range []struct {
+		section string
+		role    ggui.Role
+		name    string
+	}{
+		{"text", ggui.RoleSlider, "UI scale"},
+		{"text", ggui.RoleCombobox, "UI font"},
+		{"text", ggui.RoleCombobox, "Code font"},
+		{"terminal", ggui.RoleCombobox, "Terminal font"},
+		{"chat", ggui.RoleSpinButton, "Chat font size"},
+	} {
+		m.settings.show(c.section, "")
+		p.Frame()
+		if _, ok := p.Semantics().Find(c.role, c.name); !ok {
+			t.Fatalf("missing %s in Appearance settings", c.name)
 		}
 	}
 

@@ -1,8 +1,12 @@
 package gui
 
 import (
+	"cmp"
+	"image/color"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -10,240 +14,158 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
-// A settings page uses a wide window's room: past settingsWide its
-// sections' headings hang in a column of their own at the left, beside
-// the cards, and past settingsTwoCol multi-section pages arrange cards
-// into two balanced columns up to settingsMaxWidth, rather than leaving
-// wide margins around a single narrow column. Below settingsWide, each
-// heading sits over its cards in one column.
+// A settings page is one column of sections. With room for it a list stands
+// beside what is chosen in it (listBeside).
 
 const (
-	// settingsMaxWidth is the widest a page's content runs.
-	settingsMaxWidth = 1600
-	// settingsWide is the content width from which headings hang beside
-	// their cards and listBeside lays its list beside its detail.
+	// settingsWide is the content width from which listBeside lays its list
+	// beside its detail.
 	settingsWide = 860
-	// settingsTwoCol is the content width from which multi-section pages
-	// arrange cards in two side-by-side columns.
-	settingsTwoCol = 980
-	// settingsGutter is the width of the headings' column, its gap to the
-	// cards included.
-	settingsGutter = 200
-	// settingsGutterWide is the headings' column on wider single-column pages.
-	settingsGutterWide = 220
-	// settingsGutterGap is the room kept between a heading and the cards.
-	settingsGutterGap = 28
-	// settingsColumnGap is the horizontal gap between side-by-side columns.
-	settingsColumnGap = 24
+	// pageGap is the room between a page's head and its sections, and
+	// between them.
+	pageGap = 28
+	// sectionGap is the room between a heading and its cards, and between
+	// the cards.
+	sectionGap = 10
+	// rowInset is how far a row that hangs on the one over it stands in.
+	rowInset = 20
+	// fieldWidth is the width of a text field or a choice at the end of a
+	// row, and numberWidth of a number's.
+	fieldWidth  = 240
+	numberWidth = 140
 )
 
-// settingsGutterKey is the headings' column a page's sections hang their
-// headings in, to the left of where they are laid out; 0 when there is
-// none, and a heading sits over its cards.
-var settingsGutterKey = ggui.NewEnvKey[float64]("settings gutter")
-
-// settingsColumn is a page: its title over its sections, which it lays
-// out right of the headings' column once it is wide enough for one.
-// When twoCol is true, the headings' column collapses once the page is
-// wide enough for side-by-side columns so those columns use the full width.
-type settingsColumn struct {
-	head, body ggui.Widget
-	noGutter   bool // a listPage's
-	twoCol     bool // a widePage's
-
-	gutter, headH, bodyH float64
+// page is a settings page's sections, one under another.
+func page(sections ...ggui.Widget) ggui.Widget {
+	return surface.Widget(&settingsColumn{items: sections, gap: pageGap})
 }
 
-// pageGap is the room between a page's title and between its sections.
-const pageGap = 28
+// settingsColumn is a page's sections, or a card's rows. One with nothing
+// to show takes no room, nor a gap or a hairline.
+type settingsColumn struct {
+	items []ggui.Widget
+	gap   float64
+	ruled bool    // a hairline between items
+	inset float64 // the room at the items' left, which hairlines cross
+
+	rects []ggui.Rect
+	rules []float64 // the hairlines' tops
+	line  color.Color
+}
 
 func (s *settingsColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w := c.MaxW
-	switch {
-	case s.noGutter, s.twoCol && w >= settingsTwoCol:
-		s.gutter = 0
-	case w >= 1160:
-		s.gutter = settingsGutterWide
-	case w >= settingsWide:
-		s.gutter = settingsGutter
-	default:
-		s.gutter = 0
+	s.line = skin.Border.Resolve(env)
+	s.rects, s.rules = s.rects[:0], s.rules[:0]
+	var y float64
+	for _, item := range s.items {
+		iw := max(w-s.inset, 0)
+		h := ggui.MeasureWidget(item, ggui.Constraints{MinW: iw, MaxW: iw, MaxH: ggui.Unbounded}, env).H
+		if h > 0 && y > 0 {
+			if s.ruled {
+				s.rules = append(s.rules, y)
+				y++
+			}
+			y += s.gap
+		}
+		s.rects = append(s.rects, ggui.Rct(ggui.Pt(s.inset, y), ggui.Sz(iw, h)))
+		y += h
 	}
-	s.headH = ggui.MeasureWidget(s.head, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
-	bw := w - s.gutter
-	s.bodyH = ggui.MeasureWidget(s.body, ggui.Constraints{MinW: bw, MaxW: bw, MaxH: ggui.Unbounded}, env.With(settingsGutterKey, s.gutter)).H
-	return c.Constrain(ggui.Sz(w, s.headH+pageGap+s.bodyH))
+	return c.Constrain(ggui.Sz(w, y))
 }
 
 func (s *settingsColumn) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	x, y, w := r.Origin.X, r.Origin.Y, r.Size.W
-	dst.Paint(s.head, ggui.Rct(ggui.Pt(x, y), ggui.Sz(w, s.headH)))
-	dst.Paint(s.body, ggui.Rct(ggui.Pt(x+s.gutter, y+s.headH+pageGap), ggui.Sz(w-s.gutter, s.bodyH)))
-}
-
-// sectionLayout is a heading and its cards: the heading over them, or,
-// on a page with a headings' column, hung in it beside them.
-type sectionLayout struct {
-	over, beside, body ggui.Widget
-
-	gutter, headH, bodyH, top float64
-}
-
-// sectionGap is the room between a heading over its cards and them, and
-// between the cards.
-const sectionGap = 10
-
-// besideTop lowers a heading hung beside its cards, where neither has a
-// baseline to line it up with the first line of theirs by.
-const besideTop = 14
-
-func (s *sectionLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := c.MaxW
-	s.gutter, _ = env.Get(settingsGutterKey)
-	body := ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}
-	if s.gutter > 0 {
-		s.headH = ggui.MeasureWidget(s.beside, ggui.Constraints{MaxW: s.gutter - settingsGutterGap, MaxH: ggui.Unbounded}, env).H
-		s.bodyH = ggui.MeasureWidget(s.body, body, env).H
-		s.top = besideTop
-		if b, ok := ggui.BaselineOf(s.body); ok {
-			if hb, ok := ggui.BaselineOf(s.beside); ok {
-				s.top = max(b-hb, 0)
-			}
+	for _, y := range s.rules {
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+y), ggui.Sz(r.Size.W, 1)), s.line)
+	}
+	for i, item := range s.items {
+		if at := s.rects[i]; at.Size.H > 0 {
+			dst.Paint(item, ggui.Rct(r.Origin.Add(at.Origin), at.Size))
 		}
-		return c.Constrain(ggui.Sz(w, max(s.bodyH, s.top+s.headH)))
 	}
-	s.headH = ggui.MeasureWidget(s.over, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
-	s.bodyH = ggui.MeasureWidget(s.body, body, env).H
-	return c.Constrain(ggui.Sz(w, s.headH+sectionGap+s.bodyH))
 }
 
-func (s *sectionLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	x, y, w := r.Origin.X, r.Origin.Y, r.Size.W
-	if s.gutter > 0 {
-		dst.Paint(s.beside, ggui.Rct(ggui.Pt(x-s.gutter, y+s.top), ggui.Sz(s.gutter-settingsGutterGap, s.headH)))
-		dst.Paint(s.body, ggui.Rct(ggui.Pt(x, y), ggui.Sz(w, s.bodyH)))
-		return
-	}
-	dst.Paint(s.over, ggui.Rct(ggui.Pt(x, y), ggui.Sz(w, s.headH)))
-	dst.Paint(s.body, ggui.Rct(ggui.Pt(x, y+s.headH+sectionGap), ggui.Sz(w, s.bodyH)))
+// rowsUnder are the rows of a card that mean something only while on, the
+// setting of the row over them, is set. They stand in under it, and are away
+// while it is not, unless a search led to one of them.
+func rowsUnder(on ggui.Readable[bool], rows ...ggui.Widget) ggui.Widget {
+	return ggui.View(on, func(on bool) ggui.Widget {
+		return surface.Widget(&dependentRows{on: on, settingsColumn: settingsColumn{items: rows, ruled: true, inset: rowInset}})
+	})
 }
 
-// section is a heading over its cards, or beside them on a wide page.
+type dependentRows struct {
+	settingsColumn
+	on     bool
+	sought bool
+}
+
+// soughtKey is where the row a search led to says that it is one of those
+// being laid out.
+var soughtKey = ggui.NewEnvKey[*bool]("settings sought")
+
+func (d *dependentRows) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	d.sought = false
+	if !d.on {
+		if title, _ := env.Get(settingsTargetKey); title == "" {
+			d.rects, d.rules = nil, nil
+			return ggui.Sz(c.MaxW, 0)
+		}
+		env = env.With(soughtKey, &d.sought)
+	}
+	size := d.settingsColumn.Layout(c, env)
+	if !d.on && !d.sought {
+		d.rects, d.rules = nil, nil
+		return ggui.Sz(c.MaxW, 0)
+	}
+	return size
+}
+
+func (d *dependentRows) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if len(d.rects) > 0 {
+		d.settingsColumn.Paint(dst, r)
+	}
+}
+
+// section is a heading over its cards, or without one, title "", cards that
+// belong together.
 func section(title string, children ...ggui.Widget) ggui.Widget {
-	return surface.Widget(&sectionLayout{
-		over:   widget.Box(muted(widget.Text(title).Size(12.5))).Pad(0, 4),
-		beside: widget.Text(title).Size(13).Weight(ggui.WeightMedium).Color(skin.Muted),
-		body:   widget.Column(children...).Gap(sectionGap).Stretch(),
-	})
-}
-
-// page is a settings page: its title and what it is for, over its
-// sections.
-func page(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch()})
-}
-
-// widePage is a settings page whose sections arrange into side-by-side
-// columns once the viewport is at least settingsTwoCol wide, dropping the
-// left headings' gutter so the columns use the full content width.
-func widePage(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), twoCol: true})
-}
-
-func pageTitle(title, description string) ggui.Widget {
+	if title == "" {
+		return widget.Column(children...).Gap(sectionGap).Stretch()
+	}
 	return widget.Column(
-		widget.Text(title).Size(20).Weight(ggui.WeightSemibold),
-		// As wide as a line reads well, however wide the page.
-		widget.Box(muted(widget.Text(description).Size(13))).MaxWidth(840),
-	).Gap(6).Stretch()
+		widget.Text(title).Size(14).Weight(ggui.WeightSemibold),
+		widget.Column(children...).Gap(sectionGap).Stretch(),
+	).Gap(sectionGap).Stretch()
 }
 
-// twoColumns places items in a single column below settingsTwoCol, and in
-// two side-by-side columns at or above it. left and right name the indices
-// of items in each wide column so every child widget is created once and
-// keeps its state across window resizes.
-func twoColumns(items []ggui.Widget, left, right []int) ggui.Widget {
-	return surface.Widget(&twoColLayout{
-		breakpoint: settingsTwoCol,
-		colGap:     settingsColumnGap,
-		rowGap:     pageGap,
-		items:      items,
-		left:       left,
-		right:      right,
-	})
+// footnote is what there is to say of a whole card, under it.
+func footnote(text string) ggui.Widget { return muted(widget.Text(text).Size(12.5)) }
+
+// badge is a word about what it stands beside, in a line of its tone.
+func badge(text string, tone color.Color) ggui.Widget {
+	return widget.Box(widget.Text(text).Size(11).Color(tone).NoWrap()).Pad(1, 7).Radius(5).Border(1, tone)
 }
 
-type twoColLayout struct {
-	breakpoint  float64
-	colGap      float64
-	rowGap      float64
-	items       []ggui.Widget
-	left, right []int
-
-	wide  bool
-	rects []ggui.Rect
+// segmented draws g as one control: a groove, with the choice raised in it.
+func segmented[T comparable](g *ui.ToggleGroupWidget[T]) ggui.Widget {
+	return widget.Box(raisedOption(g.Size(ui.ButtonSmall).Variant(segment).Spacing(.5))).Pad(2).Fill(skin.SegmentTrack).Radius(8)
 }
 
-func (l *twoColLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := c.MaxW
-	if len(l.rects) != len(l.items) {
-		l.rects = make([]ggui.Rect, len(l.items))
-	}
-	l.wide = w >= l.breakpoint
-	if !l.wide {
-		var y float64
-		childC := ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}
-		for i, item := range l.items {
-			if i > 0 {
-				y += l.rowGap
-			}
-			sz := ggui.MeasureWidget(item, childC, env)
-			l.rects[i] = ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, sz.H))
-			y += sz.H
-		}
-		return c.Constrain(ggui.Sz(w, y))
-	}
-	colW := max((w-l.colGap)/2, 0)
-	colEnv := env.With(settingsGutterKey, float64(0))
-	childC := ggui.Constraints{MinW: colW, MaxW: colW, MaxH: ggui.Unbounded}
-	var leftY, rightY float64
-	for k, idx := range l.left {
-		if k > 0 {
-			leftY += l.rowGap
-		}
-		sz := ggui.MeasureWidget(l.items[idx], childC, colEnv)
-		l.rects[idx] = ggui.Rct(ggui.Pt(0, leftY), ggui.Sz(colW, sz.H))
-		leftY += sz.H
-	}
-	for k, idx := range l.right {
-		if k > 0 {
-			rightY += l.rowGap
-		}
-		sz := ggui.MeasureWidget(l.items[idx], childC, colEnv)
-		l.rects[idx] = ggui.Rct(ggui.Pt(colW+l.colGap, rightY), ggui.Sz(colW, sz.H))
-		rightY += sz.H
-	}
-	return c.Constrain(ggui.Sz(w, max(leftY, rightY)))
+// raisedOption has the option chosen in group stand off the others: ggui
+// fills it with the theme's Muted.
+func raisedOption(group ggui.Widget) ggui.Widget {
+	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+		t := uitheme.From(env)
+		t.Muted = skin.SegmentThumb.Resolve(env)
+		return t.Apply(env)
+	}, group)
 }
 
-func (l *twoColLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	ox, oy := r.Origin.X, r.Origin.Y
-	for i, item := range l.items {
-		cr := l.rects[i]
-		dst.Paint(item, ggui.Rct(ggui.Pt(ox+cr.Origin.X, oy+cr.Origin.Y), cr.Size))
-	}
-}
-
-// responsiveGrid lays items in one column below breakpoint and in cols
-// equal-width columns at or above it.
-func responsiveGrid(breakpoint float64, cols int, colGap, rowGap float64, items ...ggui.Widget) ggui.Widget {
-	return responsiveColumns(func(w float64) int {
-		if w >= breakpoint {
-			return cols
-		}
-		return 1
-	}, colGap, rowGap, items...)
-}
+// segment is an option of a segmented control, plain until it is chosen.
+var segment = ui.NewVariant("segment", func(t *uitheme.Theme) ui.ButtonStyle {
+	return ui.ButtonStyle{Hover: uitheme.Fade(t.Fg, .05), Label: t.Fg}
+})
 
 // responsiveColumns lays items in a number of equal-width columns chosen
 // by colsFor from the available width, keeping each child widget alive
@@ -286,7 +208,6 @@ func (g *responsiveGridLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 		return c.Constrain(ggui.Sz(w, y))
 	}
 	colW := max((w-g.colGap*float64(cols-1))/float64(cols), 0)
-	colEnv := env.With(settingsGutterKey, float64(0))
 	childC := ggui.Constraints{MinW: colW, MaxW: colW, MaxH: ggui.Unbounded}
 	var y float64
 	for rowStart := 0; rowStart < len(g.items); rowStart += cols {
@@ -297,7 +218,7 @@ func (g *responsiveGridLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 		rowEnd := min(rowStart+cols, len(g.items))
 		for i := rowStart; i < rowEnd; i++ {
 			col := i - rowStart
-			sz := ggui.MeasureWidget(g.items[i], childC, colEnv)
+			sz := ggui.MeasureWidget(g.items[i], childC, env)
 			g.rects[i] = ggui.Rct(ggui.Pt(float64(col)*(colW+g.colGap), y), ggui.Sz(colW, sz.H))
 			rowH = max(rowH, sz.H)
 		}
@@ -314,18 +235,12 @@ func (g *responsiveGridLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// listPage is page for a page that lists things, as Agents, Templates and
-// Extensions do: it keeps no headings' column, so a wide one has the room
-// to lay its list beside what is chosen in it (listBeside).
-func listPage(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), noGutter: true})
-}
-
 // listBesideMinWidth and listBesideMaxWidth bound the width of a
 // listBeside's list as the page widens.
 const (
-	listBesideMinWidth = 320
-	listBesideMaxWidth = 440
+	listBesideMinWidth = 252
+	listBesideMaxWidth = 340
+	listBesideGap      = 24
 )
 
 // listBeside lays list beside detail, what is chosen in it, where there is
@@ -341,7 +256,6 @@ type listBesideLayout struct {
 	wide           bool
 	listW, detailW float64
 	listH, detailH float64
-	gap            float64
 	narrowH        float64
 }
 
@@ -352,9 +266,8 @@ func (l *listBesideLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		l.narrowH = ggui.MeasureWidget(l.narrow, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
 		return c.Constrain(ggui.Sz(w, l.narrowH))
 	}
-	l.gap = pick[float64](w >= settingsTwoCol, settingsColumnGap, 20)
-	l.listW = min(max(w*0.30, listBesideMinWidth), listBesideMaxWidth)
-	l.detailW = max(w-l.listW-l.gap, 0)
+	l.listW = min(max(w*0.26, listBesideMinWidth), listBesideMaxWidth)
+	l.detailW = max(w-l.listW-listBesideGap, 0)
 	l.listH = ggui.MeasureWidget(l.list, ggui.Constraints{MinW: l.listW, MaxW: l.listW, MaxH: ggui.Unbounded}, env).H
 	l.detailH = ggui.MeasureWidget(l.detail, ggui.Constraints{MinW: l.detailW, MaxW: l.detailW, MaxH: ggui.Unbounded}, env).H
 	return c.Constrain(ggui.Sz(w, max(l.listH, l.detailH)))
@@ -367,7 +280,7 @@ func (l *listBesideLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	dst.Paint(l.list, ggui.Rct(ggui.Pt(x, y), ggui.Sz(l.listW, l.listH)))
-	dst.Paint(l.detail, ggui.Rct(ggui.Pt(x+l.listW+l.gap, y), ggui.Sz(l.detailW, l.detailH)))
+	dst.Paint(l.detail, ggui.Rct(ggui.Pt(x+l.listW+listBesideGap, y), ggui.Sz(l.detailW, l.detailH)))
 }
 
 // listItem is a row of a listBeside's list: what it shows, marked while
@@ -382,11 +295,77 @@ func listItem(content ggui.Widget, chosen ggui.Readable[bool], choose func(), na
 	})
 }
 
-// detailCard is the card listBeside shows what is chosen in: its
-// heading over its fields.
-func detailCard(head, body ggui.Widget) ggui.Widget {
-	return widget.Box(widget.Column(head, hline(), body).Gap(14).Stretch()).Pad(18, 22).
-		Fill(skin.Surface1).Border(1, skin.Border).Radius(10)
+// listGroup names the items of a listBeside's list that follow it.
+func listGroup(title string) ggui.Widget {
+	return widget.Box(muted(widget.Text(title).Size(12)).NoWrap()).Pad(10, 10, 4, 10)
+}
+
+// entry is what an item of a list shows: its name and marks over what it is
+// for, in two lines at most.
+func entry(name ggui.Widget, marks []ggui.Widget, about func() string) ggui.Widget {
+	return widget.Column(
+		widget.Row(append([]ggui.Widget{widget.Shrinkable(name)}, marks...)...).Gap(6).Align(widget.AlignCenter),
+		ggui.Reactive(func() ggui.Widget {
+			text := about()
+			if text == "" {
+				return widget.EmptyBox()
+			}
+			return muted(widget.Text(text).Size(12)).MaxLines(2).Ellipsis()
+		}),
+	).Gap(2).Stretch()
+}
+
+// openingItem is an item of a list with no room beside it: content, which
+// opens body under it.
+func openingItem(content ggui.Widget, isOpen ggui.Readable[bool], toggle func(ggui.UI), name string, body func() ggui.Widget) ggui.Widget {
+	return widget.Column(
+		ui.ButtonWith(widget.Row(widget.Expanded(content), chevron(isOpen, 13, skin.ExtraMuted)).Gap(10).Align(widget.AlignCenter), toggle).
+			Ghost().Pad(8, 10).Radius(7).Name(name),
+		reveal(isOpen, func() ggui.Widget { return widget.Padding(body(), 6, 10, 14, 10) }),
+	).Stretch()
+}
+
+// detail is what is chosen in a listBeside's list: its heading over its
+// fields.
+func detail(head, body ggui.Widget) ggui.Widget {
+	return widget.Column(widget.Box(head).MinHeight(34), body).Gap(12).Stretch()
+}
+
+// fold is a row of a card that opens on more: its title over a summary of
+// what is in it.
+type fold struct {
+	glyph   string // none stands before the title when empty
+	title   string
+	name    string // what it is called, the title when empty
+	summary func() string
+	open    ggui.Readable[bool]
+	toggle  func(ggui.UI)
+	body    func() ggui.Widget
+}
+
+func (f fold) view() ggui.Widget {
+	var face []ggui.Widget
+	inset := 0.0
+	if f.glyph != "" {
+		face = append(face, widget.Box(widget.Center(icon(f.glyph).Size(16).Color(skin.Muted))).Width(20))
+		inset = 30 // in line with the title
+	}
+	face = append(face, widget.Expanded(widget.Column(
+		widget.Row(widget.Text(f.title).Size(13.5).NoWrap(), chevron(f.open, 13, skin.ExtraMuted)).Gap(6).Align(widget.AlignCenter),
+		ggui.Reactive(func() ggui.Widget { return muted(widget.Text(f.summary()).Size(12).NoWrap().Ellipsis()) }),
+	).Gap(3).Stretch()))
+	return ruled(
+		surface.Widget(&settingsRow{title: f.title, child: ui.ButtonWith(widget.Row(face...).Gap(10).Align(widget.AlignCenter), f.toggle).
+			Ghost().Start().Pad(10, 16).Radius(9).Name(cmp.Or(f.name, f.title))}),
+		reveal(f.open, func() ggui.Widget {
+			return surface.Widget(&settingsColumn{ruled: true, inset: inset, items: []ggui.Widget{f.body()}})
+		}),
+	)
+}
+
+// foldRow is a fold that open holds open.
+func foldRow(open *ggui.StateValue[bool], title string, summary func() string, body func() ggui.Widget) ggui.Widget {
+	return fold{title: title, summary: summary, open: open, toggle: func(turn ggui.UI) { turn.Update(open, func(on bool) bool { return !on }) }, body: body}.view()
 }
 
 // addField is how a list's page adds to it: a name typed and Add, and
@@ -402,7 +381,7 @@ func addField(title, hint, placeholder, fieldName string, name, note *ggui.State
 			ui.Tooltip(widget.Text(title).Size(13), hint),
 			widget.Row(widget.Expanded(field), button).Gap(8),
 			noteText,
-		).Gap(8).Stretch()).Pad(12, 14)
+		).Gap(8).Stretch()).Pad(8, 10)
 	}
 	return widget.Column(
 		row(title, hint, widget.Row(widget.Box(field).Width(160), button).Gap(8)),

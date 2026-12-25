@@ -512,7 +512,7 @@ schema in `proto/mako/plugin/v2` generates the dispatcher that checks the
 permission of every call, the JavaScript bindings and their types, and the
 WIT a wasm runtime will take; a test fails when the generated files and
 the schema differ. The user allows what a plugin asks for in a bar the
-window draws, in Settings ▸ Plugins, or with `mako plugins grant`. A
+window draws, in Settings ▸ Add-ons, or with `mako plugins grant`. A
 block's tree goes to the window whole, then as keyed patches, and the
 window draws it with its own components inside a frame naming the plugin.
 A plugin's secrets, its secret settings and what it keeps through the
@@ -572,7 +572,7 @@ bridge (`app/mobile/mobile.go`).
 
 It notifies the desktop through ggui's notifications (`Host.Notify`), and
 a click on a notification opens the session it is about, a check's run, or
-Settings ▸ Access for a request to be let in; a later notification about
+Settings ▸ Your devices for a request to be let in; a later notification about
 the same thing takes the place of the last. On macOS that takes the bundle
 (`make app`): UserNotifications posts only for an app with a bundle
 identifier, and a bare `mako-gui` falls back to `osascript`, whose

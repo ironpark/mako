@@ -512,7 +512,7 @@ func TestResolveClaudeCommitSignature(t *testing.T) {
 		"claude": {
 			Profiles: []Profile{
 				{Name: "default-off"},
-				{Name: "sig-on", Claude: ClaudeSettings{CommitSignature: true}},
+				{Name: "sig-on", Claude: ClaudeSettings{CommitSignature: new(true)}},
 			},
 		},
 	}
@@ -548,16 +548,18 @@ func TestResolveClaudeCommitSignature(t *testing.T) {
 		t.Fatalf("claude:sig-on = %q, want %q", got, sigOnClaudeSettings)
 	}
 
-	// Agent with CommitSignature=true omits attribution override on base launch,
-	// while a profile with default-off still disables commit & PR signature.
+	// Agent with CommitSignature=true omits attribution override on base launch
+	// and on a profile that leaves it unset, while a profile that turns it off
+	// still disables commit & PR signature.
 	off := false
 	agentsOn := map[string]Agent{
 		"claude": {
-			Claude: ClaudeSettings{CommitSignature: true},
+			Claude: ClaudeSettings{CommitSignature: new(true)},
 			Profiles: []Profile{
-				{Name: "off"},
-				{Name: "no-agents-md", Claude: ClaudeSettings{CommitSignature: true, AgentsMDFallback: &off}},
-				{Name: "no-memory", Claude: ClaudeSettings{CommitSignature: true, AutoMemory: &off}},
+				{Name: "inherit"},
+				{Name: "off", Claude: ClaudeSettings{CommitSignature: new(false)}},
+				{Name: "no-agents-md", Claude: ClaudeSettings{CommitSignature: new(true), AgentsMDFallback: &off}},
+				{Name: "no-memory", Claude: ClaudeSettings{CommitSignature: new(true), AutoMemory: &off}},
 			},
 		},
 	}
@@ -567,6 +569,13 @@ func TestResolveClaudeCommitSignature(t *testing.T) {
 	}
 	if got := strings.Join(l.Command[1:], " "); got != sigOnClaudeSettings {
 		t.Fatalf("claude with CommitSignature=true = %q, want %q", got, sigOnClaudeSettings)
+	}
+	l, err = Resolve("claude", "inherit", nil, nil, agentsOn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(l.Command[1:], " "); got != sigOnClaudeSettings {
+		t.Fatalf("claude:inherit = %q, want %q", got, sigOnClaudeSettings)
 	}
 	l, err = Resolve("claude", "off", nil, nil, agentsOn)
 	if err != nil {

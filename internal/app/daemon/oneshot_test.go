@@ -234,8 +234,9 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 				Enabled:         &on,
 				AllowMetaPrompt: &off,
 				Profiles: []agentspec.Profile{
-					{Name: "tmpl-ok", Model: "sonnet"},
+					{Name: "tmpl-ok", Model: "sonnet", AllowMetaPrompt: &on},
 					{Name: "no-tmpl", Model: "sonnet", AllowMetaPrompt: &off},
+					{Name: "inherits", Model: "sonnet"},
 				},
 			},
 		}
@@ -251,11 +252,13 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 		t.Fatalf("expected agent default meta prompt restriction error, got %v", err)
 	}
 
-	// Disallowed profile is rejected.
-	if _, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
-		Agent: "claude", Profile: "no-tmpl", Project: workDir, Prompt: "hi",
-	}); err == nil || !strings.Contains(err.Error(), "not enabled for meta prompts") {
-		t.Fatalf("expected meta prompt restriction error, got %v", err)
+	// So is a profile that is disallowed itself, or inherits it from the agent.
+	for _, profile := range []string{"no-tmpl", "inherits"} {
+		if _, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
+			Agent: "claude", Profile: profile, Project: workDir, Prompt: "hi",
+		}); err == nil || !strings.Contains(err.Error(), "not enabled for meta prompts") {
+			t.Fatalf("%s: expected meta prompt restriction error, got %v", profile, err)
+		}
 	}
 
 	// Register an unsandboxed parent session so fail-closed parent sandbox

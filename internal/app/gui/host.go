@@ -7,10 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
-	"github.com/ironpark/ggui/widget"
-
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -324,32 +320,6 @@ func (m *model) saveHost() {
 // revertHost drops the draft's edits and reloads readable sections from disk.
 func (m *model) revertHost() {
 	m.revertHostFromDisk()
-}
-
-// shellSettings is how this node starts its shell, which is not an agent:
-// a session of it is a terminal of the user's own.
-func shellSettings(m *model) ggui.Widget {
-	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
-	return widePage(T("Shell"), T("The shell a new terminal starts on this node. Changes apply to the next shell started."),
-		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
-			section(T("Program"), card(
-				stackedRow(T("Program"), Tf("The shell and any arguments it always needs; empty runs your login shell, %s.", agentspec.DefaultShell()),
-					ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellCommand })).
-						Style(mono).Placeholder(agentspec.DefaultShell()).Name(T("Shell program"))),
-				stackedRow(T("Flags"), T("Added to every shell started, such as -l for a login shell. Quote as in a shell."),
-					ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellArgs })).
-						Style(mono).Placeholder("-l").Name(T("Shell flags"))),
-			)),
-			section(T("Environment"), card(
-				widget.Box(widget.Column(
-					muted(widget.Text(T("One per line as NAME=value, added to the daemon's. $NAME, ${NAME} and a leading ~ expand when a shell starts; $$ is a $.")).Size(12)),
-					ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.ShellEnv })).
-						Multiline().Lines(5).Style(mono).Name(T("Shell environment")),
-				).Gap(8).Stretch()).Pad(14, 16),
-			)),
-		),
-		saveBar(m),
-	)
 }
 
 // netIDEdited reports whether the page edited the mesh's network ID from

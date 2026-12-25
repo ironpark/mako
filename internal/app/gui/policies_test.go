@@ -56,7 +56,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(policySettings(m)) }, ggui.Sz(900, 1000))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(permissionSettings(m)) }, ggui.Sz(900, 1000))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
@@ -68,9 +68,13 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
 	probeUntil(t, p, "the daemon's policies", func() bool { return signal.Peek(m.policies.Info) != nil })
 	p.Frame()
+	p.Tap(T("Recent decisions"))
+	p.Settle(time.Second)
 	if _, ok := p.Semantics().Find(ggui.RoleText, "claude · Bash ls -la"); !ok {
 		t.Fatalf("the daemon's audit log is not shown:\n%s", p.Semantics().String())
 	}
+	p.Tap(T("Add a rule"))
+	p.Settle(time.Second)
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, T("Deny message")); ok {
 		t.Fatal("an allow rule offers a deny message")
 	}

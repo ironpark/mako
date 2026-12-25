@@ -64,7 +64,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		}
 		out = append(out, makeChoice("", "", "", "", ag.MetaPromptAllowed()))
 		for _, prof := range ag.Profiles {
-			out = append(out, makeChoice(prof.Name, prof.Description, prof.Model, prof.Effort, prof.MetaPromptAllowed()))
+			out = append(out, makeChoice(prof.Name, prof.Description, prof.Model, prof.Effort, prof.EffectiveMetaPromptAllowed(ag)))
 		}
 	}
 	return out

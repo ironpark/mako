@@ -440,13 +440,16 @@ func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
 	if a.AgentAllowed() != b.AgentAllowed() || a.MetaPromptAllowed() != b.MetaPromptAllowed() {
 		return false
 	}
-	if a.Claude.CommitSignature != b.Claude.CommitSignature ||
+	if a.Claude.CommitSignatureEnabled() != b.Claude.CommitSignatureEnabled() ||
 		a.Claude.AgentsMDFallbackEnabled() != b.Claude.AgentsMDFallbackEnabled() ||
 		a.Claude.AutoMemoryEnabled() != b.Claude.AutoMemoryEnabled() {
 		return false
 	}
 	if !eqTrim(a.Agy.OrchestratorPlanner, b.Agy.OrchestratorPlanner) ||
 		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
+		return false
+	}
+	if a.Avatar.Normalized() != b.Avatar.Normalized() {
 		return false
 	}
 	if normAgentSandbox(a.Sandbox) != normAgentSandbox(b.Sandbox) {
@@ -498,16 +501,19 @@ func SameProfile(agentName string, a, b agentspec.Profile) bool {
 	if !sameBoolPtr3(a.Fast, b.Fast) {
 		return false
 	}
-	if a.AgentAllowed() != b.AgentAllowed() || a.MetaPromptAllowed() != b.MetaPromptAllowed() {
+	if !sameBoolPtr3(a.AllowAgent, b.AllowAgent) || !sameBoolPtr3(a.AllowMetaPrompt, b.AllowMetaPrompt) {
 		return false
 	}
-	if a.Claude.CommitSignature != b.Claude.CommitSignature ||
+	if !sameBoolPtr3(a.Claude.CommitSignature, b.Claude.CommitSignature) ||
 		!sameBoolPtr3(a.Claude.AgentsMDFallback, b.Claude.AgentsMDFallback) ||
 		!sameBoolPtr3(a.Claude.AutoMemory, b.Claude.AutoMemory) {
 		return false
 	}
 	if !eqTrim(a.Agy.OrchestratorPlanner, b.Agy.OrchestratorPlanner) ||
 		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
+		return false
+	}
+	if a.Avatar.Normalized() != b.Avatar.Normalized() {
 		return false
 	}
 	// On Profile, "" (inherit from agent) and "off" (explicitly disable) differ!
@@ -1112,6 +1118,13 @@ func mergeACPSettings(prefix string, bACP, oACP, tACP agentspec.ACPSettings, rep
 	})
 }
 
+// mergeAvatar merges an avatar whole: one side's bot in the other's colour is
+// what neither picked.
+func mergeAvatar(prefix string, base, ours, theirs agentspec.Avatar, rep *MergeReport) agentspec.Avatar {
+	same := func(a, b agentspec.Avatar) bool { return a.Normalized() == b.Normalized() }
+	return MergeScalar(prefix+".avatar", base, ours, theirs, same, rep).Normalized()
+}
+
 func restoreBuiltinIfUnlaunchable(name string, out *agentspec.Agent) {
 	if !out.Launchable() {
 		if def, builtin := agentspec.Builtin[name]; builtin {
@@ -1148,6 +1161,7 @@ func mergeSingleAgent(
 	out.Effort = strings.TrimSpace(MergeScalar(prefix+".effort", base.Effort, ours.Effort, theirs.Effort, eqTrim, rep))
 	out.Fast = cloneBoolPtr(MergeScalar(prefix+".fast", base.Fast, ours.Fast, theirs.Fast, sameBoolPtr3, rep))
 	out.Enabled = cloneBoolPtr(MergeScalar(prefix+".enabled", base.Enabled, ours.Enabled, theirs.Enabled, sameBoolPtr3, rep))
+	out.Avatar = mergeAvatar(prefix, base.Avatar, ours.Avatar, theirs.Avatar, rep)
 
 	allowAgent := MergeScalar(prefix+".allow_agent", base.AgentAllowed(), ours.AgentAllowed(), theirs.AgentAllowed(), eqBool, rep)
 	if !allowAgent {
@@ -1165,7 +1179,13 @@ func mergeSingleAgent(
 		out.AllowMetaPrompt = cloneBoolPtr(theirs.AllowMetaPrompt)
 	}
 
-	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)
+	commitSig := MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignatureEnabled(), ours.Claude.CommitSignatureEnabled(), theirs.Claude.CommitSignatureEnabled(), eqBool, rep)
+	if commitSig {
+		on := true
+		out.Claude.CommitSignature = &on
+	} else if ours.Claude.CommitSignatureEnabled() == base.Claude.CommitSignatureEnabled() {
+		out.Claude.CommitSignature = cloneBoolPtr(theirs.Claude.CommitSignature)
+	}
 	agentsMD := MergeScalar(prefix+".claude.agents_md_fallback", base.Claude.AgentsMDFallbackEnabled(), ours.Claude.AgentsMDFallbackEnabled(), theirs.Claude.AgentsMDFallbackEnabled(), eqBool, rep)
 	if !agentsMD {
 		off := false
@@ -1504,22 +1524,12 @@ func mergeSingleProfile(
 	out.Effort = strings.TrimSpace(MergeScalar(prefix+".effort", base.Effort, ours.Effort, theirs.Effort, eqTrim, rep))
 	out.Fast = cloneBoolPtr(MergeScalar(prefix+".fast", base.Fast, ours.Fast, theirs.Fast, sameBoolPtr3, rep))
 
-	allowAgent := MergeScalar(prefix+".allow_agent", base.AgentAllowed(), ours.AgentAllowed(), theirs.AgentAllowed(), eqBool, rep)
-	if !allowAgent {
-		off := false
-		out.AllowAgent = &off
-	} else if ours.AgentAllowed() == base.AgentAllowed() {
-		out.AllowAgent = cloneBoolPtr(theirs.AllowAgent)
-	}
-	allowMeta := MergeScalar(prefix+".allow_meta_prompt", base.MetaPromptAllowed(), ours.MetaPromptAllowed(), theirs.MetaPromptAllowed(), eqBool, rep)
-	if !allowMeta {
-		off := false
-		out.AllowMetaPrompt = &off
-	} else if ours.MetaPromptAllowed() == base.MetaPromptAllowed() {
-		out.AllowMetaPrompt = cloneBoolPtr(theirs.AllowMetaPrompt)
-	}
+	out.Avatar = mergeAvatar(prefix, base.Avatar, ours.Avatar, theirs.Avatar, rep)
 
-	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)
+	out.AllowAgent = cloneBoolPtr(MergeScalar(prefix+".allow_agent", base.AllowAgent, ours.AllowAgent, theirs.AllowAgent, sameBoolPtr3, rep))
+	out.AllowMetaPrompt = cloneBoolPtr(MergeScalar(prefix+".allow_meta_prompt", base.AllowMetaPrompt, ours.AllowMetaPrompt, theirs.AllowMetaPrompt, sameBoolPtr3, rep))
+
+	out.Claude.CommitSignature = cloneBoolPtr(MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, sameBoolPtr3, rep))
 	out.Claude.AgentsMDFallback = cloneBoolPtr(MergeScalar(prefix+".claude.agents_md_fallback", base.Claude.AgentsMDFallback, ours.Claude.AgentsMDFallback, theirs.Claude.AgentsMDFallback, sameBoolPtr3, rep))
 	out.Claude.AutoMemory = cloneBoolPtr(MergeScalar(prefix+".claude.auto_memory", base.Claude.AutoMemory, ours.Claude.AutoMemory, theirs.Claude.AutoMemory, sameBoolPtr3, rep))
 	out.Agy.OrchestratorPlanner = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_planner", base.Agy.OrchestratorPlanner, ours.Agy.OrchestratorPlanner, theirs.Agy.OrchestratorPlanner, eqTrim, rep))

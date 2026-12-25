@@ -1097,8 +1097,7 @@ func cloneAgentSpec(a agentspec.Agent) agentspec.Agent {
 	a.Fast = cloneBoolPtr(a.Fast)
 	a.AllowAgent = cloneBoolPtr(a.AllowAgent)
 	a.AllowMetaPrompt = cloneBoolPtr(a.AllowMetaPrompt)
-	a.Claude.AgentsMDFallback = cloneBoolPtr(a.Claude.AgentsMDFallback)
-	a.Claude.AutoMemory = cloneBoolPtr(a.Claude.AutoMemory)
+	a.Claude = a.Claude.Clone()
 	if a.ACP != nil {
 		acp := *a.ACP
 		a.ACP = &acp
@@ -1120,8 +1119,7 @@ func cloneProfileSpec(p agentspec.Profile) agentspec.Profile {
 	p.Yolo = cloneBoolPtr(p.Yolo)
 	p.AllowAgent = cloneBoolPtr(p.AllowAgent)
 	p.AllowMetaPrompt = cloneBoolPtr(p.AllowMetaPrompt)
-	p.Claude.AgentsMDFallback = cloneBoolPtr(p.Claude.AgentsMDFallback)
-	p.Claude.AutoMemory = cloneBoolPtr(p.Claude.AutoMemory)
+	p.Claude = p.Claude.Clone()
 	if p.ContextServers != nil {
 		s := slices.Clone(*p.ContextServers)
 		p.ContextServers = &s

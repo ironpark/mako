@@ -183,7 +183,7 @@ func routineSettings(m *model) ggui.Widget {
 			).Gap(12).Align(widget.AlignCenter)).Pad(14, 16))
 		}
 		if len(list) == 0 {
-			return card(widget.Box(muted(widget.Text(T("No routines configured yet. Create one below to automate recurring or Forge-triggered agent runs.")).Size(13))).Pad(14, 16))
+			return card(widget.Box(muted(widget.Text(T("No routines yet.")).Size(13))).Pad(14, 16))
 		}
 		now := time.Now()
 		rows := make([]ggui.Widget, 0, len(list))
@@ -204,18 +204,17 @@ func routineSettings(m *model) ggui.Widget {
 			toggle := pick(r.GetEnabled(), "disable", "enable")
 			rows = append(rows, widget.Box(widget.Column(
 				widget.Row(
-					dot(pick(r.GetEnabled(), skin.DotRunning, skin.ExtraMuted)),
 					widget.Expanded(widget.Column(
-						widget.Text(r.GetName()).Size(13.5).Weight(ggui.WeightSemibold),
+						widget.Text(r.GetName()).Size(13.5),
 						muted(widget.Text(subtitle).Size(12).NoWrap().Ellipsis()),
 					).Gap(2).Stretch()),
-					ui.Button(T("Run now"), func(ggui.UI) { runNow(r) }).Outline().Pad(4, 10).Radius(6).Disabled(isBusy),
-					ui.Button(pick(r.GetEnabled(), T("Disable"), T("Enable")), func(ggui.UI) {
-						act(&protocol.RoutineAction{Op: toggle, Routine: r.GetId()}, nil)
-					}).Ghost().Pad(4, 8).Radius(6).Disabled(isBusy),
+					ui.Button(T("Run now"), func(ggui.UI) { runNow(r) }).Outline().Disabled(isBusy),
 					iconButton("x", T("Delete routine"), func() {
 						act(&protocol.RoutineAction{Op: "remove", Routine: r.GetId()}, nil)
 					}),
+					ui.Switch(ggui.Bind(func(ggui.Read) bool { return r.GetEnabled() }, func(ggui.UI, bool) {
+						act(&protocol.RoutineAction{Op: toggle, Routine: r.GetId()}, nil)
+					}), "").Name(Tf("Run %s when triggered", r.GetName())).Disabled(isBusy),
 				).Gap(8).Align(widget.AlignCenter),
 				muted(widget.Text(firstLine(r.GetPrompt())).Size(12).NoWrap().Ellipsis()),
 			).Gap(6).Stretch()).Pad(12, 16))
@@ -259,9 +258,9 @@ func routineSettings(m *model) ggui.Widget {
 		).Gap(4).Stretch()
 	})
 
-	createCard := card(
-		widget.Box(widget.Column(
-			widget.Text(T("New routine")).Size(13.5).Weight(ggui.WeightSemibold),
+	creating := ggui.State(false)
+	createCard := card(foldRow(creating, T("New routine"), func() string { return T("On a schedule, a new pull request, or a failed CI run.") }, func() ggui.Widget {
+		return widget.Box(widget.Column(
 			widget.Row(
 				widget.Expanded(ui.TextField(name).Placeholder(T("Routine name")).Name(T("Routine name"))),
 				widget.Box(ui.Select(agentTarget).BindOptions(targets).Format(targetLabel).Name(T("Agent"))).Width(200),
@@ -295,8 +294,8 @@ func routineSettings(m *model) ggui.Widget {
 			widget.Row(widget.Spacer(), ggui.Reactive(func() ggui.Widget {
 				return ui.Button(T("Add routine"), signal.Action(addRoutine)).Disabled(signal.Get(busy))
 			})).Align(widget.AlignCenter),
-		).Gap(10).Stretch()).Pad(14, 16),
-	)
+		).Gap(10).Stretch()).Pad(14, 16)
+	}))
 
 	historyView := ggui.Reactive(func() ggui.Widget {
 		list := signal.Get(runs)
@@ -306,8 +305,7 @@ func routineSettings(m *model) ggui.Widget {
 		if len(list) == 0 {
 			return widget.EmptyBox()
 		}
-		rows := make([]ggui.Widget, 0, len(list)+1)
-		rows = append(rows, widget.Box(widget.Text(T("Recent runs")).Size(13).Weight(ggui.WeightSemibold)).Pad(10, 16))
+		rows := make([]ggui.Widget, 0, len(list))
 		for _, rec := range list {
 			ts := "-"
 			if started := protocol.TimeOf(rec.GetStarted()); !started.IsZero() {
@@ -331,11 +329,10 @@ func routineSettings(m *model) ggui.Widget {
 				widget.Text(rec.GetRoutineName()).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
 				widget.Expanded(muted(widget.Text(detail).Size(12).NoWrap().Ellipsis())),
 				muted(widget.Text(ts).Size(11.5).NoWrap()),
-			).Gap(8).Align(widget.AlignCenter)).Pad(8, 16))
+			).Gap(8).Align(widget.AlignCenter)).Pad(10, 16))
 		}
-		return card(rows...)
+		return section(T("Recent runs"), card(rows...))
 	})
 
-	return page(T("Routines"), T("Self-hosted scheduled and Forge-triggered agent runs executed by this node's daemon."),
-		widget.Column(listView, createCard, historyView).Gap(16).Stretch())
+	return page(widget.Column(listView, createCard).Gap(sectionGap).Stretch(), historyView)
 }

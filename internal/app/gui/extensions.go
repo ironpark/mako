@@ -5,23 +5,21 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/zed"
 )
 
-// Settings ▸ Extensions installs Zed extensions from Zed's store, for the
-// languages they give the editor and the MCP servers they give agents.
+// The extensions of Zed's store, which Settings ▸ Add-ons (addons.go)
+// installs for the languages they give the editor and the MCP servers they
+// give agents.
 
 // extSearch is the store's answer to a search.
 type extSearch struct {
@@ -29,6 +27,11 @@ type extSearch struct {
 	Listings []zed.Listing
 	Err      string
 	Loading  bool
+}
+
+// unasked is whether the store has not been asked for anything yet.
+func (r extSearch) unasked() bool {
+	return r.Query == "" && r.Listings == nil && !r.Loading && r.Err == ""
 }
 
 // searchExtensions asks the store for the extensions matching query.
@@ -92,22 +95,6 @@ func (m *model) uninstallExtension(id string) {
 // maxListings is how many of the store's extensions the page lists.
 const maxListings = 40
 
-// Which extensions the list shows: all of them, those installed or those
-// not, and of every kind or one.
-const (
-	extShowAll       = "all"
-	extShowInstalled = "installed"
-	extShowAvailable = "available"
-)
-
-// extKinds are the kinds the list can be narrowed to, by what the store
-// says an extension provides.
-var extKinds = []struct{ Provides, Label string }{
-	{"", "All"},
-	{"languages", "Languages"},
-	{"context-servers", "MCP Servers"},
-}
-
 // providesLabels name what an extension provides, as its badges show.
 var providesLabels = map[string]string{
 	"languages":        "Languages",
@@ -151,135 +138,14 @@ func installedCard(e zed.Extension) extCard {
 		Authors: e.Authors, Provides: provides, Installed: e.Version, ContextServers: e.ContextServerIDs()}
 }
 
-// extCards are the extensions the list shows for what is searched and
-// the filters picked: the store's, most downloaded first, after those
-// installed it has not listed.
-func extCards(r extSearch, installed []zed.Extension, show, kind string) []extCard {
-	have := map[string]zed.Extension{}
-	for _, e := range installed {
-		have[e.ID] = e
-	}
-	// The filters pick from all the store listed, and then the most
-	// downloaded of what they keep are shown: capped first, the kinds
-	// downloaded less, MCP servers among them, would hardly show at all.
-	hidden := func(c extCard) bool {
-		switch {
-		case show == extShowInstalled && c.Installed == "", show == extShowAvailable && c.Installed != "":
-			return true
-		case kind != "" && !slices.Contains(c.Provides, kind) && !(kind == "languages" && slices.Contains(c.Provides, "grammars")):
-			return true
-		}
-		return false
-	}
-	listed := map[string]bool{}
-	var store []extCard
-	for _, l := range r.Listings {
-		c := extCard{ID: l.ID, Name: l.Name, Version: l.Version, Description: l.Description, Repository: l.Repository,
-			Authors: l.Authors, Provides: l.Provides, Downloads: l.DownloadCount}
-		if e, ok := have[l.ID]; ok {
-			c.Installed, c.ContextServers = e.Version, e.ContextServerIDs()
-		}
-		if !hidden(c) && len(store) < maxListings {
-			listed[l.ID] = true
-			store = append(store, c)
-		}
-	}
-	var out []extCard
-	q := strings.ToLower(r.Query)
-	for _, e := range installed {
-		c := installedCard(e)
-		if !listed[e.ID] && !hidden(c) && strings.Contains(strings.ToLower(c.Name+" "+c.ID+" "+c.Description), q) {
-			out = append(out, c)
-		}
-	}
-	return append(out, store...)
+// listedCard is an extension as a card, as the store lists it.
+func listedCard(l zed.Listing) extCard {
+	return extCard{ID: l.ID, Name: l.Name, Version: l.Version, Description: l.Description, Repository: l.Repository,
+		Authors: l.Authors, Provides: l.Provides, Downloads: l.DownloadCount}
 }
 
-func extensionSettings(m *model) ggui.Widget {
-	return listPage(T("Extensions"), extensionsAbout(), extensionsHeader(m), extensionsList(m))
-}
-
-func extensionsAbout() string {
-	return T("Languages for the editor and MCP servers for the agents, from Zed's extensions. Go, Rust, Python, TypeScript and the other languages Zed builds in come with mako.")
-}
-
-// extSearchDelay is how long typing pauses before the store is asked.
-const extSearchDelay = 300 * time.Millisecond
-
-// extensionsDialog is Settings ▸ Extensions in a window of its own, as
-// the palette opens it: the search and filters stay as the list scrolls.
-func extensionsDialog(m *model) ggui.Widget {
-	content := ggui.If(m.ext.Open, func() ggui.Widget {
-		list := skin.Scroll(extensionsList(m)).Gutter()
-		return widget.Box(widget.Column(extensionsHeader(m), widget.Expanded(list)).Gap(16).Stretch()).Height(600)
-	})
-	return surface.Present(m.ext.Open, ui.Dialog(T("Extensions"), content).Width(880))
-}
-
-// extensionsHeader is the search over the list and its filters, as Zed's
-// extensions page has them: what is installed or not beside the field,
-// and the kinds under it.
-func extensionsHeader(m *model) ggui.Widget {
-	// The most downloaded show before anything is searched for.
-	if r := signal.Peek(m.ext.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
-		m.searchExtensions("")
-	}
-	// What is typed is asked for once typing pauses.
-	var pending *time.Timer
-	signal.Effect(func(read ggui.Read) ggui.Cleanup {
-		q := strings.TrimSpace(read.Get(m.ext.Query))
-		if q == signal.Peek(m.ext.Results).Query {
-			return nil
-		}
-		pending = time.AfterFunc(extSearchDelay, func() {
-			m.post(func() {
-				if strings.TrimSpace(signal.Peek(m.ext.Query)) == q {
-					m.searchExtensions(q)
-				}
-			})
-		})
-		return func() { pending.Stop() }
-	})
-	search := widget.Box(widget.Row(
-		icon("search").Size(15).Color(skin.Muted),
-		widget.Expanded(widget.TextInput(m.ext.Query).Placeholder(T("Search extensions…")).Name(T("Search extensions")).
-			Style(ggui.TextStyle{Size: 13.5}).OnSubmit(m.searchExtensions)),
-	).Gap(8).Align(widget.AlignCenter)).Pad(8, 12).Border(1, skin.Border).Radius(8).Fill(skin.Surface0)
-	show := ui.ToggleGroup[string](m.ext.Show).Options([]string{extShowAll, extShowInstalled, extShowAvailable}).
-		Format(func(v string) string {
-			return T(map[string]string{extShowAll: "All", extShowInstalled: "Installed", extShowAvailable: "Not Installed"}[v])
-		}).Name(T("Show extensions"))
-	kinds := ggui.Reactive(func() ggui.Widget {
-		cur := signal.Get(m.ext.Kind)
-		tabs := make([]ggui.Widget, 0, len(extKinds))
-		for _, k := range extKinds {
-			fg := skin.Muted
-			if k.Provides == cur {
-				fg = skin.AccentBright
-			}
-			tabs = append(tabs, ui.ButtonWith(widget.Text(T(k.Label)).Size(13.5).Color(fg).NoWrap(), func(turn ggui.UI) { turn.Set(m.ext.Kind, k.Provides) }).
-				Ghost().Pad(4, 8).Radius(6).Name(T(k.Label)))
-		}
-		return widget.Row(tabs...).Gap(4)
-	})
-	errNote := ggui.View(m.ext.Err, func(e string) ggui.Widget {
-		if e == "" {
-			return widget.EmptyBox()
-		}
-		return widget.Text(e).Size(12.5).Color(uitheme.Destructive)
-	})
-	return widget.Column(
-		widget.Responsive(460,
-			widget.Row(widget.Expanded(search), show).Gap(10).Align(widget.AlignCenter),
-			widget.Column(search, show).Gap(8).Stretch(),
-		),
-		kinds,
-		errNote,
-	).Gap(10).Stretch()
-}
-
-// extensionsList is the extensions for what is searched, a card each.
-func extensionsList(m *model) ggui.Widget {
+// extensionResults is the extensions of a kind the store found, a card each.
+func extensionResults(m *model, kind string) ggui.Widget {
 	// The cards are built again only when they change: not as a search
 	// goes out over the same listings, which would close a card's
 	// settings for nothing.
@@ -290,8 +156,7 @@ func extensionsList(m *model) ggui.Widget {
 	}
 	list := ggui.Derived(func(read ggui.Read) shown {
 		r := read.Get(m.ext.Results)
-		cards := extCards(r, read.Get(m.ext.Installed), read.Get(m.ext.Show), read.Get(m.ext.Kind))
-		if len(cards) > 0 {
+		if cards := storeCards(r, read.Get(m.ext.Installed), kind); len(cards) > 0 && r.Err == "" {
 			return shown{Cards: cards}
 		}
 		return shown{Err: r.Err, Loading: r.Loading}
@@ -307,7 +172,7 @@ func extensionsList(m *model) ggui.Widget {
 		}
 		out := make([]ggui.Widget, len(v.Cards))
 		for i, c := range v.Cards {
-			out[i] = extensionCard(m, c)
+			out[i] = extensionCard(m, c, nil) // it is set up where it is installed
 		}
 		return widget.Column(out...).Gap(12).Stretch()
 	})
@@ -315,8 +180,9 @@ func extensionsList(m *model) ggui.Widget {
 
 // extensionCard is an extension as Zed's list shows one: its name,
 // version and what it provides over its description and authors, with
-// what can be done with it at the right.
-func extensionCard(m *model, c extCard) ggui.Widget {
+// what can be done with it at the right. setup, unless nil, is what the
+// card opens to set the extension up.
+func extensionCard(m *model, c extCard, setup func(extCard) ggui.Widget) ggui.Widget {
 	id := c.ID
 	head := []ggui.Widget{
 		widget.Text(c.Name).Size(15).Weight(ggui.WeightMedium),
@@ -340,7 +206,7 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 		third = append(third, widget.Spacer())
 	}
 	open := ggui.State(false)
-	if len(c.ContextServers) > 0 {
+	if setup != nil {
 		third = append(third, ui.Button(T("Configure"), func(turn ggui.UI) { turn.Toggle(open) }).Ghost())
 	}
 	if c.Repository != "" {
@@ -364,15 +230,8 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 		widget.Row(second...).Gap(12).Align(widget.AlignCenter),
 		widget.Row(third...).Gap(6).Align(widget.AlignCenter),
 	}
-	if len(c.ContextServers) > 0 {
-		servers := c.ContextServers
-		rows = append(rows, ggui.If(open, func() ggui.Widget {
-			cards := []ggui.Widget{muted(widget.Text(T("Sessions on this node of agents that take MCP servers get these servers. Their settings, such as keys, stay in this node's config.json.")).Size(12.5))}
-			for _, s := range servers {
-				cards = append(cards, mcpServerCard(m, s, c.Name))
-			}
-			return widget.Column(cards...).Gap(10).Stretch()
-		}))
+	if setup != nil {
+		rows = append(rows, ggui.If(open, func() ggui.Widget { return setup(c) }))
 	}
 	return widget.Box(widget.Column(rows...).Gap(10).Stretch()).Pad(14, 16).Fill(skin.Surface1).Border(1, skin.Border).Radius(10)
 }
