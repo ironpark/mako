@@ -141,9 +141,11 @@ func newSidebarState(m *model) sidebarState {
 type agentList struct {
 	scope   scopeKey
 	section *sessionGroup // the scope's, nil for the whole space
-	by      string        // the grouping, as far as it means something here
-	counts  map[string]int
-	groups  []agentGroup
+	// sections are the space's projects, whose groups take agents dropped.
+	sections []sessionGroup
+	by       string // the grouping, as far as it means something here
+	counts   map[string]int
+	groups   []agentGroup
 	// where is what each session's row says of where it is in the scope:
 	// its folder, or its project, unless its group says so.
 	where map[string]string
@@ -156,6 +158,9 @@ type agentGroup struct {
 	Pinned   bool
 	Sessions []*protocol.SessionInfo
 }
+
+// byProject reports whether the list's groups are the space's projects.
+func (l agentList) byProject() bool { return l.by == agentGroupFolder && l.section == nil }
 
 // shown is how many agents the list shows.
 func (l agentList) shown() int {
@@ -183,7 +188,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // listAgentsOf is listAgents of sessions, folds among them, scoped to scope.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
 	groups := m.spaceSectionsOf(st, i, sessions)
-	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group}
+	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sections: groups}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
@@ -491,28 +496,40 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 // agentGroupRows are l's groups, each under a heading but the list's one,
 // their rows made by row and reordered within the group. ids are the agents
 // listed, without those on their way out, which stay put, as does the one
-// being renamed in window owner, whose text the pointer selects.
+// being renamed in window owner, whose text the pointer selects. One dropped
+// on another project's group moves to that project.
 func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, owner string, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget) ggui.Widget {
 	listed := func(id string) bool { return slices.Contains(ids, id) }
 	ask := signal.Get(m.overlays.Renaming)
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	var rows []ggui.Widget
-	for _, g := range l.groups {
+	for i, g := range l.groups {
+		var group []ggui.Widget
 		if g.Pinned || l.by != agentGroupNone {
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
 			if f, ok := groupFold(g, folds); ok {
 				heading = folding(heading, f, true)
 			}
-			rows = append(rows, heading)
+			group = append(group, heading)
 		}
 		drag := drags.of(pick(g.Pinned, "pinned", l.by+":"+g.Key))
+		drag.above, drag.below = agentDragSlop, agentDragSlop
+		if l.byProject() {
+			// Past its ends are the groups of other projects, which take the row.
+			drag.above, drag.below = agentHeadingSlop, pick(i == len(l.groups)-1, agentDragSlop, 0)
+		}
 		var in []ggui.Widget
 		for _, s := range g.Sessions {
 			in = append(in, row(s, agentRowKey{drag: drag, id: s.GetId()}))
 		}
-		rows = append(rows, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, movable, func(moved []string) {
+		group = append(group, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, movable, func(moved []string) {
 			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}))
+		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
+		if at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key }); at >= 0 && !g.Pinned && l.byProject() {
+			w = agentGroupDrop(m, w, l.sections[at])
+		}
+		rows = append(rows, w)
 	}
 	return widget.Column(rows...).Gap(agentRowGap).Stretch()
 }

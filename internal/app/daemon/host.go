@@ -953,7 +953,6 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 	// rather than waiting for the next tick.
 	changed := s.Changed()
 	h.refreshInfo(s)
-	h.refreshChat(ctx, s)
 	size := func() int64 {
 		fi, err := os.Stat(s.TranscriptPath())
 		if err != nil {
@@ -964,6 +963,9 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 	makePoll, screen := screenPollerFactory(&h.d.live, s)
 	feed, stop := h.d.live.followPolled(liveKey(h.id, ""), size, screen, makePoll)
 	defer stop()
+	// The log is read once it is followed: the feed tells only of what it
+	// grows by from then on, so what came between would not be seen.
+	h.refreshChat(ctx, s)
 	tick := time.NewTicker(hostTick)
 	defer tick.Stop()
 	for {

@@ -23,6 +23,7 @@ import (
 
 const (
 	agentRowGap      = 1.0
+	agentHeadingSlop = 24.0 // agentDragSlop above a project's group: its own heading, short of the group before
 	agentEaseTime    = 200 * time.Millisecond
 	agentDragSlop    = 40.0  // how far past the list's ends a drag still counts as over it
 	agentScrollEdge  = 48.0  // how near the edge of what shows a drag scrolls the list
@@ -299,7 +300,7 @@ type agentDrags map[string]*agentDrag
 
 func (d agentDrags) of(group string) *agentDrag {
 	if d[group] == nil {
-		d[group] = &agentDrag{shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
+		d[group] = &agentDrag{above: agentDragSlop, below: agentDragSlop, shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
 	}
 	return d[group]
 }
@@ -311,6 +312,8 @@ type agentDrag struct {
 	over     bool // the list is where it would drop
 	to       int  // the index it would drop before
 	last     time.Time
+	// above and below are how far past the list's ends it still drops there.
+	above, below float64
 
 	shift  map[string]*ggui.Motion // how far each row is off its place
 	drawn  map[string]float64      // where each was last drawn, from the list's top
@@ -492,7 +495,7 @@ func (l *agentOrderList) paintLifted(dst *ggui.Canvas, r, lifted ggui.Rect, from
 	if clipped {
 		top, bottom = max(top, clip.Origin.Y), min(bottom, clip.Origin.Y+clip.Size.H)
 	}
-	zone := ggui.Rct(ggui.Pt(r.Origin.X, top-agentDragSlop), ggui.Sz(r.Size.W, max(bottom-top, 0)+2*agentDragSlop))
+	zone := ggui.Rct(ggui.Pt(r.Origin.X, top-l.st.above), ggui.Sz(r.Size.W, max(bottom-top, 0)+l.st.above+l.st.below))
 	dst.Overlay(func(o *ggui.Canvas) {
 		o.HitPointer(zone, l)
 		draw := func(o *ggui.Canvas) {
