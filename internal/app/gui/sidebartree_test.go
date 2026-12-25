@@ -458,7 +458,14 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		t.Fatalf("initial scope = %+v, want zero", got)
 	}
 
-	// Selecting a session tab moves the sidebar active project to its sub-project.
+	// With none picked, selecting a session keeps every agent listed.
+	m.selectSession(makoSession)
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
+		t.Fatalf("after selectSession(mako) with none picked: scope = %+v, want zero", got)
+	}
+
+	// With another project picked, it moves the sidebar active project to its sub-project.
+	m.setScope(acpScope)
 	m.selectSession(makoSession)
 	if got := signal.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after selectSession(mako): scope = %+v, want %+v", got, makoScope)
@@ -520,7 +527,13 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		t.Fatalf("background sync overrode explicit parent scope: got %+v, want %+v", got, parentScope)
 	}
 
-	// Explicit unscope via pickScope is preserved until the user selects a tab again.
+	// Another sub-project's tab leaves the parent project picked.
+	m.selectSession(gguiSession)
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != parentScope {
+		t.Fatalf("after selectSession(ggui) in the parent: scope = %+v, want %+v", got, parentScope)
+	}
+
+	// Explicit unscope via pickScope is preserved, whatever tab is selected.
 	m.pickScope(parentScope)
 	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("after unscope pickScope: scope = %+v, want zero", got)
@@ -530,7 +543,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		t.Fatalf("background sync overrode explicit unscope: got %+v, want zero", got)
 	}
 	m.showTab(acpDoc)
-	if got := signal.Peek(m.chrome.Scope).scopeKey; got != acpScope {
-		t.Fatalf("explicit tab select after unscope: scope = %+v, want %+v", got, acpScope)
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
+		t.Fatalf("explicit tab select after unscope: scope = %+v, want zero", got)
 	}
 }

@@ -267,7 +267,7 @@ func heldSecretsCard(m *model) ggui.Widget {
 				muted(widget.Text(T("A peer's sync changed what these commands run. They read none of their secret references on this node until you approve them as they are now. Only the variables are shown, never the secrets.")).Size(12.5)),
 				card(rows...))
 		}
-		return widget.Box(section(T("Waiting for approval"), body...)).Pad(0, 0, pageGap, 0)
+		return section(T("Waiting for approval"), body...)
 	})
 }
 

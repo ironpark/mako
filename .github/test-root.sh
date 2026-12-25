@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
+# Test the packages TEST_PACKAGES names, all of them unless it is set.
 # Keep the ordinary package log compact and report slow daemon tests even on failure.
 set -euo pipefail
+read -ra packages <<<"${TEST_PACKAGES:-./...}"
 events=$(mktemp)
 trap 'rm -f "$events"' EXIT
 status=0
-go test -json "$@" ./... | tee "$events" |
+go test -json "$@" "${packages[@]}" | tee "$events" |
   jq -jr 'select(.Test == null and .Output != "PASS\n") | .Output // empty' || status=$?
 
 if (( status != 0 )); then

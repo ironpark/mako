@@ -607,9 +607,9 @@ func handoffDivider(msg *protocol.ChatMessage) ggui.Widget {
 	).Gap(10).Align(widget.AlignCenter)
 }
 
-// handoffBudgetCard is the Settings ▸ Agents card configuring the daemon's
+// handoffBudgetRow is the Settings ▸ Agents row configuring the daemon's
 // default token budget for mid-session agent handoffs.
-func handoffBudgetCard(m *model) ggui.Widget {
+func handoffBudgetRow(m *model) ggui.Widget {
 	binding := ggui.Bind(func(read ggui.Read) string {
 		return strconv.Itoa(transcript.NormalizeHandoffBudget(read.Get(m.settings.HandoffBudget)))
 	}, func(turn ggui.UI, v string) {
@@ -619,11 +619,11 @@ func handoffBudgetCard(m *model) ggui.Widget {
 		}
 		m.setHandoffBudget(n)
 	})
-	return card(row(
+	return row(
 		T("Agent handoff context budget"),
 		T("Token budget for the transcript slice passed when switching agents mid-session. Older turns stay available on demand via the built-in Mako MCP server."),
 		ui.Select(binding).Options(handoffBudgetOptions).Format(handoffBudgetLabel).Name(T("Agent handoff context budget")),
-	))
+	)
 }
 
 func (m *model) setHandoffBudget(tokens int) {

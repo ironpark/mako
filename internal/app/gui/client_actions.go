@@ -407,7 +407,7 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 	if !m.isRemoteControlEnabled() {
 		return "", &protocol.CodedError{
 			Code:    protocol.CodeRemoteControlDisabled,
-			Message: "remote control is disabled on this client (enable Allow remote control in Settings ▸ General)",
+			Message: "remote control is disabled on this client (enable Allow remote control in Settings ▸ Permissions)",
 		}
 	}
 	canon, err := protocol.ValidateClientAction(action, args)
@@ -500,17 +500,8 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 }
 
 func isKnownSettingsSection(id string) bool {
-	if id == "plugins" {
-		return true
-	}
-	for _, g := range settingsNav {
-		for _, s := range g.sections {
-			if s.id == id {
-				return true
-			}
-		}
-	}
-	return false
+	_, ok := settingsPageOf(id)
+	return ok
 }
 
 func (m *model) matchSessionForAction(query string) (*protocol.SessionInfo, error) {

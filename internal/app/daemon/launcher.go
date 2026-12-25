@@ -493,7 +493,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 
 	liveInfo := s.Info()
 	initialMeta := spawnRes.initialMeta
-	if initialMeta == (sessionstore.Meta{}) && !spawnRes.remoteSession {
+	if initialMeta.IsZero() && !spawnRes.remoteSession {
 		initialMeta = sessionstore.Meta{
 			Name:      liveInfo.GetName(),
 			AutoTitle: liveInfo.GetAutoTitle(),

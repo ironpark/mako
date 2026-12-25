@@ -3,6 +3,7 @@ package gui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -17,6 +18,8 @@ func TestRoutineScheduleFieldKeepsFocusAsItIsTyped(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return settingsContent(m, "routines") }, ggui.Sz(1100, 1400))
 	defer p.Close()
 	p.Frame()
+	p.Tap(T("New routine"))
+	p.Settle(time.Second)
 	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Schedule"))
 	if !ok {
 		t.Fatalf("no schedule field:\n%s", p.Semantics().String())

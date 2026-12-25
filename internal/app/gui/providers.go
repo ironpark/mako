@@ -232,20 +232,27 @@ func providerSettings(m *model) ggui.Widget {
 			return widget.Column(children...).Gap(sectionGap).Stretch()
 		}
 
+		// The keys come first: the models under them are called with them.
+		children = append(children, providerKeysCard(m, info))
 		if !tmLoaded && tm == nil {
 			children = append(children, lightweightTextModelUnavailableCard(m, loading, tmErr))
 		} else {
 			children = append(children, lightweightTextModelCard(m, tm))
 		}
-		children = append(children, decisionDefaultsCard(m, info))
-		children = append(children, providerKeysCard(m, info))
-		return widget.Column(children...).Gap(sectionGap).Stretch()
+		children = append(children, sessionTitlesSection(m), decisionDefaultsCard(m, info))
+		return widget.Column(children...).Gap(pageGap).Stretch()
 	})
 
-	return page(T("API keys"),
-		T("API keys for lightweight housekeeping text models and decision-model calls (`mako.decide(...)`). Keys stay on this node and are never sent to peers."),
-		content,
-	)
+	return page(content)
+}
+
+// sessionTitlesSection is whether a session's title follows its topic.
+func sessionTitlesSection(m *model) ggui.Widget {
+	adaptive := signal.Bind(signal.Getter(m.settings.AdaptiveTitles), m.setAdaptiveTitles)
+	return section(T("Session titles"), card(
+		row(T("Auto-refresh session titles"), T("Rename sessions as their topic changes, in every space. Names you choose yourself are kept."),
+			ui.Switch(adaptive, "").Name(T("Auto-refresh session titles"))),
+	))
 }
 
 func textModelProviderLabel(id string) string {
@@ -315,7 +322,7 @@ func lightweightTextModelUnavailableCard(m *model, loading bool, tmErr string) g
 	} else if !loading {
 		msg = T("Lightweight text model settings are unavailable on this daemon.")
 	}
-	return section(T("Lightweight text model"), card(widget.Box(widget.Row(
+	return section(T("Writing model"), card(widget.Box(widget.Row(
 		widget.Expanded(warnLine("shield-alert", skin.DotWaiting, msg)),
 		ui.Button(T("Retry"), func(ggui.UI) { m.loadProviders() }).Outline().Name(T("Retry loading text model")),
 	).Gap(12).Align(widget.AlignCenter)).Pad(14, 16)))
@@ -598,7 +605,7 @@ func lightweightTextModelCard(m *model, tm *protocol.TextModelStatus) ggui.Widge
 		return card(rows...)
 	})
 
-	return section(T("Lightweight text model"), body)
+	return section(T("Writing model"), body)
 }
 
 func decisionDefaultsCard(m *model, info *protocol.Providers) ggui.Widget {
@@ -645,7 +652,7 @@ func decisionDefaultsCard(m *model, info *protocol.Providers) ggui.Widget {
 			OnSubmit(func(string) { save() })).Width(240)
 	})
 
-	return section(T("Decision model"),
+	return section(T("Model for scripts"),
 		card(
 			row(T("Default provider"), T("Used when `mako.decide(...)` leaves `provider` unspecified. Automatic prefers the first configured key."),
 				providerSelect),
@@ -669,8 +676,8 @@ func providerKeysCard(m *model, info *protocol.Providers) ggui.Widget {
 		textOnlyRows = append(textOnlyRows, providerKeyRow(m, meta, byID[meta.ID]))
 	}
 	return widget.Column(
-		section(T("Providers"), card(decisionRows...)),
-		section(T("Text model providers"), card(textOnlyRows...)),
+		section(T("API keys"), card(decisionRows...)),
+		section(T("API keys for the writing model alone"), card(textOnlyRows...)),
 	).Gap(sectionGap).Stretch()
 }
 

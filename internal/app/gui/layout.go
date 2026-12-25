@@ -456,6 +456,7 @@ func (m *model) showTab(id string) {
 		g.Active = id
 		return g.ID
 	})
+	m.noteOpened(m.ws.layoutKey, id)
 	m.layout.noteSessionTab(id)
 	m.syncScopeToTab(id, true)
 	m.attach(id)

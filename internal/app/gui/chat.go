@@ -498,8 +498,9 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 
 // sessionView switches only presentation. The attachment and terminal parser
 // stay alive when chat is shown, so switching back has the current screen.
-// The switch between them is in the pane's tab bar; see viewSwitch.
-func sessionView(m *model, id string, group int) ggui.Widget {
+// The switch between them is in the pane's tab bar; see viewSwitch. focus
+// says whether the terminal takes the keyboard as it comes up.
+func sessionView(m *model, id string, group int, focus func() bool) ggui.Widget {
 	isChat := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
 	state := m.chatState(id)
 	cursor := shaderfx.NewCursorTracker()
@@ -508,8 +509,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			cursor.Update(shaderfx.CursorInfo{}, time.Time{})
 			return chatView(m, id, group)
 		}
-		focus := m.layout.peekGroupFocused(group)
-		term := newTerminalView(m.sessions.connOf(id), m.termStyle, focus).
+		term := newTerminalView(m.sessions.connOf(id), m.termStyle, focus()).
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).
@@ -780,7 +780,8 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// passes under the controls, and the scroll, its bar and the rail keep
 	// the whole height.
 	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
-	scrolling.Controller(scroll).BindOffset(offset)
+	scrolling.BindOffset(offset)
+	returnToLatest(m, state, scroll)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
 	// latest at the bottom.
@@ -851,7 +852,11 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		return find.mark(key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
 	content := &lane{child: widget.Box(widget.Column(head, chatText(m, list)).Stretch()).Pad(18, 0)}
-	scroll = skin.Scroll(surface.Widget(content)).FollowEnd()
+	ctrl := &widget.ScrollController{}
+	if find != nil && find.scroll != nil {
+		ctrl = find.scroll
+	}
+	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl})).FollowEnd().Controller(ctrl)
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.

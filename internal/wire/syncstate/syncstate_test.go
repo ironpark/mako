@@ -174,7 +174,7 @@ func TestAgentAndMCPSanitizationPreservesLocalEnv(t *testing.T) {
 	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Model: "opus"}) {
 		t.Fatal("built-in with custom model should not count as default")
 	}
-	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{CommitSignature: true}}) {
+	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Claude: agentspec.ClaudeSettings{CommitSignature: new(true)}}) {
 		t.Fatal("built-in with custom claude settings should not count as default")
 	}
 	agentsMDOff := false

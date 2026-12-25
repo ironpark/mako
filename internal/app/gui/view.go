@@ -90,7 +90,6 @@ func window(m *model) ggui.Widget {
 		paletteDialog(m),
 		m.toaster.Widget(),
 		quickOpenDialog(m),
-		extensionsDialog(m),
 	).Expand())
 }
 
@@ -252,11 +251,18 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		hline(),
 		sidebarFooter(m),
 	).Stretch()
-	washed := ggui.View(tint, func(c color.NRGBA) ggui.Widget {
-		return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(c))
-	})
+	washed := washedSidebar(ggui.View(tint, func(c color.NRGBA) ggui.Widget {
+		return widget.EmptyBox().Fill(skin.Sidebar).Gradient(spaceWash(c))
+	}), column)
 	// The menus' faces sit on the sidebar's fill, not the page's.
 	return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, swipe.area(washed))
+}
+
+// washedSidebar lays column over wash, which is made again as the space's
+// colour eases. The column is not in it: put in a new parent, what it had
+// laid out anew, as the pages dragged taller, painted as first laid out.
+func washedSidebar(wash, column ggui.Widget) ggui.Widget {
+	return widget.Stack(column).Expand().Under(wash)
 }
 
 // The sidebar's projects are sidebarSplit tall until the divider under
@@ -301,9 +307,20 @@ func (b *sidebarBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // sidebarGrip is the divider between the sidebar's projects and its
-// agents, which drags to give either more room; its handle shows under the
-// pointer.
+// agents, which drags to give either more room.
 func sidebarGrip(m *model) ggui.Widget {
+	return heightGrip(signal.Getter(m.chrome.SidebarSplit), func(h float64) {
+		signal.Set(m.chrome.SidebarSplit, min(max(h, minSidebarSplit), maxSidebarSplit))
+	}, func() {
+		h := signal.Peek(m.chrome.SidebarSplit)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+	})
+}
+
+// heightGrip is a divider that drags to set the height of what is over it,
+// height when the drag starts; done, if any, follows the drag. Its handle
+// shows under the pointer.
+func heightGrip(height func() float64, set func(float64), done func()) ggui.Widget {
 	hover := ggui.State(false)
 	handle := ggui.View(hover, func(h bool) ggui.Widget {
 		c := pick[color.Color](h, skin.Surface3, color.Transparent)
@@ -311,13 +328,12 @@ func sidebarGrip(m *model) ggui.Widget {
 	})
 	var from, start float64
 	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(m.chrome.SidebarSplit) }).
-		OnDrag(func(ev ggui.PointerEvent) {
-			signal.Set(m.chrome.SidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
-		}).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, height() }).
+		OnDrag(func(ev ggui.PointerEvent) { set(start + ev.Pos.Y - from) }).
 		OnUp(func(ggui.PointerEvent) {
-			h := signal.Peek(m.chrome.SidebarSplit)
-			signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
+			if done != nil {
+				done()
+			}
 		})
 }
 
@@ -721,7 +737,11 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			t.Space = ggui.Px(2)
 			t.FieldPad.Left = 2
 		}, editor)
-		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(6).Align(widget.AlignCenter))
+		// The buttons stay at the bottom as the text grows, and level with a
+		// single line of it, which the empty box keeps as high as they are.
+		attach := widget.Box(widget.HugX(widget.Center(bar.attach))).Height(roundButtonSize)
+		text := widget.Row(widget.Box(widget.EmptyBox()).Height(roundButtonSize), widget.Expanded(editor)).Align(widget.AlignCenter)
+		rows = append(rows, widget.Row(attach, widget.Expanded(text), bar.actions).Gap(6).Align(widget.AlignEnd))
 	} else {
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
@@ -756,16 +776,18 @@ const composerMaxHeight = 220
 
 // composerField wraps a multiline text field so it grows up to
 // composerMaxHeight and scrolls smoothly beyond that, both with the mouse
-// wheel / scrollbar and as typing or cursor movement moves the caret.
-func composerField(field *ui.TextFieldWidget) ggui.Widget {
-	return widget.Box(inlineField(field)).MaxHeight(composerMaxHeight)
+// wheel / scrollbar and as typing or cursor movement moves the caret. Its
+// words can be looked up, as the conversation's can.
+func composerField(m *model, field *ui.TextFieldWidget) ggui.Widget {
+	return lookUpDraft(m, field.Input(), widget.Box(inlineField(field)).MaxHeight(composerMaxHeight))
 }
 
 // ghostComposerField is composerField for a session's chat composer: it
 // also paints the agent's inline ghost text suggestion.
 func ghostComposerField(m *model, id string, state *chatState, field *ui.TextFieldWidget, defaultPlaceholder string) ggui.Widget {
 	tracked := panePrimaryFocus(m, state.composerFocus.Attach(inlineField(field)))
-	return widget.Box(surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))).MaxHeight(composerMaxHeight)
+	ghost := surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))
+	return lookUpDraft(m, field.Input(), widget.Box(ghost).MaxHeight(composerMaxHeight))
 }
 
 // inlineField drops a text field's own chrome inside the composer box, so
@@ -807,21 +829,16 @@ func prop(label, value string) ggui.Widget {
 	).Gap(3).Stretch()
 }
 
-func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
-	if len(nodes) == 0 {
-		return muted(widget.Text(T("No nodes.")).Size(13))
-	}
+// nodeRows are the settings' rows of nodes, this computer and those on the
+// mesh with it.
+func nodeRows(m *model, nodes []*protocol.Node) []ggui.Widget {
 	rows := make([]ggui.Widget, 0, len(nodes))
 	for _, n := range nodes {
-		kind := "laptop"
-		if n.GetSource() == "ssh" {
-			kind = "server"
-		} else if n.GetSource() != "self" {
-			kind = "monitor"
-		}
 		var ask ggui.Widget = widget.EmptyBox()
 		switch {
-		case reachable(n) && n.GetSource() != "self":
+		case n.GetSource() == "self":
+			ask = ui.Button(T("Set up"), func(ggui.UI) { m.settings.show("computer", "") }).Outline().Name(T("Set up this computer"))
+		case reachable(n):
 			id := n.GetId()
 			actions := []ggui.Widget{
 				iconButton("hard-drive", T("Browse files"), func() { m.openBrowser(id, "~", "") }),
@@ -835,20 +852,32 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 			// Not let in reads the same as not linked: only a link made
 			// says which.
 			ask = relinkButton(m, n)
-		case !reachable(n) && n.GetPeerId() != "":
+		case n.GetPeerId() != "":
 			ask = ui.Button(T("Ask to be let in"), func(ggui.UI) { m.requestAccess(n) }).Outline()
 		}
-		rows = append(rows, widget.Box(widget.Row(
-			icon(kind).Size(16),
-			widget.Expanded(widget.Column(
-				widget.Row(widget.Shrinkable(ui.OverflowTooltip(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())), nodeDot(n), outdatedBadge(n), legacyDaemonBadge(n), trustBadge(n, nodes)).Gap(8),
-				ui.OverflowTooltip(widget.Text(joinNonEmpty(n.GetAddr(), n.Platform(), n.GetSource())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
-				nodeLinkLine(m, n),
-			).Gap(3).Stretch()),
-			ask,
-		).Gap(12)).Pad(10).Radius(8).Fill(skin.Surface1))
+		self := n.GetSource() == "self"
+		rows = append(rows, deviceRow(pick(self, "laptop", "monitor"), n.GetName(),
+			joinNonEmpty(pick(self, T("This computer"), n.GetAddr()), n.Platform()), nodeLinkLine(m, n),
+			[]ggui.Widget{nodeDot(n), trustBadge(n, nodes), outdatedBadge(n), legacyDaemonBadge(n)}, ask))
 	}
-	return widget.Column(rows...).Gap(8).Stretch()
+	return rows
+}
+
+// deviceRow is a device in the settings' list: its name with how it stands,
+// over what it is and how its link is, and what to do with it.
+func deviceRow(glyph, name, about string, link ggui.Widget, marks []ggui.Widget, actions ggui.Widget) ggui.Widget {
+	title := append([]ggui.Widget{
+		widget.Shrinkable(ui.OverflowTooltip(widget.Text(name).Size(13.5).NoWrap().Ellipsis())),
+	}, marks...)
+	lines := []ggui.Widget{widget.Row(title...).Gap(8).Align(widget.AlignCenter)}
+	if about != "" {
+		lines = append(lines, ui.OverflowTooltip(muted(widget.Text(about).Size(12)).NoWrap().Ellipsis()))
+	}
+	return widget.Box(widget.Row(
+		icon(glyph).Size(17).Color(skin.Muted),
+		widget.Expanded(widget.Column(append(lines, link)...).Gap(3).Stretch()),
+		actions,
+	).Gap(14).Align(widget.AlignCenter)).Pad(12, 16)
 }
 
 // legacyDaemonBadge marks an SSH host where a makod an older build started
@@ -859,41 +888,28 @@ func legacyDaemonBadge(n *protocol.Node) ggui.Widget {
 	if home == "" {
 		return widget.EmptyBox()
 	}
-	badge := widget.Box(widget.Text(T("old daemon left running")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
-	return ui.Tooltip(badge, Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
+	return ui.Tooltip(badge(T("old daemon left running"), skin.DotWaiting), Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
 }
 
 // trustBadge says how this node and n stand: whether each lets the other
 // in, or which of nodes this one reaches n through.
 func trustBadge(n *protocol.Node, nodes []*protocol.Node) ggui.Widget {
-	if n.GetSource() == "ssh" {
-		label := T("SSH")
-		if n.HasFeature("ssh:daemon") {
-			label = T("SSH · makod")
-		} else if n.HasFeature("ssh:direct") {
-			label = T("SSH · direct")
-		}
-		return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
-	}
 	if linkDown(n) && n.Standing() == protocol.StandingNone {
 		return widget.EmptyBox() // unknown until it is linked
 	}
-	var label string
 	switch n.Standing() {
 	case protocol.StandingSelf:
 		return widget.EmptyBox()
 	case protocol.StandingBoth:
-		label = T("both ways")
+		return badge(T("Both ways"), skin.DotRunning)
 	case protocol.StandingUs:
-		label = T("lets this node in")
+		return badge(T("You can use it"), skin.DotRunning)
 	case protocol.StandingVia:
-		label = Tf("through %s", nodeName(nodes, n.GetVia()))
+		return badge(Tf("Via %s", nodeName(nodes, n.GetVia())), skin.Muted)
 	case protocol.StandingThem:
-		label = T("let in here")
-	default:
-		label = T("no access")
+		return badge(T("It can use this one"), skin.Muted)
 	}
-	return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
+	return badge(T("No access"), skin.Muted)
 }
 
 // outdatedBadge marks a node whose daemon is from an older build than the
@@ -902,5 +918,5 @@ func outdatedBadge(n *protocol.Node) ggui.Widget {
 	if !n.Outdated() {
 		return widget.EmptyBox()
 	}
-	return widget.Box(widget.Text(T("out of date")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
+	return badge(T("out of date"), skin.DotWaiting)
 }

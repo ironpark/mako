@@ -79,6 +79,7 @@ func (r *Record) Clone() *Record {
 	cp := *r
 	cp.Def = r.Def.Clone()
 	cp.Meta = r.Meta
+	cp.Meta.FormerNames = slices.Clone(r.Meta.FormerNames)
 	cp.Place = r.Place.Clone()
 	cp.Conv = r.Conv.Clone()
 	cp.Provider = r.Provider.Clone()
@@ -214,6 +215,32 @@ type Meta struct {
 	AutoTitle string `json:"auto_title,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Rev       uint64 `json:"rev,omitempty"`
+	// FormerNames are the names the session had before Name, latest last.
+	FormerNames []string `json:"former_names,omitempty"`
+}
+
+// maxFormerNames bounds Meta.FormerNames, dropping the oldest.
+const maxFormerNames = 16
+
+// IsZero reports whether m says nothing of its session.
+func (m Meta) IsZero() bool {
+	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0
+}
+
+// noteRename keeps prev among m's former names when m has another name now.
+// The list is copied, as clones of the record share it.
+func (m *Meta) noteRename(prev string) {
+	if prev == "" || prev == m.Name {
+		return
+	}
+	names := make([]string, 0, len(m.FormerNames)+1)
+	for _, name := range m.FormerNames {
+		if name != prev && name != m.Name {
+			names = append(names, name)
+		}
+	}
+	names = append(names, prev)
+	m.FormerNames = names[max(0, len(names)-maxFormerNames):]
 }
 
 // Place records the session's current project directory, optional additional

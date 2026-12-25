@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 )
 
-// daemonLogState is the Settings ▸ Daemon log tail. The UI goroutine counts
+// daemonLogState is the Settings ▸ This computer log tail. The UI goroutine counts
 // the views that show it; the poll goroutine, and a worker started as a view
 // mounts, read makod.log while any does.
 //
@@ -15,7 +15,7 @@ import (
 // signal: the lines a tail reports reach the UI goroutine through
 // model.post, posted under mu so that tails publish in the order they read.
 type daemonLogState struct {
-	viewers atomic.Int32 // Settings ▸ Daemon log views mounted
+	viewers atomic.Int32 // Settings ▸ This computer log views mounted
 
 	mu   sync.Mutex // serializes tails; guards init and last
 	init bool       // a tail has read the log since the window started

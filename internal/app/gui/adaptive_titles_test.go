@@ -11,13 +11,13 @@ import (
 func TestAdaptiveTitlesSwitchSaves(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	p := ggui.ProbeBuilder(func() ggui.Widget { return appearanceSettings(m) }, ggui.Sz(1000, 3000))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return sessionTitlesSection(m) }, ggui.Sz(1000, 3000))
 	defer p.Close()
 	p.Frame()
 	for _, want := range []bool{true, false} {
 		sw, ok := p.Find(T("Auto-refresh session titles"))
 		if !ok {
-			t.Fatalf("no switch on the Appearance page:\n%s", p.Semantics().String())
+			t.Fatalf("no switch among the session titles:\n%s", p.Semantics().String())
 		}
 		p.Click(sw.Center())
 		p.Frame()

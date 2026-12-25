@@ -218,41 +218,62 @@ func (m *model) moveToSpace(to string, keys ...string) {
 	m.updateSpaces(func(spaces []space) []space { return placeSections(spaces, to, keys...) })
 }
 
-// moveGroupsTo moves sections to space i, an index into the spaces after
-// the first, from the sidebar, with a notice that names where they went
-// and offers to put them back.
+// moveGroupsTo moves groups, called name together, to space i, an index
+// into the spaces after the first, as moveSections does.
 func (m *model) moveGroupsTo(i int, name string, groups ...sessionGroup) {
+	if spaces := signal.Peek(m.Spaces).Spaces; i >= 0 && i < len(spaces) {
+		m.moveSections(spaces[i].ID, name, sectionKeys(groups)...)
+	}
+}
+
+// sectionKeys are the IDs of groups.
+func sectionKeys(groups []sessionGroup) []string {
+	keys := make([]string, len(groups))
+	for i, g := range groups {
+		keys[i] = g.Key
+	}
+	return keys
+}
+
+// moveSections moves the sections of IDs keys, called name together, to the
+// space of ID to, with a notice that names where they went and offers to
+// put them back.
+func (m *model) moveSections(to, name string, keys ...string) {
 	before := signal.Peek(m.Spaces).Spaces
-	if i < 0 || i >= len(before) {
+	i := spaceIndex(before, to)
+	if i < 0 {
 		return
 	}
-	keys := make([]string, len(groups))
-	for j, g := range groups {
-		keys[j] = g.Key
-	}
-	m.moveToSpace(before[i].ID, keys...)
+	m.moveToSpace(to, keys...)
 	undo := func() {
-		m.updateSpaces(func(spaces []space) []space {
-			// Only the moved sections, as they were; the rest as it is now.
-			for j := range spaces {
-				spaces[j].Projects = slices.DeleteFunc(spaces[j].Projects, func(id string) bool { return slices.Contains(keys, id) })
-				if k := slices.IndexFunc(before, func(sp space) bool { return sp.ID == spaces[j].ID }); k >= 0 {
-					for _, id := range before[k].Projects {
-						if slices.Contains(keys, id) {
-							spaces[j].Projects = append(spaces[j].Projects, id)
-						}
-					}
-					for _, id := range before[k].Hidden {
-						if slices.Contains(keys, id) && !slices.Contains(spaces[j].Hidden, id) {
-							spaces[j].Hidden = append(spaces[j].Hidden, id)
-						}
-					}
-				}
-			}
-			return spaces
-		})
+		m.updateSpaces(func(spaces []space) []space { return restoreSections(spaces, before, keys) })
 	}
 	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
+}
+
+// restoreSections puts the sections of IDs keys where before had them,
+// leaving the rest of spaces as it is now.
+func restoreSections(spaces, before []space, keys []string) []space {
+	moved := func(id string) bool { return slices.Contains(keys, id) }
+	for i := range spaces {
+		sp := &spaces[i]
+		sp.Projects = slices.DeleteFunc(sp.Projects, moved)
+		k := spaceIndex(before, sp.ID)
+		if k < 0 {
+			continue
+		}
+		for _, id := range before[k].Projects {
+			if moved(id) {
+				sp.Projects = append(sp.Projects, id)
+			}
+		}
+		for _, id := range before[k].Hidden {
+			if moved(id) && !slices.Contains(sp.Hidden, id) {
+				sp.Hidden = append(sp.Hidden, id)
+			}
+		}
+	}
+	return spaces
 }
 
 // spaceLabel is how a space at index i is named: its name, else its place.

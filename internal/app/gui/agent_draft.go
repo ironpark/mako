@@ -43,9 +43,9 @@ type agentDraft struct {
 	Effort                 string // "" for default (agent) or inherit (profile)
 	Fast                   string // "", "on", or "off"
 	Permission             string // "", "default", driver mode, or "yolo"
-	AllowAgent             bool   // allow models/agents to spawn via MCP
-	AllowMetaPrompt        bool   // allow meta prompts to run
-	ClaudeCommitSignature  bool   // claude: include commit and PR attribution signatures (off by default)
+	AllowAgent             string // allow models/agents to spawn via MCP: "", "on", or "off" (agent: default on; profile: inherit)
+	AllowMetaPrompt        string // allow meta prompts to run: "", "on", or "off" (agent: default on; profile: inherit)
+	ClaudeCommitSignature  string // claude: "", "on", or "off" (agent: default off; profile: inherit)
 	ClaudeAgentsMDFallback string // claude: "", "on", or "off" (agent: default on; profile: inherit)
 	ClaudeAutoMemory       string // claude: "", "on", or "off" (agent: default on; profile: inherit)
 	// Sandbox is the workspace sandbox sessions run in: "" for none (agent)
@@ -65,6 +65,7 @@ type agentDraft struct {
 	ACPAuthMethod           string
 	AgyOrchestratorPlanner  string
 	AgyOrchestratorExecutor string
+	Avatar                  agentspec.Avatar // zero for Appearance's (agent) or inherit (profile)
 }
 
 func normDraftACPTransport(raw string) string {
@@ -228,18 +229,13 @@ func draftToAgentSpec(r agentDraft) (agentspec.Agent, error) {
 		OrchestratorPlanner:  strings.TrimSpace(r.AgyOrchestratorPlanner),
 		OrchestratorExecutor: strings.TrimSpace(r.AgyOrchestratorExecutor),
 	}
+	a.Avatar = r.Avatar.Normalized()
 	if r.Enabled != "" {
 		on := r.Enabled == "on"
 		a.Enabled = &on
 	}
-	if !r.AllowAgent {
-		off := false
-		a.AllowAgent = &off
-	}
-	if !r.AllowMetaPrompt {
-		off := false
-		a.AllowMetaPrompt = &off
-	}
+	a.AllowAgent = parseBoolOption(r.AllowAgent)
+	a.AllowMetaPrompt = parseBoolOption(r.AllowMetaPrompt)
 	return a, nil
 }
 
@@ -261,14 +257,15 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			ID: len(out) + 1, Agent: name, OrigAgent: name,
 			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: agentspec.FormatEnv(a.Env),
 			Model: a.Model, Effort: a.Effort, Fast: boolOptionString(a.Fast), Permission: agentPerm,
-			AllowAgent: a.AgentAllowed(), AllowMetaPrompt: a.MetaPromptAllowed(),
-			ClaudeCommitSignature:   a.Claude.CommitSignature,
+			AllowAgent: boolOptionString(a.AllowAgent), AllowMetaPrompt: boolOptionString(a.AllowMetaPrompt),
+			ClaudeCommitSignature:   boolOptionString(a.Claude.CommitSignature),
 			ClaudeAgentsMDFallback:  boolOptionString(a.Claude.AgentsMDFallback),
 			ClaudeAutoMemory:        boolOptionString(a.Claude.AutoMemory),
 			AgyOrchestratorPlanner:  strings.TrimSpace(a.Agy.OrchestratorPlanner),
 			AgyOrchestratorExecutor: strings.TrimSpace(a.Agy.OrchestratorExecutor),
 			Sandbox:                 strings.TrimSpace(a.Sandbox),
 			MCPMode:                 normDraftMCPMode(a.MCPMode),
+			Avatar:                  a.Avatar.Normalized(),
 			Protocol:                strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
@@ -307,14 +304,15 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				ID: len(out) + 1, Agent: name, OrigAgent: name, Profile: p.Name, OrigProfile: p.Name, IsProfile: true,
 				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: agentspec.FormatEnv(p.Env),
 				Model: p.Model, Effort: p.Effort, Fast: boolOptionString(p.Fast), Permission: profPerm,
-				AllowAgent: p.AgentAllowed(), AllowMetaPrompt: p.MetaPromptAllowed(),
-				ClaudeCommitSignature:   p.Claude.CommitSignature,
+				AllowAgent: boolOptionString(p.AllowAgent), AllowMetaPrompt: boolOptionString(p.AllowMetaPrompt),
+				ClaudeCommitSignature:   boolOptionString(p.Claude.CommitSignature),
 				ClaudeAgentsMDFallback:  boolOptionString(p.Claude.AgentsMDFallback),
 				ClaudeAutoMemory:        boolOptionString(p.Claude.AutoMemory),
 				AgyOrchestratorPlanner:  strings.TrimSpace(p.Agy.OrchestratorPlanner),
 				AgyOrchestratorExecutor: strings.TrimSpace(p.Agy.OrchestratorExecutor),
 				Sandbox:                 strings.TrimSpace(p.Sandbox),
 				MCPMode:                 normDraftMCPMode(p.MCPMode),
+				Avatar:                  p.Avatar.Normalized(),
 			}
 			if p.ContextServers != nil {
 				d.PickServers, d.Servers = true, strings.Join(*p.ContextServers, "\n")
@@ -437,16 +435,11 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 				OrchestratorPlanner:  strings.TrimSpace(r.AgyOrchestratorPlanner),
 				OrchestratorExecutor: strings.TrimSpace(r.AgyOrchestratorExecutor),
 			},
-			Sandbox: strings.TrimSpace(r.Sandbox),
-			MCPMode: normDraftMCPMode(r.MCPMode),
-		}
-		if !r.AllowAgent {
-			off := false
-			p.AllowAgent = &off
-		}
-		if !r.AllowMetaPrompt {
-			off := false
-			p.AllowMetaPrompt = &off
+			Sandbox:         strings.TrimSpace(r.Sandbox),
+			MCPMode:         normDraftMCPMode(r.MCPMode),
+			Avatar:          r.Avatar.Normalized(),
+			AllowAgent:      parseBoolOption(r.AllowAgent),
+			AllowMetaPrompt: parseBoolOption(r.AllowMetaPrompt),
 		}
 		switch perm {
 		case agentspec.PermissionYOLO:
@@ -666,8 +659,8 @@ func (m *model) nextAgentID() int {
 }
 
 // addProfile adds a profile to agent after its last one, named so it does
-// not clash.
-func (m *model) addProfile(agent string) {
+// not clash, and returns its row's ID.
+func (m *model) addProfile(agent string) int {
 	rows := slices.Clone(signal.Peek(m.settings.AgentDraft))
 	at, taken := 0, map[string]bool{}
 	for i, r := range rows {
@@ -680,34 +673,38 @@ func (m *model) addProfile(agent string) {
 	for n := 2; taken[name]; n++ {
 		name = "profile" + strconv.Itoa(n)
 	}
-	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true, AllowAgent: true, AllowMetaPrompt: true}
+	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true}
 	signal.Set(m.settings.AgentDraft, slices.Insert(rows, at, row))
+	return row.ID
 }
 
-// addAgent adds an agent the node can launch by name.
-func (m *model) addAgent(name string) error {
+// addAgent adds an agent the node can launch by name, and returns its row's
+// ID.
+func (m *model) addAgent(name string) (int, error) {
 	name = strings.TrimSpace(name)
 	if !agentspec.ValidName(name) {
-		return errors.New(T("an agent's name has no spaces or colons"))
+		return 0, errors.New(T("an agent's name has no spaces or colons"))
 	}
 	rows := signal.Peek(m.settings.AgentDraft)
 	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == name }) {
-		return fmt.Errorf(T("there is already an agent named %s"), name)
+		return 0, fmt.Errorf(T("there is already an agent named %s"), name)
 	}
-	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), agentDraft{ID: m.nextAgentID(), Agent: name, Command: name, AllowAgent: true, AllowMetaPrompt: true}))
-	return nil
+	id := m.nextAgentID()
+	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), agentDraft{ID: id, Agent: name, Command: name}))
+	return id, nil
 }
 
 // addACPPreset quick-adds a built-in ACP CLI preset (command, protocol,
-// version preference, and OS-effective sandbox) to the draft.
-func (m *model) addACPPreset(presetID string) (string, error) {
+// version preference, and OS-effective sandbox) to the draft, and returns
+// its row's ID.
+func (m *model) addACPPreset(presetID string) (int, error) {
 	preset, ok := agentspec.LookupACPPreset(presetID)
 	if !ok {
-		return "", fmt.Errorf(T("unknown ACP preset %s"), presetID)
+		return 0, fmt.Errorf(T("unknown ACP preset %s"), presetID)
 	}
 	rows := signal.Peek(m.settings.AgentDraft)
 	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == preset.ID }) {
-		return "", fmt.Errorf(T("there is already an agent named %s"), preset.ID)
+		return 0, fmt.Errorf(T("there is already an agent named %s"), preset.ID)
 	}
 	ag := preset.Agent()
 	draft := agentDraft{
@@ -719,11 +716,9 @@ func (m *model) addACPPreset(presetID string) (string, error) {
 		ACPVersion:       normDraftACPVersion(preset.Version),
 		ACPAllowFS:       preset.AllowFS,
 		ACPAllowTerminal: preset.AllowTerminal,
-		AllowAgent:       true,
-		AllowMetaPrompt:  true,
 	}
 	signal.Set(m.settings.AgentDraft, append(slices.Clone(rows), draft))
-	return preset.ID, nil
+	return draft.ID, nil
 }
 
 // removeAgentRow drops a profile, or an agent with its profiles.
@@ -827,7 +822,7 @@ func draftSandboxUnconfinable(rows []agentDraft, id int, isProfile bool) bool {
 
 func claudeSettingsFromDraft(r agentDraft) agentspec.ClaudeSettings {
 	return agentspec.ClaudeSettings{
-		CommitSignature:  r.ClaudeCommitSignature,
+		CommitSignature:  parseBoolOption(r.ClaudeCommitSignature),
 		AgentsMDFallback: parseBoolOption(r.ClaudeAgentsMDFallback),
 		AutoMemory:       parseBoolOption(r.ClaudeAutoMemory),
 	}

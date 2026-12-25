@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/fonts/gofont"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
@@ -88,13 +90,19 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		railOnly = true // no daemon either
 		width, height = 1280, 900
 	}
+	// MAKO_PREVIEW_LIVE has the settings pages talk to the daemon, for the
+	// ones that list what it runs.
 	if settingsOnly {
-		railOnly = true // no daemon either
+		railOnly = os.Getenv("MAKO_PREVIEW_LIVE") == "" // no daemon either
 		width, height = 1440, 1400
 	}
 	if sidebarOnly {
 		railOnly = true // no daemon either
 		width, height = sidebarWidth+8, 900
+		// MAKO_PREVIEW_WIDTH is the sidebar's width, as one dragged has.
+		if w, err := strconv.Atoi(os.Getenv("MAKO_PREVIEW_WIDTH")); err == nil && w >= minSidebarWidth && w <= maxSidebarWidth {
+			width = w
+		}
 	}
 	var rail *turnRail
 	if agentsOnly {
@@ -114,11 +122,32 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		steps  []previewStep
 		since  time.Time
 	)
+	// MAKO_PREVIEW_SCALE is the device pixels per logical pixel to draw at,
+	// as a HiDPI or fractionally scaled monitor has: 1 by default.
+	deviceScale, _ := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_SCALE"), 64)
+	// MAKO_PREVIEW_AUDIT names a file to list, as JSON lines, the text of
+	// each rendered image that overlaps, spills or wraps: see layoutAudit.
+	var audit *layoutAudit
+	if path := os.Getenv("MAKO_PREVIEW_AUDIT"); path != "" {
+		audit = &layoutAudit{path: path}
+	}
+	checked := func(name string, err error) (bool, error) {
+		if audit != nil {
+			audit.check(name)
+		}
+		return true, err
+	}
 	shot := func(name string) previewStep {
 		return func() (bool, error) {
+			if deviceScale > 0 && deviceScale != 1 {
+				size := p.Frame()
+				scaled := ggfx.NewImage(int(math.Ceil(size.W*deviceScale)), int(math.Ceil(size.H*deviceScale)))
+				p.Draw(scaled)
+				return checked(name, writePNG(filepath.Join(dir, name+".png"), scaled))
+			}
 			img.Clear()
 			p.Draw(img)
-			return true, writePNG(filepath.Join(dir, name+".png"), img)
+			return checked(name, writePNG(filepath.Join(dir, name+".png"), img))
 		}
 	}
 	do := func(fn func()) previewStep { return func() (bool, error) { fn(); return true, nil } }
@@ -160,6 +189,24 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			// A probe draws in Go Regular; Go Mono stands in for the
 			// platform's monospaced font so the grid lines up as it will.
 			ggui.SetDefaultMonoFont(gofont.Mono())
+			// MAKO_PREVIEW_UI_FONT names font files, separated like PATH,
+			// to draw the interface in instead of Go Regular: the regular
+			// face, then its bold one. It is for seeing the window as a
+			// platform's own interface font lays it out.
+			if files := filepath.SplitList(os.Getenv("MAKO_PREVIEW_UI_FONT")); len(files) > 0 {
+				base, err := ggui.LoadFontFile(files[0])
+				if err != nil {
+					return err
+				}
+				if len(files) > 1 {
+					bold, err := ggui.LoadFontFile(files[1])
+					if err != nil {
+						return err
+					}
+					base.WithWeight(ggui.WeightBold, bold)
+				}
+				ggui.SetDefaultFont(base)
+			}
 			m = newModel(cfg, addr)
 			saved := signal.Peek(m.Prefs)
 			agentsRoot := fileRoot{Node: "preview", Path: "/workspace/mako"}
@@ -191,7 +238,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
 					signal.Set(m.settings.Page, "settings")
-					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand())
+					i18n.Set(i18n.Resolve(signal.Peek(m.Prefs).Language))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand()))
 				}
 				if chatOnly {
 					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
@@ -218,6 +266,14 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				return ggui.Provide(ggui.ReducedMotionKey, true, build(m))
 			},
 				ggui.Sz(float64(width), float64(height)))
+			p.SetScale(deviceScale)
+			if audit != nil {
+				p.OnInspect(audit.observe)
+			}
+			// MAKO_PREVIEW_DUMP is the label of a widget to print the place of.
+			if want := os.Getenv("MAKO_PREVIEW_DUMP"); want != "" {
+				p.OnInspect(func(f *inspect.Frame) { dumpNodes(f, want) })
+			}
 			p.Setup(func() {
 				setup(m)
 				if !agentsOnly && !railOnly {
@@ -391,11 +447,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(m.toggleSelectedPreview), frames(30), shot("03-markdown-preview"),
 				do(m.toggleSelectedPreview), do(m.openPalette), frames(10), shot("03-palette"),
 				do(func() { signal.Set(m.pickers.PaletteQuery, "side") }), frames(4), shot("03-palette-search"),
-				do(func() { signal.Set(m.pickers.PaletteOpen, false); signal.Set(m.ext.Open, true) }),
+				do(func() { signal.Set(m.pickers.PaletteOpen, false); m.openSettings(addonStoresSection) }),
 				until("the extension store", func() bool { r := signal.Peek(m.ext.Results); return r.Listings != nil || r.Err != "" }),
 				frames(10), shot("03-extensions"),
 				do(func() {
-					signal.Set(m.ext.Open, false)
+					signal.Set(m.settings.Page, "workspace")
 					m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupMachine })
 				}), frames(10), shot("03-sidebar-machine"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupNone, true }) }), frames(4), shot("03-sidebar-compact"),
@@ -500,7 +556,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { signal.Set(m.settings.Section, "daemon") }), frames(2), shot("08-settings-daemon"),
 				do(func() { signal.Set(m.settings.Section, "agents") }), frames(2), shot("08-settings-agents"),
 				do(func() { signal.Set(m.settings.Section, "shortcuts") }), frames(2), shot("09-settings-shortcuts"),
-				do(func() { signal.Set(m.settings.Section, "extensions") }), frames(5), shot("09-settings-extensions"),
+				do(func() { signal.Set(m.settings.Section, addonStoresSection) }), frames(5), shot("09-settings-extensions"),
 				do(setTheme("light")), frames(2), shot("10-light-settings"),
 				do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10), shot("11-light-session"),
 				// Background images under the window and the sessions,
@@ -661,12 +717,15 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 			}
 			if settingsOnly {
-				steps = []previewStep{do(setTheme("dark"))}
-				for _, w := range []int{width, 900} {
+				// In the theme and the language its settings have.
+				steps = []previewStep{do(setTheme(saved.Theme))}
+				for _, w := range settingsPreviewWidths(width) {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
-						for _, s := range g.sections {
-							steps = append(steps, do(func() { signal.Set(m.settings.Section, s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+						for _, p := range g.pages {
+							for _, s := range p.sections {
+								steps = append(steps, do(func() { m.settings.show(s.id, "") }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+							}
 						}
 					}
 				}
@@ -674,8 +733,18 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				steps = append(steps,
 					do(func() { p.Resize(ggui.Sz(float64(width), 1000)); img = ggfx.NewImage(width, 1000) }),
 					do(func() { signal.Set(m.settings.Query, "font") }), frames(3), shot("settings-search"),
-					do(func() { m.settings.show("appearance", "Terminal font") }), frames(6), shot("settings-search-found"),
+					do(func() { m.settings.show("terminal", "Terminal font") }), frames(6), shot("settings-search-found"),
 				)
+				// The add-ons, as they are with some installed and found.
+				steps = append(steps, do(func() { previewAddons(m) }))
+				for _, id := range []string{pluginsSection, addonStoresSection, addonSourcesSection} {
+					steps = append(steps, do(func() { m.settings.show(id, "") }), frames(3), shot("settings-addons-"+id))
+				}
+				// A profile, if there is one, beside its agent's list.
+				if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.IsProfile }); i >= 0 {
+					target := signal.Peek(m.settings.AgentDraft)[i].target()
+					steps = append(steps, do(func() { m.settings.show("agents", "") }), frames(3), do(func() { p.Tap(Tf("%s settings", target)) }), frames(3), shot("settings-agents-profile"))
+				}
 			}
 			if agentsOnly {
 				steps = []previewStep{
@@ -687,6 +756,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		case ggwd.FrameEvent:
 			p.Frame()
 			if len(steps) == 0 {
+				if audit != nil {
+					if err := audit.write(); err != nil {
+						return err
+					}
+				}
 				m.shutdown()
 				p.Close()
 				return ggwd.Termination

@@ -266,6 +266,19 @@ func (s *Store) Close(session, id string) error {
 	return nil
 }
 
+// CloseBlock closes the block of the name, as the user did. One its agent
+// closed first is closed, as the user wants it.
+func (s *Store) CloseBlock(name string) error {
+	session, id, ok := split(name)
+	if !ok {
+		return fmt.Errorf("%q is not an agent's block", name)
+	}
+	if s.Has(session, id) {
+		_ = s.Close(session, id) // fails only for one closed since
+	}
+	return nil
+}
+
 // CloseSession closes every block of the session, as it ended.
 func (s *Store) CloseSession(session string) {
 	s.mu.Lock()

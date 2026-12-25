@@ -307,7 +307,8 @@ func buildAgentToolRegistry() []agentToolSpec {
 		makeAgentTool("messages", "send", "send_message",
 			"Send a message to another agent session in this project (local or remote node).",
 			toolSpecOpts{
-				desc: "Send a message to another agent in this project, on this node or another. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards.",
+				notes: "Do not write your own session name in the text: Mako shows the recipient your current one, and a typed name goes stale when the session is renamed.",
+				desc:  "Send a message to another agent in this project, on this node or another. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards. Do not write your own session name in the text: Mako shows the recipient your current one, and a typed name goes stale when the session is renamed.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in sendMessageArgs) (agentMessage, error) {
 				return d.mcpSendMessage(ctx, peer, in)
@@ -456,7 +457,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 			"Trigger an app-level UI action on a connected Mako desktop client (requires remote control enabled).",
 			toolSpecOpts{
 				approval:          "remote_control",
-				desc:              "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ General on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
+				desc:              "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ Permissions on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
 				permittedCodeMode: allowUnsandboxed,
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in triggerClientActionArgs) (triggerClientActionMCPResult, error) {

@@ -38,6 +38,12 @@ func lookUpWords(m *model, area *widget.SelectionAreaWidget) ggui.Widget {
 	return surface.Widget(newLookUpArea(m, area))
 }
 
+// lookUpDraft lets the words typed in input, which child shows, be looked
+// up with a force click.
+func lookUpDraft(m *model, input *widget.TextInputWidget, child ggui.Widget) ggui.Widget {
+	return surface.Widget(newLookUpField(m, input, child))
+}
+
 // watchLookUps reports force clicks to m, for as long as the app runs. ggui
 // has no event for one, so AppKit's own are watched, on its thread. One
 // monitor serves every window: which text a press is on, if any, is ggui's

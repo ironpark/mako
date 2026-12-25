@@ -892,6 +892,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeFolder)=%q, want %q", got, wantFolder)
 	}
 
+	signal.Set(sw.scope, scopeKey{Section: "p-oss"})
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/spaceview", Key: "sp"})
 	if got := signal.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/spaceview", "sp")].Scope; got != "space:sp-oss" {
 		t.Fatalf("space-scoped pluginTab in sw resolved Scope=%q, want space:sp-oss", got)
@@ -1190,6 +1191,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	if cand == nil {
 		t.Fatal("openSpaceWindow returned nil")
 	}
+	m.spaceWindowSetScope(cand, scopeKey{Section: "p-b"})
 	m.spaceWindowSelectSession(cand, "s-b")
 
 	// 1. Clicking a tab in a main-window detached pane must NOT mutate cand.scope.

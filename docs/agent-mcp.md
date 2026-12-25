@@ -20,7 +20,7 @@ receive these tools.
 | `list_agents` | `{}` | Your `self_id`, `self_node`, project, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. |
 | `list_agent_profiles` | Optional `node` | Only the spawnable agent configurations and profile presets on this node (or on another node of this project when `node` is specified), plus other project `nodes` and their presets. |
 | `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
-| `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. |
+| `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. |
 | `read_messages` | Optional `after_id`, `ack_through`, `limit` | Instant, non-blocking snapshot of pending messages in your inbox. Returns `messages` and `next_after_id`. |
 | `watch_agent` | `session_id`, optional `until` (`turn` or `output`), `text` | Registers a non-blocking one-shot notification for another agent in the project: Mako pushes a note into your session when its turn ends (`until=turn`, default), when its terminal prints `text` (`until=output`, this node only), or early if it waits on the user or exits. Returns immediately (`watch_id` or `already_matched: true`). |
 | `read_agent` | `session_id`, optional `turns` (0 to 20, default 3), optional `from_turn`, `to_turn` (1-based inclusive) | Reads an agent session of this project (including your own session ID after a mid-session handoff), on this node or another: its session state, handoff history, and latest conversation turns or an explicit 1-based range of earlier turns across prior handoff segments. Read-only and instant; see [Reading another agent](#reading-another-agent). |
@@ -490,8 +490,10 @@ profile enables it even if it is disabled at node level. `spawn_agent`
 rejects a profile that would disable the child's communication tools or
 whose `allow_agent` switch is `false`. Likewise, meta prompts
 (`mako.ask` / `mako.spawn`) reject a profile whose `allow_meta_prompt` switch
-is `false`. Both switches default to `true` when omitted and can be toggled
-per profile in **Settings ▸ Agents**:
+is `false`. On an agent both switches default to `true` when omitted. A
+profile that omits one inherits its agent's value, so turning a switch off on
+the agent also turns it off for every profile that does not set its own. Set
+either per agent or per profile in **Settings ▸ Agents**:
 
 ```json
 {"name":"manual-only","allow_agent":false,"allow_meta_prompt":false}
@@ -610,7 +612,7 @@ globals (bounded async pacing is exposed via `mako.sleep(ms)` and
 wall-clock timeout), and enforces:
 
 - **Code size**: max 64 KiB; **Heap / stack**: 128 MiB / 2 MiB (configurable
-  under **Settings ▸ Developer ▸ JavaScript runtimes**).
+  under **Settings ▸ Diagnostics ▸ Developer ▸ JavaScript runtimes**).
 - **Dual execution budget**: 10s JS CPU budget (paused while awaiting Go host
   calls) + 30s default wall-clock timeout (overridable via `timeout_ms`,
   clamped to `1000..180000` ms).

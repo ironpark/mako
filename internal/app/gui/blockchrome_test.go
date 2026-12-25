@@ -539,7 +539,7 @@ func TestBundledPluginSettingsCard(t *testing.T) {
 				signal.Set(m.store.Registries, []*protocol.RegistryInfo{{Url: "https://example.test/reg.git"}})
 			}
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				return pluginCardBody(m, bundled)
+				return pluginCard(m, bundled)
 			}, ggui.Sz(720, 600))
 			defer p.Close()
 			for range 3 {

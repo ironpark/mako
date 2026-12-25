@@ -69,7 +69,7 @@ func TestBotAvatarBlockAndSettingsRender(t *testing.T) {
 	// Render Appearance settings including Bot avatar gallery & preview.
 	settingsProbe := ggui.ProbeBuilder(func() ggui.Widget { return botAvatarSettings(m) }, ggui.Sz(900, 700))
 	defer settingsProbe.Close()
-	if _, ok := settingsProbe.Find(T("Show bot avatars")); !ok {
+	if _, ok := settingsProbe.Find(T("Show avatars")); !ok {
 		t.Fatal("expected Show bot avatars switch in settings")
 	}
 	if _, ok := settingsProbe.Find("Mug"); !ok {

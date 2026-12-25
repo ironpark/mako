@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // An agent's block goes as the right panel's last tab, shown, over the
@@ -111,5 +112,44 @@ func TestBlockFormKeepsFields(t *testing.T) {
 	}
 	if v := f.Values(); len(v) != 1 {
 		t.Fatalf("a field no longer drawn is sent: %v", v)
+	}
+}
+
+// Close panel in the menu of an agent's tab has the daemon close the block:
+// the document does not hold it, so there is nothing there to take out.
+func TestCloseAgentBlockFromItsTab(t *testing.T) {
+	events := make(chan *protocol.BlockEvent, 1)
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeBlockEvent {
+			return false
+		}
+		ev, _ := protocol.Body[*protocol.BlockEvent](env)
+		events <- ev
+		return s.Send(protocol.TypePluginDone, env.GetId(), &protocol.PluginDone{}) == nil
+	})
+	m.post = func(fn func()) { fn() }
+	const block = "agent:s1/form"
+	m.setAgentBlocks([]*protocol.AgentBlock{{Name: block, SessionId: "s1", Agent: "claude", Title: "Order form", Index: -1}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return windowView(m) }, ggui.Sz(1400, 800))
+	t.Cleanup(p.Close)
+	p.Frame()
+	tab, ok := p.Find("Order form")
+	if !ok {
+		t.Fatalf("no tab:\n%s", p.Semantics())
+	}
+	p.ClickButton(tab.Center(), ggui.MouseButtonRight)
+	p.Frame()
+	item, ok := p.Find("Close panel")
+	if !ok {
+		t.Fatalf("no menu:\n%s", p.Semantics())
+	}
+	p.Click(item.Center())
+	select {
+	case ev := <-events:
+		if ev.GetBlock() != block || ev.GetKind() != protocol.UiClose {
+			t.Fatalf("%v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close panel did nothing")
 	}
 }

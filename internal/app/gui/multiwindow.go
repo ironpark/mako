@@ -52,8 +52,10 @@ type spaceWindowState struct {
 	sidebarPage  *ggui.StateValue[string]
 	sidebarWidth *ggui.StateValue[float64]
 	sidebarSplit *ggui.StateValue[float64]
+	sidebarMenu  *ggui.StateValue[float64]
 	win          *ggui.Window
 	toaster      *toaster // notices over this window, such as a file trusted
+	lastPage     string   // the sidebarPage open last, "" for none yet
 }
 
 // paneWindow is a detached pane's OS window and the notices shown over it.
@@ -609,6 +611,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 		g.Active = tabID
 		return g.ID
 	})
+	m.noteOpened(key, tabID)
 	m.layout.noteSessionTab(tabID)
 	m.attach(tabID)
 	return focus
@@ -1221,19 +1224,16 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	} else if groups := initTree.groups(); len(groups) > 0 {
 		initFocus = groups[0].ID
 	}
-	var initScope scopeKey
-	if sec, ok := strings.CutPrefix(ctx, "project:"); ok && sec != "" {
-		initScope = scopeKey{Section: sec}
-	}
 	sw := &spaceWindowState{
 		spaceID:      spaceID,
 		context:      ggui.State(ctx),
-		scope:        ggui.State(initScope),
+		scope:        ggui.State(m.chrome.lastScopes[spaceID]),
 		focusGroup:   ggui.State(initFocus),
 		sidebarOpen:  ggui.State(true),
 		sidebarPage:  ggui.State(""),
 		sidebarWidth: ggui.State(float64(sidebarWidth)),
 		sidebarSplit: ggui.State(signal.Peek(m.Prefs).SidebarSplit),
+		sidebarMenu:  ggui.State(signal.Peek(m.Prefs).SidebarMenu),
 		toaster:      newToaster(),
 	}
 	m.layout.spaceWindows[spaceID] = sw
@@ -1477,7 +1477,7 @@ func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
 	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
 		signal.Set(sw.sidebarPage, "")
 	}
-	signal.Set(sw.scope, k)
+	m.noteSpaceWindowScope(sw, k)
 	if k.Section != "" {
 		ctx := projectContext(k.Section)
 		signal.Set(sw.context, ctx)
@@ -1488,6 +1488,14 @@ func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
 		}
 		m.spaceWindowActivateScopedSession(sw, k)
 	}
+}
+
+// noteSpaceWindowScope sets the scope picked in sw, which the space's window
+// opened again, or the app started again, picks.
+func (m *model) noteSpaceWindowScope(sw *spaceWindowState, k scopeKey) {
+	signal.Set(sw.scope, k)
+	m.chrome.lastScopes[sw.spaceID] = k
+	m.workspaceChanged()
 }
 
 func (m *model) spaceWindowPickScope(sw *spaceWindowState, k scopeKey) {
@@ -1535,8 +1543,8 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if idx < 0 {
 		return
 	}
-	if k, ok := m.tabScope(tabID, idx+1); ok && signal.Peek(sw.scope) != k {
-		signal.Set(sw.scope, k)
+	if k, ok := m.tabScope(tabID, idx+1); ok && !signal.Peek(sw.scope).holds(k) {
+		m.noteSpaceWindowScope(sw, k)
 	}
 }
 
@@ -1550,6 +1558,9 @@ func (m *model) spaceWindowSelectSession(sw *spaceWindowState, id string) {
 	if s, ok := m.session(id); ok {
 		sec := sectionID(m.projectsNow(), s)
 		ctx := projectContext(sec)
+		signal.Set(sw.context, ctx)
+		m.ws.contexts[sw.spaceID] = ctx
+	} else if ctx, ok := m.launchContext(sw.spaceID, id); ok {
 		signal.Set(sw.context, ctx)
 		m.ws.contexts[sw.spaceID] = ctx
 	}
@@ -1599,6 +1610,7 @@ func (m *model) peekSpaceWindowActiveTab(sw *spaceWindowState) string {
 // Space window views ---------------------------------------------------------
 
 func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
+	followPages(m, sw.sidebarPage, &sw.lastPage)
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return m.themed(ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
@@ -1701,24 +1713,16 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 			if c := sp.color(); c != nil {
 				tint = color.NRGBAModel.Convert(c).(color.NRGBA)
 			}
-			return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(tint))
+			return widget.EmptyBox().Fill(skin.Sidebar).Gradient(spaceWash(tint))
 		})
-		return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, washed)
+		return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, washedSidebar(washed, column))
 	})
 }
 
 func spaceWindowSidebarGrip(sw *spaceWindowState) ggui.Widget {
-	hover := ggui.State(false)
-	handle := ggui.View(hover, func(h bool) ggui.Widget {
-		c := pick[color.Color](h, skin.Surface3, color.Transparent)
-		return widget.Box(widget.Center(widget.EmptyBox().Size(32, 3).Radius(1.5).Fill(c))).Height(8)
-	})
-	var from, start float64
-	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(sw.sidebarSplit) }).
-		OnDrag(func(ev ggui.PointerEvent) {
-			signal.Set(sw.sidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
-		})
+	return heightGrip(signal.Getter(sw.sidebarSplit), func(h float64) {
+		signal.Set(sw.sidebarSplit, min(max(h, minSidebarSplit), maxSidebarSplit))
+	}, nil)
 }
 
 func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
@@ -1863,9 +1867,10 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		v := signal.Get(st.view)
 		l := m.spaceWindowAgents(st, sw, idx)
 		ids := l.ids()
-		keys := agentSlotKeys(signal.Get(st.slotLabels), ids)
+		launches := m.spaceWindowLaunches(sw)
+		keys := agentSlotKeys(signal.Get(st.slotLabels), slices.Concat(ids, launches))
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
-		activeTab := m.spaceWindowActiveTab(sw)
+		activeTab := m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage)
 
 		head := widget.Box(widget.Row(
 			widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
@@ -1890,7 +1895,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}),
 		).Gap(4).Align(widget.AlignCenter)).Pad(8, 6, 6, 14)
 
-		if len(ids) == 0 {
+		if len(ids) == 0 && len(launches) == 0 {
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
@@ -1936,6 +1941,11 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			return btn
 		})
+		if len(launches) > 0 {
+			rows = widget.Column(rows, launchRows(m, launches, activeTab, keys, v.Compact, func(id string) {
+				m.spaceWindowSelectSession(sw, id)
+			})).Gap(agentRowGap).Stretch()
+		}
 		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})
@@ -2259,7 +2269,21 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 		tab := g.Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(attached, tab)}
 	})
-	content := ggui.Remount(current, func(_ ggui.Build, p pane) ggui.Widget {
+	ref := paneRef{Key: key, GroupID: id}
+	owner := ""
+	if focusGroup == nil {
+		owner = paneWindowOwner(ref)
+	} else if sw != nil {
+		owner = sw.spaceID
+	}
+	content := ggui.Remount(current, func(build ggui.Build, p pane) ggui.Widget {
+		// A window of one pane has nothing beside it to type in.
+		focus := func() bool {
+			return focusGroup == nil || signal.Peek(focusGroup) == id && m.mayTakeKeys(owner, ref, p.ID)
+		}
+		if p.Ready {
+			m.notePaneShows(build, ref, p.ID)
+		}
 		switch tabKindOf(p.ID) {
 		case tabKindNone:
 			return widget.Center(widget.Column(
@@ -2273,13 +2297,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 			if m.layout.docModel(p.ID) == nil {
 				return widget.EmptyBox()
 			}
-			owner := ""
-			if focusGroup == nil {
-				owner = paneWindowOwner(paneRef{Key: key, GroupID: id})
-			} else if sw != nil {
-				owner = sw.spaceID
-			}
-			return docViewIn(m, owner, p.ID, focusGroup == nil || signal.Peek(focusGroup) == id)
+			return docViewIn(m, owner, p.ID, focus)
 		case tabKindDiff:
 			return diffTabView(m, p.ID)
 		case tabKindPlugin:
@@ -2295,15 +2313,15 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),
 						muted(widget.Text(c.Err).Size(13)),
-						ui.Button(T("Daemon settings"), func(ggui.UI) { m.openSettings("daemon") }).Outline(),
+						ui.Button(T("Daemon settings"), func(ggui.UI) { m.openSettings("computer") }).Outline(),
 					).Gap(12).Align(widget.AlignCenter))
 				}
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		}
-		return sessionView(m, p.ID, id)
+		return sessionView(m, p.ID, id, focus)
 	})
-	provided := ggui.Provide(paneRefKey, paneRef{Key: key, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
+	provided := ggui.Provide(paneRefKey, ref, ggui.View(current, func(p pane) ggui.Widget {
 		if !p.Ready {
 			return content
 		}

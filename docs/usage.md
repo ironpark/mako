@@ -332,7 +332,7 @@ routed and `node_id` is not already set in the JSON payload.
 
 Connected desktop windows register with `makod` while open. Remote UI actions
 are **disabled by default** on every new window and must be turned on per window
-in **Settings ▸ General ▸ Allow remote control** before `makod` will forward any
+in **Settings ▸ Permissions ▸ Allow remote control** before `makod` will forward any
 action to that client (consent is kept in memory per window, never shared across
 windows via `gui.json`).
 
@@ -382,21 +382,27 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   the suggestion shows dimmed in the composer: Tab or → takes it, Alt-→
   takes its next word, and Esc hides it. When an agent asks a question,
   its live input screen opens inside Chat so you can select options or
-  type an answer. On a Mac, force click a word in the conversation to look
-  it up, as in other apps, when System Settings ▸ Trackpad has **Look up &
-  data detectors** set to force click.
+  type an answer. On a Mac, force click a word in the conversation or in
+  what you are typing to look it up, as in other apps, when System
+  Settings ▸ Trackpad has **Look up & data detectors** set to force click.
   Click the screen to use the agent's keyboard controls. A rail down the
   left edge has a tick for each prompt: hover one to see the prompt and
   how the reply ended, click it to go there. **Answer the
   agent** also opens it manually; **Back to message** restores the composer
   with your draft intact.
-  Choose **Settings → Appearance → Tool activity** to set the default.
+  Choose **Settings → Appearance → Chat → Tool activity** to set the default.
   **Balanced** groups calls between replies, **Compact** groups consecutive
   calls of the same kind, and **Verbose** shows the original log. **Quiet**
   moves activity below each request’s answer. **Ghost** hides routine
   calls. Questions, approval prompts and errors remain visible.
   Use the list button above the chat to change the level for that chat
   or return to the appearance setting. Expand a summary to inspect calls.
+  A chat at its latest message stays there as the agent writes; scroll up to
+  read back. Turn on **Settings → Appearance → Chat → Auto-scroll
+  to latest** to go to the end whenever you come back to Mako.
+  Images a tool gives back, such as a screenshot, show under its call at
+  every level. Turn off **Settings → Appearance → Chat → Tool images** to
+  see them only when you open the call.
   In the main chat, press ⌘F or Ctrl+F and enter `tool:go test` to search
   loaded calls and output at any level. Each matching call appears once.
   Closing search restores the selected view.
@@ -454,15 +460,25 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   held down moves the image. The agent gets a copy with the marks on it,
   the path of the image itself, which is not changed, and each comment
   with its position in the image's pixels.
+- **Copying an image.** On macOS, ⌘C copies the image that is open, and
+  **Copy image** in the menu of a right click copies one in the chat. It is
+  the whole image, with any marks drawn on it, to paste into another app.
+- **Closing an image.** Escape or ⌘W (Ctrl+W on Linux and Windows) closes
+  the image that is open. The tab behind it stays.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
 - **Agents by number.** ⌘1 to ⌘9 (Ctrl on Linux and Windows) go to the
   agents in the sidebar's list, counted from the top as it is sorted,
-  grouped and filtered; each row shows its shortcut. Drag a row up or down
+  grouped and filtered; each row shows its shortcut. A new session not
+  started yet is listed under them, with the number after theirs, while the
+  list shows All. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
-  back to another. Change the keys in **Settings ▸ Shortcuts**.
+  back to another. Press a number again, with its agent showing, to
+  hide it and go back to the page you had open last in the menu above the
+  projects, such as Needs you. Change the keys in
+  **Settings ▸ Shortcuts**.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of
@@ -483,7 +499,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.
-- **Background images.** In **Settings → Appearance → Background**, choose
+- **Background images.** In **Settings → Appearance → Theme**, choose
   an image for the window or for sessions. By default it sits behind
   the interface. Turn on **Overlay** to draw the image over the text and
   controls. Adjust **Opacity** and **Blend** to keep text readable.
@@ -492,7 +508,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   the image and restores its default settings.
 - **Remote SSH hosts.** Connect to any Linux or macOS server over OpenSSH
   directly from the New Session **Environment** picker (**Add SSH host…**) or
-  **Settings ▸ Nodes**. Mako reads your `~/.ssh/config` aliases (including
+  **Settings ▸ Your devices**. Mako reads your `~/.ssh/config` aliases (including
   `Include`, `ProxyJump`, and your SSH agent), tests connectivity and detects
   installed agents, and automatically tunnels to a remote `makod` when
   installed — or falls back to **Direct SSH** mode with zero remote
@@ -702,7 +718,7 @@ profile's flags, so it wins over a model they name.
 
 **MCP servers.** Sessions of the agents that take them (see
 [Agents](#agents)) get the MCP servers of the Zed extensions installed on
-their node (Settings ▸ Extensions), plus any you
+their node (Settings ▸ Add-ons), plus any you
 list under `context_servers`. A profile can choose a subset of them.
 
 They also get the built-in **mako** MCP server: agents can start another
@@ -737,7 +753,7 @@ when the agent advertises `session/list` via `mako acp sessions <agent[:profile]
 verified binaries with `mako acp install`. See [ACP agents](acp.md).
 
 **Permission policies.** Rules in `policies.json`, edited in Settings ▸
-Policies, allow or deny a tool call before its approval is shown: by
+Permissions, allow or deny a tool call before its approval is shown: by
 `tool`, an optional `pattern` on what it acts on, and optionally the
 `agents` it applies to. A deny wins over an allow, and questions and
 plans are never decided by a rule. A repository can add deny rules in
@@ -746,7 +762,7 @@ logged in `policies-audit.json`, and shown on the same page.
 
 **Routines.** A routine is an agent run the daemon starts by itself, on a
 cron schedule or when the forge of its project has a new pull request or a
-failed CI run. Manage them in Settings ▸ Routines, with `mako routines`
+failed CI run. Manage them in Settings ▸ Automation ▸ Routines, with `mako routines`
 (`list`, `add`, `remove`, `enable`, `disable`, `run`, `history`); the
 Android app lists them, turns them on and off, and runs them. The daemon
 keeps them in `routines.json`; see [Routines](protocol.md#routines).
@@ -771,8 +787,8 @@ session name from the first task prompt (refining it asynchronously via
 `mako` MCP server so the agent can name or refine its session after the task it
 is working on without ever overwriting a user-assigned name.
 
-**Auto-refresh session titles (`adaptive_titles`).** Settings ▸ Appearance ▸ Auto-refresh
-session titles, or `"adaptive_titles": true` in `config.json`. It turns automatic
+**Auto-refresh session titles (`adaptive_titles`).** Settings ▸ Models & API keys ▸
+Auto-refresh session titles, or `"adaptive_titles": true` in `config.json`. It turns automatic
 session naming on and keeps the name on the current topic: each prompt may move
 it, through `text_model` when configured and otherwise by asking Claude Code's
 Haiku once, without tools, on its existing login, whichever agent the session runs.
@@ -1039,7 +1055,7 @@ NAT traversal and multi-hop routing work automatically over the `ivnp_net`
 overlay (with `i2p` as a fallback when `p2p.i2p_fallback` is true), so no
 manual relay server is required; a team can also run its own overlay, a
 [dedicated mesh](#dedicated-meshes). Four fields tune IVNP behavior in
-`config.json` and Settings ▸ Daemon:
+`config.json` and Settings ▸ This computer and Network:
 
 - `p2p.lan` (default `true`): enables 0-hop direct connections on LAN and
   Tailscale, with automatic roaming (`device-mesh`) between LAN and
@@ -1066,7 +1082,7 @@ overlay of its own: a *dedicated mesh* with its own network ID, its own
 bootstrap and floodfill nodes, and, if it likes, an allowlist of the routers
 it admits. Its daemons find each other through it without the public
 `ivnp_net` or `i2p` networks, or with `exclusive` without them at all. It is
-set under `p2p.mesh` in `config.json` or in Settings ▸ Daemon ▸ Dedicated
+set under `p2p.mesh` in `config.json` or in Settings ▸ Network ▸ Dedicated
 mesh, and read when the daemon starts.
 
 ```json
@@ -1154,7 +1170,7 @@ mesh, and read when the daemon starts.
   `exclusive`, or as an entry of a list; a key written twice; or a key of
   no field, as a typo of one) counts as exclusive unless it says
   `"exclusive": false`, so a typo never opens what was meant to be closed;
-  Settings ▸ Daemon names the field.
+  Settings ▸ Network names the field.
 
 Every daemon on a mesh writes `mesh-router.json` beside `config.json`, and
 rewrites it as its router republishes its RouterInfo. A daemon whose
@@ -1175,7 +1191,7 @@ Its `router_hash` goes in the other nodes' `allow_routers`, and a
 floodfill's file (or its `router_info`, for 85 minutes after it was
 published) in their
 `floodfills`. The daemon also logs the hash when it starts, and Settings ▸
-Daemon shows it.
+Network shows it.
 
 **Running a bootstrap node.** Any desktop `makod` is a floodfill and
 transit relay on its mesh. To make one the mesh's bootstrap node, run it
@@ -1226,12 +1242,12 @@ hash stays as long as its `ivnp/` folder does, so the allowlists need no
 change when its address does.
 
 Peers on a mesh are added and let in as on any network: by `.b32.i2p`
-address in `peers`, with Settings ▸ Access deciding who is let in. The
+address in `peers`, with Settings ▸ Your devices deciding who is let in. The
 allowlist decides which routers may carry the mesh's traffic at all.
 
 ### Meta prompts
 
-Meta Prompts (v2) are managed in **Settings ▸ Meta Prompts** or via the
+Meta Prompts (v2) are managed in **Settings ▸ Automation ▸ Meta prompts** or via the
 `mako meta` CLI (`mako meta list`, `show`, `check`, `run`), and are
 owned and executed by `makod`. They are resolved across three scopes in strict
 priority order:
@@ -1244,8 +1260,8 @@ priority order:
 3. **Built-in**: embedded in Mako (`//meta`, `//plugin`).
 
 A higher-priority file of the same name overrides a lower-priority one; in
-**Settings ▸ Meta Prompts**, **Copy to edit** copies a built-in to user scope,
-and deleting the user copy restores the built-in. **Settings ▸ Meta Prompts**
+**Settings ▸ Automation ▸ Meta prompts**, **Copy to edit** copies a built-in to user scope,
+and deleting the user copy restores the built-in. **Settings ▸ Automation ▸ Meta prompts**
 also offers a live **Dry-Run** preview that runs read-only `mako.*` calls live
 while stubbing side effects (`mako.ask`, `mako.spawn`, `mako.decide`,
 `mako.tool`) and showing the recorded call trace.
@@ -1554,7 +1570,7 @@ environment to run no hooks at all.
 
 - **Vouch with your SSH key.** Each machine vouches with its SSH key,
   `~/.ssh/id_ed25519.pub` (or `id_ecdsa`, `id_rsa`), unless Settings ▸
-  Access names another or none; its private half must be in the SSH agent
+  This computer names another or none; its private half must be in the SSH agent
   or beside it without a passphrase. Machines vouched for by one key let
   each other in, and a machine that lets the key in lets them all in. A
   machine whose `~/.ssh/authorized_keys` has the key, so that it logs in

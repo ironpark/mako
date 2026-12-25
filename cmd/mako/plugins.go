@@ -519,6 +519,6 @@ export default {
 		}
 	}
 	fmt.Printf("Created plugin %s in %s\n", id, dir)
-	fmt.Println("Next: allow permissions in Settings ▸ Plugins (or `mako plugins grant " + id + "`) and open the block from Settings ▸ Plugins or the command palette.")
+	fmt.Println("Next: allow permissions in Settings ▸ Add-ons (or `mako plugins grant " + id + "`) and open the block from Settings ▸ Add-ons or the command palette.")
 	return nil
 }

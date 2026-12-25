@@ -146,7 +146,7 @@ func TestSwipeMovesWhenTheFingersLift(t *testing.T) {
 		move: func(by int) { at += by; moves = append(moves, by) },
 		post: func(fn func()) {}, moving: ggui.State(false),
 	}
-	s.width = 200
+	s.at.Size.W = 200
 	gesture := func(steps ...ggui.Point) {
 		s.settle, s.drag = ggui.Motion{}, 0
 		for i, d := range steps {
@@ -235,8 +235,12 @@ func TestDeletingAndReorderingSpaces(t *testing.T) {
 		}
 		return out
 	}
-	order := spaceOrder(m)
-	signal.Set(order, widget.MoveItem(signal.Peek(order), 1, 0))
+	b := signal.Peek(m.Spaces).Spaces[1].ID
+	m.shiftSpace(b, 5)
+	if got := names(); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("moved past the last %v", got)
+	}
+	m.shiftSpace(b, 0)
 	if got := names(); !slices.Equal(got, []string{"b", "a"}) {
 		t.Fatalf("reordered %v", got)
 	}
@@ -250,23 +254,27 @@ func TestDeletingAndReorderingSpaces(t *testing.T) {
 	}
 }
 
-// In the settings a project's chip dragged onto another space's card
-// moves it there, and a space dragged by its handle below the next one
-// goes after it.
-func TestSpaceSettingsDragProjectsAndSpaces(t *testing.T) {
+// boardModel has two spaces, work with the projects of acme, api and web,
+// and home, the default, with toy.
+func boardModel(t *testing.T) *model {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "1", NodeId: "a", Project: "/w/api", Owner: "github.com/acme", Remote: "github.com/acme/api"},
-		{Id: "2", NodeId: "a", Project: "/w/toy"},
+		{Id: "2", NodeId: "a", Project: "/w/web", Owner: "github.com/acme", Remote: "github.com/acme/web"},
+		{Id: "3", NodeId: "a", Project: "/w/toy"},
 	})
 	m.newSpace("work", "github.com/acme")
 	m.newSpace("home")
-	// toy, of no owner, is in home, the default.
 	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Default = l.Spaces[1].ID; return l })
-	p := ggui.NewProbe(spacesSettings(m), ggui.Size{W: 900, H: 1400})
-	defer p.Close()
-	p.Frame()
+	return m
+}
+
+// On the board a project dragged onto another space's column moves there,
+// and a space dragged by its handle onto another's column takes its place.
+func TestSpaceBoardDragsProjectsAndSpaces(t *testing.T) {
+	m := boardModel(t)
+	p, step := settingsProbe(t, m, "spaces", ggui.Sz(1300, 900))
 	drag := func(from, to ggui.Point) {
 		p.Press(from)
 		for i := 1; i <= 8; i++ {
@@ -274,31 +282,64 @@ func TestSpaceSettingsDragProjectsAndSpaces(t *testing.T) {
 			p.Frame()
 		}
 		p.Release(to)
-		p.Frame()
-		p.Frame()
+		step()
 	}
-	api, ok := p.Find("api")
-	toy, ok2 := p.Find("toy")
-	if !ok || !ok2 {
-		t.Fatal("no chips")
-	}
-	drag(api.Center(), toy.Center())
+	drag(mustFind(t, p, ggui.RoleCheckbox, "api").Center(), mustFind(t, p, ggui.RoleCheckbox, "toy").Center())
 	work, home := m.spacesNow().Spaces[0], m.spacesNow().Spaces[1]
 	if !slices.Equal(home.Projects, []string{"repo:github.com/acme/api"}) || len(work.Projects) != 0 {
 		t.Fatalf("after dragging api to home: work %v, home %v", work.Projects, home.Projects)
 	}
-	handles := p.FindAll(ggui.RoleButton)
-	var grips []ggui.Found
-	for _, f := range handles {
-		if f.Label == T("Move space") {
-			grips = append(grips, f)
+	drag(mustFind(t, p, ggui.RoleMenu, T("Move space")).Center(), mustFind(t, p, ggui.RoleCheckbox, "toy").Center())
+	if got := m.spacesNow().Spaces; got[0].Name != "home" || got[1].Name != "work" {
+		t.Fatalf("after dragging work onto home: %s, %s", got[0].Name, got[1].Name)
+	}
+}
+
+// Projects picked on the board move together with one tap, to a space or to
+// a new one, and undoing the move puts them, and the spaces, as they were.
+func TestSpaceBoardMovesWhatIsPicked(t *testing.T) {
+	m := boardModel(t)
+	m.openSettings("spaces")
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(settingsDialog(m), m.toaster.Widget()).Expand())
+	}, ggui.Sz(1300, 900))
+	defer p.Close()
+	step := func() {
+		for range 3 {
+			p.Frame()
 		}
 	}
-	if len(grips) != 2 {
-		t.Fatalf("%d handles", len(grips))
+	step()
+	tap := func(role ggui.Role, name string) {
+		t.Helper()
+		p.Click(mustFind(t, p, role, name).Center())
+		step()
 	}
-	drag(grips[0].Center(), grips[1].Center().Add(ggui.Pt(0, 200)))
-	if got := m.spacesNow().Spaces; got[0].Name != "home" || got[1].Name != "work" {
-		t.Fatalf("after dragging work below home: %s, %s", got[0].Name, got[1].Name)
+	keys := []string{"repo:github.com/acme/api", "repo:github.com/acme/web"}
+	was := signal.Peek(m.Spaces).Spaces
+
+	tap(ggui.RoleCheckbox, "api")
+	tap(ggui.RoleCheckbox, "web")
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "work: "+Tf("Move %d here", 2)); ok {
+		t.Fatal("work offers to take the projects it has")
+	}
+	tap(ggui.RoleButton, "home: "+Tf("Move %d here", 2))
+	if got := m.spacesNow().Spaces[1].Projects; !slices.Equal(got, keys) {
+		t.Fatalf("home has %v", got)
+	}
+	tap(ggui.RoleButton, T("Undo"))
+	if got := m.spacesNow().Spaces; len(got[0].Projects)+len(got[1].Projects) != 0 {
+		t.Fatalf("after Undo: %+v", got)
+	}
+
+	tap(ggui.RoleCheckbox, "api")
+	tap(ggui.RoleCheckbox, "web")
+	tap(ggui.RoleButton, Tf("Move %d to a new space", 2))
+	if got := m.spacesNow().Spaces; len(got) != 3 || !slices.Equal(got[2].Projects, keys) || got[2].Color == "" {
+		t.Fatalf("a new space of both: %+v", got)
+	}
+	tap(ggui.RoleButton, T("Undo"))
+	if got := m.spacesNow().Spaces; len(got) != len(was) {
+		t.Fatalf("after Undo: %+v", got)
 	}
 }

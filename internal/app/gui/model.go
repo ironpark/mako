@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image"
 	"maps"
 	"math"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/annotate"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/shaderfx"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -93,6 +95,8 @@ type model struct {
 	// renderMarks paints what is drawn on an image, for its copy: on the
 	// GPU, but for a test's.
 	renderMarks func([]annotate.Item, ggui.Size) []annotate.Layer
+	// mediaPixels reads an image shown back, for its copy: on the GPU too.
+	mediaPixels func(mdview.Image) image.Image
 	// link is the daemon the window talks to, shared with the workers
 	// that poll it; see link.go.
 	link *daemonLink
@@ -169,6 +173,8 @@ type model struct {
 	// store is the plugin store's: the registries' listings and the
 	// registries themselves; see pluginstore.go.
 	store *storeState
+	// addons is what the stores are searched for; see addons.go.
+	addons *addonSearch
 
 	diffChanges *diffChangesState // open diff tabs' change lists; see diffchanges.go
 	diffSearch  *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
@@ -223,6 +229,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	doc := layoutdoc.Default()
 	m := &model{
 		renderMarks:   annotate.Render,
+		mediaPixels:   mediaPixels,
 		cfg:           cfg,
 		link:          newDaemonLink(addr, p.Daemon),
 		Prefs:         prefsSig,
@@ -236,7 +243,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		fontLoader:    newFontLoader(),
 		settings:      newSettingsState(cfg),
 		overlays:      newOverlayState(),
-		chrome:        newChromeState(prefsSig, p.SidebarSplit),
+		chrome:        newChromeState(prefsSig, p.SidebarSplit, p.SidebarMenu),
 		pickers:       newPickerState(),
 		ext:           newExtState(cfg),
 		plugins:       newPluginsState(),
@@ -244,6 +251,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		providers:     newProvidersState(),
 		policies:      newPoliciesState(),
 		store:         newStoreState(),
+		addons:        newAddonSearch(),
 		files:         newFilesState(),
 		ws:            newWsState(),
 		layout:        newLayoutState(doc, blocks, prefsSig),
@@ -279,6 +287,10 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
+	m.chrome.Scope = ggui.Combine(m.spaceSet, m.chrome.scopes, func(p spaceSet, scopes map[string]scopeKey) sidebarScope {
+		id := p.spaceID(p.Space)
+		return sidebarScope{Space: id, scopeKey: scopes[id]}
+	})
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
@@ -372,6 +384,7 @@ func prettyPath(dir string) string {
 
 // selectSession shows a session: in the pane that has it as a tab, or as a
 // new tab of the current pane, attaching its terminal if it is not already.
+// A new session's tab, not started yet, is shown among the tabs it is with.
 func (m *model) selectSession(id string) {
 	if id == "" {
 		return
@@ -380,6 +393,11 @@ func (m *model) selectSession(id string) {
 	// sidebar's active project follows the tab shown.
 	if s, ok := m.session(id); ok {
 		m.showContext(s)
+	} else if space := m.spacesNow().spaceID(m.spacesNow().Space); isLaunchTab(id) {
+		if ctx, ok := m.launchContext(space, id); ok {
+			m.ws.contexts[space] = ctx
+			m.showLayout(layoutKey(space, ctx))
+		}
 	}
 	m.showTab(id)
 }

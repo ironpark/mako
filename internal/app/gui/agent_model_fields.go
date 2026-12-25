@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -15,8 +17,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// modelEffortPermissionRow lays out Model, Effort, and Permission (including
-// YOLO) in a single aligned horizontal row.
+// modelEffortPermissionRow is the rows of the model, the effort and the
+// permission mode, YOLO among them, that the sessions start with.
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
 	entry, _ := registry.Lookup(rowDraft.Agent)
 	driver := nativeDriverCaps(entry.Driver)
@@ -26,19 +28,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 	}
 	hasCatalog := driver.dynamicCatalog
 
-	defaultLabel := T("The agent's default")
-	if isProfile {
-		defaultLabel = T("Inherit from agent")
-	}
-
-	// Uniform label header height so all three selectors align on the exact same Y.
-	fieldCol := func(labelWidget, ctrl ggui.Widget) ggui.Widget {
-		return widget.Column(
-			widget.Box(labelWidget).Height(20),
-			widget.Box(ctrl).Height(agentControlHeight),
-		).Gap(4).Stretch()
-	}
-
+	field := func(ctrl ggui.Widget) ggui.Widget { return widget.Box(ctrl).Width(fieldWidth) }
 	return ggui.Reactive(func() ggui.Widget {
 		isACP := m.isDraftACP(rowDraft.Agent)
 		hasModel := driver.model || isACP
@@ -51,8 +41,8 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		catalog := signal.Get(m.settings.AgentCatalogs)[rowDraft.Agent]
 		loading := signal.Get(m.settings.AgentCatalogLoading)[rowDraft.Agent]
 		draftRows := signal.Get(m.settings.AgentDraft)
-		row := m.agentRow(rowDraft.ID)
-		if row.ID == 0 {
+		draft := m.agentRow(rowDraft.ID)
+		if draft.ID == 0 {
 			return nil
 		}
 		var savedAgents map[string]agentspec.Agent
@@ -73,17 +63,19 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			}
 		}
 
-		var cols []ggui.Widget
+		var rows []ggui.Widget
 
 		if hasModel {
-			hint := T("The model its sessions start on, over the agent's default and any its flags name.")
 			var modelCtrl ggui.Widget
+			unset := func(name func(id string) string) string {
+				return m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string { return name(a.Model) })
+			}
 			if len(models) == 0 {
 				modelBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Model })
-				modelCtrl = ui.TextField(modelBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s model", target))
+				modelCtrl = ui.TextField(modelBind).Style(mono).Placeholder(unset(func(id string) string { return id })).Name(Tf("%s model", target))
 			} else {
 				options := []string{""}
-				labels := map[string]string{"": defaultLabel}
+				labels := map[string]string{}
 				var overflow []string
 				for _, am := range models {
 					id := am.GetId()
@@ -106,9 +98,9 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 						options = append(options, id)
 					}
 				}
-				if row.Model != "" && !slices.Contains(options, row.Model) {
-					options = append(options, row.Model)
-					labels[row.Model] = row.Model
+				if draft.Model != "" && !slices.Contains(options, draft.Model) {
+					options = append(options, draft.Model)
+					labels[draft.Model] = draft.Model
 				}
 				modelBind := ggui.Bind(func(read ggui.Read) string {
 					return m.agentRow(rowDraft.ID).Model
@@ -129,17 +121,15 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 					turn.Set(m.settings.AgentDraft, rows)
 				})
 				modelCtrl = ui.Select(modelBind).Options(options).Format(func(s string) string {
-					if l, ok := labels[s]; ok {
-						return l
+					named := func(id string) string { return cmp.Or(labels[id], id) }
+					if s == "" {
+						return unset(named)
 					}
-					return s
+					return named(s)
 				}).Name(Tf("%s model", target))
 			}
 
-			labelItems := []ggui.Widget{
-				ui.Tooltip(widget.Text(T("Model")).Size(12).Color(skin.Muted), hint),
-				widget.Spacer(),
-			}
+			control := []ggui.Widget{field(modelCtrl)}
 			if hasCatalog || isACP {
 				refreshBtn := ui.Tooltip(ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(turn ggui.UI) {
 					var curSaved map[string]agentspec.Agent
@@ -152,17 +142,13 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 					}
 					m.loadAgentCatalog(rowDraft.Agent, true)
 				}).Ghost().Pad(2, 4).Radius(5).BindDisabled(ggui.Const(loading)).Name(Tf("Refresh %s models", rowDraft.Agent)), T("Refresh models"))
-				labelItems = append(labelItems, refreshBtn)
+				control = append([]ggui.Widget{refreshBtn}, control...)
 			}
-			modelCol := fieldCol(widget.Row(labelItems...).Gap(4).Align(widget.AlignCenter), modelCtrl)
-			if !hasEffort && !hasPerm {
-				cols = append(cols, widget.Box(modelCol).MaxWidth(280))
-			} else {
-				cols = append(cols, widget.Expanded(modelCol))
-			}
+			rows = append(rows, row(T("Model"), m.setApart(rowDraft.ID, func(d *agentDraft) *string { return &d.Model }),
+				widget.Row(control...).Gap(6).Align(widget.AlignCenter)))
 		}
 
-		effortModel := row.Model
+		effortModel := draft.Model
 		if isProfile && effortModel == "" {
 			for _, r := range draftRows {
 				if !r.IsProfile && r.Agent == rowDraft.Agent {
@@ -174,30 +160,32 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		isOrchestrator := !isACP && orchestrates(rowDraft.Agent, effortModel)
 
 		if hasEffort && !isOrchestrator {
-			effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
-			effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
+			effortRow := func(ctrl ggui.Widget) {
+				rows = append(rows, row(T("Effort"), m.setApart(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort }), field(ctrl)))
+			}
 			var effortDriver agent.Driver
 			if !isACP {
 				effortDriver = entry.Driver
 			}
+			unset := m.unsetLabel(rowDraft.ID, T("The agent's default"), func(a agentDraft) string { return capitalized(a.Effort) })
 			efforts := effortChoices(models, effortModel, effortDriver)
 			if isACP && len(efforts) == 0 {
 				effortBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
-				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s effort", target))
-				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(agentOptionWidth))
-			} else if len(efforts) > 0 || row.Effort != "" {
+				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(unset).Name(Tf("%s effort", target))
+				effortRow(effortCtrl)
+			} else if len(efforts) > 0 || draft.Effort != "" {
 				options := append([]string{""}, efforts...)
-				if row.Effort != "" && !slices.Contains(options, row.Effort) {
-					options = append(options, row.Effort)
+				if draft.Effort != "" && !slices.Contains(options, draft.Effort) {
+					options = append(options, draft.Effort)
 				}
 				effortBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
 				effortCtrl := ui.Select(effortBind).Options(options).Format(func(s string) string {
 					if s == "" {
-						return defaultLabel
+						return unset
 					}
 					return capitalized(s)
 				}).Name(Tf("%s effort", target))
-				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(agentOptionWidth))
+				effortRow(effortCtrl)
 			}
 		}
 
@@ -214,28 +202,24 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			if hasYolo {
 				options = append(options, agentspec.PermissionYOLO)
 			}
-			if row.Permission != "" && !slices.Contains(options, row.Permission) {
-				options = append(options, row.Permission)
+			if draft.Permission != "" && !slices.Contains(options, draft.Permission) {
+				options = append(options, draft.Permission)
 			}
-			permHint := T("Startup permission mode for sessions, including YOLO to bypass all confirmations.")
 			permBind := agentField(m, rowDraft.ID, func(d *agentDraft) *string { return &d.Permission })
 			permCtrl := ui.Select(permBind).Options(options).Format(func(s string) string {
-				return permissionOptionLabel(s, isProfile)
+				if s == "" {
+					return m.unsetLabel(rowDraft.ID, permissionOptionLabel(""), func(a agentDraft) string {
+						return pick(a.Permission == "", "", permissionOptionLabel(a.Permission))
+					})
+				}
+				return permissionOptionLabel(s)
 			}).Name(Tf("%s permission", target))
-			permLabel := widget.Row(ui.Tooltip(widget.Text(T("Permission")).Size(12).Color(skin.Muted), permHint)).Align(widget.AlignCenter)
-			cols = append(cols, widget.Box(fieldCol(permLabel, permCtrl)).Width(agentOptionWidth))
+			hint := strings.TrimSpace(T("YOLO skips every question.") + " " + m.setApart(rowDraft.ID, func(d *agentDraft) *string { return &d.Permission }))
+			rows = append(rows, row(T("Permission mode"), hint, field(permCtrl)))
 		}
-
-		if len(cols) == 0 {
-			return nil
-		}
-		topRow := widget.Row(cols...).Gap(10).Align(widget.AlignStart)
 		if isOrchestrator {
-			return widget.Column(
-				topRow,
-				agyOrchestratorSettingsSection(m, rowDraft, target, models, isProfile),
-			).Gap(10).Stretch()
+			rows = append(rows, widget.Padding(agyOrchestratorSettingsSection(m, rowDraft, target, models), 12, 16))
 		}
-		return topRow
+		return ruled(rows...)
 	})
 }

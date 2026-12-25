@@ -176,6 +176,7 @@ func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text
 	if err := d.sandboxReach(peer.id, to, true); err != nil {
 		return agentMessage{}, err
 	}
+	text = trimSenderOpener(text, d.sessionNames(peer))
 	scope := d.projectScope(peer.session.Info())
 	if d.projectAgents.peer(to) != nil || d.storeSessions().HasRecord(to) {
 		return d.sendLocalAgentMessage(ctx, scope, peer.id, to, text)
@@ -513,7 +514,7 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		if !ok {
 			return nil, fmt.Errorf("unknown agent profile %q on %s", profileName, d.nodeName(d.config().NodeID))
 		}
-		if !profile.AgentAllowed() {
+		if !profile.EffectiveAgentAllowed(configured) {
 			return nil, errors.New("this profile is not enabled for agent spawning")
 		}
 		picks = profile.ContextServers

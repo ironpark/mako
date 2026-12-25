@@ -60,7 +60,7 @@ func pluginsPreview(m *model, id string, semantics func() string, sig string, do
 		}),
 		waitFor("the command's note", shows("was started again")),
 		frames(20), shot("83-plugin-command"),
-		do(func() { m.openSettings(pluginsSection.id) }), frames(20), shot("84-plugin-settings"),
+		do(func() { m.openSettings(pluginsSection) }), frames(20), shot("84-plugin-settings"),
 		do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10),
 		notifyStep("break"),
 		waitFor("the broken version", func() bool { return plugin().GetStale() }),

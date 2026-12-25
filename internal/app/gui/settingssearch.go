@@ -10,12 +10,14 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// The settings are searched through settingsIndex, every setting's title
+// The settings are searched through settingsEntries: settingsIndex, every setting's title
 // and hint as its section's page writes them, read from this package's
-// source by TestSettingsIndexIsCurrent, beside the sections' own names.
+// source by TestSettingsIndexIsCurrent, and the shortcuts, beside the
+// sections' own names.
 
 // settingsEntry is a setting in the index, its words in English: the
 // section that shows it, the heading it is under there, and its title and
@@ -24,28 +26,44 @@ type settingsEntry struct {
 	Section, Heading, Title, Hint string
 }
 
+// settingsEntries are the settings to search: those of the index, and each
+// shortcut, which its own list names.
+var settingsEntries = func() []settingsEntry {
+	out := slices.Clone(settingsIndex)
+	for _, spec := range shortcutList {
+		out = append(out, settingsEntry{Section: "shortcuts", Title: spec.Action})
+	}
+	return out
+}()
+
 // settingsHit is a setting a search found, in the window's language.
 type settingsHit struct {
 	settingsEntry
-	// Page is where it shows: its section's name, and its heading on it.
+	// Page is where it shows: its page's name, its tab's, and its heading on it.
 	Page string
 }
 
 // searchSettings is the settings of the sections shown whose words hold
 // every word of query, in the window's language or in English: those
 // whose title does first, then in the sidebar's order. A section's name
-// finds the section itself.
-func searchSettings(query string, shown map[string]bool) []settingsHit {
+// finds the section itself. The plugins' entries are searched beside the
+// index, which holds only mako's own settings.
+func searchSettings(query string, shown map[string]bool, plugins ...settingsEntry) []settingsHit {
 	words := strings.Fields(strings.ToLower(query))
 	if len(words) == 0 {
 		return nil
 	}
 	label := map[string]string{}
 	var order []string
-	for _, g := range settingsGroups(true) {
-		for _, s := range g.sections {
-			label[s.id] = T(s.label)
-			order = append(order, s.id)
+	for _, g := range settingsNav {
+		for _, p := range g.pages {
+			for _, s := range p.sections {
+				label[s.id] = T(p.label)
+				if s.label != "" {
+					label[s.id] += " › " + T(s.label)
+				}
+				order = append(order, s.id)
+			}
 		}
 	}
 	rank := func(id string) int { return slices.Index(order, id) }
@@ -78,7 +96,7 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 			consider(settingsEntry{Section: id}, label[id])
 		}
 	}
-	for _, e := range settingsIndex {
+	for _, e := range slices.Concat(settingsEntries, plugins) {
 		if !shown[e.Section] {
 			continue
 		}
@@ -97,10 +115,27 @@ func searchSettings(query string, shown map[string]bool) []settingsHit {
 	return hits
 }
 
+// pluginEntries is an entry for each plugin the daemon has, leading to its
+// card, with the names of its blocks and settings as its hint.
+func pluginEntries(m *model) []settingsEntry {
+	var out []settingsEntry
+	for _, p := range signal.Peek(m.plugins.List) {
+		var names []string
+		for _, b := range p.GetBlocks() {
+			names = append(names, b.GetTitle())
+		}
+		for _, s := range p.GetSettings() {
+			names = append(names, s.GetLabel())
+		}
+		out = append(out, settingsEntry{Section: pluginsSection, Title: p.GetId(), Hint: strings.Join(names, ", ")})
+	}
+	return out
+}
+
 // settingsResults is what the search found, each leading to its setting.
 func settingsResults(m *model) ggui.Widget {
 	return ggui.View(m.settings.Query, func(q string) ggui.Widget {
-		hits := searchSettings(q, settingsShown(m))
+		hits := searchSettings(q, settingsShown(m), pluginEntries(m)...)
 		if len(hits) == 0 {
 			return widget.Box(widget.Center(muted(widget.Text(Tf("No settings match “%s”", strings.TrimSpace(q))).Size(13)))).Pad(48)
 		}
@@ -152,6 +187,9 @@ func (r *settingsRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	want, _ := env.Get(settingsTargetKey)
 	r.target = want != "" && want == r.title
 	if r.target {
+		if sought, _ := env.Get(soughtKey); sought != nil {
+			*sought = true
+		}
 		// The accent, faint, over the card.
 		c := color.NRGBAModel.Convert(ggui.ResolveColor(skin.AccentBright, env)).(color.NRGBA)
 		c.A = 0x2e
