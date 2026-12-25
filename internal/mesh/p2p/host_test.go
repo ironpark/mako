@@ -914,6 +914,80 @@ func TestInboundHandshakeCompletesPendingDial(t *testing.T) {
 	}
 }
 
+// A peer accepting the preferred dial retires its own session in favor of it,
+// even when that session settled first, so the dial must still complete.
+func TestPreferredDialOutlivesSettledInbound(t *testing.T) {
+	a, b := newHost(t), newHost(t)
+	if a.id > b.id {
+		a, b = b, a
+	}
+	letIn(t, a, b)
+	letIn(t, b, a)
+	echo(b)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dialCtx, cancelDial := context.WithCancel(t.Context())
+	defer cancelDial()
+	attempt := &ctrlDialAttempt{done: make(chan struct{}), cancel: cancelDial}
+	a.ctrlMu.Lock()
+	a.ctrlDialing[b.id] = attempt
+	a.ctrlMu.Unlock()
+
+	if err := b.Ensure(ctx, a.id.String(), a.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-attempt.done:
+	case <-ctx.Done():
+		t.Fatal("inbound session did not release the dial's callers")
+	}
+	inbound := attempt.sess
+
+	// b retires the inbound session before a has installed the preferred one.
+	// A stream b opens in between must wait for it, not be reset.
+	b.ctrlMu.Lock()
+	retiring := b.ctrlPeers[a.id]
+	b.ctrlMu.Unlock()
+	echo(a)
+	b.sessionWG.Add(1)
+	b.retireSession(retiring)
+	waitFor(t, "a to see the inbound session retired", inbound.isClosed)
+	between, err := b.dest.DialStream(ctx, net.JoinHostPort(a.id.String(), strconv.Itoa(portMako)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer between.Close()
+	if _, err := between.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+
+	// inboundReady decides on the cancellation just after releasing callers.
+	select {
+	case <-dialCtx.Done():
+		t.Fatal("preferred dial canceled as soon as the inbound session settled")
+	case <-time.After(100 * time.Millisecond):
+	}
+	conn, err := a.dest.DialStream(dialCtx, net.JoinHostPort(b.id.String(), strconv.Itoa(portControl)))
+	if err != nil {
+		t.Fatalf("preferred dial: %v", err)
+	}
+	preferred, err := a.installControl(b.id, conn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preferred == inbound {
+		t.Fatal("the inbound session won the tie-break")
+	}
+	if err := roundTrip(ctx, a, b, nil); err != nil {
+		t.Fatalf("round trip over the preferred session: %v", err)
+	}
+	_ = between.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.ReadFull(between, make([]byte, 4)); err != nil {
+		t.Fatalf("stream opened between the two sessions: %v", err)
+	}
+}
+
 // Simultaneous outbound dials between two mutually trusted peers resolve
 // cleanly onto a single winning control session and serve request streams.
 func TestSimultaneousDialTieBreaking(t *testing.T) {
