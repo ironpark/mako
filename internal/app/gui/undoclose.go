@@ -18,14 +18,18 @@ import (
 // Undoing a kill: ⌘Z in the main window brings back the session killed last,
 // then the one before it. The session's daemon keeps what it was started with
 // and starts it again under the same ID, its agent on the same conversation.
+// What else the user took off the sidebar, a folder, project or space, comes
+// back by it too, in its turn.
 
 const (
 	reopenSessionAction = "reopen_session"
 	maxClosedSessions   = 50
 )
 
-// closedSession is a session the user killed here.
+// closedSession is a session the user killed here, or with restore something
+// else they removed, which restore puts back.
 type closedSession struct {
+	restore func()
 	info    *protocol.SessionInfo
 	settled bool // the kill has gone through
 	undone  bool // asked back before it had
@@ -40,12 +44,43 @@ func (m *model) canReopen(info *protocol.SessionInfo) bool {
 // noteClosing remembers a session as its kill starts.
 func (m *model) noteClosing(info *protocol.SessionInfo) *closedSession {
 	c := &closedSession{info: info}
+	m.pushClosed(c)
+	return c
+}
+
+func (m *model) pushClosed(c *closedSession) {
 	m.sessions.closed = append(m.sessions.closed, c)
 	if over := len(m.sessions.closed) - maxClosedSessions; over > 0 {
 		m.sessions.closed = slices.Delete(m.sessions.closed, 0, over)
 	}
 	m.syncShortcuts()
-	return c
+}
+
+// noteRemoved has the shortcut call restore in its turn, for something other
+// than a session just removed. It may be long until then, so restore puts back
+// that alone and leaves what changed since. The func returned does it now;
+// between the two it is done once.
+func (m *model) noteRemoved(restore func()) (undo func()) {
+	c := &closedSession{restore: restore, settled: true}
+	m.pushClosed(c)
+	return func() {
+		i := slices.Index(m.sessions.closed, c)
+		if i < 0 {
+			return
+		}
+		m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
+		m.syncShortcuts()
+		restore()
+	}
+}
+
+// toastRemoved is noteRemoved with a notice that offers the undo as well.
+func (m *model) toastRemoved(notice string, restore func()) (undo func()) {
+	undo = m.noteRemoved(restore)
+	if m.toaster != nil {
+		m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), signal.Action(undo)))
+	}
+	return undo
 }
 
 // settleClosing follows the kill of c going through, or failing with err. It
@@ -66,7 +101,8 @@ func (m *model) settleClosing(c *closedSession, err error) bool {
 	return false
 }
 
-// reopenClosedSession brings back the session killed last. One whose kill is
+// reopenClosedSession brings back the session killed last, or what else was
+// removed since. One whose kill is
 // still on its way comes back once it is done: resumed before, it would be
 // found running and then killed.
 func (m *model) reopenClosedSession() {
@@ -76,6 +112,11 @@ func (m *model) reopenClosedSession() {
 	n := len(m.sessions.closed)
 	c := m.sessions.closed[n-1]
 	m.sessions.closed = slices.Delete(m.sessions.closed, n-1, n)
+	if c.restore != nil {
+		m.syncShortcuts()
+		c.restore()
+		return
+	}
 	m.foldRow(c.info, true)
 	m.syncShortcuts()
 	if c.settled {
@@ -126,7 +167,7 @@ func (m *model) requeueClosed(c *closedSession, err error) {
 }
 
 // takesUndoClose reports whether the shortcut acts now. It does only while
-// there is a session to bring back, and not over a web page, in a web page
+// there is something to bring back, and not over a web page, in a web page
 // with the keyboard beside the panes, as a plugin's, or over an open image:
 // their own undo would bring the session back as well.
 func (m *model) takesUndoClose() bool {

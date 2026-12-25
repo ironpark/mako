@@ -589,11 +589,21 @@ func (m *model) deleteSpace(i int) (undo func()) {
 	if i < 0 || i >= len(before) {
 		return func() {}
 	}
-	name := spaceLabel(before[i], i+1)
+	gone := before[i]
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
-	undo = func() { m.updateSpaces(func([]space) []space { return slices.Clone(before) }) }
-	m.toaster.Push(ui.Toast(Tf("Deleted %s", name), "").Action(T("Undo"), signal.Action(undo)))
-	return undo
+	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() {
+		m.updateSpaces(func(spaces []space) []space {
+			if spaceIndex(spaces, gone.ID) >= 0 {
+				return spaces
+			}
+			sp := gone
+			// Those moved to another space since stay there.
+			sp.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
+				return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Projects, id) })
+			})
+			return slices.Insert(spaces, min(i, len(spaces)), sp)
+		})
+	})
 }
 
 // spaceIndex is the index of the space of ID id among the spaces after

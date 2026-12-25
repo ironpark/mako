@@ -495,8 +495,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   undoes the typing first, on a web page it stays the page's, and in a
   terminal Ctrl+Z stays the program's, unless you just brought a session back
   with it. Mako on the session's machine must be
-  up to date and running since you closed it. Change the key in **Settings ▸
-  Shortcuts**.
+  up to date and running since you closed it. A folder or project you removed
+  from the sidebar, a folder you took out of a project, a project you
+  ungrouped and a space you deleted come back by ⌘Z too, whichever went last
+  first. Change the key in **Settings ▸ Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

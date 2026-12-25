@@ -77,11 +77,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 			ids = append(ids, s.GetId())
 		}
 	}
-	remove := func() {
-		m.forgetProjects(roots)
-		// A poll before the sessions are gone keeps their folders again.
-		m.killAll(ids, killAsked, func() { m.forgetProjects(roots) })
-	}
+	remove := func() { m.removeOwner(ids, roots) }
 	items := []ui.MenuEntry{ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
 		if len(ids) == 0 {
 			remove()
@@ -103,6 +99,23 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 		}))
 	}
 	return items
+}
+
+// removeOwner takes an owner's folders off the sidebar, ending the sessions
+// ids in them.
+func (m *model) removeOwner(ids []string, roots []fileRoot) {
+	keep, undone := m.forgetProjects(roots), false
+	// A poll before the sessions are gone keeps their folders again.
+	m.killAll(ids, killAsked, func() {
+		if !undone {
+			m.forgetProjects(roots)
+		}
+	})
+	// Noted after the sessions, so the folders are the first to come back.
+	m.noteRemoved(func() {
+		undone = true
+		keep()
+	})
 }
 
 // sessionList names sessions a line each, by title and where they run,

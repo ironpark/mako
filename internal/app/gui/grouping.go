@@ -84,11 +84,41 @@ func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
 // with no sessions, whose groups would not bring it back.
 func (m *model) forgetProject(r fileRoot) { m.forgetProjects([]fileRoot{r}) }
 
-// forgetProjects drops folders from the sidebar.
-func (m *model) forgetProjects(roots []fileRoot) {
+// forgetProjects drops folders from the sidebar. restore keeps them again.
+func (m *model) forgetProjects(roots []fileRoot) (restore func()) {
+	var gone []keptProject
+	for _, o := range signal.Peek(m.Prefs).Projects {
+		if slices.Contains(roots, o.fileRoot) {
+			gone = append(gone, o)
+		}
+	}
 	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = slices.DeleteFunc(slices.Clone(p.Projects), func(o keptProject) bool { return slices.Contains(roots, o.fileRoot) })
 		return p
+	})
+	return func() {
+		signal.Update(m.Prefs, func(p prefs) prefs {
+			p.Projects = slices.Clone(p.Projects)
+			for _, r := range gone {
+				if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
+					p.Projects = append(p.Projects, r)
+				}
+			}
+			return p
+		})
+	}
+}
+
+// removeSection takes section g, which has no sessions, off the sidebar.
+func (m *model) removeSection(g sessionGroup) {
+	if g.Def == nil {
+		m.noteRemoved(m.forgetProjects(g.Roots))
+		return
+	}
+	regroup, keep := m.dropProject(g), m.forgetProjects(g.Roots)
+	m.toastRemoved(Tf("Ungrouped %s", groupName(g)), func() {
+		keep()
+		regroup()
 	})
 }
 

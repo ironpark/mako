@@ -330,3 +330,85 @@ func TestUndoCloseLeavesAPluginsPageItsUndo(t *testing.T) {
 	pressUndoClose(p)
 	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
 }
+
+// What was removed last comes back first: a folder taken off the sidebar after
+// a session was closed, and only then the session.
+func TestUndoCloseBringsBackARemovedFolderBeforeASession(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	killAndWait(t, m, p, "s1")
+	kept := keptProject{fileRoot{Node: "n1", Path: "/w/web"}, "github.com/acme", "github.com/acme/web"}
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
+	m.removeSection(sessionGroup{Project: "/w/web", Roots: []fileRoot{kept.fileRoot}})
+	if len(signal.Peek(m.Prefs).Projects) != 0 {
+		t.Fatal("the folder was not removed")
+	}
+
+	pressUndoClose(p)
+	if got := signal.Peek(m.Prefs).Projects; !slices.Equal(got, []keptProject{kept}) || len(fd.resumed()) != 0 {
+		t.Fatalf("folders %v, resumes %v", got, fd.resumed())
+	}
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
+}
+
+// An owner's folders come back at the first press, though their sessions are
+// still ending, and the sessions at the next.
+func TestUndoCloseBringsBackAnOwnersFolders(t *testing.T) {
+	m, p, fd := undoCloseRig(t, "s1")
+	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}}
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
+	info, _ := m.session("s1")
+	m.removeOwner([]string{info.GetId()}, []fileRoot{kept.fileRoot})
+	pressUndoClose(p)
+	probeUntil(t, p, "the kill", func() bool { return len(m.sessions.closed) == 1 && m.sessions.closed[0].settled })
+	if got := signal.Peek(m.Prefs).Projects; !slices.Contains(got, kept) || len(fd.resumed()) != 0 {
+		t.Fatalf("folders %v, resumes %v", got, fd.resumed())
+	}
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 back", func() bool { return m.layout.peekActiveTab() == "s1" })
+}
+
+// Projects, their folders and spaces come back as they were, with what else
+// changed since left alone, and once between the notice and the shortcut.
+func TestUndoCloseBringsBackProjectsAndSpaces(t *testing.T) {
+	m, p, _ := undoCloseRig(t)
+	root := func(dir string) projectRoot {
+		return projectRoot{Locations: []fileRoot{{Node: "n1", Path: dir}}}
+	}
+	def := project{ID: "shop", Name: "Shop", Roots: []projectRoot{root("/w/api"), root("/w/web")}}
+	signal.Set(m.Spaces, spaceList{
+		Projects: []project{def},
+		Spaces:   []space{{ID: "a", Name: "A", Projects: []string{"shop", "x"}}, {ID: "b", Name: "B"}},
+	})
+	section := func() sessionGroup { return projectGroup(m.projectsNow()[0], nil) }
+
+	m.removeRoot(section(), 0)
+	m.renameProject(section(), "Store")
+	pressUndoClose(p)
+	if got := m.projectsNow(); len(got) != 1 || got[0].Name != "Store" || !slices.Equal(got[0].locations(), def.locations()) {
+		t.Fatalf("the folder came back as %+v", got)
+	}
+
+	m.removeSection(section())
+	if len(m.projectsNow()) != 0 {
+		t.Fatal("the project was not removed")
+	}
+	taken := project{ID: "other", Roots: []projectRoot{root("/w/web")}}
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Projects = []project{taken}; return l })
+	pressUndoClose(p)
+	if at := projectByID(m.projectsNow(), "shop"); at < 0 || !slices.Equal(m.projectsNow()[at].locations(), []fileRoot{{Node: "n1", Path: "/w/api"}}) {
+		t.Fatalf("the project came back as %+v", m.projectsNow())
+	}
+
+	undo := m.deleteSpace(0)
+	m.moveToSpace("b", "x")
+	pressUndoClose(p)
+	undo() // the notice's, after the shortcut
+	got := signal.Peek(m.Spaces).Spaces
+	if len(got) != 2 || got[0].ID != "a" || !slices.Equal(got[0].Projects, []string{"shop"}) || !slices.Equal(got[1].Projects, []string{"x"}) {
+		t.Fatalf("the space came back as %+v", got)
+	}
+	if m.takesUndoClose() {
+		t.Fatal("still something to bring back")
+	}
+}

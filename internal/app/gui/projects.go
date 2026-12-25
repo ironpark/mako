@@ -553,12 +553,38 @@ func (m *model) removeRoot(g sessionGroup, i int) {
 		return
 	}
 	p := g.Def.clone()
-	label := p.Roots[i].label()
+	root := p.Roots[i]
 	p.Roots = slices.Delete(p.Roots, i, i+1)
-	m.changeProjects(Tf("Took %s out of %s", label, groupName(g)), nil, func(l spaceList) spaceList {
+	m.changeProjects("", nil, func(l spaceList) spaceList {
 		l.Projects = setProject(l.Projects, p)
 		return l
 	})
+	m.toastRemoved(Tf("Took %s out of %s", root.label(), groupName(g)), func() {
+		m.changeProjects("", nil, func(l spaceList) spaceList {
+			now := p.clone() // gone with its last folder
+			if at := projectByID(l.Projects, p.ID); at >= 0 {
+				now = l.Projects[at].clone()
+			}
+			now.Roots = slices.Insert(now.Roots, min(i, len(now.Roots)), freeRoots(l.Projects, []projectRoot{root})...)
+			l.Projects = setProject(l.Projects, now)
+			return l
+		})
+	})
+}
+
+// freeRoots is roots without the folders a project has now, and without the
+// roots that leaves with none.
+func freeRoots(defs []project, roots []projectRoot) []projectRoot {
+	var out []projectRoot
+	for _, r := range roots {
+		r.Locations = slices.DeleteFunc(slices.Clone(r.Locations), func(at fileRoot) bool {
+			return slices.ContainsFunc(defs, func(p project) bool { return slices.Contains(p.locations(), at) })
+		})
+		if len(r.Locations) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ungroup ends project section g: its folders go back to the sidebar's
@@ -567,11 +593,27 @@ func (m *model) ungroup(g sessionGroup) {
 	if g.Def == nil {
 		return
 	}
-	id := g.Def.ID
-	m.changeProjects(Tf("Ungrouped %s", groupName(g)), nil, func(l spaceList) spaceList {
-		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return p.ID == id })
+	m.toastRemoved(Tf("Ungrouped %s", groupName(g)), m.dropProject(g))
+}
+
+// dropProject drops the project that section g is. restore puts it back,
+// but for the folders another project has by then.
+func (m *model) dropProject(g sessionGroup) (restore func()) {
+	old := g.Def.clone()
+	m.changeProjects("", nil, func(l spaceList) spaceList {
+		l.Projects = slices.DeleteFunc(l.Projects, func(p project) bool { return p.ID == old.ID })
 		return l
 	})
+	return func() {
+		m.changeProjects("", nil, func(l spaceList) spaceList {
+			if projectByID(l.Projects, old.ID) < 0 {
+				p := old.clone()
+				p.Roots = freeRoots(l.Projects, p.Roots)
+				l.Projects = setProject(l.Projects, p)
+			}
+			return l
+		})
+	}
 }
 
 // moveContexts gives the tabs and panes a space kept for each section in
