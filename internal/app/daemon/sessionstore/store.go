@@ -718,13 +718,15 @@ func (tx *Tx) Move(lease *Lease, opts MoveOpts) (*Record, error) {
 // SwitchOpts configures an atomic mid-session agent switch (CommitSwitch).
 type SwitchOpts struct {
 	Def           Definition
+	Place         *Place // where the session moves to, with Def's repository pins; nil keeps both
 	Conv          Conversation
 	Outbox        Outbox
 	SeedIfMissing *Record
 }
 
 // CommitSwitch atomically updates Def (enforcing monotonic Sandbox), Conv, and
-// Outbox under a Switch Lease while preserving independent Meta, Place, and Checkpoint.
+// Outbox, and Place for a session that moves, under a Switch Lease while
+// preserving independent Meta and Checkpoint.
 func (tx *Tx) CommitSwitch(lease *Lease, opts SwitchOpts) (*Record, error) {
 	if err := tx.checkLease(lease); err != nil {
 		return nil, err
@@ -753,11 +755,15 @@ func (tx *Tx) CommitSwitch(lease *Lease, opts SwitchOpts) (*Record, error) {
 		nextDef.PluginID = rec.Def.PluginID
 		nextDef.PluginInstallID = rec.Def.PluginInstallID
 	}
-	if nextDef.PinnedRepo == nil {
-		nextDef.PinnedRepo = cloneStringPtr(rec.Def.PinnedRepo)
-	}
-	if nextDef.PinnedRemote == nil {
-		nextDef.PinnedRemote = cloneStringPtr(rec.Def.PinnedRemote)
+	if opts.Place != nil {
+		rec.Place = opts.Place.Clone()
+	} else {
+		if nextDef.PinnedRepo == nil {
+			nextDef.PinnedRepo = cloneStringPtr(rec.Def.PinnedRepo)
+		}
+		if nextDef.PinnedRemote == nil {
+			nextDef.PinnedRemote = cloneStringPtr(rec.Def.PinnedRemote)
+		}
 	}
 	if nextDef.NodeID == "" {
 		nextDef.NodeID = rec.Def.NodeID

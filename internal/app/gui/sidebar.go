@@ -12,7 +12,6 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
-	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -143,9 +142,8 @@ func toggled[T comparable](list []T, v T) []T {
 	return append(slices.Clone(list), v)
 }
 
-// sectionDrop starts a session dropped on a section's heading again
-// there: its agent in that folder, or on that host in the session's own.
-func sectionDrop(m *model, w ggui.Widget, nodeID, project string) ggui.Widget {
+// sectionDrop moves a session dropped on a section's heading there.
+func sectionDrop(m *model, w ggui.Widget, g sessionGroup) ggui.Widget {
 	over := ggui.State(false)
 	marked := ggui.View(over, func(o bool) ggui.Widget {
 		if o {
@@ -156,18 +154,7 @@ func sectionDrop(m *model, w ggui.Widget, nodeID, project string) ggui.Widget {
 	return widget.DropZone(marked, func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
 		m.endDrag()
-		s, ok := m.session(d.Value.ID)
-		if !ok {
-			return
-		}
-		dir := project
-		if dir == "" {
-			dir = s.GetProject()
-		}
-		if s.GetNodeId() == nodeID && s.GetProject() == dir {
-			return // where it already is
-		}
-		m.launch(agentspec.Target(s.GetAgent(), s.GetProfile()), nodeID, dir)
+		m.moveSession(d.Value.ID, g)
 	}).Accept(func(d tabDrag) bool { return d.ID != "" }).OnHover(signal.Setter(over))
 }
 

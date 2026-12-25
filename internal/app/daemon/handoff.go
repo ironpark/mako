@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -989,11 +990,26 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		}
 	}
 
+	fromProject := info.GetProject()
+	toProject, err := d.moveTarget(req.GetProject(), sessionID, live, info, saved)
+	if err != nil {
+		return nil, fmt.Errorf("move session: %w", err)
+	}
+	moving := toProject != ""
+
 	var baseReq *protocol.OpenSession
 	if hasSaved && saved.Def.Request != nil {
 		baseReq = saved.Def.Request
 	}
-	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, targetModel, targetEffort, false, false)
+	keepModel := moving && targetModel == "" && targetEffort == ""
+	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, targetModel, targetEffort, keepModel, false)
+	note := req.GetNote()
+	if moving {
+		nextReq.Project = toProject
+		nextReq.Worktree = nil
+		nextReq.Args = stripProjectFlags(targetAgent, nextReq.GetArgs())
+		note = joinMoveNote(fromProject, toProject, note)
+	}
 
 	configured := recordLaunchAgents(saved, nextReq, d.agents())
 	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
@@ -1028,7 +1044,18 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		}
 	}
 
-	allTurns, curSegTurns, _ := d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved, fromOMPLeaf, fromOMPLeafKnown)
+	// An agent that moves and finds its conversation from the new folder
+	// goes on with it: nothing is handed off.
+	written := fromConvID != "" && fromTranscriptPath != "" && transcript.Verify(info, fromTranscriptPath) == nil
+	resuming := moving && written && !info.GetHeadless() &&
+		targetAgent == fromAgent && targetProfile == fromProfile &&
+		resumesElsewhere(targetAgent, &resolved)
+
+	var allTurns []transcript.Turn
+	var curSegTurns int
+	if !resuming {
+		allTurns, curSegTurns, _ = d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved, fromOMPLeaf, fromOMPLeafKnown)
+	}
 
 	budget := d.handoffBudgetTokens()
 	if req.GetBudgetTokens() > 0 {
@@ -1040,21 +1067,29 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		goalText = g.GetText()
 	}
 
-	slice := transcript.BuildHandoff(transcript.HandoffRequest{
-		SessionID:    sessionID,
-		Project:      nextReq.GetProject(),
-		FromAgent:    fromAgent,
-		FromProfile:  fromProfile,
-		FromModel:    fromModel,
-		ToAgent:      targetAgent,
-		ToProfile:    targetProfile,
-		ToModel:      targetModel,
-		Goal:         goalText,
-		Turns:        allTurns,
-		BudgetTokens: budget,
-		HasMakoMCP:   hasMCP,
-		ExtraNote:    req.GetNote(),
-	})
+	var slice transcript.HandoffSlice
+	switch {
+	case resuming:
+		slice.Prompt = strings.TrimSpace(req.GetNote())
+	case moving && !written && len(allTurns) == 0:
+		// Nothing was said yet, so there is nothing to tell.
+	default:
+		slice = transcript.BuildHandoff(transcript.HandoffRequest{
+			SessionID:    sessionID,
+			Project:      nextReq.GetProject(),
+			FromAgent:    fromAgent,
+			FromProfile:  fromProfile,
+			FromModel:    fromModel,
+			ToAgent:      targetAgent,
+			ToProfile:    targetProfile,
+			ToModel:      targetModel,
+			Goal:         goalText,
+			Turns:        allTurns,
+			BudgetTokens: budget,
+			HasMakoMCP:   hasMCP,
+			ExtraNote:    note,
+		})
+	}
 
 	var nextSegments []transcriptSegment
 	var savedSandbox, savedACPID string
@@ -1063,7 +1098,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		savedSandbox = saved.Def.Sandbox
 		savedACPID = saved.Conv.ACPSessionID
 	}
-	if fromAgent != "" && (fromConvID != "" || fromTranscriptPath != "" || curSegTurns > 0) {
+	if !resuming && fromAgent != "" && (fromConvID != "" || fromTranscriptPath != "" || curSegTurns > 0) {
 		nextSegments = append(nextSegments, transcriptSegment{
 			Agent:            fromAgent,
 			AgentProtocol:    info.GetAgentProtocol(),
@@ -1084,6 +1119,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			HandoffToAgent:   targetAgent,
 			HandoffToProfile: targetProfile,
 			HandoffToModel:   targetModel,
+			HandoffToProject: toProject,
 		})
 	}
 
@@ -1124,12 +1160,31 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		}
 	}
 
+	nextConv := sessionstore.Conversation{Segments: nextSegments}
+	startCtx := switching(ctx)
+	if resuming {
+		if hadPrev {
+			nextConv = prevRec.Conv.Clone()
+		}
+		nextConv.ConversationID, nextConv.TranscriptPath = fromConvID, fromTranscriptPath
+		switchOutbox.ForceFresh = false
+		startCtx = ctx
+	}
+
+	var nextPlace, prevPlace *sessionstore.Place
+	if moving {
+		nextPlace = &sessionstore.Place{Project: toProject}
+		if hadPrev {
+			prevPlace = &prevRec.Place
+		}
+	}
 	var switchedRec *sessionstore.Record
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		var serr error
 		switchedRec, serr = tx.CommitSwitch(lease, sessionstore.SwitchOpts{
 			Def:           switchDef,
-			Conv:          sessionstore.Conversation{Segments: nextSegments},
+			Place:         nextPlace,
+			Conv:          nextConv,
 			Outbox:        switchOutbox,
 			SeedIfMissing: seedIfMissing,
 		})
@@ -1146,7 +1201,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	}
 	prevReqEnv := d.sessionRequestEnv(sessionID)
 	d.deleteSessionRequestEnv(sessionID)
-	nextSession, err := d.startSessionWithLease(switching(ctx), lease, nextReq, parentID, parentNodeID, "")
+	nextSession, err := d.startSessionWithLease(startCtx, lease, nextReq, parentID, parentNodeID, "")
 	if err != nil {
 		if len(prevReqEnv) > 0 && hadPrev {
 			d.setSessionRequestEnv(sessionID, prevReqEnv)
@@ -1159,6 +1214,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			}
 			_, err := tx.CommitSwitch(lease, sessionstore.SwitchOpts{
 				Def:    prevRec.Def.Clone(),
+				Place:  prevPlace,
 				Conv:   prevRec.Conv.Clone(),
 				Outbox: prevRec.Outbox,
 			})
@@ -1175,18 +1231,86 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		targetAgent, targetProfile, targetModel,
 		slice, hasMCP,
 	)
+	if moving {
+		d.heads.invalidate(fromProject, toProject)
+	}
 	d.log.Info("session agent switched",
 		"id", sessionID,
+		"project", nextReq.GetProject(),
 		"from", fromAgent,
 		"to", targetAgent,
+		"resumed", resuming,
 		"turns", slice.TotalTurns,
 		"omitted", omittedCount,
 		"handoff_tokens", slice.EstimatedTokens,
 	)
+	if resuming {
+		summary = nil
+	}
 	return &protocol.SwitchSessionAgentResult{
 		Session: d.withHead(nextSession.Info()),
 		Handoff: summary,
 	}, nil
+}
+
+// moveTarget is the folder a switch asking for project moves the session to,
+// or "" when it stays where it is. It fails before anything is stopped for
+// a session that cannot leave now, and for a folder that is not there.
+func (d *Daemon) moveTarget(project, sessionID string, live *session.Session, info *protocol.SessionInfo, saved *sessionstore.Record) (string, error) {
+	project = strings.TrimSpace(project)
+	if project == "" || cleanPath(project) == cleanPath(info.GetProject()) {
+		return "", nil
+	}
+	if !filepath.IsAbs(project) {
+		return "", fmt.Errorf("%q is not an absolute path", project)
+	}
+	if st, err := os.Stat(project); err != nil {
+		return "", err
+	} else if !st.IsDir() {
+		return "", fmt.Errorf("%q is not a folder", project)
+	}
+	if (saved != nil && saved.Def.Sandbox != "") || d.sandboxed(sessionID) {
+		return "", &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "a sandboxed session stays in its folder",
+		}
+	}
+	if why := busyForPromotion(live, info, d.childAtWork(sessionID)); why != "" {
+		return "", errors.New(why)
+	}
+	return filepath.Clean(project), nil
+}
+
+// resumesElsewhere reports whether the agent launch starts can go on with a
+// conversation it began in another folder. Claude Code finds one by its ID
+// in any project's folder, and goes on writing the log it is in; pi, omp
+// and opencode look only among the current folder's.
+func resumesElsewhere(agentName string, launch *agentspec.Launch) bool {
+	switch agentName {
+	case "claude", "codex", "agy":
+	default:
+		return false
+	}
+	if launch.IsACP() || len(launch.Command) == 0 {
+		return false
+	}
+	entry, ok := agentreg.Native(agentName, launch.Command[0])
+	if !ok {
+		return false
+	}
+	_, launches := entry.Driver.(agent.Launcher)
+	_, logs := entry.Driver.(agent.Logs)
+	return launches && logs
+}
+
+// joinMoveNote tells the agent that its session moved, before the user's
+// own note, if any.
+func joinMoveNote(from, to, note string) string {
+	moved := fmt.Sprintf("The user moved this session from %s to %s, which is now the working directory. Nothing in %s was moved or changed. Work in %s from now on.", from, to, from, to)
+	if note = strings.TrimSpace(note); note != "" {
+		return moved + "\n\n" + note
+	}
+	return moved + " Acknowledge the move in one sentence and wait for the user's next instruction."
 }
 
 // stopLiveSessionForTransition quiesces and closes an active session in place
@@ -1622,7 +1746,11 @@ func handoffDividerMessage(idx int, seg transcriptSegment, truncated bool) *prot
 		to += ":" + seg.HandoffToProfile
 	}
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Switched from %s to %s", cmp.Or(from, "agent"), cmp.Or(to, "agent")))
+	if seg.HandoffToProject != "" && from == to {
+		parts = append(parts, "Moved to "+seg.HandoffToProject)
+	} else {
+		parts = append(parts, fmt.Sprintf("Switched from %s to %s", cmp.Or(from, "agent"), cmp.Or(to, "agent")))
+	}
 	if seg.TurnCount > 0 {
 		if seg.TurnCount == 1 {
 			parts = append(parts, "1 turn")
@@ -1639,12 +1767,14 @@ func handoffDividerMessage(idx int, seg transcriptSegment, truncated bool) *prot
 		Truncated      bool   `json:"truncated,omitempty"`
 		Turns          int    `json:"turns"`
 		Tokens         int    `json:"tokens"`
+		Project        string `json:"project,omitempty"`
 	}{
 		Segment:        idx,
 		ConversationID: seg.ConversationID,
 		Truncated:      truncated,
 		Turns:          seg.TurnCount,
 		Tokens:         seg.HandoffTokens,
+		Project:        seg.HandoffToProject,
 	})
 	return &protocol.ChatMessage{
 		Role:   "handoff",

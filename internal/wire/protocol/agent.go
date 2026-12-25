@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionReopenSession
+const Revision = RevisionMoveSession
+
+// RevisionMoveSession adds SwitchSessionAgent.project, to move a session to
+// another folder of its node.
+const RevisionMoveSession = 97
 
 // RevisionReopenSession adds CloseSession.reopenable and
 // ResumeSession.reopen, to bring back a session the user closed.

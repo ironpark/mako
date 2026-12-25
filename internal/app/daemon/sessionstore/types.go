@@ -43,7 +43,7 @@ var OwnershipTable = []FieldOwnership{
 	{Field: "Rev", Owner: "Store.Commit (monotonic)", Witness: "Store", MergeOnCommit: false},
 	{Field: "Def", Owner: "CommitRun, CommitSwitch, Move(Request)", Witness: "*Lease", MergeOnCommit: false},
 	{Field: "Meta", Owner: "SetName, CommitMeta, SetTitles, RunSetAgentTitle, CommitRun(stagedNames)", Witness: "Independent / *Run", MergeOnCommit: true},
-	{Field: "Place", Owner: "CommitRun(initial), Move(Promote)", Witness: "*Lease", MergeOnCommit: false},
+	{Field: "Place", Owner: "CommitRun(initial), Move(Promote), CommitSwitch(Place)", Witness: "*Lease", MergeOnCommit: false},
 	{Field: "Conv", Owner: "CommitRun, RunBindConversation, Move, CommitSwitch, RelocateHome", Witness: "*Lease / *Run / *HomeExclusiveGate", MergeOnCommit: false},
 	{Field: "Provider", Owner: "CommitRun, RunReportProvider", Witness: "*Lease / *Run", MergeOnCommit: true},
 	{Field: "Restore", Owner: "CommitRun, RunSetHint, EndRun, MarkStopping, CaptureShutdown", Witness: "*Lease / *Run / Shutdown", MergeOnCommit: true},
@@ -299,6 +299,7 @@ type TranscriptSegment struct {
 	HandoffToAgent   string    `json:"handoff_to_agent,omitempty"`
 	HandoffToProfile string    `json:"handoff_to_profile,omitempty"`
 	HandoffToModel   string    `json:"handoff_to_model,omitempty"`
+	HandoffToProject string    `json:"handoff_to_project,omitempty"` // the folder the session moved to, if it did
 }
 
 // Conversation holds the session's committed conversation identity, transcript

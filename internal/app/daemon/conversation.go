@@ -586,8 +586,15 @@ func (d *Daemon) reportConversationFrom(s *session.Session, seq int64, ev agent.
 	if !transcript.LogOf(info.GetAgent(), s.TranscriptEnv(), id, path) {
 		return fmt.Errorf("%s is not where %s keeps conversation %q", path, info.GetAgent(), id)
 	}
+	bound := s.TranscriptPath()
+	sameConv := id == info.GetConversationId()
 	info.ConversationId = id
 	written := transcript.Verify(info, path) == nil
+	if !written && sameConv && bound != "" && transcript.Verify(info, bound) == nil {
+		// Claude Code names a log in the folder it runs in, though one
+		// resumed from another folder goes on where it was.
+		path, written = bound, true
+	}
 	d.conversations.binding.Lock()
 	defer d.conversations.binding.Unlock()
 	if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](info.GetAgent()); hasSubFilter {

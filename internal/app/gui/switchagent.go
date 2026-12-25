@@ -265,13 +265,39 @@ func (m *model) submitSwitchAgent() {
 	})
 }
 
-// applySwitchAgentResult updates local session, terminal attachment, and chat
-// UI state after a SwitchSessionAgent RPC succeeds.
+// applySwitchAgentResult shows session id as switched, and says so.
 func (m *model) applySwitchAgentResult(id, windowID, toAgent, toProfile string, res *protocol.SwitchSessionAgentResult) {
+	m.showSwitchedSession(id, res)
+	h := res.GetHandoff()
+	toLbl := targetLabel(agentspec.Target(cmp.Or(h.GetToAgent(), toAgent), cmp.Or(h.GetToProfile(), toProfile)))
+	m.toastIn(windowID, ui.Toast(Tf("Switched to %s", toLbl), handoffDetail(h)))
+}
+
+// handoffDetail says how much of the conversation was handed off.
+func handoffDetail(h *protocol.HandoffSummary) string {
+	switch {
+	case h.GetTotalTurns() == 0:
+		return T("Session handed off with budgeted context.")
+	case h.GetOmittedTurns() > 0 && h.GetMcpPointers():
+		return Tf("Handed off %d of %d turns (~%d tokens); older turns available via Mako MCP.",
+			h.GetIncludedTurns(), h.GetTotalTurns(), h.GetEstimatedTokens())
+	}
+	return Tf("Handed off %d turns (~%d tokens).", h.GetIncludedTurns(), h.GetEstimatedTokens())
+}
+
+// showSwitchedSession updates local session, terminal attachment, and chat
+// UI state after a SwitchSessionAgent RPC succeeds.
+func (m *model) showSwitchedSession(id string, res *protocol.SwitchSessionAgentResult) {
 	if nextInfo := res.GetSession(); nextInfo != nil {
 		m.editSession(id, func(dst *protocol.SessionInfo) {
 			dst.Agent = nextInfo.GetAgent()
 			dst.Profile = nextInfo.GetProfile()
+			dst.Project = nextInfo.GetProject()
+			dst.Worktree = nextInfo.GetWorktree()
+			dst.Branch = nextInfo.GetBranch()
+			dst.Repo = nextInfo.GetRepo()
+			dst.Owner = nextInfo.GetOwner()
+			dst.Remote = nextInfo.GetRemote()
 			dst.ConversationId = nextInfo.GetConversationId()
 			dst.State = nextInfo.GetState()
 			dst.Status = nextInfo.GetStatus()
@@ -303,18 +329,6 @@ func (m *model) applySwitchAgentResult(id, windowID, toAgent, toProfile string, 
 			m.loadChat(id, state)
 		}
 	}
-	h := res.GetHandoff()
-	toLbl := targetLabel(agentspec.Target(cmp.Or(h.GetToAgent(), toAgent), cmp.Or(h.GetToProfile(), toProfile)))
-	detail := T("Session handed off with budgeted context.")
-	if h.GetTotalTurns() > 0 {
-		if h.GetOmittedTurns() > 0 && h.GetMcpPointers() {
-			detail = Tf("Handed off %d of %d turns (~%d tokens); older turns available via Mako MCP.",
-				h.GetIncludedTurns(), h.GetTotalTurns(), h.GetEstimatedTokens())
-		} else {
-			detail = Tf("Handed off %d turns (~%d tokens).", h.GetIncludedTurns(), h.GetEstimatedTokens())
-		}
-	}
-	m.toastIn(windowID, ui.Toast(Tf("Switched to %s", toLbl), detail))
 }
 
 // reattachSession drops session id's current terminal connection and dials the
@@ -532,6 +546,8 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 type handoffDividerMeta struct {
 	Turns  int `json:"turns"`
 	Tokens int `json:"tokens"`
+	// Project is the folder the session moved to, if it did.
+	Project string `json:"project"`
 }
 
 // handoffDividerText formats the localized label for a handoff divider message,
@@ -549,6 +565,9 @@ func handoffDividerText(msg *protocol.ChatMessage) string {
 	if raw := strings.TrimSpace(msg.GetResult()); raw != "" {
 		var meta handoffDividerMeta
 		if json.Unmarshal([]byte(raw), &meta) == nil {
+			if meta.Project != "" && from == to {
+				parts[0] = Tf("Moved to %s", prettyPath(meta.Project))
+			}
 			if meta.Turns == 1 {
 				parts = append(parts, T("1 turn"))
 			} else if meta.Turns > 1 {

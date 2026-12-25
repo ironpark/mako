@@ -183,12 +183,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		nextReq.Rows = info.GetRows()
 	}
 
-	switch nextReq.GetAgent() {
-	case "codex":
-		nextReq.Args = stripFlagWithValue(nextReq.GetArgs(), "-C", "--cd")
-	case "pi", "omp":
-		nextReq.Args = stripFlagWithValue(nextReq.GetArgs(), "--cwd", "-C")
-	}
+	nextReq.Args = stripProjectFlags(nextReq.GetAgent(), nextReq.GetArgs())
 
 	wasRunning := hasLive && info.GetState() != protocol.StateExited
 	configuredAgents := recordLaunchAgents(saved, nextReq, d.agents())
@@ -942,6 +937,18 @@ func buildPromotionNotice(newProject, repo, wtPath, branch string, movedFiles in
 		"[Mako worktree promotion] This session moved from main checkout %s to git worktree %s on branch %s (working directory: %s). %s Do NOT read or edit files in %s; perform all further edits and commands in %s.",
 		repo, wtPath, branch, newProject, transfer, repo, newProject,
 	)
+}
+
+// stripProjectFlags removes the flags of agentName that name its folder from
+// args, for a session that starts in another.
+func stripProjectFlags(agentName string, args []string) []string {
+	switch agentName {
+	case "codex":
+		return stripFlagWithValue(args, "-C", "--cd")
+	case "pi", "omp":
+		return stripFlagWithValue(args, "--cwd", "-C")
+	}
+	return args
 }
 
 // stripFlagWithValue removes occurrences of flags (e.g. "-C", "--cd") and

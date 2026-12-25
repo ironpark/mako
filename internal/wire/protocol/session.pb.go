@@ -4727,7 +4727,12 @@ type SwitchSessionAgent struct {
 	BudgetTokens int32 `protobuf:"varint,7,opt,name=budget_tokens,json=budgetTokens,proto3" json:"budget_tokens,omitempty"`
 	// note is an optional instruction or focus note included in the handoff
 	// prompt for the new agent.
-	Note          string `protobuf:"bytes,8,opt,name=note,proto3" json:"note,omitempty"`
+	Note string `protobuf:"bytes,8,opt,name=note,proto3" json:"note,omitempty"`
+	// project, when set, moves the session to this folder of its node: the
+	// agent starts there, knowing the conversation. Without model and effort
+	// a session staying with its agent keeps the ones it was started with. A
+	// session at work, or sandboxed, is not moved (revision 97).
+	Project       string `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4814,6 +4819,13 @@ func (x *SwitchSessionAgent) GetBudgetTokens() int32 {
 func (x *SwitchSessionAgent) GetNote() string {
 	if x != nil {
 		return x.Note
+	}
+	return ""
+}
+
+func (x *SwitchSessionAgent) GetProject() string {
+	if x != nil {
+		return x.Project
 	}
 	return ""
 }
@@ -6469,7 +6481,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05_yolo\"C\n" +
 	"\x11AgentPromptResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x16\n" +
-	"\x06format\x18\x02 \x01(\tR\x06format\"\xe3\x01\n" +
+	"\x06format\x18\x02 \x01(\tR\x06format\"\xfd\x01\n" +
 	"\x12SwitchSessionAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6479,7 +6491,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05model\x18\x05 \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\x06 \x01(\tR\x06effort\x12#\n" +
 	"\rbudget_tokens\x18\a \x01(\x05R\fbudgetTokens\x12\x12\n" +
-	"\x04note\x18\b \x01(\tR\x04note\"}\n" +
+	"\x04note\x18\b \x01(\tR\x04note\x12\x18\n" +
+	"\aproject\x18\t \x01(\tR\aproject\"}\n" +
 	"\x18SwitchSessionAgentResult\x12.\n" +
 	"\asession\x18\x01 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x121\n" +
 	"\ahandoff\x18\x02 \x01(\v2\x17.mako.v2.HandoffSummaryR\ahandoff\"\xa6\x03\n" +

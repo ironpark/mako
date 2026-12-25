@@ -114,4 +114,30 @@ public interface SwitchSessionAgentOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNoteBytes();
+
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @return The project.
+   */
+  java.lang.String getProject();
+  /**
+   * <pre>
+   * project, when set, moves the session to this folder of its node: the
+   * agent starts there, knowing the conversation. Without model and effort
+   * a session staying with its agent keeps the ones it was started with. A
+   * session at work, or sandboxed, is not moved (revision 97).
+   * </pre>
+   *
+   * <code>string project = 9 [json_name = "project"];</code>
+   * @return The bytes for project.
+   */
+  com.google.protobuf.ByteString
+      getProjectBytes();
 }
