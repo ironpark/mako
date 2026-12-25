@@ -463,6 +463,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Copying an image.** On macOS, ⌘C copies the image that is open, and
   **Copy image** in the menu of a right click copies one in the chat. It is
   the whole image, with any marks drawn on it, to paste into another app.
+  A short note says when it is copied.
 - **Closing an image.** Escape or ⌘W (Ctrl+W on Linux and Windows) closes
   the image that is open. The tab behind it stays.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
