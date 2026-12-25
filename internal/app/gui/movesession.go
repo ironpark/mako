@@ -2,13 +2,18 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"slices"
 	"time"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -87,4 +92,37 @@ func (m *model) cannotMove(s *protocol.SessionInfo) string {
 		return T("It is working. Move it once it is done.")
 	}
 	return ""
+}
+
+// agentGroupDrop moves an agent dropped anywhere on w, the group of project
+// g in the agents list, to g. The group's own agents only reorder.
+func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup) ggui.Widget {
+	over := ggui.State(false)
+	return widget.DropZone(surface.Widget(&dropOutline{child: w, over: over}), func(d widget.Dropped[tabDrag]) {
+		signal.Set(over, false)
+		m.endDrag()
+		m.moveSession(d.Value.ID, g)
+	}).Accept(func(d tabDrag) bool {
+		_, ok := m.session(d.ID)
+		return ok && !slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == d.ID })
+	}).OnHover(signal.Setter(over))
+}
+
+// dropOutline outlines its child while a drag is over it, taking no room.
+type dropOutline struct {
+	child ggui.Widget
+	over  *ggui.StateValue[bool]
+	line  color.Color
+}
+
+func (w *dropOutline) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w.line = ggui.ResolveColor(skin.AccentBright, env)
+	return ggui.MeasureWidget(w.child, c, env)
+}
+
+func (w *dropOutline) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(w.child, r)
+	if signal.Get(w.over) {
+		dst.StrokeRoundRect(r, 8, 1, w.line)
+	}
 }

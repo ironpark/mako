@@ -360,7 +360,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   branch and last activity. A repository cloned on several machines, in
   folders of any name, is one project, by the repository its origin
   remote is of. Sessions can be pinned, searched and dragged
-  into panes. Dropping a session onto another project moves it there: the
+  into panes. Dropping a session onto another project, in the projects or
+  on its group of the agents list, moves it there: the
   same session, its agent now working in that folder. Claude Code, Codex
   and agy go on with the same conversation; other agents have it handed off
   to them, as when switching agents. A session at work moves once
