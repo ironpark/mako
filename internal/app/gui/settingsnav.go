@@ -167,7 +167,7 @@ func settingsSidebar(m *model) ggui.Widget {
 		icon("search").Size(14).Color(skin.Muted),
 		widget.Expanded(widget.AutoFocus(widget.TextInput(m.settings.Query).Placeholder(T("Search settings")).Name(T("Search settings")).
 			OnSubmit(func(q string) {
-				if hits := searchSettings(q, settingsShown(m)); len(hits) > 0 {
+				if hits := searchSettings(q, settingsShown(m), pluginEntries(m)...); len(hits) > 0 {
 					m.settings.show(hits[0].Section, hits[0].Title)
 				}
 			}))),

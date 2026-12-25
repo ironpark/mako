@@ -326,3 +326,23 @@ func FuzzTranscriptReadBound(f *testing.F) {
 		}
 	})
 }
+
+// The screenshot a call gave back shows on the call's own row.
+func TestResultImagesJoinTheirCall(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	log := `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__mako__browser_screenshot","input":{}}]}}
+{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}}
+`
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := readWindow(path, claudeLogs(t), Span{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.messages) != 1 || w.messages[0].GetPending() || len(w.messages[0].GetImages()) != 1 {
+		t.Fatalf("read %v", w.messages)
+	}
+}

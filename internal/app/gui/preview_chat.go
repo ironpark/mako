@@ -83,6 +83,7 @@ func chatPreview(m *model) ggui.Widget {
 			{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"cmd/mako-gui/main.go","limit":55}`, Result: "package main\n\nfunc main() {}\n"},
 			{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"release/toolchain.env"}`, Result: "GO_VERSION=1.27.4\n"},
 			{Role: "tool", Id: "r3", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"docs/shots/picker.png"}`, Result: "[image]"},
+			{Role: "tool", Id: "v1", Tool: "mcp__mako__browser_screenshot", Text: "{}", Result: "Screenshot of http://localhost:3000", Images: []string{"/workspace/mako/shot.png"}},
 			{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", command, "description", "Compare the window's footprint snapshots"), Result: output, ExitCode: &exit},
 			{Role: "tool", Id: "b2", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", "sed -n 2910,2917p src/modes/rpc/rpc-mode.ts", "description", "Read the picker's RPC case"), ExitCode: &exit,
 				Result: "      break;\n    }\n    case \"get_model_picker\": {\n      const limit = command.limit ?? DEFAULT_MODEL_PICKER_LIMIT; // the page size the toolbar asks for, capped by the catalog's own\n      if (!(limit > 0)) {\n        return error(id, \"get_model_picker\", \"`limit` must be a positive integer.\");\n      }\n      return success(id, \"get_model_picker\", modelPicker.query(command.query ?? \"\", limit));"},
@@ -106,16 +107,18 @@ func chatPreview(m *model) ggui.Widget {
 			}
 		}
 	}
-	// The screenshot read, as its node would give it: a wash of colour.
+	// The screenshots read and taken, as their node would give it: a wash of colour.
 	shot := image.NewRGBA(image.Rect(0, 0, 480, 300))
 	for y := range 300 {
 		for x := range 480 {
 			shot.Set(x, y, color.RGBA{uint8(40 + x/4), uint8(60 + y/3), 160, 255})
 		}
 	}
-	m.cachedImage("\x00/workspace/mako/docs/shots/picker.png", func(done func(decodedImage, error)) {
-		done(decodedImage{Img: shot}, nil)
-	})
+	for _, p := range []string{"docs/shots/picker.png", "shot.png"} {
+		m.cachedImage("\x00/workspace/mako/"+p, func(done func(decodedImage, error)) {
+			done(decodedImage{Img: shot}, nil)
+		})
+	}
 	chat.Usage = &protocol.Usage{Input: 118_200_000, Output: 185_000, Context: 290_000, Window: 500_000,
 		Limits: []*protocol.RateLimit{{Minutes: protocol.Week, Used: 8, Resets: time.Now().Add(4*24*time.Hour + 17*time.Hour).Unix()}}}
 	signal.Set(state.live, []*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: "Adding the limit integer check"}})

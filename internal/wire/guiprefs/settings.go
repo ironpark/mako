@@ -31,12 +31,18 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// CodeFont is the monospaced font of code: editors, diffs, code blocks
 	// and what tools print, and ggui's default monospaced font; empty is
 	// the platform's.
-	CodeFont             string  `json:"code_font,omitempty"`
-	ChatFontSize         float64 `json:"chat_font_size,omitempty"`
-	ChatMaxWidth         int     `json:"chat_max_width,omitempty"`
-	ToolActivity         string  `json:"tool_activity,omitempty"`
-	CompactChat          bool    `json:"compact_chat,omitempty"`
-	AlwaysShowScrollbars bool    `json:"always_show_scrollbars,omitempty"`
+	CodeFont     string  `json:"code_font,omitempty"`
+	ChatFontSize float64 `json:"chat_font_size,omitempty"`
+	ChatMaxWidth int     `json:"chat_max_width,omitempty"`
+	ToolActivity string  `json:"tool_activity,omitempty"`
+	// ReturnToLatest takes a chat scrolled back to its latest message when
+	// its window is come back to.
+	ReturnToLatest bool `json:"return_to_latest,omitempty"`
+	// ToolImages shows the images tools give back, as a screenshot, in chat
+	// without opening their calls.
+	ToolImages           bool `json:"tool_images"`
+	CompactChat          bool `json:"compact_chat,omitempty"`
+	AlwaysShowScrollbars bool `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
 	// bottom-right. UsageDisplay is "used" (default) or "remaining".

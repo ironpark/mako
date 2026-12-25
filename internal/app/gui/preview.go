@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/fonts/gofont"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
@@ -88,13 +90,19 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		railOnly = true // no daemon either
 		width, height = 1280, 900
 	}
+	// MAKO_PREVIEW_LIVE has the settings pages talk to the daemon, for the
+	// ones that list what it runs.
 	if settingsOnly {
-		railOnly = true // no daemon either
+		railOnly = os.Getenv("MAKO_PREVIEW_LIVE") == "" // no daemon either
 		width, height = 1440, 1400
 	}
 	if sidebarOnly {
 		railOnly = true // no daemon either
 		width, height = sidebarWidth+8, 900
+		// MAKO_PREVIEW_WIDTH is the sidebar's width, as one dragged has.
+		if w, err := strconv.Atoi(os.Getenv("MAKO_PREVIEW_WIDTH")); err == nil && w >= minSidebarWidth && w <= maxSidebarWidth {
+			width = w
+		}
 	}
 	var rail *turnRail
 	if agentsOnly {
@@ -114,11 +122,32 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		steps  []previewStep
 		since  time.Time
 	)
+	// MAKO_PREVIEW_SCALE is the device pixels per logical pixel to draw at,
+	// as a HiDPI or fractionally scaled monitor has: 1 by default.
+	deviceScale, _ := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_SCALE"), 64)
+	// MAKO_PREVIEW_AUDIT names a file to list, as JSON lines, the text of
+	// each rendered image that overlaps, spills or wraps: see layoutAudit.
+	var audit *layoutAudit
+	if path := os.Getenv("MAKO_PREVIEW_AUDIT"); path != "" {
+		audit = &layoutAudit{path: path}
+	}
+	checked := func(name string, err error) (bool, error) {
+		if audit != nil {
+			audit.check(name)
+		}
+		return true, err
+	}
 	shot := func(name string) previewStep {
 		return func() (bool, error) {
+			if deviceScale > 0 && deviceScale != 1 {
+				size := p.Frame()
+				scaled := ggfx.NewImage(int(math.Ceil(size.W*deviceScale)), int(math.Ceil(size.H*deviceScale)))
+				p.Draw(scaled)
+				return checked(name, writePNG(filepath.Join(dir, name+".png"), scaled))
+			}
 			img.Clear()
 			p.Draw(img)
-			return true, writePNG(filepath.Join(dir, name+".png"), img)
+			return checked(name, writePNG(filepath.Join(dir, name+".png"), img))
 		}
 	}
 	do := func(fn func()) previewStep { return func() (bool, error) { fn(); return true, nil } }
@@ -160,6 +189,24 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			// A probe draws in Go Regular; Go Mono stands in for the
 			// platform's monospaced font so the grid lines up as it will.
 			ggui.SetDefaultMonoFont(gofont.Mono())
+			// MAKO_PREVIEW_UI_FONT names font files, separated like PATH,
+			// to draw the interface in instead of Go Regular: the regular
+			// face, then its bold one. It is for seeing the window as a
+			// platform's own interface font lays it out.
+			if files := filepath.SplitList(os.Getenv("MAKO_PREVIEW_UI_FONT")); len(files) > 0 {
+				base, err := ggui.LoadFontFile(files[0])
+				if err != nil {
+					return err
+				}
+				if len(files) > 1 {
+					bold, err := ggui.LoadFontFile(files[1])
+					if err != nil {
+						return err
+					}
+					base.WithWeight(ggui.WeightBold, bold)
+				}
+				ggui.SetDefaultFont(base)
+			}
 			m = newModel(cfg, addr)
 			saved := signal.Peek(m.Prefs)
 			agentsRoot := fileRoot{Node: "preview", Path: "/workspace/mako"}
@@ -219,6 +266,14 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				return ggui.Provide(ggui.ReducedMotionKey, true, build(m))
 			},
 				ggui.Sz(float64(width), float64(height)))
+			p.SetScale(deviceScale)
+			if audit != nil {
+				p.OnInspect(audit.observe)
+			}
+			// MAKO_PREVIEW_DUMP is the label of a widget to print the place of.
+			if want := os.Getenv("MAKO_PREVIEW_DUMP"); want != "" {
+				p.OnInspect(func(f *inspect.Frame) { dumpNodes(f, want) })
+			}
 			p.Setup(func() {
 				setup(m)
 				if !agentsOnly && !railOnly {
@@ -664,7 +719,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			if settingsOnly {
 				// In the theme and the language its settings have.
 				steps = []previewStep{do(setTheme(saved.Theme))}
-				for _, w := range []int{width, 900} {
+				for _, w := range settingsPreviewWidths(width) {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
 						for _, p := range g.pages {
@@ -701,6 +756,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		case ggwd.FrameEvent:
 			p.Frame()
 			if len(steps) == 0 {
+				if audit != nil {
+					if err := audit.write(); err != nil {
+						return err
+					}
+				}
 				m.shutdown()
 				p.Close()
 				return ggwd.Termination
