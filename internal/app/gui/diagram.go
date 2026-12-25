@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gosuda/elegant-mermaid"
+	mermaid "github.com/gosuda/elegant-mermaid"
 	"github.com/ironpark/ggui"
 	"github.com/zkrebbekx/dot2svg"
 	dotstyle "github.com/zkrebbekx/go-mermaid"

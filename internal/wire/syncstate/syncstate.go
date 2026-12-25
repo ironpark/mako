@@ -674,6 +674,16 @@ func transportLabel(a agentspec.Agent) string {
 	return agentspec.ACPTransportStdio
 }
 
+// normSyncMCPMode is an MCP mode as it is synced: one this node does not know
+// is none, which inherits.
+func normSyncMCPMode(raw string) string {
+	mode, err := agentspec.NormalizeMCPMode(raw)
+	if err != nil {
+		return ""
+	}
+	return mode
+}
+
 // SanitizeAgent returns a deep copy of a with node-local fields (agent and
 // profile environment variables, and ACP.Endpoint) stripped so node-local
 // secrets, tokens, and endpoints are never replicated.
@@ -691,7 +701,9 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 		AllowMetaPrompt: cloneBoolPtr(a.AllowMetaPrompt),
 		Claude:          a.Claude.Clone(),
 		Agy:             a.Agy.Clone(),
+		Avatar:          a.Avatar.Normalized(),
 		Sandbox:         a.Sandbox,
+		MCPMode:         normSyncMCPMode(a.MCPMode),
 		Protocol:        normSyncProtocol(a.Protocol),
 	}
 	if len(out.Command) == 0 {
@@ -730,7 +742,9 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 				AllowMetaPrompt: cloneBoolPtr(p.AllowMetaPrompt),
 				Claude:          p.Claude.Clone(),
 				Agy:             p.Agy.Clone(),
+				Avatar:          p.Avatar.Normalized(),
 				Sandbox:         p.Sandbox,
+				MCPMode:         normSyncMCPMode(p.MCPMode),
 			}
 			if len(np.Args) == 0 {
 				np.Args = nil
@@ -757,13 +771,19 @@ func IsDefaultAgent(name string, a agentspec.Agent) bool {
 		return false
 	}
 	s := SanitizeAgent(a)
-	if s.Protocol != "" || s.ACP != nil {
+	if len(s.Command) > 0 && !slices.Equal(s.Command, defCmd) {
 		return false
 	}
-	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowMetaPrompt != nil || !s.Claude.IsDefault() || !s.Agy.IsZero() || s.Sandbox != "" {
-		return false
+	// What is left must say nothing, switches set to their default apart, so
+	// a setting added to agents counts here with no more said.
+	s.Command = nil
+	if s.Claude.IsDefault() {
+		s.Claude = agentspec.ClaudeSettings{}
 	}
-	return len(s.Command) == 0 || slices.Equal(s.Command, defCmd)
+	if s.Agy.IsZero() {
+		s.Agy = agentspec.AgySettings{}
+	}
+	return reflect.ValueOf(s).IsZero()
 }
 
 // Agent sync conflict kinds surfaced to the local node when a peer's synced

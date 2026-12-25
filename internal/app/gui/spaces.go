@@ -12,7 +12,6 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -190,15 +189,28 @@ func (m *model) newSpace(name string, owners ...string) { m.newSpaceOf(name, own
 
 // newSpaceOf adds a space holding owners, moves groups to it and shows it.
 func (m *model) newSpaceOf(name string, owners []string, groups ...sessionGroup) {
-	id := newSpaceID()
-	keys := make([]string, len(groups))
-	for i, g := range groups {
-		keys[i] = g.Key
-	}
-	m.updateSpaces(func(spaces []space) []space {
-		return placeSections(append(spaces, space{ID: id, Name: name, Owners: owners}), id, keys...)
-	})
+	m.addSpace(space{ID: newSpaceID(), Name: name, Owners: owners}, sectionKeys(groups)...)
 	m.setSpace(len(signal.Peek(m.Spaces).Spaces))
+}
+
+// addSpace adds sp after the others, with the sections of IDs keys moved
+// to it.
+func (m *model) addSpace(sp space, keys ...string) {
+	m.updateSpaces(func(spaces []space) []space { return placeSections(append(spaces, sp), sp.ID, keys...) })
+}
+
+// shiftSpace moves the space of ID id to index to among the spaces, or as
+// near to it as there is.
+func (m *model) shiftSpace(id string, to int) {
+	m.updateSpaces(func(spaces []space) []space {
+		from := spaceIndex(spaces, id)
+		if from < 0 {
+			return spaces
+		}
+		sp := spaces[from]
+		spaces = slices.Delete(spaces, from, from+1)
+		return slices.Insert(spaces, min(max(to, 0), len(spaces)), sp)
+	})
 }
 
 // spaceMark is a dot of a space's colour, as menus and its settings mark
@@ -569,103 +581,6 @@ func ownerSpaceItems(m *model, o ownerSection, name string) []ui.MenuEntry {
 	return append(items, ui.MenuItem(T("New space with this owner"), func(ggui.UI) { m.newSpaceOf(name, []string{o.Owner}, o.Groups...) }))
 }
 
-// spacesSettings edits the spaces: which one is the default, each one's
-// name and colour, their order, dragged by their handles, the owners each
-// places new projects by, and the projects in each, dragged from one to
-// another.
-func spacesSettings(m *model) ggui.Widget {
-	owners := ggui.Map(m.sessions.Sessions, func(s []*protocol.SessionInfo) []string {
-		return knownOwners(s, signal.Peek(m.Prefs).Projects)
-	}).WithEqual(slices.Equal)
-	sections := ggui.Derived(func(read ggui.Read) []spaceSection {
-		l := read.Get(m.Spaces)
-		return sectionsOf(groupProjects(m.sessions.list(), m.sessions.nodes(), read.Get(m.Prefs).Projects, l.Projects, l.Names), l)
-	}).WithEqual(deepEqual)
-	add := ui.Button(T("Add space"), func(ggui.UI) { m.newSpace("") }).Outline()
-	showAll := ggui.Bind(func(read ggui.Read) bool { return !read.Get(m.Spaces).NoAll }, func(turn ggui.UI, on bool) {
-		turn.Update(m.Spaces, func(l spaceList) spaceList { l.NoAll = !on; return l })
-	})
-	general := card(
-		row(T("All sessions"), T("A space of every session, before the others. Left out, the sidebar shows only the spaces you add."),
-			ui.Switch(showAll, "").Name(T("All sessions"))),
-		row(T("Default space"), T("Where a new project goes that the owners of no space place."), defaultSpaceMenu(m)),
-		row(T("Copy from another node"), T("Take the spaces, projects, names, looks and pins of a node's windows in place of these. A node shows its own only to one it lets in."),
-			copySpacesMenu(m)),
-	)
-	list := widget.Reorderable(spaceOrder(m), func(sp space) string { return sp.ID }, func(it widget.EachItem[space]) ggui.Widget {
-		return spaceCard(m, signal.Peek(it.Value).ID, owners, sections)
-	}).Handles().Gap(sectionGap).Stretch()
-	none := ggui.Map(m.Spaces, func(l spaceList) bool { return len(l.Spaces) == 0 })
-	return page(T("Spaces"), T("Spaces divide the sidebar's projects, each project in one. A new project goes to the first space holding an owner of its repository, else to the default space; move it to another from its menu, or by dragging it here. Swipe across the sidebar with two fingers, or pick a space from its title, to move between them."),
-		section(T("Every space"), general),
-		section(T("Spaces"),
-			ggui.View(none, func(none bool) ggui.Widget {
-				if none {
-					return muted(widget.Text(T("No spaces yet. Add one, or pick New space with this owner from an owner's menu in the sidebar.")).Size(13))
-				}
-				return list
-			}),
-			widget.HugY(widget.Align(add).Left()),
-		),
-		section(T("On a phone"), compactSection(m)),
-	)
-}
-
-// spaceOrder binds the spaces in order, for the list that reorders them.
-func spaceOrder(m *model) ggui.Binding[[]space] {
-	return ggui.Bind(func(read ggui.Read) []space { return read.Get(m.Spaces).Spaces }, func(turn ggui.UI, v []space) {
-		m.updateSpaces(func([]space) []space { return slices.Clone(v) })
-	})
-}
-
-// defaultSpaceMenu picks the default space.
-func defaultSpaceMenu(m *model) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		set := m.spaces()
-		if len(set.Spaces) == 0 {
-			return muted(widget.Text(T("No spaces yet")).Size(12.5))
-		}
-		at := set.defaultSpace()
-		var items []ui.MenuEntry
-		for i, sp := range set.Spaces {
-			items = append(items, ui.MenuItem(spaceLabel(sp, i+1), func(turn ggui.UI) {
-				turn.Update(m.Spaces, func(l spaceList) spaceList { l.Default = sp.ID; return l })
-			}).Leading(spaceMark(sp)).Checked(i+1 == at))
-		}
-		sp, _ := set.spaceOf(at)
-		face := widget.Row(spaceMark(sp), widget.Text(spaceLabel(sp, at)).Size(13).NoWrap(), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter)
-		return ui.MenuWith(face, items...).Name(T("Default space"))
-	})
-}
-
-// spaceSection is a project section as the space settings list it: its
-// ID, its name, and the owners of its repositories.
-type spaceSection struct {
-	Key, Name string
-	Owners    []string
-}
-
-// sectionsOf are the sections of groups, by name, and those moved to the
-// spaces of l that no group is now, as their IDs name them.
-func sectionsOf(groups []sessionGroup, l spaceList) []spaceSection {
-	out := make([]spaceSection, 0, len(groups))
-	seen := map[string]bool{}
-	for _, g := range groups {
-		out = append(out, spaceSection{Key: g.Key, Name: groupName(g), Owners: groupOwners(g)})
-		seen[g.Key] = true
-	}
-	for _, sp := range l.Spaces {
-		for _, id := range sp.Projects {
-			if !seen[id] {
-				out = append(out, spaceSection{Key: id, Name: projectLabel(l.Projects, id)})
-				seen[id] = true
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b spaceSection) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	return out
-}
-
 // deleteSpace deletes space i, an index into the spaces after the first,
 // with a notice whose Undo brings it back, as the func returned does. Its
 // projects go where the others place them, or to the default space.
@@ -685,262 +600,6 @@ func (m *model) deleteSpace(i int) (undo func()) {
 // the first, -1 for none.
 func spaceIndex(spaces []space, id string) int {
 	return slices.IndexFunc(spaces, func(sp space) bool { return sp.ID == id })
-}
-
-// spaceCard is the space of ID id: its handle, colour, name, how many
-// projects are in it, its owners and its projects.
-func spaceCard(m *model, id string, owners ggui.Readable[[]string], sections ggui.Readable[[]spaceSection]) ggui.Widget {
-	name := spaceField(m, id, func(sp *space) *string { return &sp.Name })
-	grip := widget.ReorderHandle(widget.Box(widget.Center(ui.Icon(icons.Grip).Size(15).Color(skin.Muted))).Size(20, 30)).Name(T("Move space"))
-	openWin := ui.Tooltip(ui.ButtonWith(icon("external-link").Size(14), func(ggui.UI) { m.openSpaceWindow(id) }).
-		Ghost().Pad(6).Radius(6).Name(T("Open in new window")), T("Open in new window"))
-	trash := ui.Tooltip(ui.ButtonWith(icon("trash-2").Size(14), func(turn ggui.UI) { m.deleteSpace(spaceIndex(turn.Peek(m.Spaces).Spaces, id)) }).
-		Ghost().Pad(6).Radius(6).Name(T("Delete space")), T("Delete space"))
-	status := ggui.Reactive(func() ggui.Widget {
-		set := m.spaces()
-		i := spaceIndex(set.Spaces, id)
-		if i < 0 {
-			return widget.EmptyBox()
-		}
-		in := 0
-		for _, sec := range signal.Get(sections) {
-			if at, _ := set.placeOf(sec.Key, sec.Owners); at == i+1 {
-				in++
-			}
-		}
-		count := muted(widget.Text(pick(in == 1, T("1 project"), Tf("%d projects", in))).Size(12).NoWrap())
-		if set.defaultSpace() != i+1 {
-			return count
-		}
-		return widget.Row(ui.Badge(T("Default")).Secondary(), count).Gap(8).Align(widget.AlignCenter)
-	})
-	head := widget.Row(
-		grip,
-		spaceColorPicker(m, id),
-		widget.Expanded(ui.TextField(name).Placeholder(T("Space name")).Name(T("Space name"))),
-		status,
-		openWin,
-		trash,
-	).Gap(6).Align(widget.AlignCenter)
-	return card(
-		widget.Box(head).Pad(10, 12, 10, 8),
-		widget.Box(spaceOwners(m, id, owners)).Pad(12, 16),
-		widget.Box(spaceProjects(m, id, sections)).Pad(12, 16),
-	)
-}
-
-// spaceColorPicker is a swatch of the space's colour, which opens a choice
-// of the others, and of none.
-func spaceColorPicker(m *model, id string) ggui.Widget {
-	set := func(c string) func() { return func() { m.updateSpace(id, func(sp *space) { sp.Color = c }) } }
-	swatches := ggui.Reactive(func() ggui.Widget {
-		l := signal.Get(m.Spaces)
-		i := spaceIndex(l.Spaces, id)
-		if i < 0 {
-			return widget.EmptyBox()
-		}
-		now := l.Spaces[i].Color
-		swatch := func(inner ggui.Widget, on bool, label string, fn func()) ggui.Widget {
-			face := widget.Box(widget.Center(inner)).Size(24, 24).Radius(12)
-			if on {
-				face = face.Border(1.5, skin.Fg)
-			}
-			return ui.ButtonWith(face, signal.Action(fn)).Ghost().Pad(0).Radius(12).Name(label)
-		}
-		w := []ggui.Widget{swatch(icon("circle-slash").Size(14).Color(skin.Muted), lookColorIndex(now) < 0, T("No colour"), set(""))}
-		for _, c := range lookColors {
-			w = append(w, swatch(widget.EmptyBox().Size(14, 14).Radius(7).Fill(c.Color), c.Name == now, T(c.Label), set(c.Name)))
-		}
-		return widget.Column(muted(widget.Text(T("Colour")).Size(11.5)), widget.Row(w...).Gap(6)).Gap(8)
-	})
-	face := ggui.Reactive(func() ggui.Widget {
-		l := signal.Get(m.Spaces)
-		var sp space
-		if i := spaceIndex(l.Spaces, id); i >= 0 {
-			sp = l.Spaces[i]
-		}
-		if c := sp.color(); c != nil {
-			return widget.Box(widget.Center(widget.EmptyBox().Size(14, 14).Radius(7).Fill(c))).Size(18, 18)
-		}
-		return widget.Box(widget.Center(icon("palette").Size(15).Color(skin.Muted))).Size(18, 18)
-	})
-	picker := ui.PopoverWith(face, swatches).Name(T("Space colour")).Pad(10).Align(widget.PopupStart)
-	picker.Trigger().Ghost().Pad(5).Radius(6)
-	return borderless(picker)
-}
-
-// subhead is a part of a space's card: its title and what it does, over
-// its content.
-func subhead(title, hint string, content ...ggui.Widget) ggui.Widget {
-	return widget.Column(append([]ggui.Widget{
-		widget.Column(widget.Text(title).Size(13).Weight(ggui.WeightMedium), muted(widget.Text(hint).Size(12))).Gap(2).Stretch(),
-	}, content...)...).Gap(10).Stretch()
-}
-
-// ownerLabel names an owner, with its host when it has one.
-func ownerLabel(o string) string {
-	name, host := ownerName(o)
-	if host != "" {
-		return name + " · " + host
-	}
-	return name
-}
-
-// spaceOwners are the owners the space of ID id holds, each a chip that
-// lets it go, and a menu of the others the sidebar knows to add.
-func spaceOwners(m *model, id string, owners ggui.Readable[[]string]) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		l := signal.Get(m.Spaces)
-		i := spaceIndex(l.Spaces, id)
-		if i < 0 {
-			return widget.EmptyBox()
-		}
-		in := slices.Clone(l.Spaces[i].Owners)
-		slices.SortFunc(in, compareOwners)
-		var w []ggui.Widget
-		for _, o := range in {
-			label := ownerLabel(o)
-			w = append(w, removableChip(label, Tf("Take %s out", label), func() { m.toggleOwner(id, o) }))
-		}
-		var rest []ui.MenuEntry
-		for _, o := range signal.Get(owners) {
-			if !slices.Contains(in, o) {
-				rest = append(rest, ui.MenuItem(ownerLabel(o), func(ggui.UI) { m.toggleOwner(id, o) }))
-			}
-		}
-		if len(rest) > 0 {
-			w = append(w, addMenu(T("Add owner"), rest))
-		}
-		hint := T("A project of theirs goes here unless it was moved, or an earlier space holds its owner.")
-		switch {
-		case len(in) == 0 && len(rest) > 0:
-			hint = T("Add an owner to put its projects here unless they were moved.")
-		case len(in) == 0:
-			hint = T("No owners yet: they come from the origin remotes of the sessions' repositories.")
-		}
-		return subhead(T("Owners"), hint, widget.Wrap(w...).Gap(6))
-	})
-}
-
-// spaceDrag is a project dragged from a space's card: its section's ID,
-// and the space it is in.
-type spaceDrag struct{ Key, From string }
-
-// spaceProjects are the projects in the space of ID id, each a chip that
-// drags to another space's card or moves there from its menu, in a well
-// the others' drop into.
-func spaceProjects(m *model, id string, sections ggui.Readable[[]spaceSection]) ggui.Widget {
-	chips := ggui.Reactive(func() ggui.Widget {
-		set := m.spaces()
-		i := spaceIndex(set.Spaces, id)
-		if i < 0 {
-			return widget.EmptyBox()
-		}
-		var w []ggui.Widget
-		for _, sec := range signal.Get(sections) {
-			if at, why := set.placeOf(sec.Key, sec.Owners); at == i+1 {
-				w = append(w, spaceChip(m, set, i, sec, why))
-			}
-		}
-		if len(w) == 0 {
-			return muted(widget.Text(T("No projects. Drag one here from another space.")).Size(12))
-		}
-		return widget.Wrap(w...).Gap(6)
-	})
-	over := ggui.State(false)
-	zone := widget.DropZone(chips, func(d widget.Dropped[spaceDrag]) { m.moveToSpace(id, d.Value.Key) }).
-		Accept(func(d spaceDrag) bool { return d.From != id }).OnHover(signal.Setter(over))
-	well := ggui.View(over, func(on bool) ggui.Widget {
-		box := widget.Box(zone).Pad(10).Radius(8).Border(1, skin.Border)
-		if on {
-			box = box.Fill(skin.Surface3).Border(1.5, skin.Muted)
-		}
-		return box
-	})
-	return subhead(T("Projects"), T("Drag a project to another space, or move it from its menu."), well)
-}
-
-// spaceChip is a project in space i, which drags to another space and
-// whose menu says why it is here and moves it to another.
-func spaceChip(m *model, set spaceSet, i int, sec spaceSection, why sectionReason) ggui.Widget {
-	sp, _ := set.spaceOf(i + 1)
-	var reason string
-	switch why {
-	case byProject:
-		reason = T("Moved here")
-	case shownByOwner:
-		var by []string
-		for _, o := range sec.Owners {
-			if hasOwner(sp.Owners, o) {
-				name, _ := ownerName(o)
-				by = append(by, name)
-			}
-		}
-		reason = Tf("Through %s", strings.Join(by, ", "))
-	default:
-		reason = T("The default space")
-	}
-	items := []ui.MenuEntry{ui.MenuLabel(reason), ui.MenuSeparator()}
-	for j, to := range set.Spaces {
-		if j != i {
-			items = append(items, ui.MenuItem(Tf("Move to %s", spaceLabel(to, j+1)), func(ggui.UI) { m.moveToSpace(to.ID, sec.Key) }).Leading(spaceMark(to)))
-		}
-	}
-	face := widget.Row(lookOf(set.Looks, sec.Key).glyph(13), widget.Text(sec.Name).Size(12.5).NoWrap().Ellipsis()).Gap(6).Align(widget.AlignCenter)
-	chip := ui.MenuWith(widget.Box(face).MaxWidth(220), items...).Name(sec.Name)
-	return widget.DragSource(chip, spaceDrag{Key: sec.Key, From: sp.ID})
-}
-
-// removableChip is a chip of label with a cross that runs remove.
-func removableChip(label, name string, remove func()) ggui.Widget {
-	return ui.ButtonWith(widget.Row(
-		widget.Text(label).Size(12.5).NoWrap(),
-		icon("x").Size(12).Color(skin.Muted),
-	).Gap(6).Align(widget.AlignCenter), signal.Action(remove)).Outline().Name(name)
-}
-
-// addMenu is a button of label with a plus that opens items.
-func addMenu(label string, items []ui.MenuEntry) ggui.Widget {
-	return ui.MenuWith(widget.Row(icon("plus").Size(13), widget.Text(label).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter), items...).Name(label)
-}
-
-// spaceField binds a field of the space of ID id, as prefField does a
-// setting's.
-func spaceField(m *model, id string, field func(*space) *string) ggui.Binding[string] {
-	return ggui.Bind(func(read ggui.Read) string {
-		l := read.Get(m.Spaces)
-		if i := spaceIndex(l.Spaces, id); i >= 0 {
-			return *field(&l.Spaces[i])
-		}
-		return ""
-	}, func(turn ggui.UI, v string) { m.updateSpace(id, func(sp *space) { *field(sp) = v }) })
-}
-
-// copySpacesMenu lists the nodes whose spaces can be copied: those of the
-// mesh new enough to be asked for them.
-func copySpacesMenu(m *model) ggui.Widget {
-	return ggui.View(m.sessions.Nodes, func(nodes []*protocol.Node) ggui.Widget {
-		var items []ui.MenuEntry
-		for _, n := range nodes {
-			if n.GetSource() == "self" || n.GetRevision() < protocol.RevisionWorkspaceCRDT {
-				continue
-			}
-			id, name := n.GetId(), n.GetName()
-			items = append(items, ui.MenuItem(name, func(ggui.UI) {
-				m.askConfirm(confirmation{
-					Title:  Tf("Copy the spaces of %s?", name),
-					Body:   T("These spaces, projects, names, looks and pins are replaced, here and on the nodes that follow this one."),
-					Action: T("Copy"),
-					Run:    func() { m.copySpaces(id, name) },
-				})
-			}))
-		}
-		if len(items) == 0 {
-			return muted(widget.Text(T("No other node to copy from")).Size(12.5))
-		}
-		return ui.MenuWith(widget.Row(widget.Text(T("Choose a node")).Size(13), icon("chevron-down").Size(14).Color(skin.Muted)).Gap(8).Align(widget.AlignCenter),
-			items...).Name(T("Copy from another node"))
-	})
 }
 
 // copySpaces takes the spaces of the workspace node holds in place of

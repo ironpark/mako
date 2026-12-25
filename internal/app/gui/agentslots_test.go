@@ -217,13 +217,12 @@ func TestAgentShortcutsAreRecordedInSettings(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	signal.Set(m.settings.Page, "settings")
 	signal.Set(m.settings.Section, "shortcuts")
-	// Wide enough for two columns, the agents' at the top of the second.
 	p := ggui.ProbeBuilder(func() ggui.Widget { return window(m) }, ggui.Sz(1440, 900))
 	p.Setup(func() { setup(m) })
 	shortcuts(p, m)
 	p.Frame()
 	t.Cleanup(p.Close)
-	p.Tap(Tf("Shortcut for %s", T("Go to agent 1")))
+	tapInSettings(t, p, Tf("Shortcut for %s", T("Go to agent 1")))
 	if !m.isRecordingShortcut() {
 		t.Fatal("clicking the shortcut did not start recording")
 	}

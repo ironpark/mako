@@ -583,7 +583,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 					}
 				})
 			}).Leading(icon("plus").Size(14).Color(skin.Muted)),
-			ui.MenuItem(T("Manage SSH hosts…"), func(ggui.UI) { m.openSettings("nodes") }).Leading(icon("server").Size(14).Color(skin.Muted)),
+			ui.MenuItem(T("Manage SSH hosts…"), func(ggui.UI) { m.openSettings("devices") }).Leading(icon("server").Size(14).Color(skin.Muted)),
 		)
 
 		glyph := "monitor"

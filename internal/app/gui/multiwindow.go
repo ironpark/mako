@@ -2313,7 +2313,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),
 						muted(widget.Text(c.Err).Size(13)),
-						ui.Button(T("Daemon settings"), func(ggui.UI) { m.openSettings("daemon") }).Outline(),
+						ui.Button(T("Daemon settings"), func(ggui.UI) { m.openSettings("computer") }).Outline(),
 					).Gap(12).Align(widget.AlignCenter))
 				}
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))

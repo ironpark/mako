@@ -29,7 +29,7 @@ import (
 //
 // A node whose system has no keychain keeps them in secrets.json in the
 // plugin's data folder, readable by the user alone (0600), and says so in
-// Settings ▸ Plugins and `mako plugins`. Secrets kept so before, or a
+// Settings ▸ Add-ons and `mako plugins`. Secrets kept so before, or a
 // secret setting kept in settings.json by an older mako, move into the
 // keychain once there is one.
 //

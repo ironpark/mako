@@ -145,24 +145,10 @@ func TestPluginAskIsTheWindows(t *testing.T) {
 	}
 }
 
-// The plugins' commands are in the palette under their plugin's name,
-// and Settings lists Plugins only while there are any.
-func TestPluginCommandsAndSettings(t *testing.T) {
+// The plugins' commands are in the palette under their plugin's name.
+func TestPluginCommands(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	count := func(groups []settingsGroup) int {
-		n := 0
-		for _, g := range groups {
-			n += len(g.sections)
-		}
-		return n
-	}
-	if count(settingsGroups(false)) != count(settingsNav) {
-		t.Fatal("Plugins is listed with no plugins")
-	}
-	if count(settingsGroups(true)) != count(settingsNav)+1 {
-		t.Fatal("Plugins is not listed with plugins")
-	}
 	before := len(m.commands())
 	m.setPlugins([]*protocol.PluginInfo{ciPlugin(protocol.PluginRunning)})
 	cmds := m.commands()
@@ -582,7 +568,7 @@ func TestPluginScopedSettingsUI(t *testing.T) {
 
 	// Global-only plugin does not show the Settings scope selector.
 	gp := ggui.ProbeBuilder(func() ggui.Widget {
-		return pluginCardBody(m, globalPlugin)
+		return pluginCard(m, globalPlugin)
 	}, ggui.Sz(720, 600))
 	defer gp.Close()
 	for range 3 {
@@ -594,7 +580,7 @@ func TestPluginScopedSettingsUI(t *testing.T) {
 
 	// Plugin with scoped settings shows scope selector and switches cleanly between scopes.
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return pluginCardBody(m, scopedPlugin)
+		return pluginCard(m, scopedPlugin)
 	}, ggui.Sz(760, 820))
 	defer p.Close()
 	for range 3 {

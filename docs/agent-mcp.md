@@ -490,8 +490,10 @@ profile enables it even if it is disabled at node level. `spawn_agent`
 rejects a profile that would disable the child's communication tools or
 whose `allow_agent` switch is `false`. Likewise, meta prompts
 (`mako.ask` / `mako.spawn`) reject a profile whose `allow_meta_prompt` switch
-is `false`. Both switches default to `true` when omitted and can be toggled
-per profile in **Settings ▸ Agents**:
+is `false`. On an agent both switches default to `true` when omitted. A
+profile that omits one inherits its agent's value, so turning a switch off on
+the agent also turns it off for every profile that does not set its own. Set
+either per agent or per profile in **Settings ▸ Agents**:
 
 ```json
 {"name":"manual-only","allow_agent":false,"allow_meta_prompt":false}
@@ -610,7 +612,7 @@ globals (bounded async pacing is exposed via `mako.sleep(ms)` and
 wall-clock timeout), and enforces:
 
 - **Code size**: max 64 KiB; **Heap / stack**: 128 MiB / 2 MiB (configurable
-  under **Settings ▸ Developer ▸ JavaScript runtimes**).
+  under **Settings ▸ Diagnostics ▸ Developer ▸ JavaScript runtimes**).
 - **Dual execution budget**: 10s JS CPU budget (paused while awaiting Go host
   calls) + 30s default wall-clock timeout (overridable via `timeout_ms`,
   clamped to `1000..180000` ms).

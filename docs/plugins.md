@@ -97,7 +97,7 @@ token = { type = "secret", label = "GitHub token" }
 The manifest is read strictly: a key mako does not know, a value of the
 wrong type, an ID or path out of its grammar, or an `api` other than 2 is
 refused, and the plugin does not run, the reason shown in Settings ▸
-Plugins and in its blocks' places.
+Add-ons and in its blocks' places.
 
 | Key | |
 |---|---|
@@ -431,7 +431,7 @@ Tool arguments can never override or specify another scope:
   block is in Follow mode and no matching target is currently active, the window
   (and Android app) does not open a block stream; instead it renders a native
   placeholder prompting you to select or pin a target.
-- **Settings scope selector & CLI**: In **Settings ▸ Plugins**, any plugin with
+- **Settings scope selector & CLI**: In **Settings ▸ Add-ons**, any plugin with
   scoped settings shows a scope selector (**Global default** plus available
   spaces or projects). Each setting shows whether it inherits the global
   default or overrides it for the selected scope, with a **Reset to default**
@@ -831,7 +831,7 @@ the user allows, all of them at once, before the plugin runs at all:
 | `fs:project:write` | Write them too: asked for on its own, beside `fs:project`. A plugin that writes a project's files can change what its builds and scripts run. |
 | `sessions:write` | Send this node's agents messages, start agents (each first one as the user allows) and stop those it started; see [Agents](#agents). |
 | `layout:write` | Change the window's layout, as the user allows each change or allowed this plugin such changes; see [The layout](#the-layout). |
-| `decision` | Ask this node's configured decision model short typed questions (`choice`, `score`, `noul`) using the user's Settings ▸ API keys defaults; see [Decision model & Agent questions](#decision-and-agent-asks). |
+| `decision` | Ask this node's configured decision model short typed questions (`choice`, `score`, `noul`) using the user's Settings ▸ Models & API keys defaults; see [Decision model & Agent questions](#decision-and-agent-asks). |
 | `agents:ask` | List this node's agents and ask them one-shot questions without YOLO (user-approved per agent/profile pair); see [Decision model & Agent questions](#decision-and-agent-asks). |
 | `git:read` | Read repository status, commit history, and commit details, and watch repositories on allowed project/session/folder targets across the mesh (revision 46); see [Git and Forge](#git-and-forge). |
 | `git:write` | Run mutating git operations asynchronously in answer to a user gesture (revision 46); see [Git and Forge](#git-and-forge). |
@@ -842,7 +842,7 @@ the user allows, all of them at once, before the plugin runs at all:
 the window shows a bar over itself, which no layout can cover, and the
 block's place says what it asks for, both drawn by the window, never by
 the plugin. **Allow** grants them all; **Deny** refuses them and the plugin
-stays off; **Later** puts the bar away in that window. Settings ▸ Plugins
+stays off; **Later** puts the bar away in that window. Settings ▸ Add-ons
 answers too, and revokes. From a terminal: `mako plugins`, `mako plugins
 grant <id>`, `mako plugins deny <id>`. What the user allowed is kept on
 this node alone (`plugin-data/grants.json`). A newer version asking for
@@ -860,7 +860,7 @@ secret setting as set or not set, never its value), and they are removed
 from the keychain with the plugin. A plugin reads its own and no
 other's. A node whose system has no keychain (a Linux server without a
 desktop session, say) keeps them in `plugin-data/<id>/secrets.json`,
-readable by the user alone, and says so in Settings ▸ Plugins and under
+readable by the user alone, and says so in Settings ▸ Add-ons and under
 `mako plugins`; `MAKO_KEYCHAIN=file` makes a node do so even with one.
 Secrets kept in a file, and secret settings an older mako kept in
 `settings.json`, move into the keychain once there is one. The names the
@@ -883,7 +883,7 @@ those alone. Starting an agent runs a program and may cost money, so the
 permission is not enough: the window asks the user, in a bar no layout
 covers, **Allow once**, **Always allow this plugin** or **Deny** (or
 `mako plugins allow-agent <id> once|always`, `deny-agent <id>`), on this
-node alone; Settings ▸ Plugins says when a plugin may start agents
+node alone; Settings ▸ Add-ons says when a plugin may start agents
 without asking, and **Ask again** takes that back (`mako plugins
 forget-agents <id>`), as does revoking its permissions. A bundled plugin
 asks as any other does; it may also start one in a folder it shows on
@@ -894,7 +894,7 @@ One ask waits at a time, up to three of a plugin's agents run at once,
 and it may try ten starts an hour, including asks.
 
 <a id="decision-and-agent-asks"></a>**Decision model & Agent questions (revision 45).**
-- **Decision (`decision`)**: Uses the provider, model, and API keys configured in Settings ▸ API keys; any `provider` or `model` in the plugin's request is ignored, and API keys are never exposed. Up to 60 calls a minute (`evaluate` and `submit` combined), 256 KiB and 32 questions per request, 20 s max for synchronous `evaluate`, 45 s max and 2 concurrent for asynchronous `submit`. Prelude helpers: `mako.decision.status()`, `evaluate(req, opts)`, `tryEvaluate(req, opts)`, `submit(req, {timeoutMs, tag})`, `score(state, instructions, levels, opts)`, `choice(state, instructions, options, opts)`, and `yes(state, instructions, opts)`. Submitted decisions return a job ID. On completion, `job.result.value` contains `responseJson` and `elapsedMs`.
+- **Decision (`decision`)**: Uses the provider, model, and API keys configured in Settings ▸ Models & API keys; any `provider` or `model` in the plugin's request is ignored, and API keys are never exposed. Up to 60 calls a minute (`evaluate` and `submit` combined), 256 KiB and 32 questions per request, 20 s max for synchronous `evaluate`, 45 s max and 2 concurrent for asynchronous `submit`. Prelude helpers: `mako.decision.status()`, `evaluate(req, opts)`, `tryEvaluate(req, opts)`, `submit(req, {timeoutMs, tag})`, `score(state, instructions, levels, opts)`, `choice(state, instructions, options, opts)`, and `yes(state, instructions, opts)`. Submitted decisions return a job ID. On completion, `job.result.value` contains `responseJson` and `elapsedMs`.
 - **Agent questions (`agents:ask`)**: Lists this node's offered agents/profiles (`mako.agents.list()`) and runs one-shot, non-interactive questions (`mako.agents.ask(...)` / `ctx.agents.ask(...)`) with YOLO forcibly disabled and any YOLO flags stripped from profile arguments, inside a verified project folder (`root`, defaulting to the project's first folder), with a plugin-origin prompt header. Only installed native one-shot agents with `allow_meta_prompt` enabled are askable. The first ask for an `(agent, profile)` pair prompts the user in the window bar (**Allow once**, **Always allow this agent**, or **Deny**); **Ask again** (`forget_agents`) or revoking permissions clears all saved pairs. At most 2 asks wait or run at once, 30 asks an hour, prompt 1–96 KiB, optional `jsonSchema` ≤16 KiB, output cut at 64 KiB (`truncated: true`), timeout 15–300 s (default 120 s). Use the job status to distinguish `pending-approval` and `running`. The completed result contains `output`, `truncated` and `elapsedMs`.
 
 <a id="git-and-forge"></a>**Git and Forge (revision 46).**
@@ -993,7 +993,7 @@ blocks' places, until its folder changes or the user starts it again
 Run `mako plugins init <id>` to scaffold a starter plugin (`plugin.toml`,
 `main.js`, and `jsconfig.json`) directly in your local `plugins/<id>/` folder
 (or pass a second directory argument). Once loaded, you can place any plugin
-block from **Settings ▸ Plugins** (as a right tab, independent right column, or
+block from **Settings ▸ Add-ons** (as a right tab, independent right column, or
 bottom panel) or from the Command Palette (*Open/Show/Close \<Block\>*). You can
 also place a block by editing `layout.json` beside `gui.json` and running
 *View: Reload window layout*:
@@ -1009,7 +1009,7 @@ The daemon looks at the folder every second. A change is read, checked
 (the manifest, every module compiled) and started in place of the version
 running, with the blocks' state carried over. A version that does not
 read, compile or start leaves the last that did running, its error over
-the block, until a newer one does. **Settings ▸ Plugins** shows each plugin's
+the block, until a newer one does. **Settings ▸ Add-ons** shows each plugin's
 storage usage, contributed MCP tools, and recent `mako.log.write` entries, and
 each plugin block header includes a reload button and close button. `makod -v`
 also logs each load, start, stop and request.
@@ -1074,8 +1074,8 @@ A registry is a git repository anyone keeps, listing plugins' signed
 packages. Nobody reviews what a registry lists, the one mako comes with
 included, so the node keeps itself safe:
 
-- **What you see.** Settings ▸ Plugins searches every registry the node
-  reads. Each plugin found says which registry lists it, the name its
+- **What you see.** Settings ▸ Add-ons ▸ Browse searches every registry the
+  node reads. Each plugin found says which registry lists it, the name its
   publisher gives itself (which nobody checked), the fingerprint of the
   key that signs it, and what it asks for. Nothing in the store reads as
   "verified": nobody verified it. `mako plugins search`, `install`,
@@ -1143,7 +1143,7 @@ which the window says in its own language, Korean among them; `mako
 plugins` prints the daemon's English.
 
 The node starts with one registry, the project's own, which you may
-remove (Settings ▸ Plugins ▸ Registries, or `mako plugins registries
+remove (Settings ▸ Add-ons ▸ Sources, or `mako plugins registries
 remove <url>`). A node reads no registry until you open the store or
 install from one.
 
@@ -1261,7 +1261,7 @@ and the package; the URL may redirect, to https, 3 times at most.
 | `internal/plugin` | Manifests, the runtimes (qngg for JS, `wasm_component.go` via `wasmtime-pure-go` for `.wasm`), limits, the Host API's handlers (including `git.go`, `githost.go`, `bundled.go`), trees and the folder's reading. |
 | `internal/plugin/builtin` | Embedded bundled first-party plugins (`mako-git`), overridable from disk during development with `MAKO_DEV_BUNDLED_PLUGINS=<path>` (e.g. `MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin`) for live hot-reload. |
 | `internal/app/daemon/plugins.go` | The requests of [protocol.md](protocol.md#plugins), plus `plugin_git.go` for local and peer-forwarded Git/Forge hosts. |
-| `internal/app/gui/plugin*.go`, `internal/app/gui/blockview`, `sidebarpages.go` | The blocks' frames (`pluginblock.go`) and trees (`blockview/ui.go`, `blockview/ui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`missingPluginBlock` in `pluginblock.go`). |
+| `internal/app/gui/plugin*.go`, `internal/app/gui/blockview`, `sidebarpages.go` | The blocks' frames (`pluginblock.go`) and trees (`blockview/ui.go`, `blockview/ui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Add-ons, the store (`pluginstore*.go`) and the placeholder offering to install (`missingPluginBlock` in `pluginblock.go`). |
 | `internal/plugin/pack` | The `.makoplugin` package: packing, signing, opening, keys. |
 | `internal/plugin/registry` | A registry's index, its URL, and the fetcher of indexes and packages. |
 | `internal/plugin/store` | Registries, installs, pins and blocklists on a node (`plugin.Installs`). |

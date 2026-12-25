@@ -262,19 +262,19 @@ func TestAllowMetaPromptLegacyAbsorptionAndMarshal(t *testing.T) {
 		if len(a.Profiles) != 5 {
 			t.Fatalf("got %d profiles, want 5", len(a.Profiles))
 		}
-		if p := a.Profiles[0]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.MetaPromptAllowed() {
+		if p := a.Profiles[0]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.EffectiveMetaPromptAllowed(a) {
 			t.Fatalf("legacy-off: %+v", p)
 		}
-		if p := a.Profiles[1]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.MetaPromptAllowed() {
+		if p := a.Profiles[1]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.EffectiveMetaPromptAllowed(a) {
 			t.Fatalf("legacy-on: %+v", p)
 		}
-		if p := a.Profiles[2]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.MetaPromptAllowed() {
+		if p := a.Profiles[2]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.EffectiveMetaPromptAllowed(a) {
 			t.Fatalf("both-meta-true: %+v", p)
 		}
-		if p := a.Profiles[3]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.MetaPromptAllowed() {
+		if p := a.Profiles[3]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.EffectiveMetaPromptAllowed(a) {
 			t.Fatalf("both-meta-false: %+v", p)
 		}
-		if p := a.Profiles[4]; p.AllowMetaPrompt != nil || !p.MetaPromptAllowed() {
+		if p := a.Profiles[4]; p.AllowMetaPrompt != nil || !p.EffectiveMetaPromptAllowed(a) {
 			t.Fatalf("unset: %+v", p)
 		}
 		out, err := json.Marshal(a)
@@ -288,4 +288,50 @@ func TestAllowMetaPromptLegacyAbsorptionAndMarshal(t *testing.T) {
 			t.Fatalf("marshaled profiles missing allow_meta_prompt: %s", out)
 		}
 	})
+}
+
+// A profile takes its agent's value for each switch it leaves unset, and keeps
+// its own, on or off, through JSON.
+func TestProfileInheritsAgentSwitches(t *testing.T) {
+	switches := []struct {
+		name      string
+		def       bool
+		set       func(*Agent, *Profile, *bool, *bool)
+		effective func(Profile, Agent) bool
+	}{
+		{"allow_agent", true, func(a *Agent, p *Profile, av, pv *bool) { a.AllowAgent, p.AllowAgent = av, pv }, Profile.EffectiveAgentAllowed},
+		{"allow_meta_prompt", true, func(a *Agent, p *Profile, av, pv *bool) { a.AllowMetaPrompt, p.AllowMetaPrompt = av, pv }, Profile.EffectiveMetaPromptAllowed},
+		{"commit_signature", false, func(a *Agent, p *Profile, av, pv *bool) { a.Claude.CommitSignature, p.Claude.CommitSignature = av, pv }, Profile.EffectiveCommitSignature},
+	}
+	states := map[string]*bool{"unset": nil, "on": new(true), "off": new(false)}
+	for _, sw := range switches {
+		for agentState, av := range states {
+			for profileState, pv := range states {
+				t.Run(sw.name+"/agent "+agentState+"/profile "+profileState, func(t *testing.T) {
+					want := sw.def
+					if av != nil {
+						want = *av
+					}
+					if pv != nil {
+						want = *pv
+					}
+					a, p := Agent{Command: []string{"claude"}}, Profile{Name: "p"}
+					sw.set(&a, &p, av, pv)
+					a.Profiles = []Profile{p}
+
+					raw, err := json.Marshal(a)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var read Agent
+					if err := json.Unmarshal(raw, &read); err != nil {
+						t.Fatal(err)
+					}
+					if got := sw.effective(read.Profiles[0], read); got != want {
+						t.Fatalf("got %v, want %v from %s", got, want, raw)
+					}
+				})
+			}
+		}
+	}
 }

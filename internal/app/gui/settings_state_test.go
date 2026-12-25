@@ -21,8 +21,8 @@ func TestSettingsStateEnterResetsDrafts(t *testing.T) {
 
 	s.enter("host")
 
-	if got := signal.Peek(s.Section); got != "daemon" {
-		t.Fatalf("section = %q, want daemon (canonical for host)", got)
+	if got := signal.Peek(s.Section); got != "computer" {
+		t.Fatalf("section = %q, want computer (canonical for host)", got)
 	}
 	if got := signal.Peek(s.Page); got != "settings" || s.onWorkspace() {
 		t.Fatalf("page = %q, want settings", got)
@@ -33,16 +33,16 @@ func TestSettingsStateEnterResetsDrafts(t *testing.T) {
 	if signal.Peek(s.HostNote) != "" || s.meshEditsOverABreak {
 		t.Fatalf("note %q, held %v after enter", signal.Peek(s.HostNote), s.meshEditsOverABreak)
 	}
-	if !s.showingSection("daemon") || s.showingSection("general") {
+	if !s.showingSection("computer") || s.showingSection("general") {
 		t.Fatal("showingSection disagrees with the section shown")
 	}
 
 	s.enter("")
-	if got := signal.Peek(s.Section); got != "daemon" {
+	if got := signal.Peek(s.Section); got != "computer" {
 		t.Fatalf("enter without a section moved it to %q", got)
 	}
 	s.leaveSettings()
-	if !s.onWorkspace() || s.showingSection("daemon") {
+	if !s.onWorkspace() || s.showingSection("computer") {
 		t.Fatalf("page = %q after leaveSettings", signal.Peek(s.Page))
 	}
 }

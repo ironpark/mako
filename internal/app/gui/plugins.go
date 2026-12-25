@@ -25,7 +25,7 @@ import (
 // blocks registered as plugin:<id>/<block> while the daemon lists them,
 // drawn from the trees it sends (pluginblock.go), framed with where they
 // come from; their commands in the palette; their settings and what they
-// ask for in Settings ▸ Plugins (pluginsettings.go). What a plugin asks
+// ask for in Settings ▸ Add-ons (pluginsettings.go). What a plugin asks
 // for is answered in a bar the window draws itself, never in a plugin's
 // block.
 
@@ -37,7 +37,7 @@ type pluginsState struct {
 	// Secrets is where the daemon keeps its plugins' secrets: the
 	// keychain's name, or "file" with why; "" from an older daemon.
 	Secrets *ggui.StateValue[secretStore]
-	// SettingScope is the scope currently picked in Settings ▸ Plugins for
+	// SettingScope is the scope currently picked in Settings ▸ Add-ons for
 	// each plugin ID ("" for global default).
 	SettingScope *ggui.StateValue[map[string]string]
 	// blockCache preserves the last BlockUpdate feed and blockForm per
