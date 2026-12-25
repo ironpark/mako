@@ -217,22 +217,31 @@ func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
 				holders = append(holders, sid)
 			}
 		}
+		var inferredAdded crdt.HLC
+		inferred := false
 		if !claimed && len(holders) > 0 {
 			// Where it was moved last.
 			added := func(sid string) crdt.HLC { return hlc(cur.GetSpaces()[sid].GetProjects()[id].GetAddedAt()) }
 			last := slices.MaxFunc(holders, func(a, b string) int {
 				return cmp.Or(crdt.Compare(added(a), added(b), id), cmp.Compare(b, a))
 			})
+			inferredAdded, inferred = added(last), true
 			holders = slices.DeleteFunc(holders, func(sid string) bool { return sid == last })
 		}
 		for _, sid := range holders {
 			put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
 		}
-		if !claimed {
+		if !claimed && !inferred {
 			continue
 		}
 		for sid, sp := range n.GetSpaces() {
 			if _, ok := sp.GetHidden()[id]; !ok && slices.Contains(Members(cur.GetSpaces()[sid].GetHidden()), id) {
+				if inferred && !claimed {
+					hiddenAt := hlc(cur.GetSpaces()[sid].GetHidden()[id].GetAddedAt())
+					if crdt.Compare(hiddenAt, inferredAdded, id) > 0 {
+						continue
+					}
+				}
 				put(&edit(sid).Hidden, id, &protocol.ElementMeta{RemovedAt: mark()})
 			}
 		}

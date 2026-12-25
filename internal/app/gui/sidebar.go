@@ -82,8 +82,10 @@ func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 			return
 		}
 		body := T("Its folders leave the sidebar, and these sessions end, their output lost:")
-		if projects := projectNames(o.Groups); projects != "" {
-			body = Tf("Its folders leave the sidebar, %s is ungrouped, and these sessions end, their output lost:", projects)
+		if names := projectNamesList(o.Groups); len(names) == 1 {
+			body = Tf("Its folders leave the sidebar, %s is ungrouped, and these sessions end, their output lost:", names[0])
+		} else if len(names) > 1 {
+			body = Tf("Its folders leave the sidebar, %s are ungrouped, and these sessions end, their output lost:", strings.Join(names, ", "))
 		}
 		m.askConfirm(confirmation{
 			Title:  Tf("Remove %s from the sidebar?", name),
@@ -138,15 +140,20 @@ func (m *model) removeOwner(ids []string, groups []sessionGroup) {
 	}
 }
 
-// projectNames names the projects among groups; "" for none.
-func projectNames(groups []sessionGroup) string {
+// projectNamesList names the projects among groups.
+func projectNamesList(groups []sessionGroup) []string {
 	var names []string
 	for _, g := range groups {
 		if g.Def != nil {
 			names = append(names, groupName(g))
 		}
 	}
-	return strings.Join(names, ", ")
+	return names
+}
+
+// projectNames names the projects among groups; "" for none.
+func projectNames(groups []sessionGroup) string {
+	return strings.Join(projectNamesList(groups), ", ")
 }
 
 // sessionList names sessions a line each, by title and where they run,

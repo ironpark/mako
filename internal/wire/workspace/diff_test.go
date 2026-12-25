@@ -384,3 +384,42 @@ func TestASectionShowsInOneSpace(t *testing.T) {
 		}
 	}
 }
+
+// Recreating a project whose implicit section moved to another space clears
+// an older hidden exclusion on the original space even when View hid both
+// references while the project was deleted.
+func TestRecreatedProjectClearsStaleHiddenAfterInferredMove(t *testing.T) {
+	n := newNode("n", realTime, true)
+	apply := func(next []byte) {
+		t.Helper()
+		delta, err := Diff(n.st, View(n.st), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+	}
+	id := "repo:h/o/r"
+	proj := []docProject{{ID: id, Roots: []docRoot{{ID: "r", Locations: []docFolder{{"n", "/r"}}}}}}
+	// Project exists with A hiding it.
+	apply(docOf([]docSpace{{ID: "a", Hidden: []string{id}}, {ID: "b"}}, proj, nil))
+	// Ungroup (delete project).
+	apply(docOf([]docSpace{{ID: "a", Hidden: []string{id}}, {ID: "b"}}, nil, nil))
+	// Move the now-implicit section to B.
+	apply(edited(t, n.st, func(d *document) {
+		for i := range d.Spaces {
+			if d.Spaces[i].ID == "b" {
+				d.Spaces[i].Projects = append(d.Spaces[i].Projects, id)
+			}
+		}
+	}))
+	// Recreate the project from View (where both B.Projects and A.Hidden hid id).
+	apply(edited(t, n.st, func(d *document) {
+		d.Projects = proj
+	}))
+	if got := SpaceProjects(n.st, n.st.GetSpaces()["b"]); !slices.Equal(got, []string{id}) {
+		t.Fatalf("b projects = %v, want [%s]", got, id)
+	}
+	if got := SpaceHidden(n.st, n.st.GetSpaces()["a"]); len(got) != 0 {
+		t.Fatalf("stale a.Hidden remained: %v", got)
+	}
+}

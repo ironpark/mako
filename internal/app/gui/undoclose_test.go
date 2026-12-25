@@ -590,3 +590,32 @@ func TestRemovingNothingIsNotUndone(t *testing.T) {
 		t.Fatal("the shortcut is taken for nothing")
 	}
 }
+
+// Undoing ungroup or removeRoot on a project with two separate roots of the
+// same repository keeps them as separate roots with their IDs and labels.
+func TestUndoKeepsSeparateRootsOfSameRepository(t *testing.T) {
+	r1 := projectRoot{ID: "h/o/r", Label: "main", Remote: "h/o/r", Locations: []fileRoot{{Node: "n1", Path: "/r"}}}
+	r2 := projectRoot{ID: "h/o/r#2", Label: "fork", Remote: "h/o/r", Locations: []fileRoot{{Node: "n1", Path: "/r2"}}}
+
+	for _, op := range []string{"ungroup", "removeRoot"} {
+		t.Run(op, func(t *testing.T) {
+			m, p, _ := undoCloseRig(t)
+			signal.Set(m.Spaces, spaceList{Projects: []project{{ID: "p", NoJoin: true, Roots: []projectRoot{r1, r2}}}})
+			g := projectGroup(m.projectsNow()[0], nil)
+			if op == "ungroup" {
+				m.ungroup(g)
+			} else {
+				m.removeRoot(g, 1)
+			}
+			pressUndoClose(p)
+			got := m.projectsNow()
+			if len(got) != 1 || len(got[0].Roots) != 2 {
+				t.Fatalf("roots fused or missing: %+v", got)
+			}
+			if got[0].Roots[0].ID != "h/o/r" || got[0].Roots[0].Label != "main" ||
+				got[0].Roots[1].ID != "h/o/r#2" || got[0].Roots[1].Label != "fork" {
+				t.Fatalf("unexpected roots after undo: %+v", got[0].Roots)
+			}
+		})
+	}
+}
