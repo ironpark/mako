@@ -99,6 +99,8 @@ var (
 	Fg           = uitheme.Fg
 	Muted        = uitheme.MutedFg
 	ExtraMuted   = variable("extra-muted", Light.ExtraMuted)
+	SegmentTrack = variable("segment-track", Light.segmentTrack())
+	SegmentThumb = variable("segment-thumb", Light.segmentThumb())
 	Border       = uitheme.Border
 	BorderAccent = uitheme.InputBorder
 	AccentBright = variable("accent-bright", Light.AccentBright)
@@ -130,6 +132,19 @@ func (p Palette) hue(i int) color.RGBA {
 		return Hex(p.ANSI[8+i])
 	}
 	return Hex(p.ANSI[i])
+}
+
+// segmentTrack and segmentThumb are the ground of a segmented control and of
+// the choice made in it: a groove with the choice raised off it, which a dark
+// theme does with light and a light one with white.
+func (p Palette) segmentTrack() color.RGBA { return pick(p.Dark, p.Surface0, p.SidebarHover) }
+func (p Palette) segmentThumb() color.RGBA { return pick(p.Dark, p.Highlight, p.Surface0) }
+
+func pick(when bool, yes, no color.RGBA) color.RGBA {
+	if when {
+		return yes
+	}
+	return no
 }
 
 // variable is a colour of the palette's the theme carries by name, or
@@ -175,7 +190,9 @@ func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
 	t.Destructive, t.DestructiveFg = p.Destructive, Hex(0xFFFFFF)
 	t.Border = p.Border
 	t.InputBorder = p.BorderAccent
-	t.Input = p.Surface1
+	// A field is a well in the card or popover it is on, told by its line as
+	// much as by its ground.
+	t.Input = p.Surface0
 	t.Ring = p.Ring
 	t.Selection = p.Selection
 	t.Sidebar, t.SidebarFg = p.Sidebar, p.Fg
@@ -210,6 +227,8 @@ func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
 		SetColor(Surface3, p.Surface3).
 		SetColor(SidebarSel, p.SidebarSelected).
 		SetColor(ExtraMuted, p.ExtraMuted).
+		SetColor(SegmentTrack, p.segmentTrack()).
+		SetColor(SegmentThumb, p.segmentThumb()).
 		SetColor(AccentBright, p.AccentBright).
 		SetColor(DotRunning, p.DotRunning).
 		SetColor(DotExited, p.DotExited).

@@ -456,12 +456,12 @@ func appMenu(app *ggui.App, m *model) {
 	})
 }
 
-// updatesSection builds the Updates card inside Settings ▸ About.
+// updatesSection is the version running, and how it becomes the next.
 func updatesSection(m *model) ggui.Widget {
-	channel := ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.UpdateChannel })).
+	channel := segmented(ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.UpdateChannel })).
 		Options([]string{updateChannelStable, updateChannelBeta}).
 		Format(func(s string) string { return T(updateChannelLabels[s]) }).
-		Name(T("Update channel"))
+		Name(T("Update channel")))
 
 	statusRow := ggui.Reactive(func() ggui.Widget {
 		ctrl := signal.Get(m.updater.Ctrl)
@@ -536,24 +536,16 @@ func updatesSection(m *model) ggui.Widget {
 			return widget.EmptyBox()
 		}
 		autoBinding := signal.Bind(signal.Getter(ctrl.AutoCheck), ctrl.ToggleAutoCheck)
-		return widget.Column(
-			hline(),
-			row(
-				T("Automatically check for updates"),
-				T("Check for new mako releases in the background and notify when one is ready."),
-				ui.Switch(autoBinding, "").Name(T("Automatically check for updates")),
-			),
-			hline(),
-			row(
-				T("Update channel"),
-				T("Stable receives official releases; Beta also includes prerelease builds."),
-				channel,
-			),
-		).Stretch()
+		return ruled(
+			row(T("Check automatically"), T("Tells you when a version is ready to install."),
+				ui.Switch(autoBinding, "").Name(T("Check automatically"))),
+			row(T("Update channel"), T("Beta also includes prerelease builds."), channel),
+		)
 	})
 
-	return section(T("Updates"),
-		widget.Box(widget.Column(statusRow, autoCheckRow).Stretch()).
-			Fill(skin.Surface1).Border(1, skin.Border).Radius(10),
-	)
+	return section(T("Version and updates"), card(
+		row(T("Version"), "", widget.Text(config.Version).Size(13).Color(skin.Muted).Selectable()),
+		statusRow,
+		autoCheckRow,
+	))
 }

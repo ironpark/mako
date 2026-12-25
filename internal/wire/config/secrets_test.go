@@ -196,9 +196,11 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 			"claude": {
 				Command: []string{"/tmp/peer-claude"},
 				Env:     map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"},
-				Claude:  agentspec.ClaudeSettings{CommitSignature: true},
+				Claude:  agentspec.ClaudeSettings{CommitSignature: new(true)},
 				Profiles: []agentspec.Profile{
 					{Name: "default-sig-off", Model: "opus"},
+					{Name: "sig-off", Model: "haiku", Claude: agentspec.ClaudeSettings{CommitSignature: new(false)}},
+					{Name: "own-sig-only", Model: "sonnet"},
 				},
 			},
 		},
@@ -230,6 +232,9 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 	oldCodex := legacyDigest([]string{"/tmp/peer-codex"}, []string{"--x"}, map[string]string{"OPENAI_API_KEY": "op://v/openai/key"}, "", false)
 	oldShell := legacyDigest([]string{"/bin/sh"}, nil, map[string]string{"AWS_SECRET": "keychain://aws/prod"}, "", false)
 	oldClaude := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "", true)
+	// v0.32 read a profile's signature as its own alone.
+	oldClaudeOwn := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "sonnet", false)
+	oldClaudeOff := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "haiku", true)
 	oldClaudeProf := legacyDigest([]string{"/tmp/peer-claude"}, nil, map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"}, "opus", true)
 
 	doc := map[string]any{
@@ -238,12 +243,16 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 			"agent:shell":                  oldShell,
 			"agent:claude":                 oldClaude,
 			"agent:claude:default-sig-off": oldClaudeProf,
+			"agent:claude:sig-off":         oldClaudeOff,
+			"agent:claude:own-sig-only":    oldClaudeOwn,
 		},
 		"synced_past": map[string][]string{
 			"agent:codex":                  {oldCodex},
 			"agent:shell":                  {oldShell},
 			"agent:claude":                 {oldClaude},
 			"agent:claude:default-sig-off": {oldClaudeProf},
+			"agent:claude:sig-off":         {oldClaudeOff},
+			"agent:claude:own-sig-only":    {oldClaudeOwn},
 		},
 	}
 	grants := secretref.OpenGrants(dir)
@@ -256,7 +265,7 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 	}
 
 	consumers := cfg.SecretConsumers()
-	for _, key := range []string{"agent:codex", "agent:shell", "agent:claude", "agent:claude:default-sig-off"} {
+	for _, key := range []string{"agent:codex", "agent:shell", "agent:claude", "agent:claude:default-sig-off", "agent:claude:sig-off", "agent:claude:own-sig-only"} {
 		c, ok := consumers[key]
 		if !ok {
 			t.Fatalf("missing consumer %s", key)
@@ -280,8 +289,8 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(held) != 4 {
-		t.Fatalf("expected 4 held consumers after upgrade, got %d: %+v", len(held), held)
+	if len(held) != 6 {
+		t.Fatalf("expected 6 held consumers after upgrade, got %d: %+v", len(held), held)
 	}
 	for _, h := range held {
 		if err := h.Approve(grants); err != nil {

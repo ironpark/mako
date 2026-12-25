@@ -32,7 +32,7 @@ func newDaemonBackedModel(t *testing.T) (*model, string) {
 	return m, dir
 }
 
-// Settings ▸ Meta Prompts saves, renames, reverts, and deletes through the
+// Settings ▸ Automation ▸ Meta prompts saves, renames, reverts, and deletes through the
 // daemon RPCs (SaveMetaPrompt / DeleteMetaPrompt / ListMetaPrompts), including
 // v2 tags, mode: workflow, and domain arg types.
 func TestMetaPromptSettingsDaemonCRUD(t *testing.T) {

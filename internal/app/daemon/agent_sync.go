@@ -35,7 +35,7 @@ import (
 // Replicates agent definitions and profiles (excluding env), MCP context
 // servers (excluding command env), built-in skill overrides (skills/<name>/SKILL.md),
 // and custom user meta prompts (meta-prompts/*.md) across mutually trusted peers
-// while Follow other nodes and Sync agents are both enabled.
+// while workspace sync and agent sync are both enabled.
 
 const maxSyncedFileBytes = 512 << 10
 

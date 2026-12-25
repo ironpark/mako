@@ -20,7 +20,8 @@ var updateSettingsIndex = flag.Bool("update-settings-index", false, "write setti
 
 // The settings' search index is read from what the settings' pages write:
 // each row(T(title), T(hint), …) and stackedRow a section's builder
-// reaches, under the section(T(heading), …) it is in. A row added to a
+// reaches, under the section(T(heading), …) it is in, and prefSwitch's,
+// which names its row after the model. A row added to a
 // page without the index written again fails here.
 func TestSettingsIndexIsCurrent(t *testing.T) {
 	want := readSettingsIndex(t)
@@ -46,7 +47,7 @@ func readSettingsIndex(t *testing.T) []byte {
 	}
 	funcs := map[string]*ast.FuncDecl{}   // package functions
 	methods := map[string]*ast.FuncDecl{} // the model's methods
-	vars := map[string]*ast.CompositeLit{}
+	consts := map[string]string{}
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") || name == "settings_index.go" {
 			continue
@@ -66,8 +67,8 @@ func readSettingsIndex(t *testing.T) []byte {
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
 					if v, ok := spec.(*ast.ValueSpec); ok && len(v.Values) == 1 {
-						if lit, ok := v.Values[0].(*ast.CompositeLit); ok {
-							vars[v.Names[0].Name] = lit
+						if lit, ok := v.Values[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+							consts[v.Names[0].Name], _ = strconv.Unquote(lit.Value)
 						}
 					}
 				}
@@ -86,9 +87,9 @@ func readSettingsIndex(t *testing.T) []byte {
 		switch n := n.(type) {
 		case *ast.CaseClause:
 			for _, e := range n.List {
-				id := caseID(e, vars)
+				id := caseID(e, consts)
 				if id == "" {
-					t.Fatalf("a section of settingsContent, %s, is neither a string nor a section's id", fset.Position(e.Pos()))
+					t.Fatalf("a section of settingsContent, %s, is neither a string nor a constant", fset.Position(e.Pos()))
 				}
 				roots = append(roots, root{id, returnedCall(n.Body)})
 			}
@@ -126,10 +127,14 @@ func readSettingsIndex(t *testing.T) []byte {
 							}
 							return false
 						}
-					case "row", "stackedRow":
-						if title, ok := tLiteral(n.Args[0]); ok && !titles[title] {
+					case "row", "stackedRow", "prefSwitch", "foldRow", "jsBudgetFold":
+						args := n.Args
+						if f := identName(n.Fun); f == "prefSwitch" || f == "foldRow" {
+							args = args[1:]
+						}
+						if title, ok := tLiteral(args[0]); ok && !titles[title] {
 							titles[title] = true
-							hint, _ := tLiteral(n.Args[1])
+							hint, _ := tLiteral(args[1])
 							entries = append(entries, settingsEntry{Section: r.id, Heading: heading, Title: title, Hint: hint})
 						}
 					}
@@ -185,22 +190,14 @@ func tLiteral(e ast.Expr) (string, bool) {
 	return s, err == nil
 }
 
-// caseID is the section a case of settingsContent names: a string, or the
-// id of a settingsSection variable.
-func caseID(e ast.Expr, vars map[string]*ast.CompositeLit) string {
-	switch e := e.(type) {
-	case *ast.BasicLit:
-		s, _ := strconv.Unquote(e.Value)
+// caseID is the section a case of settingsContent names: a string, or a
+// constant of one.
+func caseID(e ast.Expr, consts map[string]string) string {
+	if lit, ok := e.(*ast.BasicLit); ok {
+		s, _ := strconv.Unquote(lit.Value)
 		return s
-	case *ast.SelectorExpr:
-		if lit := vars[identName(e.X)]; lit != nil && e.Sel.Name == "id" && len(lit.Elts) > 0 {
-			if v, ok := lit.Elts[0].(*ast.BasicLit); ok {
-				s, _ := strconv.Unquote(v.Value)
-				return s
-			}
-		}
 	}
-	return ""
+	return consts[identName(e)]
 }
 
 // returnedCall is the function the first return of body calls.
@@ -215,25 +212,52 @@ func returnedCall(body []ast.Stmt) string {
 	return ""
 }
 
-// Every section the sidebar lists has settings in the index, and every
-// entry's section is one the sidebar can list.
+// Every section the sidebar leads to is there once, with content of its own
+// rather than General's, and those that have settings have them in the index.
 func TestTheSettingsIndexCoversTheSections(t *testing.T) {
 	var ids []string
-	for _, g := range settingsGroups(true) {
-		for _, s := range g.sections {
-			ids = append(ids, s.id)
+	for _, g := range settingsNav {
+		for _, p := range g.pages {
+			for _, s := range p.sections {
+				if slices.Contains(ids, s.id) {
+					t.Errorf("section %q is listed twice", s.id)
+				}
+				ids = append(ids, s.id)
+			}
+		}
+	}
+	for from, to := range movedSettingsSections {
+		if !slices.Contains(ids, to) || slices.Contains(ids, from) {
+			t.Errorf("section %q moved to %q, of the sections %q", from, to, ids)
 		}
 	}
 	has := map[string]int{}
-	for _, e := range settingsIndex {
+	for _, e := range settingsEntries {
 		if !slices.Contains(ids, e.Section) {
 			t.Errorf("an entry of section %q, which the sidebar does not list", e.Section)
 		}
 		has[e.Section]++
 	}
-	for _, id := range []string{"general", "appearance", "daemon", "agents"} {
-		if has[id] == 0 {
+	// These list what the user has, under names of theirs.
+	lists := []string{"teams", "metaprompts", "skills", "routines", "plugins", "browse"}
+	for _, id := range ids {
+		if has[id] == 0 && !slices.Contains(lists, id) {
 			t.Errorf("no setting of %s in the index", id)
 		}
+	}
+}
+
+// A setting is on one page: the same one twice leaves the user to wonder
+// which counts.
+func TestASettingIsOnOnePage(t *testing.T) {
+	where := map[string]string{}
+	for _, e := range settingsIndex {
+		if e.Hint == "" {
+			continue // a word such as "Version" names several things
+		}
+		if at, ok := where[e.Title+"\n"+e.Hint]; ok {
+			t.Errorf("%q is on both %s and %s", e.Title, at, e.Section)
+		}
+		where[e.Title+"\n"+e.Hint] = e.Section
 	}
 }

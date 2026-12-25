@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
@@ -273,12 +274,12 @@ func TestMergeAgentsAndProfilesAllowMetaPrompt(t *testing.T) {
 		t.Fatalf("expected claude.Model == opus from theirs, got %q", claude.Model)
 	}
 	work, _ := claude.Profile("work")
-	if work.MetaPromptAllowed() {
-		t.Fatal("expected work.MetaPromptAllowed() == false from theirs")
+	if work.EffectiveMetaPromptAllowed(claude) {
+		t.Fatal("expected work.EffectiveMetaPromptAllowed(claude) == false from theirs")
 	}
 	conflict, _ := claude.Profile("conflict")
-	if !conflict.MetaPromptAllowed() {
-		t.Fatal("expected conflict.MetaPromptAllowed() == true from ours")
+	if !conflict.EffectiveMetaPromptAllowed(claude) {
+		t.Fatal("expected conflict.EffectiveMetaPromptAllowed(claude) == true from ours")
 	}
 
 	// Both sides diverge on allow_meta_prompt -> ours wins and conflict path is .allow_meta_prompt.
@@ -862,5 +863,53 @@ func TestAgentMCPModeDocumentAndMerge(t *testing.T) {
 	}
 	if err := doc.SectionError("agent_mcp_mode"); err == nil {
 		t.Fatal("expected invalid agent_mcp_mode to record section error")
+	}
+}
+
+// Inheriting is a value of its own in a merge: a side that sets a profile's
+// switch to what it inherits, or clears it, has changed it.
+func TestMergeProfileSwitchesKeepInheritance(t *testing.T) {
+	switches := map[string]func(*agentspec.Profile) **bool{
+		"allow_agent":             func(p *agentspec.Profile) **bool { return &p.AllowAgent },
+		"allow_meta_prompt":       func(p *agentspec.Profile) **bool { return &p.AllowMetaPrompt },
+		"claude.commit_signature": func(p *agentspec.Profile) **bool { return &p.Claude.CommitSignature },
+	}
+	show := func(v *bool) string {
+		if v == nil {
+			return "inherit"
+		}
+		return strconv.FormatBool(*v)
+	}
+	states := []*bool{nil, new(true), new(false)}
+	for name, field := range switches {
+		for _, base := range states {
+			for _, ours := range states {
+				for _, theirs := range states {
+					agents := func(v *bool) map[string]agentspec.Agent {
+						p := agentspec.Profile{Name: "p"}
+						*field(&p) = v
+						return map[string]agentspec.Agent{"claude": {Command: []string{"claude"}, Profiles: []agentspec.Profile{p}}}
+					}
+					want, conflict := show(ours), false
+					if show(ours) == show(base) {
+						want = show(theirs)
+					} else {
+						conflict = show(theirs) != show(base) && show(theirs) != show(ours)
+					}
+					var rep MergeReport
+					res, err := MergeAgents(agents(base), agents(ours), agents(theirs), AgentsMergeOptions{}, &rep)
+					if err != nil {
+						t.Fatal(err)
+					}
+					merged, _ := res.Agents["claude"].Profile("p")
+					if got := show(*field(&merged)); got != want {
+						t.Errorf("%s: merge(base=%s, ours=%s, theirs=%s) = %s, want %s", name, show(base), show(ours), show(theirs), got, want)
+					}
+					if got := slices.Contains(rep.Overrode, "agents.claude.profiles.p."+name); got != conflict {
+						t.Errorf("%s: merge(base=%s, ours=%s, theirs=%s) reported override = %v, want %v", name, show(base), show(ours), show(theirs), got, conflict)
+					}
+				}
+			}
+		}
 	}
 }

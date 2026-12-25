@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// policiesState is what Settings > Policies shows of the permission
+// policiesState is what Settings ▸ Permissions shows of the permission
 // policies of the daemon the window talks through: they live in its
 // configuration directory, which need not be on this machine.
 type policiesState struct {
@@ -178,7 +178,9 @@ func policyRules(p *protocol.Policies) []policy.Rule {
 	return rules
 }
 
-func policySettings(m *model) ggui.Widget {
+// permissionSettings is what agents may do without asking: where they ask,
+// the rules answered before they do, and what those decided.
+func permissionSettings(m *model) ggui.Widget {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.followPolicies(m.sessions.conn())
 		return nil
@@ -191,6 +193,7 @@ func policySettings(m *model) ggui.Widget {
 	rPattern := ggui.State("")
 	rAgents := ggui.State("")
 	rMessage := ggui.State("")
+	adding, looking := ggui.State(false), ggui.State(false)
 
 	addRule := func() {
 		var agents []string
@@ -252,14 +255,9 @@ func policySettings(m *model) ggui.Widget {
 			return card(rows...)
 		}
 		list := policyRules(info)
-		rows := []ggui.Widget{
-			widget.Box(widget.Column(
-				widget.Text(T("Permission rules")).Size(13.5).Weight(ggui.WeightSemibold),
-				muted(widget.Text(T("Evaluated before approvals are shown across every agent. Deny rules always take precedence over allow rules.")).Size(12)),
-			).Gap(2).Stretch()).Pad(12, 16),
-		}
+		rows := make([]ggui.Widget, 0, len(list)+1)
 		if len(list) == 0 {
-			rows = append(rows, widget.Box(muted(widget.Text(T("No permission rules configured yet.")).Size(12.5))).Pad(10, 16))
+			rows = append(rows, widget.Box(muted(widget.Text(T("No rules yet. Agents ask you each time.")).Size(12.5))).Pad(14, 16))
 		}
 		for i, item := range list {
 			idx := i
@@ -277,7 +275,8 @@ func policySettings(m *model) ggui.Widget {
 				spec += " · " + strings.Join(r.Agents, ", ")
 			}
 			lines := []ggui.Widget{
-				widget.Text(label).Size(13).Weight(ggui.WeightMedium),
+				widget.Row(widget.Shrinkable(widget.Text(label).Size(13.5).NoWrap().Ellipsis()),
+					badge(pick(r.Action == policy.ActionAllow, T("Allow"), T("Deny")), col)).Gap(8).Align(widget.AlignCenter),
 				muted(widget.Text(spec).Size(12).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()),
 			}
 			// What a deny rule tells the agent.
@@ -285,56 +284,55 @@ func policySettings(m *model) ggui.Widget {
 				lines = append(lines, muted(widget.Text(Tf("Tells the agent: %s", r.Message)).Size(12).NoWrap().Ellipsis()))
 			}
 			rows = append(rows, widget.Box(widget.Row(
-				dot(pick(r.Enabled, col, skin.ExtraMuted)),
-				widget.Box(widget.Text(pick(r.Action == policy.ActionAllow, T("Allow"), T("Deny"))).Size(11).Weight(ggui.WeightMedium).Color(col).NoWrap()).
-					Fill(col.Alpha(0.14)).Radius(6).Pad(2, 7),
-				widget.Expanded(widget.Column(lines...).Gap(2).Stretch()),
-				ui.Button(pick(r.Enabled, T("Disable"), T("Enable")), func(turn ggui.UI) {
+				widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
+				ui.Switch(ggui.Bind(func(ggui.Read) bool { return r.Enabled }, func(turn ggui.UI, on bool) {
 					cur := policyRules(turn.Peek(m.policies.Info))
 					if idx < len(cur) {
-						cur[idx].Enabled = !cur[idx].Enabled
+						cur[idx].Enabled = on
 						m.savePolicyRules(cur, nil)
 					}
-				}).Ghost().Pad(4, 8).Radius(6).Disabled(busy),
+				}), "").Name(Tf("Use rule %s", label)).Disabled(busy),
 				ui.Tooltip(ui.ButtonWith(icon("x"), func(turn ggui.UI) {
 					cur := policyRules(turn.Peek(m.policies.Info))
 					if idx < len(cur) {
 						m.savePolicyRules(slices.Delete(cur, idx, idx+1), nil)
 					}
 				}).Ghost().Pad(6).Radius(6).Name(T("Delete rule")).Disabled(busy), T("Delete rule")),
-			).Gap(8).Align(widget.AlignCenter)).Pad(10, 16))
+			).Gap(8).Align(widget.AlignCenter)).Pad(12, 16))
 		}
-		rows = append(rows, widget.Box(widget.Column(
-			widget.Row(
-				widget.Box(ui.Select(rAction).Options([]string{string(policy.ActionAllow), string(policy.ActionDeny)}).Format(func(v string) string {
-					if v == string(policy.ActionDeny) {
-						return T("Deny")
+		rows = append(rows, foldRow(adding, T("Add a rule"), func() string { return T("Allow or deny a tool by pattern.") }, func() ggui.Widget {
+			return widget.Box(widget.Column(
+				widget.Row(
+					widget.Box(ui.Select(rAction).Options([]string{string(policy.ActionAllow), string(policy.ActionDeny)}).Format(func(v string) string {
+						if v == string(policy.ActionDeny) {
+							return T("Deny")
+						}
+						return T("Allow")
+					}).Name(T("Action"))).Width(110),
+					widget.Box(ui.TextField(rTool).Placeholder("Bash / Edit / *").Name(T("Tool"))).Width(140),
+					widget.Expanded(ui.TextField(rPattern).Placeholder(T("Pattern glob (e.g. git status*, *--force*)")).Name(T("Pattern"))),
+				).Gap(8).Align(widget.AlignCenter),
+				ggui.Reactive(func() ggui.Widget {
+					// What a deny tells the agent; an allow tells it nothing.
+					if signal.Get(rAction) != string(policy.ActionDeny) {
+						return widget.EmptyBox()
 					}
-					return T("Allow")
-				}).Name(T("Action"))).Width(110),
-				widget.Box(ui.TextField(rTool).Placeholder("Bash / Edit / *").Name(T("Tool"))).Width(140),
-				widget.Expanded(ui.TextField(rPattern).Placeholder(T("Pattern glob (e.g. git status*, *--force*)")).Name(T("Pattern"))),
-			).Gap(8).Align(widget.AlignCenter),
-			ggui.Reactive(func() ggui.Widget {
-				// What a deny tells the agent; an allow tells it nothing.
-				if signal.Get(rAction) != string(policy.ActionDeny) {
+					return ui.TextField(rMessage).Placeholder(T("What the agent is told when this rule denies a call (optional)")).Name(T("Deny message"))
+				}),
+				widget.Row(
+					widget.Expanded(ui.TextField(rName).Placeholder(T("Rule name (optional)")).Name(T("Rule name"))),
+					widget.Box(ui.TextField(rAgents).Placeholder(T("Agents (empty = all)")).Name(T("Agents"))).Width(180),
+					ui.Button(pick(busy, T("Saving…"), T("Add rule")), signal.Action(addRule)).Disabled(busy),
+				).Gap(8).Align(widget.AlignCenter),
+				ggui.Reactive(func() ggui.Widget {
+					if e := signal.Get(m.policies.Note); e != "" {
+						return widget.Text(e).Size(12).Color(skin.DotDown)
+					}
 					return widget.EmptyBox()
-				}
-				return ui.TextField(rMessage).Placeholder(T("What the agent is told when this rule denies a call (optional)")).Name(T("Deny message"))
-			}),
-			widget.Row(
-				widget.Expanded(ui.TextField(rName).Placeholder(T("Rule name (optional)")).Name(T("Rule name"))),
-				widget.Box(ui.TextField(rAgents).Placeholder(T("Agents (empty = all)")).Name(T("Agents"))).Width(180),
-				ui.Button(pick(busy, T("Saving…"), T("Add rule")), signal.Action(addRule)).Disabled(busy),
-			).Gap(8).Align(widget.AlignCenter),
-			ggui.Reactive(func() ggui.Widget {
-				if e := signal.Get(m.policies.Note); e != "" {
-					return widget.Text(e).Size(12).Color(skin.DotDown)
-				}
-				return widget.EmptyBox()
-			}),
-		).Gap(8).Stretch()).Pad(12, 16))
-		return card(rows...)
+				}),
+			).Gap(8).Stretch()).Pad(12, 16)
+		}))
+		return widget.Column(card(rows...), footnote(T("Checked before you are asked. Deny always wins."))).Gap(sectionGap).Stretch()
 	})
 
 	auditSection := ggui.Reactive(func() ggui.Widget {
@@ -345,12 +343,8 @@ func policySettings(m *model) ggui.Widget {
 		}
 		shown := list[:min(len(list), 12)]
 		rows := make([]ggui.Widget, 0, len(shown)+2)
-		rows = append(rows, widget.Box(widget.Row(
-			widget.Expanded(widget.Text(T("Policy audit log")).Size(13).Weight(ggui.WeightSemibold)),
-			ui.Button(T("Refresh"), func(ggui.UI) { m.loadPolicies() }).Ghost().Pad(4, 8).Radius(6).Disabled(signal.Get(m.policies.Busy) || signal.Get(m.policies.Loading)),
-		).Align(widget.AlignCenter)).Pad(10, 16))
 		if auditErr != "" {
-			rows = append(rows, widget.Box(warnLine("circle-slash", skin.DiffRemoved, Tf("Could not read the audit log: %s", auditErr))).Pad(0, 16, 10, 16))
+			rows = append(rows, widget.Box(warnLine("circle-slash", skin.DiffRemoved, Tf("Could not read the audit log: %s", auditErr))).Pad(10, 16))
 		}
 		for _, e := range shown {
 			col := pick(e.GetAction() == string(policy.ActionAllow), skin.DotRunning, skin.DotDown)
@@ -362,9 +356,33 @@ func policySettings(m *model) ggui.Widget {
 				muted(widget.Text(ts).Size(11.5).NoWrap()),
 			).Gap(8).Align(widget.AlignCenter)).Pad(8, 16))
 		}
-		return card(rows...)
+		rows = append(rows, widget.Box(ui.Button(T("Refresh"), func(ggui.UI) { m.loadPolicies() }).Outline().
+			Disabled(signal.Get(m.policies.Busy) || signal.Get(m.policies.Loading))).Pad(10, 16))
+		return section(T("History"), card(foldRow(looking, T("Recent decisions"), func() string { return T("What the rules allowed or stopped") },
+			func() ggui.Widget { return ruled(rows...) })))
 	})
 
-	return page(T("Policies"), T("Cross-agent permission rules and the decisions they made."),
-		widget.Column(rulesSection, auditSection).Gap(16).Stretch())
+	return page(
+		section(T("Asking you"), card(
+			prefSwitch(m, T("Ask in this window"), T("Approvals and secrets show here. Off, agents ask in their terminals and cannot ask for secrets."),
+				func(p *prefs) *bool { return &p.ApproveInApp }),
+			row(T("Let agents and paired devices control this window"), T("Such as focusing a session or switching spaces."),
+				ui.Switch(m.remoteControl, "").Name(T("Let agents and paired devices control this window"))),
+		)),
+		section(T("Rules"), rulesSection),
+		auditSection,
+		section(T("Set elsewhere"), card(
+			row(T("Each agent's permission mode"), T("And its sandbox."), settingsLink(m, "agents")),
+			row(T("What agents see in the browser"), "", settingsLink(m, "browser")),
+			row(T("What each plugin may do"), "", settingsLink(m, pluginsSection)),
+			row(T("Which devices may use this computer"), "", settingsLink(m, "devices")),
+		)),
+	)
+}
+
+// settingsLink opens the page that has section id, which it names.
+func settingsLink(m *model, id string) ggui.Widget {
+	page, _ := settingsPageOf(id)
+	return ui.ButtonWith(widget.Row(widget.Text(T(page.label)).Size(13), icon("chevron-right").Size(14).Color(skin.Muted)).Gap(4).Align(widget.AlignCenter),
+		func(ggui.UI) { m.settings.show(id, "") }).Outline().Name(Tf("Open %s", T(page.label)))
 }

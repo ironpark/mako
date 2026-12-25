@@ -104,16 +104,16 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 		t.Fatalf("reloaded SSHHosts = %+v", reloaded.SSHHosts)
 	}
 
-	// Verify Settings ▸ Nodes renders SSH hosts section cleanly.
+	// Verify Settings ▸ Your devices renders SSH hosts section cleanly.
 	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "local", Name: "Mac", Source: "self"},
 		{Id: hosts[0].NodeID(), Name: "dev-gpu", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp, Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}},
 	})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return nodeSettings(m) }, ggui.Sz(840, 600))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return deviceSettings(m) }, ggui.Sz(840, 600))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Add SSH host…")); !ok {
-		t.Fatalf("nodeSettings missing Add SSH host button:\n%s", p.Semantics().String())
+		t.Fatalf("deviceSettings missing Add SSH host button:\n%s", p.Semantics().String())
 	}
 
 	// Verify Host Config modal exposes the Install makod action.
