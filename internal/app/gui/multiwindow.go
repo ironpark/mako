@@ -1557,6 +1557,9 @@ func (m *model) spaceWindowSelectSession(sw *spaceWindowState, id string) {
 		ctx := projectContext(sec)
 		signal.Set(sw.context, ctx)
 		m.ws.contexts[sw.spaceID] = ctx
+	} else if ctx, ok := m.launchContext(sw.spaceID, id); ok {
+		signal.Set(sw.context, ctx)
+		m.ws.contexts[sw.spaceID] = ctx
 	}
 	key := sw.peekLayoutKey()
 	focus := m.activateTabInKey(key, signal.Peek(sw.focusGroup), id)
@@ -1869,7 +1872,8 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		v := signal.Get(st.view)
 		l := m.spaceWindowAgents(st, sw, idx)
 		ids := l.ids()
-		keys := agentSlotKeys(signal.Get(st.slotLabels), ids)
+		launches := m.spaceWindowLaunches(sw)
+		keys := agentSlotKeys(signal.Get(st.slotLabels), slices.Concat(ids, launches))
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
 		activeTab := m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage)
 
@@ -1896,7 +1900,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}),
 		).Gap(4).Align(widget.AlignCenter)).Pad(8, 6, 6, 14)
 
-		if len(ids) == 0 {
+		if len(ids) == 0 && len(launches) == 0 {
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
@@ -1942,6 +1946,11 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			return btn
 		})
+		if len(launches) > 0 {
+			rows = widget.Column(rows, launchRows(m, launches, activeTab, keys, v.Compact, func(id string) {
+				m.spaceWindowSelectSession(sw, id)
+			})).Gap(agentRowGap).Stretch()
+		}
 		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})

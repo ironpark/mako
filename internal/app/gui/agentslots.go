@@ -14,10 +14,10 @@ import (
 )
 
 // The agents by number: ⌘1 through ⌘9 go to the agents the sidebar lists,
-// counted from its top as it is sorted, grouped and filtered, and each row
-// says the shortcut that goes to it. Pressed again, with its agent showing, a
-// number hides the agent: the window goes back to the page of the sidebar's
-// menu it had open last.
+// counted from its top as it is sorted, grouped and filtered, then to the new
+// sessions under them (launchrows.go), and each row says the shortcut that
+// goes to it. Pressed again, with its tab showing, a number hides the tab: the
+// window goes back to the page of the sidebar's menu it had open last.
 
 const (
 	agentSlots      = 9
@@ -106,6 +106,18 @@ func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
 	return m.spaceWindowAgents(st, sw, idx).ids()
 }
 
+// slotTabs are what the main window's numbers go to: the agents its sidebar
+// lists, then the new sessions under them.
+func (m *model) slotTabs() []string {
+	filter := signal.Get(newSidebarState(m).view).Filter
+	return append(m.listedAgents(), m.spaceLaunches(m.spaces().Space, filter)...)
+}
+
+// spaceWindowSlotTabs is slotTabs of Space window sw.
+func (m *model) spaceWindowSlotTabs(sw *spaceWindowState) []string {
+	return append(m.listedSpaceWindowAgents(sw), m.spaceWindowLaunches(sw)...)
+}
+
 // followPages keeps in last the page open last in a window, whose sidebar page
 // is active: it runs under the window's owner.
 func followPages(m *model, active *ggui.StateValue[string], last *string) {
@@ -135,7 +147,7 @@ func (m *model) showsPage(active *ggui.StateValue[string]) bool {
 // goToAgent shows the agent of slot in the main window, ready to type to, or
 // hides it when it is what the window shows.
 func (m *model) goToAgent(slot int) {
-	id, ok := agentAtSlot(signal.Untrack(m.listedAgents), slot)
+	id, ok := agentAtSlot(signal.Untrack(m.slotTabs), slot)
 	if !ok {
 		return
 	}
@@ -150,7 +162,7 @@ func (m *model) goToAgent(slot int) {
 
 // goToAgentInSpaceWindow is goToAgent in Space window sw, by its own list.
 func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot int) {
-	id, ok := agentAtSlot(signal.Untrack(func() []string { return m.listedSpaceWindowAgents(sw) }), slot)
+	id, ok := agentAtSlot(signal.Untrack(func() []string { return m.spaceWindowSlotTabs(sw) }), slot)
 	if !ok {
 		return
 	}
