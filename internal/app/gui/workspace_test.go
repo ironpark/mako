@@ -75,6 +75,57 @@ func TestEachSpaceKeepsItsTabs(t *testing.T) {
 	}
 }
 
+// Each space keeps the project picked in it: moving to a space whose open tab
+// picks its own project, and back, leaves the first's as it was, whether or
+// not a tab of its own could bring it back.
+func TestEachSpaceKeepsItsScope(t *testing.T) {
+	hubKey, idleKey, busyKey := dirKey("n", "/w/hub"), dirKey("n", "/w/idle"), dirKey("n", "/w/busy")
+	setup := func(t *testing.T) (*model, *ggui.Probe) {
+		m, p := workspaceModel(t)
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+			{Id: "hub1", NodeId: "n", Project: "/w/hub"},
+			{Id: "busy1", NodeId: "n", Project: "/w/busy"},
+		})
+		signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+			{ID: "hub", Name: "Hub", Projects: []string{hubKey}},
+			{ID: "work", Name: "Work", Projects: []string{idleKey, busyKey}},
+		}})
+		m.setSpace(1)
+		p.Frame()
+		m.selectSession("hub1")
+		m.setSpace(2)
+		p.Frame()
+		return m, p
+	}
+	awayAndBack := func(m *model, p *ggui.Probe) {
+		m.setSpace(1)
+		p.Frame()
+		if got := m.scopeIn(1); got.Section != hubKey {
+			t.Fatalf("hub shows %+v picked, want %q", got, hubKey)
+		}
+		m.setSpace(2)
+		p.Frame()
+	}
+	t.Run("a project with no tabs", func(t *testing.T) {
+		m, p := setup(t)
+		want := scopeKey{Section: idleKey}
+		m.pickScope(want)
+		awayAndBack(m, p)
+		if got := m.scopeIn(2); got != want {
+			t.Fatalf("back in the space, %+v is picked, want %+v", got, want)
+		}
+	})
+	t.Run("no project, beside an open tab", func(t *testing.T) {
+		m, p := setup(t)
+		m.selectSession("busy1")
+		m.pickScope(scopeKey{Section: busyKey}) // picked again: every agent
+		awayAndBack(m, p)
+		if got := m.scopeIn(2); got != (scopeKey{}) {
+			t.Fatalf("back in the space, %+v is picked, want none", got)
+		}
+	})
+}
+
 // The daemon's workspace is taken up, spaces and panes, but for tabs that
 // cannot come back; taking it up is no edit of the window's.
 func TestTheDaemonsWorkspaceIsTakenUp(t *testing.T) {
