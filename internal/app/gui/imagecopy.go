@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
@@ -105,13 +106,21 @@ func (m *model) copyMediaTo(clip platform.Clipboard, media mdview.Image) {
 		func(data []byte, err error) { m.putCopied(clip, data, err) })
 }
 
+// copiedNoteDuration is how long the note of a copied image stays.
+const copiedNoteDuration = 1500 * time.Millisecond
+
 func (m *model) putCopied(clip platform.Clipboard, data []byte, err error) {
 	if err == nil {
 		err = putImage(clip, data)
 	}
-	if err != nil && m.toaster != nil {
-		m.toast(ui.Toast(T("Could not copy the image"), nodeErr(err)).Destructive())
+	if m.toaster == nil {
+		return
 	}
+	if err != nil {
+		m.toast(ui.Toast(T("Could not copy the image"), nodeErr(err)).Destructive())
+		return
+	}
+	m.toast(ui.Toast(T("Image copied"), "").Duration(copiedNoteDuration))
 }
 
 // mediaPixels are media's pixels, an SVG's text painted in, or nil for

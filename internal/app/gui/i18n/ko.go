@@ -3166,6 +3166,7 @@ var catalogKo = gguii18n.Catalog{
 		// Copying an image.
 		"Copy image":               "이미지 복사",
 		"Could not copy the image": "이미지를 복사하지 못했습니다",
+		"Image copied":             "이미지를 복사했습니다",
 
 		"Check automatically": "자동으로 확인",
 		"Add a device":        "기기 추가",

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
@@ -46,9 +47,10 @@ func copiedImage(t *testing.T, p *ggui.Probe, clip *platform.MemoryClipboard) im
 // and with the shortcut once it is open.
 func TestCopyingAnImageInChat(t *testing.T) {
 	m, _, _ := linkedTestModel(t)
+	m.toaster = newToaster()
 	path := markable(t, "shot.png", 1000, 800)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Stack(chatImages(m, "", []string{path}, nil), imageViewer(m))
+		return widget.Stack(chatImages(m, "", []string{path}, nil), imageViewer(m), m.toaster.Widget())
 	}, ggui.Sz(1280, 900))
 	defer p.Close()
 	p.SetReducedMotion(true)
@@ -76,6 +78,13 @@ func TestCopyingAnImageInChat(t *testing.T) {
 	p.Key("cmd+c")
 	if b := copiedImage(t, p, clip).Bounds(); b.Dx() != 1000 || b.Dy() != 800 {
 		t.Fatalf("the shortcut copied %v", b)
+	}
+	noted := func() bool { _, ok := p.Semantics().Find(ggui.RoleStatus, T("Image copied")); return ok }
+	probeUntil(t, p, "the note of the copy", noted)
+	p.Advance(2 * copiedNoteDuration)
+	p.Settle(time.Second)
+	if noted() {
+		t.Fatal("the note of the copy stayed")
 	}
 }
 
