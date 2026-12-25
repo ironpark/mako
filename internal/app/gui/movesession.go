@@ -75,11 +75,13 @@ func (m *model) moveSession(id string, g sessionGroup) {
 			fail(nodeErr(err))
 			return
 		}
-		from := m.whereabouts().of(s)
+		was := m.whereabouts()
+		from := was.set.spaceID(was.of(s))
 		m.showSwitchedSession(id, res)
 		if now, ok := m.session(id); ok {
 			m.moveTo(o.space, nil, []*protocol.SessionInfo{now})
-			m.moveSessionTab(now, from, m.whereabouts().of(now))
+			cur := m.whereabouts()
+			m.moveSessionTab(now, from, cur.set.spaceID(cur.of(now)))
 		}
 		detail := ""
 		if h := res.GetHandoff(); h != nil {

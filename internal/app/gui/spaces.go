@@ -604,16 +604,18 @@ func (m *model) deleteSpace(i int) (undo func()) {
 		if spaceIndex(signal.Peek(m.Spaces).Spaces, gone.ID) >= 0 {
 			return false
 		}
-		m.updateSpaces(func(spaces []space) []space {
-			sp := gone
-			// Those moved to another space since stay there.
-			sp.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
-				return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Projects, id) })
+		m.movingTabs(m.sessions.peekList(), func() {
+			m.updateSpaces(func(spaces []space) []space {
+				sp := gone
+				// Those moved to another space since stay there.
+				sp.Projects = slices.DeleteFunc(slices.Clone(gone.Projects), func(id string) bool {
+					return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Projects, id) })
+				})
+				sp.Sessions = slices.DeleteFunc(slices.Clone(gone.Sessions), func(key string) bool {
+					return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Sessions, key) })
+				})
+				return slices.Insert(spaces, min(i, len(spaces)), sp)
 			})
-			sp.Sessions = slices.DeleteFunc(slices.Clone(gone.Sessions), func(key string) bool {
-				return slices.ContainsFunc(spaces, func(o space) bool { return slices.Contains(o.Sessions, key) })
-			})
-			return slices.Insert(spaces, min(i, len(spaces)), sp)
 		})
 		return true
 	})

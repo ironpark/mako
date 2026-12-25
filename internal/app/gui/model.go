@@ -822,7 +822,17 @@ func (m *model) startSessionFrom(o origin, f newSession, files outgoing) {
 // session is selected. With no tab left it is shown as showOpened does.
 func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 	tab := o.tab
-	inMain := m.layout.hasTab(tab)
+	inMain := false
+	if tab != "" {
+		if g := m.layout.peekTree().groupOf(tab); g != nil {
+			if m.isPaneDetached(paneRef{Key: m.ws.layoutKey, GroupID: g.ID}) {
+				m.showStartedIn(m.ws.layoutKey, tab, info)
+				m.sessions.deleteLaunch(tab)
+				return
+			}
+			inMain = true
+		}
+	}
 	otherKey := ""
 	if tab != "" && !inMain {
 		otherKey = m.findLayoutOfTab(tab)

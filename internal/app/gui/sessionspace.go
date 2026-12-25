@@ -134,7 +134,7 @@ func (m *model) movingTabs(sessions []*protocol.SessionInfo, edit func()) {
 	now := m.whereaboutsOf(sessions)
 	for _, s := range sessions {
 		if was.keeps(s) || now.keeps(s) {
-			m.moveSessionTab(s, was.of(s), now.of(s))
+			m.moveSessionTab(s, was.set.spaceID(was.of(s)), now.set.spaceID(now.of(s)))
 		}
 	}
 }
@@ -287,17 +287,18 @@ func directSSH(s *protocol.SessionInfo) bool {
 	return config.IsSSHNodeID(s.GetNodeId()) || s.GetCaps()&protocol.CapDirectSSH != 0
 }
 
-// moveSessionTab moves session s's tab, if space from has one, to space to.
-func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to int) {
-	if from == to || from == allSpace {
+// moveSessionTab moves session s's tab, if space from (by ID) has one, to
+// space to (by ID).
+func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to string) {
+	if from == to || from == allSpaceID || from == "" || to == "" {
 		return
 	}
 	set, id := m.spacesNow(), s.GetId()
-	held := m.layoutsOfTab(set.spaceID(from), id)
+	held := m.layoutsOfTab(from, id)
 	if len(held) == 0 {
 		return
 	}
-	m.editLayoutForKey(layoutKey(set.spaceID(to), projectContext(sectionID(set.Projects, s))), func(root *layoutNode) int {
+	m.editLayoutForKey(layoutKey(to, projectContext(sectionID(set.Projects, s))), func(root *layoutNode) int {
 		if root.groupOf(id) == nil {
 			g := root.groups()[0]
 			g.Tabs = append(g.Tabs, id)

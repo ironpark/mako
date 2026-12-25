@@ -861,3 +861,132 @@ func TestMovesBetweenSpacesHold(t *testing.T) {
 		}
 	}
 }
+
+// Undoing the close of a kept session while viewing another space switches to
+// its space and puts its tab there, not in the space the window was showing.
+func TestUndoCloseOfAKeptSessionOpensInItsSpace(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1", "s2")
+	home := dirKey("n1", "/w/home")
+	for _, id := range []string{"s1", "s2"} {
+		if s, ok := m.session(id); ok {
+			s.NodeId, s.Project = "n1", "/w/home"
+		}
+	}
+	signal.Set(m.Spaces, spaceList{
+		NoAll: true,
+		Spaces: []space{
+			{ID: "hub", Projects: []string{home}},
+			{ID: "game", Sessions: []string{shared.SessionKey("n1", "s1")}},
+		},
+	})
+	m.setSpace(2)
+	m.selectSession("s1")
+	killAndWait(t, m, p, "s1")
+
+	m.setSpace(1)
+	m.selectSession("s2")
+	pressUndoClose(p)
+	probeUntil(t, p, "s1 restored", func() bool {
+		_, ok := m.session("s1")
+		return ok && m.layout.peekActiveTab() == "s1"
+	})
+	if got := m.spacesNow().Space; got != 2 {
+		t.Fatalf("active space = %d, want 2 (game)", got)
+	}
+	if got := keySpace(m.ws.layoutKey); got != "game" {
+		t.Fatalf("active layout key = %q, want game", m.ws.layoutKey)
+	}
+	if held := m.layoutsOfTab("hub", "s1"); len(held) != 0 {
+		t.Fatalf("hub still holds s1 tab in %v", held)
+	}
+}
+
+// A launch tab detached from the main window's current layout is replaced in
+// place in its detached pane, deduplicating any early-poll-adopted tab.
+func TestDetachedLaunchOnActiveMainLayoutReplacesInPlace(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	home, other := dirKey("local", "/home"), dirKey("local", "/other")
+	signal.Set(m.Spaces, spaceList{
+		NoAll: true,
+		Spaces: []space{
+			{ID: "hub", Projects: []string{home}},
+			{ID: "game", Projects: []string{other}},
+		},
+	})
+	m.setSpace(2)
+	otherKey := layoutKey("game", projectContext(other))
+	m.showLayout(otherKey)
+
+	m.openNewAt("local", "/home")
+	tab := m.layout.peekActiveTab()
+	m.editLayoutForKey(otherKey, func(root *layoutNode) int {
+		root.split(tab, root.groups()[0].ID, dropRight)
+		return 0
+	})
+	detachedGroup := m.layout.peekTree().groupOf(tab)
+	if detachedGroup == nil {
+		t.Fatal("launch tab missing after split")
+	}
+	detachedRef := paneRef{Key: otherKey, GroupID: detachedGroup.ID}
+	signal.Set(m.layout.DetachedPanes, map[paneRef]bool{detachedRef: true})
+	o := m.originOf(tab)
+
+	// Simulate early poll adoption before Open completes.
+	info := &protocol.SessionInfo{Id: "s-det", NodeId: "local", Project: "/home", Agent: "claude", State: protocol.StateRunning}
+	m.sessions.appendIfMissing(info)
+	m.activateTabInKey(layoutKey("game", projectContext(home)), 0, "s-det")
+
+	m.opened(o, info)
+	m.showStarted(o, info)
+
+	if g := m.peekLayoutForKey(otherKey).groupOf("s-det"); g == nil || g.ID != detachedGroup.ID {
+		t.Fatalf("detached pane lost s-det: group=%v want %d", g, detachedGroup.ID)
+	}
+	if held := m.layoutsOfTab("game", "s-det"); !slices.Equal(held, []string{otherKey}) {
+		t.Fatalf("game layouts holding s-det = %v, want [%s]", held, otherKey)
+	}
+}
+
+// Undoing a space deletion moves fallback tabs of its kept sessions back out
+// of the home space while leaving sessions moved elsewhere untouched.
+func TestUndoDeleteSpaceReconcilesKeptSessionTabs(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	home := dirKey("local", "/home")
+	s1 := &protocol.SessionInfo{Id: "s1", NodeId: "local", Project: "/home", State: protocol.StateRunning}
+	s2 := &protocol.SessionInfo{Id: "s2", NodeId: "local", Project: "/home", State: protocol.StateRunning}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s1, s2})
+	signal.Set(m.Spaces, spaceList{
+		NoAll: true,
+		Spaces: []space{
+			{ID: "game", Sessions: []string{shared.KeyOf(s1), shared.KeyOf(s2)}},
+			{ID: "hub", Projects: []string{home}},
+			{ID: "third"},
+		},
+	})
+	m.setSpace(1)
+	m.selectSession("s1")
+
+	undo := m.deleteSpace(0)
+	// s1 falls back to hub and is opened there; s2 is explicitly moved to third.
+	m.setSpace(1) // now hub
+	m.selectSession("s1")
+	m.moveTo("third", nil, []*protocol.SessionInfo{s2})
+	m.setSpace(2) // third
+	m.selectSession("s2")
+
+	undo()
+	if held := m.layoutsOfTab("hub", "s1"); len(held) != 0 {
+		t.Fatalf("hub kept stale fallback tab for s1 in %v", held)
+	}
+	if held := m.layoutsOfTab("game", "s1"); len(held) != 1 {
+		t.Fatalf("game missing s1 tab: %v", held)
+	}
+	if held := m.layoutsOfTab("third", "s2"); len(held) != 1 {
+		t.Fatalf("third lost s2 tab: %v", held)
+	}
+	if held := m.layoutsOfTab("game", "s2"); len(held) != 0 {
+		t.Fatalf("game unexpectedly took s2 tab: %v", held)
+	}
+}
