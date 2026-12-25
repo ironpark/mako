@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image/color"
@@ -752,6 +753,12 @@ func (m *model) mountCachedBlockStream(target blockStreamTarget, entry *ggui.Sta
 			if ctx.Err() != nil {
 				return
 			}
+			if u.GetGone() && agentBlockSessionID(target.Block) != "" {
+				// Its tab goes with it, rather than say so until the next listing.
+				m.deleteCachedBlockInstance(target.Block, target.Scope, target.CacheInst)
+				m.hideAgentBlock(target.Block, true)
+				return
+			}
 			recordBlockTreeInstance(m, target.Block, target.Scope, target.CacheInst, u.GetTree(), gen)
 			var next blockFeed
 			signal.Update(feed, func(f blockFeed) blockFeed {
@@ -822,7 +829,18 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return m.gitViewerSessionParams(at.SpaceWindow, read.Get(resolved))
 	})
 
+	// held is what the body draws in place of what the plugin last sent,
+	// as a swipe takes it out.
+	held := ggui.State[*protocol.BlockUpdate](nil)
+	var swipe *optionSwipe
 	body := ggui.Component(func(build ggui.Build) ggui.Widget {
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
+			read.Get(feed)
+			if m.post != nil {
+				m.post(swipe.show)
+			}
+			return nil
+		})
 		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			scopeKey := read.Get(resolved)
 			return m.mountCachedBlockStream(blockStreamTarget{
@@ -836,9 +854,9 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		})
 		return ggui.Reactive(func() ggui.Widget {
 			scopeKey := signal.Get(resolved)
-			u := currentUpdate()
+			u := cmp.Or(signal.Get(held), currentUpdate())
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at.SpaceWindow)
+			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at)
 		})
 	})
 
@@ -917,9 +935,32 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return items
 	}
 
+	swipe = newOptionSwipe(m, func() (opts []blockview.Option, picked int) {
+		picked = -1
+		signal.UntrackDo(func() {
+			u := currentUpdate()
+			if !pluginUpdateShowsTree(u) {
+				return
+			}
+			v := blockview.NewTreeView(guiBlockHost{m: m, sw: at.SpaceWindow}, name, signal.Get(resolved), formOf(), u.GetTree())
+			v.SetPlugin(origin.plugin)
+			v.SetInstance(viewerInst)
+			opts, picked = v.Options(u.GetTree())
+		})
+		return opts, picked
+	}, func(on bool) {
+		signal.UntrackDo(func() {
+			if on {
+				signal.Set(held, currentUpdate())
+			} else {
+				signal.Set(held, nil)
+			}
+		})
+	})
+
 	return blockView{
-		Body:           body,
-		Tools:          tools,
+		Body:           swipe.body(body),
+		Tools:          swipe.area(tools),
 		Accessory:      accessory,
 		Menu:           menu,
 		hasTools:       hasTools,
@@ -1388,10 +1429,10 @@ func blockBodyContent(m *model, name string, origin blockOrigin, st blockScopeSt
 }
 
 func blockBodyContentInstance(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool) ggui.Widget {
-	return blockBodyContentIn(m, name, instance, origin, st, u, form, liftTB, nil)
+	return blockBodyContentIn(m, name, instance, origin, st, u, form, liftTB, blockPlace{})
 }
 
-func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool, sw *spaceWindowState) ggui.Widget {
+func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool, at blockPlace) ggui.Widget {
 	if origin.plugin != "" && isScoped(st.BlockScope) && st.Key == "" {
 		return emptyScopeCard(m, name, st)
 	}
@@ -1433,7 +1474,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 				lifted = true
 			}
 		}
-		v := blockview.NewTreeView(guiBlockHost{m: m, sw: sw}, name, st.Key, form, tree)
+		v := blockview.NewTreeView(guiBlockHost{m: m, sw: at.SpaceWindow, panel: !at.Center}, name, st.Key, form, tree)
 		v.SetPlugin(origin.plugin)
 		v.SetInstance(instance)
 		v.SetAnimate(true)
@@ -1515,8 +1556,9 @@ func pluginAsks(m *model, p *protocol.PluginInfo) ggui.Widget {
 
 type guiBlockHost struct {
 	blockview.Base
-	m  *model
-	sw *spaceWindowState
+	m     *model
+	sw    *spaceWindowState
+	panel bool // the block stands in a panel of the layout
 }
 
 var _ blockview.Host = guiBlockHost{}
@@ -1577,7 +1619,20 @@ func (h guiBlockHost) BrowserWidget(block, nodeID, rawURL, tabID, variant string
 	if h.m == nil {
 		return h.Base.BrowserWidget(block, nodeID, rawURL, tabID, variant, height)
 	}
-	return h.m.renderBlockBrowser(block, nodeID, rawURL, tabID, variant, height)
+	browser := func() ggui.Widget { return h.m.renderBlockBrowser(block, nodeID, rawURL, tabID, variant, height) }
+	if !h.panel || h.sw != nil {
+		return browser()
+	}
+	// A block's web view is one native view, which cannot be drawn in two
+	// places: while the block is open as the sidebar page or the page's
+	// aside, that has it.
+	onPage := ggui.Derived(func(ggui.Read) bool { return onSidebarPage(h.m, block) })
+	return ggui.View(onPage, func(onPage bool) ggui.Widget {
+		if !onPage {
+			return browser()
+		}
+		return webViewElsewhere(height, h.m.clearSidebarPage)
+	})
 }
 
 func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {
