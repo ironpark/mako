@@ -148,6 +148,17 @@ func (c *chromeState) setScope(s sidebarScope) {
 	})
 }
 
+// moveScopes gives the scope picked in each space the section now maps its
+// own to, as projects merge or are keyed anew.
+func (c *chromeState) moveScopes(now func(section string) string) {
+	for space, k := range signal.Peek(c.scopes) {
+		if k.Section != "" {
+			k.Section = now(k.Section)
+			c.setScope(sidebarScope{Space: space, scopeKey: k})
+		}
+	}
+}
+
 func (c *chromeState) peekScope() sidebarScope { return signal.Peek(c.Scope) }
 
 // withPickingScope runs fn while pickingScope is suppressed, then records the

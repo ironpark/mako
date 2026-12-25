@@ -381,6 +381,7 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{dir}; return p })
 	m.ws.contexts[allSpaceID] = projectContext(dirKey("n1", "/src/api"))
 	m.ws.contexts["w1"] = projectContext(dirKey("n1", "/gone"))
+	m.pickContexts()
 	merged := project{ID: "pj", Name: "both", Roots: []projectRoot{
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/api"}}},
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/web"}}},
@@ -394,6 +395,9 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	m.takeWorkspace(&protocol.Workspace{State: stateOf(t, doc)})
 	if got := m.ws.contexts[allSpaceID]; got != projectContext("pj") {
 		t.Fatalf("the context followed to %q", got)
+	}
+	if got := m.chrome.scopeOf(allSpaceID); got != (scopeKey{Section: "pj"}) {
+		t.Fatalf("the project picked followed to %+v", got)
 	}
 	if got := m.ws.contexts["w1"]; got != "" {
 		t.Fatalf("a context of nothing is %q", got)
