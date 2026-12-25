@@ -40,7 +40,7 @@ type sidebarScope struct {
 	scopeKey
 }
 
-// scopeSync records the last (space, tab) synced to the sidebar's active project.
+// scopeSync is a tab to sync the sidebar's active project to, in its space.
 type scopeSync struct {
 	space string
 	tab   string
@@ -130,11 +130,7 @@ func (k scopeKey) holds(in scopeKey) bool {
 // scopeIn is the scope picked for space i, zero when none was picked
 // there.
 func (m *model) scopeIn(i int) scopeKey {
-	s := m.chrome.scope()
-	if s.Space != m.spaces().spaceID(i) {
-		return scopeKey{}
-	}
-	return s.scopeKey
+	return m.chrome.scopeOf(m.spaces().spaceID(i))
 }
 
 // pickScope scopes the agents to k in the space shown, and shows the
@@ -156,7 +152,7 @@ func (m *model) setScope(k scopeKey) {
 	m.clearSidebarPage()
 	m.chrome.withPickingScope(func() {
 		p := m.spacesNow()
-		signal.Set(m.chrome.Scope, sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
+		m.chrome.setScope(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
 		if k.Section != "" {
 			m.showProjectTabs(k.Section)
 			m.activateScopedSession(k)

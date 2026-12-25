@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
@@ -33,10 +34,11 @@ type chromeState struct {
 	AgentsSplit   *ggui.StateValue[float64] // agents panel's agents over messages split
 
 	// Sidebar project/folder scope and scroll reveal state (see sidebartree.go).
-	Scope         *ggui.StateValue[sidebarScope]
-	pickingScope  bool             // true inside setScope so syncing tabs to a sidebar pick doesn't bounce back
-	lastScopeSync scopeSync        // last (space, tab) synced to Scope
-	revealedScope map[int]scopeKey // last scope each space's project tree scrolled into view
+	scopes        *ggui.StateValue[map[string]scopeKey] // scope picked in each space, by the space's ID
+	Scope         *ggui.DerivedValue[sidebarScope]      // that of the space shown; set by newModel
+	pickingScope  bool                                  // true inside setScope so syncing tabs to a sidebar pick doesn't bounce back
+	syncedTab     map[string]string                     // last tab synced to each space's scope, by the space's ID
+	revealedScope map[int]scopeKey                      // last scope each space's project tree scrolled into view
 
 	// Reactive chrome dimensions scaled by Prefs.UIScale and backdrop sizes.
 	uiScale      *ggui.DerivedValue[float64]
@@ -67,7 +69,8 @@ func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float6
 		SidebarSplit:         ggui.State(initialSidebarSplit),
 		DetailTab:            ggui.State(""),
 		AgentsSplit:          ggui.State(0.4),
-		Scope:                ggui.State(sidebarScope{}),
+		scopes:               ggui.State(map[string]scopeKey{}),
+		syncedTab:            map[string]string{},
 		revealedScope:        map[int]scopeKey{},
 		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
 	}
@@ -131,6 +134,32 @@ func (c *chromeState) showDetails() {
 
 func (c *chromeState) scope() sidebarScope { return signal.Get(c.Scope) }
 
+// scopeOf is the scope picked in the space of ID space, shown or not.
+func (c *chromeState) scopeOf(space string) scopeKey { return signal.Get(c.scopes)[space] }
+
+// setScope picks s in its space, leaving those of the others as they are.
+func (c *chromeState) setScope(s sidebarScope) {
+	if signal.Peek(c.scopes)[s.Space] == s.scopeKey {
+		return
+	}
+	signal.Update(c.scopes, func(scopes map[string]scopeKey) map[string]scopeKey {
+		scopes = maps.Clone(scopes)
+		scopes[s.Space] = s.scopeKey
+		return scopes
+	})
+}
+
+// moveScopes gives the scope picked in each space the section now maps its
+// own to, as projects merge or are keyed anew.
+func (c *chromeState) moveScopes(now func(section string) string) {
+	for space, k := range signal.Peek(c.scopes) {
+		if k.Section != "" {
+			k.Section = now(k.Section)
+			c.setScope(sidebarScope{Space: space, scopeKey: k})
+		}
+	}
+}
+
 func (c *chromeState) peekScope() sidebarScope { return signal.Peek(c.Scope) }
 
 // withPickingScope runs fn while pickingScope is suppressed, then records the
@@ -139,20 +168,19 @@ func (c *chromeState) withPickingScope(fn func(), after func() scopeSync) {
 	c.pickingScope = true
 	defer func() {
 		c.pickingScope = false
-		c.lastScopeSync = after()
+		sync := after()
+		c.syncedTab[sync.space] = sync.tab
 	}()
 	fn()
 }
 
 func (c *chromeState) shouldSyncScope(syncKey scopeSync, force bool) bool {
-	return !c.pickingScope && (force || c.lastScopeSync != syncKey)
+	return !c.pickingScope && (force || c.syncedTab[syncKey.space] != syncKey.tab)
 }
 
 func (c *chromeState) markScopeSynced(syncKey scopeSync, want sidebarScope) {
-	c.lastScopeSync = syncKey
-	if signal.Peek(c.Scope) != want {
-		signal.Set(c.Scope, want)
-	}
+	c.syncedTab[syncKey.space] = syncKey.tab
+	c.setScope(want)
 }
 
 func (c *chromeState) claimRevealScope(space int, scope scopeKey) bool {
