@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -110,7 +111,12 @@ func TestMoveSessionHandsOff(t *testing.T) {
 	waitConversation(t, s)
 	from := s.Info().GetProject()
 	to := t.TempDir()
-	d.config().Agents["codex"] = d.config().Agents["claude"]
+	command, root := fakeAgent(t, "codex")
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.Agents["codex"] = agentspec.Agent{Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "codex", "MAKO_FAKE_ROOT": root, "CODEX_HOME": root}}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	res, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: id, Agent: "codex", Project: to})
 	if err != nil {
 		t.Fatal(err)
