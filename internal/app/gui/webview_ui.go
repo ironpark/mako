@@ -425,6 +425,7 @@ func (m *model) ensurePanelBrowserTab(scopeKey string, root fileRoot) *webTab {
 	}
 	wt.Ctrl = ggui.NewWebViewController(m.makeWebViewConfig(wt, webTabNormal, nodeID, srv))
 	m.web.panelTabs[scopeKey] = wt
+	m.watchPageFocus(wt)
 	return wt
 }
 

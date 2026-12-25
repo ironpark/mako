@@ -126,10 +126,11 @@ func (m *model) requeueClosed(c *closedSession, err error) {
 }
 
 // takesUndoClose reports whether the shortcut acts now. It does only while
-// there is a session to bring back, and not over a web page or an open
-// image, whose own undo would bring the session back as well.
+// there is a session to bring back, and not over a web page, in a web page
+// with the keyboard beside the panes, as a plugin's, or over an open image:
+// their own undo would bring the session back as well.
 func (m *model) takesUndoClose() bool {
-	return len(m.sessions.closed) > 0 && !isWebTab(m.layout.peekActiveTab()) && signal.Peek(m.files.Viewer) == nil
+	return len(m.sessions.closed) > 0 && !isWebTab(m.layout.peekActiveTab()) && !m.web.panelHasKeys() && signal.Peek(m.files.Viewer) == nil
 }
 
 const (

@@ -209,6 +209,7 @@ func setup(m *model) {
 		m.syncClientActionsState()
 	})
 	signal.Watch(m.remoteControl, func(bool) { m.syncClientActionsState() })
+	m.web.scope = ggui.CurrentScope()
 	signal.Watch(m.layout.Selected, func(id string) {
 		m.syncClientActionsState()
 		if isWebTab(id) {

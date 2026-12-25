@@ -870,6 +870,7 @@ func (m *model) ensureBlockBrowserTab(key, block, sessionID, rawURL string) *web
 	}
 	wt.Ctrl = ggui.NewWebViewController(m.makeWebViewConfig(wt, webTabAgentVerify, originNode, srv))
 	m.web.blockTabs[key] = wt
+	m.watchPageFocus(wt)
 	return wt
 }
 
