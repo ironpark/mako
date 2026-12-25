@@ -24,6 +24,7 @@ type chromeState struct {
 	preferDetails *ggui.StateValue[bool]
 	SidebarOpen   *ggui.StateValue[bool]
 	SidebarPage   *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" / "builtin:inbox"
+	lastPage      string                   // the SidebarPage open last, "" for none yet
 	DetailsOpen   *ggui.StateValue[bool]
 	DetailsWidth  *ggui.StateValue[float64] // right panel width following edge drag
 	SidebarWidth  *ggui.StateValue[float64] // left sidebar width following edge drag

@@ -54,6 +54,7 @@ type spaceWindowState struct {
 	sidebarSplit *ggui.StateValue[float64]
 	win          *ggui.Window
 	toaster      *toaster // notices over this window, such as a file trusted
+	lastPage     string   // the sidebarPage open last, "" for none yet
 }
 
 // paneWindow is a detached pane's OS window and the notices shown over it.
@@ -1599,6 +1600,7 @@ func (m *model) peekSpaceWindowActiveTab(sw *spaceWindowState) string {
 // Space window views ---------------------------------------------------------
 
 func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
+	followPages(m, sw.sidebarPage, &sw.lastPage)
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return m.themed(ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
