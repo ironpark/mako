@@ -2,8 +2,11 @@ package gui
 
 import (
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/keymap"
@@ -13,7 +16,8 @@ import (
 // The agents by number: ⌘1 through ⌘9 go to the agents the sidebar lists,
 // counted from its top as it is sorted, grouped and filtered, then to the new
 // sessions under them (launchrows.go), and each row says the shortcut that
-// goes to it.
+// goes to it. Pressed again, with its tab showing, a number hides the tab: the
+// window goes back to the page of the sidebar's menu it had open last.
 
 const (
 	agentSlots      = 9
@@ -114,20 +118,58 @@ func (m *model) spaceWindowSlotTabs(sw *spaceWindowState) []string {
 	return append(m.listedSpaceWindowAgents(sw), m.spaceWindowLaunches(sw)...)
 }
 
-// goToAgent shows the agent of slot in the main window, ready to type to.
-func (m *model) goToAgent(slot int) {
-	ids := signal.Untrack(m.slotTabs)
-	if id, ok := agentAtSlot(ids, slot); ok {
-		m.selectSession(id)
-		m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+// followPages keeps in last the page open last in a window, whose sidebar page
+// is active: it runs under the window's owner.
+func followPages(m *model, active *ggui.StateValue[string], last *string) {
+	signal.Watch(activeSidebarPageDerived(m, active), func(page string) {
+		if page != "" {
+			*last = page
+		}
+	})
+}
+
+// pageBehind is the page an agent hidden gives way to: last, the one open
+// last in its window, or the menu's first when there is none.
+func (m *model) pageBehind(last string) string {
+	pages := signal.Peek(sidebarOrder(m))
+	if slices.Contains(pages, last) {
+		return last
 	}
+	return pages[0]
+}
+
+// showsPage reports, without subscribing, whether active, a window's sidebar
+// page, covers its panes.
+func (m *model) showsPage(active *ggui.StateValue[string]) bool {
+	return signal.Peek(activeSidebarPageDerived(m, active)) != ""
+}
+
+// goToAgent shows the agent of slot in the main window, ready to type to, or
+// hides it when it is what the window shows.
+func (m *model) goToAgent(slot int) {
+	id, ok := agentAtSlot(signal.Untrack(m.slotTabs), slot)
+	if !ok {
+		return
+	}
+	if m.settings.onWorkspace() && !m.showsPage(m.chrome.SidebarPage) && m.layout.peekActiveTab() == id {
+		m.openSidebarPage(m.pageBehind(m.chrome.lastPage))
+		return
+	}
+	m.settings.leaveSettings()
+	m.selectSession(id)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 }
 
 // goToAgentInSpaceWindow is goToAgent in Space window sw, by its own list.
 func (m *model) goToAgentInSpaceWindow(owner string, sw *spaceWindowState, slot int) {
-	ids := signal.Untrack(func() []string { return m.spaceWindowSlotTabs(sw) })
-	if id, ok := agentAtSlot(ids, slot); ok {
-		m.spaceWindowSelectSession(sw, id)
-		m.requestPaneKeyboardFocus(owner, sw.peekLayoutKey(), signal.Peek(sw.focusGroup))
+	id, ok := agentAtSlot(signal.Untrack(func() []string { return m.spaceWindowSlotTabs(sw) }), slot)
+	if !ok {
+		return
 	}
+	if !m.showsPage(sw.sidebarPage) && m.peekSpaceWindowActiveTab(sw) == id {
+		signal.Set(sw.sidebarPage, m.pageBehind(sw.lastPage))
+		return
+	}
+	m.spaceWindowSelectSession(sw, id)
+	m.requestPaneKeyboardFocus(owner, sw.peekLayoutKey(), signal.Peek(sw.focusGroup))
 }

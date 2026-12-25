@@ -456,7 +456,7 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
-	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
+	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.tabInView(m.layout.activeTab(), m.chrome.SidebarPage)
 	looks := m.spaces().Looks
 	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }

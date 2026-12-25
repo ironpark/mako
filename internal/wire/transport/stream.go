@@ -25,19 +25,17 @@ type Stream struct {
 	io.ReadWriteCloser
 	// wmu is held while a frame is packed and written. Close never takes
 	// it: closing the connection is what unblocks a write stuck on it.
-	wmu        sync.Mutex
-	mu         sync.Mutex // guards closed, packer, and onClose
-	closed     bool
-	pack       bool             // frames that compress well go compressed
-	packer     *protocol.Packer // frames go packed as one stream, once asked
-	onClose    []func()
-	hailed     atomic.Bool // a hello was sent whose welcome is not read yet
-	closeOnce  sync.Once
-	closeErr   error
-	peekMu     sync.Mutex
-	peeked     bool
-	peekByte   byte
-	peekClosed bool
+	wmu       sync.Mutex
+	mu        sync.Mutex // guards closed, packer, onClose, and the peeked byte
+	closed    bool
+	pack      bool             // frames that compress well go compressed
+	packer    *protocol.Packer // frames go packed as one stream, once asked
+	onClose   []func()
+	hailed    atomic.Bool // a hello was sent whose welcome is not read yet
+	closeOnce sync.Once
+	closeErr  error
+	peeked    bool
+	peekByte  byte
 }
 
 // NewStream carries frames over rw.
@@ -48,22 +46,22 @@ func (s *Stream) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	s.peekMu.Lock()
-	if s.peeked && !s.peekClosed {
+	s.mu.Lock()
+	if s.peeked {
 		p[0] = s.peekByte
 		s.peeked = false
-		s.peekMu.Unlock()
+		s.mu.Unlock()
 		return 1, nil
 	}
-	s.peekMu.Unlock()
+	s.mu.Unlock()
 	return s.ReadWriteCloser.Read(p)
 }
 
 // PushBackByte pushes a single peeked byte back so the next Read consumes it first.
 func (s *Stream) PushBackByte(b byte) error {
-	s.peekMu.Lock()
-	defer s.peekMu.Unlock()
-	if s.peekClosed {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
 		return io.ErrClosedPipe
 	}
 	if s.peeked {
@@ -109,12 +107,9 @@ func (s *Stream) addOnClose(fn func()) {
 }
 
 func (s *Stream) closeCodecs() ([]func(), error) {
-	s.peekMu.Lock()
-	s.peeked = false
-	s.peekClosed = true
-	s.peekMu.Unlock()
 	s.mu.Lock()
 	s.closed = true
+	s.peeked = false
 	p := s.packer
 	s.packer = nil
 	hooks := s.onClose

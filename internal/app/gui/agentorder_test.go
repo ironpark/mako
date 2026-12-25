@@ -65,6 +65,8 @@ func TestAgentsDragIntoOrderWithTheirTabs(t *testing.T) {
 	if got := tabs(); !slices.Equal(got, []string{cat, ant, bee}) {
 		t.Fatalf("tabs %v", got)
 	}
+	m.selectSession(bee) // the number of the agent showing would hide it
+	p.Frame()
 	for i, want := range []string{cat, ant, bee} {
 		p.Key([]string{"cmd+1", "cmd+2", "cmd+3"}[i])
 		p.Frame()

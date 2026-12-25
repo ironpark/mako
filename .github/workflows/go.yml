@@ -18,12 +18,31 @@ jobs:
   # workflow, on the tag: its push to main skips the checks here. Push the
   # branch and the tag together (git push --atomic origin main vX.Y.Z) so the
   # tag is there when this looks. If the look fails, the checks run.
-  release-tag:
+  #
+  # A pull request runs only what its files can affect (.github/ci-scope.sh).
+  # A push to main runs everything, so what a scope missed shows there.
+  scope:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       tagged: ${{ steps.find.outputs.tagged }}
+      code: ${{ steps.files.outputs.code || 'true' }}
+      race: ${{ steps.files.outputs.race || 'true' }}
+      packages: ${{ steps.files.outputs.packages || './...' }}
     steps:
+      # A pull request is checked out as its merge into the base, whose first
+      # parent is the base.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          .github/ci-scope.sh < "$RUNNER_TEMP/files" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
       - id: find
         env:
           EVENT: ${{ github.event_name }}
@@ -45,8 +64,8 @@ jobs:
   # lint, cross and test were one job that ran each step in turn and reached
   # its 25-minute limit; split, they run side by side.
   lint:
-    needs: release-tag
-    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -65,6 +84,9 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+      - name: Test which checks a pull request runs
+        run: .github/ci-scope_test.sh
 
       - name: Vet and build root packages
         env:
@@ -95,8 +117,8 @@ jobs:
       - run: buf lint
 
   cross:
-    needs: release-tag
-    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -119,8 +141,8 @@ jobs:
           GOOS=windows go build ./cmd/...
 
   test:
-    needs: release-tag
-    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages != 'none' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -135,17 +157,19 @@ jobs:
       - name: Test root packages
         env:
           CGO_ENABLED: '0'
+          TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
         run: bash .github/test-root.sh -count=1
 
       - name: Test mobile module
+        if: ${{ needs.scope.outputs.race != 'false' }}
         working-directory: app/mobile
         env:
           GOWORK: off
         run: go test -count=1 ./...
 
   race:
-    needs: release-tag
-    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.race != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
