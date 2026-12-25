@@ -39,7 +39,7 @@ internal class FakeProjectFiles : ProjectFiles {
     override suspend fun search(root: String, query: String, names: Boolean): SearchResult =
         if (names) SearchResult.newBuilder().addFiles("src/main.go").addFiles("README.md").build()
         else SearchResult.newBuilder().addMatches(SearchMatch.newBuilder().setPath("src/main.go").setLine(25).setText("target match")).build()
-    override suspend fun changes(root: String): GitChanges = GitChanges.newBuilder().setRoot("/work").setBranch("main")
+    override suspend fun changes(root: String, worktrees: Boolean): GitChanges = GitChanges.newBuilder().setRoot("/work").setBranch("main")
         .addFiles(GitFile.newBuilder().setPath("app/src/main.go").setFrom("app/src/old.go").setStatus("renamed").setAdded(2).setRemoved(1)).build()
     override suspend fun diff(root: String, path: String, from: String): Diff {
         diffRequest = Triple(root, path, from)

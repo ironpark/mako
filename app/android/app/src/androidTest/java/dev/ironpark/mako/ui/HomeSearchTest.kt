@@ -23,7 +23,7 @@ class HomeSearchTest {
         var opened: Pair<String, String?>? = null
         compose.setContent {
             MakoTheme {
-                HomeSearch(context.mako.mesh, emptyList(), projects, {}) { project, id -> opened = project.key to id }
+                HomeSearch(context.mako.mesh, emptyList(), projects, onClose = {}, onProject = { project, id -> opened = project.key to id })
             }
         }
         val field = compose.onNode(hasSetTextAction())
