@@ -189,13 +189,11 @@ func TestASessionKeepsTheSpaceItWasAskedForIn(t *testing.T) {
 // Every contestant of a race is kept in the space it was started in, the
 // first too, which takes the tab's place.
 func TestARaceKeepsTheSpaceItWasStartedIn(t *testing.T) {
-	n := 0
 	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		if env.Type() != protocol.TypeOpenSession {
 			return false
 		}
 		req, _ := protocol.Body[*protocol.OpenSession](env)
-		n++
 		return s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
 			Id: "race-" + req.GetAgent(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), State: protocol.StateRunning,
 		}) == nil
@@ -313,6 +311,105 @@ func TestSubagentsOutliveTheKeptSession(t *testing.T) {
 	poll(live)
 	if got := m.spacesNow().Spaces[1].Sessions; len(got) != 0 {
 		t.Fatalf("still keeps %q", got)
+	}
+}
+
+// A kept session that is gone is let go of only once each of those it
+// spawned is listed, or gone for good too: whichever is missing meanwhile,
+// ended in turn or on a node out of reach, all stay in its space.
+func TestAKeptSessionWaitsForThoseItSpawned(t *testing.T) {
+	type poll struct {
+		at     time.Duration
+		listed string // IDs
+		live   string // nodes
+		kept   string // IDs, after it
+	}
+	const s = time.Second
+	for name, tc := range map[string]struct {
+		sessions []string // "id@node<parent"
+		polls    []poll
+	}{
+		"one between ends later": {[]string{"lead@a", "sub@a<lead", "deep@a<sub"}, []poll{
+			{0, "sub deep", "a", "lead"},
+			{20 * s, "deep", "a", "lead"},
+			{31 * s, "deep", "a", "lead"},
+			{51 * s, "deep", "a", "deep"},
+			{90 * s, "deep", "a", "deep"},
+		}},
+		"one between comes back": {[]string{"lead@a", "sub@a<lead", "deep@a<sub"}, []poll{
+			{0, "sub deep", "a", "lead"},
+			{20 * s, "deep", "a", "lead"},
+			{31 * s, "deep", "a", "lead"},
+			{40 * s, "sub deep", "a", "sub"},
+		}},
+		"a child's node is out of reach": {[]string{"lead@a", "far@b<lead"}, []poll{
+			{0, "", "a", "lead"},
+			{31 * s, "", "a", "lead"},
+			{3600 * s, "", "a", "lead"},
+			{3601 * s, "far", "a b", "far"},
+		}},
+		"a grandchild's node is out of reach": {[]string{"lead@a", "sub@a<lead", "far@b<sub"}, []poll{
+			{0, "", "a", "lead"},
+			{3600 * s, "", "a", "lead"},
+			{3601 * s, "far", "a b", "far"},
+		}},
+		"a child's node comes back without it": {[]string{"lead@a", "far@b<lead"}, []poll{
+			{0, "", "a", "lead"},
+			{60 * s, "", "a", "lead"},
+			{61 * s, "", "a b", "lead"},
+			{92 * s, "", "a b", ""},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := hubAndGame(t)
+			byID := map[string]*protocol.SessionInfo{}
+			var all []*protocol.SessionInfo
+			for _, spec := range tc.sessions {
+				spec, parent, _ := strings.Cut(spec, "<")
+				id, node, _ := strings.Cut(spec, "@")
+				byID[id] = &protocol.SessionInfo{Id: id, NodeId: node, Agent: "claude", Project: "/w", State: protocol.StateRunning, ParentSessionId: parent}
+				if parent != "" {
+					byID[id].ParentNodeId = byID[parent].GetNodeId()
+				}
+				all = append(all, byID[id])
+			}
+			signal.Set(m.sessions.Sessions, all)
+			start := time.Now()
+			m.dropLeftoverTabs(all, map[string]bool{"a": true, "b": true}, start)
+			m.keepFor(t, "game", "lead")
+			for _, p := range tc.polls {
+				var list []*protocol.SessionInfo
+				for _, id := range strings.Fields(p.listed) {
+					list = append(list, byID[id])
+				}
+				live := map[string]bool{}
+				for _, node := range strings.Fields(p.live) {
+					live[node] = true
+				}
+				signal.Set(m.sessions.Sessions, list)
+				m.dropLeftoverTabs(list, live, start.Add(p.at))
+				m.tidyKeptSessions(list, live, start.Add(p.at))
+				var want []string
+				for _, id := range strings.Fields(p.kept) {
+					want = append(want, shared.KeyOf(byID[id]))
+				}
+				if got := m.spacesNow().Spaces[1].Sessions; !slices.Equal(got, want) {
+					t.Fatalf("at %v game keeps %q, want %q", p.at, got, want)
+				}
+				ids := strings.Fields(p.listed)
+				slices.Sort(ids)
+				wantListed(t, fmt.Sprint("at ", p.at), m, 2, ids...)
+			}
+			// What is gone for good is not remembered either.
+			signal.Set(m.sessions.Sessions, nil)
+			for _, at := range []time.Duration{2 * time.Hour, 3 * time.Hour, 4 * time.Hour} {
+				m.dropLeftoverTabs(nil, map[string]bool{"a": true, "b": true}, start.Add(at))
+				m.tidyKeptSessions(nil, map[string]bool{"a": true, "b": true}, start.Add(at))
+			}
+			if n := len(m.sessions.subagentParents); n != 0 || len(m.spacesNow().Spaces[1].Sessions) != 0 {
+				t.Errorf("%d parents remembered, game keeps %q", n, m.spacesNow().Spaces[1].Sessions)
+			}
+		})
 	}
 }
 
@@ -458,6 +555,59 @@ func TestAProjectTakesInTheSessionsKeptWhereItArrives(t *testing.T) {
 	wantListed(t, "moved on after a sync", m, 3, "lead", "other")
 }
 
+// Undoing the move of a section leaves a session of it moved since where it
+// went, and puts back one that was not.
+func TestUndoLeavesASessionMovedSince(t *testing.T) {
+	m := hubAndGame(t, "s", "stays", "other")
+	m.keepFor(t, "game", "s", "stays")
+	before := m.spacesNow().Spaces
+	m.moveSections("game", "me", homeSection)
+	undo := m.undoMove(before, []string{homeSection})
+	m.keepFor(t, "third", "s")
+	undo()
+	wantListed(t, "undone", m, 1, "other")
+	wantListed(t, "undone", m, 2, "stays")
+	wantListed(t, "undone", m, 3, "s")
+}
+
+// The tabs of those a kept session spawned go with it to another space, and
+// back with the undo.
+func TestTabsMoveWithTheSessionThatSpawnedThem(t *testing.T) {
+	m := hubAndGame(t, "lead", "sub<lead", "deep<sub", "other")
+	for _, id := range []string{"lead", "sub", "deep", "other"} {
+		m.selectSession(id)
+	}
+	want := func(when, space string) {
+		t.Helper()
+		for _, id := range []string{"lead", "sub", "deep"} {
+			if got := spacesOfTab(m, id); !slices.Equal(got, []string{space}) {
+				t.Errorf("%s: %s has tabs in %v, want %s alone", when, id, got, space)
+			}
+		}
+		if got := spacesOfTab(m, "other"); !slices.Equal(got, []string{"hub"}) {
+			t.Errorf("%s: other has tabs in %v", when, got)
+		}
+	}
+	m.keepFor(t, "game", "lead")
+	want("kept", "game")
+	before := m.spacesNow().Spaces
+	m.keepFor(t, "third", "lead")
+	undo := m.undoMove(before, nil)
+	want("moved on", "third")
+	undo()
+	want("undone", "game")
+}
+
+// spacesOfTab are the spaces of the layouts that have tab id, one for each.
+func spacesOfTab(m *model, id string) (in []string) {
+	for _, key := range append(keysOf(m.ws.layouts), m.ws.layoutKey) {
+		if m.peekLayoutForKey(key).groupOf(id) != nil {
+			in = append(in, keySpace(key))
+		}
+	}
+	return in
+}
+
 // Undoing a change of the projects, or the deletion of a space, leaves the
 // sessions kept since then where they are.
 func TestUndoLeavesSessionsKeptSince(t *testing.T) {
@@ -512,15 +662,86 @@ func TestATabOpenedEarlyMovesWithItsSession(t *testing.T) {
 		}
 		m.opened(origin{space: "game", shown: "game"}, s)
 		m.showOpened(origin{space: "game", shown: "game"}, s)
-		var in []string
-		for _, key := range append(keysOf(m.ws.layouts), m.ws.layoutKey) {
-			if m.peekLayoutForKey(key).groupOf("s") != nil {
-				in = append(in, keySpace(key))
-			}
-		}
-		if !slices.Equal(in, []string{"game"}) {
+		if in := spacesOfTab(m, "s"); !slices.Equal(in, []string{"game"}) {
 			t.Errorf("with space %d shown, tabs in %v, want game alone", shown, in)
 		}
+	}
+}
+
+// A session started in a tab among another project's has the one tab once it
+// has started, though a poll found it first and wherever its tab was: with
+// its own project's, or in the pane it was asked for in, if that is in a
+// window of its own.
+func TestASessionStartedAmongAnotherProjectsTabsHasOneTab(t *testing.T) {
+	for _, where := range []string{"main", "space", "pane"} {
+		t.Run(where, func(t *testing.T) {
+			m := hubAndGame(t)
+			elsewhere := &protocol.SessionInfo{Id: "o", NodeId: "local", Agent: "claude", Project: "/home/other", State: protocol.StateRunning}
+			s := &protocol.SessionInfo{Id: "s", NodeId: "local", Agent: "claude", Project: "/home/me", State: protocol.StateRunning}
+			other := layoutKey("game", projectContext(sectionID(nil, elsewhere)))
+			home := layoutKey("game", projectContext(homeSection))
+			live := map[string]bool{"local": true}
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{elsewhere})
+			m.keepFor(t, "game", "o")
+			m.adoptExternalSessions(m.sessions.peekList(), live)
+			m.setSpace(2)
+			m.selectSession("o")
+			tab, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/home/me"})
+			if got := m.findLayoutOfTab(tab); got != other {
+				m.closeTab(tab)
+				m.showProjectTabs(sectionID(nil, elsewhere))
+				m.showTab(tab)
+			}
+			if got := m.findLayoutOfTab(tab); got != other {
+				t.Fatalf("the new session's tab is in %q", got)
+			}
+			o := m.originOf(tab)
+			m.setSpace(1)
+			m.showProjectTabs(homeSection)
+			var sw *spaceWindowState
+			want := home
+			switch where {
+			case "space":
+				sw = m.openSpaceWindow("game")
+				m.spaceWindowSelectSession(sw, "o")
+			case "pane":
+				ref := paneRef{Key: other, GroupID: m.peekLayoutForKey(other).groupOf(tab).ID}
+				signal.Set(m.layout.DetachedPanes, map[paneRef]bool{ref: true})
+				want = other
+			}
+
+			list := []*protocol.SessionInfo{elsewhere, s}
+			signal.Set(m.sessions.Sessions, list)
+			m.adoptExternalSessions(list, live)
+			if got := spacesOfTab(m, "s"); !slices.Equal(got, []string{"hub"}) {
+				t.Fatalf("adopted in %v", got)
+			}
+			m.opened(o, s)
+			m.showStarted(o, s)
+
+			if in := spacesOfTab(m, "s"); !slices.Equal(in, []string{"game"}) || m.findLayoutOfTab("s") != want {
+				t.Errorf("tabs in %v, one in %q, want one in %q", in, m.findLayoutOfTab("s"), want)
+			}
+			if m.findLayoutOfTab(tab) != "" || m.sessions.peekLaunch(tab) != nil {
+				t.Error("the new session's tab is still there")
+			}
+			if m.findLayoutOfTab("o") != other {
+				t.Errorf("the other project's tab went to %q", m.findLayoutOfTab("o"))
+			}
+			if got := m.spacesNow().Space; got != 1 {
+				t.Errorf("the main window went to space %d", got)
+			}
+			if sw != nil && m.peekSpaceWindowActiveTab(sw) != "s" {
+				t.Errorf("the Space window shows %q", m.peekSpaceWindowActiveTab(sw))
+			}
+			if where == "main" {
+				m.setSpace(2)
+				m.selectSession("s")
+				if in := spacesOfTab(m, "s"); len(in) != 1 {
+					t.Errorf("selected, it has tabs in %v", in)
+				}
+			}
+		})
 	}
 }
 

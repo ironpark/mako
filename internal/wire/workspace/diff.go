@@ -56,12 +56,19 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 			return entry(&d.Spaces, id, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} })
 		}
 		if ps == nil {
-			// Created again, it does not keep what went elsewhere since.
-			for _, key := range Members(cs.GetSessions()) {
-				if _, ok := ns.GetSessions()[key]; !ok {
-					put(&get().Sessions, key, &protocol.ElementMeta{RemovedAt: mark()})
+			// Created again, it does not keep what went elsewhere since: cur
+			// still has all it held as it was deleted.
+			drop := func(held []string, next map[string]*protocol.ElementMeta, dst func() *map[string]*protocol.ElementMeta) {
+				for _, key := range held {
+					if _, ok := next[key]; !ok {
+						put(dst(), key, &protocol.ElementMeta{RemovedAt: mark()})
+					}
 				}
 			}
+			drop(Members(cs.GetOwners()), ns.GetOwners(), func() *map[string]*protocol.ElementMeta { return &get().Owners })
+			drop(SpaceProjects(cur, cs), ns.GetProjects(), func() *map[string]*protocol.ElementMeta { return &get().Projects })
+			drop(SpaceHidden(cur, cs), ns.GetHidden(), func() *map[string]*protocol.ElementMeta { return &get().Hidden })
+			drop(Members(cs.GetSessions()), ns.GetSessions(), func() *map[string]*protocol.ElementMeta { return &get().Sessions })
 		}
 		rankSet(ps.GetOwners(), ns.GetOwners(), cs.GetOwners(), func() *map[string]*protocol.ElementMeta { return &get().Owners })
 		rankSet(ps.GetProjects(), ns.GetProjects(), cs.GetProjects(), func() *map[string]*protocol.ElementMeta { return &get().Projects })

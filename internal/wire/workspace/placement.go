@@ -94,18 +94,25 @@ func (p Placement) Kept() KeptSessions {
 	return kept
 }
 
-// Space is the index of the space that keeps the session of key, or else
-// the nearest of those that spawned it, as parents says; ok is false for
-// one that goes with its section. A parent that has ended counts still, for
-// as long as it is kept.
+// Space is the index of the space that keeps the session of key, itself or
+// with the one that spawned it (Nearest); ok is false for one that goes with
+// its section.
 func (k KeptSessions) Space(key string, parents SessionParents) (i int, ok bool) {
+	near, ok := k.Nearest(key, parents)
+	return k[near], ok
+}
+
+// Nearest is the kept session the one of key is listed with: itself, or else
+// the nearest of those that spawned it, as parents says. A parent that has
+// ended counts still, for as long as it is kept.
+func (k KeptSessions) Nearest(key string, parents SessionParents) (near string, ok bool) {
 	for seen := map[string]bool{}; key != "" && !seen[key]; key = parents[key] {
-		if i, ok := k[key]; ok {
-			return i, true
+		if _, ok := k[key]; ok {
+			return key, true
 		}
 		seen[key] = true
 	}
-	return 0, false
+	return "", false
 }
 
 // SessionParents are the sessions that spawned others, by the SessionKeys

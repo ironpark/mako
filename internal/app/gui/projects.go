@@ -452,7 +452,7 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 	})
 	m.moveContexts(moved)
 	m.settleSections(slices.Collect(maps.Values(moved))...)
-	kept := changedSessions(before.Spaces, signal.Peek(m.Spaces).Spaces)
+	after := signal.Peek(m.Spaces).Spaces
 	if notice == "" || m.toaster == nil {
 		return
 	}
@@ -467,7 +467,7 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 					spaces[i].Projects, spaces[i].Hidden = before.Spaces[j].Projects, before.Spaces[j].Hidden
 				}
 			}
-			now.Spaces = restoreSessions(spaces, before.Spaces, kept)
+			now.Spaces = restoreSessions(spaces, before.Spaces, after)
 			return now
 		})
 		back := map[string]string{}

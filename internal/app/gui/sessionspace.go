@@ -76,6 +76,13 @@ func (w whereabouts) unkept(s *protocol.SessionInfo) int {
 	return w.home(s)
 }
 
+// keeps reports whether a space keeps session s, itself or with the one
+// that spawned it.
+func (w whereabouts) keeps(s *protocol.SessionInfo) bool {
+	_, ok := w.kept.Nearest(shared.KeyOf(s), w.parents)
+	return ok
+}
+
 // home is the index of the space the section of session s is in.
 func (w whereabouts) home(s *protocol.SessionInfo) int {
 	sec := sectionID(w.set.Projects, s)
@@ -114,14 +121,19 @@ func (w whereabouts) groups(i int, groups []sessionGroup) []sessionGroup {
 
 // moveTo moves the sections of IDs sections, with the sessions listed with
 // them, and sessions, which leave their sections, to the space of ID to.
-// The tabs of sessions that were kept apart, or are now, move along.
 func (m *model) moveTo(to string, sections []string, sessions []*protocol.SessionInfo) {
-	was := m.whereaboutsOf(m.withSessions(sessions))
-	m.updateSpaces(m.moving(to, sections, sessions))
-	now := m.whereaboutsOf(m.withSessions(sessions))
-	moved := changedSessions(was.set.Spaces, now.set.Spaces)
-	for _, s := range m.withSessions(sessions) {
-		if slices.Contains(moved, shared.KeyOf(s)) {
+	m.movingTabs(m.withSessions(sessions), func() { m.updateSpaces(m.moving(to, sections, sessions)) })
+}
+
+// movingTabs makes edit, a change of the spaces, and moves the tabs of those
+// of sessions it puts in another space, if they were kept apart from their
+// section, or are now, themselves or with the session that spawned them.
+func (m *model) movingTabs(sessions []*protocol.SessionInfo, edit func()) {
+	was := m.whereaboutsOf(sessions)
+	edit()
+	now := m.whereaboutsOf(sessions)
+	for _, s := range sessions {
+		if was.keeps(s) || now.keeps(s) {
 			m.moveSessionTab(s, was.of(s), now.of(s))
 		}
 	}
@@ -226,9 +238,11 @@ func changedSessions(before, after []space) []string {
 	return out
 }
 
-// restoreSessions has the spaces keep the sessions of IDs keys as before
-// had them, leaving the others as they are now.
-func restoreSessions(spaces, before []space, keys []string) []space {
+// restoreSessions undoes in spaces what the edit from before to after
+// changed of the sessions they keep, but for those moved again since.
+func restoreSessions(spaces, before, after []space) []space {
+	since := changedSessions(after, spaces)
+	keys := slices.DeleteFunc(changedSessions(before, after), func(key string) bool { return slices.Contains(since, key) })
 	for i := range spaces {
 		sp := &spaces[i]
 		sp.Sessions = slices.DeleteFunc(slices.Clone(sp.Sessions), func(key string) bool { return slices.Contains(keys, key) })
@@ -279,12 +293,7 @@ func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to int) {
 		return
 	}
 	set, id := m.spacesNow(), s.GetId()
-	var held []string
-	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
-		if keySpace(key) == set.spaceID(from) && m.peekLayoutForKey(key).groupOf(id) != nil {
-			held = append(held, key)
-		}
-	}
+	held := m.layoutsOfTab(set.spaceID(from), id)
 	if len(held) == 0 {
 		return
 	}
@@ -296,7 +305,24 @@ func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to int) {
 		}
 		return 0
 	})
-	for _, key := range held {
+	m.removeTabFrom(id, held)
+}
+
+// layoutsOfTab are the keys of the layouts of the space of ID space that
+// have tab id.
+func (m *model) layoutsOfTab(space, id string) (keys []string) {
+	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
+		if keySpace(key) == space && m.peekLayoutForKey(key).groupOf(id) != nil {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// removeTabFrom takes tab id out of the layouts of keys, which another has
+// it in place of.
+func (m *model) removeTabFrom(id string, keys []string) {
+	for _, key := range keys {
 		m.editLayoutForKey(key, func(root *layoutNode) int {
 			root.removeTabs(func(tab string) bool { return tab == id })
 			return 0
@@ -389,7 +415,9 @@ func (m *model) showOpened(o origin, info *protocol.SessionInfo) {
 // tidyKeptSessions lets go of the sessions kept in a space that are gone
 // for good: missing for leftoverAfter while their node was live, and not to
 // be brought back with an undo. Those one of them spawned are kept in its
-// place. UI goroutine.
+// place, once all are listed or gone for good too: until then one may come
+// back, as its node does, and only the kept one says where it belongs. UI
+// goroutine.
 func (m *model) tidyKeptSessions(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
 	w := m.whereaboutsOf(sessions)
 	missing := m.sessions.keptMissing
@@ -424,11 +452,21 @@ func (m *model) tidyKeptSessions(sessions []*protocol.SessionInfo, live map[stri
 			edits[key] = i
 		}
 	}
+	var awaited []string // the sessions that may come back
+	awaiting := map[string]bool{}
+	for key := range w.parents {
+		near, ok := w.kept.Nearest(key, w.parents)
+		node, id, _ := shared.SplitLocation(key)
+		if ok && near != key && !listed[key] && !config.IsSSHNodeID(node) && !gone(key) {
+			awaited, awaiting[near] = append(awaited, id), true
+		}
+	}
 	for key := range w.kept {
-		if gone(key) {
+		if gone(key) && !awaiting[key] {
 			edits[key] = -1
 		}
 	}
+	m.sessions.pruneSubagentParents(sessions, append(awaited, m.allTabs()...), nil)
 	maps.DeleteFunc(missing, func(key string, _ time.Time) bool { return !watched[key] })
 	if len(edits) == 0 {
 		return

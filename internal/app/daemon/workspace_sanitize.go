@@ -362,6 +362,10 @@ func sanitizeWorkspaceDelta(delta, existing *protocol.WorkspaceState, isSSHSessi
 	isSSHKey := func(k string) bool {
 		return isHiddenSession(k) || isSSHWorkspaceKey(k)
 	}
+	isSSHSessionKey := func(k string) bool { // a workspace.SessionKey
+		node, id, _ := workspace.SplitLocation(k)
+		return isSSHNodeID(node) || isHiddenSession(id)
+	}
 
 	for name, l := range delta.GetWindowLayouts() {
 		if l == nil || l.GetDeleted() || len(l.GetDoc()) == 0 {
@@ -456,6 +460,11 @@ func sanitizeWorkspaceDelta(delta, existing *protocol.WorkspaceState, isSSHSessi
 				delete(sp.Hidden, key)
 			}
 		}
+		for key, meta := range sp.GetSessions() {
+			if isSSHSessionKey(key) && meta.GetAddedAt() != nil {
+				delete(sp.Sessions, key)
+			}
+		}
 	}
 	for _, p := range delta.GetProjects() {
 		if p == nil {
@@ -496,6 +505,10 @@ func normalizeWorkspaceState(st *protocol.WorkspaceState, clock *crdt.Clock, now
 	}
 	isSSHKey := func(k string) bool {
 		return isHiddenSession(k) || isSSHWorkspaceKey(k)
+	}
+	isSSHSessionKey := func(k string) bool { // a workspace.SessionKey
+		node, id, _ := workspace.SplitLocation(k)
+		return isSSHNodeID(node) || isHiddenSession(id)
 	}
 	stamp := func() *protocol.HLC {
 		if clock == nil {
@@ -658,6 +671,12 @@ func normalizeWorkspaceState(st *protocol.WorkspaceState, clock *crdt.Clock, now
 		for key := range sp.GetHidden() {
 			if isSSHKey(key) {
 				delete(sp.Hidden, key)
+				changed = true
+			}
+		}
+		for key := range sp.GetSessions() {
+			if isSSHSessionKey(key) {
+				delete(sp.Sessions, key)
 				changed = true
 			}
 		}

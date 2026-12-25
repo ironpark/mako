@@ -281,4 +281,12 @@ func TestASpaceCreatedAgainKeepsWhatTheWindowSays(t *testing.T) {
 	give(docSpace{ID: "b", Name: "B"})
 	give(docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
 	give(docSpace{ID: "a", Name: "A", Sessions: []string{s2}}, docSpace{ID: "b", Name: "B", Sessions: []string{s1}})
+
+	// Its projects, owners and the sections left out of it too.
+	hub := docSpace{ID: "hub", Name: "Hub", Projects: []string{"p", "q"}, Owners: []string{"o", "u"}, Hidden: []string{"h", "i"}}
+	give(hub, docSpace{ID: "game", Name: "Game"})
+	give(docSpace{ID: "game", Name: "Game"})
+	game := docSpace{ID: "game", Name: "Game", Projects: []string{"p"}, Owners: []string{"o"}, Hidden: []string{"h"}}
+	give(game)
+	give(docSpace{ID: "hub", Name: "Hub", Projects: []string{"q"}, Owners: []string{"u"}, Hidden: []string{"i"}}, game)
 }

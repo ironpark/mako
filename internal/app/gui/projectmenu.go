@@ -222,21 +222,17 @@ func (m *model) moveWithUndo(to, name string, sections []string, sessions []*pro
 	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
 }
 
-// undoMove puts the sections of IDs sections, and the sessions moved since
-// the spaces were before, back where they were then.
+// undoMove undoes the move that made of the spaces before those there are:
+// it puts the sections of IDs sections back where they were, and the
+// sessions it moved, but for those moved again since.
 func (m *model) undoMove(before []space, sections []string) func() {
-	moved := changedSessions(before, signal.Peek(m.Spaces).Spaces)
+	after := signal.Peek(m.Spaces).Spaces
 	return func() {
-		was := m.whereabouts()
-		m.updateSpaces(func(spaces []space) []space {
-			return restoreSessions(restoreSections(spaces, before, sections), before, moved)
+		m.movingTabs(m.sessions.peekList(), func() {
+			m.updateSpaces(func(spaces []space) []space {
+				return restoreSessions(restoreSections(spaces, before, sections), before, after)
+			})
 		})
-		now := m.whereabouts()
-		for _, s := range m.sessions.peekList() {
-			if slices.Contains(moved, shared.KeyOf(s)) {
-				m.moveSessionTab(s, was.of(s), now.of(s))
-			}
-		}
 	}
 }
 

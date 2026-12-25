@@ -602,3 +602,38 @@ func TestStripSSHTabsFromPaneEntryClearsZoomOnCollapse(t *testing.T) {
 			len(parsed3.Groups()), parsed3.Focused, parsed3.Zoomed)
 	}
 }
+
+// The sessions a space keeps are shared with the mesh, but for those over
+// direct SSH: by their node, or known by their ID alone. Taking one out of a
+// space still goes through.
+func TestSpacesKeepNoDirectSSHSessions(t *testing.T) {
+	plain, byNode, byID := workspace.SessionKey("n", "s"), workspace.SessionKey("ssh:box", "a"), workspace.SessionKey("n", "hidden")
+	state := func(meta func() *protocol.ElementMeta) *protocol.WorkspaceState {
+		st := newSpace("sp", "Space")
+		st.Spaces["sp"].Sessions = map[string]*protocol.ElementMeta{plain: meta(), byNode: meta(), byID: meta()}
+		return st
+	}
+	hidden := func(id string) bool { return id == "hidden" }
+	added := func() *protocol.ElementMeta { return &protocol.ElementMeta{AddedAt: mark()} }
+
+	delta := state(added)
+	sanitizeWorkspaceDelta(delta, nil, hidden)
+	if got := workspace.Members(delta.Spaces["sp"].Sessions); !slices.Equal(got, []string{plain}) {
+		t.Errorf("a delta adds %q, want %q alone", got, plain)
+	}
+	delta = state(func() *protocol.ElementMeta { return &protocol.ElementMeta{RemovedAt: mark()} })
+	sanitizeWorkspaceDelta(delta, nil, hidden)
+	if got := len(delta.Spaces["sp"].Sessions); got != 3 {
+		t.Errorf("a delta removes %d, want 3", got)
+	}
+	st := state(added)
+	if !normalizeWorkspaceState(st, nil, 0, hidden) {
+		t.Error("the state is not said to have changed")
+	}
+	if got := workspace.Members(st.Spaces["sp"].Sessions); !slices.Equal(got, []string{plain}) {
+		t.Errorf("the state keeps %q, want %q alone", got, plain)
+	}
+	if normalizeWorkspaceState(st, nil, 0, hidden) {
+		t.Error("changed again")
+	}
+}

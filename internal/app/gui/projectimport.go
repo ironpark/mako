@@ -541,7 +541,7 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 	}
 
 	m.settleSections(moveKeys...)
-	kept := changedSessions(beforeSpaces.Spaces, signal.Peek(m.Spaces).Spaces)
+	afterSpaces := signal.Peek(m.Spaces).Spaces
 
 	if m.toaster != nil {
 		title := Tf("Imported %d projects", len(added))
@@ -558,7 +558,7 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 						spaces[i].Projects, spaces[i].Hidden = beforeSpaces.Spaces[j].Projects, beforeSpaces.Spaces[j].Hidden
 					}
 				}
-				now.Spaces = restoreSessions(spaces, beforeSpaces.Spaces, kept)
+				now.Spaces = restoreSessions(spaces, beforeSpaces.Spaces, afterSpaces)
 				return now
 			})
 		}))

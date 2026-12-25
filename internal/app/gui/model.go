@@ -826,11 +826,8 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 		otherKey = m.findLayoutOfTab(tab)
 	}
 	if otherKey != "" {
-		m.editLayoutForKey(otherKey, func(root *layoutNode) int {
-			return root.replace(tab, info.GetId())
-		})
+		m.showStartedIn(otherKey, tab, info)
 		m.sessions.deleteLaunch(tab)
-		m.attach(info.GetId())
 		return
 	}
 	if !inMain {
@@ -846,6 +843,35 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 	}
 	m.sessions.deleteLaunch(tab)
 	m.selectSession(info.GetId())
+}
+
+// showStartedIn shows session info in place of its tab, in the layout of
+// key, which the main window does not show. If it was started in another
+// project than the one whose tabs those are, its tab goes to that one's, but
+// for a detached pane's, which stays where it is seen. A poll may have put
+// it there before: it has the one tab in the space.
+func (m *model) showStartedIn(key, tab string, info *protocol.SessionInfo) {
+	id, space := info.GetId(), keySpace(key)
+	context := projectContext(sectionID(m.projectsNow(), info))
+	target := layoutKey(space, context)
+	pane := paneRef{Key: key, GroupID: m.peekLayoutForKey(key).groupOf(tab).ID}
+	if key == target || signal.Peek(m.layout.DetachedPanes)[pane] {
+		m.editLayoutForKey(key, func(root *layoutNode) int { return root.replace(tab, id) })
+		m.removeTabFrom(id, slices.DeleteFunc(m.layoutsOfTab(space, id), func(k string) bool { return k == key }))
+		m.attach(id)
+		return
+	}
+	sw := m.layout.spaceWindow(space)
+	shown := sw != nil && sw.peekLayoutKey() == key
+	m.closeTabInKey(key, tab)
+	if shown {
+		m.spaceWindowSelectSession(sw, id)
+		return
+	}
+	if layoutKey(space, m.ws.contexts[space]) == key {
+		m.ws.contexts[space] = context // what the space shows next
+	}
+	m.activateTabInKey(target, 0, id)
 }
 
 // syncTitles publishes the titles programs set on their terminals.

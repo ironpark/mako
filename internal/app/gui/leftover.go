@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // Leftover tabs: a layout written down, or another node's, can hold tabs
@@ -69,9 +70,20 @@ func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
 // pruneSubagentParents keeps every remembered parent entry reachable along
 // subagentParents chains from any session currently present or in open
 // non-gone tabs, preserving multi-hop chains like lead -> mid -> leaf even
-// when intermediate sessions are not open as tabs.
+// when intermediate sessions are not open as tabs. Those of the sessions a
+// kept one spawned stay, for tidyKeptSessions to let go of.
 func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []string, gone map[string]bool) {
-	m.sessions.pruneSubagentParents(sessions, tabs, gone)
+	from := slices.DeleteFunc(slices.Clone(tabs), func(id string) bool { return gone[id] })
+	if kept := m.spacesNow().placement().Kept(); len(kept) > 0 {
+		parents := m.sessions.rememberedParents()
+		for key := range parents {
+			if _, ok := kept.Nearest(key, parents); ok {
+				_, id, _ := shared.SplitLocation(key)
+				from = append(from, id)
+			}
+		}
+	}
+	m.sessions.pruneSubagentParents(sessions, from, nil)
 }
 
 // dropLeftoverTabs notes the node of each session tab the list has, and
