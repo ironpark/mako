@@ -284,7 +284,9 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 }
 
 // syncScopeToTab moves the left sidebar's active project (or sub-project) to
-// match tab id in the space shown. When force is false, it skips work if
+// match tab id in the space shown, unless the one picked takes the tab in
+// already: with none picked every agent stays listed, and with a parent
+// project its other sub-projects do. When force is false, it skips work if
 // (space, id) was already synced so background polls do not undo an explicit
 // unscope or parent-project click in the sidebar.
 func (m *model) syncScopeToTab(id string, force bool) {
@@ -300,6 +302,9 @@ func (m *model) syncScopeToTab(id string, force bool) {
 	k, ok := m.tabScope(id, p.Space)
 	if !ok {
 		return
+	}
+	if cur := signal.Peek(m.chrome.scopes)[spaceID]; cur.holds(k) {
+		k = cur
 	}
 	m.chrome.markScopeSynced(syncKey, sidebarScope{Space: spaceID, scopeKey: k})
 }

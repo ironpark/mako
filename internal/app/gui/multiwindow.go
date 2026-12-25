@@ -1221,14 +1221,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	} else if groups := initTree.groups(); len(groups) > 0 {
 		initFocus = groups[0].ID
 	}
-	var initScope scopeKey
-	if sec, ok := strings.CutPrefix(ctx, "project:"); ok && sec != "" {
-		initScope = scopeKey{Section: sec}
-	}
 	sw := &spaceWindowState{
 		spaceID:      spaceID,
 		context:      ggui.State(ctx),
-		scope:        ggui.State(initScope),
+		scope:        ggui.State(signal.Peek(m.chrome.scopes)[spaceID]),
 		focusGroup:   ggui.State(initFocus),
 		sidebarOpen:  ggui.State(true),
 		sidebarPage:  ggui.State(""),
@@ -1535,7 +1531,7 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if idx < 0 {
 		return
 	}
-	if k, ok := m.tabScope(tabID, idx+1); ok && signal.Peek(sw.scope) != k {
+	if k, ok := m.tabScope(tabID, idx+1); ok && !signal.Peek(sw.scope).holds(k) {
 		signal.Set(sw.scope, k)
 	}
 }
