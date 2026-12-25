@@ -80,6 +80,63 @@ func checkAgentText(text string) error {
 	return nil
 }
 
+// sessionNames are the names peer's session has and had.
+func (d *Daemon) sessionNames(peer *agentPeer) []string {
+	names := []string{peer.session.Info().GetName()}
+	if rec, ok := d.storeSessions().Get(peer.id); ok {
+		names = append(append(names, rec.Meta.Name), rec.Meta.FormerNames...)
+	}
+	return names
+}
+
+// openerQuotes are the marks an agent puts round a session's name.
+var openerQuotes = [][2]string{{`"`, `"`}, {"“", "”"}, {"'", "'"}, {"‘", "’"}, {"`", "`"}, {"**", "**"}}
+
+// trimSenderOpener is text without an opening such as `From "Fix the parser".`
+// that gives one of the sender's own names. Mako heads each message with the
+// sender's current name, while an agent may go on writing one it had before a
+// rename. Only a quoted name that a period, colon or line break ends is taken
+// for an opener: anything else may be part of what the message says.
+func trimSenderOpener(text string, names []string) string {
+	rest, ok := cutPrefixFold(strings.TrimSpace(text), "from ")
+	if !ok {
+		return text
+	}
+	for _, noun := range []string{"session ", "agent "} {
+		if after, ok := cutPrefixFold(rest, noun); ok {
+			rest = after
+			break
+		}
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		for _, q := range openerQuotes {
+			after, ok := cutPrefixFold(rest, q[0]+name+q[1])
+			if !ok {
+				continue
+			}
+			body := strings.TrimLeft(after, ".:")
+			trimmed := strings.TrimSpace(body)
+			ended := body != after || strings.HasPrefix(strings.TrimLeft(body, " \t\r"), "\n")
+			if !ended || trimmed == "" || !strings.ContainsAny(body[:1], " \t\r\n") {
+				return text
+			}
+			return trimmed
+		}
+	}
+	return text
+}
+
+// cutPrefixFold is strings.CutPrefix, ignoring case.
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
 // Messages are kept until explicitly acknowledged. Reconnecting a tool
 // client or restarting the daemon must not silently consume a message.
 type agentMessages struct {
