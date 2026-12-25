@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -202,16 +203,16 @@ func TestRewrittenFileLeavesTheKeysToAPanel(t *testing.T) {
 // the window slow, all of a swipe can come with its lift.
 func TestSwipeInOneSlowFrameMoves(t *testing.T) {
 	at := 0
-	s := &spaceSwipe{
-		can:  func(by int) bool { return at+by >= 0 && at+by <= 2 },
-		move: func(by int) { at += by },
-		post: func(func()) {}, moving: ggui.State(false), width: 200,
-	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+	s := newSpaceSwipe(newModel(config.Default(), ""))
+	s.can = func(by int) bool { return at+by >= 0 && at+by <= 2 }
+	s.move = func(by int) { at += by }
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		list := widget.EmptyBox()
 		return s.area(s.slide(list, list, list))
 	}, ggui.Sz(200, 300))
 	t.Cleanup(p.Close)
+	s.post = p.Window().Post
 	p.Step(16 * time.Millisecond)
 	swipe := func(dx, dy float64, steps ...ggui.ScrollPhase) {
 		for _, phase := range steps {
@@ -221,7 +222,7 @@ func TestSwipeInOneSlowFrameMoves(t *testing.T) {
 			}
 			p.TrackpadGesture(ggui.Pt(100, 100), d, phase)
 		}
-		p.Step(16 * time.Millisecond)
+		p.Run(16*time.Millisecond, 2)
 	}
 	swipe(-30, 0, ggui.ScrollPhaseBegan, ggui.ScrollPhaseChanged, ggui.ScrollPhaseEnded)
 	if at != 1 {
