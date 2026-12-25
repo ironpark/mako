@@ -1009,6 +1009,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		nextReq.Worktree = nil
 		nextReq.Args = stripProjectFlags(targetAgent, nextReq.GetArgs())
 		note = joinMoveNote(fromProject, toProject, note)
+		if targetAgent == info.GetAgent() && targetProfile == info.GetProfile() {
+			// The same agent goes on, with the environment it was opened
+			// with, which the saved request leaves out.
+			nextReq = d.withSessionRequestEnv(sessionID, nextReq)
+		}
 	}
 
 	configured := recordLaunchAgents(saved, nextReq, d.agents())
