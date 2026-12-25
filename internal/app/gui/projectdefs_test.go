@@ -1,13 +1,18 @@
 package gui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -259,6 +264,45 @@ func TestSidebarShowsAProject(t *testing.T) {
 	p.Frame()
 	if got := signal.Peek(m.Spaces).Looks[product().ID]; got.Icon != "rocket" {
 		t.Fatalf("the look picked is %+v", got)
+	}
+}
+
+// In a folder of a project, the view menu's Sub-project row fits its label,
+// its hint and its check mark side by side, whatever the interface scale.
+func TestViewMenuFitsItsHint(t *testing.T) {
+	for _, percent := range []int{minUIScale, defaultUIScale, maxUIScale} {
+		t.Run(fmt.Sprint(percent), func(t *testing.T) {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			useEnglish(t)
+			m := newModel(config.Default(), "")
+			signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
+			signal.Update(m.Prefs, func(p prefs) prefs {
+				p.AgentGroup = agentGroupFolder
+				return p
+			})
+			scale := prefs{UIScale: percent}.uiScaleFactor()
+			look := windowAppearance{theme: skin.ThemeScaled(skin.Dark, scale), scale: scale}
+			signal.Set(m.appearance, look)
+			p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1600, 1400))
+			defer p.Close()
+			p.Frame()
+			p.Tap("#web")
+			p.Frame()
+			p.Tap(Tf("View: %s", T("List")))
+			p.Settle(time.Second)
+			label := T(agentGroupLabels[agentGroupFolder])
+			row, ok := p.FindRole(ggui.RoleMenuItem, label)
+			if !ok {
+				t.Fatalf("no %q in the menu:\n%s", label, p.Semantics())
+			}
+			env := look.theme.Apply(p.SurfaceEnv()).With(ggui.TextScaleKey, look.scale)
+			width := func(w ggui.Widget) float64 { return ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(2000, 200)), env).W }
+			texts := width(widget.Text(label).NoWrap()) + width(ui.Caption(T("with several folders")).NoWrap().Tracking(.1))
+			mark := look.theme.IconSize + 2*look.theme.Space
+			if need := look.theme.ItemPad.Left + texts + mark; row.Rect.Size.W < need {
+				t.Errorf("the row is %.0f wide, its content %.0f", row.Rect.Size.W, need)
+			}
+		})
 	}
 }
 
