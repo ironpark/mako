@@ -769,15 +769,21 @@ func TestSearchCancelClickRestoresPaneFocus(t *testing.T) {
 	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 	probeFrames(p, 3)
 	m.openChatSearch()
-	probeFrames(p, 30)
+	for range 30 {
+		p.Advance(16 * time.Millisecond)
+		p.Frame()
+	}
 	p.Text("pelican")
-	probeFrames(p, 10)
+	probeFrames(p, 5)
 	btn, ok := p.Find(T("Cancel"))
 	if !ok {
 		t.Fatal("Cancel button not found")
 	}
 	p.Click(btn.Rect.Center())
-	probeFrames(p, 30)
+	for range 30 {
+		p.Advance(16 * time.Millisecond)
+		p.Frame()
+	}
 	p.Text("ls")
 	probeFrames(p, 3)
 	if signal.Peek(m.chatSearch.open) || s1.typed() != "ls" {
