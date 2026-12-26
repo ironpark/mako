@@ -234,6 +234,7 @@ func (m *model) canSubmit(id string) bool {
 // clears the draft unless it is another by now.
 func (m *model) finishComposerPrompt(id string, state *chatState, draft, text string) {
 	m.draftReviewSent(id, text)
+	signal.Update(state.sends, func(n int) int { return n + 1 })
 	if strings.TrimSpace(text) != "" && (len(state.sent) == 0 || state.sent[len(state.sent)-1] != text) {
 		state.sent = append(state.sent, text)
 		if len(state.sent) > composerHistory {
