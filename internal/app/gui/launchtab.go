@@ -88,11 +88,10 @@ func (m *model) launchShown() *launchState {
 	return nil
 }
 
-// launchTabFace is a new session's tab in a pane's bar.
+// launchTabFace is a new session's tab in a pane's bar. It has no icon: a
+// plus would read as the button after the tabs, which opens another.
 func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
-	fg := pick(selected, skin.Fg, skin.Muted)
 	return ui.EditorTab(T("New session"), func() { m.showTab(id) }).
-		Icon(icon("plus").Size(14).Color(fg)).
 		MaxLabelWidth(168).Selected(selected).Current(focused).
 		OnClose(func() { m.closeLaunch(id) }).CloseName(T("Close New session"))
 }
