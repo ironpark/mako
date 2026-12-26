@@ -83,6 +83,7 @@ type sessionViewState struct {
 	conns           map[string]*termConn
 	killed          map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
 	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
+	killing         map[string]*killing         // kills on their way to the daemon, by session
 	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
 	departed        []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
 	namings         map[string]*naming          // renames on their way to the daemon; see rename.go
@@ -105,6 +106,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
+		killing:         map[string]*killing{},
 		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
 		Agents:          ggui.State(targets).WithEqual(slices.Equal),
 		Attached:        ggui.State([]string(nil)).WithEqual(slices.Equal),
@@ -789,6 +791,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	clear(s.opened)
 	clear(s.namings)
 	s.closed = nil
+	clear(s.killing)
 	s.departed = nil
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)

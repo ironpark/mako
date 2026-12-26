@@ -36,6 +36,7 @@ type closedSession struct {
 	space   string // the ID of the space that kept it, "" for none
 	settled bool   // the kill has gone through
 	undone  bool   // asked back before it had
+	owner   string // the window it was asked back in, "" for the main window
 }
 
 // canReopen reports whether the session's daemon can bring it back once
@@ -71,14 +72,22 @@ func (m *model) noteRemoved(restore func() bool) (undo func()) {
 	c := &closedSession{restore: restore, settled: true}
 	m.pushClosed(c)
 	return func() {
-		i := slices.Index(m.sessions.closed, c)
-		if i < 0 {
-			return
+		if m.takeClosed(c) {
+			restore()
 		}
-		m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
-		m.syncShortcuts()
-		restore()
 	}
+}
+
+// takeClosed takes c off those to bring back, and reports whether it was
+// among them still.
+func (m *model) takeClosed(c *closedSession) bool {
+	i := slices.Index(m.sessions.closed, c)
+	if i < 0 {
+		return false
+	}
+	m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
+	m.syncShortcuts()
+	return true
 }
 
 // toastRemoved is noteRemoved with a notice that offers the undo as well.
@@ -116,34 +125,30 @@ func (m *model) reopenClosedSession() {
 	if !m.takesUndoClose() {
 		return
 	}
-	n := len(m.sessions.closed)
-	c := m.sessions.closed[n-1]
-	m.sessions.closed = slices.Delete(m.sessions.closed, n-1, n)
+	c := m.sessions.closed[len(m.sessions.closed)-1]
+	m.takeClosed(c)
 	if c.restore != nil {
-		m.syncShortcuts()
 		if !c.restore() {
 			m.reopenClosedSession()
 		}
 		return
 	}
 	m.sessions.undoKey.reopening = true
-	m.bringBackClosed(c)
+	m.bringBackClosed(c, "")
 }
 
-// undoClosed brings back c, unless it is back already.
-func (m *model) undoClosed(c *closedSession) {
-	i := slices.Index(m.sessions.closed, c)
-	if i < 0 {
-		return
+// undoClosed brings back c in the window owner, unless it is back already.
+func (m *model) undoClosed(c *closedSession, owner string) {
+	if m.takeClosed(c) {
+		m.bringBackClosed(c, owner)
 	}
-	m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
-	m.bringBackClosed(c)
 }
 
-// bringBackClosed reopens the session c, taken off those to bring back.
-func (m *model) bringBackClosed(c *closedSession) {
+// bringBackClosed reopens the session c, taken off those to bring back, in
+// the window owner, "" for the main one.
+func (m *model) bringBackClosed(c *closedSession, owner string) {
+	c.owner = owner
 	m.foldRow(c.info, true)
-	m.syncShortcuts()
 	if c.settled {
 		m.restoreClosed(c)
 	} else {
@@ -169,7 +174,7 @@ func (m *model) restoreClosed(c *closedSession) {
 			m.foldRow(c.info, false)
 			m.settleRow(c.info.GetId())
 			m.requeueClosed(c, err)
-			m.toaster.Push(ui.Toast(T("Could not restore session"), err.Error()))
+			m.toastIn(c.owner, ui.Toast(T("Could not restore session"), err.Error()))
 			return
 		}
 		m.noteOpenedSession(info)
@@ -177,6 +182,10 @@ func (m *model) restoreClosed(c *closedSession) {
 		m.applyResumedSession(info)
 		m.settleRow(info.GetId())
 		m.moveTo(c.space, nil, []*protocol.SessionInfo{info}) // another window may have let go of it
+		if sw := m.layout.spaceWindow(c.owner); sw != nil {
+			m.spaceWindowSelectSession(sw, info.GetId())
+			return
+		}
 		set := m.spacesNow()
 		if at := m.whereabouts().of(info); set.Space != allSpace && at != allSpace && set.Space != at {
 			m.setSpace(at)

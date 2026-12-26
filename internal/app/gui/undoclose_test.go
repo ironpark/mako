@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -620,29 +622,192 @@ func TestUndoKeepsSeparateRootsOfSameRepository(t *testing.T) {
 	}
 }
 
-// Deleting a chat takes it off the list without asking, and the notice's Undo
-// brings back that chat, not the one closed last. One at work is asked about.
+// chatRig is undoCloseRig with agents' sessions, that ask before a kill.
+func chatRig(t *testing.T, ids ...string) (*model, *ggui.Probe, *fakeRaceDaemon) {
+	t.Helper()
+	m, p, fd := undoCloseRig(t, ids...)
+	signal.Update(m.Prefs, func(v prefs) prefs { v.ConfirmKill = true; return v })
+	for _, id := range ids {
+		m.editSession(id, func(s *protocol.SessionInfo) { s.Agent, s.Status, s.Name = "claude", protocol.AgentIdle, id })
+	}
+	p.Frame()
+	return m, p, fd
+}
+
+func toasted(p *ggui.Probe, text string) bool {
+	return strings.Contains(p.Semantics().String(), text)
+}
+
+// Deleting a chat takes it off the list without asking, once however often it
+// is asked for, and the notice's Undo brings back that chat, not the one
+// closed last.
 func TestDeleteChatCanBeUndone(t *testing.T) {
-	m, p, _ := undoCloseRig(t, "s1", "s2", "s3")
-	signal.Set(m.Prefs, func() prefs { v := signal.Peek(m.Prefs); v.ConfirmKill = true; return v }())
+	useEnglish(t)
+	m, p, fd := chatRig(t, "s1", "s2")
 	listed := func(id string) bool { _, ok := m.session(id); return ok }
+	gate := make(chan struct{})
+	fd.mu.Lock()
+	fd.killGate = gate
+	fd.mu.Unlock()
 	m.deleteChat("", "s1")
-	c := m.sessions.closed[len(m.sessions.closed)-1]
+	m.deleteChat("", "s1")
+	c := m.sessions.closed[0]
+	p.Frame()
+	if len(m.sessions.closed) != 1 || toasted(p, "Deleted s1") {
+		t.Fatalf("%d to bring back, before s1 is gone", len(m.sessions.closed))
+	}
+	close(gate)
+	probeUntil(t, p, "s1 to go", func() bool { return !listed("s1") && toasted(p, "Deleted s1") })
 	m.deleteChat("", "s2")
-	probeUntil(t, p, "the chats to go", func() bool { return !listed("s1") && !listed("s2") })
+	probeUntil(t, p, "s2 to go", func() bool { return !listed("s2") })
 	if title := signal.Peek(m.overlays.Confirmation).Title; title != "" {
 		t.Fatalf("asked %q", title)
 	}
-	m.undoClosed(c)
+	m.undoClosed(c, "")
 	probeUntil(t, p, "s1 back", func() bool { return listed("s1") })
-	m.undoClosed(c)
+	m.undoClosed(c, "")
 	if listed("s2") || len(m.sessions.closed) != 1 {
 		t.Fatalf("s2 listed %v, %d to bring back", listed("s2"), len(m.sessions.closed))
 	}
-
-	m.editSession("s3", func(s *protocol.SessionInfo) { s.Agent, s.Status = "claude", protocol.AgentWorking })
-	m.deleteChat("", "s3")
-	if title := signal.Peek(m.overlays.Confirmation).Title; title != T("Kill this session?") || !listed("s3") {
-		t.Fatalf("one at work: asked %q, listed %v", title, listed("s3"))
+	fd.mu.Lock()
+	defer fd.mu.Unlock()
+	if !slices.Equal(fd.kills, []string{"s1", "s2"}) {
+		t.Fatalf("killed %q", fd.kills)
 	}
+}
+
+// Undo asked for in a Space window brings the chat back there, and says there
+// if it cannot.
+func TestDeleteChatUndoneInItsWindow(t *testing.T) {
+	useEnglish(t)
+	m, p, fd := chatRig(t, "s1", "s2")
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "one"}}})
+	sw := m.openSpaceWindow("one")
+	t.Cleanup(func() { delete(m.layout.spaceWindows, "one") })
+	m.deleteChat("one", "s1")
+	probeUntil(t, p, "s1 to go", func() bool { _, ok := m.session("s1"); return !ok })
+	main := m.layout.peekActiveTab()
+	m.undoClosed(m.sessions.closed[0], "one")
+	probeUntil(t, p, "s1 back", func() bool { _, ok := m.session("s1"); return ok })
+	if g := m.peekLayoutForKey(sw.peekLayoutKey()).groupOf("s1"); g == nil || g.Active != "s1" || m.layout.peekActiveTab() != main {
+		t.Fatalf("it came back to %+v there, and the main window shows %q", g, m.layout.peekActiveTab())
+	}
+
+	m.deleteChat("one", "s2")
+	probeUntil(t, p, "s2 to go", func() bool { _, ok := m.session("s2"); return !ok })
+	fd.mu.Lock()
+	fd.resumeErr = func(string) error { return errors.New("no such program") }
+	fd.mu.Unlock()
+	m.undoClosed(m.sessions.closed[0], "one")
+	probeUntil(t, p, "the refusal", func() bool { return len(m.sessions.closed) == 1 })
+	p.Frame()
+	if toasted(p, "Could not restore session") {
+		t.Fatal("the main window tells of it")
+	}
+}
+
+// A chat whose deletion would lose what Undo does not bring back is asked
+// about first, in every state that is so.
+func TestDeleteChatAsksBeforeALoss(t *testing.T) {
+	useEnglish(t)
+	const midwayBody, childBody, foreverBody = "in the middle of something", "agents it started", "cannot be undone"
+	edit := func(fn func(s *protocol.SessionInfo)) func(*model) {
+		return func(m *model) { m.editSession("s1", fn) }
+	}
+	old := func(m *model) {
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionReopenSession - 1}})
+	}
+	for _, tt := range []struct {
+		name  string
+		setUp func(*model)
+		body  string // part of what is asked, "" for nothing
+	}{
+		{"idle", func(*model) {}, ""},
+		{"stopped", edit(func(s *protocol.SessionInfo) { s.State = protocol.StateStopped }), ""},
+		{"working", edit(func(s *protocol.SessionInfo) { s.Status = protocol.AgentWorking }), midwayBody},
+		{"busy", edit(func(s *protocol.SessionInfo) { s.Busy = true }), midwayBody},
+		{"waiting", edit(func(s *protocol.SessionInfo) { s.Status = protocol.AgentWaiting }), midwayBody},
+		{"approval", edit(func(s *protocol.SessionInfo) { s.Approval = &protocol.Approval{Id: "a"} }), midwayBody},
+		{"dialog", edit(func(s *protocol.SessionInfo) { s.Dialog = &protocol.ScreenDialog{} }), midwayBody},
+		{"task", edit(func(s *protocol.SessionInfo) { s.Tasks = []*protocol.BackgroundTask{{Running: true}} }), midwayBody},
+		{"task done", edit(func(s *protocol.SessionInfo) { s.Tasks = []*protocol.BackgroundTask{{}} }), ""},
+		{"child", func(m *model) {
+			m.editSession("s2", func(s *protocol.SessionInfo) { s.ParentSessionId, s.State = "s1", protocol.StateExited })
+		}, childBody},
+		{"child, not asking for kills", func(m *model) {
+			signal.Update(m.Prefs, func(v prefs) prefs { v.ConfirmKill = false; return v })
+			m.editSession("s2", func(s *protocol.SessionInfo) { s.ParentSessionId = "s1" })
+		}, childBody},
+		{"older node", old, foreverBody},
+		{"older node, stopped", func(m *model) {
+			old(m)
+			m.editSession("s1", func(s *protocol.SessionInfo) { s.State = protocol.StateStopped })
+		}, foreverBody},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, p, _ := chatRig(t, "s1", "s2")
+			tt.setUp(m)
+			m.deleteChat("", "s1")
+			c := signal.Peek(m.overlays.Confirmation)
+			if (tt.body == "") != (c.Title == "") || !strings.Contains(c.Body, tt.body) {
+				t.Fatalf("asked %q: %q, want %q", c.Title, c.Body, tt.body)
+			}
+			if tt.body != "" {
+				if c.Title != "Delete this chat?" || c.Action != "Delete chat" || m.sessions.killing["s1"] != nil {
+					t.Fatalf("asked %q with %q, killing %v", c.Title, c.Action, m.sessions.killing["s1"])
+				}
+				c.Run()
+			}
+			probeUntil(t, p, "it to go", func() bool { _, ok := m.session("s1"); return !ok })
+			probeUntil(t, p, "the notice", func() bool { return toasted(p, "Deleted s1") })
+		})
+	}
+}
+
+// A chat that could not be deleted is said so, not said deleted.
+func TestDeleteChatThatFails(t *testing.T) {
+	useEnglish(t)
+	m, p, fd := chatRig(t, "s1")
+	fd.mu.Lock()
+	fd.killErr = errors.New("no")
+	fd.mu.Unlock()
+	m.deleteChat("", "s1")
+	probeUntil(t, p, "the notice", func() bool { return toasted(p, "Could not delete s1") })
+	if _, ok := m.session("s1"); !ok || len(m.sessions.closed) != 0 || toasted(p, "Deleted s1") {
+		t.Fatalf("listed %v, %d to bring back", ok, len(m.sessions.closed))
+	}
+}
+
+// The menu of an agent's session deletes the chat, and a shell's kills it.
+func TestDeleteChatFromTheMenu(t *testing.T) {
+	useEnglish(t)
+	m, _, _ := chatRig(t, "s1", "s2")
+	m.editSession("s2", func(s *protocol.SessionInfo) { s.Agent = "shell" })
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(sessionMenu(m, ui.ButtonWith(widget.Text("chat"), func(ggui.UI) {}).Name("chat"), "s1", "s1", false), sessionMenu(m, ui.ButtonWith(widget.Text("prompt"), func(ggui.UI) {}).Name("prompt"), "s2", "s2", false))
+	}, ggui.Sz(500, 700))
+	defer p.Close()
+	p.Frame()
+	has := func(label string) bool { _, ok := p.Find(label); return ok }
+	open := func(row string) {
+		at, ok := p.Find(row)
+		if !ok {
+			t.Fatalf("no row %s", row)
+		}
+		p.ClickButton(at.Center(), ggui.MouseButtonRight)
+		p.Frame()
+	}
+	open("prompt")
+	if !has("Kill session") || has("Delete chat") {
+		t.Fatalf("a shell's menu:\n%s", p.Semantics())
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Frame()
+	open("chat")
+	item, ok := p.Find("Delete chat")
+	if !ok || has("Kill session") {
+		t.Fatalf("an agent's menu:\n%s", p.Semantics())
+	}
+	p.Click(item.Center())
+	probeUntil(t, p, "it to go", func() bool { _, ok := m.session("s1"); return !ok })
 }
