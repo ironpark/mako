@@ -491,6 +491,15 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   chat. Escape, Cancel or a swipe up over the field or the header above it
   puts the search away. In a terminal Ctrl+Shift+K stays the program's. It is
   in the main window only. Change the key in **Settings ▸ Shortcuts**.
+- **Move between spaces with the wheel.** On macOS, hold ⌘ and turn the mouse
+  wheel, or scroll with two fingers, anywhere in the main window: down or
+  right goes to the next space, up or left to the one before, stopping at the
+  first and the last. With no other space to go to, or while the search of
+  every chat is open, ⌘ and the wheel scroll as usual. Over a plugin's graph
+  or timeline, or a canvas that zooms, they zoom it, and over a web page, in a
+  browser tab or a plugin's own page, they are the page's. Linux and Windows
+  have no such gesture: Ctrl and the wheel stay the terminal programs', and
+  the Super or Windows key the system's.
 - **Sidebar order.** The menu above the projects, plugins' pages and Needs
   you alike, is put in order by dragging too.
 - **Rename a session.** ⌘R (Ctrl+R on Linux and Windows) edits the name of
