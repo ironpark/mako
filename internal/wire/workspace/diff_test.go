@@ -331,17 +331,67 @@ func TestWhatIsCreatedAgainIsAsTheWindowHasIt(t *testing.T) {
 	}
 }
 
+// A section whose key is the ID of a project deleted is named, looks, is
+// placed and is pinned as any other: what it is given shows and stays, and
+// what the project had does not come back.
+func TestASectionOfADeletedProjectKeepsWhatItIsGiven(t *testing.T) {
+	n := newNode("n", realTime, true)
+	id := "repo:h/o/r"
+	give := func(edit func(*document)) *document {
+		t.Helper()
+		delta, err := Diff(n.st, View(n.st), edited(t, n.st, edit))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+		var d document
+		if err := json.Unmarshal(View(n.st), &d); err != nil {
+			t.Fatal(err)
+		}
+		return &d
+	}
+	home := docProject{ID: id, Name: "Home", Roots: []docRoot{{ID: id, Locations: []docFolder{{"n", "/r"}}}}}
+	give(func(d *document) {
+		d.Spaces = []docSpace{{ID: "a", Name: "A", Projects: []string{id}}, {ID: "b", Name: "B"}}
+		d.Projects = []docProject{home}
+		d.Looks = map[string]docLook{id: {Icon: "star", Color: "red"}}
+		d.PinnedProjects = []docScope{{Section: id}}
+	})
+	d := give(func(d *document) { d.Projects = nil })
+	if len(d.Names) != 0 || len(d.Looks) != 0 || len(d.PinnedProjects) != 0 || len(d.Spaces[0].Projects) != 0 {
+		t.Fatalf("what the project had shows: %+v", d)
+	}
+	d = give(func(d *document) {
+		d.Names = map[string]string{id: "Chats"}
+		d.Looks = map[string]docLook{id: {Color: "teal"}}
+		d.PinnedProjects = []docScope{{Section: id}}
+		d.Spaces[1].Projects = []string{id}
+	})
+	if d.Names[id] != "Chats" || d.Looks[id] != (docLook{Color: "teal"}) || len(d.PinnedProjects) != 1 ||
+		len(d.Spaces[0].Projects) != 0 || !slices.Equal(d.Spaces[1].Projects, []string{id}) {
+		t.Fatalf("the section lost what it was given: %+v", d)
+	}
+	// Made a project and undone: the name is given back as the project goes.
+	give(func(d *document) { d.Projects, d.Names = []docProject{home}, nil })
+	d = give(func(d *document) { d.Projects, d.Names = nil, map[string]string{id: "Chats"} })
+	if d.Names[id] != "Chats" {
+		t.Fatalf("the name given back is lost: %+v", d)
+	}
+}
+
 // However a window moves sections between spaces, and deletes and creates
 // again projects and spaces, a section placed in one space at a time never
-// comes to show in two.
+// comes to show in two, and shows in the space there it is moved to.
 func TestASectionShowsInOneSpace(t *testing.T) {
 	r := seeded(t)
 	ids := []string{"p", "q", "s"}
 	for range 200 {
 		n := newNode("n", realTime, true)
 		for range 25 {
+			var moved, to string
 			next := edited(t, n.st, func(d *document) {
 				id, sid := ids[r.IntN(len(ids))], []string{"a", "b", "c"}[r.IntN(3)]
+				moved, to = "", ""
 				at := slices.IndexFunc(d.Spaces, func(s docSpace) bool { return s.ID == sid })
 				drop := func() {
 					for i := range d.Spaces {
@@ -360,7 +410,9 @@ func TestASectionShowsInOneSpace(t *testing.T) {
 					d.Spaces = slices.Delete(d.Spaces, at, at+1)
 				default: // a section moves to a space, there or not
 					drop()
-					if at < 0 {
+					if at >= 0 {
+						moved, to = id, sid
+					} else {
 						at = len(d.Spaces)
 						d.Spaces = append(d.Spaces, docSpace{ID: sid, Name: sid})
 					}
@@ -380,6 +432,9 @@ func TestASectionShowsInOneSpace(t *testing.T) {
 					}
 					in[id] = sp.GetId()
 				}
+			}
+			if in[moved] != to {
+				t.Fatalf("%s moved to %s shows in %q after\n%s", moved, to, in[moved], next)
 			}
 		}
 	}

@@ -160,6 +160,21 @@ class WorkspaceViewTest {
         assertEquals(mapOf("live" to Look("", "teal")), v.looks)
     }
 
+    @Test fun whatIsWrittenSinceAProjectWasDeletedShows() {
+        val st = WorkspaceState.newBuilder()
+            .putProjects("repo:x", project("repo:x", deleted = hlc(5)).build())
+            .putSpaces("s", space("s").putProjects("repo:x", added(hlc(6))).build())
+            .putPinnedProjects("repo:x\u0000", added(hlc(4)))
+            .putNames("repo:x", reg("Chats", hlc(5))) // in the edit that deletes it
+            .putLooks("repo:x", LookEntry.newBuilder().setIcon(reg("star", hlc(4))).setColor(reg("teal", hlc(6))).build())
+            .build()
+        val v = st.view()
+        assertEquals(listOf("repo:x"), v.spaces[0].projects)
+        assertEquals(emptyList<Scope>(), v.pinnedProjects)
+        assertEquals(mapOf("repo:x" to "Chats"), v.names)
+        assertEquals(mapOf("repo:x" to Look("", "teal")), v.looks)
+    }
+
     @Test fun listsGoByRankThenIdAsGoComparesThem() {
         val st = WorkspaceState.newBuilder()
             .putSpaces("b", space("b", rank = "V").build())

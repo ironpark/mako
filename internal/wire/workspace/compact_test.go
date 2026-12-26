@@ -86,17 +86,19 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 		Projects: map[string]*protocol.ProjectEntry{
 			"gone": {Id: "gone", CreatedAt: older, DeletedAt: old, Name: &protocol.StringReg{Value: "Gone", Clock: old},
 				Roots: map[string]*protocol.ProjectRootEntry{"r": {Id: "r", CreatedAt: older}}},
+			"home": {Id: "home", CreatedAt: older, DeletedAt: old},
 			"live": {Id: "live", CreatedAt: old, Roots: map[string]*protocol.ProjectRootEntry{
 				"dropped": {Id: "dropped", CreatedAt: older, DeletedAt: old},
 				"kept":    {Id: "kept", CreatedAt: old},
 			}},
 		},
 		Names: map[string]*protocol.StringReg{
-			"gone":    {Value: "Gone", Clock: old},
+			"gone":    {Value: "Gone", Clock: older},
+			"home":    {Value: "Chats", Clock: old},
 			"cleared": {Clock: old},
 			"group":   {Value: "Group", Clock: old},
 		},
-		PinnedProjects: map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: old}},
+		PinnedProjects: map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: older}, "home\x00": {AddedAt: old}},
 		Spaces: map[string]*protocol.SpaceEntry{
 			"s": {Id: "s", CreatedAt: older, DeletedAt: old, Name: &protocol.StringReg{Value: "S", Clock: old}},
 			"kept": {Id: "kept", CreatedAt: old, Sessions: map[string]*protocol.ElementMeta{
@@ -126,11 +128,11 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 	if ids := slices.Sorted(maps.Keys(st.GetSpaces()["kept"].GetSessions())); !slices.Equal(ids, []string{"n\x00runs"}) {
 		t.Fatalf("sessions kept = %q", ids)
 	}
-	if names := slices.Sorted(maps.Keys(st.GetNames())); !slices.Equal(names, []string{"group"}) {
+	if names := slices.Sorted(maps.Keys(st.GetNames())); !slices.Equal(names, []string{"group", "home"}) {
 		t.Fatalf("names kept = %v", names)
 	}
-	if len(st.GetPinnedProjects()) != 0 {
-		t.Fatalf("pin of deleted project kept: %v", st.GetPinnedProjects())
+	if pins := slices.Sorted(maps.Keys(st.GetPinnedProjects())); !slices.Equal(pins, []string{"home\x00"}) {
+		t.Fatalf("pins kept = %q", pins)
 	}
 	if want := (&protocol.SpaceEntry{Id: "s", CreatedAt: older, DeletedAt: old}); !proto.Equal(st.GetSpaces()["s"], want) {
 		t.Fatalf("deleted space = %v", st.GetSpaces()["s"])

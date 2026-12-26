@@ -186,8 +186,11 @@ func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
 	edit := func(space string) *protocol.SpaceEntry {
 		return entry(&d.Spaces, space, func() *protocol.SpaceEntry { return &protocol.SpaceEntry{} })
 	}
+	// holds leaves out a section the window has just taken out of the space.
 	holds := func(space, id string) bool {
-		return slices.Contains(Members(cur.GetSpaces()[space].GetProjects()), id)
+		_, had := p.GetSpaces()[space].GetProjects()[id]
+		_, has := n.GetSpaces()[space].GetProjects()[id]
+		return (has || !had) && slices.Contains(Members(cur.GetSpaces()[space].GetProjects()), id)
 	}
 	// A space created again does not take a project still deleted from the
 	// space that has it by now.
