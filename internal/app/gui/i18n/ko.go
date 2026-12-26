@@ -2588,6 +2588,8 @@ var catalogKo = gguii18n.Catalog{
 		"Moves to %s once it is done":                 "끝나면 %s(으)로 이동",
 		"Cancel move":                                 "이동 취소",
 		"It is still moving.":                         "아직 이동하는 중입니다.",
+		"It was already on its way.":                  "이미 이동하고 있었습니다.",
+		"It ended before it could move.":              "이동하기 전에 종료되었습니다.",
 		"It is waiting for you.":                      "응답을 기다리는 중입니다.",
 		"It is working.":                              "작업 중입니다.",
 		"A command it started is still running.":      "시작한 명령이 아직 실행 중입니다.",

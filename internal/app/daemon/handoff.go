@@ -973,7 +973,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	fromOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC
 	if fromOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
 		if why := busyForPromotion(live, info, false); why != "" {
-			return nil, fmt.Errorf("switch agent: %s", why)
+			return nil, fmt.Errorf("switch agent: %w", &protocol.CodedError{Code: protocol.CodeBusy, Message: why})
 		}
 		if err := d.checkOMPRPCSettled(ctx, sessionID); err != nil {
 			return nil, fmt.Errorf("switch agent: %w", err)

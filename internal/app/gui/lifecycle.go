@@ -150,6 +150,7 @@ func (m *model) killThen(id string, why killReason, then func()) {
 		return
 	}
 	m.sessions.clearOpened(id)
+	m.setMove(id, nil) // brought back, it is not to move by itself
 	m.closeTab(id)
 	m.foldRow(info, false)
 	var closing *closedSession

@@ -365,8 +365,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   same session, its agent now working in that folder. Claude Code, Codex
   and agy go on with the same conversation; other agents have it handed off
   to them, as when switching agents. A session at work moves by itself
-  once it is done, and its row is marked until then; Cancel move in the
-  row's menu leaves it where it is. A shell, or a session dropped on another host's project,
+  once it, its background commands and the agents it started have been done
+  for two seconds, and its row is marked until then. Cancel move in its menu,
+  Cancel in the notice, or dropping it back on its own project leaves it
+  where it is. This app keeps the move: quit it, switch daemons or close the
+  session, and it is forgotten, as when the session ends before it could
+  move. A shell, or a session dropped on another host's project,
   starts again there instead.
 - **Tabs and panes.** Open sessions as tabs, and drag them to split, move
   or reorder panes. Each pane's tab bar has a launcher for every agent the

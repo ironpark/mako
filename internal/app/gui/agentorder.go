@@ -342,6 +342,7 @@ type agentOrderList struct {
 	// fixed are the rows that stay put: those on their way out of the list.
 	fixed []bool
 	move  func(ids []string)
+	stays func(id string) // hears of a row dropped in the list it is of, moved or not
 
 	rects []ggui.Rect
 	env   ggui.Env
@@ -350,9 +351,9 @@ type agentOrderList struct {
 
 // agentOrderRows lists rows, those of the agents ids, calling move with
 // ids as reordered. Each row's button has its agentRowKey. Only rows drags
-// says can be picked up.
-func agentOrderRows(m *model, st *agentDrag, ids []string, rows []ggui.Widget, drags func(id string) bool, move func([]string)) ggui.Widget {
-	l := &agentOrderList{m: m, st: st, ids: ids, move: move}
+// says can be picked up. stays, if not nil, hears of one dropped here again.
+func agentOrderRows(m *model, st *agentDrag, ids []string, rows []ggui.Widget, drags func(id string) bool, move func([]string), stays func(id string)) ggui.Widget {
+	l := &agentOrderList{m: m, st: st, ids: ids, move: move, stays: stays}
 	for i, row := range rows {
 		fixed := !drags(ids[i])
 		l.fixed = append(l.fixed, fixed)
@@ -570,7 +571,11 @@ func (l *agentOrderList) AcceptsDrop(v any) bool {
 
 func (l *agentOrderList) Drop(any, ggui.Point) {
 	if from := slices.Index(l.ids, l.st.id); from >= 0 {
+		id := l.st.id
 		l.place(from, l.st.to)
+		if l.stays != nil {
+			l.stays(id)
+		}
 	}
 }
 

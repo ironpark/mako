@@ -357,7 +357,7 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) *ui.Cont
 		if ok, _ := m.canPromoteToWorktree(id); ok {
 			items = append(items, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktree(id) }))
 		}
-		if _, ok := signal.Peek(m.sessions.Moves)[id]; ok {
+		if m.canCancelMove(id) {
 			items = append(items, ui.MenuItem(T("Cancel move"), func(ggui.UI) { m.cancelMove(id) }))
 		}
 		if isTab {

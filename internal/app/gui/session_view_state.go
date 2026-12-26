@@ -78,21 +78,23 @@ type sessionViewState struct {
 	launchSeq int
 	lastAgent string
 
+	// Moves are the sessions' moves to other folders, by session; see
+	// movesession.go.
+	Moves *ggui.StateValue[map[string]*folderMove]
+
 	// Terminal connections, recent open/kill reconciliation, subagent parent
 	// memory, dial/redial tracking, and idle sleep state.
 	conns           map[string]*termConn
-	killed          map[string]time.Time                     // sessions killed here, kept out of stale polls until killedLinger
-	Folds           *ggui.StateValue[[]rowFold]              // rows on their way out of the sidebar or back in; see rowfold.go
-	closed          []*closedSession                         // sessions killed here, the latest last, to bring back; see undoclose.go
-	Moves           *ggui.StateValue[map[string]*folderMove] // sessions to move to another folder once they are done; see movesession.go
-	moving          map[string]*folderMove                   // sessions shown in the folder they are moving to, until a poll has them there; see keepMoving
-	departed        []string                                 // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
-	namings         map[string]*naming                       // renames on their way to the daemon; see rename.go
-	undoKey         heldKey                                  // the presses of the shortcut that brings them back
-	offeringKey     bool                                     // a text box is having its go at that shortcut
-	opened          map[string]openedSession                 // sessions just opened here, kept across stale polls until openedLinger
-	subagentParents map[string]subagentParent                // remembered parent link & node metadata for spawned subagents
-	keptMissing     map[string]time.Time                     // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
+	killed          map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
+	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
+	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
+	departed        []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
+	namings         map[string]*naming          // renames on their way to the daemon; see rename.go
+	undoKey         heldKey                     // the presses of the shortcut that brings them back
+	offeringKey     bool                        // a text box is having its go at that shortcut
+	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
+	subagentParents map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
+	keptMissing     map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
 	dialing         map[string]bool
 	redials         map[string]redial // see redialDue
 	sleeps          sleeps            // see sleepIdle
@@ -104,11 +106,10 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		targets = agentspec.Targets(cfg.Agents)
 	}
 	return &sessionViewState{
+		Moves:           ggui.State(map[string]*folderMove{}).WithEqual(func(a, b map[string]*folderMove) bool { return false }),
 		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
-		moving:          map[string]*folderMove{},
-		Moves:           ggui.State(map[string]*folderMove{}).WithEqual(func(a, b map[string]*folderMove) bool { return false }),
 		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
 		Agents:          ggui.State(targets).WithEqual(slices.Equal),
 		Attached:        ggui.State([]string(nil)).WithEqual(slices.Equal),
@@ -796,6 +797,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	s.departed = nil
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
+	signal.Set(s.Moves, map[string]*folderMove{})
 	clear(s.subagentParents)
 	clear(s.keptMissing)
 }

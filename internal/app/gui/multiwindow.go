@@ -1916,7 +1916,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			} else if key := keys[sid]; key != "" {
 				line = append(line, agentKeyHint(key))
 			}
-			line = append(line, widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
+			line = append(line, moveMark(m, sid), widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
 			tag := agentTagOf(m, l, sess, nodes)
 			sub := tag.Where
 			if tag.Host != "" && !tag.Here {
@@ -1995,6 +1995,9 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 			if ok, _ := m.canPromoteToWorktree(sid); ok {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktreeIn(sw.spaceID, sid) }))
+			}
+			if signal.Get(m.sessions.Moves); m.canCancelMove(sid) {
+				menuEntries = append(menuEntries, ui.MenuItem(T("Cancel move"), func(ggui.UI) { m.cancelMove(sid) }))
 			}
 			menuEntries = append(menuEntries,
 				ui.MenuItem(T("Detach tab"), func(ggui.UI) { m.closeTabInKey(sw.peekLayoutKey(), sid) }),

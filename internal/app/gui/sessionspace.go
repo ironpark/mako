@@ -298,7 +298,14 @@ func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to string) {
 	if len(held) == 0 {
 		return
 	}
-	m.editLayoutForKey(layoutKey(to, projectContext(sectionID(set.Projects, s))), func(root *layoutNode) int {
+	m.addTabTo(layoutKey(to, projectContext(sectionID(set.Projects, s))), id)
+	m.removeTabFrom(id, held)
+}
+
+// addTabTo gives the layout of key tab id, behind the one it shows, unless it
+// has it.
+func (m *model) addTabTo(key, id string) {
+	m.editLayoutForKey(key, func(root *layoutNode) int {
 		if root.groupOf(id) == nil {
 			g := root.groups()[0]
 			g.Tabs = append(g.Tabs, id)
@@ -306,7 +313,6 @@ func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to string) {
 		}
 		return 0
 	})
-	m.removeTabFrom(id, held)
 }
 
 // layoutsOfTab are the keys of the layouts of the space of ID space that

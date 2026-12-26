@@ -206,7 +206,7 @@ func TestAgentMovedByKeyboardStaysInView(t *testing.T) {
 			for _, id := range ids {
 				rows = append(rows, ui.Button(id, func(ggui.UI) {}).Key(agentRowKey{drag: drag, id: id}))
 			}
-			return agentOrderRows(m, drag, ids, rows, func(string) bool { return true }, func(ids []string) { signal.Set(order, ids) })
+			return agentOrderRows(m, drag, ids, rows, func(string) bool { return true }, func(ids []string) { signal.Set(order, ids) }, nil)
 		})
 		return widget.Column(
 			widget.Box(ui.Button("above", func(ggui.UI) {})).Height(120),
