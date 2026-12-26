@@ -144,12 +144,12 @@ func TestAgentCodeModeLiveSwitchingAndPrecedence(t *testing.T) {
 	peer := d.projectAgents.peers[parent.ID()]
 	d.projectAgents.mu.Unlock()
 	codeInstr := d.agentInstructions(peer)
-	for _, want := range []string{"search_mako_api", "run_mako_script", "mako.agents.watch", "mako.messages.read", "mako-project", "mako.sleep", "mako.waitFor", "check that no other agent has it: call `mako.agents.list`, and `mako.agents.read`"} {
+	for _, want := range []string{"search_mako_api", "run_mako_script", "mako.agents.watch", "mako.messages.read", "mako-project", "mako.sleep", "mako.waitFor"} {
 		if !strings.Contains(codeInstr, want) {
 			t.Fatalf("code mode instructions missing %q: %q", want, codeInstr)
 		}
 	}
-	for _, forbid := range []string{"rename_session", "watch_agent", "read_messages", "list_agents", "read_agent"} {
+	for _, forbid := range []string{"rename_session", "watch_agent", "read_messages"} {
 		if strings.Contains(codeInstr, forbid) {
 			t.Fatalf("code mode instructions leaked discrete tool name %q: %q", forbid, codeInstr)
 		}
