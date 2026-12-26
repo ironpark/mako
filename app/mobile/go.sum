@@ -10,8 +10,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261225015609-3766207235cf h1:9ui8ZI27JtfiRXhtimpRUDPVEQPYyX+Nw8nwhTicCks=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261225015609-3766207235cf/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc h1:Yr/bdOAm22ECjRoRZQxBleEcMFrj0QtzATRLRhEMwCM=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
 github.com/cenkalti/backoff v2.2.1+incompatible h1:tNowT99t7UNflLxfYYSlKYsBpXdEet03Pg2g16Swow4=
 github.com/cenkalti/backoff v2.2.1+incompatible/go.mod h1:90ReRw6GdpyfrHakVjL/QHaoyV4aDUVVkXQJJJ3NXXM=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
@@ -149,8 +149,8 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/warnings.v0 v0.1.2 h1:wFXVbFY8DY5/xOe1ECiWdKCzZlxgshcYVNkBHstARME=
 gopkg.in/warnings.v0 v0.1.2/go.mod h1:jksf8JmL6Qr/oQM2OXTHunEvvTAsrWBLb6OOjuVWRNI=
-gosuda.org/ivnp v0.19.1 h1:gfYbmn7r3NTT/dzGztrRHzCZWs5rPTZ+8ZVFQrB6MWY=
-gosuda.org/ivnp v0.19.1/go.mod h1:sKFQpszH8sym/iAZ8oq2/2Mfu6EW8gv2EFgIgNbHBJE=
+gosuda.org/ivnp v0.20.0 h1:JjuMta9dQMg7/mGDdDTy3vXu1oWrjG+gP1cb/M4zQaw=
+gosuda.org/ivnp v0.20.0/go.mod h1:sKFQpszH8sym/iAZ8oq2/2Mfu6EW8gv2EFgIgNbHBJE=
 modernc.org/libc v1.83.1 h1:E1M+ON6QZgxbiZ9M5vjMgwnX5oEtsqKHcqXsSPkjzKs=
 modernc.org/libc v1.83.1/go.mod h1:KotfnXaTOLruHBR7QI7fWTth4qT5W8eE3adLdEk+Y1Q=
 modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=

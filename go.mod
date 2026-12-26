@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261225015609-3766207235cf
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
@@ -48,7 +48,7 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
-	gosuda.org/ivnp v0.19.1
+	gosuda.org/ivnp v0.20.0
 	modernc.org/sqlite v1.64.0
 	mvdan.cc/sh/v3 v3.15.0
 	rsc.io/qr v0.2.0
