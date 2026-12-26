@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -155,7 +156,11 @@ func Build(files map[string][]byte, priv ed25519.PrivateKey) ([]byte, *Package, 
 // signed with one still opens, and is drawn without it.
 func checkIcons(files map[string][]byte, man *manifest.Manifest) error {
 	var names, first []string
+	var problems []error
+	top := map[string]bool{} // whether each entry at the top is a folder
 	for p := range files {
+		name, _, isDir := strings.Cut(p, "/")
+		top[name] = isDir
 		if dir, name := path.Split(p); dir == icon.Dir+"/" {
 			names = append(names, name)
 		}
@@ -163,8 +168,13 @@ func checkIcons(files map[string][]byte, man *manifest.Manifest) error {
 	for _, b := range man.Blocks {
 		first = append(first, b.Icon)
 	}
-	_, problems := icon.Collect(names, first, func(name string) ([]byte, error) { return files[path.Join(icon.Dir, name)], nil })
-	return errors.Join(problems...)
+	for _, name := range slices.Sorted(maps.Keys(top)) {
+		if err := icon.CheckEntry(name, top[name]); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	_, bad := icon.Collect(names, first, func(name string) ([]byte, error) { return files[path.Join(icon.Dir, name)], nil })
+	return errors.Join(append(problems, bad...)...)
 }
 
 // writeEntry writes a file into the archive as packing always does:

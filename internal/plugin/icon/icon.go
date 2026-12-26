@@ -47,7 +47,23 @@ const (
 	maxReach = 8
 )
 
-const svgNamespace = "http://www.w3.org/2000/svg"
+const (
+	svgNamespace = "http://www.w3.org/2000/svg"
+	xmlNamespace = "http://www.w3.org/XML/1998/namespace"
+)
+
+// CheckEntry refuses an entry at the top of a plugin's folder that passes
+// for its folder of icons and is not. Its name is compared as the folder
+// spells it, as an icon's is.
+func CheckEntry(name string, isDir bool) error {
+	switch {
+	case name == Dir && !isDir:
+		return fmt.Errorf("%s is not a folder", name)
+	case name != Dir && isDir && strings.EqualFold(name, Dir):
+		return fmt.Errorf("the folder %s is not read: a plugin's icons are in %s, in lowercase", name, Dir)
+	}
+	return nil
+}
 
 // Collect reads a plugin's icons, by name, from files, the names of the
 // files directly in Dir. Those that first names are taken first, for when
@@ -171,7 +187,12 @@ func (c *checker) start(e xml.StartElement) error {
 	} else if tag != "g" && tag != "title" && tag != "desc" {
 		return fmt.Errorf("<%s> is not allowed: an icon is made of <g>, <path>, <rect>, <circle>, <ellipse>, <line>, <polyline> and <polygon>", tag)
 	}
-	for _, a := range e.Attr {
+	for i, a := range e.Attr {
+		// The decoder takes an attribute given twice, of which this would
+		// check one and the renderer draw by the other.
+		if slices.ContainsFunc(e.Attr[:i], func(b xml.Attr) bool { return b.Name.Local == a.Name.Local }) {
+			return fmt.Errorf("<%s %s>: this attribute is there more than once", tag, a.Name.Local)
+		}
 		if err := c.attr(a); err != nil {
 			return fmt.Errorf("<%s %s>: %w", tag, a.Name.Local, err)
 		}
@@ -216,18 +237,21 @@ var (
 )
 
 // attr checks an attribute by a list of those allowed: what is not on it
-// may be one the renderer draws by, such as filter, transform or style.
+// may be one the renderer draws by, such as filter, transform or style. The
+// renderer goes by the name in any case and largely whatever its namespace,
+// so that xmlns:STYLE is a style to it: only names spelled out here pass.
 func (c *checker) attr(a xml.Attr) error {
 	name, v := a.Name.Local, strings.TrimSpace(a.Value)
 	switch {
-	case a.Name.Space == "xmlns", a.Name.Space == "" && name == "xmlns",
-		strings.HasPrefix(name, "aria-"), strings.HasPrefix(name, "data-"):
+	case a.Name == xml.Name{Space: "xmlns", Local: "xlink"}, a.Name == xml.Name{Space: xmlNamespace, Local: "space"}:
 		return nil
-	case a.Name.Space != "" && name != "space":
+	case a.Name.Space != "":
 		return errors.New("this attribute is not allowed in an icon")
+	case strings.HasPrefix(name, "aria-"), strings.HasPrefix(name, "data-"):
+		return nil
 	}
 	switch name {
-	case "viewBox", "id", "class", "role", "version", "baseProfile", "focusable", "space":
+	case "xmlns", "viewBox", "id", "class", "role", "version", "baseProfile", "focusable":
 		return nil
 	case "width", "height", "x", "y", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width":
 		s := scanner{s: strings.TrimSuffix(v, "px")}

@@ -248,12 +248,21 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 // and noted, and its name is a bundled icon's again: a plugin runs without
 // its icon.
 func (v *version) readIcons(fsys fs.FS) error {
-	entries, err := fs.ReadDir(fsys, icon.Dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	// Found by listing: opened by its name, it could be a folder spelled in
+	// another case.
+	top, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return err
+	}
+	var entries []fs.DirEntry
+	for _, e := range top {
+		if err := icon.CheckEntry(e.Name(), e.IsDir()); err != nil {
+			v.iconProblems = append(v.iconProblems, err)
+		} else if e.Name() == icon.Dir {
+			if entries, err = fs.ReadDir(fsys, icon.Dir); err != nil {
+				return err
+			}
+		}
 	}
 	var files, named []string
 	for _, e := range entries {
@@ -264,9 +273,10 @@ func (v *version) readIcons(fsys fs.FS) error {
 	for _, b := range v.man.Blocks {
 		named = append(named, b.Icon)
 	}
-	v.icons, v.iconProblems = icon.Collect(files, named, func(file string) ([]byte, error) {
+	icons, problems := icon.Collect(files, named, func(file string) ([]byte, error) {
 		return readBoundedFS(fsys, path.Join(icon.Dir, file), icon.MaxBytes)
 	})
+	v.icons, v.iconProblems = icons, append(v.iconProblems, problems...)
 	return nil
 }
 

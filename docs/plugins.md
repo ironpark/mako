@@ -132,9 +132,9 @@ background transparent**; an icon on a filled background is a solid square.
 
 An icon is a small, plain SVG:
 
-- The file's name is the icon's in lowercase letters, digits and inner
-  hyphens, then `.svg`, spelled exactly so on every system: `icons/Ring.svg`
-  is not `ring`.
+- The file's name is the icon's, at most 48 lowercase letters, digits and
+  inner hyphens, then `.svg`. It and the folder `icons` are spelled exactly
+  so on every system: neither `icons/Ring.svg` nor `Icons/ring.svg` is `ring`.
 - At most 16 KiB each, and at most 32 icons and 64 KiB in all. Those that
   blocks declare are taken first.
 - The root has the SVG `xmlns` and a `viewBox`, 1 to 65 536 wide and high.
@@ -144,8 +144,11 @@ An icon is a small, plain SVG:
   image, text or style sheet.
 - No `transform`, `style` or `stroke-dasharray` attribute. Colours are
   `none`, `currentColor`, `black`, `white` or `#hex`.
-- At most 1 000 path segments, and no number more than 8 times the `viewBox`'s
-  longer side.
+- No other attribute with a namespace prefix than `xmlns:xlink` and
+  `xml:space`, such as those an editor adds, and none twice on an element.
+- At most 1 000 path segments, and no coordinate or length more than 8 times
+  the `viewBox`'s longer side. An arc's rotation is at most 360 either way,
+  and `stroke-miterlimit` at most 100.
 
 A drawing program's export often needs its transforms and styles flattened
 into plain paths first, as [SVGO](https://svgo.dev) does. An icon that breaks

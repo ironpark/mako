@@ -62,6 +62,27 @@ func TestPluginRunsWithoutABadIcon(t *testing.T) {
 	}
 }
 
+// Nor does an icons that is not the folder of icons fail the plugin, on a
+// disk that tells upper case from lower and on one that does not.
+func TestReadVersionWithoutAFolderOfIcons(t *testing.T) {
+	for name, tc := range map[string]struct{ file, want string }{
+		"a file":          {"icons", "icons is not a folder"},
+		"in another case": {"Icons/ring.svg", "the folder Icons is not read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, filepath.Join(dir, "ringer"), map[string]string{"plugin.toml": ringManifest(nil), "main.js": "export default {}", tc.file: ringSVG})
+			v, err := readVersion(dir, "ringer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(v.icons) != 0 || len(v.iconProblems) != 1 || !strings.Contains(v.iconProblems[0].Error(), tc.want) {
+				t.Errorf("took %d icons, with %v, want none and %q", len(v.icons), v.iconProblems, tc.want)
+			}
+		})
+	}
+}
+
 func TestIconsAreSentOnlyOnceAllowed(t *testing.T) {
 	r := startRig(t, Config{Limits: testLimits})
 	r.write("ringer", map[string]string{
