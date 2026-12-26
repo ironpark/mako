@@ -1864,12 +1864,12 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 }
 
 // spaceWindowAgents lists the agents of Space window sw, whose space is at
-// i, as the main window's sidebar does, but for its filter, which a Space
-// window does not show.
+// i, as the main window's sidebar does, but for its filter and the pins of
+// projects, which a Space window does not show.
 func (m *model) spaceWindowAgents(st sidebarState, sw *spaceWindowState, i int) agentList {
 	v := signal.Get(st.view)
 	v.Filter = ""
-	return m.listAgentsOf(st, i, signal.Get(sw.scope), v, m.sessions.list(), nil)
+	return m.listAgentsOf(st, i, signal.Get(sw.scope), nil, v, m.sessions.list(), nil)
 }
 
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
