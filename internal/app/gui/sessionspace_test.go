@@ -885,7 +885,8 @@ func TestUndoCloseOfAKeptSessionOpensInItsSpace(t *testing.T) {
 
 	m.setSpace(1)
 	m.selectSession("s2")
-	pressUndoClose(p)
+	// Invoke reopen directly: off macOS, s2's focused terminal keeps Ctrl+Z.
+	m.reopenClosedSession()
 	probeUntil(t, p, "s1 restored", func() bool {
 		_, ok := m.session("s1")
 		return ok && m.layout.peekActiveTab() == "s1"

@@ -3,6 +3,7 @@ package gui
 import (
 	"math"
 	goruntime "runtime"
+	"strconv"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -42,12 +43,15 @@ type spaceWheel struct {
 	move   func(by int)
 	zoom   blockview.WheelZoom // the blocks that keep it
 
-	fingers bool       // a trackpad's gesture is under way
-	taken   bool       // the latest gesture is this one's
-	sum     ggui.Point // pixels gone toward the next space, each way
-	at      string     // the space they were gone in
-	last    time.Time  // the latest scroll of this one's
-	moved   time.Time  // the latest move
+	fingers    bool             // a trackpad's gesture is under way
+	taken      bool             // the latest gesture is this one's
+	splitPhase ggui.ScrollPhase // phase of a split diagonal X event awaiting its Y half
+	splitAxisX bool             // true right after an X-only phased scroll in splitPhase
+	splitAt    time.Time        // when the X-only half arrived
+	sum        ggui.Point       // pixels gone toward the next space, each way
+	at         string           // the space/workspace key they were gone in
+	last       time.Time        // the latest scroll of this one's
+	moved      time.Time        // the latest move
 }
 
 func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
@@ -56,6 +60,9 @@ func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
 		s.at, s.sum = shown, ggui.Point{}
 	}
 	held := others && ev.Mods == ggui.Mods{Meta: true}
+	now := ggui.ClockTime()
+	splitHalf := s.splitAxisX && ev.ScrollPhase == s.splitPhase && ev.Scroll.X == 0 && ev.Scroll.Y != 0 && now.Sub(s.splitAt) <= 16*time.Millisecond
+	s.splitAxisX = false
 	switch ev.ScrollPhase {
 	case ggui.ScrollPhaseMomentum, ggui.ScrollPhaseMomentumEnded:
 		return s.taken
@@ -65,11 +72,18 @@ func (s *spaceWheel) scroll(ev ggui.PointerEvent) bool {
 			return false
 		}
 	default:
-		// A slow frame may bring a whole gesture as its lift.
-		if ev.ScrollPhase == ggui.ScrollPhaseBegan || !s.fingers && ev.Scroll != (ggui.Point{}) {
-			s.taken, s.sum = held && !s.zoom.Zooms(), ggui.Point{}
+		// ggui delivers a diagonal trackpad scroll as X then Y with the same
+		// phase; keep the decision and accumulated delta across the pair.
+		if !splitHalf {
+			// A slow frame may bring a whole gesture as its lift.
+			if ev.ScrollPhase == ggui.ScrollPhaseBegan || !s.fingers && ev.Scroll != (ggui.Point{}) {
+				s.taken, s.sum = held && !s.zoom.Zooms(), ggui.Point{}
+			}
+			s.fingers = ev.ScrollPhase != ggui.ScrollPhaseEnded
+			if ev.Scroll.X != 0 && ev.Scroll.Y == 0 {
+				s.splitPhase, s.splitAxisX, s.splitAt = ev.ScrollPhase, true, now
+			}
 		}
-		s.fingers = ev.ScrollPhase != ggui.ScrollPhaseEnded
 		if !s.taken || !held {
 			s.sum = ggui.Point{}
 			return s.taken
@@ -116,11 +130,14 @@ type spaceWheelArea struct {
 	child ggui.Widget
 }
 
-// spacesToWheel is the space shown, and whether the wheel has another to move
-// to. It has none while the search of the chats is open, which finds in all.
+// spacesToWheel is the space shown (scoped to the active link and workspace
+// generation), and whether the wheel has another space to move to. It has none
+// while the chat search is visibly open in the sidebar.
 func (m *model) spacesToWheel() (shown string, others bool) {
 	p := m.spacesNow()
-	return p.spaceID(p.Space), (p.hasSpace(p.Space-1) || p.hasSpace(p.Space+1)) && !signal.Peek(m.chatSearch.open)
+	searching := signal.Peek(m.chatSearch.open) && signal.Untrack(func() bool { return m.chrome.panelVisible(false) })
+	key := strconv.Itoa(m.link.generation()) + ":" + strconv.Itoa(m.ws.gen) + ":" + p.spaceID(p.Space)
+	return key, (p.hasSpace(p.Space-1) || p.hasSpace(p.Space+1)) && !searching
 }
 
 func newSpaceWheelArea(m *model, child ggui.Widget) ggui.Widget {

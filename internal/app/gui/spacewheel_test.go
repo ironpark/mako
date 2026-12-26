@@ -80,18 +80,20 @@ func (s *scrolledPane) HandlePointer(ev ggui.PointerEvent) bool {
 // scrolls what is under the pointer, as it does without spaces.
 func TestCmdWheelScrollsWithNoOtherSpace(t *testing.T) {
 	for name, c := range map[string]struct {
-		spaces    int
-		noAll     bool
-		searching bool
-		elsewhere bool // off macOS
-		moves     bool
+		spaces        int
+		noAll         bool
+		searching     bool
+		sidebarHidden bool
+		elsewhere     bool // off macOS
+		moves         bool
 	}{
-		"no spaces":           {},
-		"one, without All":    {spaces: 1, noAll: true},
-		"one beside All":      {spaces: 1, moves: true},
-		"two, without All":    {spaces: 2, noAll: true, moves: true},
-		"searching the chats": {spaces: 2, searching: true},
-		"off macOS":           {spaces: 2, elsewhere: true},
+		"no spaces":                {},
+		"one, without All":         {spaces: 1, noAll: true},
+		"one beside All":           {spaces: 1, moves: true},
+		"two, without All":         {spaces: 2, noAll: true, moves: true},
+		"searching the chats":      {spaces: 2, searching: true},
+		"search in hidden sidebar": {spaces: 2, searching: true, sidebarHidden: true, moves: true},
+		"off macOS":                {spaces: 2, elsewhere: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			withSpaceWheel(t, !c.elsewhere)
@@ -101,6 +103,9 @@ func TestCmdWheelScrollsWithNoOtherSpace(t *testing.T) {
 			}
 			signal.Update(m.Spaces, func(l spaceList) spaceList { l.NoAll = c.noAll; return l })
 			m.setSpace(allSpace)
+			if c.sidebarHidden {
+				signal.Set(m.chrome.SidebarOpen, false)
+			}
 			signal.Set(m.chatSearch.open, c.searching)
 			pane := &scrolledPane{}
 			p := ggui.ProbeBuilder(func() ggui.Widget { return newSpaceWheelArea(m, surface.Widget(pane)) }, ggui.Sz(400, 400))
@@ -297,6 +302,7 @@ func TestCmdWheelForgetsAPartOfTheWay(t *testing.T) {
 		"no other space between":   {[]step{{by: y(-20), mods: cmdHeld}, {by: y(-5), mods: cmdHeld, alone: true}, {by: y(-20), mods: cmdHeld}}, 0},
 		"⌘ let go between":         {[]step{{y(-60), began, cmdHeld, "", false}, {y(-5), changed, ggui.Mods{}, "", false}, {y(-60), changed, cmdHeld, "", false}}, 0},
 		"down and to the left":     {[]step{{x(50), began, cmdHeld, "", false}, {y(-50), began, cmdHeld, "", false}, {x(20), changed, cmdHeld, "", false}, {y(-90), changed, cmdHeld, "", false}}, 1},
+		"split began keeps X":      {[]step{{x(-50), began, cmdHeld, "", false}, {y(1), began, cmdHeld, "", false}, {x(-40), changed, cmdHeld, "", false}}, 1},
 		"down, drifting left":      {[]step{{by: x(3), mods: cmdHeld}, {by: y(-13), mods: cmdHeld}, {by: x(3), mods: cmdHeld}, {by: y(-13), mods: cmdHeld}}, 1},
 		"right, drifting up":       {[]step{{by: x(-13), mods: cmdHeld}, {by: y(3), mods: cmdHeld}, {by: x(-13), mods: cmdHeld}, {by: y(3), mods: cmdHeld}}, 1},
 		"short both ways":          {[]step{{by: x(-14), mods: cmdHeld}, {by: y(-14), mods: cmdHeld}}, 0},
@@ -305,12 +311,91 @@ func TestCmdWheelForgetsAPartOfTheWay(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			moved, now := 0, step{}
 			s := spaceWheel{spaces: func() (string, bool) { return now.space, !now.alone }, move: func(by int) { moved += by }}
-			for _, now = range c.steps {
-				s.scroll(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: now.by, ScrollPixels: true, ScrollPhase: now.phase, Mods: now.mods})
+			for i, st := range c.steps {
+				now = st
+				took := s.scroll(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: now.by, ScrollPixels: true, ScrollPhase: now.phase, Mods: now.mods})
+				if name == "all in one, none to take" && took {
+					t.Errorf("step %d: took scroll with no other space", i)
+				}
 			}
 			if moved != c.moved {
 				t.Errorf("moved %d, not %d", moved, c.moved)
 			}
 		})
+	}
+}
+
+// A diagonal trackpad lift delivered as split X then Y Ended events keeps the
+// gesture's original ownership across both halves and any momentum after.
+func TestCmdWheelSplitDiagonalLiftKeepsOwnership(t *testing.T) {
+	const began, ended, rolls = ggui.ScrollPhaseBegan, ggui.ScrollPhaseEnded, ggui.ScrollPhaseMomentum
+	type step struct {
+		by    ggui.Point
+		phase ggui.ScrollPhase
+		cmd   bool
+		took  bool
+	}
+	for name, c := range map[string]struct {
+		steps []step
+		moved int
+	}{
+		"plain began then cmd on split lift": {
+			steps: []step{
+				{ggui.Pt(0, -5), began, false, false},
+				{ggui.Pt(-1, 0), ended, true, false},
+				{ggui.Pt(0, -90), ended, true, false},
+				{ggui.Pt(0, -90), rolls, true, false},
+			},
+			moved: 0,
+		},
+		"cmd began then released before split lift": {
+			steps: []step{
+				{ggui.Pt(0, -10), began, true, true},
+				{ggui.Pt(-1, 0), ended, false, true},
+				{ggui.Pt(0, -10), ended, false, true},
+				{ggui.Pt(0, -50), rolls, false, true},
+			},
+			moved: 0,
+		},
+		"lift-only split diagonal with cmd": {
+			steps: []step{
+				{ggui.Pt(-50, 0), ended, true, true},
+				{ggui.Pt(0, -90), ended, true, true},
+			},
+			moved: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			moved := 0
+			s := spaceWheel{spaces: func() (string, bool) { return "a", true }, move: func(by int) { moved += by }}
+			for i, st := range c.steps {
+				ev := ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: st.by, ScrollPixels: true, ScrollPhase: st.phase, Mods: ggui.Mods{Meta: st.cmd}}
+				if took := s.scroll(ev); took != st.took {
+					t.Errorf("step %d: taken=%v, want %v", i, took, st.took)
+				}
+			}
+			if moved != c.moved {
+				t.Errorf("moved=%d, want %d", moved, c.moved)
+			}
+		})
+	}
+}
+
+// Leaving a workspace resets any partial smooth-wheel delta even when the next
+// workspace starts on the same space ID (All).
+func TestCmdWheelResetsPartialDeltaOnLeaveWorkspace(t *testing.T) {
+	withSpaceWheel(t, true)
+	m := newShortcutsTestModel(t)
+	m.newSpace("a")
+	m.setSpace(allSpace)
+	m.ws.state = &protocol.WorkspaceState{}
+
+	s := spaceWheel{spaces: m.spacesToWheel, move: m.moveSpace}
+	ev := ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(0, -14), ScrollPixels: true, Mods: cmdHeld}
+	s.scroll(ev)
+	m.leaveWorkspace()
+	s.scroll(ev)
+	if got := m.spacesNow().Space; got != allSpace {
+		t.Fatalf("partial delta survived leaveWorkspace and moved to space %d", got)
 	}
 }
