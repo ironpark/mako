@@ -1934,8 +1934,13 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			editing := ask.inRowOf(sw.spaceID, sid)
 			if editing {
 				line = []ggui.Widget{widget.Expanded(renameField(m, ask, v.Compact))}
-			} else if key := keys[sid]; key != "" {
-				line = append(line, agentKeyHint(key))
+			} else {
+				if left := jobLeftText(m, sid); left != nil {
+					line = append(line, left)
+				}
+				if key := keys[sid]; key != "" {
+					line = append(line, agentKeyHint(key))
+				}
 			}
 			line = append(line, moveMark(m, sid), widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
 			tag := agentTagOf(m, l, sess, nodes)

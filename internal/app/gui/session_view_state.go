@@ -51,6 +51,8 @@ type sessionViewState struct {
 	// Minute moves on each minute, so the times shown age.
 	Printed *ggui.StateValue[map[string]time.Time]
 	Minute  *ggui.StateValue[time.Time]
+	// jobClocks time the jobs the agents told of, by session; see rowprogress.go.
+	jobClocks map[string]jobClock
 
 	// Per-session chat views, image cache, and usage overlays.
 	ChatModes  *ggui.StateValue[map[string]bool] // true shows chat; terminal stays attached

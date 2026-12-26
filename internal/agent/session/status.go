@@ -125,6 +125,12 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	prev, prevApproval, prevAuthErr, prevProg := p.status, p.approval, p.authError, p.programStatus
 	p.status, p.at, p.approval, p.authError, p.programStatus = status, at, approval, authErr, proto.CloneOf(progStatus)
 	p.seq++
+	if works := protocol.AtWork(status); works != protocol.AtWork(prev) {
+		s.worked, s.workSince = s.workedLocked(now), time.Time{}
+		if works {
+			s.workSince = now
+		}
+	}
 	switch {
 	case protocol.AtWork(status):
 		// A finished job was an earlier turn's: the agent is at another now.

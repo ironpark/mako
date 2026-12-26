@@ -727,11 +727,8 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	}
 	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
-		signal.Get(m.sessions.Sessions) // a report moves the end at once
-		if now, ok := m.session(id); ok {
-			if left := jobLeft(now, time.Now()); left != "" {
-				return widget.Text(left).Size(11).Color(skin.Muted).NoWrap()
-			}
+		if left := jobLeftText(m, id); left != nil {
+			return left
 		}
 		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {

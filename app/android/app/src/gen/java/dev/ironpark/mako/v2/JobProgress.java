@@ -167,81 +167,95 @@ public  final class JobProgress extends
     bitField0_ = (bitField0_ & ~0x00000001);
   }
 
-  public static final int DUE_FIELD_NUMBER = 4;
-  private com.google.protobuf.Timestamp due_;
+  public static final int LEFT_MS_FIELD_NUMBER = 4;
+  private long leftMs_;
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   * @return The leftMs.
    */
   @java.lang.Override
-  public boolean hasDue() {
-    return ((bitField0_ & 0x00000002) != 0);
+  public long getLeftMs() {
+    return leftMs_;
   }
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   * @param value The leftMs to set.
+   */
+  private void setLeftMs(long value) {
+    
+    leftMs_ = value;
+  }
+  /**
+   * <pre>
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
+   * </pre>
+   *
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   */
+  private void clearLeftMs() {
+
+    leftMs_ = 0L;
+  }
+
+  public static final int WORKED_MS_FIELD_NUMBER = 5;
+  private long workedMs_;
+  /**
+   * <pre>
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
+   * </pre>
+   *
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   * @return The workedMs.
    */
   @java.lang.Override
-  public com.google.protobuf.Timestamp getDue() {
-    return due_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : due_;
+  public long getWorkedMs() {
+    return workedMs_;
   }
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   * @param value The workedMs to set.
    */
-  private void setDue(com.google.protobuf.Timestamp value) {
-    java.util.Objects.requireNonNull(value);
-    due_ = value;
-    bitField0_ |= 0x00000002;
+  private void setWorkedMs(long value) {
+    
+    workedMs_ = value;
   }
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
    */
-  @java.lang.SuppressWarnings("ReferenceEquality")
-  private void mergeDue(com.google.protobuf.Timestamp value) {
-    java.util.Objects.requireNonNull(value);
-    if (due_ != null &&
-        due_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
-      due_ =
-        com.google.protobuf.Timestamp.newBuilder(due_).mergeFrom(value).buildPartial();
-    } else {
-      due_ = value;
-    }
-    bitField0_ |= 0x00000002;
-  }
-  /**
-   * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
-   * </pre>
-   *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
-   */
-  private void clearDue() {
-    due_ = null;
-    bitField0_ = (bitField0_ & ~0x00000002);
+  private void clearWorkedMs() {
+
+    workedMs_ = 0L;
   }
 
   public static dev.ironpark.mako.v2.JobProgress parseFrom(
@@ -501,84 +515,96 @@ public  final class JobProgress extends
 
     /**
      * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
      * </pre>
      *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @return The leftMs.
      */
     @java.lang.Override
-    public boolean hasDue() {
-      return instance.hasDue();
+    public long getLeftMs() {
+      return instance.getLeftMs();
     }
     /**
      * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
      * </pre>
      *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @param value The leftMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLeftMs(long value) {
+      copyOnWrite();
+      instance.setLeftMs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
+     * </pre>
+     *
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLeftMs() {
+      copyOnWrite();
+      instance.clearLeftMs();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
+     * </pre>
+     *
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @return The workedMs.
      */
     @java.lang.Override
-    public com.google.protobuf.Timestamp getDue() {
-      return instance.getDue();
+    public long getWorkedMs() {
+      return instance.getWorkedMs();
     }
     /**
      * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
      * </pre>
      *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @param value The workedMs to set.
+     * @return This builder for chaining.
      */
-    public Builder setDue(com.google.protobuf.Timestamp value) {
+    public Builder setWorkedMs(long value) {
       copyOnWrite();
-      instance.setDue(value);
-      return this;
-      }
-    /**
-     * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
-     * </pre>
-     *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
-     */
-    public Builder setDue(
-        com.google.protobuf.Timestamp.Builder builderForValue) {
-      copyOnWrite();
-      instance.setDue(builderForValue.build());
+      instance.setWorkedMs(value);
       return this;
     }
     /**
      * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
      * </pre>
      *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @return This builder for chaining.
      */
-    public Builder mergeDue(com.google.protobuf.Timestamp value) {
+    public Builder clearWorkedMs() {
       copyOnWrite();
-      instance.mergeDue(value);
-      return this;
-    }
-    /**
-     * <pre>
-     * due is when the job is expected to be done: by the agent's own estimate,
-     * or by its pace so far. Unset while there is neither, and once it is done
-     * (revision 100).
-     * </pre>
-     *
-     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
-     */
-    public Builder clearDue() {  copyOnWrite();
-      instance.clearDue();
+      instance.clearWorkedMs();
       return this;
     }
 
@@ -602,11 +628,12 @@ public  final class JobProgress extends
             "done_",
             "total_",
             "at_",
-            "due_",
+            "leftMs_",
+            "workedMs_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0001\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
-              "\u0003\u1009\u0000\u0004\u1009\u0001";
+              "\u0000\u0005\u0000\u0001\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
+              "\u0003\u1009\u0000\u0004\u0002\u0005\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

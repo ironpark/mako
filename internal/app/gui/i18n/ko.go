@@ -185,6 +185,7 @@ var catalogKo = gguii18n.Catalog{
 		"overdue":                  "예상보다 늦음",
 		"<1m left":                 "1분 미만 남음",
 		"~%dm left":                "약 %d분 남음",
+		"~%dh left":                "약 %d시간 남음",
 		"~%dh %dm left":            "약 %d시간 %d분 남음",
 		"~%dd left":                "약 %d일 남음",
 		"%dd":                      "%d일",

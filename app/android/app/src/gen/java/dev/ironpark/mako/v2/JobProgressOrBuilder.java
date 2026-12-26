@@ -52,24 +52,26 @@ public interface JobProgressOrBuilder extends
 
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
-   * @return Whether the due field is set.
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   * @return The leftMs.
    */
-  boolean hasDue();
+  long getLeftMs();
+
   /**
    * <pre>
-   * due is when the job is expected to be done: by the agent's own estimate,
-   * or by its pace so far. Unset while there is neither, and once it is done
-   * (revision 100).
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
    * </pre>
    *
-   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
-   * @return The due.
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   * @return The workedMs.
    */
-  com.google.protobuf.Timestamp getDue();
+  long getWorkedMs();
 }

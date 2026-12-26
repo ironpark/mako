@@ -25,7 +25,7 @@ func TestAgentsReportTheirProgress(t *testing.T) {
 	}
 	callProjectTool[reportProgressResult](t, client, toolReportProgress, reportProgressArgs{Done: 40, Total: 100, MinutesLeft: 2.5})
 	p = sess.Info().GetJobProgress()
-	if left := protocol.TimeOf(p.GetDue()).Sub(protocol.TimeOf(p.GetAt())); p.GetDone() != 40 || left != 150*time.Second {
+	if left := time.Duration(p.GetLeftMs()) * time.Millisecond; p.GetDone() != 40 || left != 150*time.Second {
 		t.Fatalf("progress = %v, want 40 of 100 with 2.5 minutes left", p)
 	}
 	callProjectTool[reportProgressResult](t, client, toolReportProgress, reportProgressArgs{Done: 2, Total: 5})

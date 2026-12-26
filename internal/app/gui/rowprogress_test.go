@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
@@ -34,7 +36,7 @@ func TestJobShare(t *testing.T) {
 		"past total":  {told(protocol.StateRunning, 9, 4, 0), 1},
 		"not running": {told(protocol.StateExited, 1, 4, 0), 0},
 	} {
-		if got := jobShare(c.s, false, now); got != c.want {
+		if got := jobShare(c.s, false, 0, now); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
@@ -87,49 +89,180 @@ func TestAFinishedRowStaysFullUntilLookedAt(t *testing.T) {
 	}
 }
 
+// timedSession is an agent at work that told, at at, of one step in four done
+// and of left to go.
+func timedSession(at time.Time, left time.Duration) *protocol.SessionInfo {
+	return &protocol.SessionInfo{Id: "ant000000", Name: "ant", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentWorking,
+		JobProgress: &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(at), LeftMs: left.Milliseconds()}}
+}
+
 // With an expected end, the fill creeps on between reports and the row says
 // how long is left, while the agent works.
 func TestATimedJobGoesOnBetweenReports(t *testing.T) {
+	useEnglish(t)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	s := &protocol.SessionInfo{State: protocol.StateRunning, Status: protocol.AgentWorking,
-		JobProgress: &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(at), Due: protocol.Time(at.Add(10 * time.Minute))}}
-	last := jobShare(s, false, at)
+	s := timedSession(at, 10*time.Minute)
+	last := jobShare(s, false, 0, at)
 	if last != 0.25 {
 		t.Fatalf("at the report the share is %v, want 0.25", last)
 	}
-	for _, after := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 10 * time.Minute, time.Hour, 5 * time.Hour} {
-		got := jobShare(s, false, at.Add(after))
+	for _, worked := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 10 * time.Minute, time.Hour, 5 * time.Hour} {
+		got := jobShare(s, false, worked, at.Add(worked))
 		if got < last || got == 0.25 || got >= 1 {
-			t.Fatalf("after %v the share is %v, was %v", after, got, last)
+			t.Fatalf("after %v the share is %v, was %v", worked, got, last)
 		}
 		last = got
 	}
-	for after, want := range map[time.Duration]string{0: "~10m left", 90 * time.Second: "~9m left", 570 * time.Second: "<1m left", 11 * time.Minute: "overdue", -80 * time.Minute: "~1h 30m left"} {
-		if got := jobLeft(s, at.Add(after)); got != want {
-			t.Errorf("after %v: %q, want %q", after, got, want)
-		}
-	}
 	s.Status = protocol.AgentWaiting
-	if jobShare(s, false, at.Add(time.Minute)) != 0.25 || jobLeft(s, at) != "" {
-		t.Error("the job of an agent that waits goes on")
+	if jobShare(s, false, time.Minute, at) <= 0.25 || jobLeft(s, time.Minute, at) != "" {
+		t.Error("an agent that waits loses its fill, or counts down")
 	}
-	s.Status, s.JobProgress.Done = protocol.AgentWorking, 4
-	if jobShare(s, false, at.Add(time.Minute)) != 1 || jobLeft(s, at) != "" {
+	s.Status, s.JobProgress.Done, s.JobProgress.LeftMs = protocol.AgentWorking, 4, 0
+	if jobShare(s, false, time.Minute, at) != 1 || jobLeft(s, 0, at) != "" {
 		t.Error("a finished job is still timed")
 	}
 }
 
-// A timed fill is drawn again by itself, without anything else to paint for.
-func TestATimedRowFillWakesTheWindow(t *testing.T) {
+func TestTheTimeLeftReads(t *testing.T) {
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		left   time.Duration
+		en, ko string
+	}{
+		{-time.Second, "overdue", "예상보다 늦음"},
+		{30 * time.Second, "<1m left", "1분 미만 남음"},
+		{510 * time.Second, "~9m left", "약 9분 남음"},
+		{10 * time.Minute, "~10m left", "약 10분 남음"},
+		{time.Hour, "~1h left", "약 1시간 남음"},
+		{90 * time.Minute, "~1h 30m left", "약 1시간 30분 남음"},
+		{24 * time.Hour, "~1d left", "약 1일 남음"},
+		{24*time.Hour + time.Minute, "~1d left", "약 1일 남음"},
+		{47 * time.Hour, "~2d left", "약 2일 남음"},
+	} {
+		s := timedSession(at, 100*time.Hour)
+		useEnglish(t)
+		if got := jobLeft(s, 100*time.Hour-c.left, at); got != c.en {
+			t.Errorf("%v: %q, want %q", c.left, got, c.en)
+		}
+		i18n.Set("ko")
+		if got := jobLeft(s, 100*time.Hour-c.left, at); got != c.ko {
+			t.Errorf("%v: %q, want %q", c.left, got, c.ko)
+		}
+	}
+}
+
+// The window times a job by its own clock, however far off the agent's
+// machine is, stops while the agent waits, and never goes back when the
+// daemon tells the work in whole minutes.
+func TestAJobIsTimedByTheWindowsClock(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	defer ggui.SetClock(func() time.Time { return now })()
-	timed := true
+	m := newShortcutsTestModel(t)
+	s := timedSession(now.Add(-15*time.Minute), 10*time.Minute) // its clock is 15 minutes behind
+	id := s.GetId()
+	poll := func(after time.Duration) time.Duration {
+		now = now.Add(after)
+		m.sessions.noteJobs([]*protocol.SessionInfo{s}, now)
+		return m.sessions.jobClocks[id].read(now)
+	}
+	if got := poll(0); got != 0 {
+		t.Fatalf("a job just told of was worked on for %v", got)
+	}
+	s.JobProgress.WorkedMs = time.Minute.Milliseconds()
+	if got := poll(90 * time.Second); got != 90*time.Second {
+		t.Fatalf("at work for 90s: %v", got)
+	}
+	s.Status = protocol.AgentWaiting
+	poll(0)
+	if got := poll(8 * time.Hour); got != 90*time.Second {
+		t.Fatalf("waiting overnight counts as work: %v", got)
+	}
+	s.Status = protocol.AgentWorking
+	poll(0)
+	if got := poll(30 * time.Second); got != 2*time.Minute {
+		t.Fatalf("back at work for 30s: %v, want 2m", got)
+	}
+	s.JobProgress.WorkedMs = (5 * time.Minute).Milliseconds()
+	if got := poll(0); got != 5*time.Minute {
+		t.Fatalf("behind the daemon: %v, want its 5m", got)
+	}
+	s.JobProgress = &protocol.JobProgress{Done: 2, Total: 4, At: protocol.Time(now), LeftMs: 1000}
+	if got := poll(0); got != 0 {
+		t.Fatalf("a new report is timed from %v", got)
+	}
+	s.JobProgress = nil
+	if poll(0); len(m.sessions.jobClocks) != 0 {
+		t.Fatal("the clock of a job gone stays")
+	}
+}
+
+// A timed fill moves by itself, in steps: a window with nothing else to
+// paint draws one frame for each, and none for a job without news too long.
+func TestATimedRowFillStepsWithoutRepainting(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	var shown float64
+	prev := rowFillPainted
+	rowFillPainted = func(_ string, share float64) { shown = share }
+	t.Cleanup(func() { rowFillPainted = prev })
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return surface.Widget(&rowFill{child: widget.EmptyBox().Size(200, 40), id: "a", fill: rowFillColor(""), share: func() float64 { return 0.2 }, timed: func() bool { return timed }})
+		return ggui.Reactive(func() ggui.Widget {
+			signal.Get(m.sessions.Sessions)
+			return rowProgress(m, "ant000000", widget.EmptyBox().Size(200, 40))
+		})
 	}, ggui.Sz(200, 40))
 	defer p.Close()
-	if fr := p.Step(16 * time.Millisecond); fr.Wake.IsZero() {
-		t.Fatal("a timed fill asks for no later frame")
+	p.Step(16 * time.Millisecond)
+	report := func(s *protocol.SessionInfo) {
+		m.sessions.noteJobs([]*protocol.SessionInfo{s}, ggui.ClockTime())
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		p.Run(16*time.Millisecond, 100) // the glide to what was told
+	}
+	m.sessions.advanceMinute(ggui.ClockTime())
+	report(timedSession(ggui.ClockTime(), 10*time.Minute))
+	before := shown
+	if before < 0.25 || before > 0.26 {
+		t.Fatalf("the fill rests at %v, want 0.25", before)
+	}
+	frames := p.Idle(16*time.Millisecond, 20*time.Second)
+	if n := len(frames); n < 9 || n > 12 {
+		t.Fatalf("%d frames in 20s, want one for each of 10 steps", n)
+	}
+	if shown <= before {
+		t.Fatalf("the fill stands at %v", shown)
+	}
+
+	report(timedSession(ggui.ClockTime().Add(-staleRowAfter-2*time.Minute), 10*time.Minute))
+	if frames := p.Idle(16*time.Millisecond, 10*time.Second); shown != 0 || len(frames) != 0 {
+		t.Fatalf("a stale job is at %v and paints %d frames in 10s", shown, len(frames))
+	}
+}
+
+// The setting that turns the fill off turns the time left off with it, and a
+// Space window's rows show both too.
+func TestTheTimeLeftFollowsTheSetting(t *testing.T) {
+	useEnglish(t)
+	m := newShortcutsTestModel(t)
+	s := timedSession(time.Now(), 10*time.Minute)
+	m.sessions.noteJobs([]*protocol.SessionInfo{s}, time.Now())
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-left", Name: "Left", Projects: []string{dirKey("n1", "/w/app")}}}})
+	sw := m.openSpaceWindow("sp-left")
+	for name, build := range map[string]func() ggui.Widget{
+		"list": func() ggui.Widget {
+			return ggui.Reactive(func() ggui.Widget {
+				return agentRow(m, s, agentRowKey{}, false, "ant", agentTag{}, "", false)
+			})
+		},
+		"space window": func() ggui.Widget { return spaceWindowRoot(m, sw) },
+	} {
+		for _, on := range []bool{true, false} {
+			signal.Update(m.Prefs, func(p prefs) prefs { p.AgentProgress = on; return p })
+			p := ggui.ProbeBuilder(build, ggui.Sz(1100, 700))
+			p.Frame()
+			if shown := strings.Contains(p.Semantics().String(), "~10m left"); shown != on {
+				t.Errorf("%s: with the setting %v the time left shows: %v\n%s", name, on, shown, p.Semantics())
+			}
+			p.Close()
+		}
 	}
 }
 
@@ -143,7 +276,7 @@ func TestTheRowFillGrowsAsItsRowIsRebuilt(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			signal.Get(rebuilds)
-			return surface.Widget(&rowFill{child: widget.EmptyBox().Size(200, 40), id: "a", fill: rowFillColor(""), share: func() float64 { return share }, painted: func(s float64) { shown = s }})
+			return surface.Widget(&rowFill{child: widget.EmptyBox().Size(200, 40), id: "a", fill: rowFillColor(""), share: func() rowShare { return rowShare{Of: share} }, painted: func(s float64) { shown = s }})
 		})
 	}, ggui.Sz(200, 40))
 	defer p.Close()

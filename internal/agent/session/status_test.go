@@ -596,32 +596,50 @@ func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
 }
 
 // A job's end is expected when its agent says, or else at its pace so far,
-// counted anew for the next job.
+// counted anew for the next job, in the time the agent was at work.
 func TestAJobsEndIsExpected(t *testing.T) {
-	s := &Session{state: protocol.StateRunning}
+	s := &Session{state: protocol.StateRunning, headless: true}
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	left := func(done, total uint32, said, after time.Duration) time.Duration {
-		at := start.Add(after)
-		s.ReportJobProgress(done, total, said, at)
-		if due := s.Info().GetJobProgress().GetDue(); due != nil {
-			return protocol.TimeOf(due).Sub(at).Round(time.Second)
-		}
-		return 0
+	is := func(status protocol.AgentStatus, after time.Duration) {
+		s.status = status
+		s.updatePublishedLocked(start.Add(after))
 	}
-	for i, c := range []struct {
-		done, total       uint32
-		said, after, want time.Duration
-	}{
-		{0, 4, 0, 0, 0},
-		{0, 4, 8 * time.Minute, time.Second, 8 * time.Minute},
-		{1, 4, 0, 2 * time.Minute, 6 * time.Minute},
-		{2, 4, time.Minute, 4 * time.Minute, time.Minute},
-		{4, 4, time.Minute, 5 * time.Minute, 0},
-		{0, 2, 0, time.Hour, 0},
-		{1, 2, 0, time.Hour + time.Minute, time.Minute},
-	} {
-		if got := left(c.done, c.total, c.said, c.after); got != c.want {
-			t.Errorf("report %d: %v left, want %v", i, got, c.want)
+	report := func(after time.Duration, done, total uint32, said, want time.Duration) {
+		t.Helper()
+		s.ReportJobProgress(done, total, said, start.Add(after))
+		if got := time.Duration(s.jobProgress.GetLeftMs()) * time.Millisecond; got.Round(time.Second) != want {
+			t.Errorf("%d/%d after %v: %v left, want %v", done, total, after, got, want)
 		}
+	}
+	const m = time.Minute
+	is(protocol.AgentWorking, 0)
+	report(0, 0, 4, 0, 0)
+	report(time.Second, 0, 4, 8*m, 8*m)
+	report(2*m+time.Second, 1, 4, 0, 6*m)
+	report(4*m, 2, 4, m, m)
+	report(5*m, 4, 4, m, 0)
+	is(protocol.AgentDone, 5*m)
+
+	// Begun, left for an hour, begun again for another request.
+	is(protocol.AgentWorking, 60*m)
+	report(60*m, 0, 4, 0, 0)
+	is(protocol.AgentDone, 61*m)
+	is(protocol.AgentWorking, 120*m)
+	report(120*m, 0, 4, 0, 0)
+	report(121*m, 1, 4, 0, 3*m)
+
+	// The user takes the night to answer.
+	is(protocol.AgentWaiting, 121*m)
+	is(protocol.AgentWorking, 600*m)
+	report(601*m, 2, 4, 0, 2*m)
+	worked := func(after time.Duration) time.Duration {
+		return time.Duration(s.jobProgressLocked(start.Add(after)).GetWorkedMs()) * time.Millisecond
+	}
+	if got := worked(602*m + 40*time.Second); got != m {
+		t.Errorf("at work for 1m40s since the report: %v told, want 1m", got)
+	}
+	is(protocol.AgentWaiting, 603*m)
+	if got := worked(700 * m); got != 2*m {
+		t.Errorf("waiting since 2m after the report: %v told, want 2m", got)
 	}
 }
