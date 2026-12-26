@@ -557,6 +557,11 @@ func (d *Daemon) sessionScopeContext(sessionID string, info *protocol.SessionInf
 		return sc
 	}
 	st := d.workspace.get(false).GetState()
+	// A session nothing places is listed in the default space, but has no
+	// claim to what that space's plugins hold.
+	if id, name, why := d.spaceForSession(st, info); why != workspace.ByDefault {
+		sc.SpaceID, sc.SpaceName = id, name
+	}
 	repo := cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
 	proj, _ := d.projectFor(info.GetProject(), repo)
 	nodeID := d.config().NodeID
@@ -581,7 +586,6 @@ func (d *Daemon) sessionScopeContext(sessionID string, info *protocol.SessionInf
 		} else if len(roots) > 0 {
 			sc.Roots = roots
 		}
-		sc.SpaceID, sc.SpaceName = d.spaceForProject(st, proj.GetId())
 		return sc
 	}
 	sc.Roots = []string{info.GetProject()}
@@ -618,6 +622,23 @@ func (d *Daemon) projectMeta(st *protocol.WorkspaceState, projectID string) (nam
 		}
 	}
 	return name, roots
+}
+
+// spaceForSession returns the ID and name of the space that lists session
+// info in the sidebar, and why: the one it was started in or moved to,
+// whichever its project is in, else its project's, else the default. ID and
+// name are "" when there are no spaces.
+func (d *Daemon) spaceForSession(st *protocol.WorkspaceState, info *protocol.SessionInfo) (spaceID, spaceName string, why workspace.Reason) {
+	if st == nil || info == nil {
+		return "", "", workspace.ByDefault
+	}
+	// The list has the session's parent, and the owner of its repository.
+	sessions := d.listSessions()
+	if i := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == info.GetId() }); i >= 0 {
+		info = sessions[i]
+	}
+	sp, why := workspace.SpaceOfSession(st, sessions, info)
+	return sp.GetId(), sp.GetName().GetValue(), why
 }
 
 // spaceForProject returns the ID and name of the visible space containing

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -27,6 +28,10 @@ type ProjectAddOptions struct {
 	Remote string
 	// SpaceRef optionally selects a target space by ID or case-insensitive name.
 	SpaceRef string
+	// AddedIn is the ID of the space the project is added in, if any. A new
+	// project goes there when SpaceRef names no other, unless its section
+	// was moved to a space before.
+	AddedIn string
 	// AllowEmptyLegacyNode treats legacy locations stored with an empty node ID
 	// as belonging to NodeID. Set true for the local node and false when
 	// targeting a remote node.
@@ -50,7 +55,8 @@ type ProjectAddPlan struct {
 	ProjectID string
 	// DisplayName is the resolved display name for reporting.
 	DisplayName string
-	// SpaceID is the resolved target space ID, when SpaceRef was set.
+	// SpaceID is the ID of the space the project is placed in, by SpaceRef
+	// or AddedIn; "" when the plan places it in none.
 	SpaceID string
 	// AlreadyExisted reports whether (NodeID, Path) was already registered
 	// under a visible project.
@@ -75,7 +81,8 @@ type ProjectAddPlan struct {
 //     the location is added to that root (backfilling Owner if currently empty).
 //  4. Otherwise, a new project entry is created with ID "repo:"+opts.Remote
 //     when untaken (including tombstoned entries in st.GetProjects()), or a
-//     unique fallback ID otherwise.
+//     unique fallback ID otherwise. Without a SpaceRef it is placed in the
+//     space opts.AddedIn, unless a space lists its ID already.
 func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (ProjectAddPlan, error) {
 	if opts.Path == "" {
 		return ProjectAddPlan{}, errors.New("project path is required")
@@ -197,6 +204,9 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		}
 		delta.Projects = map[string]*protocol.ProjectEntry{projectID: projEntry}
 		displayName = cmp.Or(customName, filepath.Base(opts.Path))
+		if targetSpaceID == "" {
+			targetSpaceID = spaceAddedIn(st, opts.AddedIn, projectID)
+		}
 	} else if alreadyExisted && customName != "" {
 		delta.Projects = map[string]*protocol.ProjectEntry{
 			projectID: {
@@ -207,7 +217,7 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		displayName = customName
 	}
 
-	// 4. Place the project in the requested space if one was specified.
+	// 4. Place the project in the space asked for, or the one it was added in.
 	if targetSpaceID != "" {
 		delta.Spaces = map[string]*protocol.SpaceEntry{
 			targetSpaceID: {
@@ -231,6 +241,20 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		AlreadyExisted: alreadyExisted,
 		JoinedExisting: joinedExisting,
 	}, nil
+}
+
+// spaceAddedIn is the ID of the space new project projectID goes to, added in
+// the space of ID addedIn: that one, or "" when it is gone or a space lists
+// the project already, as its section was moved there before.
+func spaceAddedIn(st *protocol.WorkspaceState, addedIn, projectID string) string {
+	places := PlacementOf(st)
+	if _, why := places.Section(projectID, nil); why == ByProject {
+		return ""
+	}
+	if !slices.ContainsFunc(places.Spaces, func(sp SpacePlaces) bool { return sp.ID == addedIn }) {
+		return ""
+	}
+	return addedIn
 }
 
 func allocateProjectID(st *protocol.WorkspaceState, remote string, newID func() string) string {

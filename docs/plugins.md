@@ -336,7 +336,8 @@ See [examples/plugins/kanban](../examples/plugins/kanban) for a full
 
 When a running agent calls a plugin MCP tool (`plugin_<id>_<tool>`), the daemon
 derives `ScopeContext` **strictly from the calling agent's own session** (its
-session ID, the project matching its working folder, and that project's space).
+session ID, the project matching its working folder, and the space it was started
+in or moved to, else that project's).
 Tool arguments can never override or specify another scope:
 
 - A `project`-scoped tool called by an agent in Project A can only read or

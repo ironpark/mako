@@ -535,3 +535,53 @@ func TestPlanProjectAddTombstoneCollisionAndNewIDRetry(t *testing.T) {
 		t.Fatalf("ProjectID = %q, want p-fresh", plan.ProjectID)
 	}
 }
+
+// A new project goes to the space it is added in, unless another is named or
+// its section was moved before; one there already stays where it is.
+func TestPlanProjectAddAddedIn(t *testing.T) {
+	n := newNode("node-a", realTime, true)
+	at := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	n.edit(t, &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"hub":  {Id: "hub", CreatedAt: at(), Name: sreg("Hub")},
+		"work": {Id: "work", CreatedAt: at(), Name: sreg("Work")},
+		"past": {Id: "past", CreatedAt: at(), Name: sreg("Past"), Projects: map[string]*protocol.ElementMeta{
+			"repo:github.com/acme/moved": {AddedAt: at()},
+		}},
+	}})
+	add := func(path, remote, spaceRef, addedIn string) ProjectAddPlan {
+		t.Helper()
+		plan, err := PlanProjectAdd(n.st, ProjectAddOptions{
+			NodeID: "node-a", Path: path, Remote: remote, SpaceRef: spaceRef, AddedIn: addedIn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Delta != nil {
+			n.edit(t, plan.Delta)
+		}
+		return plan
+	}
+	for _, c := range []struct {
+		what, path, remote, spaceRef, addedIn string
+		placed, listed                        string
+	}{
+		{"new", "/w/new", "github.com/acme/new", "", "work", "work", "work"},
+		{"with no remote", "/w/plain", "", "", "work", "work", "work"},
+		{"with another named", "/w/named", "", "Past", "work", "past", "past"},
+		{"moved before", "/w/moved", "github.com/acme/moved", "", "work", "", "past"},
+		{"added again elsewhere", "/w/new", "github.com/acme/new", "", "hub", "", "work"},
+		{"joined from elsewhere", "/w/new-too", "github.com/acme/new", "", "hub", "", "work"},
+		{"in a space that is gone", "/w/gone", "", "", "gone", "", ""},
+		{"in no space", "/w/none", "", "", "", "", ""},
+	} {
+		plan := add(c.path, c.remote, c.spaceRef, c.addedIn)
+		places := PlacementOf(n.st)
+		listed := ""
+		if i, why := places.Section(plan.ProjectID, nil); why == ByProject {
+			listed = places.Spaces[i].ID
+		}
+		if plan.SpaceID != c.placed || listed != c.listed {
+			t.Errorf("%s: placed in %q and listed in %q, want %q and %q", c.what, plan.SpaceID, listed, c.placed, c.listed)
+		}
+	}
+}

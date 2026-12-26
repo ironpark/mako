@@ -248,7 +248,7 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := d.registerWorkspaceProject(realDir, "My Repo", "github.com/acme", "github.com/acme/repo", "")
+	first, err := d.registerWorkspaceProject(realDir, "My Repo", "github.com/acme", "github.com/acme/repo", "", nil)
 	if err != nil {
 		t.Fatalf("first register: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 	}
 
 	// Re-adding via symlink must deduplicate to the same project.
-	dup, err := d.registerWorkspaceProject(linkDir, "", "github.com/acme", "github.com/acme/repo", "")
+	dup, err := d.registerWorkspaceProject(linkDir, "", "github.com/acme", "github.com/acme/repo", "", nil)
 	if err != nil {
 		t.Fatalf("dup register: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 	}
 
 	// Unknown space must fail before mutating the workspace.
-	if _, err := d.registerWorkspaceProject(filepath.Join(base, "other"), "", "", "", "no-such-space"); err == nil {
+	if _, err := d.registerWorkspaceProject(filepath.Join(base, "other"), "", "", "", "no-such-space", nil); err == nil {
 		t.Fatal("expected error for unknown space")
 	}
 }

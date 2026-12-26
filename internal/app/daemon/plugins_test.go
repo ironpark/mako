@@ -689,6 +689,33 @@ func TestResolvePluginScopeEnrichment(t *testing.T) {
 		!slices.Equal(so.Roots, []string{dirOther}) {
 		t.Fatalf("session sess-other scope = %+v", so)
 	}
+
+	s, _ := d.sessions.get("sess-other")
+	if got := d.agentInstructions(&agentPeer{id: "sess-other", session: s}); strings.Contains(got, "Engineering") || !strings.Contains(got, "one of the user's Mako spaces") {
+		t.Errorf("an agent no space keeps yet is told one: %s", got)
+	}
+
+	// Started in another space, a session is in that one, whichever its
+	// project is in or though it has none; its agent is told so.
+	mark := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	d.workspace.edit(&protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"sp-kept": {Id: "sp-kept", CreatedAt: mark(), Name: &protocol.StringReg{Value: "Kept"}, Sessions: map[string]*protocol.ElementMeta{
+			workspace.SessionKey(d.config().NodeID, "sess-a"):     {AddedAt: mark()},
+			workspace.SessionKey(d.config().NodeID, "sess-other"): {AddedAt: mark()},
+		}},
+	}})
+	for id, project := range map[string]string{"sess-a": "p1", "sess-other": ""} {
+		if sc := d.resolvePluginScope("session:" + id); sc.SpaceID != "sp-kept" || sc.SpaceName != "Kept" || sc.ProjectID != project {
+			t.Errorf("session %s kept in a space: scope = %+v", id, sc)
+		}
+		s, _ := d.sessions.get(id)
+		if id, name, _ := d.spaceForSession(d.workspace.get(false).GetState(), s.Info()); id != "sp-kept" || name != "Kept" {
+			t.Errorf("session is in %q (%q), want the one keeping it", id, name)
+		}
+		if got := d.agentInstructions(&agentPeer{id: id, session: s}); !strings.Contains(got, `in the Mako space "Kept"`) {
+			t.Errorf("the agent of %s is not told its space: %s", id, got)
+		}
+	}
 }
 
 // TestAgentMCPPluginToolStrictScopeBinding verifies that plugin MCP tools

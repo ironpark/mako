@@ -356,6 +356,8 @@ func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
 	if s, _ := d.projectForSession(info); s != nil {
 		out.ProjectName = cmp.Or(s.GetName(), s.GetId())
 	}
+	spaceID, spaceName, _ := d.spaceForSession(d.workspace.get(false).GetState(), info)
+	out.Space = cmp.Or(spaceName, spaceID)
 	parents := map[string]string{}
 	for _, saved := range d.storeSessions().AllRecords() {
 		parents[saved.ID] = saved.Def.ParentID

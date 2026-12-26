@@ -128,7 +128,7 @@ func RunAgentProject(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		name := fs.String("name", "", "optional project display name")
 		baseDir := fs.String("dir", "", "base directory to clone into (for git URLs; defaults to first configured project_dirs)")
 		folder := fs.String("folder", "", "optional subfolder name when cloning a git URL")
-		space := fs.String("space", "", "optional target space ID or name")
+		space := fs.String("space", "", "target space ID or name (defaults, for a new project, to the space this session is in)")
 		asJSON := fs.Bool("json", false, "output JSON")
 		pos, err := parseInterleavedAgentFlags(fs, rest)
 		if err != nil {

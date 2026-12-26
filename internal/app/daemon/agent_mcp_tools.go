@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 type agentSummary struct {
@@ -103,10 +105,12 @@ type listAgentsResult struct {
 	Project  string `json:"project"`
 	// ProjectName names the project of several folders the session is in,
 	// whose agents in every folder it lists.
-	ProjectName string           `json:"project_name,omitempty"`
-	Agents      []agentSummary   `json:"agents"`
-	Nodes       []projectNode    `json:"nodes,omitempty"`
-	Available   []availableAgent `json:"available"`
+	ProjectName string `json:"project_name,omitempty"`
+	// Space is the space the session is in now, by name, or ID without one.
+	Space     string           `json:"space,omitempty"`
+	Agents    []agentSummary   `json:"agents"`
+	Nodes     []projectNode    `json:"nodes,omitempty"`
+	Available []availableAgent `json:"available"`
 }
 type spawnAgentArgs struct {
 	Agent    string `json:"agent,omitempty" jsonschema:"Agent to launch; defaults to this session's agent. Use list_agent_profiles for spawnable choices on the target node."`
@@ -302,6 +306,20 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	default:
 		waitGuidance = fmt.Sprintf("NEVER poll %s in a loop. Incoming messages, child status notes, and %s notifications are delivered automatically once your turn ends. Use %s (non-blocking) to register a one-shot push notification when another agent finishes a turn or prints specific terminal text, or run `mako-msg wait --all-children` as a background shell command for event-driven waiting.", readMsgTool, watchTool, watchTool)
 	}
+	spaceHint := ""
+	if id, name, why := d.spaceForSession(d.workspace.get(false).GetState(), info); id != "" {
+		listTool := "list_agents"
+		if isCodeOnly {
+			listTool = "`mako.agents.list`"
+		}
+		// A window writes down the space of a session it started a moment
+		// after, so one that no space keeps yet is not told a name.
+		in := "one of the user's Mako spaces"
+		if why == workspace.ByKeeping {
+			in = fmt.Sprintf("the Mako space %q", cmp.Or(name, id))
+		}
+		spaceHint = fmt.Sprintf(" You are in %s: take \"here\", \"this space\" and the like to mean it. Projects you add go there unless you name another. The user can move you; the `space` in %s is the one you are in now.", in, listTool)
+	}
 	pluginHint := ""
 	if ids := d.usablePluginIDs(peer); len(ids) > 0 {
 		pluginHint = fmt.Sprintf(" Available plugins via CLI (`mako-plugin list`, `mako-plugin help <plugin> [tool]`, `mako-plugin call <plugin> <tool> [--param val | --json ...]`): %s.", strings.Join(ids, ", "))
@@ -318,14 +336,14 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	}
 	if isCodeOnly {
 		return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Mako is running in Code Mode: use `search_mako_api` (supports comma-separated namespaces like `browser,ui`) to inspect `mako.*` and `run_mako_script` to run inline JS/TS or project `.js`/`.ts` files (with optional `args` exposed as `mako.args`). Structure multi-step pipelines in one script using helper functions, top-level `await`, `Promise.all`/`mako.map`, `mako.retry`, `mako.sleep`/`mako.waitFor`, in-script filtering, and `return` rather than making one-call turns. %s Report results to your parent with `mako.messages.send`. Never ask the user for secrets in chat: call `mako.secrets.request` and run commands via `mako-secret exec --stdin <id> -- <command>`.%s%s%s",
-			peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectShellHint, pluginHint, autoNameHint)
+			peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, spaceHint+projectShellHint, pluginHint, autoNameHint)
 	}
 	codeModeHint := ""
 	if mcpMode == agentspec.MCPModeHybrid {
 		codeModeHint = " For multi-step or batched Mako pipelines, prefer `search_mako_api` + `run_mako_script` (inline `code` or a project `.js`/`.ts` `file`) to chain `mako.*` calls with helper functions, `Promise.all`/`mako.map`, `mako.retry`, `mako.sleep`/`mako.waitFor`, and in-script filtering in a single turn."
 	}
 	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window (including embedded live browser views via {kind:\"browser\", url:\"http://localhost:3000\", height:480} or {kind:\"browser\", tabId:\"...\"}); the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. Use browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_evaluate, browser_screenshot, browser_console_messages, and browser_tabs to open and control isolated in-app browser tabs (use refs from browser_snapshot to click/type). A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s%s",
-		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint, codeModeHint)
+		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, spaceHint+projectHint, pluginHint, autoNameHint, codeModeHint)
 }
 
 func (d *Daemon) sessionMCPMode(peer *agentPeer) string {

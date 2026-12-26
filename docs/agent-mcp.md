@@ -17,7 +17,7 @@ receive these tools.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_agents` | `{}` | Your `self_id`, `self_node`, project, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. |
+| `list_agents` | `{}` | Your `self_id`, `self_node`, project, the `space` you are in, project sessions (on this node and other nodes of the same project) with status, node, and parent IDs, project `nodes` (with folders, reachability, and spawnable agents), and local available agent types and profiles. `messaging` says whether a session can receive messages now. |
 | `list_agent_profiles` | Optional `node` | Only the spawnable agent configurations and profile presets on this node (or on another node of this project when `node` is specified), plus other project `nodes` and their presets. |
 | `spawn_agent` | `prompt`, optional `agent`, `profile`, `name`, `node`, `folder`, `worktree`, `branch`, `base` | Starts a new session in this project on this node or on another node of the same project (`node`, with optional project `folder`). Pass `worktree: true` (and optional `branch`/`base`) to isolate the child in its own new git worktree on the local node. Defaults to your agent type. Returns its session `id`, `worktree`, `branch` (and `node`/`node_id` when remote). |
 | `send_message` | `to`, `text` | Sends a message: typed into the recipient's terminal as a prompt once it waits at its prompt, kept in its inbox until then. Works across nodes of the same project. Returns its `id`, authenticated `from`, `to`, text and creation time. An opening that only gives the sender's own current or former session name, such as `From "Fix the parser".`, is left out: the recipient is shown the current name. |
@@ -27,8 +27,8 @@ receive these tools.
 | `stop_agent` | `session_id` | Terminates and removes a session you spawned directly (locally or on another node of this project), including a child whose process has already exited. |
 
 The MCP client may prefix tool names with the server name. The server's
-initialization instructions identify your session and parent. A spawned
-task's initial prompt also names its parent and asks it to report results
+initialization instructions identify your session, its parent and, once it is
+known, the space it is in; `list_agents` has the current one. A spawned task's initial prompt also names its parent and asks it to report results
 using `send_message`.
 
 ## The window's layout
