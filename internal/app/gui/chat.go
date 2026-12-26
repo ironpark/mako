@@ -879,7 +879,8 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 	if ctrl == nil {
 		ctrl = &widget.ScrollController{}
 	}
-	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl, find: find})).FollowEnd().Controller(ctrl)
+	keeper := &latestKeeper{child: surface.Widget(content), scroll: ctrl, find: find}
+	scroll = skin.Scroll(surface.Widget(keeper)).FollowEnd().Controller(ctrl)
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.
@@ -887,7 +888,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 	if find != nil {
 		find.area = area
 	}
-	return scroll, lookUpWords(m, area)
+	return scroll, surface.Widget(&feedScrolls{child: lookUpWords(m, area), keeper: keeper})
 }
 
 // olderNear is how near the top of the feed the reader comes before older

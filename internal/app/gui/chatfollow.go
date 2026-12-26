@@ -35,6 +35,8 @@ type latestKeeper struct {
 	// nudge snaps back when less than followSnap from the end.
 	sawScroll    bool
 	lastTrackpad bool
+	wheel        bool // the last scroll was a wheel's, which is meant as leaving
+	fingers      bool // on the trackpad, in a scroll
 	// moving is whether an animated scroll is under way, and end the
 	// feed's end before it began.
 	moving bool
@@ -57,11 +59,35 @@ func (k *latestKeeper) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerScroll {
 		k.sawScroll = true
 		k.lastTrackpad = ev.ScrollPixels
+		if ev.Scroll.Y != 0 {
+			k.wheel = !ev.ScrollPixels
+		}
+		lifted := k.fingers && !fingersMove(ev.ScrollPhase)
+		if k.fingers = fingersMove(ev.ScrollPhase); lifted {
+			ggui.RepaintAll() // a lift moves nothing, and Paint is to take a nudge back
+		}
 		if k.find != nil {
 			k.find.pinned = false
 		}
 	}
 	return false
+}
+
+// feedScrolls has keeper hear what scrolls the feed in child. It is around the
+// scroll, as the rest of a trackpad's gesture goes to the scroll that took its
+// start, past what is inside.
+type feedScrolls struct {
+	child  ggui.Widget
+	keeper *latestKeeper
+}
+
+func (f *feedScrolls) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(f.child, c, env)
+}
+
+func (f *feedScrolls) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.HitWithin(r, f.keeper)
+	dst.Paint(f.child, r)
 }
 
 // Layout runs inside the scroll's, whose offset is still the one the reader
@@ -82,7 +108,6 @@ func (k *latestKeeper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.HitWithin(r, k)
 	dst.Paint(k.child, r)
 	if !dst.TakesInput() {
 		return
@@ -107,8 +132,12 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		return
 	}
+	if k.wheel && k.back > 0 {
+		k.back = short // what comes below them now is more to have left
+		return
+	}
 	grown := short > k.back+0.5
-	canSnap := k.lastTrackpad && short < followSnap
+	canSnap := k.lastTrackpad && !k.fingers && short < followSnap
 	pinned := k.find != nil && (k.find.pending != nil || k.find.pinned)
 	if !grown && !canSnap || k.back >= toLatestFar || pinned {
 		return

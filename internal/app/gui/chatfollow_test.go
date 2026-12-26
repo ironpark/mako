@@ -176,6 +176,67 @@ func TestSlowScrollLeavesTheLatest(t *testing.T) {
 	}
 }
 
+// A nudge is not taken back while the fingers rest on the trackpad.
+func TestNudgeWaitsForTheFingers(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	scroll := &widget.ScrollController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	at := ggui.Pt(450, 300)
+	p.TrackpadGesture(at, ggui.Pt(0, 15), ggui.ScrollPhaseBegan)
+	p.Step(20 * time.Millisecond)
+	p.TrackpadGesture(at, ggui.Pt(0, 15), ggui.ScrollPhaseChanged)
+	settleChat(p)
+	if d := behind(scroll); d < 29.5 || d > 30.5 {
+		t.Fatalf("%.1f from the end with the fingers resting 30 up", d)
+	}
+	p.TrackpadGesture(at, ggui.Point{}, ggui.ScrollPhaseEnded)
+	settleChat(p)
+	if d := behind(scroll); d > 0.5 {
+		t.Fatalf("%.1f short of the latest once the fingers lifted", d)
+	}
+}
+
+// A wheel turned slowly, a notch of 40 px at a time as on macOS, leaves the
+// latest, whether or not the agent writes meanwhile; turned back to the end,
+// the feed follows again.
+func TestSlowWheelLeavesTheLatest(t *testing.T) {
+	for _, writes := range []bool{false, true} {
+		c := newFollowedChat(t, 1)
+		scroll := &widget.ScrollController{}
+		p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+		settleChat(p)
+		from := scroll.Offset()
+		for range 10 {
+			p.Wheel(ggui.Pt(450, 300), ggui.Pt(0, 1), 40)
+			settleChat(p)
+			if writes {
+				c.grow(1)
+				settleChat(p)
+			}
+		}
+		if up := from - scroll.Offset(); up < 399 || up > 401 {
+			t.Errorf("writes=%v: 10 notches of 40 moved %.0f up", writes, up)
+		}
+		for range 400 {
+			if behind(scroll) <= 0.5 {
+				break
+			}
+			p.Wheel(ggui.Pt(450, 300), ggui.Pt(0, -3), 40)
+			settleChat(p)
+		}
+		for range 3 {
+			c.grow(2)
+			settleChat(p)
+			if d := behind(scroll); d > 0.5 {
+				t.Errorf("writes=%v: %.1f short of the latest after coming back", writes, d)
+			}
+		}
+		p.Close()
+	}
+}
+
 // Slow discrete mouse-wheel notches (e.g. macOS 40px per notch, below
 // followSnap) must not snap back to the bottom between notches.
 func TestSlowMouseWheelLeavesTheLatest(t *testing.T) {
