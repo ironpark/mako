@@ -123,8 +123,8 @@ func TestChatScrolledBack(t *testing.T) {
 }
 
 // A nudge up, as a finger resting on a trackpad gives, does not leave the
-// latest: the feed stays where it was put, and goes to its last line as more
-// comes in.
+// latest: less than a row, the feed goes back to its last line by itself;
+// more, it stays where it was put, and goes there as more comes in.
 func TestNudgeStaysAtTheLatest(t *testing.T) {
 	for _, px := range []float64{1, 30, 100} {
 		c := newFollowedChat(t, 1)
@@ -133,7 +133,11 @@ func TestNudgeStaysAtTheLatest(t *testing.T) {
 		settleChat(p)
 		p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, px))
 		settleChat(p)
-		if d := behind(scroll); d < px-0.5 || d > px+0.5 {
+		want := px
+		if px < followSnap {
+			want = 0
+		}
+		if d := behind(scroll); d < want-0.5 || d > want+0.5 {
 			t.Errorf("nudged %.0f with nothing new: %.1f from the end", px, d)
 		}
 		for range 3 {

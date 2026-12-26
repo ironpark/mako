@@ -29,16 +29,21 @@ type latestKeeper struct {
 	offset  float64
 	painted bool
 	shown   bool      // painted at all, so back is known
-	movedAt time.Time // when they last moved up
+	movedAt time.Time // when they last moved
 	// moving is whether an animated scroll is under way, and end the
 	// feed's end before it began.
 	moving bool
 	end    float64
 }
 
-// followPause is how long a reader near the latest has stopped scrolling up
+// followPause is how long a reader near the latest has stopped scrolling
 // before they are taken back to it, so that a scroll away is not fought.
 const followPause = 250 * time.Millisecond
+
+// followSnap is how near the latest a reader is taken back to it with
+// nothing new below: about a row, which would stay cut off at the feed's
+// foot for as long as the agent is at a long call.
+const followSnap = 48
 
 // Layout runs inside the scroll's, whose offset is still the one the reader
 // left it at.
@@ -47,9 +52,7 @@ func (k *latestKeeper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		k.painted = false
 		if by := k.scroll.Offset() - k.offset; by != 0 {
 			k.back = max(k.back-by, 0)
-			if by < 0 {
-				k.movedAt = ggui.FrameTime()
-			}
+			k.movedAt = ggui.FrameTime()
 		}
 	}
 	return ggui.MeasureWidget(k.child, c, env)
@@ -73,7 +76,8 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		k.back = 0
 	}
 	k.moving, k.end = false, k.scroll.MaxOffset()
-	if short <= k.back+0.5 || k.back >= toLatestFar || k.find != nil && k.find.pending != nil {
+	grown := short > k.back+0.5
+	if short <= 0.5 || !grown && short >= followSnap || k.back >= toLatestFar || k.find != nil && k.find.pending != nil {
 		return
 	}
 	if until := k.movedAt.Add(followPause); k.back > 0 && ggui.FrameTime().Before(until) {
@@ -82,7 +86,13 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	// After the paint, which has the offset it began with.
 	if host, ok := ggui.LookupHost(); ok {
-		host.Post(func() { k.scroll.JumpTo(math.Inf(1)) })
+		host.Post(func() {
+			if grown {
+				k.scroll.JumpTo(math.Inf(1))
+			} else {
+				k.scroll.ScrollTo(math.Inf(1))
+			}
+		})
 	}
 }
 
