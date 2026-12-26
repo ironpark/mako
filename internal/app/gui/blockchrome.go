@@ -217,7 +217,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 		parts := []ggui.Widget{surface.Widget(&gripDots{visible: hovered})}
 		if !hideTitle {
 			if def != nil && def.Icon != "" {
-				parts = append(parts, pluginIcon(def.Icon).Size(14).Color(skin.Muted))
+				parts = append(parts, blockIcon(m, def.Name, def.Icon).Size(14).Color(skin.Muted))
 			}
 			parts = append(parts, widget.Text(label).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis())
 		}

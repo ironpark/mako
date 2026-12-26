@@ -88,6 +88,9 @@ message PluginInfo {
   PluginLegacyApi legacy_api = 27;
   uint64 install_id = 28;
   uint64 auth_epoch = 29;
+  // icons are the SVG documents the plugin ships for the icons its blocks
+  // name, by name; a name not here is a bundled icon's (revision 99).
+  map<string, string> icons = 30;
 }
 
 message PluginLegacyApi {
@@ -209,8 +212,8 @@ message PluginBlock {
   // scope is the block's declared scope: "", "global", "space", "project" or
   // "session" (revision 42).
   string scope = 4;
-  // icon is an optional bundled icon name for sidebar switcher, custom tab,
-  // and block picker (revision 49).
+  // icon is an optional icon name for sidebar switcher, custom tab, and
+  // block picker (revision 49): one of PluginInfo.icons, or a bundled one.
   string icon = 5;
   // aside is the registered name of the block the window shows beside this
   // one while it is open as a sidebar view, in place of what its right

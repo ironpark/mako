@@ -264,7 +264,7 @@ func (m *model) closePluginTabByKeyIn(sw *spaceWindowState, block, key string) {
 func pluginTabFace(m *model, id string, pt pluginTab, selected, focused bool) ggui.Widget {
 	label := pt.Name()
 	fg := pick[color.Color](selected, skin.Fg, skin.Muted)
-	glyph := pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(fg)
+	glyph := blockIcon(m, pt.Block, pt.Icon).Size(14).Color(fg)
 	return ui.EditorTab(label, func() {
 		if m.layout.tapTab(id, time.Now()) {
 			m.keepPluginTab(id)
@@ -368,7 +368,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	items = append(items, ui.MenuItem(T("Close tab"), func(ggui.UI) { m.closePluginTab(id) }))
 
 	row := []ggui.Widget{
-		pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(skin.Muted),
+		blockIcon(m, pt.Block, pt.Icon).Size(14).Color(skin.Muted),
 		widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
 	}
 	if pt.Root.Path != "" {

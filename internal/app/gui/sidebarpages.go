@@ -196,7 +196,7 @@ func asidePanelView(m *model, name string) ggui.Widget {
 
 func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	head := widget.Box(widget.Row(
-		pluginIcon(aside.Icon).Size(14).Color(skin.Muted),
+		blockIcon(m, aside.Block, aside.Icon).Size(14).Color(skin.Muted),
 		widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis(),
 	).Gap(6).Align(widget.AlignCenter)).BindHeight(m.headerHeightVal()).Pad(0, 12)
 	return widget.Box(widget.Column(
@@ -356,7 +356,7 @@ func sidebarPageRow(m *model, block string, active *ggui.StateValue[string], sw 
 		textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
 		weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
 		item := ui.ButtonWith(widget.Row(
-			pluginIcon(pg.Icon).Size(14).Color(iconCol),
+			blockIcon(m, pg.Block, pg.Icon).Size(14).Color(iconCol),
 			widget.Expanded(widget.Text(pg.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
 		).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
 			if active == nil {
@@ -475,7 +475,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 
 	row := []ggui.Widget{
 		iconButton("arrow-left", T("Back to workspace"), onClose),
-		pluginIcon(pg.Icon).Size(14).Color(skin.AccentBright),
+		blockIcon(m, pg.Block, pg.Icon).Size(14).Color(skin.AccentBright),
 		widget.Text(pg.Title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis(),
 		widget.Spacer(),
 	}

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggrep/regexp"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
@@ -30,6 +32,7 @@ const (
 	maxSourceBytes = 2 << 20
 	maxWasmBytes   = 8 << 20
 	maxFolderDepth = 8
+	maxIconBytes   = 16 << 10
 )
 
 // version is a plugin's code as read from its folder, checked.
@@ -38,8 +41,9 @@ type version struct {
 	src   map[string]string // module name, its path in the folder, to its source (.js plugins)
 	order []string          // the module names, sorted (.js plugins)
 	wasm  []byte            // WebAssembly binary when entry ends in .wasm
+	icons map[string]string // the SVG documents it ships for its blocks' icons, by name
 	print string            // the folder's fingerprint when read
-	sum   string            // its manifest's and modules'/wasm's content, hashed
+	sum   string            // its manifest's, icons' and modules'/wasm's content, hashed
 }
 
 func (v *version) isWasm() bool {
@@ -163,7 +167,11 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	if man.ID != id {
 		return nil, fmt.Errorf("the manifest's id %q is not its folder's name %q", man.ID, id)
 	}
-	v := &version{man: man, src: map[string]string{}, print: print}
+	icons, err := readIcons(fsys, man)
+	if err != nil {
+		return nil, err
+	}
+	v := &version{man: man, src: map[string]string{}, icons: icons, print: print}
 	if path.Ext(man.Entry) == ".wasm" {
 		// Validate directory tree (no symlinks / deep folders), then read the entry binary.
 		if err := walkPluginFS(fsys, func(string, fs.FileInfo) error { return nil }); err != nil {
@@ -181,6 +189,7 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 		fmt.Fprintf(h, "%d\x00%s", len(data), data)
 		fmt.Fprintf(h, "%s\x00%d\x00", man.Entry, len(b))
 		h.Write(b)
+		hashIcons(h, icons)
 		v.sum = hex.EncodeToString(h.Sum(nil))
 		if v.print == "" {
 			v.print = v.sum
@@ -222,12 +231,46 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	for _, name := range v.order {
 		fmt.Fprintf(h, "%s\x00%d\x00%s", name, len(v.src[name]), v.src[name])
 	}
+	hashIcons(h, icons)
 	v.sum = hex.EncodeToString(h.Sum(nil))
 	if v.print == "" {
 		v.print = v.sum
 	}
 	v.order = topoOrderModules(v.src, v.order)
 	return v, nil
+}
+
+// readIcons reads the icons a plugin ships: icons/<name>.svg for each name
+// its blocks give. A name without a file is left to the bundled icons.
+func readIcons(fsys fs.FS, man *Manifest) (map[string]string, error) {
+	var icons map[string]string
+	for _, b := range man.Blocks {
+		if b.Icon == "" || icons[b.Icon] != "" {
+			continue
+		}
+		name := "icons/" + b.Icon + ".svg"
+		if _, err := fs.Stat(fsys, name); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		data, err := readBoundedFS(fsys, name, maxIconBytes)
+		if err != nil {
+			return nil, fmt.Errorf("the icon %s: %w", name, err)
+		}
+		if !utf8.Valid(data) {
+			return nil, fmt.Errorf("the icon %s is not UTF-8", name)
+		}
+		if icons == nil {
+			icons = map[string]string{}
+		}
+		icons[b.Icon] = string(data)
+	}
+	return icons, nil
+}
+
+func hashIcons(h io.Writer, icons map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(icons)) {
+		fmt.Fprintf(h, "icons/%s.svg\x00%d\x00%s", name, len(icons[name]), icons[name])
+	}
 }
 
 // staticImportRE matches static ES module import/re-export specifiers with

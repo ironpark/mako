@@ -33,7 +33,10 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionMoveBusy
+const Revision = RevisionPluginIcons
+
+// RevisionPluginIcons adds PluginInfo.icons, the icons a plugin ships.
+const RevisionPluginIcons = 99
 
 // RevisionMoveBusy answers a move refused for something at work with CodeBusy.
 const RevisionMoveBusy = 98

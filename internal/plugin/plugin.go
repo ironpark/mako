@@ -635,6 +635,7 @@ func (p *plugin) info() *protocol.PluginInfo {
 	man := p.v.man
 	out.Version, out.Publisher = man.Version, man.Publisher
 	out.Permissions = man.Permissions
+	out.Icons = p.v.icons
 	out.Granted = grantsOf(man, g.Granted).list(man)
 	out.AgentAsk, out.AgentsAllowed = p.asks.get().info(), g.AgentsAllowed || len(g.AsksAllowed) > 0
 	out.Asked = asked(man, g.Granted)

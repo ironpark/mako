@@ -73,7 +73,7 @@ permissions = ["net:api.github.com", "storage", "sessions:read"]
 [[contributes.block]]
 id = "ci"                 # registered as plugin:ci-status/ci
 title = "CI"
-# icon = "activity"       # optional bundled Lucide icon (revision 49; used in sidebar switcher & custom tabs)
+# icon = "activity"       # optional icon: icons/activity.svg of the folder, else the bundled Lucide one (used in sidebar switcher & custom tabs)
 slots = ["right", "bottom"]   # left, right, top, bottom, sidebar, tab
 # scope = "project"       # optional: global (default), space, project, session, or folder
 # chrome = "auto"         # optional: "auto" (default) or "toolbar" (revision 46)
@@ -107,7 +107,7 @@ Add-ons and in its blocks' places.
 | `api` | 2. |
 | `entry` | A relative path to a `.js`, `.ts` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
 | `permissions` | At most 16; see [Permissions](#permissions). |
-| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias), and, for a block of the `sidebar` slot, optional `aside` (the `id` of another block of the plugin, one that declares the `right` slot and has the same `scope`, which the window shows beside the view; revision 71, see [Sidebar menu views](#sidebar-menu-views--custom-workspace-tabs-revision-49)). |
+| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (an icon name, revision 49; see [Icons](#icons)), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias), and, for a block of the `sidebar` slot, optional `aside` (the `id` of another block of the plugin, one that declares the `right` slot and has the same `scope`, which the window shows beside the view; revision 71, see [Sidebar menu views](#sidebar-menu-views--custom-workspace-tabs-revision-49)). |
 | `contributes.events` | Up to 32 plugin-wide subscriptions (`maxEvents`). Each has a unique `id`, nonempty `topics`, and optional `filter`, `wake` and `optional` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
 | `contributes.tool` | At most 16: `id`, `description` (at most 300 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
@@ -115,6 +115,17 @@ Add-ons and in its blocks' places.
 
 Titles, labels and options may not hold control characters or the Unicode
 marks that reorder or hide text.
+
+### Icons
+
+A block's `icon` names a [bundled icon](../internal/app/gui/iconset/icons),
+or one the plugin ships as `icons/<name>.svg` in its folder, which is used
+over a bundled icon of the same name (revision 99). The file is an SVG with
+a `viewBox`, at most 16 KiB, and is drawn in one colour, the window's own
+for the place, so only its shape counts. It is used wherever the window
+shows the block's icon: its tab, its sidebar entry and its badge. An older
+mako, or a name that is neither, draws a plain square. The `icon` of an
+element inside a block names bundled icons only.
 
 ## The module
 

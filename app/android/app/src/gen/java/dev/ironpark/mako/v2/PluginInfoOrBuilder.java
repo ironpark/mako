@@ -476,4 +476,65 @@ public interface PluginInfoOrBuilder extends
    * @return The authEpoch.
    */
   long getAuthEpoch();
+
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships for the icons its blocks
+   * name, by name; a name not here is a bundled icon's (revision 99).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  int getIconsCount();
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships for the icons its blocks
+   * name, by name; a name not here is a bundled icon's (revision 99).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  boolean containsIcons(
+      java.lang.String key);
+  /**
+   * Use {@link #getIconsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, java.lang.String>
+  getIcons();
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships for the icons its blocks
+   * name, by name; a name not here is a bundled icon's (revision 99).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  java.util.Map<java.lang.String, java.lang.String>
+  getIconsMap();
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships for the icons its blocks
+   * name, by name; a name not here is a bundled icon's (revision 99).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+
+  /* nullable */
+java.lang.String getIconsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue);
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships for the icons its blocks
+   * name, by name; a name not here is a bundled icon's (revision 99).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+
+  java.lang.String getIconsOrThrow(
+      java.lang.String key);
 }
