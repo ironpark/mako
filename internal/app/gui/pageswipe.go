@@ -304,10 +304,12 @@ func (s *pageSwipe) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	return s.follow(ev.Scroll, ev.ScrollPhase)
 }
 
-// HandlePointer takes the scroll across that nothing in the page did.
+// HandlePointer takes the scroll across that nothing in the page did. One
+// with Shift held is no swipe: macOS turns a wheel's notches down into
+// notches across then.
 func (s *pageSwipe) HandlePointer(ev ggui.PointerEvent) bool {
 	switch {
-	case ev.Kind != ggui.PointerScroll || ev.Scroll.X == 0:
+	case ev.Kind != ggui.PointerScroll || ev.Scroll.X == 0 || ev.Mods.Shift:
 		return false
 	case !ev.ScrollPixels || ev.ScrollPhase == ggui.ScrollPhaseNone:
 		return s.alone && s.drive(ev.Scroll.X, ev.ScrollPhase, ev.ScrollPixels)
