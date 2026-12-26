@@ -485,7 +485,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		nameRow,
 		branchRow,
 		quotaWarn,
-		widget.Row(widget.Expanded(options),
+		widget.Row(widget.Expanded(options), micSlot(m, id),
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()

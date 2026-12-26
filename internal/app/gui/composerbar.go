@@ -260,7 +260,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	if !compact {
 		row = append(row, contextChip(usage), ghostAcceptChip(m, id, state, input, disabled))
 	}
-	row = append(row, sideQuestionButton(m, id, state, disabled))
+	row = append(row, micSlot(m, id), sideQuestionButton(m, id, state, disabled))
 	if state.inTerminal != nil {
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.

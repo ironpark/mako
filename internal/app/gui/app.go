@@ -135,6 +135,7 @@ func setup(m *model) {
 	followFiles(m)
 	followDiffChanges(m)
 	followWindowFocus(m)
+	followMicSlot(m)
 	followUpdater(m)
 	setupWorkspace(m)
 	m.restoreBrowserTabs()
