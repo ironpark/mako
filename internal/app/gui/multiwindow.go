@@ -2146,7 +2146,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			var glyph ggui.Widget
 			switch tabKindOf(tid) {
 			case tabKindLaunch:
-				glyph = icon("plus").Size(14).Color(fg)
+				// No icon, as in launchTabFace.
 			case tabKindDoc:
 				glyph = icon(fileIconName(docs[tid].Name())).Size(14).Color(fg)
 			case tabKindDiff:
