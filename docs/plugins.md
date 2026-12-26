@@ -120,12 +120,38 @@ marks that reorder or hide text.
 
 A block's `icon` names a [bundled icon](../internal/app/gui/iconset/icons),
 or one the plugin ships as `icons/<name>.svg` in its folder, which is used
-over a bundled icon of the same name (revision 100). The file is an SVG with
-a `viewBox`, at most 16 KiB, and is drawn in one colour, the window's own
-for the place, so only its shape counts. It is used wherever the window
-shows the block's icon: its tab, its sidebar entry and its badge. An older
-mako, or a name that is neither, draws a plain square. The `icon` of an
-element inside a block names bundled icons only.
+over a bundled icon of the same name (revision 100). It is used wherever the
+window shows the block's icon: its tab, its sidebar entry and its badge.
+`window.openTab` may name any icon the plugin ships, one no block declares
+included. An older mako, or a name that is neither, draws a plain square. The
+`icon` of an element inside a block names bundled icons only.
+
+The window draws the icon in one colour, its own for the place, and takes
+only the shape from the file: whatever is opaque is drawn. **Leave the
+background transparent**; an icon on a filled background is a solid square.
+
+An icon is a small, plain SVG:
+
+- The file's name is the icon's in lowercase letters, digits and inner
+  hyphens, then `.svg`, spelled exactly so on every system: `icons/Ring.svg`
+  is not `ring`.
+- At most 16 KiB each, and at most 32 icons and 64 KiB in all. Those that
+  blocks declare are taken first.
+- The root has the SVG `xmlns` and a `viewBox`, 1 to 65 536 wide and high.
+- Only `<g>`, `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`,
+  `<polyline>` and `<polygon>` (and `<title>` and `<desc>`), nested at most
+  16 deep. There is no `<use>`, `<defs>`, gradient, clip, mask, filter,
+  image, text or style sheet.
+- No `transform`, `style` or `stroke-dasharray` attribute. Colours are
+  `none`, `currentColor`, `black`, `white` or `#hex`.
+- At most 1 000 path segments, and no number more than 8 times the `viewBox`'s
+  longer side.
+
+A drawing program's export often needs its transforms and styles flattened
+into plain paths first, as [SVGO](https://svgo.dev) does. An icon that breaks
+a rule is left out, with the reason in the plugin's log, and the plugin runs
+without it; `mako plugins pack` refuses to sign a package that holds one.
+Icons are not sent to the window until the user has allowed the plugin.
 
 ## The module
 

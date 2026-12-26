@@ -92,8 +92,9 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	}
 
 	// Render the central header bar + mainPluginPageView and verify provenance & back button.
-	pages := sidebarPluginBlocks(signal.Peek(m.plugins.List))
-	if len(pages) != 1 || pages[0].Icon != "compass" {
+	list := signal.Peek(m.plugins.List)
+	pages := sidebarPluginBlocks(list)
+	if len(pages) != 1 || declaredIcon(list, pages[0].Block) != "compass" {
 		t.Fatalf("sidebarPluginBlocks = %+v", pages)
 	}
 	pHeader := ggui.ProbeBuilder(func() ggui.Widget {

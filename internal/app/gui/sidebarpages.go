@@ -29,7 +29,6 @@ type sidebarPageDef struct {
 	Block    string
 	PluginID string
 	Title    string
-	Icon     string
 	Scope    string
 	// Aside is the block the window shows beside the page while it is
 	// open, "" for none: see asideOf.
@@ -50,7 +49,6 @@ func builtinSidebarPages() []sidebarPageDef {
 		{
 			Block:        sidebarPageInbox,
 			Title:        T("Needs you"),
-			Icon:         "shield-alert",
 			Builtin:      true,
 			RenderView:   func(m *model, sw *spaceWindowState) ggui.Widget { return inboxView(m, sw) },
 			RenderHeader: func(m *model, onClose func()) ggui.Widget { return inboxHeaderBar(m, onClose) },
@@ -85,7 +83,6 @@ func sidebarPluginBlocks(list []*protocol.PluginInfo) []sidebarPageDef {
 				Block:    b.GetName(),
 				PluginID: p.GetId(),
 				Title:    cmp.Or(b.GetTitle(), b.GetName()),
-				Icon:     cmp.Or(b.GetIcon(), "package"),
 				Scope:    b.GetScope(),
 				Aside:    b.GetAside(),
 			})
@@ -145,7 +142,6 @@ func asideOf(list []*protocol.PluginInfo, pg sidebarPageDef) (sidebarPageDef, bo
 					Block:    b.GetName(),
 					PluginID: p.GetId(),
 					Title:    cmp.Or(b.GetTitle(), b.GetName()),
-					Icon:     cmp.Or(b.GetIcon(), pg.Icon),
 					Scope:    b.GetScope(),
 				}, true
 			}
@@ -196,7 +192,7 @@ func asidePanelView(m *model, name string) ggui.Widget {
 
 func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	head := widget.Box(widget.Row(
-		blockIcon(m, aside.Block, aside.Icon).Size(14).Color(skin.Muted),
+		blockIcon(m, aside.Block, 14, skin.Muted),
 		widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis(),
 	).Gap(6).Align(widget.AlignCenter)).BindHeight(m.headerHeightVal()).Pad(0, 12)
 	return widget.Box(widget.Column(
@@ -356,7 +352,7 @@ func sidebarPageRow(m *model, block string, active *ggui.StateValue[string], sw 
 		textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
 		weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
 		item := ui.ButtonWith(widget.Row(
-			blockIcon(m, pg.Block, pg.Icon).Size(14).Color(iconCol),
+			blockIcon(m, pg.Block, 14, iconCol),
 			widget.Expanded(widget.Text(pg.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
 		).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
 			if active == nil {
@@ -475,7 +471,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 
 	row := []ggui.Widget{
 		iconButton("arrow-left", T("Back to workspace"), onClose),
-		blockIcon(m, pg.Block, pg.Icon).Size(14).Color(skin.AccentBright),
+		blockIcon(m, pg.Block, 14, skin.AccentBright),
 		widget.Text(pg.Title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis(),
 		widget.Spacer(),
 	}

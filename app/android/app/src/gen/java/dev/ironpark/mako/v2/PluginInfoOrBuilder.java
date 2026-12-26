@@ -479,8 +479,9 @@ public interface PluginInfoOrBuilder extends
 
   /**
    * <pre>
-   * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 100).
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -488,8 +489,9 @@ public interface PluginInfoOrBuilder extends
   int getIconsCount();
   /**
    * <pre>
-   * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 100).
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -504,8 +506,9 @@ public interface PluginInfoOrBuilder extends
   getIcons();
   /**
    * <pre>
-   * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 100).
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -514,8 +517,9 @@ public interface PluginInfoOrBuilder extends
   getIconsMap();
   /**
    * <pre>
-   * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 100).
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -528,8 +532,9 @@ java.lang.String getIconsOrDefault(
 java.lang.String defaultValue);
   /**
    * <pre>
-   * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 100).
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>

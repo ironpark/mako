@@ -6,28 +6,27 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/plugin/icon"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const ringSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>`
 
-func TestPluginShipsItsBlocksIcons(t *testing.T) {
+func ringManifest(perms []string) string {
+	return strings.Replace(manifest("ringer", perms, ""), `title = "Test"`, "title = \"Test\"\nicon = \"ring\"", 1)
+}
+
+func TestPluginShipsItsIcons(t *testing.T) {
 	r := startRig(t, Config{Limits: testLimits})
-	files := map[string]string{
-		"plugin.toml": strings.Replace(manifest("ringer", nil, `
-[[contributes.block]]
-id = "more"
-title = "More"
-icon = "globe"
-`), `title = "Test"`, "title = \"Test\"\nicon = \"ring\"", 1),
+	r.write("ringer", map[string]string{
+		"plugin.toml":      ringManifest(nil),
 		"main.js":          `export default { activate(ctx) {} }`,
 		"icons/ring.svg":   ringSVG,
-		"icons/unused.svg": ringSVG,
-	}
-	r.write("ringer", files)
+		"icons/opened.svg": ringSVG, // for window.openTab, which names it as it runs
+	})
 	info := r.info("ringer", func(p *protocol.PluginInfo) bool { return p.GetIcons()["ring"] == ringSVG })
-	if len(info.GetIcons()) != 1 {
-		t.Errorf("sent the icons %v, want only ring: globe has no file, and no block names unused", info.GetIcons())
+	if len(info.GetIcons()) != 2 || info.GetIcons()["opened"] != ringSVG {
+		t.Errorf("sent the icons %v, want ring and opened", info.GetIcons())
 	}
 
 	// Changed alone, with the code as it was, it is still sent anew.
@@ -36,28 +35,62 @@ icon = "globe"
 	r.info("ringer", func(p *protocol.PluginInfo) bool { return p.GetIcons()["ring"] == next })
 }
 
-func TestReadVersionRefusesAnIconOutOfBounds(t *testing.T) {
-	man := strings.Replace(manifest("ringer", nil, ""), `title = "Test"`, "title = \"Test\"\nicon = \"ring\"", 1)
-	for name, tc := range map[string]struct{ icon, want string }{
-		"too big":   {strings.Repeat("x", maxIconBytes+1), "icons/ring.svg"},
-		"not UTF-8": {"<svg>\xff</svg>", "not UTF-8"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeFiles(t, filepath.Join(dir, "ringer"), map[string]string{"plugin.toml": man, "main.js": "export default {}", "icons/ring.svg": tc.icon})
-			if _, err := readVersion(dir, "ringer"); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want an error with %q", err, tc.want)
-			}
-		})
-	}
-	t.Run("a link", func(t *testing.T) {
-		dir := t.TempDir()
-		writeFiles(t, filepath.Join(dir, "ringer"), map[string]string{"plugin.toml": man, "main.js": "export default {}", "icons/keep.svg": ringSVG})
-		if err := os.Symlink("keep.svg", filepath.Join(dir, "ringer", "icons", "ring.svg")); err != nil {
-			t.Skip(err)
-		}
-		if _, err := readVersion(dir, "ringer"); err == nil || !strings.Contains(err.Error(), "ring.svg") {
-			t.Fatalf("got %v, want the link refused", err)
-		}
+// An icon that breaks a rule, whichever, costs the plugin the icon only, and
+// its log says so.
+func TestPluginRunsWithoutABadIcon(t *testing.T) {
+	r := startRig(t, Config{Limits: testLimits})
+	r.write("ringer", map[string]string{
+		"plugin.toml":    ringManifest(nil),
+		"main.js":        `export default { activate(ctx) {} }`,
+		"icons/good.svg": ringSVG,
 	})
+	r.state("ringer", protocol.PluginReady)
+	for _, tc := range []struct{ icon, want string }{
+		{"<svg", "XML"},
+		{strings.Repeat("x", icon.MaxBytes+1), "16 KiB"},
+		{"<svg>\xff</svg>", "UTF-8"},
+		{strings.Replace(ringSVG, "<circle", `<use href="#a"/><circle`, 1), "<use>"},
+	} {
+		r.write("ringer", map[string]string{"icons/ring.svg": tc.icon})
+		info := r.info("ringer", func(p *protocol.PluginInfo) bool {
+			logs := p.GetLogs()
+			return len(logs) > 0 && strings.Contains(logs[len(logs)-1].GetMessage(), tc.want)
+		})
+		if info.GetState() != protocol.PluginReady || len(info.GetBlocks()) != 1 || info.GetIcons()["good"] == "" || info.GetIcons()["ring"] != "" {
+			t.Errorf("with an icon refused for %q the plugin stands %s, with %d blocks and the icons %v", tc.want, info.GetState(), len(info.GetBlocks()), info.GetIcons())
+		}
+	}
+}
+
+func TestIconsAreSentOnlyOnceAllowed(t *testing.T) {
+	r := startRig(t, Config{Limits: testLimits})
+	r.write("ringer", map[string]string{
+		"plugin.toml":    ringManifest([]string{"storage"}),
+		"main.js":        `export default { activate(ctx) {} }`,
+		"icons/ring.svg": ringSVG,
+	})
+	sent := func(state string, want bool) {
+		t.Helper()
+		if got := r.state("ringer", state).GetIcons()["ring"] != ""; got != want {
+			t.Errorf("%s: icon sent is %v, want %v", state, got, want)
+		}
+	}
+	sent(protocol.PluginWaiting, false)
+	r.grant("ringer")
+	sent(protocol.PluginReady, true)
+	if _, err := r.act(&protocol.PluginAction{PluginId: "ringer", Op: protocol.PluginDisable}); err != nil {
+		t.Fatal(err)
+	}
+	sent(protocol.PluginDisabled, false)
+}
+
+func TestReadVersionRefusesALinkedIcon(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, filepath.Join(dir, "ringer"), map[string]string{"plugin.toml": ringManifest(nil), "main.js": "export default {}", "icons/keep.svg": ringSVG})
+	if err := os.Symlink("keep.svg", filepath.Join(dir, "ringer", "icons", "ring.svg")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := readVersion(dir, "ringer"); err == nil || !strings.Contains(err.Error(), "ring.svg") {
+		t.Fatalf("got %v, want the link refused", err)
+	}
 }

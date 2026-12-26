@@ -57,6 +57,9 @@ func (p *plugin) reload() {
 		p.v, p.loadErr, p.stale, p.failErr, p.read = next, nil, false, "", true
 		p.syncInstancesLocked()
 	})
+	for _, err := range next.iconProblems {
+		p.recordLog("warn", err.Error()+"; a bundled icon is drawn in its place")
+	}
 	p.failures, p.renderFailures = 0, 0
 	p.stores.settings.migrateAll(next.man)
 	p.m.cfg.Log.Info("plugin loaded", "plugin", p.id, "version", next.man.Version)

@@ -716,6 +716,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 // nothing, and gives its next daemon what it holds. UI goroutine.
 func (m *model) leaveWorkspace() {
 	m.clearSecretDrafts()
+	clear(m.plugins.icons)
 	m.chatSearch.leaveDaemon()
 	m.overlays.closeRename()
 	m.resetExternalTabAdoption()

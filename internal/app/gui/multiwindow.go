@@ -2171,7 +2171,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			case tabKindDiff:
 				glyph = statusIcon(diffs[tid].File.GetStatus())
 			case tabKindPlugin:
-				glyph = blockIcon(m, ptabs[tid].Block, ptabs[tid].Icon).Size(14).Color(fg)
+				glyph = namedBlockIcon(m, ptabs[tid].Block, ptabs[tid].Icon, 14, fg)
 			case tabKindWeb:
 				glyph = icon("globe").Size(14).Color(fg)
 			default:

@@ -11,9 +11,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ironpark/mako/internal/plugin/icon"
+	"github.com/ironpark/mako/internal/plugin/manifest"
 )
 
 // ReadFolder reads a plugin's folder for packing: every regular file but
@@ -110,6 +114,9 @@ func Build(files map[string][]byte, priv ed25519.PrivateKey) ([]byte, *Package, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkIcons(files, man); err != nil {
+		return nil, nil, err
+	}
 	digest := Digest(files)
 	sig := Signature{
 		Format: SignatureFormat, ID: man.ID, Version: man.Version, Key: PublicKey(priv), Contents: digest,
@@ -142,6 +149,22 @@ func Build(files map[string][]byte, priv ed25519.PrivateKey) ([]byte, *Package, 
 		return nil, nil, fmt.Errorf("the package made does not open: %w", err)
 	}
 	return buf.Bytes(), pkg, nil
+}
+
+// checkIcons refuses an icon that a daemon would leave out. A package
+// signed with one still opens, and is drawn without it.
+func checkIcons(files map[string][]byte, man *manifest.Manifest) error {
+	var names, first []string
+	for p := range files {
+		if dir, name := path.Split(p); dir == icon.Dir+"/" {
+			names = append(names, name)
+		}
+	}
+	for _, b := range man.Blocks {
+		first = append(first, b.Icon)
+	}
+	_, problems := icon.Collect(names, first, func(name string) ([]byte, error) { return files[path.Join(icon.Dir, name)], nil })
+	return errors.Join(problems...)
 }
 
 // writeEntry writes a file into the archive as packing always does:
