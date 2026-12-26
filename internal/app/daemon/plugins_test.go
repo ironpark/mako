@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -716,6 +717,13 @@ func TestResolvePluginScopeEnrichment(t *testing.T) {
 			t.Errorf("the agent of %s is not told its space: %s", id, got)
 		}
 	}
+
+	d.workspace.edit(&protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"sp-kept": {Name: &protocol.StringReg{Value: strings.Repeat("é", 5000)}},
+	}})
+	if got := d.agentInstructions(&agentPeer{id: "sess-other", session: s}); !strings.Contains(got, `in the Mako space "éé`) || strings.Count(got, "é") > maxSpaceNameHint {
+		t.Errorf("a space's name is given whole, however long: %d bytes", len(got))
+	}
 }
 
 // TestAgentMCPPluginToolStrictScopeBinding verifies that plugin MCP tools
@@ -1276,5 +1284,110 @@ func TestJSCacheOverTheSocket(t *testing.T) {
 	}
 	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
 		t.Fatalf("artifact after clear: %v", err)
+	}
+}
+
+// The scopes of a project, a folder of it and a session in it are of one
+// space, by where the project was moved or else its owner; none is of the
+// default space only because nothing places it.
+func TestPluginScopesAgreeOnTheSpace(t *testing.T) {
+	d := meshDaemon(t, "a")
+	node := d.config().NodeID
+	owned, loose, clone := t.TempDir(), t.TempDir(), t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q")
+	gitIn("remote", "add", "origin", "https://github.com/acme/clone.git")
+	project := func(dir, owner string) *protocol.ProjectEntry {
+		return &protocol.ProjectEntry{CreatedAt: mark(), Roots: map[string]*protocol.ProjectRootEntry{"r": {
+			CreatedAt: mark(), Owner: &protocol.StringReg{Value: owner},
+			Locations: map[string]*protocol.ElementMeta{workspace.LocationKey(node, dir): {AddedAt: mark()}},
+		}}}
+	}
+	d.workspace.edit(&protocol.WorkspaceState{
+		DefaultSpace: &protocol.StringReg{Value: "hub"},
+		Projects:     map[string]*protocol.ProjectEntry{"owned": project(owned, "github.com/acme"), "loose": project(loose, "")},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"hub":  {CreatedAt: mark()},
+			"work": {CreatedAt: mark(), Owners: map[string]*protocol.ElementMeta{"github.com/acme": {AddedAt: mark()}}},
+			"past": {CreatedAt: mark()},
+		},
+	})
+	d.syncWorkspaceProjects()
+	for id, dir := range map[string]string{"in-owned": owned, "in-loose": loose, "in-clone": clone} {
+		s, err := session.Start(session.Spec{
+			ID: id, NodeID: node, Agent: "claude", Project: dir,
+			Command: []string{"sh", "-c", "sleep 30"}, Cols: 40, Rows: 6,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		d.sessions.add(s)
+	}
+	folder := func(dir string) string { return protocol.FolderScope(protocol.LocalScopeNode, dir) }
+	check := func(want string, scopes ...string) {
+		t.Helper()
+		for _, key := range scopes {
+			if sc := d.resolvePluginScope(key); sc.SpaceID != want {
+				t.Errorf("scope %q is of space %q, want %q", key, sc.SpaceID, want)
+			}
+		}
+	}
+	check("work", "project:owned", folder(owned), "session:in-owned")
+	check("work", folder(clone), "session:in-clone")
+	check("", "project:loose", folder(loose), "session:in-loose")
+
+	d.workspace.edit(&protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"past": {Projects: map[string]*protocol.ElementMeta{"owned": {AddedAt: mark()}, "loose": {AddedAt: mark()}}},
+	}})
+	check("past", "project:owned", folder(owned), "session:in-owned")
+	check("past", "project:loose", folder(loose), "session:in-loose")
+}
+
+// A session is in the space that keeps the first of those that spawned it,
+// though the ones between are on other nodes.
+func TestSpaceOfASessionSpawnedAcrossNodes(t *testing.T) {
+	a := meshDaemon(t, "a")
+	b := meshDaemon(t, "b", p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+	spawned := func(d *Daemon, id string, by *Daemon, parent string) {
+		t.Helper()
+		addSession(t, d, id)
+		rec := mustTestRecord(t, d, id)
+		rec.Def.ParentID, rec.Def.ParentNodeID = parent, by.config().NodeID
+		seedTestRecord(t, d, *rec)
+	}
+	addSession(t, a, "lead")
+	spawned(a, "mid", a, "lead")
+	spawned(b, "leaf", a, "mid")       // a, a, b
+	spawned(a, "grandleaf", b, "leaf") // and back to a
+	a.pokeStatus()
+	b.pokeStatus()
+	for _, d := range []*Daemon{a, b} {
+		d.workspace.edit(&protocol.WorkspaceState{
+			DefaultSpace: &protocol.StringReg{Value: "hub"},
+			Spaces: map[string]*protocol.SpaceEntry{
+				"hub": {CreatedAt: mark()},
+				"sp2": {CreatedAt: mark(), Sessions: map[string]*protocol.ElementMeta{
+					workspace.SessionKey(a.config().NodeID, "lead"): {AddedAt: mark()},
+				}},
+			},
+		})
+	}
+	for _, c := range []struct {
+		d  *Daemon
+		id string
+	}{{b, "leaf"}, {a, "grandleaf"}} {
+		s, _ := c.d.sessions.get(c.id)
+		waitFor(t, c.id+" in the space of the one that started it all", func() bool {
+			id, _, why := c.d.spaceForSession(c.d.workspace.get(false).GetState(), s.Info())
+			return id == "sp2" && why == workspace.ByKeeping
+		})
 	}
 }

@@ -36,7 +36,7 @@ mako-project add git@github.com:owner/repo.git --dir ~/Work --folder custom-name
   - If no `project_dirs` are configured and `--dir` is omitted, `mako-project add` returns a clear error instructing you to pass `--dir <directory>`.
   - If `<dest>` already exists and is already a clone of the same remote repository, Mako reuses it cleanly instead of failing.
 - **Deduplication**: If the folder (or a unique matching Git remote) is already registered in Mako's workspace, Mako links/returns the existing project instead of duplicating it.
-- **Space**: Without `--space`, a new project goes to the space your session is in, as a folder added in the window does. One already registered stays where it is; pass `--space <id-or-name>` to place it.
+- **Space**: Without `--space`, a new project goes to the space your session is in, as a folder added in the window does. If nothing places your session, so that it is only listed in the default space, the project goes to its repository owner's space, if there is one. A project already registered, or whose folder was moved to a space before, stays where it is; pass `--space <id-or-name>` to move it.
 - **Outside a session (`mako` CLI)**: Users and external scripts can also run:
   ```bash
   mako projects [list] [--json]

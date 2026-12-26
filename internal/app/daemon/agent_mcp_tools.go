@@ -279,6 +279,10 @@ func clipRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes-1]) + "…"
 }
 
+// maxSpaceNameHint is how many runes of its space's name an agent's
+// instructions give; list_agents has it whole.
+const maxSpaceNameHint = 64
+
 func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	info := peer.session.Info()
 	mode := "main"
@@ -316,7 +320,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 		// after, so one that no space keeps yet is not told a name.
 		in := "one of the user's Mako spaces"
 		if why == workspace.ByKeeping {
-			in = fmt.Sprintf("the Mako space %q", cmp.Or(name, id))
+			in = fmt.Sprintf("the Mako space %q", clipRunes(cmp.Or(name, id), maxSpaceNameHint))
 		}
 		spaceHint = fmt.Sprintf(" You are in %s: take \"here\", \"this space\" and the like to mean it. Projects you add go there unless you name another. The user can move you; the `space` in %s is the one you are in now.", in, listTool)
 	}

@@ -138,6 +138,10 @@ func SessionKey(node, id string) string { return node + "\x00" + id }
 // KeyOf is the SessionKey of s.
 func KeyOf(s *protocol.SessionInfo) string { return SessionKey(s.GetNodeId(), s.GetId()) }
 
+// freePrefix sets a section the sidebar makes itself apart from a project
+// that has its key as its ID. It mirrors internal/app/gui.freePrefix.
+const freePrefix = "free:"
+
 // SessionSection is the ID of the section session s is in: that of the
 // project of projs that holds its folder, else of the one it joins by its
 // remote, else the one the sidebar makes of its repository or folder. It
@@ -193,7 +197,7 @@ func SessionSection(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) str
 	}
 	for _, p := range projs {
 		if p.GetId() == impKey {
-			return "free:" + impKey
+			return freePrefix + impKey
 		}
 	}
 	return impKey
@@ -229,6 +233,18 @@ func (p Placement) Session(kept KeptSessions, parents SessionParents, s *protoco
 		return i, ByKeeping
 	}
 	return p.Section(sec, owners)
+}
+
+// SpaceOfSection is the space of st that section sec is in, sessions being
+// those there are and owners what is known of its repositories' beyond them,
+// and why; nil when there are no spaces.
+func SpaceOfSection(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo, sec string, owners ...string) (*protocol.SpaceEntry, Reason) {
+	places := PlacementOf(st)
+	i, why := places.Section(sec, append(SectionOwners(Projects(st), sessions)[sec], owners...))
+	if i < 0 {
+		return nil, why
+	}
+	return st.GetSpaces()[places.Spaces[i].ID], why
 }
 
 // SpaceOfSession is the space of st that lists s, one of sessions, and why;

@@ -124,8 +124,8 @@ func (d *Daemon) listWorkspaceProjects() []agentProjectSummary {
 
 // addProjectFromCLI clones (when target is a git URL) or validates (when target
 // is a local folder) and registers the project into the daemon's workspace CRDT.
-// A new project goes to the space spaceRef names, else to that of caller, the
-// session adding it.
+// A new project goes to the space spaceRef names, else to the one that caller,
+// the session adding it, is placed in.
 func (d *Daemon) addProjectFromCLI(ctx context.Context, caller *protocol.SessionInfo, target, name, baseDir, folder, spaceRef string) (agentProjectAddResult, error) {
 	callerCwd := caller.GetProject()
 	target = strings.TrimSpace(target)
@@ -211,7 +211,11 @@ func (d *Daemon) registerWorkspaceProject(absPath, customName, owner, remote, sp
 	st := d.workspace.get(false).GetState()
 	var addedIn string
 	if caller != nil && spaceRef == "" {
-		addedIn, _, _ = d.spaceForSession(st, caller)
+		// A session nothing places is only listed in the default space: a
+		// project it adds goes where its owner's do, as any unplaced one.
+		if id, _, why := d.spaceForSession(st, caller); why != workspace.ByDefault {
+			addedIn = id
+		}
 	}
 	plan, err := workspace.PlanProjectAdd(st, workspace.ProjectAddOptions{
 		NodeID:               d.config().NodeID,

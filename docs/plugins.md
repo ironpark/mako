@@ -336,8 +336,16 @@ See [examples/plugins/kanban](../examples/plugins/kanban) for a full
 
 When a running agent calls a plugin MCP tool (`plugin_<id>_<tool>`), the daemon
 derives `ScopeContext` **strictly from the calling agent's own session** (its
-session ID, the project matching its working folder, and the space it was started
-in or moved to, else that project's).
+session ID, the project matching its working folder, and the space it is placed
+in).
+
+A session is placed in the space it, or a session that spawned it, was started in
+or moved to; else in the space its project was moved to; else in the first space
+with an owner rule for the project's repositories. A session none of these places
+is listed in the default space, but is not placed there: its scope has no space,
+unlike that of a session kept in the default space. `project` and `folder` scopes
+get their space by the same rule, from the project or folder on.
+
 Tool arguments can never override or specify another scope:
 
 - A `project`-scoped tool called by an agent in Project A can only read or

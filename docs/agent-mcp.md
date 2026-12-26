@@ -27,8 +27,11 @@ receive these tools.
 | `stop_agent` | `session_id` | Terminates and removes a session you spawned directly (locally or on another node of this project), including a child whose process has already exited. |
 
 The MCP client may prefix tool names with the server name. The server's
-initialization instructions identify your session, its parent and, once it is
-known, the space it is in; `list_agents` has the current one. A spawned task's initial prompt also names its parent and asks it to report results
+initialization instructions identify your session and its parent. They name the
+space it is in, shortened if very long, only when that space keeps the session or
+one that spawned it: not when its project, an owner or the default places it, nor
+in the moment before the window writes down where it started a session.
+`list_agents` always has the current space. A spawned task's initial prompt also names its parent and asks it to report results
 using `send_message`.
 
 ## The window's layout

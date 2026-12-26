@@ -476,11 +476,15 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 			sc.ProjectID = proj.GetId()
 			name, _ := d.projectMeta(st, proj.GetId())
 			sc.ProjectName = cmp.Or(proj.GetName(), name)
-			sc.SpaceID, sc.SpaceName = d.spaceForProject(st, proj.GetId())
 		}
+		h := d.heads.of(folder)
+		sc.SpaceID, sc.SpaceName = d.spaceForFolder(st, &protocol.SessionInfo{
+			NodeId: nodeID, Project: folder, Repo: cmp.Or(sessionRepo, h.repo), Remote: h.remote, Owner: h.owner,
+		})
 		return
 	}
 
+	at := &protocol.SessionInfo{NodeId: nodeID, Project: folder} // the folder, as a session in it says
 	for _, info := range d.meshSessions(d.routing()) {
 		if !d.peerVisibleSessionInfo(info) || info.GetNodeId() != nodeID {
 			continue
@@ -496,6 +500,7 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 			if sc.SessionID == "" {
 				sc.SessionID = info.GetId()
 				sessionRepo = cmp.Or(info.GetWorktree().GetRepo(), info.GetRepo())
+				at.Repo, at.Remote, at.Owner = sessionRepo, info.GetRemote(), info.GetOwner()
 			}
 		}
 	}
@@ -515,8 +520,8 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 		sc.ProjectID = best.GetId()
 		name, _ := d.projectMeta(st, best.GetId())
 		sc.ProjectName = cmp.Or(best.GetName(), name)
-		sc.SpaceID, sc.SpaceName = d.spaceForProject(st, best.GetId())
 	}
+	sc.SpaceID, sc.SpaceName = d.spaceForFolder(st, at)
 }
 
 // projectFolders are the folders of project id on node, in its order, when
@@ -633,7 +638,7 @@ func (d *Daemon) spaceForSession(st *protocol.WorkspaceState, info *protocol.Ses
 		return "", "", workspace.ByDefault
 	}
 	// The list has the session's parent, and the owner of its repository.
-	sessions := d.listSessions()
+	sessions := d.allSessions()
 	if i := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == info.GetId() }); i >= 0 {
 		info = sessions[i]
 	}
@@ -641,16 +646,33 @@ func (d *Daemon) spaceForSession(st *protocol.WorkspaceState, info *protocol.Ses
 	return sp.GetId(), sp.GetName().GetValue(), why
 }
 
-// spaceForProject returns the ID and name of the visible space containing
-// projectID, or empty strings if the project is not assigned to a space.
+// allSessions are this node's sessions and those of the nodes it reaches,
+// which are what places a session or section: a session's parents may be on
+// any of them.
+func (d *Daemon) allSessions() []*protocol.SessionInfo {
+	return append(d.listSessions(), d.meshSessions(d.routing())...)
+}
+
+// spaceForProject returns the ID and name of the space project projectID is
+// placed in, by where it was moved or its owners, as spaceForSession does:
+// "" when it is in the default one only because nothing places it.
 func (d *Daemon) spaceForProject(st *protocol.WorkspaceState, projectID string) (spaceID, spaceName string) {
-	if st == nil || projectID == "" {
+	return d.spaceForSection(st, projectID, "")
+}
+
+// spaceForFolder is spaceForProject for the section of the folder that at
+// says, as a session in it would: its project's, or its own.
+func (d *Daemon) spaceForFolder(st *protocol.WorkspaceState, at *protocol.SessionInfo) (spaceID, spaceName string) {
+	return d.spaceForSection(st, workspace.SessionSection(workspace.Projects(st), at), at.GetOwner())
+}
+
+func (d *Daemon) spaceForSection(st *protocol.WorkspaceState, sec, owner string) (spaceID, spaceName string) {
+	if st == nil || sec == "" {
 		return "", ""
 	}
-	for _, sp := range workspace.Spaces(st) {
-		if slices.Contains(workspace.SpaceProjects(st, sp), projectID) {
-			return sp.GetId(), sp.GetName().GetValue()
-		}
+	sp, why := workspace.SpaceOfSection(st, d.allSessions(), sec, owner)
+	if why == workspace.ByDefault {
+		return "", ""
 	}
-	return "", ""
+	return sp.GetId(), sp.GetName().GetValue()
 }

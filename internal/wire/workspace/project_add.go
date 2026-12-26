@@ -29,8 +29,8 @@ type ProjectAddOptions struct {
 	// SpaceRef optionally selects a target space by ID or case-insensitive name.
 	SpaceRef string
 	// AddedIn is the ID of the space the project is added in, if any. A new
-	// project goes there when SpaceRef names no other, unless its section
-	// was moved to a space before.
+	// project goes there when SpaceRef names no other, unless it, or its
+	// folder, was moved to a space before.
 	AddedIn string
 	// AllowEmptyLegacyNode treats legacy locations stored with an empty node ID
 	// as belonging to NodeID. Set true for the local node and false when
@@ -55,8 +55,8 @@ type ProjectAddPlan struct {
 	ProjectID string
 	// DisplayName is the resolved display name for reporting.
 	DisplayName string
-	// SpaceID is the ID of the space the project is placed in, by SpaceRef
-	// or AddedIn; "" when the plan places it in none.
+	// SpaceID is the ID of the space the plan places the project in, by
+	// SpaceRef, AddedIn or where its folder was; "" when it places it in none.
 	SpaceID string
 	// AlreadyExisted reports whether (NodeID, Path) was already registered
 	// under a visible project.
@@ -75,14 +75,15 @@ type ProjectAddPlan struct {
 //  2. If (opts.NodeID, opts.Path) — or a legacy empty-node location when
 //     opts.AllowEmptyLegacyNode is true — already belongs to a visible project,
 //     no new project or root is created; CustomName (if set) updates its name
-//     and SpaceRef (if set) places it in that space.
+//     and SpaceRef (if set) moves it to that space, out of any other.
 //  3. Otherwise, if opts.Remote is non-empty and exactly one visible root
 //     claims it case-insensitively and its project does not have NoJoin set,
 //     the location is added to that root (backfilling Owner if currently empty).
 //  4. Otherwise, a new project entry is created with ID "repo:"+opts.Remote
 //     when untaken (including tombstoned entries in st.GetProjects()), or a
-//     unique fallback ID otherwise. Without a SpaceRef it is placed in the
-//     space opts.AddedIn, unless a space lists its ID already.
+//     unique fallback ID otherwise. Without a SpaceRef it stays in the space
+//     it, or the section the sidebar had its folder in, was moved to before,
+//     else is placed in the space opts.AddedIn.
 func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (ProjectAddPlan, error) {
 	if opts.Path == "" {
 		return ProjectAddPlan{}, errors.New("project path is required")
@@ -113,6 +114,17 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		if targetSpaceID == "" {
 			return ProjectAddPlan{}, fmt.Errorf("unknown space %q", spaceRef)
 		}
+	}
+
+	// ofFolder is whether key is of the section the sidebar makes of the
+	// folder by itself, which no project has as its ID.
+	projects := Projects(st)
+	ofFolder := func(key string) bool {
+		if slices.ContainsFunc(projects, func(p *protocol.ProjectEntry) bool { return p.GetId() == key }) {
+			return false
+		}
+		n, path, ok := SplitLocation(strings.TrimPrefix(key, freePrefix))
+		return ok && (n == opts.NodeID || (n == "" && opts.AllowEmptyLegacyNode)) && clean(path) == cleanTarget
 	}
 
 	delta := &protocol.WorkspaceState{}
@@ -205,7 +217,7 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		delta.Projects = map[string]*protocol.ProjectEntry{projectID: projEntry}
 		displayName = cmp.Or(customName, filepath.Base(opts.Path))
 		if targetSpaceID == "" {
-			targetSpaceID = spaceAddedIn(st, opts.AddedIn, projectID)
+			targetSpaceID = spaceForNew(st, projectID, opts, ofFolder)
 		}
 	} else if alreadyExisted && customName != "" {
 		delta.Projects = map[string]*protocol.ProjectEntry{
@@ -217,16 +229,10 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 		displayName = customName
 	}
 
-	// 4. Place the project in the space asked for, or the one it was added in.
+	// 4. Place the project in the space asked for, the one its folder was in,
+	// or the one it was added in.
 	if targetSpaceID != "" {
-		delta.Spaces = map[string]*protocol.SpaceEntry{
-			targetSpaceID: {
-				Id: targetSpaceID,
-				Projects: map[string]*protocol.ElementMeta{
-					projectID: {AddedAt: addMark()},
-				},
-			},
-		}
+		delta.Spaces = moveToSpace(st, targetSpaceID, projectID, ofFolder)
 	}
 
 	if len(delta.Projects) == 0 && len(delta.Spaces) == 0 {
@@ -243,18 +249,71 @@ func PlanProjectAdd(st *protocol.WorkspaceState, opts ProjectAddOptions) (Projec
 	}, nil
 }
 
-// spaceAddedIn is the ID of the space new project projectID goes to, added in
-// the space of ID addedIn: that one, or "" when it is gone or a space lists
-// the project already, as its section was moved there before.
-func spaceAddedIn(st *protocol.WorkspaceState, addedIn, projectID string) string {
-	places := PlacementOf(st)
-	if _, why := places.Section(projectID, nil); why == ByProject {
+// spaceForNew is the ID of the space new project projectID goes to: the one
+// the section its folder was in was moved to, else opts.AddedIn. It is ""
+// when that is gone, or a space lists the project already.
+func spaceForNew(st *protocol.WorkspaceState, projectID string, opts ProjectAddOptions, ofFolder func(key string) bool) string {
+	spaces := Spaces(st)
+	// Where a deleted project was counts too, as it does for one created again.
+	holding := func(holds func(key string) bool) string {
+		for _, sp := range spaces {
+			if slices.ContainsFunc(Members(sp.GetProjects()), holds) {
+				return sp.GetId()
+			}
+		}
 		return ""
 	}
-	if !slices.ContainsFunc(places.Spaces, func(sp SpacePlaces) bool { return sp.ID == addedIn }) {
+	if holding(func(key string) bool { return key == projectID }) != "" {
 		return ""
 	}
-	return addedIn
+	if opts.Remote != "" {
+		// Its repository's section, which the sidebar sets apart from the
+		// project that has the key as its ID, if one shows.
+		key := "repo:" + opts.Remote
+		if slices.ContainsFunc(Projects(st), func(p *protocol.ProjectEntry) bool { return p.GetId() == key }) {
+			key = freePrefix + key
+		}
+		if id := holding(func(k string) bool { return k == key }); id != "" {
+			return id
+		}
+	}
+	if id := holding(ofFolder); id != "" {
+		return id
+	}
+	if !slices.ContainsFunc(spaces, func(sp *protocol.SpaceEntry) bool { return sp.GetId() == opts.AddedIn }) {
+		return ""
+	}
+	return opts.AddedIn
+}
+
+// moveToSpace is the edit of the spaces of st that moves project projectID to
+// the space of ID to, out of any other, whatever its owners say, as the
+// window moves a section. What was said of the section its folder was in,
+// whose keys ofFolder tells, goes: the project has the folder now.
+func moveToSpace(st *protocol.WorkspaceState, to, projectID string, ofFolder func(key string) bool) map[string]*protocol.SpaceEntry {
+	mark := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	moved := func(key string) bool { return key == projectID || ofFolder(key) }
+	out := map[string]*protocol.SpaceEntry{}
+	for _, sp := range Spaces(st) {
+		e := &protocol.SpaceEntry{Id: sp.GetId()}
+		for _, key := range Members(sp.GetProjects()) {
+			if moved(key) {
+				put(&e.Projects, key, &protocol.ElementMeta{RemovedAt: mark()})
+			}
+		}
+		for _, key := range Members(sp.GetHidden()) {
+			if moved(key) {
+				put(&e.Hidden, key, &protocol.ElementMeta{RemovedAt: mark()})
+			}
+		}
+		if sp.GetId() == to {
+			put(&e.Projects, projectID, &protocol.ElementMeta{AddedAt: mark()})
+		}
+		if len(e.Projects) > 0 || len(e.Hidden) > 0 {
+			out[sp.GetId()] = e
+		}
+	}
+	return out
 }
 
 func allocateProjectID(st *protocol.WorkspaceState, remote string, newID func() string) string {
