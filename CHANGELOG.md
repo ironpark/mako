@@ -2,6 +2,26 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.34.0] — 2026-12-26
+
+### Search and navigation
+
+- Pull down over the sidebar (on macOS trackpads and Wayland), press `Cmd+Shift+K` / `Ctrl+Shift+K`, or run **Search chats** from the command palette to search across every chat and jump directly to matching messages.
+- Hold `Cmd` and scroll the wheel on macOS to move between spaces, while web views, zooming blocks (`graph`, `timeline`, `canvas`), dialogs, and an open chat search keep the wheel.
+
+### Sessions, projects, and spaces
+
+- Sessions stay in the space they were started in — including branches, forks, rewinds, races, and subagents — stored in a dedicated `sessions` CRDT field shared across the desktop app, `mako layout`, and Android.
+- Dragging a chat to another project previews the move right away; busy chats (working, waiting, running background commands, or with active subagents) queue and move automatically once quiet for two seconds, with **Cancel move** in the menu, notice, or by dropping back on the original project (protocol revision 98 `busy` error code).
+- Agents now offer **Delete chat** in their menu with an **Undo** notice, prompting first whenever Undo would lose active work, child sessions, or non-reopenable chats.
+- Chats outside any project are grouped under **No project**, offered first in the new session folder menu (with **Home folder** on SSH hosts), and local chats can be moved out via **Take out of project**.
+- `Cmd+Z` / `Ctrl+Z` now also undoes removing folders, projects, owners, ungrouping, and deleting spaces in order, while leaving undo to focused plugin and panel web views.
+
+### Chat and dependencies
+
+- Show an **"Image copied"** notice when copying an image from chat.
+- Updated `ggui` to v0.36.0, `ivnp` to v0.20.0, and `omp-rpc`.
+
 ## [v0.33.0] — 2026-12-26
 
 ### Settings
@@ -262,7 +282,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.34.0...HEAD
+[v0.34.0]: https://github.com/ironpark/mako/releases/tag/v0.34.0
 [v0.33.0]: https://github.com/ironpark/mako/releases/tag/v0.33.0
 [v0.32.3]: https://github.com/ironpark/mako/releases/tag/v0.32.3
 [v0.32.0]: https://github.com/ironpark/mako/releases/tag/v0.32.0
