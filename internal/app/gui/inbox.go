@@ -546,7 +546,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 	s := it.Session
 	id := s.GetId()
 	title := sessionTitle(s, titles[id])
-	proj := projectName(s.GetProject())
+	proj := m.sessionPlace(s)
 	host := nodeName(nodes, s.GetNodeId())
 	target := agentspec.Target(s.GetAgent(), s.GetProfile())
 

@@ -30,6 +30,8 @@ type sessionGroup struct {
 	// Name is the section's name, as a project gives it; "" for its
 	// folder's.
 	Name string
+	// None says it is no project: the chats in this machine's home folder.
+	None bool
 	// Def is the project the section is, nil for one the sidebar groups
 	// itself; RootOf is the root of it each session is in, by ID.
 	Def    *project

@@ -3,7 +3,6 @@ package gui
 import (
 	"cmp"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
@@ -502,15 +501,22 @@ type launchWhere struct{ NodeID, Project, Agent, Team string }
 // sessions in lately, or one browsed to.
 func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.Widget {
 	return ggui.View(where, func(f launchWhere) ggui.Widget {
-		name := path.Base(strings.ReplaceAll(f.Project, `\`, "/"))
-		if f.Project == "" || name == "." || name == "/" {
-			name = T("Home folder")
+		name := m.launchFolder(f.NodeID, f.Project)
+		home, homeName := m.homeFolder(f.NodeID)
+		items := []ui.MenuEntry{
+			ui.MenuItem(checked(homeName, name == homeName), func(ggui.UI) {
+				signal.Update(l.Form, func(f newSession) newSession { f.Project = home; return f })
+			}),
+			ui.MenuSeparator(),
 		}
-		var items []ui.MenuEntry
+		recent := len(items)
 		for _, dir := range m.recentFolders(f.NodeID, 8) {
+			if m.onThisMachine(f.NodeID) && isHome(dir) {
+				continue
+			}
 			items = append(items, ui.MenuItem(checked(prettyPath(dir), dir == f.Project), func(ggui.UI) { l.setProject(dir) }))
 		}
-		if len(items) > 0 {
+		if len(items) > recent {
 			items = append(items, ui.MenuSeparator())
 		}
 		items = append(items, ui.MenuItem(T("Browse…"), func(ggui.UI) { m.browseLaunchFolder(l) }))

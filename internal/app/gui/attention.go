@@ -283,7 +283,7 @@ func (m *model) announce(s *protocol.SessionInfo) {
 			body = T("Finished its turn")
 		}
 	}
-	m.notify(title, projectName(s.GetProject())+" · "+body, sessionTarget(s.GetId()))
+	m.notify(title, m.sessionPlace(s)+" · "+body, sessionTarget(s.GetId()))
 }
 
 // usesProgramStatus reports whether s is a non-agent (plain shell / general
@@ -380,7 +380,7 @@ func (m *model) noteProgram(old, s *protocol.SessionInfo) bool {
 	if signal.Peek(m.Prefs).Notify {
 		n := s.GetNotice()
 		title := cmp.Or(n.GetTitle(), sessionTitle(s, m.sessions.titleOf(s.GetId())))
-		m.notify(title, projectName(s.GetProject())+" · "+n.GetBody(), sessionTarget(s.GetId()))
+		m.notify(title, m.sessionPlace(s)+" · "+n.GetBody(), sessionTarget(s.GetId()))
 	}
 	return true
 }

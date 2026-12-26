@@ -1827,6 +1827,8 @@ var catalogKo = gguii18n.Catalog{
 		// Plugin scopes
 		"No space":                          "스페이스 없음",
 		"No project":                        "프로젝트 없음",
+		"Take out of project":               "프로젝트에서 빼기",
+		"Took out of project":               "프로젝트에서 뺐습니다",
 		"No session":                        "세션 없음",
 		"Block scope: %s":                   "블록 범위: %s",
 		"Block scope: %s (pinned)":          "블록 범위: %s (고정됨)",

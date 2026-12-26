@@ -316,7 +316,7 @@ func (m *model) submitProjectName() {
 	a := m.Proj
 	g := a.section
 	name := strings.TrimSpace(signal.Peek(a.Name))
-	if name == projectName(g.Project) && g.Name == "" {
+	if g.Name == "" && name == groupName(g) {
 		name = "" // as it was
 	}
 	m.renameProject(g, name)

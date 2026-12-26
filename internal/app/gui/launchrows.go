@@ -97,7 +97,7 @@ func launchRow(m *model, id string, selected bool, key string, compact bool, sho
 	}
 	lines := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
 	if l := m.sessions.peekLaunch(id); !compact && l != nil {
-		folder := ggui.Map(l.Form, func(f newSession) string { return projectName(f.Project) })
+		folder := ggui.Map(l.Form, func(f newSession) string { return m.launchFolder(f.NodeID, f.Project) })
 		lines = append(lines, ggui.Reactive(func() ggui.Widget {
 			return widget.Text(signal.Get(folder)).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()
 		}))
