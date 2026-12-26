@@ -150,7 +150,7 @@ func (m *model) launchGroup(l agentList, id string) int {
 		section = sectionID(m.spaces().Projects, &protocol.SessionInfo{NodeId: dir.Node, Project: dir.Path})
 	}
 	at := slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && g.Key == section })
-	if at < 0 || at != last && !signal.Get(launch.Placed) {
+	if at < 0 || (len(l.groups) > 1 || at != last) && !signal.Get(launch.Placed) {
 		return none
 	}
 	return at
@@ -197,11 +197,11 @@ func (m *model) startInPlace(tab, id string) {
 
 // moveLaunch has new session's tab id start in section g, where g's own new
 // sessions do, and puts it among g's agents and tabs. One already starting
-// stays.
-func (m *model) moveLaunch(id string, g sessionGroup) {
+// stays, and moveLaunch reports false.
+func (m *model) moveLaunch(id string, g sessionGroup) bool {
 	l := m.sessions.peekLaunch(id)
 	if l == nil || signal.Peek(l.Starting) {
-		return
+		return false
 	}
 	f := signal.Peek(l.Form)
 	here := startsIn(g, fileRoot{Node: f.NodeID, Path: f.Project})
@@ -209,7 +209,12 @@ func (m *model) moveLaunch(id string, g sessionGroup) {
 	if !here {
 		node, dir := m.launchLocation(m.groupLocation(g))
 		m.setLaunchNode(l, node)
-		l.setProject(dir)
+		signal.Update(l.Form, func(f newSession) newSession {
+			f.Project = dir
+			f.ParentSessionID = ""
+			f.Branch, f.Base, f.Start = "", "", ""
+			return f
+		})
 		signal.Set(l.Err, "")
 	}
 	if key := m.findLayoutOfTab(id); key != "" {
@@ -218,6 +223,7 @@ func (m *model) moveLaunch(id string, g sessionGroup) {
 	if !here {
 		m.toastIn(m.moveWindow(id), ui.Toast(movedTitle(groupName(g), g.None), ""))
 	}
+	return true
 }
 
 // launchRow is a new session's tab as agentRow has an agent: what it is, the

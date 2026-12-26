@@ -562,13 +562,17 @@ func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, plac
 	return widget.DropZone(surface.Widget(&dropOutline{child: w, over: over}), func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
 		m.endDrag()
-		m.moveSession(d.Value.ID, g)
 		if isLaunchTab(d.Value.ID) {
-			place(d.Value.ID, d.Size.H-d.Pos.Y)
+			if m.moveLaunch(d.Value.ID, g) {
+				place(d.Value.ID, d.Size.H-d.Pos.Y)
+			}
+			return
 		}
+		m.moveSession(d.Value.ID, g)
 	}).Accept(func(d tabDrag) bool {
 		if isLaunchTab(d.ID) {
-			return !slices.Contains(rows, d.ID)
+			l := m.sessions.peekLaunch(d.ID)
+			return l != nil && !signal.Peek(l.Starting) && !slices.Contains(rows, d.ID)
 		}
 		_, ok := m.session(d.ID)
 		return ok && (m.canCancelMove(d.ID) || !slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == d.ID }))

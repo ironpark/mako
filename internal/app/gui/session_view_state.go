@@ -805,6 +805,15 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
 	signal.Set(s.Moves, map[string]*folderMove{})
+	if order := signal.Peek(s.RowOrder); len(order) > 0 {
+		pruned := slices.DeleteFunc(slices.Clone(order), func(id string) bool {
+			return isLaunchTab(id) && s.launches[id] == nil
+		})
+		if !slices.ContainsFunc(pruned, isLaunchTab) {
+			pruned = nil
+		}
+		signal.Set(s.RowOrder, pruned)
+	}
 	clear(s.subagentParents)
 	clear(s.keptMissing)
 }

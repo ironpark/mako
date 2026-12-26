@@ -613,8 +613,21 @@ func (m *model) setLaunchNode(l *launchState, id string) {
 		return
 	}
 	f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
-	if isShellTarget(f.Agent) {
+	f.OrchestratorPlanner, f.OrchestratorExecutor = "", ""
+	targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), id, m.sessions.peekAgents()))
+	switch {
+	case isShellTarget(f.Agent):
 		f.Agent = m.defaultSessionAgent(id)
+	case len(targets) > 0 && !slices.Contains(targets, f.Agent):
+		if base, _, ok := strings.Cut(f.Agent, ":"); ok && slices.Contains(targets, base) {
+			f.Agent = base
+		} else {
+			f.Agent = targets[0]
+		}
+	case len(targets) == 0:
+		if base, _, ok := strings.Cut(f.Agent, ":"); ok {
+			f.Agent = base
+		}
 	}
 	l.Models.reset()
 	signal.Set(l.Form, f)

@@ -722,11 +722,16 @@ func (m *model) splitTabInKey(key, tabID string, group int, edge dropEdge) {
 	if g := m.peekLayoutForKey(key).group(group); g == nil || (len(g.Tabs) == 1 && g.Tabs[0] == tabID) {
 		return
 	}
-	m.editLayoutForKey(key, func(root *layoutNode) int {
+	focus := m.editLayoutForKey(key, func(root *layoutNode) int {
 		root.remove(tabID)
 		root.split(tabID, group, edge)
 		return root.groupOf(tabID).ID
 	})
+	for _, sw := range m.layout.spaceWindows {
+		if sw.peekLayoutKey() == key {
+			signal.Set(sw.focusGroup, focus)
+		}
+	}
 	m.leaveOtherLayouts(key, tabID)
 	m.attach(tabID)
 }
@@ -1825,7 +1830,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {
 					m.spaceWindowPickScope(sw, key)
 				}).Ghost().Pad(6, 8, 6, 6).Radius(7).Name(name)
-				rows = append(rows, selectedRow(btn, scope == key))
+				rows = append(rows, sectionDrop(m, selectedRow(btn, scope == key), grp))
 				if grp.multiRoot() {
 					var shown []int
 					for j, r := range grp.Def.Roots {
