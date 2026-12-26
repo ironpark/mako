@@ -192,8 +192,8 @@ func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
 		_, has := n.GetSpaces()[space].GetProjects()[id]
 		return (has || !had) && slices.Contains(Members(cur.GetSpaces()[space].GetProjects()), id)
 	}
-	// A space created again does not take a project still deleted from the
-	// space that has it by now.
+	// A space created again does not take a project still deleted from a
+	// space that took it more recently.
 	for sid, sp := range n.GetSpaces() {
 		if p.GetSpaces()[sid] != nil || !deletedSpace(cur, sid) {
 			continue
@@ -202,9 +202,19 @@ func settleReferences(cur, p, n, d *protocol.WorkspaceState) {
 			if n.GetProjects()[id] != nil || !deletedProject(cur, id) {
 				continue
 			}
+			oldAdd := cur.GetSpaces()[sid].GetProjects()[id].GetAddedAt()
+			if oldAdd == nil {
+				continue
+			}
+			sidAt := hlc(oldAdd)
 			for other := range n.GetSpaces() {
-				if other != sid && !deletedSpace(cur, other) && holds(other, id) {
+				if other == sid || deletedSpace(cur, other) || !holds(other, id) {
+					continue
+				}
+				otherAt := hlc(cur.GetSpaces()[other].GetProjects()[id].GetAddedAt())
+				if crdt.Compare(otherAt, sidAt, id) > 0 {
 					put(&edit(sid).Projects, id, &protocol.ElementMeta{RemovedAt: mark()})
+					break
 				}
 			}
 		}

@@ -377,6 +377,15 @@ func TestASectionOfADeletedProjectKeepsWhatItIsGiven(t *testing.T) {
 	if d.Names[id] != "Chats" {
 		t.Fatalf("the name given back is lost: %+v", d)
 	}
+	// Undoing deletion of the space the section moved to after the ungroup
+	// keeps the section there despite the older stale reference in space a.
+	give(func(d *document) { d.Spaces = d.Spaces[:1] })
+	d = give(func(d *document) {
+		d.Spaces = append(d.Spaces, docSpace{ID: "b", Name: "B", Projects: []string{id}})
+	})
+	if len(d.Spaces[0].Projects) != 0 || !slices.Equal(d.Spaces[1].Projects, []string{id}) {
+		t.Fatalf("restored space lost section placed after ungroup: %+v", d.Spaces)
+	}
 }
 
 // However a window moves sections between spaces, and deletes and creates
