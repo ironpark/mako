@@ -56,7 +56,7 @@ func lookUpChat(t testing.TB, texts ...string) *lookUpWindow {
 		for i, text := range texts {
 			msgs = append(msgs, &protocol.ChatMessage{Role: pick(i%2 == 0, "user", "assistant"), Text: text, Id: strconv.Itoa(i)})
 		}
-		scroll, _ := chatFeed(w.m, "s", w.m.chatState("s"), ggui.State(chatTurns(msgs, nil)), widget.EmptyBox(), nil)
+		scroll, _ := chatFeed(w.m, "s", w.m.chatState("s"), ggui.State(chatTurns(msgs, nil)), widget.EmptyBox(), nil, nil)
 		return w.words(widget.SelectionArea(scroll))
 	})
 }

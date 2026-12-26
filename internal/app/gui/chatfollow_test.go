@@ -58,7 +58,7 @@ func (c *followedChat) grow(n int) {
 // feed is the chat's feed, scrolled by scroll.
 func (c *followedChat) feed(scroll *widget.ScrollController) ggui.Widget {
 	_, turns := conversationTurns(c.state, false)
-	_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}})
+	_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), scroll, nil)
 	return feed
 }
 
@@ -229,5 +229,54 @@ func TestReturnToLatestInSubagent(t *testing.T) {
 			t.Errorf("setting on %v: %.0f short of the latest", on, back-top)
 		}
 		p.Close()
+	}
+}
+
+// Opening a second view of the same session (such as in a Space window) must
+// not count as a send or discard older pages loaded in the first view.
+func TestSecondChatMountKeepsOlderPages(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		c := newFollowedChat(t, 1)
+		signal.Update(c.m.Prefs, func(p prefs) prefs { p.ReturnToLatest = on; return p })
+		p1 := ggui.NewWindowProbe(func() ggui.Widget { return chatView(c.m, "s", 1) }, ggui.Sz(900, 700))
+		p1.SetFocused(true)
+		settleChat(p1)
+		older := make([]*protocol.ChatMessage, 10)
+		for i := range older {
+			older[i] = &protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("older %d", i)}
+		}
+		signal.Set(c.state.older, chatPages{Start: 0, End: 10, Messages: older})
+		p2 := ggui.NewWindowProbe(func() ggui.Widget { return chatView(c.m, "s", 2) }, ggui.Sz(900, 700))
+		p2.SetFocused(true)
+		settleChat(p2)
+		if got := len(signal.Peek(c.state.older).Messages); got != len(older) {
+			t.Errorf("ReturnToLatest=%v: second mount cleared older pages (%d, want %d)", on, got, len(older))
+		}
+		p2.Close()
+		p1.Close()
+	}
+}
+
+// Sending a message cancels any pending search seek so loading the sought
+// turn later cannot yank the reader back up away from their new message.
+func TestSendingCancelsPendingSearchSeek(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return chatView(c.m, "s", 1) }, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	scrollBack(p, 1200)
+	signal.Set(c.state.seek, chatSeek{
+		Needle: "turn 0",
+		Words:  chatWords{Start: 0, Role: "user", Text: "turn 0"},
+		Until:  time.Now().Add(time.Minute),
+	})
+	c.m.notePending("s", "a new message")
+	c.m.finishComposerPrompt("s", c.state, "", "a new message")
+	settleChat(p)
+	if got := signal.Peek(c.state.seek); got != (chatSeek{}) {
+		t.Fatalf("pending search seek survived send: %+v", got)
+	}
+	if scrolledBack(p) {
+		t.Fatal("chat did not stay at latest after send with pending seek")
 	}
 }

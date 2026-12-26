@@ -1100,7 +1100,7 @@ func railPreview(m *model) (ggui.Widget, *turnRail) {
 	scroll := &widget.ScrollController{}
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
-	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), find)
+	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), nil, find)
 	scrolling.Controller(scroll)
 	return widget.Box(widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()).Fill(skin.Surface0), rail
 }

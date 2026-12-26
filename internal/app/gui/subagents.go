@@ -109,7 +109,7 @@ func agentConversation(m *model, id string, sub *chatState, head ggui.Widget) gg
 	turns := withLive(logged, sub, true)
 	scroll := &widget.ScrollController{}
 	returnToLatest(m, sub, scroll)
-	_, feed := chatFeed(m, id, sub, activityFeed(m, sub, turns), head, &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}})
+	_, feed := chatFeed(m, id, sub, activityFeed(m, sub, turns), head, scroll, nil)
 	return feed
 }
 

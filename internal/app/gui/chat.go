@@ -787,10 +787,18 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// top. The room is the feed's own, above its head: what scrolls up
 	// passes under the controls, and the scroll, its bar and the rail keep
 	// the whole height.
-	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
+	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), scroll, find)
 	scrolling.BindOffset(offset)
 	returnToLatest(m, state, scroll)
-	signal.Watch(state.sends, func(int) { jumpToLatest(state, scroll) })
+	seenSends := signal.Peek(state.sends)
+	signal.Watch(state.sends, func(n int) {
+		if n == seenSends {
+			return
+		}
+		seenSends = n
+		find.pending = nil
+		jumpToLatest(state, scroll)
+	})
 	followSeek(m, id, state, find, seekDest)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
@@ -848,7 +856,7 @@ func chatText(m *model, child ggui.Widget) ggui.Widget {
 //
 // It is the feed's scroll, to set up, and the feed to show: the scroll in
 // its selection.
-func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatTurnItem], head ggui.Widget, find *chatFinder) (scroll *widget.ScrollWidget, feed ggui.Widget) {
+func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatTurnItem], head ggui.Widget, ctrl *widget.ScrollController, find *chatFinder) (scroll *widget.ScrollWidget, feed ggui.Widget) {
 	list := widget.VirtualList(turns, func(t chatTurnItem) string { return t.Key }, func(_ ggui.Build, key string, row ggui.Source[chatTurnItem]) ggui.Widget {
 		// A read of the conversation brings every message anew: a turn is
 		// drawn again only when what it holds changed.
@@ -865,9 +873,11 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		return find.mark(key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
 	content := &lane{child: widget.Box(widget.Column(head, chatText(m, list)).Stretch()).Pad(18, 0)}
-	ctrl := &widget.ScrollController{}
-	if find != nil && find.scroll != nil {
+	if ctrl == nil && find != nil {
 		ctrl = find.scroll
+	}
+	if ctrl == nil {
+		ctrl = &widget.ScrollController{}
 	}
 	scroll = skin.Scroll(surface.Widget(&latestKeeper{child: surface.Widget(content), scroll: ctrl, find: find})).FollowEnd().Controller(ctrl)
 	// A drag selects through the turns in view, from one message into the
