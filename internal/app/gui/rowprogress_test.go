@@ -94,7 +94,10 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	if got := p.normalized().AgentProgressColor; got != "" {
 		t.Fatalf("a colour that is none is kept: %q", got)
 	}
-	p.AgentProgressColor = "#6aa7ff"
+	p.AgentProgressColor = "6AA7FF"
+	if got := p.normalized().AgentProgressColor; got != "#6aa7ff" {
+		t.Fatalf("colour was not canonicalised: %q", got)
+	}
 	if got := rowFillColor(p.normalized().AgentProgressColor); got != skin.Hex(0x6aa7ff) {
 		t.Fatalf("the colour picked is not used: %v", got)
 	}
@@ -103,5 +106,45 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	row := widget.EmptyBox()
 	if rowProgress(m, "a", row) != ggui.Widget(row) {
 		t.Fatal("a row is filled with the setting off")
+	}
+}
+
+// Space windows show the progress fill in both detailed and compact rows and
+// clear it once the minute clock moves past expiry.
+func TestSpaceWindowShowsAndExpiresRowProgress(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		m := newShortcutsTestModel(t)
+		m.sessions.advanceMinute(now)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.AgentCompact = compact; return p })
+		s := &protocol.SessionInfo{
+			Id: "ant000000", Name: "ant", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning,
+			JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)},
+		}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-prog", Name: "Prog", Projects: []string{dirKey("n1", "/w/app")}}}})
+		sw := m.openSpaceWindow("sp-prog")
+		if sw == nil {
+			t.Fatal("openSpaceWindow returned nil")
+		}
+		painted := map[string]float64{}
+		prev := rowFillPainted
+		rowFillPainted = func(id string, share float64) { painted[id] = share }
+		t.Cleanup(func() { rowFillPainted = prev })
+		p := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowRoot(m, sw) }, ggui.Sz(1100, 700))
+		p.Frame()
+		if got, ok := painted["ant000000"]; !ok || got != 1 {
+			t.Fatalf("compact=%v: painted=%v, want ant000000=1", compact, painted)
+		}
+		clear(painted)
+		m.sessions.advanceMinute(now.Add(fullRowFor + time.Minute))
+		p.Advance(rowFillDuration + 50*time.Millisecond)
+		p.Frame()
+		p.Advance(rowFillDuration + 50*time.Millisecond)
+		p.Frame()
+		if got, ok := painted["ant000000"]; !ok || got != 0 {
+			t.Fatalf("compact=%v: after expiry painted=%v, want ant000000=0", compact, painted)
+		}
+		p.Close()
 	}
 }

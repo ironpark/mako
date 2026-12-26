@@ -33,7 +33,10 @@ const (
 	rowFillEdge    = 36
 )
 
-var rowFillSlot = ggui.NewSlot[*ggui.Motion]("agent row progress")
+var (
+	rowFillSlot    = ggui.NewSlot[*ggui.Motion]("agent row progress")
+	rowFillPainted func(id string, share float64) // test hook, nil in production
+)
 
 // rowFillID is what the fill's motion is kept under as rows are rebuilt.
 type rowFillID struct{ session string }
@@ -58,6 +61,9 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	if !p.On {
 		return child
 	}
+	// Subscribe to minute ticks so finished and stale fills expire in Space
+	// windows too, where rows do not read the minute clock for age labels.
+	m.sessions.minute()
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() float64 {
 		s, _ := m.session(id)
 		return jobShare(s, m.sessions.peekMinute())
@@ -135,6 +141,9 @@ func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	share := dst.Ease(ggui.Anchor{ID: rowFillID{f.id}}, rowFillSlot, f.share(), f.motion)
 	if f.painted != nil {
 		f.painted(share)
+	}
+	if rowFillPainted != nil {
+		rowFillPainted(f.id, share)
 	}
 	switch w := r.Size.W * share; {
 	case w >= r.Size.W:

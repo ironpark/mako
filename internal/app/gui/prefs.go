@@ -172,7 +172,9 @@ func (p prefs) normalized() prefs {
 	if !slices.Contains(agentFilters, p.AgentFilter) {
 		p.AgentFilter = d.AgentFilter
 	}
-	if _, ok := skin.ParseHex(p.AgentProgressColor); !ok {
+	if c, ok := skin.ParseHex(p.AgentProgressColor); ok {
+		p.AgentProgressColor = skin.HexString(c)
+	} else {
 		p.AgentProgressColor = d.AgentProgressColor
 	}
 	switch p.CursorStyle {

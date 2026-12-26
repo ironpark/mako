@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +17,29 @@ const maxProgressSteps = 1000
 type reportProgressArgs struct {
 	Done  int `json:"done" jsonschema:"Steps finished so far, 0 when starting. Never more than total."`
 	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000."`
+}
+
+// UnmarshalJSON requires explicit non-null integer done and total fields so
+// Code Mode calls with omitted, null, or NaN done cannot silently reset
+// progress to 0.
+func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Done  *int `json:"done"`
+		Total *int `json:"total"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.Done == nil {
+		return errors.New("done is required")
+	}
+	if raw.Total == nil {
+		return errors.New("total is required")
+	}
+	a.Done, a.Total = *raw.Done, *raw.Total
+	return nil
 }
 
 type reportProgressResult struct {
