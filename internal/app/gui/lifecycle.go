@@ -1,12 +1,16 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/ggui/ui"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -108,6 +112,83 @@ func (m *model) askKillIn(owner, id string) {
 	})
 }
 
+// deleteItem is the menu item that ends session id, asked in the window owner
+// gives: an agent's is a chat to delete, and a shell a program to kill.
+func (m *model) deleteItem(owner func() string, id string) ui.MenuEntry {
+	if s, ok := m.session(id); !ok || s.GetAgent() == agentspec.ShellName {
+		return ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKillIn(owner(), id) })
+	}
+	return ui.MenuItem(T("Delete chat"), func(ggui.UI) { m.deleteChat(owner(), id) })
+}
+
+// deleteChat takes an agent's session off the list, with a notice that offers
+// to bring it back, in the window owner. It asks first only where that would
+// lose something: the agent is in the middle of something, agents it started
+// go with it, or its node cannot bring it back.
+func (m *model) deleteChat(owner, id string) {
+	s, ok := m.session(id)
+	if !ok {
+		m.askKillIn(owner, id)
+		return
+	}
+	loss := ""
+	switch {
+	case !m.canReopen(s):
+		loss = T("The machine it is on cannot bring it back: this cannot be undone.")
+	case m.hasChildren(s):
+		loss = T("The agents it started are deleted with it, and Undo does not bring those back.")
+	case signal.Peek(m.Prefs).ConfirmKill && midway(s):
+		loss = T("It is in the middle of something, which stops. Undo brings back the chat, not that.")
+	}
+	if loss == "" {
+		m.deleteNow(owner, id)
+		return
+	}
+	m.askConfirm(confirmation{
+		Title: T("Delete this chat?"), Body: loss, Action: T("Delete chat"), Owner: owner,
+		Run: func() { m.deleteNow(owner, id) },
+	})
+}
+
+// midway reports whether closing s now would cut something off: a turn, a
+// question to the user, or a command left running.
+func midway(s *protocol.SessionInfo) bool {
+	return s.GetState() == protocol.StateRunning &&
+		(protocol.AtWork(s.GetStatus()) || s.GetBusy() ||
+			s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting ||
+			slices.ContainsFunc(s.GetTasks(), (*protocol.BackgroundTask).GetRunning))
+}
+
+// hasChildren reports whether s started sessions that are still listed, on
+// its node or another. They are closed with it, for good.
+func (m *model) hasChildren(s *protocol.SessionInfo) bool {
+	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
+		return o.GetParentSessionId() == s.GetId() && cmp.Or(o.GetParentNodeId(), o.GetNodeId()) == s.GetNodeId()
+	})
+}
+
+// deleteNow deletes chat id, and says so in the window owner once it is gone.
+func (m *model) deleteNow(owner, id string) {
+	s, ok := m.session(id)
+	if !ok || m.sessions.killing[id] != nil {
+		return // gone, or on its way
+	}
+	name := sessionTitle(s, signal.Peek(m.sessions.Titles)[id])
+	gen := m.link.generation()
+	var c *closedSession
+	c = m.killThen(id, killAsked, func(err error) {
+		switch {
+		case m.link.generation() != gen:
+		case err != nil:
+			m.toastIn(owner, ui.Toast(Tf("Could not delete %s", name), nodeErr(err)).Destructive())
+		case c == nil:
+			m.toastIn(owner, ui.Toast(Tf("Deleted %s", name), ""))
+		case slices.Contains(m.sessions.closed, c): // not asked back meanwhile
+			m.toastIn(owner, ui.Toast(Tf("Deleted %s", name), "").Action(T("Undo"), signal.Action(func() { m.undoClosed(c, owner) })))
+		}
+	})
+}
+
 // killReason is who a session is killed for.
 type killReason int
 
@@ -127,7 +208,7 @@ func (m *model) killAll(ids []string, why killReason, done func()) {
 		done()
 	}
 	for _, id := range ids {
-		m.killThen(id, why, func() {
+		m.killThen(id, why, func(error) {
 			if left--; left == 0 && done != nil {
 				done()
 			}
@@ -135,27 +216,45 @@ func (m *model) killAll(ids []string, why killReason, done func()) {
 	}
 }
 
+// killing is a kill on its way to the daemon.
+type killing struct {
+	closed *closedSession // what brings the session back, nil for none
+	then   []func(error)
+}
+
 // killThen is kill, calling then, if not nil, once it has gone through
-// or failed.
-func (m *model) killThen(id string, why killReason, then func()) {
+// or failed. It returns what brings the session back, nil if nothing does.
+// A session being killed already is not killed twice.
+func (m *model) killThen(id string, why killReason, then func(error)) *closedSession {
+	if then == nil {
+		then = func(error) {}
+	}
+	if k := m.sessions.killing[id]; k != nil {
+		k.then = append(k.then, then)
+		if c := k.closed; c != nil && c.undone { // asked back, and now gone after all
+			c.undone = false
+			m.foldRow(c.info, false)
+			m.pushClosed(c)
+		}
+		return k.closed
+	}
 	info, ok := m.session(id)
 	if !ok {
 		// A tab left over from a session that is gone has nothing to
 		// kill, but still has to leave.
 		m.sessions.clearOpened(id)
 		m.closeTab(id)
-		if then != nil {
-			then()
-		}
-		return
+		then(nil)
+		return nil
 	}
 	m.sessions.clearOpened(id)
 	m.closeTab(id)
 	m.foldRow(info, false)
-	var closing *closedSession
+	k := &killing{then: []func(error){then}}
 	if why == killAsked && m.canReopen(info) {
-		closing = m.noteClosing(info)
+		k.closed = m.noteClosing(info)
 	}
+	m.sessions.killing[id] = k
 	gen := m.link.generation()
 	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -164,23 +263,26 @@ func (m *model) killThen(id string, why killReason, then func()) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, c.Kill(ctx, &protocol.CloseSession{SessionId: id, NodeId: info.GetNodeId(), Reopenable: closing != nil})
+		return struct{}{}, c.Kill(ctx, &protocol.CloseSession{SessionId: id, NodeId: info.GetNodeId(), Reopenable: k.closed != nil})
 	}, func(_ struct{}, err error) {
-		if err == nil {
-			m.sessions.markKilled(id, time.Now())
+		if m.sessions.killing[id] == k {
+			delete(m.sessions.killing, id)
 		}
 		if m.link.generation() == gen {
-			if err != nil {
+			if err == nil {
+				m.sessions.markKilled(id, time.Now())
+			} else {
 				m.foldRow(info, true)
 			}
-			if closing == nil || !m.settleClosing(closing, err) {
+			if k.closed == nil || !m.settleClosing(k.closed, err) {
 				m.settleRow(id)
 			}
 		}
-		if then != nil {
-			then()
+		for _, then := range k.then {
+			then(err)
 		}
 	})
+	return k.closed
 }
 
 // killedLinger is how long a killed session is kept out of the list while

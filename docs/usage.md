@@ -515,7 +515,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   ungrouped, or a space you deleted. An owner you removed from the sidebar
   comes back folders first, then a session at each press. What a session's
   terminal had printed is not kept, and a shell opened to run one command comes
-  back without running it again. In a text box ⌘Z undoes the typing first, on a
+  back without running it again. Delete chat, in a chat's menu, also offers
+  Undo in its notice. It asks first where Undo would not bring all of it
+  back: the chat is in the middle of something, it started other agents,
+  which go with it for good, or its machine cannot bring chats back. In a text box ⌘Z undoes the typing first, on a
   web page it stays the page's, and in a terminal Ctrl+Z stays the program's,
   unless you just brought a session back with it. For a session, Mako on its
   machine must be up to date and running since you closed it. Change the key in

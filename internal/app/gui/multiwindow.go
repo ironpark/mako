@@ -1999,7 +1999,7 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			menuEntries = append(menuEntries,
 				ui.MenuItem(T("Detach tab"), func(ggui.UI) { m.closeTabInKey(sw.peekLayoutKey(), sid) }),
 				ui.MenuSeparator(),
-				ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKillIn(sw.spaceID, sid) }),
+				m.deleteItem(func() string { return sw.spaceID }, sid),
 			)
 			row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))
 			return widget.Row(row...).Gap(10).Align(widget.AlignCenter)
