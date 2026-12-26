@@ -822,6 +822,7 @@ func (m *model) startSessionFrom(o origin, f newSession, files outgoing) {
 // session is selected. With no tab left it is shown as showOpened does.
 func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 	tab := o.tab
+	m.startInPlace(tab, info.GetId())
 	inMain := false
 	if tab != "" {
 		if g := m.layout.peekTree().groupOf(tab); g != nil {
