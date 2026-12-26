@@ -1281,7 +1281,7 @@ func (d *Daemon) moveTarget(project, sessionID string, live *session.Session, in
 		}
 	}
 	if why := busyForPromotion(live, info, d.childAtWork(sessionID)); why != "" {
-		return "", errors.New(why)
+		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: why}
 	}
 	return filepath.Clean(project), nil
 }

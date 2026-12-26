@@ -682,7 +682,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 			).Gap(3).Align(widget.AlignCenter)).MaxWidth(110))
 		}
 	}
-	head = append(head, ggui.Reactive(func() ggui.Widget {
+	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
 		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {

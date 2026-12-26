@@ -13,7 +13,7 @@ import (
 )
 
 // An agent dragged onto another project moves there, itself: no other
-// session is started. One at work stays, and so does one dropped on the
+// session is started. One at work stays until it is done, and so does one dropped on the
 // project it is in.
 func TestAgentDraggedToProjectMoves(t *testing.T) {
 	useEnglish(t)
@@ -72,6 +72,9 @@ func TestAgentDraggedToProjectMoves(t *testing.T) {
 			t.Fatalf("the session shows in %q", project("ant"))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if mv := signal.Peek(m.sessions.Moves)["bee000000"]; mv == nil || mv.dir != "/w/dest" {
+		t.Fatalf("bee waits for %+v", mv)
 	}
 	if project("bee") != "/w/from" || len(asked) != 0 || len(opened) != 0 {
 		t.Fatalf("bee is in %q; %d more moves, %d sessions started", project("bee"), len(asked), len(opened))
@@ -147,6 +150,186 @@ func TestAgentDraggedToProjectGroupMoves(t *testing.T) {
 				t.Fatalf("started another session in %q", req.GetProject())
 			case <-time.After(5 * time.Second):
 				t.Fatal("nothing was moved")
+			}
+		})
+	}
+}
+
+// A session with something at work moves by itself once all of it has been
+// done for a while, once, unless the user takes the move back.
+func TestMoveWaitsForWork(t *testing.T) {
+	useEnglish(t)
+	asked := make(chan *protocol.SwitchSessionAgent, 4)
+	refuse := false
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeSwitchSessionAgent {
+			return false
+		}
+		req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+		defer func() { asked <- req }()
+		if refuse {
+			return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "busy", Code: protocol.CodeBusy}) == nil
+		}
+		return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+			Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), State: protocol.StateRunning},
+		}) == nil
+	})
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	t.Cleanup(func() { m.post = nil })
+	set := func(status protocol.AgentStatus, more ...*protocol.SessionInfo) {
+		signal.Set(m.sessions.Sessions, append([]*protocol.SessionInfo{
+			{Id: "bee", NodeId: "local", Agent: "claude", Project: "/w/from", State: protocol.StateRunning, Status: status},
+		}, more...))
+	}
+	dest := sessionGroup{Key: "dest", NodeID: "local", Project: "/w/dest"}
+	waiting := func() bool { return signal.Peek(m.sessions.Moves)["bee"] != nil }
+	sent := func() {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); len(asked) == 0; p.Frame() {
+			if time.Now().After(end) {
+				t.Fatal("nothing was moved")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if req := <-asked; req.GetSessionId() != "bee" || req.GetProject() != "/w/dest" {
+			t.Fatalf("asked to move %+v", req)
+		}
+	}
+	// Far ahead of the clock, so that the timers the checks set are early.
+	now := time.Now().Add(time.Hour)
+	check := func(after time.Duration) {
+		now = now.Add(after)
+		m.checkMoves(now)
+		p.Frame()
+	}
+
+	child := func(status protocol.AgentStatus) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: "sub", NodeId: "local", Agent: "claude", ParentSessionId: "bee", Project: "/w/from", State: protocol.StateRunning, Status: status}
+	}
+	set(protocol.AgentWorking, child(protocol.AgentWorking))
+	m.moveSession("bee", dest)
+	check(time.Minute)
+	set(protocol.AgentWaiting)
+	check(time.Minute)
+	set(protocol.AgentIdle, child(protocol.AgentWorking))
+	check(time.Minute)
+	set(protocol.AgentIdle)
+	check(time.Minute)
+	set(protocol.AgentWorking) // it was only between two turns
+	check(moveSettle)
+	set(protocol.AgentIdle)
+	check(time.Minute)
+	if !waiting() || len(asked) != 0 {
+		t.Fatalf("waiting %v, %d asked", waiting(), len(asked))
+	}
+
+	refuse = true
+	check(moveSettle)
+	sent()
+	for end := time.Now().Add(5 * time.Second); !waiting(); p.Frame() {
+		if time.Now().After(end) {
+			t.Fatal("a move refused for work was given up")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	refuse = false
+	check(moveRetry)
+	check(moveSettle)
+	sent()
+	if waiting() {
+		t.Fatal("still waiting once moved")
+	}
+	check(time.Minute)
+	if len(asked) != 0 {
+		t.Fatal("moved twice")
+	}
+
+	set(protocol.AgentWorking)
+	m.moveSession("bee", dest)
+	home := dest
+	home.Project, home.Sessions = "/w/from", m.sessions.peekList()
+	m.moveSession("bee", home)
+	if waiting() {
+		t.Fatal("dropped back where it is, it still waits")
+	}
+	m.moveSession("bee", dest)
+	signal.Set(m.sessions.Sessions, nil)
+	check(0)
+	if waiting() {
+		t.Fatal("a session that is gone still waits")
+	}
+}
+
+// A moved session is shown where it goes at once, and polls that find it
+// where it was, or not at all, do not bring it back. If the move fails, it is
+// back where it was.
+func TestMoveShowsAtOnce(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(pick(fails, "fails", "moves"), func(t *testing.T) {
+			useEnglish(t)
+			answer := make(chan struct{})
+			m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+				if env.Type() != protocol.TypeSwitchSessionAgent {
+					return false
+				}
+				req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+				<-answer
+				if fails {
+					return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "no such folder"}) == nil
+				}
+				return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+					Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), Branch: "main", State: protocol.StateRunning},
+				}) == nil
+			})
+			p := newShortcutsProbe(t, m)
+			m.post = p.Post
+			t.Cleanup(func() { m.post = nil })
+			old := func() *protocol.SessionInfo {
+				return &protocol.SessionInfo{Id: "ant", NodeId: "local", Agent: "claude", Project: "/w/from", Branch: "old", State: protocol.StateRunning, Status: protocol.AgentIdle}
+			}
+			poll := func(start time.Time, listed ...*protocol.SessionInfo) string {
+				signal.Set(m.sessions.Sessions, m.keepMoving(listed, start))
+				s, _ := m.session("ant")
+				return s.GetProject() + " " + s.GetBranch()
+			}
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{old()})
+			before := time.Now()
+			m.moveSession("ant", sessionGroup{Key: "dest", NodeID: "local", Project: "/w/dest"})
+			if s, _ := m.session("ant"); s.GetProject() != "/w/dest" {
+				t.Fatalf("shown in %q before the daemon answers", s.GetProject())
+			}
+			if got := poll(time.Now(), old()); got != "/w/dest " {
+				t.Fatalf("a poll put it in %q", got)
+			}
+			if got := poll(time.Now()); got != "/w/dest " {
+				t.Fatalf("a poll without it put it in %q", got)
+			}
+			// Dropped somewhere else meanwhile, it waits for this move.
+			m.moveSession("ant", sessionGroup{Key: "other", NodeID: "local", Project: "/w/other"})
+			if mv := signal.Peek(m.sessions.Moves)["ant"]; mv == nil || mv.dir != "/w/other" {
+				t.Fatalf("a second move waits as %+v", mv)
+			}
+			m.cancelMove("ant")
+			close(answer)
+			want := pick(fails, "/w/from old", "/w/dest main")
+			for end := time.Now().Add(5 * time.Second); ; p.Frame() {
+				if s, _ := m.session("ant"); s.GetProject()+" "+s.GetBranch() == want {
+					break
+				}
+				if time.Now().After(end) {
+					s, _ := m.session("ant")
+					t.Fatalf("ends up in %q on %q, want %q", s.GetProject(), s.GetBranch(), want)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := poll(before, old()); got != want {
+				t.Fatalf("a poll begun before put it in %q", got)
+			}
+			moved := old()
+			moved.Project, moved.Branch = "/w/dest", "later"
+			if got := poll(time.Now().Add(time.Second), moved); got != "/w/dest later" {
+				t.Fatalf("a later poll is not taken: %q", got)
 			}
 		})
 	}

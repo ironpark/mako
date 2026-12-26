@@ -170,7 +170,7 @@ func TestMoveSessionRefusedLeavesItRunning(t *testing.T) {
 		}
 	}
 	s.SetStatus(protocol.AgentWorking)
-	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "busy") {
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir()}); !protocol.HasCode(err, protocol.CodeBusy) {
 		t.Errorf("moving a session at work: %v", err)
 	}
 	if live, ok := d.sessions.get(s.ID()); !ok || live != s || live.Info().GetState() != protocol.StateRunning {

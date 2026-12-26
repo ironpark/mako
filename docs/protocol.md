@@ -271,6 +271,7 @@ error { message: "unknown session \"7f3a…\"", code: "" }
 | `delivery_uncertain` | A `session_action` whose request bytes were already written to the agent backend before acknowledgment was lost or timed out (revision 77). Callers must treat it as settled (do not auto-retry and do not restore the draft as unsent); the host remembers the settled error for that `client_seq`. |
 | `conflict` | A `run_custom_action` whose caller-supplied `run_id` collides with an already in-flight run on that node (revision 88). |
 | `not_kept` | A `resume_session` with `reopen` of a closed session that its node no longer keeps, having restarted since or closed 50 others: asking again will not bring it back (revision 96). |
+| `busy` | A `switch_session_agent` with a `project` of a session with something at work, which moving would cut off: asked again once it is done, it may go. |
 
 From revision 34, the plugin store's refusals, and a plugin enabled while
 it is blocked, carry a code and `args`, what its sentence names, in
