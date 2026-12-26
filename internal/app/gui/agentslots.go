@@ -14,8 +14,8 @@ import (
 )
 
 // The agents by number: ⌘1 through ⌘9 go to the agents the sidebar lists,
-// counted from its top as it is sorted, grouped and filtered, then to the new
-// sessions under them (launchrows.go), and each row says the shortcut that
+// counted from its top as it is sorted, grouped and filtered, and to the new
+// sessions under or among them (launchrows.go), and each row says the shortcut that
 // goes to it. Pressed again, with its tab showing, a number hides the tab: the
 // window goes back to the page of the sidebar's menu it had open last.
 
@@ -107,15 +107,20 @@ func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
 }
 
 // slotTabs are what the main window's numbers go to: the agents its sidebar
-// lists, then the new sessions under them.
+// lists, and the new sessions where it has them.
 func (m *model) slotTabs() []string {
-	filter := signal.Get(newSidebarState(m).view).Filter
-	return append(m.listedAgents(), m.spaceLaunches(m.spaces().Space, filter)...)
+	st, i := newSidebarState(m), m.spaces().Space
+	v := signal.Get(st.view)
+	return m.listedRows(m.listAgents(st, i, v), m.spaceLaunches(i, v.Filter))
 }
 
 // spaceWindowSlotTabs is slotTabs of Space window sw.
 func (m *model) spaceWindowSlotTabs(sw *spaceWindowState) []string {
-	return append(m.listedSpaceWindowAgents(sw), m.spaceWindowLaunches(sw)...)
+	idx, _, ok := spaceIndexInSet(m.spaces(), sw.spaceID)
+	if !ok {
+		return nil
+	}
+	return m.listedRows(m.spaceWindowAgents(newSidebarState(m), sw, idx), m.spaceWindowLaunches(sw))
 }
 
 // followPages keeps in last the page open last in a window, whose sidebar page

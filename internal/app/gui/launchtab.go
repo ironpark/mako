@@ -51,6 +51,8 @@ type launchState struct {
 	Form     *ggui.StateValue[newSession]
 	Err      *ggui.StateValue[string]
 	Starting *ggui.StateValue[bool]
+	// Placed is whether the user put it among its project's agents.
+	Placed *ggui.StateValue[bool]
 	// dropOver is whether files are held over the tab, to be attached.
 	dropOver *ggui.StateValue[bool]
 	// pasting counts the images pasted and not written yet, and
@@ -531,17 +533,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 	ids := reachableNodeIDs(m)
 	return ggui.Reactive(func() ggui.Widget {
 		ids, f, nodes, sshHosts := signal.Get(ids), signal.Get(where), m.sessions.nodes(), signal.Get(m.settings.SSHHosts)
-		selectNode := func(id string) {
-			f := signal.Peek(l.Form)
-			if f.NodeID != id {
-				f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
-				if isShellTarget(f.Agent) {
-					f.Agent = m.defaultSessionAgent(id)
-				}
-				l.Models.reset()
-				signal.Set(l.Form, f)
-			}
-		}
+		selectNode := func(id string) { m.setLaunchNode(l, id) }
 
 		items := make([]ui.MenuEntry, 0, len(ids)+len(sshHosts)+3)
 		shown := map[string]bool{}
@@ -611,6 +603,21 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 		}
 		return dropMenu(glyph, curLabel, false, 260, T("Environment"), items...)
 	})
+}
+
+// setLaunchNode has l's session run on node id, in the folder new ones there
+// start in, without what was picked for the node it leaves.
+func (m *model) setLaunchNode(l *launchState, id string) {
+	f := signal.Peek(l.Form)
+	if f.NodeID == id {
+		return
+	}
+	f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
+	if isShellTarget(f.Agent) {
+		f.Agent = m.defaultSessionAgent(id)
+	}
+	l.Models.reset()
+	signal.Set(l.Form, f)
 }
 
 // setProject sets the new session's folder; "" leaves it.

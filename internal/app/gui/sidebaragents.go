@@ -144,6 +144,7 @@ type agentList struct {
 	// sections are the space's projects, whose groups take agents dropped.
 	sections []sessionGroup
 	by       string // the grouping, as far as it means something here
+	sort     string
 	counts   map[string]int
 	groups   []agentGroup
 	// where is what each session's row says of where it is in the scope:
@@ -188,7 +189,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // listAgentsOf is listAgents of sessions, folds among them, scoped to scope.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
 	groups := m.spaceSectionsOf(st, i, sessions)
-	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sections: groups}
+	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
@@ -464,8 +465,8 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 }
 
 // agentRows are the list's groups, each under a heading but the list's
-// one, and under them the new sessions' tabs launches. slotLabels are the
-// agent shortcuts' labels, and reveal scrolls to the row being renamed.
+// one, with the new sessions' tabs launches under or among them. slotLabels
+// are the agent shortcuts' labels, and reveal scrolls to the row being renamed.
 func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
 	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
@@ -474,9 +475,9 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 	looks := m.spaces().Looks
 	folds, known := signal.Get(m.sessions.Folds), m.sessions.list()
 	listed := func(id string) bool { _, ok := sessionIn(known, id); return ok }
-	ids := slices.DeleteFunc(l.ids(), func(id string) bool { return !listed(id) })
-	keys := agentSlotKeys(slotLabels, slices.Concat(ids, launches))
-	rows := agentGroupRows(m, l, ids, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
+	ids := slices.DeleteFunc(m.listedRows(l, launches), func(id string) bool { return !isLaunchTab(id) && !listed(id) })
+	keys := agentSlotKeys(slotLabels, ids)
+	return agentGroupRows(m, l, ids, launches, nodes, looks, folds, drags, "", func(s *protocol.SessionInfo, key agentRowKey) ggui.Widget {
 		id := s.GetId()
 		f, moving := foldOf(folds, id)
 		row := agentRow(m, s, key, id == selected, cmp.Or(titles[id], f.title), agentTagOf(m, l, s, nodes), keys[id], v.Compact)
@@ -486,56 +487,90 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 			row = reveal.row(row, ask.Turn)
 		}
 		return row
+	}, func(id string, key agentRowKey) ggui.Widget {
+		return launchRow(m, id, key, id == selected, keys[id], v.Compact, m.selectSession)
 	})
-	if len(launches) == 0 {
-		return rows
-	}
-	return widget.Column(rows, launchRows(m, launches, selected, keys, v.Compact, m.selectSession)).Gap(agentRowGap).Stretch()
 }
 
 // agentGroupRows are l's groups, each under a heading but the list's one,
-// their rows made by row and reordered within the group. ids are the agents
-// listed, without those on their way out, which stay put, as does the one
-// being renamed in window owner, whose text the pointer selects. One dropped
-// on another project's group moves to that project.
-func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, owner string, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget) ggui.Widget {
+// their rows made by row and reordered within the group, and the new sessions
+// launches where groupedRows has them, made by launch. ids are the rows listed,
+// without the agents on their way out, which stay put, as does the one being
+// renamed in window owner, whose text the pointer selects. One dropped on
+// another project's group moves to that project.
+func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*protocol.Node, looks map[string]projectLook, folds []rowFold, drags agentDrags, owner string, row func(*protocol.SessionInfo, agentRowKey) ggui.Widget, launch func(string, agentRowKey) ggui.Widget) ggui.Widget {
 	listed := func(id string) bool { return slices.Contains(ids, id) }
 	ask := signal.Get(m.overlays.Renaming)
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	var rows []ggui.Widget
-	for i, g := range l.groups {
+	for i, groupIDs := range m.groupedRows(l, launches) {
+		var g agentGroup
+		own := i == len(l.groups) // the new sessions'
+		if !own {
+			g = l.groups[i]
+		}
 		var group []ggui.Widget
-		if g.Pinned || l.by != agentGroupNone {
+		if g.Pinned || l.by != agentGroupNone && !own {
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
 			if f, ok := groupFold(g, folds); ok {
 				heading = folding(heading, f, true)
 			}
 			group = append(group, heading)
 		}
-		drag := drags.of(pick(g.Pinned, "pinned", l.by+":"+g.Key))
+		name := l.by + ":" + g.Key
+		switch {
+		case g.Pinned:
+			name = "pinned"
+		case own && l.by != agentGroupNone:
+			name = "new"
+		}
+		drag := drags.of(name)
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = agentHeadingSlop, pick(i == len(l.groups)-1, agentDragSlop, 0)
+			drag.above, drag.below = pick(own, 0, agentHeadingSlop), pick(i >= len(l.groups)-1, agentDragSlop, 0)
 		}
 		var in []ggui.Widget
-		for _, s := range g.Sessions {
-			in = append(in, row(s, agentRowKey{drag: drag, id: s.GetId()}))
+		for _, id := range groupIDs {
+			key := agentRowKey{drag: drag, id: id}
+			if s, ok := sessionIn(g.Sessions, id); ok {
+				in = append(in, row(s, key))
+			} else {
+				in = append(in, launch(id, key))
+			}
 		}
 		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
-		if g.Pinned || !l.byProject() {
+		if own || g.Pinned || !l.byProject() {
 			at = -1
 		}
 		var stays func(id string)
 		if at >= 0 { // back in its project's group, it is not to move to another
-			stays = func(id string) { m.moveSession(id, l.sections[at]) }
+			stays = func(id string) {
+				if !isLaunchTab(id) {
+					m.moveSession(id, l.sections[at])
+				}
+			}
 		}
-		group = append(group, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, movable, func(moved []string) {
+		group = append(group, agentOrderRows(m, drag, groupIDs, in, movable, func(moved []string) {
+			for _, id := range moved {
+				if isLaunchTab(id) && at >= 0 {
+					signal.Set(m.launchOf(id).Placed, true)
+				}
+			}
 			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
-			w = agentGroupDrop(m, w, l.sections[at])
+			w = agentGroupDrop(m, w, l.sections[at], groupIDs, func(id string, foot float64) {
+				others := slices.DeleteFunc(slices.Clone(ids), func(o string) bool { return o == id })
+				to := 0
+				if at := min(drag.rowAt(foot), len(groupIDs)); at < len(groupIDs) {
+					to = slices.Index(others, groupIDs[at])
+				} else {
+					to = slices.Index(others, groupIDs[at-1]) + 1
+				}
+				m.arrangeAgents(slices.Insert(others, max(to, 0), id))
+			})
 		}
 		rows = append(rows, w)
 	}

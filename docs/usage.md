@@ -482,7 +482,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   agents in the sidebar's list, counted from the top as it is sorted,
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
-  list shows All. Drag a row up or down
+  list shows All. It moves as they do: drag it among them, where the session
+  started from it then stays, into a pane, or onto a project to start it
+  there. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
   back to another. Press a number again, with its agent showing, to
