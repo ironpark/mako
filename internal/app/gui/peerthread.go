@@ -222,7 +222,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 		return m.followMessages(peer, t.messages)
 	})
 	_, turns := conversationTurns(peerState, false)
-	_, feed := chatFeed(m, peer, peerState, activityFeed(m, peerState, turns), widget.EmptyBox(), nil)
+	_, feed := chatFeed(m, peer, peerState, activityFeed(m, peerState, turns), widget.EmptyBox(), nil, nil)
 
 	closeBtn := ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(turn ggui.UI) { turn.Set(t.peer, "") }).
 		Ghost().Pad(4).Radius(6).Name(T("Close the thread")), T("Close"))

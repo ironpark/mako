@@ -511,6 +511,7 @@ func (m *model) moveTab(id string, group, i int) {
 		target.insert(id, i)
 		return group
 	})
+	m.leaveOtherLayouts(m.ws.layoutKey, id)
 	m.attach(id)
 }
 
@@ -586,6 +587,7 @@ func (m *model) splitTab(id string, group int, edge dropEdge) {
 		root.split(id, group, edge)
 		return root.groupOf(id).ID
 	})
+	m.leaveOtherLayouts(m.ws.layoutKey, id)
 	m.attach(id)
 }
 

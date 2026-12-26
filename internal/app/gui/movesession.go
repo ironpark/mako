@@ -29,8 +29,12 @@ import (
 // it is done, and one on its way already goes on from there; dropped back
 // where it is, it stays after all. A shell, which has no conversation to take
 // along, and a session of another host start again there instead, and the old
-// one stays.
+// one stays. A new session not started yet is to start there.
 func (m *model) moveSession(id string, g sessionGroup) {
+	if isLaunchTab(id) {
+		m.moveLaunch(id, g)
+		return
+	}
 	s, ok := m.session(id)
 	if !ok {
 		return
@@ -337,16 +341,20 @@ func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult)
 	if mv.cancelled {
 		detail = T("It was already on its way.")
 	}
-	title := Tf("Moved to %s", mv.name)
-	if mv.none {
-		title = T("Took out of project")
+	m.toastIn(mv.window, ui.Toast(movedTitle(mv.name, mv.none), detail))
+}
+
+// movedTitle says that a session moved to the project called name, or, with
+// none, out of one.
+func movedTitle(name string, none bool) string {
+	if none {
+		return T("Took out of project")
 	}
-	m.toastIn(mv.window, ui.Toast(title, detail))
+	return Tf("Moved to %s", name)
 }
 
 // moveProjectTab moves the tabs of session s, until now of section section in
-// the space of ID from, to the tabs of the project and space it is in now. A
-// window that showed it goes along, unless that is to another space.
+// the space of ID from, to the tabs of the project and space it is in now.
 func (m *model) moveProjectTab(s *protocol.SessionInfo, section, from string) {
 	id, to := s.GetId(), m.spaceOfSession(s)
 	was, context := projectContext(section), projectContext(sectionID(m.projectsNow(), s))
@@ -354,36 +362,39 @@ func (m *model) moveProjectTab(s *protocol.SessionInfo, section, from string) {
 	slices.Sort(keys)
 	for _, key := range slices.Compact(keys) {
 		space, in, _ := strings.Cut(key, "|")
-		g := m.peekLayoutForKey(key).groupOf(id)
-		if g == nil || in != was && (space != from || from == to) {
+		if in != was && (space != from || from == to) {
 			continue
 		}
-		if m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
-			continue // keep a detached pane window alive with its tab
+		m.carryTab(id, key, layoutKey(pick(space == from, to, space), context))
+	}
+}
+
+// carryTab moves tab id from the layout of key to that of dest, but for a
+// detached pane's, which keeps its window. A window that showed it goes along,
+// unless that is to another space.
+func (m *model) carryTab(id, key, dest string) {
+	g := m.peekLayoutForKey(key).groupOf(id)
+	if g == nil || dest == key || m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
+		return
+	}
+	shows := func(focus int) bool {
+		g := m.peekLayoutForKey(key).group(focus)
+		return g != nil && g.Active == id && keySpace(dest) == keySpace(key)
+	}
+	main := key == m.ws.layoutKey && shows(m.layout.peekFocusGroup())
+	var windows []*spaceWindowState
+	for _, sw := range m.layout.spaceWindows {
+		if sw != nil && sw.peekLayoutKey() == key && shows(signal.Peek(sw.focusGroup)) {
+			windows = append(windows, sw)
 		}
-		dest := layoutKey(pick(space == from, to, space), context)
-		if dest == key {
-			continue
-		}
-		shows := func(focus int) bool {
-			g := m.peekLayoutForKey(key).group(focus)
-			return g != nil && g.Active == id && keySpace(dest) == space
-		}
-		main := key == m.ws.layoutKey && shows(m.layout.peekFocusGroup())
-		var windows []*spaceWindowState
-		for _, sw := range m.layout.spaceWindows {
-			if sw != nil && sw.peekLayoutKey() == key && shows(signal.Peek(sw.focusGroup)) {
-				windows = append(windows, sw)
-			}
-		}
-		m.addTabTo(dest, id)
-		m.removeTabFrom(id, []string{key})
-		if main {
-			m.selectSession(id)
-		}
-		for _, sw := range windows {
-			m.spaceWindowSelectSession(sw, id)
-		}
+	}
+	m.addTabTo(dest, id)
+	m.removeTabFrom(id, []string{key})
+	if main {
+		m.selectSession(id)
+	}
+	for _, sw := range windows {
+		m.spaceWindowSelectSession(sw, id)
 	}
 }
 
@@ -542,16 +553,27 @@ func moveMark(m *model, id string) ggui.Widget {
 	})
 }
 
-// agentGroupDrop moves an agent dropped anywhere on w, the group of project
-// g in the agents list, to g. The group's own agents only reorder, but one
-// with a move to take back stays by it.
-func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup) ggui.Widget {
+// agentGroupDrop moves an agent, or a new session, dropped anywhere on w, the
+// group of project g in the agents list, to g. The group's own agents only
+// reorder, but one with a move to take back stays by it. rows are the group's
+// rows, and place puts a new session dropped foot above the group's end among them.
+func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, place func(id string, foot float64)) ggui.Widget {
 	over := ggui.State(false)
 	return widget.DropZone(surface.Widget(&dropOutline{child: w, over: over}), func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
 		m.endDrag()
+		if isLaunchTab(d.Value.ID) {
+			if m.moveLaunch(d.Value.ID, g) {
+				place(d.Value.ID, d.Size.H-d.Pos.Y)
+			}
+			return
+		}
 		m.moveSession(d.Value.ID, g)
 	}).Accept(func(d tabDrag) bool {
+		if isLaunchTab(d.ID) {
+			l := m.sessions.peekLaunch(d.ID)
+			return l != nil && !signal.Peek(l.Starting) && !slices.Contains(rows, d.ID)
+		}
 		_, ok := m.session(d.ID)
 		return ok && (m.canCancelMove(d.ID) || !slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == d.ID }))
 	}).OnHover(signal.Setter(over))

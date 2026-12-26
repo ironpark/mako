@@ -210,21 +210,25 @@ func projectByID(defs []project, id string) int {
 // those it groups itself of the sessions and kept folders no project
 // holds, named as names says, by name.
 func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kept []keptProject, defs []project, names map[string]string) []sessionGroup {
-	own := make([]sessionGroup, len(defs))
-	for i, p := range defs {
-		own[i] = projectGroup(p, nodes)
-	}
-	var rest []*protocol.SessionInfo
-	for _, s := range sessions {
-		pl := placeSession(defs, s)
-		if pl.At < 0 {
-			rest = append(rest, s)
-			continue
+	var own []sessionGroup
+	rest := sessions
+	if len(defs) > 0 {
+		own = make([]sessionGroup, len(defs))
+		for i, p := range defs {
+			own[i] = projectGroup(p, nodes)
 		}
-		own[pl.At].Sessions = append(own[pl.At].Sessions, s)
-		own[pl.At].RootOf[s.GetId()] = pl.Root
+		rest = make([]*protocol.SessionInfo, 0, len(sessions))
+		for _, s := range sessions {
+			pl := placeSession(defs, s)
+			if pl.At < 0 {
+				rest = append(rest, s)
+				continue
+			}
+			own[pl.At].Sessions = append(own[pl.At].Sessions, s)
+			own[pl.At].RootOf[s.GetId()] = pl.Root
+		}
+		kept = slices.DeleteFunc(slices.Clone(kept), func(r keptProject) bool { return placeKept(defs, r).At >= 0 })
 	}
-	kept = slices.DeleteFunc(slices.Clone(kept), func(r keptProject) bool { return placeKept(defs, r).At >= 0 })
 	groups, self := groupSessions(rest, nodes, kept), selfNode(nodes)
 	for i := range groups {
 		groups[i].Key = sectionKey(defs, groups[i].Key)

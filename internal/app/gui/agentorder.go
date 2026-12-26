@@ -180,7 +180,8 @@ func (m *model) noteAgents() {
 }
 
 // tabOrder is the user's order as the sidebar lists it and the tabs follow
-// it: the pinned agents first.
+// it: the pinned agents first, then the rest with the new sessions placed
+// among them.
 func (m *model) tabOrder() []string {
 	sessions := m.sessions.peekList()
 	order := withNewAgents(signal.Peek(m.Prefs).AgentOrder, sessions, m.closedOrderKeep(), m.sessions.departed)
@@ -192,13 +193,17 @@ func (m *model) tabOrder() []string {
 			rest = append(rest, id)
 		}
 	}
-	return append(pinned, rest...)
+	rows := signal.Peek(m.sessions.RowOrder)
+	return append(pinned, placeRows(rest, slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return !isLaunchTab(id) }), rows)...)
 }
 
-// arrangeAgents keeps listed, the agents a sidebar lists from its top, as
-// the user's order, sorts by it, and puts the tabs in it. Those not listed
-// keep their places, so a session closed and brought back returns to its.
+// arrangeAgents keeps listed, the agents and new sessions a sidebar lists
+// from its top, as the user's order, sorts by it, and puts the tabs in it.
+// Those not listed keep their places, so a session closed and brought back
+// returns to its. Only the agents' order is written down with the settings.
 func (m *model) arrangeAgents(listed []string) {
+	m.keepRowOrder(mergeOrder(signal.Peek(m.sessions.RowOrder), listed))
+	listed = slices.DeleteFunc(slices.Clone(listed), isLaunchTab)
 	sessions := m.sessions.peekList()
 	keep := m.closedOrderKeep()
 	signal.Update(m.Prefs, func(p prefs) prefs {
@@ -250,7 +255,7 @@ func (m *model) arrangeTabs() {
 	}
 }
 
-// orderTabs puts each pane's tabs of agents in order's order, the other
+// orderTabs puts each pane's tabs that order has in its order, the other
 // tabs staying where they are, and reports whether any moved.
 func orderTabs(root *layoutNode, order []string) bool {
 	moved := false
@@ -284,10 +289,7 @@ func (m *model) newTabPlace(g *tabGroup, id string) int {
 		return len(g.Tabs)
 	}
 	for i, t := range g.Tabs {
-		if !isSessionTab(t) {
-			continue
-		}
-		if o := slices.Index(order, t); o < 0 || o > at {
+		if o := slices.Index(order, t); o > at || o < 0 && isSessionTab(t) {
 			return i
 		}
 	}
@@ -315,10 +317,23 @@ type agentDrag struct {
 	// above and below are how far past the list's ends it still drops there.
 	above, below float64
 
-	shift  map[string]*ggui.Motion // how far each row is off its place
-	drawn  map[string]float64      // where each was last drawn, from the list's top
-	settle bool                    // rows moved: ease them from where they were drawn
-	reveal string                  // the row the keyboard moved, to scroll into view, "" for none
+	shift   map[string]*ggui.Motion // how far each row is off its place
+	drawn   map[string]float64      // where each was last drawn, from the list's top
+	middles []float64               // how far above the list's end each row's middle is
+	settle  bool                    // rows moved: ease them from where they were drawn
+	reveal  string                  // the row the keyboard moved, to scroll into view, "" for none
+}
+
+// rowAt is the index of the row that one dropped foot above the list's end
+// goes before.
+func (d *agentDrag) rowAt(foot float64) int {
+	at := 0
+	for _, middle := range d.middles {
+		if middle > foot {
+			at++
+		}
+	}
+	return at
 }
 
 // agentRowKey is the identity of agent id's row in the list drag is of. The
@@ -400,6 +415,10 @@ func (l *agentOrderList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	focused := focusedAgentRow(dst)
 	clear(st.drawn)
+	st.middles = st.middles[:0]
+	for _, row := range l.rects {
+		st.middles = append(st.middles, r.Size.H-row.Origin.Y-row.Size.H/2)
+	}
 	for i, row := range l.rows {
 		id := l.ids[i]
 		if i == from {

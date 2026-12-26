@@ -407,8 +407,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   Use the list button above the chat to change the level for that chat
   or return to the appearance setting. Expand a summary to inspect calls.
   A chat at its latest message stays there as the agent writes; scroll up to
-  read back. Turn on **Settings → Appearance → Chat → Auto-scroll
-  to latest** to go to the end whenever you come back to Mako.
+  read back. Sending a message goes to the end. Turn on **Settings →
+  Appearance → Chat → Auto-scroll to latest** to go there whenever you come
+  back to Mako, in a subagent's conversation too.
   Images a tool gives back, such as a screenshot, show under its call at
   every level. Turn off **Settings → Appearance → Chat → Tool images** to
   see them only when you open the call.
@@ -482,7 +483,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   agents in the sidebar's list, counted from the top as it is sorted,
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
-  list shows All. Drag a row up or down
+  list shows All. It moves as they do: drag it among them, where the session
+  started from it then stays, into a pane, or onto a project to start it
+  there. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
   back to another. Press a number again, with its agent showing, to

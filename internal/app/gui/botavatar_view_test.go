@@ -178,3 +178,32 @@ func TestALiveAvatarAsksForFramesOnlyWhileItsGazeMoves(t *testing.T) {
 		t.Fatal("the avatar did not go back to the compositor once its gaze rested")
 	}
 }
+
+func TestDockFrameReleasesSVGWhenIdleAndKeepsStableKeyOnResize(t *testing.T) {
+	working := ggui.State(true)
+	df := &dockFrame{
+		child:   widget.EmptyBox().Size(200, 48),
+		working: working,
+		radius:  12,
+	}
+	env := ggui.Env{}
+	df.Layout(ggui.Tight(ggui.Sz(200, 48)), env)
+	if df.ring == nil || df.ring.svg == nil {
+		t.Fatal("expected active dockFrame to build breathingEdge SVG")
+	}
+	ringPtr := df.ring
+
+	// Resizing rebuilds the SVG document but keeps the same svgSized pointer as slot key.
+	df.child = widget.EmptyBox().Size(320, 64)
+	df.Layout(ggui.Tight(ggui.Sz(320, 64)), env)
+	if df.ring != ringPtr || df.ring.svg == nil {
+		t.Fatal("expected dockFrame to reuse svgSized across resize")
+	}
+
+	// Going idle releases the retained SVG widget and XML source.
+	signal.Set(working, false)
+	df.Layout(ggui.Tight(ggui.Sz(320, 64)), env)
+	if df.ring.svg != nil || df.ring.src != "" {
+		t.Fatalf("expected idle dockFrame to release SVG, got svg=%v srcLen=%d", df.ring.svg != nil, len(df.ring.src))
+	}
+}

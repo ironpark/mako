@@ -1,0 +1,393 @@
+package gui
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// A new session dragged among the agents stays there, with its tab and its
+// number, and so does the session started from it.
+func TestNewSessionDragsAmongAgents(t *testing.T) {
+	for _, by := range []string{agentGroupNone, agentGroupFolder} {
+		t.Run(by, func(t *testing.T) { testNewSessionDrags(t, by) })
+	}
+}
+
+func testNewSessionDrags(t *testing.T, by string) {
+	useEnglish(t)
+	const ant, bee = "ant000000", "bee000000"
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, by })
+	p := newShortcutsProbe(t, m)
+	m.selectSession(ant)
+	m.selectSession(bee)
+	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: signal.Peek(m.sessions.Sessions)[0].GetProject()})
+	p.Frame()
+	check := func(when string, want ...string) {
+		t.Helper()
+		if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+			t.Fatalf("%s the rows are %q, want %q", when, got, want)
+		}
+		if got := m.layout.peekTabs(); !slices.Equal(got, want) {
+			t.Fatalf("%s the tabs are %q, want %q", when, got, want)
+		}
+	}
+	newRow := func() ggui.Point { return sidebarRowAt(t, p, "New session") }
+
+	check("at first", ant, bee, id)
+	dragRow(t, p, newRow(), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+	check("dragged up", id, ant, bee)
+	dragRow(t, p, newRow(), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, 14)))
+	check("dragged down", ant, id, bee)
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+	check("with an agent dragged over it", bee, ant, id)
+	dragRow(t, p, newRow(), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+	check("dragged between", bee, id, ant)
+	if got := signal.Peek(m.Prefs).AgentOrder; slices.ContainsFunc(got, isLaunchTab) {
+		t.Fatalf("a new session was written down: %q", got)
+	}
+
+	cow := slotSessions("cow")[0]
+	m.sessions.appendIfMissing(cow)
+	m.noteAgents() // as a poll does, before the window hears of the start
+	m.showStarted(origin{tab: id}, cow)
+	p.Frame()
+	check("started", bee, cow.GetId(), ant)
+	if got := signal.Peek(m.Prefs).AgentOrder; !slices.Equal(got, []string{bee, cow.GetId(), ant}) {
+		t.Fatalf("started, the order is %q", got)
+	}
+	if signal.Peek(m.sessions.RowOrder) != nil {
+		t.Fatal("the order of a new session gone is kept")
+	}
+}
+
+// The keyboard moves a new session as it does an agent.
+func TestNewSessionMovesByKeyboard(t *testing.T) {
+	useEnglish(t)
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	p := newShortcutsProbe(t, m)
+	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/app"})
+	p.Frame()
+	row := sidebarRowAt(t, p, "New session")
+	p.Click(row)
+	p.Frame()
+	for range 80 {
+		if n, ok := p.Semantics().Focused(); ok && n.Name == "New session" && n.Rect.Contains(row) {
+			break
+		}
+		p.Key("tab")
+		p.Frame()
+	}
+	for _, want := range [][]string{{"ant000000", id, "bee000000"}, {id, "ant000000", "bee000000"}} {
+		p.Key("alt+up")
+		p.Frame()
+		p.Advance(2 * agentEaseTime)
+		p.Frame()
+		if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+			t.Fatalf("the rows are %q, want %q", got, want)
+		}
+	}
+}
+
+// Dropped on a project, or on its group of the agents, a new session starts
+// there, its tab among that project's and what was typed in it kept.
+func TestNewSessionDraggedToProject(t *testing.T) {
+	for _, target := range []string{"project", "group"} {
+		t.Run(target, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			session := func(id, project string) *protocol.SessionInfo {
+				return &protocol.SessionInfo{Id: id + "000000", Name: id, NodeId: "n1", Agent: "claude", Project: project, State: protocol.StateRunning}
+			}
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{session("ant", "/w/from"), session("cat", "/w/dest")})
+			m.setAgentView(func(p *prefs) {
+				p.AgentSort = agentSortName
+				if target == "group" {
+					p.AgentGroup = agentGroupFolder
+				}
+			})
+			p := newShortcutsProbe(t, m)
+			m.selectSession("ant000000")
+			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/from", Prompt: "hello"})
+			m.setScope(scopeKey{})
+			for range 3 {
+				p.Frame()
+			}
+			var to ggui.Point
+			if target == "group" {
+				to = sidebarRowAt(t, p, "cat")
+			} else {
+				row, ok := p.Semantics().Find(ggui.RoleButton, "dest")
+				if !ok {
+					t.Fatalf("no project dest:\n%s", p.Semantics().String())
+				}
+				to = row.Rect.Origin.Add(ggui.Pt(row.Rect.Size.W/2, row.Rect.Size.H/2))
+			}
+			from := m.findLayoutOfTab(id)
+			dragRow(t, p, sidebarRowAt(t, p, "New session"), to)
+			if f := signal.Peek(l.Form); f.Project != "/w/dest" || f.NodeID != "n1" || f.Prompt != "hello" {
+				t.Fatalf("it is to start with %+v", f)
+			}
+			dest, _ := m.session("cat000000")
+			want := layoutKey(keySpace(from), projectContext(sectionID(m.projectsNow(), dest)))
+			if got := m.layoutsOfTab(keySpace(from), id); !slices.Equal(got, []string{want}) {
+				t.Fatalf("its tab is in %q, want %q", got, want)
+			}
+			if m.layout.peekActiveTab() != id || m.sessions.peekLaunch(id) != l {
+				t.Fatal("it is no longer shown")
+			}
+		})
+	}
+}
+
+// With the agents grouped by project, a new session of a group further up is
+// under them all, taking no agent's number, until it is dropped in a group:
+// at that very place, whether it is its own project's or another's.
+func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	for _, c := range []struct {
+		name, on string
+		off      float64
+		project  string
+		want     func(id string) []string
+	}{
+		{"own", "bee", -14, "/w/a", func(id string) []string { return []string{ant, id, bee, cat} }},
+		{"own first", "ant", -14, "/w/a", func(id string) []string { return []string{id, ant, bee, cat} }},
+		{"other", "cat", -14, "/w/b", func(id string) []string { return []string{ant, bee, id, cat} }},
+		{"other last", "cat", 14, "/w/b", func(id string) []string { return []string{ant, bee, cat, id} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			sessions := slotSessions("ant", "bee", "cat")
+			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
+			signal.Set(m.sessions.Sessions, sessions)
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			p := newShortcutsProbe(t, m)
+			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
+			m.setScope(scopeKey{})
+			for range 3 {
+				p.Frame()
+			}
+			if got, want := signal.Untrack(m.slotTabs), []string{ant, bee, cat, id}; !slices.Equal(got, want) {
+				t.Fatalf("at first the rows are %q, want %q", got, want)
+			}
+			dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, c.on).Add(ggui.Pt(0, c.off)))
+			m.setScope(scopeKey{})
+			p.Frame()
+			if got, want := signal.Untrack(m.slotTabs), c.want(id); !slices.Equal(got, want) {
+				t.Fatalf("the rows are %q, want %q", got, want)
+			}
+			if got := signal.Peek(l.Form).Project; got != c.project {
+				t.Fatalf("it is to start in %s, want %s", got, c.project)
+			}
+		})
+	}
+}
+
+// Dropped on a pane of another project's tabs, a new session has one tab
+// still, so that closing it leaves none.
+func TestNewSessionDraggedToPaneHasOneTab(t *testing.T) {
+	for _, edge := range []dropEdge{dropCenter, dropRight} {
+		m := newShortcutsTestModel(t)
+		signal.Set(m.sessions.Sessions, slotSessions("ant"))
+		newShortcutsProbe(t, m)
+		m.showProjectTabs("elsewhere")
+		id, _ := m.newLaunch(newSession{NodeID: "n1", Project: "/w/other"})
+		m.selectSession("ant000000")
+		m.splitTab(id, m.layout.peekFocusGroup(), edge)
+		if got := m.layoutsOfTab(keySpace(m.ws.layoutKey), id); !slices.Equal(got, []string{m.ws.layoutKey}) {
+			t.Fatalf("its tab is in %q", got)
+		}
+		m.closeLaunch(id)
+		if m.findLayoutOfTab(id) != "" {
+			t.Fatal("closed, it has a tab still")
+		}
+	}
+}
+
+func FuzzPlaceRows(f *testing.F) {
+	f.Add([]byte("ab"), []byte("AB"), []byte("aAbB"))
+	f.Add([]byte("ba"), []byte("A"), []byte("cAab"))
+	f.Fuzz(func(t *testing.T, agents, launches, order []byte) {
+		ids := func(b []byte, upper bool) (out []string) {
+			for _, c := range b {
+				if id := string(rune(c)); (c < 'a') == upper && !slices.Contains(out, id) {
+					out = append(out, id)
+				}
+			}
+			return out
+		}
+		as, ls := ids(agents, false), ids(launches, true)
+		rows := placeRows(as, ls, slices.Concat(ids(order, false), ids(order, true)))
+		if got := slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return slices.Contains(ls, id) }); !slices.Equal(got, as) {
+			t.Fatalf("the agents went from %q to %q", as, got)
+		}
+		if len(rows) != len(as)+len(ls) {
+			t.Fatalf("%q and %q became %q", as, ls, rows)
+		}
+		if again := placeRows(as, ls, rows); !slices.Equal(again, rows) {
+			t.Fatalf("placed again %q became %q", rows, again)
+		}
+	})
+}
+
+// Moving a new session handles empty-folder SSH groups, clears stale
+// source-node/project fields, preserves unplaced Cmd-slot order across
+// multiple project groups, ignores drops while starting, works in Space
+// windows, and prunes closed launches from RowOrder on lifecycle reset.
+func TestNewSessionMoveEdgeCases(t *testing.T) {
+	t.Run("empty folder ssh group clears project", func(t *testing.T) {
+		useEnglish(t)
+		m := newShortcutsTestModel(t)
+		sshNode := &protocol.Node{Id: "ssh:box", Name: "box", Source: "ssh"}
+		signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "n1", Source: "self"}, sshNode})
+		s := &protocol.SessionInfo{Id: "ssh000000", Name: "ssh", NodeId: "ssh:box", Agent: "claude", Project: "", State: protocol.StateRunning}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "ssh:box", Project: "/srv/a"})
+		g := sessionGroup{Key: sectionID(m.projectsNow(), s), NodeID: "ssh:box", Project: "", Sessions: []*protocol.SessionInfo{s}}
+		if !m.moveLaunch(id, g) {
+			t.Fatal("moveLaunch returned false")
+		}
+		if got := signal.Peek(l.Form).Project; got != "" {
+			t.Fatalf("Project = %q, want empty", got)
+		}
+	})
+
+	t.Run("cross-node drop clears stale node and project fields", func(t *testing.T) {
+		useEnglish(t)
+		m := newShortcutsTestModel(t)
+		signal.Set(m.sessions.Nodes, []*protocol.Node{
+			{Id: "n1", Source: "self"},
+			{Id: "ssh:box", Name: "box", Source: "ssh", Agents: []*protocol.AgentInfo{{Name: "claude"}, {Name: "codex"}}},
+		})
+		dest := &protocol.SessionInfo{Id: "dst000000", Name: "dst", NodeId: "ssh:box", Agent: "claude", Project: "/srv/dest", State: protocol.StateRunning}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{dest})
+		id, l := m.newLaunch(newSession{
+			Agent:                "claude:local",
+			NodeID:               "n1",
+			Project:              "/w/src",
+			ParentSessionID:      "parent000",
+			Worktree:             true,
+			Branch:               "feat/old",
+			Base:                 "main",
+			Start:                "deadbeef",
+			OrchestratorPlanner:  "claude:plan",
+			OrchestratorExecutor: "codex:exec",
+			Prompt:               "keep me",
+			Name:                 "keep name",
+		})
+		g := sessionGroup{Key: sectionID(m.projectsNow(), dest), NodeID: "ssh:box", Project: "/srv/dest", Sessions: []*protocol.SessionInfo{dest}}
+		if !m.moveLaunch(id, g) {
+			t.Fatal("moveLaunch returned false")
+		}
+		f := signal.Peek(l.Form)
+		if f.NodeID != "ssh:box" || f.Project != "/srv/dest" {
+			t.Fatalf("destination = (%q, %q), want (ssh:box, /srv/dest)", f.NodeID, f.Project)
+		}
+		if f.Agent != "claude" {
+			t.Fatalf("Agent = %q, want claude", f.Agent)
+		}
+		if f.ParentSessionID != "" || f.Branch != "" || f.Base != "" || f.Start != "" || f.OrchestratorPlanner != "" || f.OrchestratorExecutor != "" {
+			t.Fatalf("stale source fields survived move: %+v", f)
+		}
+		if f.Prompt != "keep me" || f.Name != "keep name" {
+			t.Fatalf("prompt/name lost: %+v", f)
+		}
+	})
+
+	t.Run("multiple project groups preserve unplaced launch slot order", func(t *testing.T) {
+		useEnglish(t)
+		m := newShortcutsTestModel(t)
+		sessions := slotSessions("ant", "bee")
+		sessions[0].Project, sessions[1].Project = "/w/a", "/w/b"
+		signal.Set(m.sessions.Sessions, sessions)
+		m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+		p := newShortcutsProbe(t, m)
+		l1, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
+		l2, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+		m.setScope(scopeKey{})
+		p.Frame()
+		want := []string{"ant000000", "bee000000", l1, l2}
+		if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+			t.Fatalf("slots = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("starting launch drop does not switch sort to manual", func(t *testing.T) {
+		useEnglish(t)
+		m := newShortcutsTestModel(t)
+		sessions := slotSessions("ant", "cat")
+		sessions[0].Project, sessions[1].Project = "/w/from", "/w/dest"
+		signal.Set(m.sessions.Sessions, sessions)
+		m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+		p := newShortcutsProbe(t, m)
+		id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/from"})
+		signal.Set(l.Starting, true)
+		m.setScope(scopeKey{})
+		for range 3 {
+			p.Frame()
+		}
+		dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat"))
+		if got := signal.Peek(m.Prefs).AgentSort; got != agentSortName {
+			t.Fatalf("AgentSort = %q, want %q", got, agentSortName)
+		}
+		if got := signal.Peek(m.sessions.RowOrder); len(got) != 0 {
+			t.Fatalf("RowOrder = %q, want empty", got)
+		}
+		if got := signal.Peek(l.Form).Project; got != "/w/from" {
+			t.Fatalf("Project = %q, want /w/from", got)
+		}
+		if m.moveLaunch(id, sessionGroup{Key: "dest", NodeID: "n1", Project: "/w/dest"}) {
+			t.Fatal("moveLaunch returned true while Starting")
+		}
+	})
+
+	t.Run("space window project button accepts launch drop", func(t *testing.T) {
+		m := newShortcutsTestModel(t)
+		useEnglish(t)
+		sessions := slotSessions("ant", "cat")
+		sessions[0].Project, sessions[1].Project = "/w/from", "/w/dest"
+		signal.Set(m.sessions.Sessions, sessions)
+		signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-work", Name: "work", Projects: []string{dirKey("n1", "/w/from"), dirKey("n1", "/w/dest")}}}})
+		sw := m.openSpaceWindow("sp-work")
+		if sw == nil {
+			t.Fatal("openSpaceWindow returned nil")
+		}
+		p := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowRoot(m, sw) }, ggui.Sz(1100, 700))
+		t.Cleanup(p.Close)
+		p.Frame()
+		l := m.openNewInKey(sw.peekLayoutKey(), 1, "n1", "/w/from")
+		for range 3 {
+			p.Frame()
+		}
+		destBtn, ok := p.Semantics().Find(ggui.RoleButton, "dest")
+		if !ok {
+			t.Fatalf("no project button dest in space window:\n%s", p.Semantics().String())
+		}
+		dragRow(t, p, sidebarRowAt(t, p, T("New session")), destBtn.Rect.Center())
+		if got := signal.Peek(l.Form).Project; got != "/w/dest" {
+			t.Fatalf("Project = %q, want /w/dest", got)
+		}
+	})
+
+	t.Run("clearTransientLifecycle prunes closed launch from RowOrder", func(t *testing.T) {
+		m := newShortcutsTestModel(t)
+		live, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
+		gone, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
+		signal.Set(m.sessions.RowOrder, []string{"ant000000", live, gone})
+		delete(m.sessions.launches, gone)
+		m.sessions.clearTransientLifecycle()
+		if got, want := signal.Peek(m.sessions.RowOrder), []string{"ant000000", live}; !slices.Equal(got, want) {
+			t.Fatalf("RowOrder = %q, want %q", got, want)
+		}
+	})
+}

@@ -301,13 +301,15 @@ func (s *pageSwipe) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	if ev.Kind != ggui.PointerScroll || !ev.ScrollPixels {
 		return false
 	}
-	return s.follow(ev.Scroll, ev.ScrollPhase)
+	return s.follow(ev.Scroll, ev.ScrollPhase, ev.Mods.Shift)
 }
 
-// HandlePointer takes the scroll across that nothing in the page did.
+// HandlePointer takes the scroll across that nothing in the page did. One
+// with Shift held is no swipe: macOS turns a wheel's notches down into
+// notches across then.
 func (s *pageSwipe) HandlePointer(ev ggui.PointerEvent) bool {
 	switch {
-	case ev.Kind != ggui.PointerScroll || ev.Scroll.X == 0:
+	case ev.Kind != ggui.PointerScroll || ev.Scroll.X == 0 || ev.Mods.Shift:
 		return false
 	case !ev.ScrollPixels || ev.ScrollPhase == ggui.ScrollPhaseNone:
 		return s.alone && s.drive(ev.Scroll.X, ev.ScrollPhase, ev.ScrollPixels)
@@ -342,7 +344,7 @@ func fingersMove(p ggui.ScrollPhase) bool {
 
 // follow takes the scrolls of a swipe under way until the fingers lift,
 // and reports whether one is.
-func (s *pageSwipe) follow(d ggui.Point, phase ggui.ScrollPhase) bool {
+func (s *pageSwipe) follow(d ggui.Point, phase ggui.ScrollPhase, shift bool) bool {
 	// A scroll both ways comes as two, each saying the fingers came down.
 	// All of one in a frame says only that they lifted, the way across first.
 	if phase == ggui.ScrollPhaseBegan && s.phase != ggui.ScrollPhaseBegan ||
@@ -351,8 +353,18 @@ func (s *pageSwipe) follow(d ggui.Point, phase ggui.ScrollPhase) bool {
 	}
 	s.phase = phase
 	if s.active {
+		if shift {
+			if phase == ggui.ScrollPhaseEnded {
+				s.drive(0, phase, true)
+				return true
+			}
+			return false
+		}
 		s.drive(d.X, phase, true)
 		return true
+	}
+	if shift {
+		return false
 	}
 	if fingersMove(phase) || phase == ggui.ScrollPhaseEnded {
 		// The way across comes first of the two, so what came before it is

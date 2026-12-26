@@ -51,6 +51,8 @@ type launchState struct {
 	Form     *ggui.StateValue[newSession]
 	Err      *ggui.StateValue[string]
 	Starting *ggui.StateValue[bool]
+	// Placed is whether the user put it among its project's agents.
+	Placed *ggui.StateValue[bool]
 	// dropOver is whether files are held over the tab, to be attached.
 	dropOver *ggui.StateValue[bool]
 	// pasting counts the images pasted and not written yet, and
@@ -86,11 +88,10 @@ func (m *model) launchShown() *launchState {
 	return nil
 }
 
-// launchTabFace is a new session's tab in a pane's bar.
+// launchTabFace is a new session's tab in a pane's bar. It has no icon: a
+// plus would read as the button after the tabs, which opens another.
 func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
-	fg := pick(selected, skin.Fg, skin.Muted)
 	return ui.EditorTab(T("New session"), func() { m.showTab(id) }).
-		Icon(icon("plus").Size(14).Color(fg)).
 		MaxLabelWidth(168).Selected(selected).Current(focused).
 		OnClose(func() { m.closeLaunch(id) }).CloseName(T("Close New session"))
 }
@@ -531,17 +532,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 	ids := reachableNodeIDs(m)
 	return ggui.Reactive(func() ggui.Widget {
 		ids, f, nodes, sshHosts := signal.Get(ids), signal.Get(where), m.sessions.nodes(), signal.Get(m.settings.SSHHosts)
-		selectNode := func(id string) {
-			f := signal.Peek(l.Form)
-			if f.NodeID != id {
-				f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
-				if isShellTarget(f.Agent) {
-					f.Agent = m.defaultSessionAgent(id)
-				}
-				l.Models.reset()
-				signal.Set(l.Form, f)
-			}
-		}
+		selectNode := func(id string) { m.setLaunchNode(l, id) }
 
 		items := make([]ui.MenuEntry, 0, len(ids)+len(sshHosts)+3)
 		shown := map[string]bool{}
@@ -611,6 +602,34 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 		}
 		return dropMenu(glyph, curLabel, false, 260, T("Environment"), items...)
 	})
+}
+
+// setLaunchNode has l's session run on node id, in the folder new ones there
+// start in, without what was picked for the node it leaves.
+func (m *model) setLaunchNode(l *launchState, id string) {
+	f := signal.Peek(l.Form)
+	if f.NodeID == id {
+		return
+	}
+	f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
+	f.OrchestratorPlanner, f.OrchestratorExecutor = "", ""
+	targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), id, m.sessions.peekAgents()))
+	switch {
+	case isShellTarget(f.Agent):
+		f.Agent = m.defaultSessionAgent(id)
+	case len(targets) > 0 && !slices.Contains(targets, f.Agent):
+		if base, _, ok := strings.Cut(f.Agent, ":"); ok && slices.Contains(targets, base) {
+			f.Agent = base
+		} else {
+			f.Agent = targets[0]
+		}
+	case len(targets) == 0:
+		if base, _, ok := strings.Cut(f.Agent, ":"); ok {
+			f.Agent = base
+		}
+	}
+	l.Models.reset()
+	signal.Set(l.Form, f)
 }
 
 // setProject sets the new session's folder; "" leaves it.

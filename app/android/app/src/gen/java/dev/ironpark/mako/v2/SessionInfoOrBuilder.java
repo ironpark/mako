@@ -797,4 +797,27 @@ public interface SessionInfoOrBuilder extends
    * @return The ompQueueRevision.
    */
   long getOmpQueueRevision();
+
+  /**
+   * <pre>
+   * job_progress is how far the session's agent says it is through its
+   * current job; unset when it told of none, or once the session has ended
+   * or moved to another conversation (revision 99).
+   * </pre>
+   *
+   * <code>.mako.v2.JobProgress job_progress = 52 [json_name = "jobProgress"];</code>
+   * @return Whether the jobProgress field is set.
+   */
+  boolean hasJobProgress();
+  /**
+   * <pre>
+   * job_progress is how far the session's agent says it is through its
+   * current job; unset when it told of none, or once the session has ended
+   * or moved to another conversation (revision 99).
+   * </pre>
+   *
+   * <code>.mako.v2.JobProgress job_progress = 52 [json_name = "jobProgress"];</code>
+   * @return The jobProgress.
+   */
+  dev.ironpark.mako.v2.JobProgress getJobProgress();
 }

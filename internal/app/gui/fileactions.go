@@ -374,50 +374,123 @@ func (m *model) pathCopyMenuItems(node, path, rootPath string) []ui.MenuEntry {
 	return items
 }
 
-// fileMenu gives a row of the Files tab its context menu, made as it opens.
-func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
-	return ui.ContextMenuFunc(w, func() []ui.MenuEntry {
-		root := signal.Untrack(m.filesRoot)
-		var items []ui.MenuEntry
-		switch {
-		case it.Dir:
-			items = append(items,
-				ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(it.Node, it.Path) }))
-		case isImage(it.Name):
-			items = append(items, ui.MenuItem(T("Preview"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openPreview(it) }))
-		default:
-			items = append(items, ui.MenuItem(T("Open"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openFile(it) }))
+// fileTreeVirtualHeight enables ui.TreeWidget's built-in VirtualList + Scroll
+// while letting Layout clamp to the enclosing pane's finite MaxH.
+const fileTreeVirtualHeight = 1e9
+
+type fileRowHit struct {
+	minY, maxY float64
+	item       fileItem
+}
+
+// fileTreeHits records visible file-tree row bands during Paint so a single
+// outer ui.ContextMenuAt can dispatch row vs. background menus without mounting
+// a ContextMenuWidget/PopupWidget/MenuWidget per row.
+type fileTreeHits struct {
+	rowH     float64
+	origin   ggui.Point
+	treeRect ggui.Rect
+	rows     []fileRowHit
+}
+
+func (h *fileTreeHits) wrapScope(child ggui.Widget) ggui.Widget {
+	return ggui.FromFuncs(
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			if dst.TakesInput() {
+				h.origin = r.Origin
+				h.treeRect = ggui.Rect{}
+				h.rows = h.rows[:0]
+			}
+			dst.Paint(child, r)
+		},
+	)
+}
+
+func (h *fileTreeHits) wrapTree(child ggui.Widget) ggui.Widget {
+	return ggui.FromFuncs(
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			if dst.TakesInput() {
+				h.treeRect = r
+			}
+			dst.Paint(child, r)
+		},
+	)
+}
+
+func (h *fileTreeHits) wrapRow(child ggui.Widget, it fileItem) ggui.Widget {
+	return ggui.FromFuncs(
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			if dst.TakesInput() && !dst.Visible(r).Empty() {
+				cy := r.Origin.Y + r.Size.H/2
+				h.rows = append(h.rows, fileRowHit{
+					minY: cy - h.rowH/2,
+					maxY: cy + h.rowH/2,
+					item: it,
+				})
+			}
+			dst.Paint(child, r)
+		},
+	)
+}
+
+func (h *fileTreeHits) rowAt(localAt ggui.Point) (fileItem, bool) {
+	pt := h.origin.Add(localAt)
+	if !h.treeRect.Contains(pt) {
+		return fileItem{}, false
+	}
+	for _, row := range h.rows {
+		if pt.Y >= row.minY && pt.Y < row.maxY {
+			return row.item, true
 		}
-		items = append(items, m.pathCopyMenuItems(it.Node, it.Path, root.Path)...)
-		items = append(items, m.pathExternalMenuItems(it.Node, it.Path, it.Dir, root.Path, nil, signal.Setter(m.files.Note))...)
-		if it.Dir {
-			items = append(items, m.editorItems(it.Node, it.Path, nil, signal.Setter(m.files.Note))...)
-		}
-		items = append(items, ui.MenuSeparator())
-		if it.Root {
-			// A project's folder is the project's to keep: it is copied
-			// from, and made in, but not cut, renamed or deleted here.
-			items = append(items, ui.MenuItem(T("Copy"), func(turn ggui.UI) {
-				turn.Set(m.files.Clip, pathDrag{Node: it.Node, Path: it.Path, Dir: true})
-			}))
-			items = append(items, folderItems(m, dirItem(it.Node, it.Path), m.askFile)...)
-			return append(items, ui.MenuSeparator(), ui.MenuItem(T("Refresh"), func(turn ggui.UI) {
-				m.reloadOpen(it.Node, it.Path, turn.Peek(m.files.Open))
-			}))
-		}
-		items = append(items, clipItems(m, it)...)
-		items = append(items, folderItems(m, folderOf(it), m.askFile)...)
-		deleteLabel := T("Delete…")
-		if m.onThisMachine(it.Node) {
-			deleteLabel = T("Move to Trash…")
-		}
+	}
+	return fileItem{}, false
+}
+
+// fileMenuItems builds the context menu entries for a row of the Files tab.
+func fileMenuItems(m *model, it fileItem) []ui.MenuEntry {
+	root := signal.Untrack(m.filesRoot)
+	var items []ui.MenuEntry
+	switch {
+	case it.Dir:
 		items = append(items,
-			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askFile(protocol.FileRename, it) }),
-			ui.MenuSeparator(),
-			ui.MenuItem(deleteLabel, func(ggui.UI) { m.askFile(protocol.FileDelete, it) }),
-		)
-		return items
-	}).Name(Tf("%s actions", it.Name))
+			ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(it.Node, it.Path) }))
+	case isImage(it.Name):
+		items = append(items, ui.MenuItem(T("Preview"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openPreview(it) }))
+	default:
+		items = append(items, ui.MenuItem(T("Open"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openFile(it) }))
+	}
+	items = append(items, m.pathCopyMenuItems(it.Node, it.Path, root.Path)...)
+	items = append(items, m.pathExternalMenuItems(it.Node, it.Path, it.Dir, root.Path, nil, signal.Setter(m.files.Note))...)
+	if it.Dir {
+		items = append(items, m.editorItems(it.Node, it.Path, nil, signal.Setter(m.files.Note))...)
+	}
+	items = append(items, ui.MenuSeparator())
+	if it.Root {
+		// A project's folder is the project's to keep: it is copied
+		// from, and made in, but not cut, renamed or deleted here.
+		items = append(items, ui.MenuItem(T("Copy"), func(turn ggui.UI) {
+			turn.Set(m.files.Clip, pathDrag{Node: it.Node, Path: it.Path, Dir: true})
+		}))
+		items = append(items, folderItems(m, dirItem(it.Node, it.Path), m.askFile)...)
+		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Refresh"), func(turn ggui.UI) {
+			m.reloadOpen(it.Node, it.Path, turn.Peek(m.files.Open))
+		}))
+	}
+	items = append(items, clipItems(m, it)...)
+	items = append(items, folderItems(m, folderOf(it), m.askFile)...)
+	deleteLabel := T("Delete…")
+	if m.onThisMachine(it.Node) {
+		deleteLabel = T("Move to Trash…")
+	}
+	items = append(items,
+		ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askFile(protocol.FileRename, it) }),
+		ui.MenuSeparator(),
+		ui.MenuItem(deleteLabel, func(ggui.UI) { m.askFile(protocol.FileDelete, it) }),
+	)
+	return items
 }
 
 // fileManagerLabel names the desktop's file manager in its menu item.

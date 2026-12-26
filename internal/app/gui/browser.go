@@ -436,16 +436,18 @@ func browserView(b *browser) ggui.Widget {
 		return b.children(dirItem(b.node, read.Get(b.Path)))
 	})
 	rows := ggui.Derived(func(read ggui.Read) []fileItem { return matching(read.Get(all), read.Get(b.Query)) })
+	const rowH = 28.0
+	hits := &fileTreeHits{rowH: rowH}
 	tree := ui.Tree(rows, func(it fileItem) string { return it.Key }, b.children,
 		func(item ggui.Readable[fileItem]) ggui.Widget {
 			it := signal.Peek(item)
 			if it.Stub {
 				return muted(widget.Text(it.Name).Size(13).NoWrap().Ellipsis())
 			}
-			return browserRow(b, it)
+			return hits.wrapRow(browserRow(b, it), it)
 		}).
 		RowName(func(it fileItem) string { return it.Name }).
-		RowHeight(28).Indent(16).
+		RowHeight(rowH).Height(fileTreeVirtualHeight).Indent(16).
 		BindExpanded(b.Open).
 		OnToggle(func(it fileItem, open bool) {
 			if open {
@@ -466,7 +468,7 @@ func browserView(b *browser) ggui.Widget {
 	content := ggui.If(empty, func() ggui.Widget {
 		return emptyFolder(signal.Peek(b.Query) != "" && len(signal.Peek(all)) > 0)
 	}).Else(func() ggui.Widget {
-		return skin.Scroll(widget.Padding(tree, 4, 0, 4, 8)).Gutter()
+		return widget.Padding(hits.wrapTree(tree), 4, 0, 4, 8)
 	})
 	var list ggui.Widget = widget.Column(columns, hline(), widget.Expanded(content)).Stretch()
 	// A drop over the list says where it goes.
@@ -476,9 +478,13 @@ func browserView(b *browser) ggui.Widget {
 		}
 		return list
 	})
-	// The empty part of the list has the folder's own menu.
+	// Rows and empty list area share one ContextMenuAt to avoid mounting a
+	// ContextMenuWidget per row.
 	here := func() fileItem { return dirItem(b.node, signal.Peek(b.Path)) }
-	body := ui.ContextMenuFunc(widget.Pointer(list).OnDropHover(signal.Setter(b.DropOver)).OnDrop(b.dropHere), func() []ui.MenuEntry {
+	body := ui.ContextMenuAt(hits.wrapScope(widget.Pointer(list).OnDropHover(signal.Setter(b.DropOver)).OnDrop(b.dropHere)), func(localAt ggui.Point) []ui.MenuEntry {
+		if it, ok := hits.rowAt(localAt); ok {
+			return browserMenuItems(b, it)
+		}
 		return append(folderItems(b.m, here(), b.askFile),
 			ui.MenuItem(T("Upload files…"), func(turn ggui.UI) { b.uploadFrom(turn.Peek(b.Path)) }),
 			ui.MenuSeparator(),
@@ -534,40 +540,38 @@ func browserRow(b *browser, it fileItem) ggui.Widget {
 			b.upload(it.Path, paths)
 		})
 	}
-	return browserMenu(b, row, it)
+	return row
 }
 
-// browserMenu is a row's menu, made as it opens.
-func browserMenu(b *browser, w ggui.Widget, it fileItem) ggui.Widget {
-	return ui.ContextMenuFunc(w, func() []ui.MenuEntry {
-		m := b.m
-		folder := folderOf(it)
-		items := []ui.MenuEntry{
-			ui.MenuItem(T("Open"), func(ggui.UI) { b.activate(it) }),
-		}
-		if it.Dir {
-			items = append(items, ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(b.node, it.Path); m.window.Focus() }))
-		}
-		items = append(items,
-			ui.MenuSeparator(),
-			ui.MenuItem(T("Download"), func(ggui.UI) { b.download(it, downloadsDir()) }),
-			ui.MenuItem(T("Download to…"), func(ggui.UI) { b.downloadTo(it) }),
-			ui.MenuItem(Tf("Upload files to %s…", folder.Name), func(ggui.UI) { b.uploadFrom(folder.Path) }),
-			ui.MenuSeparator(),
-			ui.MenuItem(T("Copy path"), func(ggui.UI) { ggui.CurrentClipboard().Write(it.Path) }),
-			ui.MenuItem(T("Insert path in the message"), func(ggui.UI) { m.insertPath("", it.Path) }),
-			ui.MenuSeparator(),
-		)
-		items = append(items, clipItems(m, it)...)
-		items = append(items, ui.MenuSeparator())
-		items = append(items, folderItems(m, folder, b.askFile)...)
-		items = append(items,
-			ui.MenuItem(T("Rename…"), func(ggui.UI) { b.askFile(protocol.FileRename, it) }),
-			ui.MenuSeparator(),
-			ui.MenuItem(T("Delete…"), func(ggui.UI) { b.askFile(protocol.FileDelete, it) }),
-		)
-		return items
-	}).Name(Tf("%s actions", it.Name))
+// browserMenuItems builds the context menu entries for a remote file row.
+func browserMenuItems(b *browser, it fileItem) []ui.MenuEntry {
+	m := b.m
+	folder := folderOf(it)
+	items := []ui.MenuEntry{
+		ui.MenuItem(T("Open"), func(ggui.UI) { b.activate(it) }),
+	}
+	if it.Dir {
+		items = append(items, ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(b.node, it.Path); m.window.Focus() }))
+	}
+	items = append(items,
+		ui.MenuSeparator(),
+		ui.MenuItem(T("Download"), func(ggui.UI) { b.download(it, downloadsDir()) }),
+		ui.MenuItem(T("Download to…"), func(ggui.UI) { b.downloadTo(it) }),
+		ui.MenuItem(Tf("Upload files to %s…", folder.Name), func(ggui.UI) { b.uploadFrom(folder.Path) }),
+		ui.MenuSeparator(),
+		ui.MenuItem(T("Copy path"), func(ggui.UI) { ggui.CurrentClipboard().Write(it.Path) }),
+		ui.MenuItem(T("Insert path in the message"), func(ggui.UI) { m.insertPath("", it.Path) }),
+		ui.MenuSeparator(),
+	)
+	items = append(items, clipItems(m, it)...)
+	items = append(items, ui.MenuSeparator())
+	items = append(items, folderItems(m, folder, b.askFile)...)
+	items = append(items,
+		ui.MenuItem(T("Rename…"), func(ggui.UI) { b.askFile(protocol.FileRename, it) }),
+		ui.MenuSeparator(),
+		ui.MenuItem(T("Delete…"), func(ggui.UI) { b.askFile(protocol.FileDelete, it) }),
+	)
+	return items
 }
 
 func browserToolbar(b *browser) ggui.Widget {

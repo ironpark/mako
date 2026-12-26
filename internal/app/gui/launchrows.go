@@ -12,11 +12,14 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The new sessions not started yet, listed under the sidebar's agents: the
 // agents' numbers (agentslots.go) go on through them, so that a tab opened
-// is reached before anything is asked in it. None takes an agent's number.
+// is reached before anything is asked in it. None takes an agent's number
+// until the user drags it among them (agentorder.go), where it then stays, as
+// does the session started from it.
 
 // listedLaunches are the new sessions' tabs a sidebar scoped to scope lists,
 // the oldest first: those among the tabs of the scope's project in space
@@ -74,19 +77,159 @@ func (m *model) launchContext(spaceID, id string) (context string, ok bool) {
 	return context, isLaunchTab(id) && space == spaceID
 }
 
-// launchRows are the rows of the new sessions' tabs ids: active is the tab
-// shown, keys the shortcuts that go to them, and show goes to one.
-func launchRows(m *model, ids []string, active string, keys map[string]string, compact bool, show func(id string)) ggui.Widget {
-	rows := make([]ggui.Widget, len(ids))
-	for i, id := range ids {
-		rows[i] = launchRow(m, id, id == active, keys[id], compact, func() { show(id) })
+// placeRows are the rows agents with those of launches among them: each after
+// the nearest row before it in order that is listed, and those order lacks
+// last.
+func placeRows(agents, launches, order []string) []string {
+	rows := slices.Clone(agents)
+	for i, id := range order {
+		if !slices.Contains(launches, id) {
+			continue
+		}
+		at := 0
+		for _, before := range slices.Backward(order[:i]) {
+			if j := slices.Index(rows, before); j >= 0 {
+				at = j + 1
+				break
+			}
+		}
+		rows = slices.Insert(rows, at, id)
 	}
-	return widget.Column(rows...).Gap(agentRowGap).Stretch()
+	for _, id := range launches {
+		if !slices.Contains(order, id) {
+			rows = append(rows, id)
+		}
+	}
+	return rows
+}
+
+// groupedRows are the rows of each of l's groups, with the new sessions
+// launches among them, and last those in none of the groups, if there are any.
+func (m *model) groupedRows(l agentList, launches []string) [][]string {
+	var order []string
+	if l.sort == agentSortManual {
+		order = signal.Get(m.sessions.RowOrder)
+	}
+	in := make([][]string, len(l.groups)+1)
+	for _, id := range launches {
+		at := m.launchGroup(l, id)
+		in[at] = append(in[at], id)
+	}
+	var rows [][]string
+	for i, g := range l.groups {
+		rows = append(rows, placeRows(sessionIDs(g.Sessions), in[i], order))
+	}
+	if own := in[len(l.groups)]; len(own) > 0 {
+		rows = append(rows, placeRows(nil, own, order))
+	}
+	return rows
+}
+
+// launchGroup is the index of the group of l that new session id is in: the
+// one of a list that is not grouped, or its project's. Until the user puts it
+// there it is only in the last, not to take the numbers of agents further
+// down. It is len(l.groups) for one in none.
+func (m *model) launchGroup(l agentList, id string) int {
+	last, none := len(l.groups)-1, len(l.groups)
+	if last < 0 || l.groups[last].Pinned {
+		return none
+	}
+	if l.by == agentGroupNone {
+		return last
+	}
+	launch := m.sessions.peekLaunch(id)
+	if !l.byProject() || launch == nil {
+		return none
+	}
+	dir := signal.Get(ggui.Map(launch.Form, func(f newSession) fileRoot { return fileRoot{Node: f.NodeID, Path: f.Project} }).
+		WithEqual(func(a, b fileRoot) bool { return a == b }))
+	section := ""
+	if i := slices.IndexFunc(l.sections, func(g sessionGroup) bool { return startsIn(g, dir) }); i >= 0 {
+		section = l.sections[i].Key
+	} else {
+		section = sectionID(m.spaces().Projects, &protocol.SessionInfo{NodeId: dir.Node, Project: dir.Path})
+	}
+	at := slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && g.Key == section })
+	if at < 0 || (len(l.groups) > 1 || at != last) && !signal.Get(launch.Placed) {
+		return none
+	}
+	return at
+}
+
+// startsIn reports whether dir is a folder of section g, or of a session in it.
+func startsIn(g sessionGroup, dir fileRoot) bool {
+	return dir == fileRoot{Node: g.NodeID, Path: g.Project} || slices.Contains(g.Roots, dir) ||
+		slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool {
+			return dir == fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}
+		})
+}
+
+// listedRows are groupedRows from the top of the list.
+func (m *model) listedRows(l agentList, launches []string) []string {
+	return slices.Concat(m.groupedRows(l, launches)...)
+}
+
+// keepRowOrder keeps order, without the new sessions gone since, for as long
+// as it has one.
+func (m *model) keepRowOrder(order []string) {
+	order = slices.DeleteFunc(slices.Clone(order), func(id string) bool {
+		return isLaunchTab(id) && m.sessions.peekLaunch(id) == nil
+	})
+	if !slices.ContainsFunc(order, isLaunchTab) {
+		order = nil
+	}
+	signal.Set(m.sessions.RowOrder, order)
+}
+
+// startInPlace gives session id the place in the user's order that new
+// session's tab, which it was started from, was dragged to.
+func (m *model) startInPlace(tab, id string) {
+	order := signal.Peek(m.sessions.RowOrder)
+	if signal.Peek(m.Prefs).AgentSort != agentSortManual || !slices.Contains(order, tab) {
+		return
+	}
+	order = slices.DeleteFunc(slices.Clone(order), func(o string) bool { return o == id })
+	order[slices.Index(order, tab)] = id
+	rows := slices.DeleteFunc(m.tabOrder(), func(o string) bool { return o == id || o == tab })
+	signal.Set(m.sessions.RowOrder, order)
+	m.arrangeAgents(placeRows(rows, []string{id}, order))
+}
+
+// moveLaunch has new session's tab id start in section g, where g's own new
+// sessions do, and puts it among g's agents and tabs. One already starting
+// stays, and moveLaunch reports false.
+func (m *model) moveLaunch(id string, g sessionGroup) bool {
+	l := m.sessions.peekLaunch(id)
+	if l == nil || signal.Peek(l.Starting) {
+		return false
+	}
+	f := signal.Peek(l.Form)
+	here := startsIn(g, fileRoot{Node: f.NodeID, Path: f.Project})
+	signal.Set(l.Placed, true)
+	if !here {
+		node, dir := m.launchLocation(m.groupLocation(g))
+		m.setLaunchNode(l, node)
+		signal.Update(l.Form, func(f newSession) newSession {
+			f.Project = dir
+			f.ParentSessionID = ""
+			f.Branch, f.Base, f.Start = "", "", ""
+			return f
+		})
+		signal.Set(l.Err, "")
+	}
+	if key := m.findLayoutOfTab(id); key != "" {
+		m.carryTab(id, key, layoutKey(keySpace(key), projectContext(g.Key)))
+	}
+	if !here {
+		m.toastIn(m.moveWindow(id), ui.Toast(movedTitle(groupName(g), g.None), ""))
+	}
+	return true
 }
 
 // launchRow is a new session's tab as agentRow has an agent: what it is, the
-// shortcut that goes to it, and, in a detailed row, the folder picked.
-func launchRow(m *model, id string, selected bool, key string, compact bool, show func()) ggui.Widget {
+// shortcut that goes to it, and, in a detailed row, the folder picked. rowKey
+// is its identity in the list.
+func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key string, compact bool, show func(id string)) ggui.Widget {
 	title := widget.Text(T("New session")).Size(pick(compact, 13.0, 13.5)).NoWrap().Ellipsis()
 	if !compact {
 		title.Weight(ggui.WeightMedium)
@@ -112,7 +255,7 @@ func launchRow(m *model, id string, selected bool, key string, compact bool, sho
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
 		end,
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
-	var w ggui.Widget = ui.ButtonWith(content, func(ggui.UI) { show() }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(T("New session")).Key(id)
+	var w ggui.Widget = ui.ButtonWith(content, func(ggui.UI) { show(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(T("New session")).Key(rowKey)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}

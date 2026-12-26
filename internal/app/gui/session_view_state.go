@@ -76,6 +76,9 @@ type sessionViewState struct {
 	// New-session launch tabs and last launched agent.
 	launches  map[string]*launchState
 	launchSeq int
+	// RowOrder is the sidebar's agents and new sessions as the user last
+	// arranged them together, nil with no new session placed; see launchrows.go.
+	RowOrder  *ggui.StateValue[[]string]
 	lastAgent string
 
 	// Moves are the sessions' moves to other folders, by session; see
@@ -134,6 +137,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
 		projectsSent:    map[string][]*protocol.ProjectScope{},
 		launches:        map[string]*launchState{},
+		RowOrder:        ggui.State([]string(nil)).WithEqual(slices.Equal),
 		conns:           map[string]*termConn{},
 		killed:          map[string]time.Time{},
 		opened:          map[string]openedSession{},
@@ -801,6 +805,15 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
 	signal.Set(s.Moves, map[string]*folderMove{})
+	if order := signal.Peek(s.RowOrder); len(order) > 0 {
+		pruned := slices.DeleteFunc(slices.Clone(order), func(id string) bool {
+			return isLaunchTab(id) && s.launches[id] == nil
+		})
+		if !slices.ContainsFunc(pruned, isLaunchTab) {
+			pruned = nil
+		}
+		signal.Set(s.RowOrder, pruned)
+	}
 	clear(s.subagentParents)
 	clear(s.keptMissing)
 }
@@ -854,7 +867,7 @@ func (s *sessionViewState) launchOf(id string) *launchState {
 	l := s.launches[id]
 	if l == nil {
 		l = &launchState{
-			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), dropOver: ggui.State(false),
+			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), Placed: ggui.State(false), dropOver: ggui.State(false),
 			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
 		}
 		s.launches[id] = l

@@ -62,6 +62,108 @@ func TestCmdWheelMovesBetweenSpaces(t *testing.T) {
 	}
 }
 
+// macOS turns the wheel sideways while Shift is held. That is no swipe of the
+// sidebar's list, however far it goes; a wheel that is sideways itself is.
+func TestShiftWheelOverTheSidebarMovesNoSpace(t *testing.T) {
+	for _, c := range []struct {
+		mods ggui.Mods
+		want int
+	}{{ggui.Mods{Shift: true}, 0}, {ggui.Mods{}, 1}} {
+		m := newShortcutsTestModel(t)
+		s := newSpaceSwipe(m)
+		s.post = func(func()) {} // the pause that ends it is the test's to make
+		m.newSpace("a")
+		m.setSpace(allSpace)
+		s.at = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(200, 400))
+		for range 10 {
+			s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-1, 0), Mods: c.mods})
+		}
+		if s.active != (c.want != 0) {
+			t.Errorf("with %v the list is moved: %v", c.mods, s.active)
+		}
+		if s.active {
+			s.release()
+		}
+		if got := m.spacesNow().Space; got != c.want {
+			t.Errorf("with %v shows space %d, not %d", c.mods, got, c.want)
+		}
+	}
+}
+
+// Shift held before, during, or after a scroll must not accumulate swipe
+// intent or move an active swipe, while still letting a lifted gesture end.
+func TestShiftScrollMidGestureDoesNotSwipeSpaces(t *testing.T) {
+	newSwipe := func() (*model, *pageSwipe, *[]func()) {
+		m := newShortcutsTestModel(t)
+		s := newSpaceSwipe(m)
+		var posted []func()
+		s.post = func(fn func()) { posted = append(posted, fn) }
+		m.newSpace("a")
+		m.setSpace(allSpace)
+		s.at = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(200, 400))
+		return m, s, &posted
+	}
+
+	t.Run("pixel none wheel then shifted scroll", func(t *testing.T) {
+		m, s, _ := newSwipe()
+		s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-1, 0), ScrollPixels: true})
+		if !s.active {
+			t.Fatal("expected initial pixel wheel to activate swipe")
+		}
+		ev := ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-120, 0), ScrollPixels: true, Mods: ggui.Mods{Shift: true}}
+		if s.HandlePointerWithin(ev) {
+			t.Fatal("shifted pixel scroll was captured")
+		}
+		if s.HandlePointer(ev) {
+			t.Fatal("shifted pixel scroll was handled")
+		}
+		s.release()
+		if got := m.spacesNow().Space; got != 0 {
+			t.Fatalf("space = %d, want 0", got)
+		}
+	})
+
+	t.Run("trackpad shift held then released at end", func(t *testing.T) {
+		m, s, posted := newSwipe()
+		send := func(ev ggui.PointerEvent) {
+			if !s.HandlePointerWithin(ev) {
+				s.HandlePointer(ev)
+			}
+		}
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-40, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseBegan, Mods: ggui.Mods{Shift: true}})
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-60, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseChanged, Mods: ggui.Mods{Shift: true}})
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-1, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseEnded})
+		for _, fn := range *posted {
+			fn()
+		}
+		if s.active || m.spacesNow().Space != 0 {
+			t.Fatalf("active=%v space=%d, want false/0", s.active, m.spacesNow().Space)
+		}
+	})
+
+	t.Run("shift pressed mid active swipe ignores delta and clears on lift", func(t *testing.T) {
+		m, s, _ := newSwipe()
+		send := func(ev ggui.PointerEvent) {
+			if !s.HandlePointerWithin(ev) {
+				s.HandlePointer(ev)
+			}
+		}
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-12, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseBegan})
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-8, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseChanged})
+		if !s.active {
+			t.Fatal("expected unshifted swipe to become active")
+		}
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-140, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseChanged, Mods: ggui.Mods{Shift: true}})
+		send(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-10, 0), ScrollPixels: true, ScrollPhase: ggui.ScrollPhaseEnded, Mods: ggui.Mods{Shift: true}})
+		if s.active {
+			t.Fatal("swipe remained active after shifted lift")
+		}
+		if got := m.spacesNow().Space; got != 0 {
+			t.Fatalf("space = %d, want 0", got)
+		}
+	})
+}
+
 // scrolledPane notes the scrolls that reach what is under the pointer.
 type scrolledPane struct{ got int }
 

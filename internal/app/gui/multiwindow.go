@@ -660,7 +660,21 @@ func (m *model) moveTabInKey(key, tabID string, group, i int) {
 		target.insert(tabID, i)
 		return group
 	})
+	m.leaveOtherLayouts(key, tabID)
 	m.attach(tabID)
+}
+
+// leaveOtherLayouts takes tab id, just put in the layout of key, out of the
+// others if it is a new session's: that has one tab, closed as it starts.
+func (m *model) leaveOtherLayouts(key, id string) {
+	if !isLaunchTab(id) || m.peekLayoutForKey(key).groupOf(id) == nil {
+		return
+	}
+	for _, other := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
+		if other != key && m.peekLayoutForKey(other).groupOf(id) != nil {
+			m.removeTabFrom(id, []string{other})
+		}
+	}
 }
 
 // moveTabsInKey moves a run of tabs into group at index i inside key's layout.
@@ -708,11 +722,17 @@ func (m *model) splitTabInKey(key, tabID string, group int, edge dropEdge) {
 	if g := m.peekLayoutForKey(key).group(group); g == nil || (len(g.Tabs) == 1 && g.Tabs[0] == tabID) {
 		return
 	}
-	m.editLayoutForKey(key, func(root *layoutNode) int {
+	focus := m.editLayoutForKey(key, func(root *layoutNode) int {
 		root.remove(tabID)
 		root.split(tabID, group, edge)
 		return root.groupOf(tabID).ID
 	})
+	for _, sw := range m.layout.spaceWindows {
+		if sw.peekLayoutKey() == key {
+			signal.Set(sw.focusGroup, focus)
+		}
+	}
+	m.leaveOtherLayouts(key, tabID)
 	m.attach(tabID)
 }
 
@@ -1810,7 +1830,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {
 					m.spaceWindowPickScope(sw, key)
 				}).Ghost().Pad(6, 8, 6, 6).Radius(7).Name(name)
-				rows = append(rows, selectedRow(btn, scope == key))
+				rows = append(rows, sectionDrop(m, selectedRow(btn, scope == key), grp))
 				if grp.multiRoot() {
 					var shown []int
 					for j, r := range grp.Def.Roots {
@@ -1868,7 +1888,8 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		l := m.spaceWindowAgents(st, sw, idx)
 		ids := l.ids()
 		launches := m.spaceWindowLaunches(sw)
-		keys := agentSlotKeys(signal.Get(st.slotLabels), slices.Concat(ids, launches))
+		listed := m.listedRows(l, launches)
+		keys := agentSlotKeys(signal.Get(st.slotLabels), listed)
 		nodes, titles := m.sessions.nodes(), m.sessions.titles()
 		activeTab := m.tabInView(m.spaceWindowActiveTab(sw), sw.sidebarPage)
 
@@ -1899,7 +1920,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
-		rows := agentGroupRows(m, l, ids, nodes, set.Looks, nil, drags, sw.spaceID, func(sess *protocol.SessionInfo, rowKey agentRowKey) ggui.Widget {
+		rows := agentGroupRows(m, l, listed, launches, nodes, set.Looks, nil, drags, sw.spaceID, func(sess *protocol.SessionInfo, rowKey agentRowKey) ggui.Widget {
 			sid := sess.GetId()
 			label := sessionTitle(sess, titles[sid])
 			titleText := widget.Text(label).Size(pick(v.Compact, 13.0, 13.5)).NoWrap().Ellipsis()
@@ -1936,16 +1957,14 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
 			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
+			row := rowProgress(m, sid, btn)
 			if sid == activeTab {
-				return widget.Box(btn).Fill(skin.SidebarSel).Radius(8)
+				return widget.Box(row).Fill(skin.SidebarSel).Radius(8)
 			}
-			return btn
+			return row
+		}, func(id string, rowKey agentRowKey) ggui.Widget {
+			return launchRow(m, id, rowKey, id == activeTab, keys[id], v.Compact, func(id string) { m.spaceWindowSelectSession(sw, id) })
 		})
-		if len(launches) > 0 {
-			rows = widget.Column(rows, launchRows(m, launches, activeTab, keys, v.Compact, func(id string) {
-				m.spaceWindowSelectSession(sw, id)
-			})).Gap(agentRowGap).Stretch()
-		}
 		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})
@@ -2146,7 +2165,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			var glyph ggui.Widget
 			switch tabKindOf(tid) {
 			case tabKindLaunch:
-				glyph = icon("plus").Size(14).Color(fg)
+				// No icon, as in launchTabFace.
 			case tabKindDoc:
 				glyph = icon(fileIconName(docs[tid].Name())).Size(14).Color(fg)
 			case tabKindDiff:
