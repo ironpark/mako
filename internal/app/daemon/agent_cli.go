@@ -470,7 +470,7 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 			writeResp(agentCLIResponse{Error: "a sandboxed session cannot add projects"})
 			return
 		}
-		res, err := d.addProjectFromCLI(reqCtx, s.Info().GetProject(), req.Target, req.Name, req.BaseDir, req.Folder, req.Space)
+		res, err := d.addProjectFromCLI(reqCtx, s.Info(), req.Target, req.Name, req.BaseDir, req.Folder, req.Space)
 		if err != nil {
 			writeResp(agentCLIResponse{Error: err.Error()})
 			return

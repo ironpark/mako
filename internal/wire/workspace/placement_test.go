@@ -83,3 +83,54 @@ func TestKeptSessionsFollowTheNearestParent(t *testing.T) {
 		}
 	}
 }
+
+// A session is in the space that keeps it, or the one that spawned it, else
+// in that of its project, by where it was moved or its owner, else the
+// default.
+func TestSpaceOfSession(t *testing.T) {
+	n := newNode("n", realTime, true)
+	at := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	set := func(keys ...string) map[string]*protocol.ElementMeta {
+		m := map[string]*protocol.ElementMeta{}
+		for _, k := range keys {
+			m[k] = &protocol.ElementMeta{AddedAt: at()}
+		}
+		return m
+	}
+	home := &protocol.SessionInfo{Id: "home", NodeId: "n", Project: "/home/me"}
+	if got, _ := SpaceOfSession(n.st, []*protocol.SessionInfo{home}, home); got != nil {
+		t.Fatalf("in space %v of none", got)
+	}
+	n.edit(t, &protocol.WorkspaceState{
+		DefaultSpace: sreg("hub"),
+		Projects: map[string]*protocol.ProjectEntry{"p": {Id: "p", CreatedAt: at(), Roots: map[string]*protocol.ProjectRootEntry{
+			"r": {Id: "r", CreatedAt: at(), Locations: set(LocationKey("n", "/w/app"))},
+		}}},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"hub":   {Id: "hub", CreatedAt: at(), Name: sreg("Hub")},
+			"kept":  {Id: "kept", CreatedAt: at(), Name: sreg("Kept"), Sessions: set(SessionKey("n", "kept"))},
+			"moved": {Id: "moved", CreatedAt: at(), Name: sreg("Moved"), Projects: set("p")},
+			"owned": {Id: "owned", CreatedAt: at(), Name: sreg("Owned"), Owners: set("github.com/acme")},
+		},
+	})
+	sessions := []*protocol.SessionInfo{
+		home,
+		{Id: "kept", NodeId: "n", Project: "/home/me"},
+		{Id: "child", NodeId: "n", Project: "/w/app", ParentSessionId: "kept"},
+		{Id: "app", NodeId: "n", Project: "/w/app/src"},
+		{Id: "acme", NodeId: "n", Project: "/w/x", Repo: "/w/x", Remote: "github.com/acme/x", Owner: "github.com/acme"},
+	}
+	want := map[string]struct {
+		space string
+		why   Reason
+	}{
+		"home": {"hub", ByDefault}, "kept": {"kept", ByKeeping}, "child": {"kept", ByKeeping},
+		"app": {"moved", ByProject}, "acme": {"owned", ByOwner},
+	}
+	for _, s := range sessions {
+		sp, why := SpaceOfSession(n.st, sessions, s)
+		if w := want[s.GetId()]; sp.GetId() != w.space || why != w.why {
+			t.Errorf("%s is in %q by %d, want %q by %d", s.GetId(), sp.GetId(), why, w.space, w.why)
+		}
+	}
+}

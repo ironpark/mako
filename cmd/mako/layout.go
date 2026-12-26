@@ -19,7 +19,6 @@ import (
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
-	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -1216,24 +1215,12 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 	// layouts only seed sessions belonging to the target space and project context.
 	projs := workspace.Projects(st)
 	sectionByID := make(map[string]string, len(sessions))
-	ownersBySec := map[string][]string{}
-	for _, p := range projs {
-		for _, r := range workspace.Roots(p) {
-			if o := r.GetOwner().GetValue(); o != "" && !slices.Contains(ownersBySec[p.GetId()], o) {
-				ownersBySec[p.GetId()] = append(ownersBySec[p.GetId()], o)
-			}
-		}
-	}
 	for _, s := range sessions {
-		if s.GetId() == "" {
-			continue
-		}
-		sec := sessionSectionID(projs, s)
-		sectionByID[s.GetId()] = sec
-		if o := s.GetOwner(); o != "" && sec != "" && !slices.Contains(ownersBySec[sec], o) {
-			ownersBySec[sec] = append(ownersBySec[sec], o)
+		if s.GetId() != "" {
+			sectionByID[s.GetId()] = workspace.SessionSection(projs, s)
 		}
 	}
+	ownersBySec := workspace.SectionOwners(projs, sessions)
 
 	places := workspace.PlacementOf(st)
 	kept, parents := places.Kept(), workspace.ParentsOf(sessions)
@@ -1254,7 +1241,10 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 			continue
 		}
 		sec := sectionByID[s.GetId()]
-		space := sessionSpaceID(places, kept, parents, s, sec, ownersBySec[sec])
+		space := workspace.AllSpaceID
+		if i, _ := places.Session(kept, parents, s, sec, ownersBySec[sec]); i >= 0 {
+			space = places.Spaces[i].ID
+		}
 		if !sessionMatchesLayoutKey(projs, key, s, sec, space) {
 			continue
 		}
@@ -1264,78 +1254,6 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 		}
 	}
 	return tree, tabNodes, false
-}
-
-// sessionSectionID mirrors internal/app/gui.sectionID so CLI layout seeding
-// classifies every session into the exact same project/sidebar section as the GUI.
-func sessionSectionID(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) string {
-	node := s.GetNodeId()
-	dir := s.GetProject()
-	repo := s.GetRepo()
-	remote := s.GetRemote()
-
-	bestProj := ""
-	bestDepth := -1
-	for _, p := range projs {
-		for _, r := range workspace.Roots(p) {
-			for _, locKey := range workspace.Members(r.GetLocations()) {
-				locNode, locPath, ok := workspace.SplitLocation(locKey)
-				if ok && locNode == node && pathscope.Covers(locPath, dir, repo) && len(locPath) > bestDepth {
-					bestProj = p.GetId()
-					bestDepth = len(locPath)
-				}
-			}
-		}
-	}
-	if bestDepth >= 0 {
-		return bestProj
-	}
-	if remote != "" {
-		atKey := workspace.LocationKey(node, cmp.Or(repo, dir))
-		claims := 0
-		remoteProj := ""
-		for _, p := range projs {
-			for _, r := range workspace.Roots(p) {
-				if !strings.EqualFold(r.GetRemote().GetValue(), remote) {
-					continue
-				}
-				claims++
-				if !p.GetNoJoin().GetValue() && !slices.Contains(workspace.Members(r.GetDeclined()), atKey) {
-					remoteProj = p.GetId()
-				}
-			}
-		}
-		if claims == 1 && remoteProj != "" {
-			return remoteProj
-		}
-	}
-
-	projFolder := cmp.Or(repo, dir)
-	var impKey string
-	if remote != "" {
-		impKey = "repo:" + remote
-	} else {
-		impKey = workspace.LocationKey(node, projFolder)
-	}
-	for _, p := range projs {
-		if p.GetId() == impKey {
-			return "free:" + impKey
-		}
-	}
-	return impKey
-}
-
-// sessionSpaceID is the custom space that lists session s of section sec,
-// whose repositories owners hold; AllSpaceID when there are none.
-func sessionSpaceID(places workspace.Placement, kept workspace.KeptSessions, parents workspace.SessionParents, s *protocol.SessionInfo, sec string, owners []string) string {
-	i, ok := kept.Space(workspace.KeyOf(s), parents)
-	if !ok {
-		i, _ = places.Section(sec, owners)
-	}
-	if i < 0 {
-		return workspace.AllSpaceID
-	}
-	return places.Spaces[i].ID
 }
 
 // sessionMatchesLayoutKey reports whether session s of section sec, listed

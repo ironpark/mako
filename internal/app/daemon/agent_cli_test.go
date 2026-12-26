@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 func TestAgentCLIMsgAndDefaultEnv(t *testing.T) {
@@ -648,6 +650,36 @@ func TestAgentProjectCLIAddLocalAndGitURL(t *testing.T) {
 	var listed []agentProjectSummary
 	if err := json.Unmarshal([]byte(out), &listed); err != nil || len(listed) != 1 || listed[0].ID != addedLocal.ID {
 		t.Fatalf("unexpected list output: %q (err=%v)", out, err)
+	}
+
+	// Added from a session kept in a space, a new project goes to that
+	// space, not to the default one.
+	mark := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	d.workspace.edit(&protocol.WorkspaceState{
+		DefaultSpace: &protocol.StringReg{Value: "hub"},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"hub": {Id: "hub", CreatedAt: mark(), Name: &protocol.StringReg{Value: "Hub"}},
+			"work": {Id: "work", CreatedAt: mark(), Name: &protocol.StringReg{Value: "Work"}, Sessions: map[string]*protocol.ElementMeta{
+				workspace.SessionKey("node", sess.ID()): {AddedAt: mark()},
+			}},
+		},
+	})
+	spaceProj := filepath.Join(t.TempDir(), "in-my-space")
+	if err := os.MkdirAll(spaceProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr = runProjectCLI("add", spaceProj, "--json")
+	if code != 0 {
+		t.Fatalf("add in a space failed: code=%d stderr=%q", code, stderr)
+	}
+	var addedInSpace agentProjectAddResult
+	if err := json.Unmarshal([]byte(out), &addedInSpace); err != nil || addedInSpace.SpaceID != "work" {
+		t.Fatalf("added to space %q, want the session's (err=%v)", addedInSpace.SpaceID, err)
+	}
+	for _, p := range d.listWorkspaceProjects() {
+		if p.ID == addedInSpace.ID && !slices.Equal(p.Spaces, []string{"Work"}) {
+			t.Fatalf("listed in spaces %v, want the session's", p.Spaces)
+		}
 	}
 
 	// 5. add with a Git URL clones into the first configured project_dirs and registers it.

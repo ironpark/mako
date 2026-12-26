@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -123,7 +124,10 @@ func (d *Daemon) listWorkspaceProjects() []agentProjectSummary {
 
 // addProjectFromCLI clones (when target is a git URL) or validates (when target
 // is a local folder) and registers the project into the daemon's workspace CRDT.
-func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name, baseDir, folder, spaceRef string) (agentProjectAddResult, error) {
+// A new project goes to the space spaceRef names, else to the one that caller,
+// the session adding it, is placed in.
+func (d *Daemon) addProjectFromCLI(ctx context.Context, caller *protocol.SessionInfo, target, name, baseDir, folder, spaceRef string) (agentProjectAddResult, error) {
+	callerCwd := caller.GetProject()
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return agentProjectAddResult{}, errors.New("a local folder path or git URL is required")
@@ -192,7 +196,7 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 		_, _, owner, remote = gitops.Head(absPath)
 	}
 
-	res, err := d.registerWorkspaceProject(absPath, strings.TrimSpace(name), owner, remote, strings.TrimSpace(spaceRef))
+	res, err := d.registerWorkspaceProject(absPath, strings.TrimSpace(name), owner, remote, strings.TrimSpace(spaceRef), caller)
 	if err != nil {
 		return agentProjectAddResult{}, err
 	}
@@ -202,14 +206,25 @@ func (d *Daemon) addProjectFromCLI(ctx context.Context, callerCwd, target, name,
 
 // registerWorkspaceProject adds (nodeID, absPath) to the daemon's workspace CRDT
 // and triggers workspaceChanged so GUI windows, peers, and plugins update live.
-func (d *Daemon) registerWorkspaceProject(absPath, customName, owner, remote, spaceRef string) (agentProjectAddResult, error) {
-	plan, err := workspace.PlanProjectAdd(d.workspace.get(false).GetState(), workspace.ProjectAddOptions{
+// caller is the session adding it, nil for none.
+func (d *Daemon) registerWorkspaceProject(absPath, customName, owner, remote, spaceRef string, caller *protocol.SessionInfo) (agentProjectAddResult, error) {
+	st := d.workspace.get(false).GetState()
+	var addedIn string
+	if caller != nil && spaceRef == "" {
+		// A session nothing places is only listed in the default space: a
+		// project it adds goes where its owner's do, as any unplaced one.
+		if id, _, why := d.spaceForSession(st, caller); why != workspace.ByDefault {
+			addedIn = id
+		}
+	}
+	plan, err := workspace.PlanProjectAdd(st, workspace.ProjectAddOptions{
 		NodeID:               d.config().NodeID,
 		Path:                 absPath,
 		CustomName:           customName,
 		Owner:                owner,
 		Remote:               remote,
 		SpaceRef:             spaceRef,
+		AddedIn:              addedIn,
 		AllowEmptyLegacyNode: true,
 		CleanPath:            cleanPath,
 	})

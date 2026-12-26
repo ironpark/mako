@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -533,5 +534,198 @@ func TestPlanProjectAddTombstoneCollisionAndNewIDRetry(t *testing.T) {
 	}
 	if plan.ProjectID != "p-fresh" {
 		t.Fatalf("ProjectID = %q, want p-fresh", plan.ProjectID)
+	}
+}
+
+// A new project goes to the space it is added in, unless another is named or
+// its section was moved before; one there already stays where it is.
+func TestPlanProjectAddAddedIn(t *testing.T) {
+	n := newNode("node-a", realTime, true)
+	at := func() *protocol.HLC { return &protocol.HLC{WallTime: 1} }
+	n.edit(t, &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"hub":  {Id: "hub", CreatedAt: at(), Name: sreg("Hub")},
+		"work": {Id: "work", CreatedAt: at(), Name: sreg("Work")},
+		"past": {Id: "past", CreatedAt: at(), Name: sreg("Past"), Projects: map[string]*protocol.ElementMeta{
+			"repo:github.com/acme/moved": {AddedAt: at()},
+		}},
+	}})
+	add := func(path, remote, spaceRef, addedIn string) ProjectAddPlan {
+		t.Helper()
+		plan, err := PlanProjectAdd(n.st, ProjectAddOptions{
+			NodeID: "node-a", Path: path, Remote: remote, SpaceRef: spaceRef, AddedIn: addedIn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Delta != nil {
+			n.edit(t, plan.Delta)
+		}
+		return plan
+	}
+	for _, c := range []struct {
+		what, path, remote, spaceRef, addedIn string
+		placed, listed                        string
+	}{
+		{"new", "/w/new", "github.com/acme/new", "", "work", "work", "work"},
+		{"with no remote", "/w/plain", "", "", "work", "work", "work"},
+		{"with another named", "/w/named", "", "Past", "work", "past", "past"},
+		{"moved before", "/w/moved", "github.com/acme/moved", "", "work", "", "past"},
+		{"added again elsewhere", "/w/new", "github.com/acme/new", "", "hub", "", "work"},
+		{"joined from elsewhere", "/w/new-too", "github.com/acme/new", "", "hub", "", "work"},
+		{"in a space that is gone", "/w/gone", "", "", "gone", "", ""},
+		{"in no space", "/w/none", "", "", "", "", ""},
+	} {
+		plan := add(c.path, c.remote, c.spaceRef, c.addedIn)
+		places := PlacementOf(n.st)
+		listed := ""
+		if i, why := places.Section(plan.ProjectID, nil); why == ByProject {
+			listed = places.Spaces[i].ID
+		}
+		if plan.SpaceID != c.placed || listed != c.listed {
+			t.Errorf("%s: placed in %q and listed in %q, want %q and %q", c.what, plan.SpaceID, listed, c.placed, c.listed)
+		}
+	}
+}
+
+// Named a space, a project moves there out of the one it was in, whether it
+// was placed there or left out of the space asked for.
+func TestPlanProjectAddMovesToTheSpaceNamed(t *testing.T) {
+	n := newNode("node-a", realTime, true)
+	addSpace(t, n, "a", "A")
+	addSpace(t, n, "b", "B")
+	add := func(spaceRef, addedIn string) ProjectAddPlan {
+		t.Helper()
+		plan, err := PlanProjectAdd(n.st, ProjectAddOptions{
+			NodeID: "node-a", Path: "/w/app", Remote: "github.com/acme/app", SpaceRef: spaceRef, AddedIn: addedIn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Delta != nil {
+			n.edit(t, plan.Delta)
+		}
+		return plan
+	}
+	id := add("", "a").ProjectID
+	n.edit(t, &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"b": {Hidden: map[string]*protocol.ElementMeta{id: {AddedAt: mark()}}},
+	}})
+	for _, to := range []string{"b", "a", "b", "b"} {
+		if plan := add(to, "a"); plan.SpaceID != to || plan.ProjectID != id {
+			t.Fatalf("moved %q to %q, want %q to %q", plan.ProjectID, plan.SpaceID, id, to)
+		}
+		for _, sp := range PlacementOf(n.st).Spaces {
+			if has := slices.Contains(sp.Projects, id); has != (sp.ID == to) || slices.Contains(sp.Hidden, id) {
+				t.Errorf("moved to %q: space %q has projects %q, hidden %q", to, sp.ID, sp.Projects, sp.Hidden)
+			}
+		}
+	}
+}
+
+// A folder whose section was moved to a space before stays there as it is
+// made a project, whatever ID the project gets.
+func TestPlanProjectAddKeepsTheSpaceOfItsFolder(t *testing.T) {
+	const remote = "github.com/acme/app"
+	repo := "repo:" + remote
+	dir := LocationKey("node-a", "/w/app")
+	for _, c := range []struct {
+		what, remote, section string
+		taken, deleted        bool // a project has the repository's ID, and is deleted
+		stays, goes           bool // the folder's section stays listed; the project goes to the space it is added in
+	}{
+		{what: "a plain folder", section: dir},
+		{what: "a folder a repository was made in since", remote: remote, section: dir},
+		{what: "a legacy folder", section: LocationKey("", "/w/app")},
+		{what: "a folder set apart from a project", section: "free:" + dir},
+		{what: "a clone set apart from a project", remote: remote, section: "free:" + repo, taken: true, stays: true},
+		{what: "a clone of a deleted project", remote: remote, section: repo, taken: true, deleted: true, stays: true},
+		{what: "a clone beside a project moved", remote: remote, section: repo, taken: true, stays: true, goes: true},
+		{what: "a folder in another", section: LocationKey("node-a", "/w"), stays: true, goes: true},
+		{what: "a folder on another node", section: LocationKey("node-b", "/w/app"), stays: true, goes: true},
+	} {
+		n := newNode("node-a", realTime, true)
+		addSpace(t, n, "here", "Here")
+		addSpace(t, n, "past", "Past")
+		if c.taken {
+			n.edit(t, &protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{repo: {CreatedAt: mark()}}})
+		}
+		n.edit(t, &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+			"past": {Projects: map[string]*protocol.ElementMeta{c.section: {AddedAt: mark()}}},
+		}})
+		if c.deleted {
+			n.edit(t, &protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{repo: {DeletedAt: mark()}}})
+		}
+		plan, err := PlanProjectAdd(n.st, ProjectAddOptions{
+			NodeID: "node-a", Path: "/w/app", Remote: c.remote, AddedIn: "here", AllowEmptyLegacyNode: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, plan.Delta)
+		want := "past"
+		if c.goes {
+			want = "here"
+		}
+		places := PlacementOf(n.st)
+		i, why := places.Section(plan.ProjectID, nil)
+		if places.Spaces[i].ID != want || why != ByProject || plan.SpaceID != want {
+			t.Errorf("%s: in %q by %d, reported in %q, want %q", c.what, places.Spaces[i].ID, why, plan.SpaceID, want)
+		}
+		if stays := slices.Contains(Members(n.st.GetSpaces()["past"].GetProjects()), c.section); stays != c.stays {
+			t.Errorf("%s: its section still listed: %v, want %v", c.what, stays, c.stays)
+		}
+	}
+}
+
+// Whatever the spaces say of a folder and its project, naming a space puts
+// it in that one alone, and naming none leaves a project where it is.
+func TestPlanProjectAddPlacesWhereAsked(t *testing.T) {
+	r := seeded(t)
+	ids := []string{"a", "b", "c"}
+	const remote = "github.com/acme/app"
+	keys := []string{"repo:" + remote, "free:repo:" + remote, LocationKey("node-a", "/w/app"), "free:" + LocationKey("node-a", "/w/app")}
+	for range 500 {
+		n := newNode("node-a", realTime, true)
+		for _, id := range ids {
+			addSpace(t, n, id, id)
+			sp := &protocol.SpaceEntry{}
+			for _, key := range keys {
+				switch r.IntN(4) {
+				case 0:
+					put(&sp.Projects, key, &protocol.ElementMeta{AddedAt: mark()})
+				case 1:
+					put(&sp.Hidden, key, &protocol.ElementMeta{AddedAt: mark()})
+				}
+			}
+			n.edit(t, &protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{id: sp}})
+		}
+		opts := ProjectAddOptions{NodeID: "node-a", Path: "/w/app", AddedIn: ids[r.IntN(3)]}
+		if r.IntN(2) == 0 {
+			opts.Remote = remote
+		}
+		in := ""
+		for range 4 {
+			opts.SpaceRef = ""
+			if r.IntN(2) == 0 {
+				opts.SpaceRef = ids[r.IntN(3)]
+			}
+			plan, err := PlanProjectAdd(n.st, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Delta != nil {
+				n.edit(t, plan.Delta)
+			}
+			places := PlacementOf(n.st)
+			i, why := places.Section(plan.ProjectID, nil)
+			at := places.Spaces[i].ID
+			if why != ByProject {
+				t.Fatalf("added with %+v, nothing places it", opts)
+			}
+			if want := cmp.Or(opts.SpaceRef, in, at); at != want || plan.SpaceID != "" && plan.SpaceID != at {
+				t.Fatalf("added with %+v: in %q, reported in %q, want %q", opts, at, plan.SpaceID, want)
+			}
+			in = at
+		}
 	}
 }

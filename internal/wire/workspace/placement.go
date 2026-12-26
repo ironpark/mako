@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -36,13 +37,14 @@ func PlacementOf(st *protocol.WorkspaceState) Placement {
 	return p
 }
 
-// Reason is why a section is in the space it is.
+// Reason is why a section, or a session, is in the space it is.
 type Reason int
 
 const (
 	ByDefault Reason = iota // no other space places it
 	ByProject               // it was moved there
 	ByOwner                 // an owner of its repositories is the space's
+	ByKeeping               // the space keeps the session, or the one that spawned it
 )
 
 // Section is the index in Spaces of the space section key, whose
@@ -135,3 +137,124 @@ func SessionKey(node, id string) string { return node + "\x00" + id }
 
 // KeyOf is the SessionKey of s.
 func KeyOf(s *protocol.SessionInfo) string { return SessionKey(s.GetNodeId(), s.GetId()) }
+
+// freePrefix sets a section the sidebar makes itself apart from a project
+// that has its key as its ID. It mirrors internal/app/gui.freePrefix.
+const freePrefix = "free:"
+
+// SessionSection is the ID of the section session s is in: that of the
+// project of projs that holds its folder, else of the one it joins by its
+// remote, else the one the sidebar makes of its repository or folder. It
+// mirrors internal/app/gui.sectionID, so that all agree on it.
+func SessionSection(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) string {
+	node := s.GetNodeId()
+	dir := s.GetProject()
+	repo := s.GetRepo()
+	remote := s.GetRemote()
+
+	bestProj := ""
+	bestDepth := -1
+	for _, p := range projs {
+		for _, r := range Roots(p) {
+			for _, locKey := range Members(r.GetLocations()) {
+				locNode, locPath, ok := SplitLocation(locKey)
+				if ok && locNode == node && pathscope.Covers(locPath, dir, repo) && len(locPath) > bestDepth {
+					bestProj = p.GetId()
+					bestDepth = len(locPath)
+				}
+			}
+		}
+	}
+	if bestDepth >= 0 {
+		return bestProj
+	}
+	if remote != "" {
+		atKey := LocationKey(node, cmp.Or(repo, dir))
+		claims := 0
+		remoteProj := ""
+		for _, p := range projs {
+			for _, r := range Roots(p) {
+				if !strings.EqualFold(r.GetRemote().GetValue(), remote) {
+					continue
+				}
+				claims++
+				if !p.GetNoJoin().GetValue() && !slices.Contains(Members(r.GetDeclined()), atKey) {
+					remoteProj = p.GetId()
+				}
+			}
+		}
+		if claims == 1 && remoteProj != "" {
+			return remoteProj
+		}
+	}
+
+	projFolder := cmp.Or(repo, dir)
+	var impKey string
+	if remote != "" {
+		impKey = "repo:" + remote
+	} else {
+		impKey = LocationKey(node, projFolder)
+	}
+	for _, p := range projs {
+		if p.GetId() == impKey {
+			return freePrefix + impKey
+		}
+	}
+	return impKey
+}
+
+// SectionOwners are the owners of the repositories of each section, by its
+// ID: those of the roots of projs, and of sessions.
+func SectionOwners(projs []*protocol.ProjectEntry, sessions []*protocol.SessionInfo) map[string][]string {
+	owners := map[string][]string{}
+	add := func(sec, owner string) {
+		if owner != "" && !slices.Contains(owners[sec], owner) {
+			owners[sec] = append(owners[sec], owner)
+		}
+	}
+	for _, p := range projs {
+		for _, r := range Roots(p) {
+			add(p.GetId(), r.GetOwner().GetValue())
+		}
+	}
+	for _, s := range sessions {
+		if s.GetId() != "" && s.GetOwner() != "" {
+			add(SessionSection(projs, s), s.GetOwner())
+		}
+	}
+	return owners
+}
+
+// Session is the index in Spaces of the space that lists session s of
+// section sec, whose repositories owners hold: the one that keeps it, else
+// that of its section; and why. It is -1 when there are no spaces.
+func (p Placement) Session(kept KeptSessions, parents SessionParents, s *protocol.SessionInfo, sec string, owners []string) (int, Reason) {
+	if i, ok := kept.Space(KeyOf(s), parents); ok {
+		return i, ByKeeping
+	}
+	return p.Section(sec, owners)
+}
+
+// SpaceOfSection is the space of st that section sec is in, sessions being
+// those there are and owners what is known of its repositories' beyond them,
+// and why; nil when there are no spaces.
+func SpaceOfSection(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo, sec string, owners ...string) (*protocol.SpaceEntry, Reason) {
+	places := PlacementOf(st)
+	i, why := places.Section(sec, append(SectionOwners(Projects(st), sessions)[sec], owners...))
+	if i < 0 {
+		return nil, why
+	}
+	return st.GetSpaces()[places.Spaces[i].ID], why
+}
+
+// SpaceOfSession is the space of st that lists s, one of sessions, and why;
+// nil when there are no spaces.
+func SpaceOfSession(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo, s *protocol.SessionInfo) (*protocol.SpaceEntry, Reason) {
+	places, projs := PlacementOf(st), Projects(st)
+	sec := SessionSection(projs, s)
+	i, why := places.Session(places.Kept(), ParentsOf(sessions), s, sec, SectionOwners(projs, sessions)[sec])
+	if i < 0 {
+		return nil, why
+	}
+	return st.GetSpaces()[places.Spaces[i].ID], why
+}

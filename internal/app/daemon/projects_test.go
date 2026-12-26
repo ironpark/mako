@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // Agents in two folders of one project are one project's: they list and
@@ -248,7 +249,7 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := d.registerWorkspaceProject(realDir, "My Repo", "github.com/acme", "github.com/acme/repo", "")
+	first, err := d.registerWorkspaceProject(realDir, "My Repo", "github.com/acme", "github.com/acme/repo", "", nil)
 	if err != nil {
 		t.Fatalf("first register: %v", err)
 	}
@@ -257,7 +258,7 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 	}
 
 	// Re-adding via symlink must deduplicate to the same project.
-	dup, err := d.registerWorkspaceProject(linkDir, "", "github.com/acme", "github.com/acme/repo", "")
+	dup, err := d.registerWorkspaceProject(linkDir, "", "github.com/acme", "github.com/acme/repo", "", nil)
 	if err != nil {
 		t.Fatalf("dup register: %v", err)
 	}
@@ -266,7 +267,40 @@ func TestRegisterWorkspaceProjectSymlinkDedupAndRemoteJoin(t *testing.T) {
 	}
 
 	// Unknown space must fail before mutating the workspace.
-	if _, err := d.registerWorkspaceProject(filepath.Join(base, "other"), "", "", "", "no-such-space"); err == nil {
+	if _, err := d.registerWorkspaceProject(filepath.Join(base, "other"), "", "", "", "no-such-space", nil); err == nil {
 		t.Fatal("expected error for unknown space")
+	}
+}
+
+// A session only listed in the default space puts what it adds in none: its
+// owner's space has it, if there is one.
+func TestAProjectAnUnplacedSessionAddsGoesByItsOwner(t *testing.T) {
+	d := meshDaemon(t, "a")
+	addSession(t, d, "adder")
+	s, _ := d.sessions.get("adder")
+	d.workspace.edit(&protocol.WorkspaceState{
+		DefaultSpace: &protocol.StringReg{Value: "hub"},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"hub":  {CreatedAt: mark()},
+			"work": {CreatedAt: mark(), Owners: map[string]*protocol.ElementMeta{"github.com/acme": {AddedAt: mark()}}},
+		},
+	})
+	add := func(repo string) (agentProjectAddResult, string) {
+		t.Helper()
+		res, err := d.registerWorkspaceProject(t.TempDir(), "", "github.com/acme", "github.com/acme/"+repo, "", s.Info())
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, _ := d.spaceForProject(d.workspace.get(false).GetState(), res.ID)
+		return res, in
+	}
+	if res, in := add("one"); res.SpaceID != "" || in != "work" {
+		t.Errorf("placed in %q and listed in %q, want its owner's", res.SpaceID, in)
+	}
+	d.workspace.edit(&protocol.WorkspaceState{Spaces: map[string]*protocol.SpaceEntry{
+		"hub": {Sessions: map[string]*protocol.ElementMeta{workspace.SessionKey(d.config().NodeID, "adder"): {AddedAt: mark()}}},
+	}})
+	if res, in := add("two"); res.SpaceID != "hub" || in != "hub" {
+		t.Errorf("kept in the default space, placed in %q and listed in %q, want that one", res.SpaceID, in)
 	}
 }
