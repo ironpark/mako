@@ -63,6 +63,11 @@ func (s *Session) SetConversation(id, path string) {
 			s.goal = nil
 			changed = true
 		}
+		// A session's first conversation can be bound after its agent began.
+		if prev != "" && s.jobProgress != nil {
+			s.jobProgress = nil
+			changed = true
+		}
 		if changed && s.state != protocol.StateExited {
 			s.changedLocked()
 		}

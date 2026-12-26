@@ -227,6 +227,7 @@ type Session struct {
 	progScanner           osc7501.Scanner         // guarded by mu
 	progTracker           osc7501.Tracker         // guarded by mu
 	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
+	jobProgress           *protocol.JobProgress   // how far the agent says its job is, guarded by mu
 	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
 	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
@@ -505,6 +506,7 @@ func (s *Session) ExitHeadless(code int64) {
 		s.state = protocol.StateExited
 		s.clearApprovalLocked()
 		s.goal = nil
+		s.jobProgress = nil
 		s.fastModeSupported = false
 		s.fastMode = false
 		s.dynamicModels = nil
@@ -621,6 +623,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		Goal:             s.goalLocked(),
 		FastMode:         s.state != protocol.StateExited && s.fastMode,
 		ProgramStatus:    proto.CloneOf(s.pub.programStatus),
+		JobProgress:      proto.CloneOf(s.jobProgress),
 	}
 }
 
@@ -784,6 +787,18 @@ func (s *Session) ClearGoal() {
 		return
 	}
 	s.goal = nil
+	s.changedLocked()
+}
+
+// ReportJobProgress records that the agent finished done of its job's total
+// steps, as of at, and notifies listeners.
+func (s *Session) ReportJobProgress(done, total uint32, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited {
+		return
+	}
+	s.jobProgress = &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(at)}
 	s.changedLocked()
 }
 
@@ -2254,6 +2269,7 @@ func (s *Session) pump() {
 			s.state = protocol.StateExited
 			s.clearApprovalLocked()
 			s.goal = nil
+			s.jobProgress = nil
 			s.fastModeSupported = false
 			s.fastMode = false
 			s.dynamicModels = nil
@@ -2286,6 +2302,7 @@ func (s *Session) pump() {
 			s.state = protocol.StateExited
 			s.clearApprovalLocked()
 			s.goal = nil
+			s.jobProgress = nil
 			s.fastModeSupported = false
 			s.fastMode = false
 			s.dynamicModels = nil
