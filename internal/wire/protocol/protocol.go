@@ -616,6 +616,9 @@ const (
 	// CodeNotKept answers a ResumeSession with reopen of a closed session its
 	// node no longer keeps: asking again will not bring it back.
 	CodeNotKept = "not_kept"
+	// CodeBusy is a move of a session refused because something in it is at
+	// work, which the move would cut off: asked again later, it may go.
+	CodeBusy = "busy"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

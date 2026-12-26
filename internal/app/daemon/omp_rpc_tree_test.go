@@ -394,8 +394,8 @@ func TestHandoffOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 	s, b := registerFakeLiveOMPRPCSession(t, d, "sess-omp-ho", project, "conv-omp-ho", transcriptPath, st)
 
 	// 1. Unsettled OMP RPC session fails closed before stopping.
-	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude"}); err == nil || !strings.Contains(err.Error(), "background") {
-		t.Fatalf("switchSessionAgent with pending async work = %v, want background error", err)
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude"}); !protocol.HasCode(err, protocol.CodeBusy) || !strings.Contains(err.Error(), "background") {
+		t.Fatalf("switchSessionAgent with pending async work = %v, want a busy error for background work", err)
 	}
 	if _, live := d.sessions.get(s.ID()); !live {
 		t.Fatal("unsettled OMP RPC session was stopped during switchSessionAgent")
@@ -403,8 +403,8 @@ func TestHandoffOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 
 	// 2. Missing bridge fails closed.
 	d.removeOMPRPCBridge(s.ID(), b)
-	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude"}); err == nil || !strings.Contains(err.Error(), "unavailable") {
-		t.Fatalf("switchSessionAgent with missing bridge = %v, want unavailable error", err)
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude"}); err == nil || protocol.HasCode(err, protocol.CodeBusy) || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("switchSessionAgent with missing bridge = %v, want unavailable error, not busy", err)
 	}
 	d.auxMu.Lock()
 	d.ompRPCBridges[s.ID()] = b

@@ -438,7 +438,7 @@ func (d *Daemon) checkOMPRPCSettled(ctx context.Context, sessionID string) error
 		return err
 	}
 	if why != "" {
-		return errors.New(why)
+		return &protocol.CodedError{Code: protocol.CodeBusy, Message: why}
 	}
 	return nil
 }

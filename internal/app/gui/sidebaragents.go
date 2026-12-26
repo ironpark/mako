@@ -522,11 +522,19 @@ func agentGroupRows(m *model, l agentList, ids []string, nodes []*protocol.Node,
 		for _, s := range g.Sessions {
 			in = append(in, row(s, agentRowKey{drag: drag, id: s.GetId()}))
 		}
+		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
+		if g.Pinned || !l.byProject() {
+			at = -1
+		}
+		var stays func(id string)
+		if at >= 0 { // back in its project's group, it is not to move to another
+			stays = func(id string) { m.moveSession(id, l.sections[at]) }
+		}
 		group = append(group, agentOrderRows(m, drag, sessionIDs(g.Sessions), in, movable, func(moved []string) {
 			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
-		}))
+		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
-		if at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key }); at >= 0 && !g.Pinned && l.byProject() {
+		if at >= 0 {
 			w = agentGroupDrop(m, w, l.sections[at])
 		}
 		rows = append(rows, w)
@@ -682,7 +690,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 			).Gap(3).Align(widget.AlignCenter)).MaxWidth(110))
 		}
 	}
-	head = append(head, ggui.Reactive(func() ggui.Widget {
+	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
 		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {

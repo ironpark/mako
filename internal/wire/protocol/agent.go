@@ -33,7 +33,10 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionMoveSession
+const Revision = RevisionMoveBusy
+
+// RevisionMoveBusy answers a move refused for something at work with CodeBusy.
+const RevisionMoveBusy = 98
 
 // RevisionMoveSession adds SwitchSessionAgent.project, to move a session to
 // another folder of its node.

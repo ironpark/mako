@@ -248,6 +248,7 @@ func (m *model) killThen(id string, why killReason, then func(error)) *closedSes
 		return nil
 	}
 	m.sessions.clearOpened(id)
+	m.setMove(id, nil) // brought back, it is not to move by itself
 	m.closeTab(id)
 	m.foldRow(info, false)
 	k := &killing{then: []func(error){then}}

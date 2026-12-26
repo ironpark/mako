@@ -332,8 +332,15 @@ func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 // spaceSectionsOf is spaceSections of sessions in place of those known.
 func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.SessionInfo) []sessionGroup {
 	p := m.spaces()
+	sessions, moving := m.previewMoves(sessions)
 	all := groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
-	return whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all)
+	w := whereaboutsIn(p, all, m.sessions.rememberedParents())
+	for key, space := range moving {
+		if at := spaceIndex(p.Spaces, space); at >= 0 {
+			w.kept[key] = at
+		}
+	}
+	return w.groups(i, all)
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list

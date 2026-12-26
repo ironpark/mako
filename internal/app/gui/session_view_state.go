@@ -78,6 +78,10 @@ type sessionViewState struct {
 	launchSeq int
 	lastAgent string
 
+	// Moves are the sessions' moves to other folders, by session; see
+	// movesession.go.
+	Moves *ggui.StateValue[map[string]*folderMove]
+
 	// Terminal connections, recent open/kill reconciliation, subagent parent
 	// memory, dial/redial tracking, and idle sleep state.
 	conns           map[string]*termConn
@@ -103,6 +107,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		targets = agentspec.Targets(cfg.Agents)
 	}
 	return &sessionViewState{
+		Moves:           ggui.State(map[string]*folderMove{}).WithEqual(func(a, b map[string]*folderMove) bool { return false }),
 		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
@@ -795,6 +800,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 	s.departed = nil
 	s.undoKey = heldKey{}
 	signal.Set(s.Folds, nil)
+	signal.Set(s.Moves, map[string]*folderMove{})
 	clear(s.subagentParents)
 	clear(s.keptMissing)
 }
