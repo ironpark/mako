@@ -891,11 +891,12 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 }
 
 // olderNear is how near the top of the feed the reader comes before older
-// messages are read, and toLatestFar how far from the bottom before the
-// way back to the latest shows.
+// messages are read, and toLatestFar how far from the bottom before they
+// have left the latest, which is no longer kept in view, and the way back
+// to it shows.
 const (
 	olderNear   = 400
-	toLatestFar = 240
+	toLatestFar = 120
 )
 
 // hostBadge names the node the session runs on, over the feed's top-left
