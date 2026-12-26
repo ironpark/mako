@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	pngenc "image/png"
 	"maps"
@@ -188,5 +189,51 @@ func TestShellPathsQuote(t *testing.T) {
 	want := `/tmp/a.txt '/Users/me/My Files' 'it'\''s' /한글/파일 `
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestFilesTreeVirtualizesAndSharesSingleContextMenu(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	const rootPath = "/proj"
+	entries := make([]*protocol.DirEntry, 200)
+	for i := range entries {
+		entries[i] = &protocol.DirEntry{Name: fmt.Sprintf("file-%03d.go", i)}
+	}
+	signal.Set(m.files.Dirs, map[string]dirListing{
+		dirKey("local", rootPath): {Entries: entries},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return filesView(m, panelRoots{Roots: []panelRoot{{fileRoot: fileRoot{Node: "local", Path: rootPath}}}}, false)
+	}, ggui.Sz(320, 260))
+	defer p.Close()
+	p.Frame()
+
+	sem := p.Semantics()
+	treeItems, menus := 0, 0
+	for _, n := range sem.All() {
+		switch n.Role {
+		case ggui.RoleTreeItem:
+			treeItems++
+		case ggui.RoleMenu:
+			menus++
+		}
+	}
+	if treeItems == 0 || treeItems >= 40 {
+		t.Fatalf("virtualized file tree mounted %d RoleTreeItem nodes out of 200, want 1..39", treeItems)
+	}
+	if menus != 1 {
+		t.Fatalf("file tree mounted %d RoleMenu nodes, want 1 shared ContextMenuAt", menus)
+	}
+
+	first, ok := p.FindRole(ggui.RoleTreeItem, "file-000.go")
+	if !ok {
+		t.Fatal("expected first visible file row file-000.go")
+	}
+	p.ClickButton(first.Center(), ggui.MouseButtonRight)
+	p.Frame()
+	if _, ok := p.Find(T("Rename…")); !ok {
+		t.Fatal("right-clicking a file row did not open the row's context menu")
 	}
 }

@@ -89,7 +89,7 @@ message PluginInfo {
   uint64 install_id = 28;
   uint64 auth_epoch = 29;
   // icons are the SVG documents the plugin ships for the icons its blocks
-  // name, by name; a name not here is a bundled icon's (revision 99).
+  // name, by name; a name not here is a bundled icon's (revision 100).
   map<string, string> icons = 30;
 }
 

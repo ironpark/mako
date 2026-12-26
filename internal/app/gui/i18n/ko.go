@@ -2740,6 +2740,13 @@ var catalogKo = gguii18n.Catalog{
 		"Reply":                  "답장",
 		"Always show scrollbars": "스크롤바 항상 표시",
 
+		"Agent progress":                  "에이전트 진행률",
+		"Fill an agent's row as it works": "작업 진행에 따라 에이전트 행 채우기",
+		"The row in the sidebar fills up as the agent finishes the steps of its job.": "에이전트가 작업 단계를 끝낼 때마다 사이드바의 행이 채워집니다.",
+		"Fill colour": "채우기 색",
+		"Pick one, or type a hex colour such as #6cc08a.": "색을 고르거나 #6cc08a 같은 16진수 색을 입력하세요.",
+		"Theme's green": "테마의 초록색",
+
 		// UI scale & font preferences
 		"UI scale":               "UI 크기",
 		"UI font":                "UI 폰트",

@@ -1,0 +1,150 @@
+package gui
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func TestJobShare(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	told := func(state string, done, total uint32, ago time.Duration) *protocol.SessionInfo {
+		return &protocol.SessionInfo{State: state, JobProgress: &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(now.Add(-ago))}}
+	}
+	for name, c := range map[string]struct {
+		s    *protocol.SessionInfo
+		want float64
+	}{
+		"none":        {&protocol.SessionInfo{State: protocol.StateRunning}, 0},
+		"no session":  {nil, 0},
+		"no steps":    {told(protocol.StateRunning, 0, 0, 0), 0},
+		"started":     {told(protocol.StateRunning, 0, 4, 0), 0},
+		"part way":    {told(protocol.StateRunning, 1, 4, time.Hour), 0.25},
+		"quiet":       {told(protocol.StateRunning, 1, 4, staleRowAfter+time.Minute), 0},
+		"finished":    {told(protocol.StateRunning, 4, 4, time.Minute), 1},
+		"long done":   {told(protocol.StateRunning, 4, 4, fullRowFor+time.Minute), 0},
+		"past total":  {told(protocol.StateRunning, 9, 4, 0), 1},
+		"not running": {told(protocol.StateExited, 1, 4, 0), 0},
+	} {
+		if got := jobShare(c.s, now); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// The fill grows to what the agent tells next, goes on growing as its row is
+// rebuilt meanwhile, and asks for no more frames once there.
+func TestTheRowFillGrowsAsItsRowIsRebuilt(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	share, rebuilds := 0.2, ggui.State(0)
+	var shown float64
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			signal.Get(rebuilds)
+			return surface.Widget(&rowFill{child: widget.EmptyBox().Size(200, 40), id: "a", fill: rowFillColor(""), share: func() float64 { return share }, painted: func(s float64) { shown = s }})
+		})
+	}, ggui.Sz(200, 40))
+	defer p.Close()
+	step := func() ggui.WindowFrame { now = now.Add(16 * time.Millisecond); return p.Step(16 * time.Millisecond) }
+	step()
+	if shown != 0.2 {
+		t.Fatalf("a row first shown fills to %v, want 0.2 at once", shown)
+	}
+	share = 0.6
+	last := shown
+	for i := range 12 {
+		signal.Set(rebuilds, i+1)
+		step()
+		if shown < last {
+			t.Fatalf("the fill went back from %v to %v", last, shown)
+		}
+		last = shown
+	}
+	if last <= 0.2 || last >= 0.6 {
+		t.Fatalf("the fill is at %v part way, want between 0.2 and 0.6", last)
+	}
+	rested := false
+	for range 100 {
+		if fr := step(); !fr.Next && fr.Wake.IsZero() {
+			rested = true
+			break
+		}
+	}
+	if !rested || shown != 0.6 {
+		t.Fatalf("rested=%v at %v, want at 0.6", rested, shown)
+	}
+}
+
+// The settings turn the fill off and pick its colour; a colour that is none
+// is the theme's green.
+func TestTheRowFillFollowsTheSettings(t *testing.T) {
+	if p := defaultPrefs(); !p.AgentProgress || rowFillColor(p.AgentProgressColor) != skin.DiffAdded {
+		t.Fatal("the fill is not on, in the theme's green, by default")
+	}
+	p := defaultPrefs()
+	p.AgentProgressColor = "nonsense"
+	if got := p.normalized().AgentProgressColor; got != "" {
+		t.Fatalf("a colour that is none is kept: %q", got)
+	}
+	p.AgentProgressColor = "6AA7FF"
+	if got := p.normalized().AgentProgressColor; got != "#6aa7ff" {
+		t.Fatalf("colour was not canonicalised: %q", got)
+	}
+	if got := rowFillColor(p.normalized().AgentProgressColor); got != skin.Hex(0x6aa7ff) {
+		t.Fatalf("the colour picked is not used: %v", got)
+	}
+	m := newShortcutsTestModel(t)
+	signal.Update(m.Prefs, func(p prefs) prefs { p.AgentProgress = false; return p })
+	row := widget.EmptyBox()
+	if rowProgress(m, "a", row) != ggui.Widget(row) {
+		t.Fatal("a row is filled with the setting off")
+	}
+}
+
+// Space windows show the progress fill in both detailed and compact rows and
+// clear it once the minute clock moves past expiry.
+func TestSpaceWindowShowsAndExpiresRowProgress(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		m := newShortcutsTestModel(t)
+		m.sessions.advanceMinute(now)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.AgentCompact = compact; return p })
+		s := &protocol.SessionInfo{
+			Id: "ant000000", Name: "ant", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning,
+			JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)},
+		}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-prog", Name: "Prog", Projects: []string{dirKey("n1", "/w/app")}}}})
+		sw := m.openSpaceWindow("sp-prog")
+		if sw == nil {
+			t.Fatal("openSpaceWindow returned nil")
+		}
+		painted := map[string]float64{}
+		prev := rowFillPainted
+		rowFillPainted = func(id string, share float64) { painted[id] = share }
+		t.Cleanup(func() { rowFillPainted = prev })
+		p := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowRoot(m, sw) }, ggui.Sz(1100, 700))
+		p.Frame()
+		if got, ok := painted["ant000000"]; !ok || got != 1 {
+			t.Fatalf("compact=%v: painted=%v, want ant000000=1", compact, painted)
+		}
+		clear(painted)
+		m.sessions.advanceMinute(now.Add(fullRowFor + time.Minute))
+		p.Advance(rowFillDuration + 50*time.Millisecond)
+		p.Frame()
+		p.Advance(rowFillDuration + 50*time.Millisecond)
+		p.Frame()
+		if got, ok := painted["ant000000"]; !ok || got != 0 {
+			t.Fatalf("compact=%v: after expiry painted=%v, want ant000000=0", compact, painted)
+		}
+		p.Close()
+	}
+}

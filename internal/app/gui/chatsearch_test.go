@@ -306,7 +306,7 @@ func TestChatGoesToTheMessageFound(t *testing.T) {
 			_, turns := conversationTurns(state, false)
 			scroll = &widget.ScrollController{}
 			find = &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
-			_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), find)
+			_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), nil, find)
 			followSeek(m, "s", state, find, nil)
 			return widget.Stack(feed, surface.Widget(&afterPaint{fn: find.painted})).Expand()
 		})
@@ -350,7 +350,7 @@ func TestMessageFoundIsNotLeftForTheLatest(t *testing.T) {
 				return ggui.Component(func(ggui.Build) ggui.Widget {
 					_, turns := conversationTurns(c.state, false)
 					find = &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
-					_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), find)
+					_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), nil, find)
 					followSeek(c.m, "s", c.state, find, nil)
 					return widget.Stack(feed, surface.Widget(&afterPaint{fn: find.painted})).Expand()
 				})

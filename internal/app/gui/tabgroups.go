@@ -221,11 +221,10 @@ func (m *model) tabKeys(tabs []string) func(string) string {
 
 // paneProjects follows the sections of the tabs of a pane.
 func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[string]tabProject] {
-	kept := ggui.Distinct(ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }), slices.Equal)
 	return ggui.Distinct(ggui.Derived(func(read ggui.Read) map[string]tabProject {
 		l := read.Get(m.Spaces)
 		nodes := m.sessions.nodes()
-		groups := groupProjects(m.sessions.list(), nodes, read.Get(kept), l.Projects, l.Names)
+		groups := read.Get(m.allSections)
 		meta := tabMeta{
 			Docs:    read.Get(m.layout.Docs),
 			Diffs:   read.Get(m.layout.Diffs),

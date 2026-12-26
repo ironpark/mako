@@ -103,16 +103,21 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 			continue
 		}
 		nodeID := s.GetNodeId()
+		liveNew := l.sessionsPolled && l.seenNodes[nodeID] && !l.seenSessions[id]
+		startupCheck := canCheckWorkspace && (!l.wsAdopted || !l.seenNodes[nodeID])
+		if !liveNew && !startupCheck {
+			continue
+		}
 		key := m.externalSessionLayoutKey(s, where())
 		if key == "" {
 			continue
 		}
 
 		adopt := false
-		if l.sessionsPolled && l.seenNodes[nodeID] && !l.seenSessions[id] {
+		if liveNew {
 			// Live discovery: a brand-new session appeared on an already-known node.
 			adopt = true
-		} else if canCheckWorkspace && (!l.wsAdopted || !l.seenNodes[nodeID]) {
+		} else if startupCheck {
 			// Startup / newly-connected-node discovery: adopt sessions created
 			// after the target project layout was last edited, or when that
 			// project has never had a layout entry (nor detach tombstone) yet.

@@ -187,7 +187,7 @@ type PluginInfo struct {
 	InstallId uint64           `protobuf:"varint,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
 	AuthEpoch uint64           `protobuf:"varint,29,opt,name=auth_epoch,json=authEpoch,proto3" json:"auth_epoch,omitempty"`
 	// icons are the SVG documents the plugin ships for the icons its blocks
-	// name, by name; a name not here is a bundled icon's (revision 99).
+	// name, by name; a name not here is a bundled icon's (revision 100).
 	Icons         map[string]string `protobuf:"bytes,30,rep,name=icons,proto3" json:"icons,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

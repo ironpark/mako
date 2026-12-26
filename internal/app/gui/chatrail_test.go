@@ -65,7 +65,7 @@ func TestTheRailFollowsTheReaderAndGoesToAPrompt(t *testing.T) {
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		scrolling, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), find)
+		scrolling, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), nil, find)
 		scrolling.Controller(scroll)
 		return widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()
 	}, ggui.Sz(900, 700))

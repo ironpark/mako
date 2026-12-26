@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/guiprefs"
 	"github.com/ironpark/mako/internal/wire/keymap"
@@ -80,6 +81,7 @@ func defaultPrefs() prefs {
 		UpdateChannel:   updateChannelStable,
 		AgentGroup:      agentGroupFolder,
 		AgentSort:       agentSortRecent,
+		AgentProgress:   true,
 	}
 }
 
@@ -169,6 +171,11 @@ func (p prefs) normalized() prefs {
 	}
 	if !slices.Contains(agentFilters, p.AgentFilter) {
 		p.AgentFilter = d.AgentFilter
+	}
+	if c, ok := skin.ParseHex(p.AgentProgressColor); ok {
+		p.AgentProgressColor = skin.HexString(c)
+	} else {
+		p.AgentProgressColor = d.AgentProgressColor
 	}
 	switch p.CursorStyle {
 	case "block", "bar", "underline":

@@ -93,8 +93,10 @@ func drawAvatar(cfg botAvatarPrefs, own agentspec.Avatar, target string, look av
 	}
 	def, col, mood := resolveBotAvatar(cfg.with(own), target)
 	opts := botavatar.Options{Color: col, State: look.State, Mood: mood, Seed: look.Seed, ReducedMotion: look.Still}
-	key := fmt.Sprintf("%s:%s:%s:%s:%s:%.0f", look.Key, def.ID, col, look.State, mood, look.Size)
-	return newLiveBotAvatar(def, opts, look.Size, look.FPS, look.Follow, key)
+	// Keep the SVG slot key stable across state/color/size transitions:
+	// SVGWidget.retainSlot resets the slot whenever doc changes and overwrites
+	// the same slot entry instead of stranding prior offload flipbooks.
+	return newLiveBotAvatar(def, opts, look.Size, look.FPS, look.Follow, look.Key)
 }
 
 // with is p with own's bot and colour in place of the ones picked for every

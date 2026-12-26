@@ -1100,7 +1100,7 @@ func railPreview(m *model) (ggui.Widget, *turnRail) {
 	scroll := &widget.ScrollController{}
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
-	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), find)
+	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), nil, find)
 	scrolling.Controller(scroll)
 	return widget.Box(widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()).Fill(skin.Surface0), rail
 }
@@ -1180,6 +1180,9 @@ func sidebarPreview(m *model) {
 		}
 		sessions = append(sessions, &protocol.SessionInfo{Id: r.id + "00000000", NodeId: r.node, Project: r.dir, Repo: r.dir, Owner: owner, Remote: remote,
 			Agent: r.agent, State: protocol.StateRunning, Status: r.status, Branch: r.branch})
+		if r.status != "" {
+			sessions[i].JobProgress = &protocol.JobProgress{Done: uint32(1 + i%4), Total: 4, At: protocol.Time(now)}
+		}
 		titles[r.id+"00000000"] = r.title
 		printed[r.id+"00000000"] = now.Add(-time.Duration(i*i*17) * time.Minute)
 	}

@@ -120,7 +120,7 @@ marks that reorder or hide text.
 
 A block's `icon` names a [bundled icon](../internal/app/gui/iconset/icons),
 or one the plugin ships as `icons/<name>.svg` in its folder, which is used
-over a bundled icon of the same name (revision 99). The file is an SVG with
+over a bundled icon of the same name (revision 100). The file is an SVG with
 a `viewBox`, at most 16 KiB, and is drawn in one colour, the window's own
 for the place, so only its shape counts. It is used wherever the window
 shows the block's icon: its tab, its sidebar entry and its badge. An older

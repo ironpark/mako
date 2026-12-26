@@ -18,6 +18,8 @@ var settingsIndex = []settingsEntry{
 	{Section: "text", Heading: "Layout", Title: "Glow around the current pane", Hint: ""},
 	{Section: "text", Heading: "Layout", Title: "Swap sidebars", Hint: "Sessions on the right, files and Git on the left."},
 	{Section: "text", Heading: "Layout", Title: "Always show scrollbars", Hint: ""},
+	{Section: "text", Heading: "Agent progress", Title: "Fill an agent's row as it works", Hint: "The row in the sidebar fills up as the agent finishes the steps of its job."},
+	{Section: "text", Heading: "Agent progress", Title: "Fill colour", Hint: "Pick one, or type a hex colour such as #6cc08a."},
 	{Section: "chat", Heading: "", Title: "Tool activity", Hint: "The chat menu changes it for one conversation."},
 	{Section: "chat", Heading: "", Title: "Auto-scroll to latest", Hint: "Go to the newest message when you come back to Mako."},
 	{Section: "chat", Heading: "", Title: "Tool images", Hint: "Screenshots and other images show without opening their call."},

@@ -697,7 +697,7 @@ func TestAChatSelectsAsOne(t *testing.T) {
 		{Role: "assistant", Text: "Last reply.", Id: "c"},
 	}, nil))
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), nil)
+		_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), nil, nil)
 		return feed
 	}, ggui.Sz(800, 700))
 	defer p.Close()

@@ -125,7 +125,7 @@ type sidebarState struct {
 
 func newSidebarState(m *model) sidebarState {
 	return sidebarState{
-		kept:           ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal),
+		kept:           m.keptProjects,
 		pinned:         ggui.Map(m.Spaces, func(l spaceList) []string { return l.Pinned }).WithEqual(slices.Equal),
 		pinnedProjects: ggui.Map(m.Spaces, func(l spaceList) []scopeKey { return l.PinnedProjects }).WithEqual(slices.Equal),
 		projectMachine: ggui.Map(m.Prefs, func(p prefs) string { return p.ProjectMachine }),
@@ -766,6 +766,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	}
 	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
+	w = rowProgress(m, id, w)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}

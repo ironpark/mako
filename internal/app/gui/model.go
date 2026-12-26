@@ -190,6 +190,13 @@ type model struct {
 	formulas formulaCache
 	// openChat says the settings open an agent's tab in its chat.
 	openChat ggui.Readable[bool]
+	// botAvatar follows Prefs.BotAvatar so sidebar avatars ignore unrelated
+	// preference writes.
+	botAvatar ggui.Readable[botAvatarPrefs]
+	// keptProjects and allSections memoize Prefs.Projects and groupProjects
+	// across the sidebar, agent list, and per-pane tab bars.
+	keptProjects ggui.Readable[[]keptProject]
+	allSections  *ggui.DerivedValue[[]sessionGroup]
 
 	Forge   forgeState   // the GitHub tab, and the watch on the branch
 	Tunnels *tunnelState // ports of other nodes forwarded here
@@ -286,6 +293,12 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.diffChanges.FileGroups = signal.Derived(m.fileGitGroups).WithEqual(slices.Equal)
 	m.dark = ggui.Derived(func(read ggui.Read) bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
+	m.botAvatar = ggui.Map(m.Prefs, func(p prefs) botAvatarPrefs { return p.BotAvatar })
+	m.keptProjects = ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal)
+	m.allSections = ggui.Derived(func(read ggui.Read) []sessionGroup {
+		l := read.Get(m.Spaces)
+		return groupProjects(m.sessions.list(), m.sessions.nodes(), read.Get(m.keptProjects), l.Projects, l.Names)
+	})
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
 	m.chrome.Scope = ggui.Combine(m.spaceSet, m.chrome.scopes, func(p spaceSet, scopes map[string]scopeKey) sidebarScope {

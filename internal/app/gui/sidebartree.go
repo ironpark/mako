@@ -114,7 +114,7 @@ func (m *model) scopeKeyLocation(cur scopeKey, p spaceSet) (node, dir string, ok
 		node, dir = m.groupLocation(g)
 		return node, dir, node != "" || dir != ""
 	}
-	groups := groupProjects(m.sessions.list(), nodes, signal.Get(m.Prefs).Projects, p.Projects, p.Names)
+	groups := signal.Get(m.allSections)
 	if i := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == cur.Section }); i >= 0 {
 		node, dir = m.groupLocation(groups[i])
 		return node, dir, node != "" || dir != ""
@@ -333,7 +333,13 @@ func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.SessionInfo) []sessionGroup {
 	p := m.spaces()
 	sessions, moving := m.previewMoves(sessions)
-	all := groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
+	var all []sessionGroup
+	live := m.sessions.list()
+	if len(moving) == 0 && sameSessionSlice(sessions, live) {
+		all = signal.Get(m.allSections)
+	} else {
+		all = groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
+	}
 	w := whereaboutsIn(p, all, m.sessions.rememberedParents())
 	for key, space := range moving {
 		if at := spaceIndex(p.Spaces, space); at >= 0 {
@@ -341,6 +347,10 @@ func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.Ses
 		}
 	}
 	return w.groups(i, all)
+}
+
+func sameSessionSlice(a, b []*protocol.SessionInfo) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list

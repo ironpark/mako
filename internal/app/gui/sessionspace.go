@@ -24,6 +24,7 @@ import (
 // them once for many questions.
 type whereabouts struct {
 	set     spaceSet
+	pl      shared.Placement
 	kept    shared.KeptSessions
 	parents shared.SessionParents
 	homes   map[string]int // the space of each section, by its ID
@@ -33,13 +34,19 @@ type whereabouts struct {
 // sections of every session, whose sessions' parents remembered adds those
 // not listed any more to.
 func whereaboutsIn(set spaceSet, groups []sessionGroup, remembered shared.SessionParents) whereabouts {
-	w := whereabouts{set: set, kept: set.placement().Kept(), parents: maps.Clone(remembered), homes: make(map[string]int, len(groups))}
+	pl := set.placement()
+	w := whereabouts{set: set, pl: pl, kept: pl.Kept(), parents: maps.Clone(remembered), homes: make(map[string]int, len(groups))}
 	if w.parents == nil {
 		w.parents = shared.SessionParents{}
 	}
 	for _, g := range groups {
-		w.homes[g.Key], _ = set.placeOf(g.Key, groupOwners(g))
-		maps.Copy(w.parents, shared.ParentsOf(g.Sessions))
+		at, _ := pl.Section(g.Key, groupOwners(g))
+		w.homes[g.Key] = at + 1
+		for _, s := range g.Sessions {
+			if id := s.GetParentSessionId(); id != "" {
+				w.parents[shared.KeyOf(s)] = shared.SessionKey(cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id)
+			}
+		}
 	}
 	return w
 }
@@ -89,8 +96,8 @@ func (w whereabouts) home(s *protocol.SessionInfo) int {
 	if at, ok := w.homes[sec]; ok {
 		return at
 	}
-	at, _ := w.set.placeOf(sec, []string{s.GetOwner()})
-	return at
+	at, _ := w.pl.Section(sec, []string{s.GetOwner()})
+	return at + 1
 }
 
 // groups are the sections of groups space i shows, each with the sessions
@@ -426,15 +433,23 @@ func (m *model) showOpened(o origin, info *protocol.SessionInfo) {
 // back, as its node does, and only the kept one says where it belongs. UI
 // goroutine.
 func (m *model) tidyKeptSessions(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
-	w := m.whereaboutsOf(sessions)
+	kept := m.spacesNow().placement().Kept()
 	missing := m.sessions.keptMissing
-	if len(w.kept) == 0 {
+	if len(kept) == 0 {
 		clear(missing)
 		return
 	}
+	parents := maps.Clone(m.sessions.rememberedParents())
+	if parents == nil {
+		parents = shared.SessionParents{}
+	}
 	listed := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
-		listed[shared.KeyOf(s)] = true
+		key := shared.KeyOf(s)
+		listed[key] = true
+		if id := s.GetParentSessionId(); id != "" {
+			parents[key] = shared.SessionKey(cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id)
+		}
 	}
 	watched := map[string]bool{}
 	gone := func(key string) bool {
@@ -451,24 +466,25 @@ func (m *model) tidyKeptSessions(sessions []*protocol.SessionInfo, live map[stri
 	}
 	edits := map[string]int{} // by session, the space that keeps it from now on, -1 for none
 	for _, s := range sessions {
-		key, parent := shared.KeyOf(s), w.parents[shared.KeyOf(s)]
-		if _, own := w.kept[key]; own || parent == "" || directSSH(s) || !gone(parent) {
+		key := shared.KeyOf(s)
+		parent := parents[key]
+		if _, own := kept[key]; own || parent == "" || directSSH(s) || !gone(parent) {
 			continue
 		}
-		if i, ok := w.kept.Space(parent, w.parents); ok {
+		if i, ok := kept.Space(parent, parents); ok {
 			edits[key] = i
 		}
 	}
 	var awaited []string // the sessions that may come back
 	awaiting := map[string]bool{}
-	for key := range w.parents {
-		near, ok := w.kept.Nearest(key, w.parents)
+	for key := range parents {
+		near, ok := kept.Nearest(key, parents)
 		node, id, _ := shared.SplitLocation(key)
 		if ok && near != key && !listed[key] && !config.IsSSHNodeID(node) && !gone(key) {
 			awaited, awaiting[near] = append(awaited, id), true
 		}
 	}
-	for key := range w.kept {
+	for key := range kept {
 		if gone(key) && !awaiting[key] {
 			edits[key] = -1
 		}

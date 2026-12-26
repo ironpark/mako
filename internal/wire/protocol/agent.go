@@ -36,7 +36,11 @@ func (n *Node) DialAddrs() []string {
 const Revision = RevisionPluginIcons
 
 // RevisionPluginIcons adds PluginInfo.icons, the icons a plugin ships.
-const RevisionPluginIcons = 99
+const RevisionPluginIcons = 100
+
+// RevisionJobProgress adds SessionInfo.job_progress, how far an agent says
+// it is through its job.
+const RevisionJobProgress = 99
 
 // RevisionMoveBusy answers a move refused for something at work with CodeBusy.
 const RevisionMoveBusy = 98

@@ -1957,10 +1957,11 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
 			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
+			row := rowProgress(m, sid, btn)
 			if sid == activeTab {
-				return widget.Box(btn).Fill(skin.SidebarSel).Radius(8)
+				return widget.Box(row).Fill(skin.SidebarSel).Radius(8)
 			}
-			return btn
+			return row
 		}, func(id string, rowKey agentRowKey) ggui.Widget {
 			return launchRow(m, id, rowKey, id == activeTab, keys[id], v.Compact, func(id string) { m.spaceWindowSelectSession(sw, id) })
 		})
@@ -2164,7 +2165,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			var glyph ggui.Widget
 			switch tabKindOf(tid) {
 			case tabKindLaunch:
-				glyph = icon("plus").Size(14).Color(fg)
+				// No icon, as in launchTabFace.
 			case tabKindDoc:
 				glyph = icon(fileIconName(docs[tid].Name())).Size(14).Color(fg)
 			case tabKindDiff:

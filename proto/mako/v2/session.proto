@@ -212,6 +212,20 @@ message SessionInfo {
   // Native OMP queue projection (revision 75), for live RPC sessions only.
   uint32 omp_queue_count = 50;
   uint64 omp_queue_revision = 51;
+  // job_progress is how far the session's agent says it is through its
+  // current job; unset when it told of none, or once the session has ended
+  // or moved to another conversation (revision 99).
+  JobProgress job_progress = 52;
+}
+
+// JobProgress is how much of its job an agent says is done (revision 99).
+message JobProgress {
+  // done is the number of finished steps, never more than total.
+  uint32 done = 1;
+  // total is the number of steps in the job, at least 1.
+  uint32 total = 2;
+  // at is when the agent last told of it.
+  google.protobuf.Timestamp at = 3;
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous

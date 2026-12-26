@@ -302,6 +302,15 @@ func buildAgentToolRegistry() []agentToolSpec {
 				return d.renameOwnSessionFromAgent(peer, in.Name)
 			},
 		),
+		makeAgentTool("agents", "progress", toolReportProgress,
+			"Tell how many steps of your current job are finished; your row in the user's agent list fills to match.",
+			toolSpecOpts{
+				desc: "Tell how many steps of your current job are finished, for a job of 3 or more steps. Your row in the user's agent list fills with green to done/total. Call it with done=0 once you know the steps, after each finished step, and with done equal to total only when the whole job is finished. Count finished steps, never a guess; raise total if the job grows.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in reportProgressArgs) (reportProgressResult, error) {
+				return d.reportAgentProgress(peer, in)
+			},
+		),
 
 		// --- messages ---
 		makeAgentTool("messages", "send", "send_message",

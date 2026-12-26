@@ -472,7 +472,10 @@ func writeRibbons(out *strings.Builder, b Bounds, bodyHex string, seed uint32, c
 	if front {
 		sideName = "front"
 	}
-	fmt.Fprintf(out, `<g id="oba-ribbons-%s">`, sideName)
+	// Isolate each side's ribbons into a single composited motion layer so
+	// svgx.Motion builds one flipbook per side (2 total) instead of one per
+	// individual ribbon path (up to 18 in StateDone).
+	fmt.Fprintf(out, `<g id="oba-ribbons-%s" style="isolation:isolate">`, sideName)
 	for hi, h := range hoops {
 		fmt.Fprintf(out, `<g transform="rotate(%s %s %s)">`, fmtNum(h.rollDeg), fmtNum(cx), fmtNum(cy))
 		for lane := range 3 {

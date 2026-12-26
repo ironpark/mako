@@ -107,6 +107,11 @@ func textSettings(m *model) ggui.Widget {
 			prefSwitch(m, T("Always show scrollbars"), "",
 				func(p *prefs) *bool { return &p.AlwaysShowScrollbars }),
 		)),
+		section(T("Agent progress"), card(
+			prefSwitch(m, T("Fill an agent's row as it works"), T("The row in the sidebar fills up as the agent finishes the steps of its job."),
+				func(p *prefs) *bool { return &p.AgentProgress }),
+			row(T("Fill colour"), T("Pick one, or type a hex colour such as #6cc08a."), progressColorPicker(m)),
+		)),
 	)
 }
 

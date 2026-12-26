@@ -176,11 +176,15 @@ func groupSessions(sessions []*protocol.SessionInfo, nodes []*protocol.Node, pro
 		groups[i].Owner, groups[i].Remote = g.Sessions[0].GetOwner(), g.Sessions[0].GetRemote()
 	}
 	for _, r := range projects {
-		if r.Path == "" || present[dirKey(r.Node, r.Path)] {
+		if r.Path == "" {
 			continue
 		}
-		present[dirKey(r.Node, r.Path)] = true
-		groups = append(groups, sessionGroup{Key: dirKey(r.Node, r.Path), NodeID: r.Node, Project: r.Path, Owner: r.Owner, Remote: r.Remote})
+		dk := dirKey(r.Node, r.Path)
+		if present[dk] {
+			continue
+		}
+		present[dk] = true
+		groups = append(groups, sessionGroup{Key: dk, NodeID: r.Node, Project: r.Path, Owner: r.Owner, Remote: r.Remote})
 	}
 	groups = byRemote(groups, nodes)
 	sort.SliceStable(groups, func(a, b int) bool {
@@ -195,19 +199,25 @@ func groupSessions(sessions []*protocol.SessionInfo, nodes []*protocol.Node, pro
 // Roots.
 func byRemote(groups []sessionGroup, nodes []*protocol.Node) []sessionGroup {
 	self := selfNode(nodes)
-	var out []sessionGroup
-	index := map[string]int{}
+	out := make([]sessionGroup, 0, len(groups))
+	var index map[string]int
 	for _, g := range groups {
 		root := fileRoot{Node: g.NodeID, Path: g.Project}
-		i, ok := index[g.Remote]
-		if g.Remote == "" || !ok {
+		if g.Remote == "" {
 			g.Roots = []fileRoot{root}
-			if g.Remote != "" {
-				// A repository's section is keyed by it, so its key stays
-				// as its clones come and go.
-				g.Key = implicitKey(g.NodeID, g.Project, g.Remote)
-				index[g.Remote] = len(out)
+			out = append(out, g)
+			continue
+		}
+		i, ok := index[g.Remote]
+		if !ok {
+			if index == nil {
+				index = make(map[string]int, len(groups))
 			}
+			g.Roots = []fileRoot{root}
+			// A repository's section is keyed by it, so its key stays
+			// as its clones come and go.
+			g.Key = implicitKey(g.NodeID, g.Project, g.Remote)
+			index[g.Remote] = len(out)
 			out = append(out, g)
 			continue
 		}
@@ -262,8 +272,11 @@ func byOwner(groups []sessionGroup) []ownerSection {
 // bucket groups sessions by the node and project key gives them, in the
 // order each first appears.
 func bucket(sessions []*protocol.SessionInfo, key func(*protocol.SessionInfo) (string, string)) []sessionGroup {
-	var groups []sessionGroup
-	index := map[string]int{}
+	if len(sessions) == 0 {
+		return nil
+	}
+	groups := make([]sessionGroup, 0, min(len(sessions), 16))
+	index := make(map[string]int, min(len(sessions), 16))
 	for _, s := range sessions {
 		node, project := key(s)
 		k := dirKey(node, project)

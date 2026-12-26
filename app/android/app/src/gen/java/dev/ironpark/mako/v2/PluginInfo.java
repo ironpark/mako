@@ -1965,7 +1965,7 @@ public  final class PluginInfo extends
   /**
    * <pre>
    * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 99).
+   * name, by name; a name not here is a bundled icon's (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -1988,7 +1988,7 @@ public  final class PluginInfo extends
   /**
    * <pre>
    * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 99).
+   * name, by name; a name not here is a bundled icon's (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -2002,7 +2002,7 @@ public  final class PluginInfo extends
   /**
    * <pre>
    * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 99).
+   * name, by name; a name not here is a bundled icon's (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -2023,7 +2023,7 @@ java.lang.String defaultValue) {
   /**
    * <pre>
    * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 99).
+   * name, by name; a name not here is a bundled icon's (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -2044,7 +2044,7 @@ java.lang.String defaultValue) {
   /**
    * <pre>
    * icons are the SVG documents the plugin ships for the icons its blocks
-   * name, by name; a name not here is a bundled icon's (revision 99).
+   * name, by name; a name not here is a bundled icon's (revision 100).
    * </pre>
    *
    * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4150,7 +4150,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4171,7 +4171,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4195,7 +4195,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4208,7 +4208,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4228,7 +4228,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4248,7 +4248,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
@@ -4265,7 +4265,7 @@ java.lang.String defaultValue) {
     /**
      * <pre>
      * icons are the SVG documents the plugin ships for the icons its blocks
-     * name, by name; a name not here is a bundled icon's (revision 99).
+     * name, by name; a name not here is a bundled icon's (revision 100).
      * </pre>
      *
      * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
