@@ -2,7 +2,6 @@ package gui
 
 import (
 	"cmp"
-	"fmt"
 	"image/color"
 	"math"
 	"strings"
@@ -242,12 +241,13 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) 
 	if agent == "" || agent == "shell" {
 		return fallback()
 	}
+	unread := ggui.Map(m.sessions.Unread, func(u map[string]bool) bool { return u[id] })
 	return ggui.Reactive(func() ggui.Widget {
-		cfg := signal.Get(m.Prefs).BotAvatar
+		cfg := signal.Get(m.botAvatar)
 		if !cfg.Enabled {
 			return fallback()
 		}
-		m.sessions.unread()
+		_ = signal.Get(unread)
 		return widget.Box(widget.Center(drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{
 			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + id,
 		}))).Size(size, size)
@@ -387,7 +387,7 @@ func botAvatarSettings(m *model) ggui.Widget {
 			State: st,
 			Mood:  md,
 		}
-		av := newLiveBotAvatar(def, opts, 96, 30, true, fmt.Sprintf("settings-avatar:%s:%s:%s:%s", def.ID, col, st, md))
+		av := newLiveBotAvatar(def, opts, 96, 30, true, "settings-avatar")
 
 		stateBtns := make([]ggui.Widget, 0, len(botavatar.AllStates))
 		for _, s := range botavatar.AllStates {

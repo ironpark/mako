@@ -323,18 +323,20 @@ type dockFrame struct {
 
 func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.size = ggui.MeasureWidget(f.child, c, env)
-	if f.ring == nil {
-		f.ring = &svgSized{build: func(w, h float64, env ggui.Env) string { return breathingEdge(w, h, f.radius, env) }}
-	}
 	if signal.Peek(f.working) {
+		if f.ring == nil {
+			f.ring = &svgSized{build: func(w, h float64, env ggui.Env) string { return breathingEdge(w, h, f.radius, env) }}
+		}
 		f.ring.Layout(ggui.Tight(f.size), env)
+	} else if f.ring != nil && (f.ring.svg != nil || f.ring.src != "") {
+		f.ring.src, f.ring.svg = "", nil
 	}
 	return f.size
 }
 
 func (f *dockFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(f.child, r)
-	if signal.Get(f.working) {
+	if signal.Get(f.working) && f.ring != nil {
 		dst.Paint(surface.Widget(f.ring), r)
 	}
 }
@@ -396,7 +398,9 @@ func (s *svgSized) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if src := s.build(size.W, size.H, env); src != s.src || s.svg == nil {
 		s.src, s.svg = src, nil
 		if doc, err := widget.ParseSVG([]byte(src)); err == nil {
-			s.svg = widget.SVG(doc).Size(size.W, size.H).Key(src)
+			// Use s as a stable slot key so resizing overwrites the previous
+			// offload buffer instead of stranding an entry per SVG XML string.
+			s.svg = widget.SVG(doc).Size(size.W, size.H).Key(s)
 		}
 	}
 	if s.svg == nil {

@@ -737,6 +737,8 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	marks := ggui.Derived(func(read ggui.Read) map[string]string {
 		return m.fileGitMarks(read.Get(m.diffChanges.FileGroups), read.Get(m.diffChanges.Groups))
 	}).WithEqual(maps.Equal)
+	const rowH = 26.0
+	hits := &fileTreeHits{rowH: rowH}
 	tree := ui.Tree(roots, func(it fileItem) string { return it.Key }, children,
 		func(item ggui.Readable[fileItem]) ggui.Widget {
 			it := signal.Peek(item)
@@ -762,11 +764,11 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 			// folders). Remote-node rows carry an in-app pathDrag because their
 			// paths do not exist on this machine's disk.
 			drag := fileRowDrag(m, row, it)
-			return fileMenu(m, drag, it)
+			return hits.wrapRow(drag, it)
 		}).
 		RowName(func(it fileItem) string { return it.Name }).
 		// A folder says it is open by its icon, and opens on a press.
-		RowHeight(26).Indent(14).Chevrons(false).
+		RowHeight(rowH).Height(fileTreeVirtualHeight).Indent(14).Chevrons(false).
 		BindExpanded(m.files.Open).
 		OnToggle(func(it fileItem, open bool) {
 			if open {
@@ -797,7 +799,7 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	// Files dropped below the folders go into the project, from the
 	// desktop and from the tab; a right click there makes or pastes there.
 	root := dirItem(r.Node, r.Path)
-	var list ggui.Widget = widget.Pointer(skin.Scroll(widget.Padding(tree, 4, 4))).OnDrop(func(ev ggui.DropEvent) {
+	var list ggui.Widget = widget.Pointer(widget.Padding(hits.wrapTree(tree), 4, 4)).OnDrop(func(ev ggui.DropEvent) {
 		paths := ev.Paths()
 		if m.onThisMachine(r.Node) {
 			paths = filterLocalDropPaths(paths, r.Path)
@@ -805,7 +807,10 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 		m.copyInto(r.Node, r.Path, paths)
 	})
 	list = widget.DropZone(list, func(d widget.Dropped[pathDrag]) { m.dropInto(d.Value, root) })
-	list = ui.ContextMenuFunc(list, func() []ui.MenuEntry {
+	list = ui.ContextMenuAt(hits.wrapScope(list), func(localAt ggui.Point) []ui.MenuEntry {
+		if it, ok := hits.rowAt(localAt); ok {
+			return fileMenuItems(m, it)
+		}
 		return append(folderItems(m, root, m.askFile), ui.MenuSeparator(), ui.MenuItem(T("Refresh"), signal.Action(m.refreshFiles)))
 	}).Name(T("File actions"))
 	if !withHeader {

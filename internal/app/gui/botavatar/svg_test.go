@@ -208,3 +208,30 @@ func TestFiniteAvatarStopsWakingWindowAfterSpan(t *testing.T) {
 		}
 	}
 }
+
+func TestRibbonStatesCollapseIntoTwoFlipbookLayers(t *testing.T) {
+	def, ok := Lookup("cat")
+	if !ok {
+		t.Fatal("missing cat avatar")
+	}
+	for _, st := range []State{StateWorking, StateDone} {
+		src := RenderAnimatedSVG(def, Options{State: st, Color: "#ff6a1a", Seed: 42})
+		doc, err := svgx.Parse(strings.NewReader(src))
+		if err != nil {
+			t.Fatalf("svgx.Parse(%s): %v", st, err)
+		}
+		m, err := doc.Motion(0, nil)
+		if err != nil {
+			t.Fatalf("doc.Motion(%s): %v", st, err)
+		}
+		flipLayers := 0
+		for _, l := range m.Layers() {
+			if l.Frames {
+				flipLayers++
+			}
+		}
+		if flipLayers != 2 {
+			t.Errorf("state=%s: motion flipbook layers = %d, want 2 (back + front ribbons)", st, flipLayers)
+		}
+	}
+}

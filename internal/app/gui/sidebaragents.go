@@ -125,7 +125,7 @@ type sidebarState struct {
 
 func newSidebarState(m *model) sidebarState {
 	return sidebarState{
-		kept:           ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal),
+		kept:           m.keptProjects,
 		pinned:         ggui.Map(m.Spaces, func(l spaceList) []string { return l.Pinned }).WithEqual(slices.Equal),
 		pinnedProjects: ggui.Map(m.Spaces, func(l spaceList) []scopeKey { return l.PinnedProjects }).WithEqual(slices.Equal),
 		projectMachine: ggui.Map(m.Prefs, func(p prefs) string { return p.ProjectMachine }),
