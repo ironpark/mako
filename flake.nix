@@ -68,7 +68,7 @@
             ];
           };
 
-          vendorHash = "sha256-W3lFGkOXXP43DyzTwF4hvj5p9bxZfaCBrvr3x9UbgwQ=";
+          vendorHash = "sha256-c8HLAPV23Z2wbXFnm0iUEdss7njEGj87gEvJTJM3Z7I=";
 
           subPackages = [
             "cmd/mako"
