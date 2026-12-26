@@ -193,6 +193,78 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 	}
 }
 
+// Dropped on a project with no agents, a new session is listed under that
+// project's heading, where the tree has it, as an agent moved there is. One
+// not dragged anywhere stays where it was.
+func TestNewSessionDroppedOnEmptyProjectIsListedInIt(t *testing.T) {
+	const ant, cat = "ant000000", "cat000000"
+	useEnglish(t)
+	m := newShortcutsTestModel(t)
+	sessions := slotSessions("ant", "cat")
+	sessions[0].Project, sessions[1].Project = "/w/a", "/w/c"
+	signal.Set(m.sessions.Sessions, sessions)
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "n1", Path: "/w/b"}}}
+		p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortManual, agentGroupFolder, true
+		return p
+	})
+	p := newShortcutsProbe(t, m)
+	id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/c"})
+	other, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/c"})
+	m.setScope(scopeKey{})
+	for range 3 {
+		p.Frame()
+	}
+	groups := func() (keys []string, rows [][]string) {
+		signal.Untrack(func() bool {
+			st := newSidebarState(m)
+			v := signal.Get(st.view)
+			i := m.spaces().Space
+			launches := m.spaceLaunches(i, v.Filter)
+			list := m.withLaunchGroups(m.listAgents(st, i, v), launches)
+			for _, g := range list.groups {
+				keys = append(keys, g.Key)
+			}
+			rows = m.groupedRows(list, launches)
+			return true
+		})
+		return keys, rows
+	}
+	if keys, _ := groups(); len(keys) != 2 {
+		t.Fatalf("at first the groups are %q", keys)
+	}
+	row, ok := p.Semantics().Find(ggui.RoleButton, "b")
+	if !ok {
+		t.Fatalf("no project b:\n%s", p.Semantics().String())
+	}
+	dragRow(t, p, sidebarRowAt(t, p, "New session"), row.Rect.Origin.Add(ggui.Pt(row.Rect.Size.W/2, row.Rect.Size.H/2)))
+	m.setScope(scopeKey{})
+	for range 3 {
+		p.Frame()
+	}
+	if got := signal.Peek(l.Form).Project; got != "/w/b" {
+		t.Fatalf("it is to start in %s", got)
+	}
+	keys, rows := groups()
+	if len(keys) != 3 || len(rows) != 4 || !slices.Equal(rows[1], []string{id}) {
+		t.Fatalf("the groups are %q with the rows %q, want %s in the second", keys, rows, id)
+	}
+	if got, want := signal.Untrack(m.slotTabs), []string{ant, id, cat, other}; !slices.Equal(got, want) {
+		t.Fatalf("the rows are %q, want %q", got, want)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleText, "b"); !ok { // the tree's is a button
+		t.Fatalf("no heading b among the agents:\n%s", p.Semantics().String())
+	}
+
+	// Back to a project with agents, the empty one's heading goes.
+	dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat"))
+	m.setScope(scopeKey{})
+	p.Frame()
+	if keys, _ := groups(); len(keys) != 2 || signal.Peek(l.Form).Project != "/w/c" {
+		t.Fatalf("moved on to %s, the groups are %q", signal.Peek(l.Form).Project, keys)
+	}
+}
+
 // Dropped on a pane of another project's tabs, a new session has one tab
 // still, so that closing it leaves none.
 func TestNewSessionDraggedToPaneHasOneTab(t *testing.T) {
