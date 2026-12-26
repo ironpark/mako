@@ -220,12 +220,22 @@ message SessionInfo {
 
 // JobProgress is how much of its job an agent says is done (revision 99).
 message JobProgress {
-  // done is the number of finished steps, never more than total.
+  // done is the number of finished steps, never more than total; with a
+  // total of 100, the percentage done.
   uint32 done = 1;
   // total is the number of steps in the job, at least 1.
   uint32 total = 2;
   // at is when the agent last told of it.
   google.protobuf.Timestamp at = 3;
+  // left_ms is how much more work the job was expected to take at at: by the
+  // agent's own estimate, or by its pace so far. 0 while there is neither,
+  // and once it is done. Relative, as worked_ms is, so peers need no common
+  // clock (revision 101).
+  int64 left_ms = 4;
+  // worked_ms is how long the agent has been at work since at, not counting
+  // when it waited or was idle, in whole minutes, so that a session at work
+  // reads the same between them (revision 101).
+  int64 worked_ms = 5;
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous

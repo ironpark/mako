@@ -1032,12 +1032,22 @@ func (x *SessionInfo) GetJobProgress() *JobProgress {
 // JobProgress is how much of its job an agent says is done (revision 99).
 type JobProgress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// done is the number of finished steps, never more than total.
+	// done is the number of finished steps, never more than total; with a
+	// total of 100, the percentage done.
 	Done uint32 `protobuf:"varint,1,opt,name=done,proto3" json:"done,omitempty"`
 	// total is the number of steps in the job, at least 1.
 	Total uint32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	// at is when the agent last told of it.
-	At            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	At *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	// left_ms is how much more work the job was expected to take at at: by the
+	// agent's own estimate, or by its pace so far. 0 while there is neither,
+	// and once it is done. Relative, as worked_ms is, so peers need no common
+	// clock (revision 101).
+	LeftMs int64 `protobuf:"varint,4,opt,name=left_ms,json=leftMs,proto3" json:"left_ms,omitempty"`
+	// worked_ms is how long the agent has been at work since at, not counting
+	// when it waited or was idle, in whole minutes, so that a session at work
+	// reads the same between them (revision 101).
+	WorkedMs      int64 `protobuf:"varint,5,opt,name=worked_ms,json=workedMs,proto3" json:"worked_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1091,6 +1101,20 @@ func (x *JobProgress) GetAt() *timestamppb.Timestamp {
 		return x.At
 	}
 	return nil
+}
+
+func (x *JobProgress) GetLeftMs() int64 {
+	if x != nil {
+		return x.LeftMs
+	}
+	return 0
+}
+
+func (x *JobProgress) GetWorkedMs() int64 {
+	if x != nil {
+		return x.WorkedMs
+	}
+	return 0
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous
@@ -6228,11 +6252,13 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x12omp_queue_revision\x183 \x01(\x04R\x10ompQueueRevision\x127\n" +
 	"\fjob_progress\x184 \x01(\v2\x14.mako.v2.JobProgressR\vjobProgressB\f\n" +
 	"\n" +
-	"_exit_code\"c\n" +
+	"_exit_code\"\x99\x01\n" +
 	"\vJobProgress\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\rR\x04done\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\rR\x05total\x12*\n" +
-	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"A\n" +
+	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x17\n" +
+	"\aleft_ms\x18\x04 \x01(\x03R\x06leftMs\x12\x1b\n" +
+	"\tworked_ms\x18\x05 \x01(\x03R\bworkedMs\"A\n" +
 	"\x13WorktreeSetupStatus\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\"\xf4\x01\n" +

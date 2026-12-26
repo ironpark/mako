@@ -228,6 +228,11 @@ type Session struct {
 	progTracker           osc7501.Tracker         // guarded by mu
 	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
 	jobProgress           *protocol.JobProgress   // how far the agent says its job is, guarded by mu
+	jobStart              time.Duration           // workedLocked when it began that job, guarded by mu
+	jobStartShare         float64                 // how much of it was done then, guarded by mu
+	jobTold               time.Duration           // workedLocked when it last told of it, guarded by mu
+	worked                time.Duration           // how long it was at work, up to workSince, guarded by mu
+	workSince             time.Time               // since when it is at work, zero when not, guarded by mu
 	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
 	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
@@ -623,7 +628,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		Goal:             s.goalLocked(),
 		FastMode:         s.state != protocol.StateExited && s.fastMode,
 		ProgramStatus:    proto.CloneOf(s.pub.programStatus),
-		JobProgress:      proto.CloneOf(s.jobProgress),
+		JobProgress:      s.jobProgressLocked(time.Now()),
 	}
 }
 
@@ -790,16 +795,62 @@ func (s *Session) ClearGoal() {
 	s.changedLocked()
 }
 
+// maxJobLeft is the longest a job is expected to take by its pace.
+const maxJobLeft = 7 * 24 * time.Hour
+
 // ReportJobProgress records that the agent finished done of its job's total
-// steps, as of at, and notifies listeners.
-func (s *Session) ReportJobProgress(done, total uint32, at time.Time) {
+// steps, as of at, and notifies listeners. left is how long the agent expects
+// the rest to take, 0 when it does not say: then its pace so far tells. A
+// report of nothing done begins a job, as a new request does.
+func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == protocol.StateExited {
 		return
 	}
-	s.jobProgress = &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(at)}
+	prev, share := s.jobProgress, float64(done)/float64(total)
+	s.jobTold = s.workedLocked(at)
+	if prev == nil || done == 0 || done < prev.GetDone() || prev.GetDone() >= prev.GetTotal() {
+		s.jobStart, s.jobStartShare = s.jobTold, share // another job
+	}
+	p := &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(at)}
+	if done < total {
+		if left <= 0 {
+			left = s.jobPaceLocked(share)
+		}
+		p.LeftMs = left.Milliseconds()
+	}
+	s.jobProgress = p
 	s.changedLocked()
+}
+
+// jobProgressLocked is the progress Info reports, with the work since as of now.
+func (s *Session) jobProgressLocked(now time.Time) *protocol.JobProgress {
+	p := proto.CloneOf(s.jobProgress)
+	if p.GetLeftMs() > 0 {
+		p.WorkedMs = (s.workedLocked(now) - s.jobTold).Truncate(time.Minute).Milliseconds()
+	}
+	return p
+}
+
+// workedLocked is how long the agent has been at work in all as of now,
+// leaving out when it waited on the user or was idle.
+func (s *Session) workedLocked(now time.Time) time.Duration {
+	if s.workSince.IsZero() {
+		return s.worked
+	}
+	return s.worked + max(now.Sub(s.workSince), 0)
+}
+
+// jobPaceLocked is how much more work the rest of the job takes at the pace
+// it went from its first report to its last, at share of it done, 0 when
+// that tells nothing.
+func (s *Session) jobPaceLocked(share float64) time.Duration {
+	went, took := share-s.jobStartShare, s.jobTold-s.jobStart
+	if went <= 0 || took <= 0 {
+		return 0
+	}
+	return min(time.Duration(float64(took)/went*(1-share)), maxJobLeft)
 }
 
 // goalLocked is the goal Info reports: none once the session has ended.

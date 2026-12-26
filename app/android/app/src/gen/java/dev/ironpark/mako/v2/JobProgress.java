@@ -25,7 +25,8 @@ public  final class JobProgress extends
   private int done_;
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -37,7 +38,8 @@ public  final class JobProgress extends
   }
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -49,7 +51,8 @@ public  final class JobProgress extends
   }
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -164,6 +167,97 @@ public  final class JobProgress extends
     bitField0_ = (bitField0_ & ~0x00000001);
   }
 
+  public static final int LEFT_MS_FIELD_NUMBER = 4;
+  private long leftMs_;
+  /**
+   * <pre>
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
+   * </pre>
+   *
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   * @return The leftMs.
+   */
+  @java.lang.Override
+  public long getLeftMs() {
+    return leftMs_;
+  }
+  /**
+   * <pre>
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
+   * </pre>
+   *
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   * @param value The leftMs to set.
+   */
+  private void setLeftMs(long value) {
+    
+    leftMs_ = value;
+  }
+  /**
+   * <pre>
+   * left_ms is how much more work the job was expected to take at at: by the
+   * agent's own estimate, or by its pace so far. 0 while there is neither,
+   * and once it is done. Relative, as worked_ms is, so peers need no common
+   * clock (revision 101).
+   * </pre>
+   *
+   * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+   */
+  private void clearLeftMs() {
+
+    leftMs_ = 0L;
+  }
+
+  public static final int WORKED_MS_FIELD_NUMBER = 5;
+  private long workedMs_;
+  /**
+   * <pre>
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
+   * </pre>
+   *
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   * @return The workedMs.
+   */
+  @java.lang.Override
+  public long getWorkedMs() {
+    return workedMs_;
+  }
+  /**
+   * <pre>
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
+   * </pre>
+   *
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   * @param value The workedMs to set.
+   */
+  private void setWorkedMs(long value) {
+    
+    workedMs_ = value;
+  }
+  /**
+   * <pre>
+   * worked_ms is how long the agent has been at work since at, not counting
+   * when it waited or was idle, in whole minutes, so that a session at work
+   * reads the same between them (revision 101).
+   * </pre>
+   *
+   * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+   */
+  private void clearWorkedMs() {
+
+    workedMs_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.JobProgress parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -267,7 +361,8 @@ public  final class JobProgress extends
 
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -279,7 +374,8 @@ public  final class JobProgress extends
     }
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -293,7 +389,8 @@ public  final class JobProgress extends
     }
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -416,6 +513,101 @@ public  final class JobProgress extends
       return this;
     }
 
+    /**
+     * <pre>
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
+     * </pre>
+     *
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @return The leftMs.
+     */
+    @java.lang.Override
+    public long getLeftMs() {
+      return instance.getLeftMs();
+    }
+    /**
+     * <pre>
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
+     * </pre>
+     *
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @param value The leftMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLeftMs(long value) {
+      copyOnWrite();
+      instance.setLeftMs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * left_ms is how much more work the job was expected to take at at: by the
+     * agent's own estimate, or by its pace so far. 0 while there is neither,
+     * and once it is done. Relative, as worked_ms is, so peers need no common
+     * clock (revision 101).
+     * </pre>
+     *
+     * <code>int64 left_ms = 4 [json_name = "leftMs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLeftMs() {
+      copyOnWrite();
+      instance.clearLeftMs();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
+     * </pre>
+     *
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @return The workedMs.
+     */
+    @java.lang.Override
+    public long getWorkedMs() {
+      return instance.getWorkedMs();
+    }
+    /**
+     * <pre>
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
+     * </pre>
+     *
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @param value The workedMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setWorkedMs(long value) {
+      copyOnWrite();
+      instance.setWorkedMs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worked_ms is how long the agent has been at work since at, not counting
+     * when it waited or was idle, in whole minutes, so that a session at work
+     * reads the same between them (revision 101).
+     * </pre>
+     *
+     * <code>int64 worked_ms = 5 [json_name = "workedMs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearWorkedMs() {
+      copyOnWrite();
+      instance.clearWorkedMs();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.JobProgress)
   }
   @java.lang.Override
@@ -436,10 +628,12 @@ public  final class JobProgress extends
             "done_",
             "total_",
             "at_",
+            "leftMs_",
+            "workedMs_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0001\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
-              "\u0003\u1009\u0000";
+              "\u0000\u0005\u0000\u0001\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
+              "\u0003\u1009\u0000\u0004\u0002\u0005\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

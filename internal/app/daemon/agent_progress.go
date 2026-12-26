@@ -14,9 +14,14 @@ const toolReportProgress = "report_progress"
 // maxProgressSteps is the most steps a job is told in.
 const maxProgressSteps = 1000
 
+// maxProgressMinutes is the longest a job is said to take yet: a week.
+const maxProgressMinutes = 7 * 24 * 60
+
 type reportProgressArgs struct {
 	Done  int `json:"done" jsonschema:"Steps finished so far, 0 when starting. Never more than total."`
-	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000."`
+	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000. Use 100 to give done as a percentage."`
+	// MinutesLeft is 0 when the agent gives no estimate.
+	MinutesLeft float64 `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
 }
 
 // UnmarshalJSON requires explicit non-null integer done and total fields so
@@ -26,6 +31,8 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Done  *int `json:"done"`
 		Total *int `json:"total"`
+		// Without an estimate, omitted or null, the pace tells.
+		MinutesLeft float64 `json:"minutes_left"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -38,7 +45,7 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 	if raw.Total == nil {
 		return errors.New("total is required")
 	}
-	a.Done, a.Total = *raw.Done, *raw.Total
+	a.Done, a.Total, a.MinutesLeft = *raw.Done, *raw.Total, raw.MinutesLeft
 	return nil
 }
 
@@ -59,6 +66,9 @@ func (d *Daemon) reportAgentProgress(peer *agentPeer, in reportProgressArgs) (re
 	if in.Done < 0 || in.Done > in.Total {
 		return reportProgressResult{}, errors.New("done must be 0 to total")
 	}
-	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Now())
-	return reportProgressResult(in), nil
+	if !(in.MinutesLeft >= 0 && in.MinutesLeft <= maxProgressMinutes) {
+		return reportProgressResult{}, fmt.Errorf("minutes_left must be 0 to %d", maxProgressMinutes)
+	}
+	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now())
+	return reportProgressResult{Done: in.Done, Total: in.Total}, nil
 }
