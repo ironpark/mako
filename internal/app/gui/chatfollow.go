@@ -126,7 +126,7 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	k.moving, k.end = false, k.scroll.MaxOffset()
 	if short <= 0.5 {
-		k.lastTrackpad = false
+		k.lastTrackpad, k.wheel = false, false
 		if k.find != nil && k.find.pending == nil {
 			k.find.pinned = false
 		}
