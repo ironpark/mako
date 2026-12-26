@@ -122,6 +122,60 @@ func TestChatScrolledBack(t *testing.T) {
 	}
 }
 
+// A nudge up, as a finger resting on a trackpad gives, does not leave the
+// latest: less than a row, the feed goes back to its last line by itself;
+// more, it stays where it was put, and goes there as more comes in.
+func TestNudgeStaysAtTheLatest(t *testing.T) {
+	for _, px := range []float64{1, 30, 100} {
+		c := newFollowedChat(t, 1)
+		scroll := &widget.ScrollController{}
+		p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+		settleChat(p)
+		p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, px))
+		settleChat(p)
+		want := px
+		if px < followSnap {
+			want = 0
+		}
+		if d := behind(scroll); d < want-0.5 || d > want+0.5 {
+			t.Errorf("nudged %.0f with nothing new: %.1f from the end", px, d)
+		}
+		for range 3 {
+			c.grow(2)
+			settleChat(p)
+			if d := behind(scroll); d > 0.5 {
+				t.Errorf("nudged %.0f: %.1f short of the latest", px, d)
+			}
+		}
+		p.Close()
+	}
+}
+
+// Scrolling up slowly as the agent writes gets away from the latest, and
+// stays where it got to.
+func TestSlowScrollLeavesTheLatest(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	scroll := &widget.ScrollController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	from := scroll.Offset()
+	for range 50 {
+		p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, 4))
+		c.grow(1)
+		p.Step(20 * time.Millisecond)
+	}
+	if up := from - scroll.Offset(); up < 190 {
+		t.Fatalf("scrolled up 200, moved %.0f", up)
+	}
+	at := scroll.Offset()
+	c.grow(6)
+	settleChat(p)
+	if d := scroll.Offset() - at; d < -0.5 || d > 0.5 {
+		t.Fatalf("moved %.1f after scrolling away", d)
+	}
+}
+
 // Coming back to the window takes a chat scrolled back to its latest
 // message with the setting on, and leaves it with the setting off.
 func TestReturnToLatestSetting(t *testing.T) {

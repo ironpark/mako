@@ -2,6 +2,7 @@ package gui
 
 import (
 	"math"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -10,30 +11,49 @@ import (
 )
 
 // latestKeeper is what a chat's feed scrolls, and keeps a reader who is at
-// the latest message there. The scroll's own FollowEnd loses them in two
+// the latest message there. The scroll's own FollowEnd loses them in three
 // ways: turns above the window that turn out shorter than estimated move it
-// up by more than the feed's end moved, and a feed that grows while it is
-// scrolled to its end leaves it at where the end was.
+// up by more than the feed's end moved, a feed that grows while it is
+// scrolled to its end leaves it at where the end was, and the least nudge
+// of a trackpad, a pixel up, counts as having left.
 type latestKeeper struct {
 	child  ggui.Widget
 	scroll *widget.ScrollController
 	find   *chatFinder // may be nil; what it goes to is not to be left for the latest
-	// atLatest is whether the reader was at the end before a layout since
-	// the last paint.
-	atLatest bool
+	// back is how far the reader is from the latest by their own scrolling,
+	// without what came below them since. Nearer than toLatestFar they are
+	// still reading the latest.
+	back float64
+	// offset is the scroll's at the last paint, and painted that no layout
+	// ran since: what moved it by the next one is the reader, or a jump.
+	offset  float64
+	painted bool
+	shown   bool      // painted at all, so back is known
+	movedAt time.Time // when they last moved
 	// moving is whether an animated scroll is under way, and end the
 	// feed's end before it began.
 	moving bool
 	end    float64
 }
 
-func (k *latestKeeper) short() bool { return k.scroll.Offset() < k.scroll.MaxOffset()-0.5 }
+// followPause is how long a reader near the latest has stopped scrolling
+// before they are taken back to it, so that a scroll away is not fought.
+const followPause = 250 * time.Millisecond
 
-// Layout runs inside the scroll's, whose offset and extent are still those
-// of the layout before.
+// followSnap is how near the latest a reader is taken back to it with
+// nothing new below: about a row, which would stay cut off at the feed's
+// foot for as long as the agent is at a long call.
+const followSnap = 48
+
+// Layout runs inside the scroll's, whose offset is still the one the reader
+// left it at.
 func (k *latestKeeper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	if k.scroll.MaxOffset() > 0 && !k.scroll.Animating() && !k.short() {
-		k.atLatest = true
+	if k.painted {
+		k.painted = false
+		if by := k.scroll.Offset() - k.offset; by != 0 {
+			k.back = max(k.back-by, 0)
+			k.movedAt = ggui.FrameTime()
+		}
 	}
 	return ggui.MeasureWidget(k.child, c, env)
 }
@@ -43,18 +63,36 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !dst.TakesInput() {
 		return
 	}
+	k.offset, k.painted = k.scroll.Offset(), true
+	short := k.scroll.MaxOffset() - k.offset
+	if !k.shown || k.back >= toLatestFar || short < k.back {
+		k.shown, k.back = true, short
+	}
 	if k.scroll.Animating() {
-		k.moving, k.atLatest = true, false
+		k.moving = true
 		return
 	}
-	keep := k.atLatest || k.moving && k.scroll.Offset() >= k.end-0.5
-	k.moving, k.atLatest, k.end = false, false, k.scroll.MaxOffset()
-	if !keep || !k.short() || k.find != nil && k.find.pending != nil {
+	if k.moving && k.offset >= k.end-0.5 {
+		k.back = 0
+	}
+	k.moving, k.end = false, k.scroll.MaxOffset()
+	grown := short > k.back+0.5
+	if short <= 0.5 || !grown && short >= followSnap || k.back >= toLatestFar || k.find != nil && k.find.pending != nil {
+		return
+	}
+	if until := k.movedAt.Add(followPause); k.back > 0 && ggui.FrameTime().Before(until) {
+		ggui.WakeAt(until)
 		return
 	}
 	// After the paint, which has the offset it began with.
 	if host, ok := ggui.LookupHost(); ok {
-		host.Post(func() { k.scroll.JumpTo(math.Inf(1)) })
+		host.Post(func() {
+			if grown {
+				k.scroll.JumpTo(math.Inf(1))
+			} else {
+				k.scroll.ScrollTo(math.Inf(1))
+			}
+		})
 	}
 }
 
