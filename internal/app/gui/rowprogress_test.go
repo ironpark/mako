@@ -39,6 +39,52 @@ func TestJobShare(t *testing.T) {
 	}
 }
 
+// With an expected end, the fill creeps on between reports and the row says
+// how long is left, while the agent works.
+func TestATimedJobGoesOnBetweenReports(t *testing.T) {
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s := &protocol.SessionInfo{State: protocol.StateRunning, Status: protocol.AgentWorking,
+		JobProgress: &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(at), Due: protocol.Time(at.Add(10 * time.Minute))}}
+	last := jobShare(s, at)
+	if last != 0.25 {
+		t.Fatalf("at the report the share is %v, want 0.25", last)
+	}
+	for _, after := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 10 * time.Minute, time.Hour, 5 * time.Hour} {
+		got := jobShare(s, at.Add(after))
+		if got < last || got == 0.25 || got >= 1 {
+			t.Fatalf("after %v the share is %v, was %v", after, got, last)
+		}
+		last = got
+	}
+	for after, want := range map[time.Duration]string{0: "~10m left", 90 * time.Second: "~9m left", 570 * time.Second: "<1m left", 11 * time.Minute: "overdue", -80 * time.Minute: "~1h 30m left"} {
+		if got := jobLeft(s, at.Add(after)); got != want {
+			t.Errorf("after %v: %q, want %q", after, got, want)
+		}
+	}
+	s.Status = protocol.AgentWaiting
+	if jobShare(s, at.Add(time.Minute)) != 0.25 || jobLeft(s, at) != "" {
+		t.Error("the job of an agent that waits goes on")
+	}
+	s.Status, s.JobProgress.Done = protocol.AgentWorking, 4
+	if jobShare(s, at.Add(time.Minute)) != 1 || jobLeft(s, at) != "" {
+		t.Error("a finished job is still timed")
+	}
+}
+
+// A timed fill is drawn again by itself, without anything else to paint for.
+func TestATimedRowFillWakesTheWindow(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	timed := true
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return surface.Widget(&rowFill{child: widget.EmptyBox().Size(200, 40), id: "a", fill: rowFillColor(""), share: func() float64 { return 0.2 }, timed: func() bool { return timed }})
+	}, ggui.Sz(200, 40))
+	defer p.Close()
+	if fr := p.Step(16 * time.Millisecond); fr.Wake.IsZero() {
+		t.Fatal("a timed fill asks for no later frame")
+	}
+}
+
 // The fill grows to what the agent tells next, goes on growing as its row is
 // rebuilt meanwhile, and asks for no more frames once there.
 func TestTheRowFillGrowsAsItsRowIsRebuilt(t *testing.T) {

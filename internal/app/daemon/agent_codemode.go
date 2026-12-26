@@ -303,9 +303,9 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 		makeAgentTool("agents", "progress", toolReportProgress,
-			"Tell how many steps of your current job are finished; your row in the user's agent list fills to match.",
+			"Tell how far your current job is and how long the rest will take; your row in the user's agent list shows both.",
 			toolSpecOpts{
-				desc: "Tell how many steps of your current job are finished, for a job of 3 or more steps. Your row in the user's agent list fills with green to done/total. Call it with done=0 once you know the steps, after each finished step, and with done equal to total only when the whole job is finished. Count finished steps, never a guess; raise total if the job grows.",
+				desc: "Tell how far your current job is, for any job longer than about a minute. Your row in the user's agent list fills to done/total and counts down minutes_left. Call it with done=0 as you start on each new request, after each finished step, before anything slow, and with done equal to total only when the whole job is finished. Count steps, or give a percentage with total=100. Give minutes_left every time, as your honest estimate; correct it as you learn more, and raise total if the job grows.",
 			},
 			func(_ context.Context, d *Daemon, peer *agentPeer, in reportProgressArgs) (reportProgressResult, error) {
 				return d.reportAgentProgress(peer, in)

@@ -314,7 +314,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	if d.sessionAutoNameEnabled(peer.id) && !d.sessionHasCustomUserName(peer.id) {
 		autoNameHint = fmt.Sprintf(" Automatic session naming is enabled for this session: once your task is clear, you can call %s with a concise task title (3-6 words) to name or refine your session title (user-assigned names are preserved automatically).", renameTool)
 	}
-	progressHint := fmt.Sprintf(" When a job has 3 or more steps, keep your row in the user's agent list filling up: call %s with done=0 once you know the steps, after each finished step, and with done equal to total only when the whole job is finished. Count finished steps, never a guess; raise total if the job grows. Do not mention it in replies.", progressTool)
+	progressHint := fmt.Sprintf(" For any job longer than about a minute, keep your row in the user's agent list live: call %s with done=0 as you start on each new request, after each finished step, before anything slow, and with done equal to total only when the whole job is finished. Count steps, or give a percentage with total=100, and give minutes_left, your honest estimate, every time; raise total if the job grows. Do not mention it in replies.", progressTool)
 	parentLabel := peer.parent
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))

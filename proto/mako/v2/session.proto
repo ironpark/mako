@@ -220,12 +220,17 @@ message SessionInfo {
 
 // JobProgress is how much of its job an agent says is done (revision 99).
 message JobProgress {
-  // done is the number of finished steps, never more than total.
+  // done is the number of finished steps, never more than total; with a
+  // total of 100, the percentage done.
   uint32 done = 1;
   // total is the number of steps in the job, at least 1.
   uint32 total = 2;
   // at is when the agent last told of it.
   google.protobuf.Timestamp at = 3;
+  // due is when the job is expected to be done: by the agent's own estimate,
+  // or by its pace so far. Unset while there is neither, and once it is done
+  // (revision 100).
+  google.protobuf.Timestamp due = 4;
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous

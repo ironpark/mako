@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image/color"
+	"math"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -24,13 +25,18 @@ const (
 	fullRowFor    = 30 * time.Minute
 	staleRowAfter = 12 * time.Hour
 
-	// The one motion is a short glide as a step is told of: nothing moves,
-	// and no frame is drawn, between steps.
+	// The motion is a short glide to each new share: as a step is told of,
+	// and every rowCreepEvery while a job is expected to end at a known time.
 	rowFillDuration = 250 * time.Millisecond
 	rowFillRadius   = 8
 	// The fill is a quiet tint under the row's text, and ends in a soft edge.
 	rowFillOpacity = 0.16
 	rowFillEdge    = 36
+
+	// rowCreep is how much of the rest the fill may cover before the agent
+	// tells of more, and rowCreepEvery how often it is drawn further.
+	rowCreep      = 0.9
+	rowCreepEvery = 2 * time.Second
 )
 
 var (
@@ -49,10 +55,44 @@ func jobShare(s *protocol.SessionInfo, now time.Time) float64 {
 		return 0
 	}
 	share := min(float64(p.GetDone())/float64(p.GetTotal()), 1)
-	if now.Sub(protocol.TimeOf(p.GetAt())) > pick(share == 1, fullRowFor, staleRowAfter) {
+	at := protocol.TimeOf(p.GetAt())
+	if now.Sub(at) > pick(share == 1, fullRowFor, staleRowAfter) {
 		return 0
 	}
+	// Between reports it goes on toward the end the agent expects, ever
+	// slower, so that it neither stands still nor says done before the agent.
+	if left := protocol.TimeOf(p.GetDue()).Sub(at); jobTimed(s) && left > 0 && now.After(at) {
+		share += (1 - share) * rowCreep * (1 - math.Exp(-float64(now.Sub(at))/float64(left)))
+	}
 	return share
+}
+
+// jobTimed reports whether s's agent is at a job that is expected to end at
+// a known time.
+func jobTimed(s *protocol.SessionInfo) bool {
+	p := s.GetJobProgress()
+	return p.GetDue() != nil && p.GetDone() < p.GetTotal() && s.GetState() == protocol.StateRunning && protocol.AtWork(s.GetStatus())
+}
+
+// jobLeft says how long the rest of s's job is expected to take as of now,
+// "" when nothing tells.
+func jobLeft(s *protocol.SessionInfo, now time.Time) string {
+	if !jobTimed(s) || now.Sub(protocol.TimeOf(s.GetJobProgress().GetAt())) > staleRowAfter {
+		return ""
+	}
+	left := protocol.TimeOf(s.GetJobProgress().GetDue()).Sub(now)
+	switch minutes := int(math.Ceil(left.Minutes())); {
+	case left <= 0:
+		return T("overdue")
+	case left < time.Minute:
+		return T("<1m left")
+	case minutes < 60:
+		return Tf("~%dm left", minutes)
+	case minutes < 24*60:
+		return Tf("~%dh %dm left", minutes/60, minutes%60)
+	default:
+		return Tf("~%dd left", int(math.Ceil(left.Hours()/24)))
+	}
 }
 
 // rowProgress fills what is behind child, session id's row.
@@ -66,7 +106,13 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	m.sessions.minute()
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() float64 {
 		s, _ := m.session(id)
+		if jobTimed(s) {
+			return jobShare(s, time.Now())
+		}
 		return jobShare(s, m.sessions.peekMinute())
+	}, timed: func() bool {
+		s, _ := m.session(id)
+		return jobTimed(s)
 	}})
 }
 
@@ -123,6 +169,7 @@ type rowFill struct {
 	id     string
 	fill   color.Color
 	share  func() float64
+	timed  func() bool // the share grows with time; nil for never
 	tint   color.Color // fill in the theme of the window, let through
 	clear  color.Color // the same, let through whole, for the edge to end in
 	motion time.Duration
@@ -138,6 +185,9 @@ func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if f.timed != nil && f.timed() {
+		ggui.WakeAt(ggui.FrameTime().Add(rowCreepEvery))
+	}
 	share := dst.Ease(ggui.Anchor{ID: rowFillID{f.id}}, rowFillSlot, f.share(), f.motion)
 	if f.painted != nil {
 		f.painted(share)

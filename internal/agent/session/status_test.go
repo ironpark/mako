@@ -577,13 +577,13 @@ func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
 	s := &Session{state: protocol.StateRunning}
 	done := func() uint32 { return s.Info().GetJobProgress().GetDone() }
 	s.ReportStatus(protocol.AgentWorking, 10)
-	s.ReportJobProgress(2, 3, time.Now())
+	s.ReportJobProgress(2, 3, 0, time.Now())
 	s.ReportStatus(protocol.AgentDone, 20)
 	s.ReportStatus(protocol.AgentWorking, 30)
 	if done() != 2 {
 		t.Fatalf("an unfinished job's progress = %d, want 2", done())
 	}
-	s.ReportJobProgress(3, 3, time.Now())
+	s.ReportJobProgress(3, 3, 0, time.Now())
 	s.ReportStatus(protocol.AgentWorking, 40)
 	s.ReportStatus(protocol.AgentDone, 50)
 	if done() != 3 {
@@ -592,5 +592,36 @@ func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
 	s.ReportStatus(protocol.AgentWorking, 60)
 	if p := s.Info().GetJobProgress(); p != nil {
 		t.Fatalf("a finished job's progress outlived its turn: %v", p)
+	}
+}
+
+// A job's end is expected when its agent says, or else at its pace so far,
+// counted anew for the next job.
+func TestAJobsEndIsExpected(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	left := func(done, total uint32, said, after time.Duration) time.Duration {
+		at := start.Add(after)
+		s.ReportJobProgress(done, total, said, at)
+		if due := s.Info().GetJobProgress().GetDue(); due != nil {
+			return protocol.TimeOf(due).Sub(at).Round(time.Second)
+		}
+		return 0
+	}
+	for i, c := range []struct {
+		done, total       uint32
+		said, after, want time.Duration
+	}{
+		{0, 4, 0, 0, 0},
+		{0, 4, 8 * time.Minute, time.Second, 8 * time.Minute},
+		{1, 4, 0, 2 * time.Minute, 6 * time.Minute},
+		{2, 4, time.Minute, 4 * time.Minute, time.Minute},
+		{4, 4, time.Minute, 5 * time.Minute, 0},
+		{0, 2, 0, time.Hour, 0},
+		{1, 2, 0, time.Hour + time.Minute, time.Minute},
+	} {
+		if got := left(c.done, c.total, c.said, c.after); got != c.want {
+			t.Errorf("report %d: %v left, want %v", i, got, c.want)
+		}
 	}
 }

@@ -228,6 +228,8 @@ type Session struct {
 	progTracker           osc7501.Tracker         // guarded by mu
 	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
 	jobProgress           *protocol.JobProgress   // how far the agent says its job is, guarded by mu
+	jobStart              time.Time               // when it first told of that job, guarded by mu
+	jobStartShare         float64                 // how much of it was done then, guarded by mu
 	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
 	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
@@ -790,16 +792,43 @@ func (s *Session) ClearGoal() {
 	s.changedLocked()
 }
 
+// maxJobLeft is the longest a job is expected to take by its pace.
+const maxJobLeft = 7 * 24 * time.Hour
+
 // ReportJobProgress records that the agent finished done of its job's total
-// steps, as of at, and notifies listeners.
-func (s *Session) ReportJobProgress(done, total uint32, at time.Time) {
+// steps, as of at, and notifies listeners. left is how long the agent expects
+// the rest to take, 0 when it does not say: then its pace so far tells.
+func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == protocol.StateExited {
 		return
 	}
-	s.jobProgress = &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(at)}
+	prev := s.jobProgress
+	if prev == nil || done < prev.GetDone() || prev.GetDone() >= prev.GetTotal() {
+		s.jobStart, s.jobStartShare = at, float64(done)/float64(total) // another job
+	}
+	p := &protocol.JobProgress{Done: done, Total: total, At: protocol.Time(at)}
+	if done < total {
+		if left <= 0 {
+			left = s.jobPaceLocked(float64(done)/float64(total), at)
+		}
+		if left > 0 {
+			p.Due = protocol.Time(at.Add(left))
+		}
+	}
+	s.jobProgress = p
 	s.changedLocked()
+}
+
+// jobPaceLocked is how long the rest of the job takes at the pace it went
+// from its first report to share of it done at at, 0 when that tells nothing.
+func (s *Session) jobPaceLocked(share float64, at time.Time) time.Duration {
+	went, took := share-s.jobStartShare, at.Sub(s.jobStart)
+	if went <= 0 || took <= 0 {
+		return 0
+	}
+	return min(time.Duration(float64(took)/went*(1-share)), maxJobLeft)
 }
 
 // goalLocked is the goal Info reports: none once the session has ended.

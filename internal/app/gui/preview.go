@@ -1181,7 +1181,7 @@ func sidebarPreview(m *model) {
 		sessions = append(sessions, &protocol.SessionInfo{Id: r.id + "00000000", NodeId: r.node, Project: r.dir, Repo: r.dir, Owner: owner, Remote: remote,
 			Agent: r.agent, State: protocol.StateRunning, Status: r.status, Branch: r.branch})
 		if r.status != "" {
-			sessions[i].JobProgress = &protocol.JobProgress{Done: uint32(1 + i%4), Total: 4, At: protocol.Time(now)}
+			sessions[i].JobProgress = &protocol.JobProgress{Done: uint32(1 + i%4), Total: 4, At: protocol.Time(now), Due: protocol.Time(now.Add(time.Duration(4+i*9) * time.Minute))}
 		}
 		titles[r.id+"00000000"] = r.title
 		printed[r.id+"00000000"] = now.Add(-time.Duration(i*i*17) * time.Minute)

@@ -25,7 +25,8 @@ public  final class JobProgress extends
   private int done_;
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -37,7 +38,8 @@ public  final class JobProgress extends
   }
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -49,7 +51,8 @@ public  final class JobProgress extends
   }
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -164,6 +167,83 @@ public  final class JobProgress extends
     bitField0_ = (bitField0_ & ~0x00000001);
   }
 
+  public static final int DUE_FIELD_NUMBER = 4;
+  private com.google.protobuf.Timestamp due_;
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDue() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Timestamp getDue() {
+    return due_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : due_;
+  }
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   */
+  private void setDue(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    due_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeDue(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    if (due_ != null &&
+        due_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
+      due_ =
+        com.google.protobuf.Timestamp.newBuilder(due_).mergeFrom(value).buildPartial();
+    } else {
+      due_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   */
+  private void clearDue() {
+    due_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
   public static dev.ironpark.mako.v2.JobProgress parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -267,7 +347,8 @@ public  final class JobProgress extends
 
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -279,7 +360,8 @@ public  final class JobProgress extends
     }
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -293,7 +375,8 @@ public  final class JobProgress extends
     }
     /**
      * <pre>
-     * done is the number of finished steps, never more than total.
+     * done is the number of finished steps, never more than total; with a
+     * total of 100, the percentage done.
      * </pre>
      *
      * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -416,6 +499,89 @@ public  final class JobProgress extends
       return this;
     }
 
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDue() {
+      return instance.hasDue();
+    }
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    @java.lang.Override
+    public com.google.protobuf.Timestamp getDue() {
+      return instance.getDue();
+    }
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    public Builder setDue(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.setDue(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    public Builder setDue(
+        com.google.protobuf.Timestamp.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDue(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    public Builder mergeDue(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.mergeDue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * due is when the job is expected to be done: by the agent's own estimate,
+     * or by its pace so far. Unset while there is neither, and once it is done
+     * (revision 100).
+     * </pre>
+     *
+     * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+     */
+    public Builder clearDue() {  copyOnWrite();
+      instance.clearDue();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.JobProgress)
   }
   @java.lang.Override
@@ -436,10 +602,11 @@ public  final class JobProgress extends
             "done_",
             "total_",
             "at_",
+            "due_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0001\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
-              "\u0003\u1009\u0000";
+              "\u0000\u0004\u0000\u0001\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u000b\u0002\u000b" +
+              "\u0003\u1009\u0000\u0004\u1009\u0001";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -12,7 +12,8 @@ public interface JobProgressOrBuilder extends
 
   /**
    * <pre>
-   * done is the number of finished steps, never more than total.
+   * done is the number of finished steps, never more than total; with a
+   * total of 100, the percentage done.
    * </pre>
    *
    * <code>uint32 done = 1 [json_name = "done"];</code>
@@ -48,4 +49,27 @@ public interface JobProgressOrBuilder extends
    * @return The at.
    */
   com.google.protobuf.Timestamp getAt();
+
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * @return Whether the due field is set.
+   */
+  boolean hasDue();
+  /**
+   * <pre>
+   * due is when the job is expected to be done: by the agent's own estimate,
+   * or by its pace so far. Unset while there is neither, and once it is done
+   * (revision 100).
+   * </pre>
+   *
+   * <code>.google.protobuf.Timestamp due = 4 [json_name = "due"];</code>
+   * @return The due.
+   */
+  com.google.protobuf.Timestamp getDue();
 }

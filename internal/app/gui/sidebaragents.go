@@ -698,7 +698,7 @@ func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protoco
 }
 
 // agentRow is a session in the agents list: its agent's icon, its title
-// and when it last said something, and under them where it is, its ID and
+// and when it last said something, or how long its job is to take yet, and under them where it is, its ID and
 // its branch, or in a compact row, after the title, the first of where it
 // is and its machine, if not this one. rowKey is its identity, and
 // key the shortcut that goes to it, "" for none. Its dot is at the end, and
@@ -727,6 +727,12 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	}
 	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
+		signal.Get(m.sessions.Sessions) // a report moves the end at once
+		if now, ok := m.session(id); ok {
+			if left := jobLeft(now, time.Now()); left != "" {
+				return widget.Text(left).Size(11).Color(skin.Muted).NoWrap()
+			}
+		}
 		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {
 			return widget.EmptyBox()

@@ -1032,12 +1032,17 @@ func (x *SessionInfo) GetJobProgress() *JobProgress {
 // JobProgress is how much of its job an agent says is done (revision 99).
 type JobProgress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// done is the number of finished steps, never more than total.
+	// done is the number of finished steps, never more than total; with a
+	// total of 100, the percentage done.
 	Done uint32 `protobuf:"varint,1,opt,name=done,proto3" json:"done,omitempty"`
 	// total is the number of steps in the job, at least 1.
 	Total uint32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	// at is when the agent last told of it.
-	At            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	At *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	// due is when the job is expected to be done: by the agent's own estimate,
+	// or by its pace so far. Unset while there is neither, and once it is done
+	// (revision 100).
+	Due           *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=due,proto3" json:"due,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1089,6 +1094,13 @@ func (x *JobProgress) GetTotal() uint32 {
 func (x *JobProgress) GetAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.At
+	}
+	return nil
+}
+
+func (x *JobProgress) GetDue() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Due
 	}
 	return nil
 }
@@ -6228,11 +6240,12 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x12omp_queue_revision\x183 \x01(\x04R\x10ompQueueRevision\x127\n" +
 	"\fjob_progress\x184 \x01(\v2\x14.mako.v2.JobProgressR\vjobProgressB\f\n" +
 	"\n" +
-	"_exit_code\"c\n" +
+	"_exit_code\"\x91\x01\n" +
 	"\vJobProgress\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\rR\x04done\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\rR\x05total\x12*\n" +
-	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"A\n" +
+	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12,\n" +
+	"\x03due\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x03due\"A\n" +
 	"\x13WorktreeSetupStatus\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\"\xf4\x01\n" +
@@ -6802,39 +6815,40 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	8,  // 16: mako.v2.SessionInfo.program_status:type_name -> mako.v2.ProgramStatus
 	6,  // 17: mako.v2.SessionInfo.job_progress:type_name -> mako.v2.JobProgress
 	70, // 18: mako.v2.JobProgress.at:type_name -> google.protobuf.Timestamp
-	70, // 19: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
-	70, // 20: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	70, // 21: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
-	46, // 22: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
-	70, // 23: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
-	20, // 24: mako.v2.Approval.questions:type_name -> mako.v2.Question
-	19, // 25: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
-	71, // 26: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
-	21, // 27: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
-	22, // 28: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
-	20, // 29: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
-	22, // 30: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
-	0,  // 31: mako.v2.Send.submit_mode:type_name -> mako.v2.SubmitMode
-	38, // 32: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
-	39, // 33: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
-	8,  // 34: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
-	44, // 35: mako.v2.Commands.commands:type_name -> mako.v2.Command
-	46, // 36: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
-	5,  // 37: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
-	56, // 38: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
-	58, // 39: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
-	5,  // 40: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
-	5,  // 41: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
-	56, // 42: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
-	70, // 43: mako.v2.WorktreeLeftover.created_at:type_name -> google.protobuf.Timestamp
-	70, // 44: mako.v2.WorktreeLeftover.updated_at:type_name -> google.protobuf.Timestamp
-	64, // 45: mako.v2.WorktreeLeftovers.leftovers:type_name -> mako.v2.WorktreeLeftover
-	5,  // 46: mako.v2.ResolveWorktreeLeftoverResult.session:type_name -> mako.v2.SessionInfo
-	47, // [47:47] is the sub-list for method output_type
-	47, // [47:47] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	70, // 19: mako.v2.JobProgress.due:type_name -> google.protobuf.Timestamp
+	70, // 20: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
+	70, // 21: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	70, // 22: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	46, // 23: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
+	70, // 24: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	20, // 25: mako.v2.Approval.questions:type_name -> mako.v2.Question
+	19, // 26: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
+	71, // 27: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
+	21, // 28: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
+	22, // 29: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
+	20, // 30: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
+	22, // 31: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
+	0,  // 32: mako.v2.Send.submit_mode:type_name -> mako.v2.SubmitMode
+	38, // 33: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
+	39, // 34: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
+	8,  // 35: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
+	44, // 36: mako.v2.Commands.commands:type_name -> mako.v2.Command
+	46, // 37: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
+	5,  // 38: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
+	56, // 39: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
+	58, // 40: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
+	5,  // 41: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
+	5,  // 42: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
+	56, // 43: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
+	70, // 44: mako.v2.WorktreeLeftover.created_at:type_name -> google.protobuf.Timestamp
+	70, // 45: mako.v2.WorktreeLeftover.updated_at:type_name -> google.protobuf.Timestamp
+	64, // 46: mako.v2.WorktreeLeftovers.leftovers:type_name -> mako.v2.WorktreeLeftover
+	5,  // 47: mako.v2.ResolveWorktreeLeftoverResult.session:type_name -> mako.v2.SessionInfo
+	48, // [48:48] is the sub-list for method output_type
+	48, // [48:48] is the sub-list for method input_type
+	48, // [48:48] is the sub-list for extension type_name
+	48, // [48:48] is the sub-list for extension extendee
+	0,  // [0:48] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
