@@ -5,6 +5,8 @@ import (
 	"context"
 	"maps"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -344,7 +347,43 @@ func localLocationOf(self, nodeID, project, repo, remote string, defs []project,
 
 // groupName is how a section is named and sorted: its project's name, or
 // its folder's.
-func groupName(g sessionGroup) string { return cmp.Or(g.Name, projectName(g.Project)) }
+func groupName(g sessionGroup) string {
+	if g.Name == "" && g.Def == nil && isHome(g.Project) {
+		return T("No project")
+	}
+	return cmp.Or(g.Name, projectName(g.Project))
+}
+
+// isHome reports whether dir is the home folder, where a chat works that is in
+// no project: "" is any node's.
+func isHome(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	return err == nil && home != "" && filepath.Clean(dir) == filepath.Clean(home)
+}
+
+// noProject is the section of the chats on this machine that are in no
+// project, false if its home folder is not known.
+func (m *model) noProject(node string) (sessionGroup, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" || !m.onThisMachine(node) {
+		return sessionGroup{}, false
+	}
+	home = filepath.Clean(home)
+	return sessionGroup{Key: dirKey(node, home), NodeID: node, Project: home}, true
+}
+
+// leavesProject is the section session id goes to when taken out of its
+// project, false if it is in none or cannot be.
+func (m *model) leavesProject(id string) (sessionGroup, bool) {
+	s, ok := m.session(id)
+	if !ok || s.GetAgent() == agentspec.ShellName || isHome(s.GetProject()) {
+		return sessionGroup{}, false
+	}
+	return m.noProject(s.GetNodeId())
+}
 
 // multiRoot reports whether a section is a project of several folders,
 // whose sessions say which they are in.

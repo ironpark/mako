@@ -354,6 +354,9 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) *ui.Cont
 			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func(ggui.UI) { m.resumeSession(id) }).Disabled(resuming))
 		}
 		items = append(items, ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }), ui.MenuItem(pin, func(ggui.UI) { m.togglePin(id) }))
+		if g, ok := m.leavesProject(id); ok {
+			items = append(items, ui.MenuItem(T("Take out of project"), func(ggui.UI) { m.moveSession(id, g) }))
+		}
 		if ok, _ := m.canPromoteToWorktree(id); ok {
 			items = append(items, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktree(id) }))
 		}

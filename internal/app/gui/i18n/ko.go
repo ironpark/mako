@@ -1643,7 +1643,6 @@ var catalogKo = gguii18n.Catalog{
 		"Plugin message":                         "플러그인 메시지",
 		"Window event":                           "창 이벤트",
 		"Meta prompt":                            "메타 프롬프트",
-		"Home folder":                            "홈 폴더",
 		"Ask the agent anything. Enter to start": "에이전트에게 요청하세요. Enter로 시작",
 		"First prompt":                           "첫 프롬프트",
 		"What should we work on?":                "무엇을 할까요?",
@@ -1821,6 +1820,7 @@ var catalogKo = gguii18n.Catalog{
 		// Plugin scopes
 		"No space":                          "스페이스 없음",
 		"No project":                        "프로젝트 없음",
+		"Take out of project":               "프로젝트에서 빼기",
 		"No session":                        "세션 없음",
 		"Block scope: %s":                   "블록 범위: %s",
 		"Block scope: %s (pinned)":          "블록 범위: %s (고정됨)",
