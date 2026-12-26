@@ -269,6 +269,28 @@ func byOwner(groups []sessionGroup) []ownerSection {
 	return out
 }
 
+// inTreeOrder is groups as the project tree lists them: the projects pinned,
+// in the order of pins, then the rest under their owners.
+func inTreeOrder(groups []sessionGroup, pins []scopeKey) []sessionGroup {
+	out := make([]sessionGroup, 0, len(groups))
+	for _, k := range pins {
+		if i := slices.IndexFunc(groups, func(g sessionGroup) bool { return k == scopeKey{Section: g.Key} }); i >= 0 {
+			out = append(out, groups[i])
+		}
+	}
+	rest := slices.DeleteFunc(slices.Clone(groups), func(g sessionGroup) bool {
+		return slices.Contains(pins, scopeKey{Section: g.Key})
+	})
+	owners := byOwner(rest)
+	if owners == nil {
+		return append(out, rest...)
+	}
+	for _, o := range owners {
+		out = append(out, o.Groups...)
+	}
+	return out
+}
+
 // bucket groups sessions by the node and project key gives them, in the
 // order each first appears.
 func bucket(sessions []*protocol.SessionInfo, key func(*protocol.SessionInfo) (string, string)) []sessionGroup {

@@ -73,6 +73,37 @@ func TestAgentsListedByScopeStatusAndGroup(t *testing.T) {
 	}
 }
 
+// By project, the agents' groups come as the project tree lists the projects:
+// those pinned first, then by owner, those of none last.
+func TestAgentsGroupedInTheOrderOfTheTree(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	run := func(id, dir, owner string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "here", Project: dir, Owner: owner, Agent: "claude", State: protocol.StateRunning}
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		run("loose", "/w/Alone", ""),
+		run("zed", "/w/app", "github.com/zed"),
+		run("acme", "/w/server", "github.com/acme"),
+		run("pin", "/w/tools", "github.com/zed"),
+	})
+	st := newSidebarState(m)
+	order := func(pins ...scopeKey) []string {
+		signal.Update(m.Spaces, func(l spaceList) spaceList { l.PinnedProjects = pins; return l })
+		return m.listAgents(st, 0, agentView{Group: agentGroupFolder}).ids()
+	}
+	if got := order(); !slices.Equal(got, []string{"acme", "zed", "pin", "loose"}) {
+		t.Fatalf("by owner: %v", got)
+	}
+	if got := order(scopeKey{Section: dirKey("here", "/w/tools")}, scopeKey{Section: dirKey("here", "/w/Alone")}); !slices.Equal(got, []string{"pin", "loose", "acme", "zed"}) {
+		t.Fatalf("with two pinned: %v", got)
+	}
+	// A pin of a folder shows the folder alone at the top.
+	if got := order(scopeKey{Section: dirKey("here", "/w/tools"), Root: "r"}); !slices.Equal(got, []string{"acme", "zed", "pin", "loose"}) {
+		t.Fatalf("with a folder pinned: %v", got)
+	}
+}
+
 // A section's look is drawn from its ID, one of the shapes in a colour,
 // the same each time, until one is picked; one picked that is not offered
 // falls back to the drawn one.

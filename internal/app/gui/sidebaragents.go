@@ -183,12 +183,13 @@ func (l agentList) ids() []string {
 
 // listAgents lists the agents of space i as v has them.
 func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
-	return m.listAgentsOf(st, i, m.scopeIn(i), v, m.sessions.list(), nil)
+	return m.listAgentsOf(st, i, m.scopeIn(i), signal.Get(st.pinnedProjects), v, m.sessions.list(), nil)
 }
 
-// listAgentsOf is listAgents of sessions, folds among them, scoped to scope.
-func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
-	groups := m.spaceSectionsOf(st, i, sessions)
+// listAgentsOf is listAgents of sessions, folds among them, scoped to scope,
+// beside a project tree with pins at its top.
+func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
+	groups := inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins)
 	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
@@ -202,7 +203,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView
 	if l.by == agentGroupFolder && l.section != nil && !multi {
 		l.by = agentGroupNone
 	}
-	pins := signal.Get(st.pinned)
+	pinnedSessions := signal.Get(st.pinned)
 	var pinned, rest []*protocol.SessionInfo
 	sectionOf := map[string]int{}
 	for gi, g := range groups {
@@ -222,7 +223,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView
 				continue
 			}
 			switch {
-			case slices.Contains(pins, s.GetId()):
+			case slices.Contains(pinnedSessions, s.GetId()):
 				pinned = append(pinned, s)
 			case in:
 				rest = append(rest, s)
@@ -274,7 +275,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, v agentView
 		order[j].Sessions = append(order[j].Sessions, s)
 	}
 	// The folders in the project's order, then any in none of them; the
-	// projects by name; the machines this one first, then by name; the
+	// projects as the tree lists them; the machines this one first, then by name; the
 	// statuses waiting first.
 	nodes := m.sessions.nodes()
 	rank := func(g agentGroup) (int, string) {
@@ -348,7 +349,7 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		folds := read.Get(m.sessions.Folds)
-		return m.listAgentsOf(st, i, m.scopeIn(i), read.Get(st.view), withFolding(m.sessions.list(), folds), folds)
+		return m.listAgentsOf(st, i, m.scopeIn(i), read.Get(st.pinnedProjects), read.Get(st.view), withFolding(m.sessions.list(), folds), folds)
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
 	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
