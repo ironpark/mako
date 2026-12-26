@@ -25,6 +25,7 @@ receive these tools.
 | `watch_agent` | `session_id`, optional `until` (`turn` or `output`), `text` | Registers a non-blocking one-shot notification for another agent in the project: Mako pushes a note into your session when its turn ends (`until=turn`, default), when its terminal prints `text` (`until=output`, this node only), or early if it waits on the user or exits. Returns immediately (`watch_id` or `already_matched: true`). |
 | `read_agent` | `session_id`, optional `turns` (0 to 20, default 3), optional `from_turn`, `to_turn` (1-based inclusive) | Reads an agent session of this project (including your own session ID after a mid-session handoff), on this node or another: its session state, handoff history, and latest conversation turns or an explicit 1-based range of earlier turns across prior handoff segments. Read-only and instant; see [Reading another agent](#reading-another-agent). |
 | `stop_agent` | `session_id` | Terminates and removes a session you spawned directly (locally or on another node of this project), including a child whose process has already exited. |
+| `report_progress` | `done`, `total` | Tells how many steps of your own job are finished. Your row in the desktop window's agent list fills with green to `done`/`total`, until the job is long done, your conversation changes or the session ends (revision 99). |
 
 The MCP client may prefix tool names with the server name. The server's
 initialization instructions identify your session and parent. A spawned

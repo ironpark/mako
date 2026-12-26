@@ -766,6 +766,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	}
 	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
+	w = rowProgress(m, id, w)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}
