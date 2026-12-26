@@ -505,7 +505,7 @@ func workspaceHeader(m *model) ggui.Widget {
 			ui.MenuItem(T("Detach tab"), func(ggui.UI) { m.closeTab(id) }),
 			ui.MenuItem(T("Show details"), signal.Action(m.chrome.showDetails)),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKill(id) }),
+			m.deleteItem(m.focusedWindow, id),
 		)
 		return widget.Row(append(row,
 			iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,

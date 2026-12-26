@@ -86,6 +86,7 @@ var catalogKo = gguii18n.Catalog{
 		"Kill this session?": "이 세션을 종료할까요?",
 		"The program is stopped on its node. Its output is lost.": "노드에서 프로그램이 중지되고, 출력은 사라집니다.",
 		"Kill session":           "세션 종료",
+		"Delete chat":            "채팅 삭제",
 		"Stop the daemon?":       "데몬을 중지할까요?",
 		"The daemon is stopped.": "데몬이 중지되었습니다.",
 		"By default, sessions keep running and reconnect when the daemon starts again. You can also close all running sessions on this node.": "기본적으로 세션은 계속 실행되며 데몬을 다시 시작하면 자동으로 연결됩니다. 이 노드에서 실행 중인 모든 세션을 함께 종료할 수도 있습니다.",

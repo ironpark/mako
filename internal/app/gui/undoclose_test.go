@@ -619,3 +619,30 @@ func TestUndoKeepsSeparateRootsOfSameRepository(t *testing.T) {
 		})
 	}
 }
+
+// Deleting a chat takes it off the list without asking, and the notice's Undo
+// brings back that chat, not the one closed last. One at work is asked about.
+func TestDeleteChatCanBeUndone(t *testing.T) {
+	m, p, _ := undoCloseRig(t, "s1", "s2", "s3")
+	signal.Set(m.Prefs, func() prefs { v := signal.Peek(m.Prefs); v.ConfirmKill = true; return v }())
+	listed := func(id string) bool { _, ok := m.session(id); return ok }
+	m.deleteChat("", "s1")
+	c := m.sessions.closed[len(m.sessions.closed)-1]
+	m.deleteChat("", "s2")
+	probeUntil(t, p, "the chats to go", func() bool { return !listed("s1") && !listed("s2") })
+	if title := signal.Peek(m.overlays.Confirmation).Title; title != "" {
+		t.Fatalf("asked %q", title)
+	}
+	m.undoClosed(c)
+	probeUntil(t, p, "s1 back", func() bool { return listed("s1") })
+	m.undoClosed(c)
+	if listed("s2") || len(m.sessions.closed) != 1 {
+		t.Fatalf("s2 listed %v, %d to bring back", listed("s2"), len(m.sessions.closed))
+	}
+
+	m.editSession("s3", func(s *protocol.SessionInfo) { s.Agent, s.Status = "claude", protocol.AgentWorking })
+	m.deleteChat("", "s3")
+	if title := signal.Peek(m.overlays.Confirmation).Title; title != T("Kill this session?") || !listed("s3") {
+		t.Fatalf("one at work: asked %q, listed %v", title, listed("s3"))
+	}
+}

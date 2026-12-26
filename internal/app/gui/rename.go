@@ -369,6 +369,6 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) *ui.Cont
 		if teams := teamItems(m, id); len(teams) > 0 {
 			items = append(append(items, ui.MenuSeparator()), teams...)
 		}
-		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKill(id) }))
+		return append(items, ui.MenuSeparator(), m.deleteItem(m.focusedWindow, id))
 	}).Name(Tf("%s actions", label))
 }

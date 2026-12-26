@@ -127,6 +127,21 @@ func (m *model) reopenClosedSession() {
 		return
 	}
 	m.sessions.undoKey.reopening = true
+	m.bringBackClosed(c)
+}
+
+// undoClosed brings back c, unless it is back already.
+func (m *model) undoClosed(c *closedSession) {
+	i := slices.Index(m.sessions.closed, c)
+	if i < 0 {
+		return
+	}
+	m.sessions.closed = slices.Delete(m.sessions.closed, i, i+1)
+	m.bringBackClosed(c)
+}
+
+// bringBackClosed reopens the session c, taken off those to bring back.
+func (m *model) bringBackClosed(c *closedSession) {
 	m.foldRow(c.info, true)
 	m.syncShortcuts()
 	if c.settled {

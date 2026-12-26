@@ -7,6 +7,9 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/ggui/ui"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -106,6 +109,31 @@ func (m *model) askKillIn(owner, id string) {
 		}
 		confirm(false)
 	})
+}
+
+// deleteItem is the menu item that ends session id, asked in the window owner
+// gives: an agent's is a chat to delete, and a shell a program to kill.
+func (m *model) deleteItem(owner func() string, id string) ui.MenuEntry {
+	if s, ok := m.session(id); !ok || s.GetAgent() == agentspec.ShellName {
+		return ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKillIn(owner(), id) })
+	}
+	return ui.MenuItem(T("Delete chat"), func(ggui.UI) { m.deleteChat(owner(), id) })
+}
+
+// deleteChat takes an agent's session off the list, with a notice that offers
+// to bring it back. It asks first only where that would lose something: the
+// agent is in the middle of its work, or its node cannot bring it back.
+func (m *model) deleteChat(owner, id string) {
+	s, ok := m.session(id)
+	if !ok || !m.canReopen(s) || s.GetState() == protocol.StateRunning && (protocol.AtWork(s.GetStatus()) || s.GetBusy()) {
+		m.askKillIn(owner, id)
+		return
+	}
+	name := sessionTitle(s, signal.Peek(m.sessions.Titles)[id])
+	m.kill(id)
+	closed := m.sessions.closed
+	c := closed[len(closed)-1]
+	m.toastIn(owner, ui.Toast(Tf("Deleted %s", name), "").Action(T("Undo"), signal.Action(func() { m.undoClosed(c) })))
 }
 
 // killReason is who a session is killed for.
