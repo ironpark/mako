@@ -20,8 +20,9 @@ import (
 // turned that off, or in the colour they picked, in Settings ▸ Appearance.
 
 const (
-	// fullRowFor is how long the row of a finished job stays full, and
-	// staleRowAfter how long one that is not is believed without a word.
+	// fullRowFor is how long the row of a finished job stays full when its
+	// agent's status tells nothing of whether the user has looked at it, and
+	// staleRowAfter how long a job not finished is believed without a word.
 	fullRowFor    = 30 * time.Minute
 	staleRowAfter = 12 * time.Hour
 
@@ -48,15 +49,19 @@ var (
 type rowFillID struct{ session string }
 
 // jobShare is how much of its job s's agent has done as of now, 0 to 1, and
-// 0 when it told of none or that was too long ago.
-func jobShare(s *protocol.SessionInfo, now time.Time) float64 {
+// 0 when it told of none or that was too long ago. A finished job fills the
+// row until the user has looked at the agent, which unread says they have not.
+func jobShare(s *protocol.SessionInfo, unread bool, now time.Time) float64 {
 	p := s.GetJobProgress()
 	if p.GetTotal() == 0 || s.GetState() != protocol.StateRunning {
 		return 0
 	}
 	share := min(float64(p.GetDone())/float64(p.GetTotal()), 1)
 	at := protocol.TimeOf(p.GetAt())
-	if now.Sub(at) > pick(share == 1, fullRowFor, staleRowAfter) {
+	switch {
+	case share == 1 && s.GetStatus() != "":
+		return pick(unread || protocol.AtWork(s.GetStatus()), 1.0, 0.0)
+	case now.Sub(at) > pick(share == 1, fullRowFor, staleRowAfter):
 		return 0
 	}
 	// Between reports it goes on toward the end the agent expects, ever
@@ -104,12 +109,14 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	// Subscribe to minute ticks so finished and stale fills expire in Space
 	// windows too, where rows do not read the minute clock for age labels.
 	m.sessions.minute()
+	m.sessions.isUnread(id) // and to the user looking at the agent, which clears a full one
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() float64 {
 		s, _ := m.session(id)
+		unread := m.sessions.peekUnread()[id]
 		if jobTimed(s) {
-			return jobShare(s, time.Now())
+			return jobShare(s, unread, time.Now())
 		}
-		return jobShare(s, m.sessions.peekMinute())
+		return jobShare(s, unread, m.sessions.peekMinute())
 	}, timed: func() bool {
 		s, _ := m.session(id)
 		return jobTimed(s)

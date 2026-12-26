@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -33,9 +34,56 @@ func TestJobShare(t *testing.T) {
 		"past total":  {told(protocol.StateRunning, 9, 4, 0), 1},
 		"not running": {told(protocol.StateExited, 1, 4, 0), 0},
 	} {
-		if got := jobShare(c.s, now); got != c.want {
+		if got := jobShare(c.s, false, now); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// The row of a finished job stays full until the user opens the agent, and is
+// plain from then on.
+func TestAFinishedRowStaysFullUntilLookedAt(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	m := newShortcutsTestModel(t)
+	m.sessions.advanceMinute(now)
+	s := &protocol.SessionInfo{Id: "ant000000", Name: "ant", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentWorking,
+		StateSeq: 1, JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)}}
+	poll := func() {
+		next := []*protocol.SessionInfo{proto.CloneOf(s)}
+		m.noteStatus(next)
+		signal.Set(m.sessions.Sessions, next)
+	}
+	poll()
+	var shown float64
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			return rowProgress(m, "ant000000", widget.EmptyBox().Size(200, 40))
+		})
+	}, ggui.Sz(200, 40))
+	defer p.Close()
+	prev := rowFillPainted
+	rowFillPainted = func(_ string, share float64) { shown = share }
+	t.Cleanup(func() { rowFillPainted = prev })
+	settle := func() float64 {
+		for range 3 {
+			p.Advance(rowFillDuration + 50*time.Millisecond)
+			p.Frame()
+		}
+		return shown
+	}
+	if got := settle(); got != 1 {
+		t.Fatalf("while the agent wraps up the row is at %v, want full", got)
+	}
+	s.Status, s.StateSeq, s.AttentionSeq = protocol.AgentDone, 2, 2
+	poll()
+	m.sessions.advanceMinute(now.Add(48 * time.Hour))
+	if got := settle(); got != 1 {
+		t.Fatalf("two days on, not looked at, the row is at %v, want full", got)
+	}
+	s.SeenSeq = 2
+	poll()
+	if got := settle(); got != 0 {
+		t.Fatalf("looked at, the row is at %v, want plain", got)
 	}
 }
 
@@ -45,12 +93,12 @@ func TestATimedJobGoesOnBetweenReports(t *testing.T) {
 	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	s := &protocol.SessionInfo{State: protocol.StateRunning, Status: protocol.AgentWorking,
 		JobProgress: &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(at), Due: protocol.Time(at.Add(10 * time.Minute))}}
-	last := jobShare(s, at)
+	last := jobShare(s, false, at)
 	if last != 0.25 {
 		t.Fatalf("at the report the share is %v, want 0.25", last)
 	}
 	for _, after := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 10 * time.Minute, time.Hour, 5 * time.Hour} {
-		got := jobShare(s, at.Add(after))
+		got := jobShare(s, false, at.Add(after))
 		if got < last || got == 0.25 || got >= 1 {
 			t.Fatalf("after %v the share is %v, was %v", after, got, last)
 		}
@@ -62,11 +110,11 @@ func TestATimedJobGoesOnBetweenReports(t *testing.T) {
 		}
 	}
 	s.Status = protocol.AgentWaiting
-	if jobShare(s, at.Add(time.Minute)) != 0.25 || jobLeft(s, at) != "" {
+	if jobShare(s, false, at.Add(time.Minute)) != 0.25 || jobLeft(s, at) != "" {
 		t.Error("the job of an agent that waits goes on")
 	}
 	s.Status, s.JobProgress.Done = protocol.AgentWorking, 4
-	if jobShare(s, at.Add(time.Minute)) != 1 || jobLeft(s, at) != "" {
+	if jobShare(s, false, at.Add(time.Minute)) != 1 || jobLeft(s, at) != "" {
 		t.Error("a finished job is still timed")
 	}
 }
