@@ -98,6 +98,9 @@ type chatState struct {
 	// back; recall is the one shown, len(sent) for none.
 	sent   []string
 	recall int
+	// sends counts the messages the composer sent, for the feed to go to
+	// the latest at each.
+	sends *ggui.StateValue[int]
 	// menu lists the slash commands a draft begins.
 	menu *commandMenu
 
@@ -162,6 +165,7 @@ func newChatState() *chatState {
 		result:              ggui.State(chatResult{}).WithEqual(deepEqual),
 		older:               ggui.State(chatPages{}).WithEqual(deepEqual),
 		seek:                ggui.State(chatSeek{}),
+		sends:               ggui.State(0),
 		draft:               ggui.State(""),
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		dropOver:            ggui.State(false),
@@ -786,6 +790,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
 	scrolling.BindOffset(offset)
 	returnToLatest(m, state, scroll)
+	signal.Watch(state.sends, func(int) { jumpToLatest(state, scroll) })
 	followSeek(m, id, state, find, seekDest)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the

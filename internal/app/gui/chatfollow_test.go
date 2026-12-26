@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -155,5 +156,78 @@ func TestReturnToLatestSetting(t *testing.T) {
 	comeBack()
 	if d := behind(scroll); d > 0.5 {
 		t.Fatalf("%.1f short of the latest with the setting on", d)
+	}
+}
+
+// scrollBack scrolls the chat p shows back by px.
+func scrollBack(p *ggui.WindowProbe, px float64) {
+	for range int(px / 100) {
+		p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, 100))
+		p.Step(20 * time.Millisecond)
+	}
+	settleChat(p)
+}
+
+func settleChat(p *ggui.WindowProbe) {
+	for range 40 {
+		p.Step(20 * time.Millisecond)
+	}
+}
+
+func scrolledBack(p *ggui.WindowProbe) bool {
+	b, ok := p.Find(T("Latest"))
+	return ok && !b.Rect.Empty()
+}
+
+// Sending a message shows it, however far back the reader is, with the
+// setting off too.
+func TestSendingGoesToTheLatest(t *testing.T) {
+	for seed := range int64(12) {
+		c := newFollowedChat(t, seed)
+		p := ggui.NewWindowProbe(func() ggui.Widget { return chatView(c.m, "s", 1) }, ggui.Sz(900, 700))
+		settleChat(p)
+		scrollBack(p, 900+float64(seed)*300)
+		if !scrolledBack(p) {
+			t.Fatalf("seed %d: not scrolled back", seed)
+		}
+		c.m.notePending("s", "a new message")
+		c.m.finishComposerPrompt("s", c.state, "", "a new message")
+		settleChat(p)
+		if scrolledBack(p) {
+			t.Errorf("seed %d: the message sent is out of view", seed)
+		}
+		p.Close()
+	}
+}
+
+// Coming back to the window takes a subagent's conversation to its latest
+// message as it does the session's, by the same setting.
+func TestReturnToLatestInSubagent(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		c := newFollowedChat(t, 1)
+		signal.Update(c.m.Prefs, func(p prefs) prefs { p.ReturnToLatest = on; return p })
+		// The feed's head is painted as far above the window as the feed
+		// is scrolled.
+		top := 0.0
+		head := surface.Widget(&paintHook{child: widget.Text("head"), fn: func(_ *ggui.Canvas, r ggui.Rect) { top = r.Origin.Y }})
+		p := ggui.NewWindowProbe(func() ggui.Widget { return agentConversation(c.m, "s", c.state, head) }, ggui.Sz(900, 700))
+		p.SetFocused(true)
+		settleChat(p)
+		latest := top
+		scrollBack(p, 1500)
+		if top < latest+1000 {
+			t.Fatalf("not scrolled back: from %.0f to %.0f", latest, top)
+		}
+		p.SetFocused(false)
+		settleChat(p)
+		p.SetFocused(true)
+		settleChat(p)
+		back := top
+		p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, -1e6))
+		settleChat(p)
+		if atLatest := back-top < 1; atLatest != on {
+			t.Errorf("setting on %v: %.0f short of the latest", on, back-top)
+		}
+		p.Close()
 	}
 }

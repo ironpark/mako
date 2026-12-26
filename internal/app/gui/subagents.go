@@ -106,7 +106,10 @@ func agentConversation(m *model, id string, sub *chatState, head ggui.Widget) gg
 	logged := ggui.Distinct(ggui.Map(sub.result, func(v chatResult) []chatTurnItem {
 		return chatTurns(v.Chat.GetMessages(), nil)
 	}), deepEqual)
-	_, feed := chatFeed(m, id, sub, activityFeed(m, sub, withLive(logged, sub, true)), head, nil)
+	turns := withLive(logged, sub, true)
+	scroll := &widget.ScrollController{}
+	returnToLatest(m, sub, scroll)
+	_, feed := chatFeed(m, id, sub, activityFeed(m, sub, turns), head, &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}})
 	return feed
 }
 

@@ -68,8 +68,14 @@ func returnToLatest(m *model, state *chatState, scroll *widget.ScrollController)
 	}
 	signal.Watch(window.Focused(), func(focused bool) {
 		if focused && signal.Peek(m.Prefs).ReturnToLatest {
-			scroll.JumpTo(math.Inf(1))
-			signal.Set(state.older, chatPages{})
+			jumpToLatest(state, scroll)
 		}
 	})
+}
+
+// jumpToLatest shows a chat's latest message at once, and lets go of the
+// older ones read for a reader who scrolled back.
+func jumpToLatest(state *chatState, scroll *widget.ScrollController) {
+	scroll.JumpTo(math.Inf(1))
+	signal.Set(state.older, chatPages{})
 }
