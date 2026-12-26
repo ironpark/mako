@@ -222,7 +222,6 @@ func TestTakenOutOfProjectKeepsItsSpace(t *testing.T) {
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{app})
 	p := newShortcutsProbe(t, m)
 	m.post = p.Post
-	t.Cleanup(func() { m.post = nil })
 	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "one"}, {ID: "two", Projects: []string{sectionID(nil, app)}}}})
 	s, _ := m.session("a")
 	if at := m.whereabouts().of(s); at != 2 {
@@ -238,4 +237,71 @@ func TestTakenOutOfProjectKeepsItsSpace(t *testing.T) {
 	if at := m.whereabouts().of(s); at != 2 {
 		t.Fatalf("it is in space %d", at)
 	}
+}
+
+// Home inside an ancestor git repository or symlinked into an explicit project
+// does not qualify as "No project", custom section names apply to sessionPlace,
+// and home launch selection matches by identity rather than display name.
+func TestNoProjectEdgeCases(t *testing.T) {
+	t.Run("ancestor git repo", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		home := filepath.Join(root, "me")
+		if err := os.Mkdir(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		m := noProjectModel(t)
+		if _, ok := m.noProject("local"); ok {
+			t.Fatal("home inside an ancestor git repo qualified as No project")
+		}
+	})
+
+	t.Run("symlink home in explicit project", func(t *testing.T) {
+		base := t.TempDir()
+		realHome := filepath.Join(base, "real")
+		linkHome := filepath.Join(base, "link")
+		if err := os.Mkdir(realHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realHome, linkHome); err != nil {
+			t.Skip("symlinks unavailable:", err)
+		}
+		resolvedPaths.Delete(filepath.Clean(linkHome))
+		t.Setenv("HOME", linkHome)
+		t.Setenv("USERPROFILE", linkHome)
+		m := noProjectModel(t)
+		canon, _ := filepath.EvalSymlinks(realHome)
+		signal.Set(m.Spaces, spaceList{Projects: []project{{
+			ID:    "explicit",
+			Roots: []projectRoot{{Locations: []fileRoot{{Node: "local", Path: canon}}}},
+		}}})
+		if _, ok := m.noProject("local"); ok {
+			t.Fatal("symlinked home pointing to explicit project qualified as No project")
+		}
+	})
+
+	t.Run("home launch identity and custom name", func(t *testing.T) {
+		home := setHome(t)
+		m := noProjectModel(t)
+		ssh := config.SSHHost{ID: "box"}.NodeID()
+		if m.isHomeLaunchFolder("local", "/w/No project") {
+			t.Fatal("folder literally named No project matched home")
+		}
+		if m.isHomeLaunchFolder(ssh, "/w/Home folder") {
+			t.Fatal("folder literally named Home folder matched SSH home")
+		}
+		if !m.isHomeLaunchFolder(ssh, "~/") {
+			t.Fatal("~/ did not match SSH home")
+		}
+		s := &protocol.SessionInfo{Id: "a", NodeId: "local", Agent: "claude", Project: home}
+		key := sectionID(m.projectsNow(), s)
+		signal.Set(m.Spaces, spaceList{Names: map[string]string{key: "Personal"}})
+		if got := m.sessionPlace(s); got != "Personal" {
+			t.Fatalf("sessionPlace = %q, want Personal", got)
+		}
+	})
 }

@@ -37,7 +37,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	}
 	dir := cmp.Or(g.Project, s.GetProject())
 	under := m.moveOf(id)
+	var prevMoved time.Time
 	if under != nil && under.state != moveSending {
+		prevMoved = under.moved
 		m.dropMove(under) // for this one
 		under = nil
 	}
@@ -63,7 +65,7 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		m.startSessionFrom(o, newSession{Agent: agentspec.Target(s.GetAgent(), s.GetProfile()), NodeID: g.NodeID, Project: dir}, outgoing{})
 		return
 	}
-	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window}
+	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: prevMoved}
 	if i := slices.IndexFunc(g.Sessions, func(o *protocol.SessionInfo) bool { return o.GetNodeId() == g.NodeID && o.GetProject() == dir }); i >= 0 {
 		mv.repo, mv.owner, mv.remote = g.Sessions[i].GetRepo(), g.Sessions[i].GetOwner(), g.Sessions[i].GetRemote()
 	}
@@ -94,6 +96,8 @@ func (m *model) redirectMove(mv, next *folderMove) {
 	if next.dir != mv.dir {
 		mv.next = next
 		m.toastWaiting(next, T("It is still moving."))
+	} else {
+		mv.space = next.space
 	}
 	m.setMove(mv.id, mv)
 }
@@ -272,6 +276,7 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 		return
 	}
 	next := mv.next
+	beforeSpace := m.spaceOfSession(s)
 	switch {
 	case err == nil:
 		m.landMove(mv, res)
@@ -291,6 +296,11 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 	if next == nil {
 		m.settleMove(mv)
 		return
+	}
+	// If the user explicitly moved the session to another space after queuing
+	// next, carry that space choice onto next too.
+	if beforeSpace != next.from {
+		next.space = beforeSpace
 	}
 	if now, ok := m.session(mv.id); ok {
 		next.from = m.spaceOfSession(now)
@@ -344,8 +354,12 @@ func (m *model) moveProjectTab(s *protocol.SessionInfo, section, from string) {
 	slices.Sort(keys)
 	for _, key := range slices.Compact(keys) {
 		space, in, _ := strings.Cut(key, "|")
-		if m.peekLayoutForKey(key).groupOf(id) == nil || in != was && (space != from || from == to) {
+		g := m.peekLayoutForKey(key).groupOf(id)
+		if g == nil || in != was && (space != from || from == to) {
 			continue
+		}
+		if m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
+			continue // keep a detached pane window alive with its tab
 		}
 		dest := layoutKey(pick(space == from, to, space), context)
 		if dest == key {

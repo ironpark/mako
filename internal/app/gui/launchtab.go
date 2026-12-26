@@ -503,18 +503,19 @@ func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui
 	return ggui.View(where, func(f launchWhere) ggui.Widget {
 		name := m.launchFolder(f.NodeID, f.Project)
 		home, homeName := m.homeFolder(f.NodeID)
+		isHomeSel := m.isHomeLaunchFolder(f.NodeID, f.Project)
 		items := []ui.MenuEntry{
-			ui.MenuItem(checked(homeName, name == homeName), func(ggui.UI) {
+			ui.MenuItem(checked(homeName, isHomeSel), func(ggui.UI) {
 				signal.Update(l.Form, func(f newSession) newSession { f.Project = home; return f })
 			}),
 			ui.MenuSeparator(),
 		}
 		recent := len(items)
 		for _, dir := range m.recentFolders(f.NodeID, 8) {
-			if m.onThisMachine(f.NodeID) && isHome(dir) {
+			if m.onThisMachine(f.NodeID) && isHome(dir) || strings.TrimRight(dir, `/\`) == "~" {
 				continue
 			}
-			items = append(items, ui.MenuItem(checked(prettyPath(dir), dir == f.Project), func(ggui.UI) { l.setProject(dir) }))
+			items = append(items, ui.MenuItem(checked(prettyPath(dir), !isHomeSel && dir == f.Project), func(ggui.UI) { l.setProject(dir) }))
 		}
 		if len(items) > recent {
 			items = append(items, ui.MenuSeparator())

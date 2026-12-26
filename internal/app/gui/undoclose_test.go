@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -810,4 +811,83 @@ func TestDeleteChatFromTheMenu(t *testing.T) {
 	}
 	p.Click(item.Center())
 	probeUntil(t, p, "it to go", func() bool { _, ok := m.session("s1"); return !ok })
+}
+
+// A direct-SSH child of a local parent prompts before deleting the parent,
+// delete->undo->delete during an in-flight kill still deletes, and Undo from a
+// detached pane restores into that detached pane.
+func TestDeleteChatEdgeCases(t *testing.T) {
+	useEnglish(t)
+
+	t.Run("direct-SSH child prompts", func(t *testing.T) {
+		m, _, _ := chatRig(t, "s1", "s2")
+		m.editSession("s2", func(s *protocol.SessionInfo) {
+			s.NodeId = config.SSHHost{ID: "box"}.NodeID()
+			s.Caps |= protocol.CapDirectSSH
+			s.ParentSessionId = "s1"
+			s.ParentNodeId = ""
+		})
+		m.deleteChat("", "s1")
+		c := signal.Peek(m.overlays.Confirmation)
+		if c.Title != "Delete this chat?" || !strings.Contains(c.Body, "agents it started") {
+			t.Fatalf("expected child confirmation, got %+v", c)
+		}
+	})
+
+	t.Run("delete undo delete while in flight", func(t *testing.T) {
+		m, p, fd := chatRig(t, "s1")
+		gate := make(chan struct{})
+		fd.mu.Lock()
+		fd.killGate = gate
+		fd.mu.Unlock()
+
+		m.deleteChat("", "s1")
+		if m.sessions.killing["s1"] == nil || len(m.sessions.closed) != 1 {
+			t.Fatalf("kill did not start: killing=%v closed=%d", m.sessions.killing["s1"], len(m.sessions.closed))
+		}
+		m.reopenClosedSession()
+		if !m.sessions.killing["s1"].closed.undone {
+			t.Fatal("expected pending kill marked undone")
+		}
+		m.deleteChat("", "s1")
+		close(gate)
+		probeUntil(t, p, "kill settled", func() bool { return m.sessions.killing["s1"] == nil })
+		p.Frame()
+		if _, ok := m.session("s1"); ok {
+			t.Fatal("s1 reopened despite second deleteChat")
+		}
+	})
+
+	t.Run("detached pane undo stays in detached pane", func(t *testing.T) {
+		m, p, _ := chatRig(t, "s1", "s2", "s3")
+		mainKey := layoutKey(allSpaceID, "")
+		m.showLayout(mainKey)
+		m.editLayoutForKey(mainKey, func(root *layoutNode) int {
+			g := root.groups()[0]
+			g.Tabs, g.Active = []string{"s3"}, "s3"
+			root.splitAll([]string{"s1", "s2"}, "s1", g.ID, dropRight)
+			return 0
+		})
+		g := m.layout.peekTree().groupOf("s1")
+		if g == nil || g.ID == m.layout.peekTree().groupOf("s3").ID {
+			t.Fatalf("missing separate split group for s1: %+v", g)
+		}
+		ref := paneRef{Key: mainKey, GroupID: g.ID}
+		signal.Set(m.layout.DetachedPanes, map[paneRef]bool{ref: true})
+		owner := paneWindowOwner(ref)
+
+		m.deleteChat(owner, "s1")
+		probeUntil(t, p, "s1 deleted", func() bool {
+			_, ok := m.session("s1")
+			return !ok && len(m.sessions.closed) == 1 && m.sessions.closed[0].settled
+		})
+		m.undoClosed(m.sessions.closed[0], owner)
+		probeUntil(t, p, "s1 restored", func() bool { _, ok := m.session("s1"); return ok })
+		if got := m.peekLayoutForKey(mainKey).group(ref.GroupID); got == nil || got.Active != "s1" {
+			t.Fatalf("detached pane did not restore s1: %+v", got)
+		}
+		if got := m.ws.layoutKey; got != mainKey {
+			t.Fatalf("main window switched layout to %q, want %q", got, mainKey)
+		}
+	})
 }

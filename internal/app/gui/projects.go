@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -395,15 +396,27 @@ func resolvedPath(dir string) string {
 	return p
 }
 
+// homeInProject reports whether dir (or its symlink-resolved form) belongs to
+// any explicit project in defs on node.
+func homeInProject(defs []project, node, dir string) bool {
+	if placeIn(defs, node, dir, "", "").At >= 0 {
+		return true
+	}
+	if real := resolvedPath(dir); real != dir && placeIn(defs, node, real, "", "").At >= 0 {
+		return true
+	}
+	return false
+}
+
 // inNoProject reports whether a session in dir is in no project: dir is this
 // machine's home folder, no repository, and no project of defs has it.
 func inNoProject(self string, defs []project, node, dir, repo, remote string) bool {
-	return isLocalNode(self, node) && repo == "" && remote == "" && isHome(dir) && placeIn(defs, node, dir, "", "").At < 0
+	return isLocalNode(self, node) && repo == "" && remote == "" && isHome(dir) && !homeInProject(defs, node, dir)
 }
 
 // noProject is the section of the chats on this machine that are in no
-// project. There is none if its home folder is not known, is a repository, or
-// is in a project: a chat there is in that.
+// project. There is none if its home folder is not known, is inside a
+// repository, or is in a project: a chat there is in that.
 func (m *model) noProject(node string) (sessionGroup, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" || !m.onThisMachine(node) {
@@ -411,7 +424,7 @@ func (m *model) noProject(node string) (sessionGroup, bool) {
 	}
 	home = filepath.Clean(home)
 	defs := m.projectsNow()
-	if _, err := os.Lstat(filepath.Join(home, ".git")); err == nil || placeIn(defs, node, home, "", "").At >= 0 {
+	if gitref.Repo(home) != "" || homeInProject(defs, node, home) {
 		return sessionGroup{}, false
 	}
 	return sessionGroup{Key: sectionKey(defs, dirKey(node, home)), NodeID: node, Project: home, None: true}, true
@@ -427,10 +440,14 @@ func (m *model) leavesProject(id string) (sessionGroup, bool) {
 	return m.noProject(s.GetNodeId())
 }
 
-// sessionPlace names where session s works: its folder, or that it is in no
-// project.
+// sessionPlace names where session s works: its folder, or its custom/no-project
+// section name when it is in no project.
 func (m *model) sessionPlace(s *protocol.SessionInfo) string {
-	if inNoProject(m.sessions.selfID(), m.projectsNow(), s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) {
+	defs := m.projectsNow()
+	if inNoProject(m.sessions.selfID(), defs, s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) {
+		if custom := m.spacesNow().Names[sectionID(defs, s)]; custom != "" {
+			return custom
+		}
 		return T("No project")
 	}
 	return projectName(s.GetProject())
@@ -448,9 +465,28 @@ func (m *model) homeFolder(node string) (dir, name string) {
 	return "", T("Home folder")
 }
 
+// isHomeLaunchFolder reports whether dir selects node's home/no-project option.
+func (m *model) isHomeLaunchFolder(node, dir string) bool {
+	home, _ := m.homeFolder(node)
+	trimmed := strings.TrimRight(dir, `/\`)
+	if trimmed == "~" || dir == home {
+		return true
+	}
+	if m.onThisMachine(node) && (dir == "" || isHome(dir)) {
+		return true
+	}
+	if dir == "" {
+		if h, ok := m.sshHostFor(node); ok && strings.TrimRight(h.DefaultDir, `/\`) == "~" {
+			return true
+		}
+	}
+	return false
+}
+
 // launchFolder names the folder a new session on node is to work in.
 func (m *model) launchFolder(node, dir string) string {
-	if home, name := m.homeFolder(node); dir == home || dir == "~" || m.onThisMachine(node) && (dir == "" || isHome(dir)) {
+	if m.isHomeLaunchFolder(node, dir) {
+		_, name := m.homeFolder(node)
 		return name
 	}
 	if dir == "" {

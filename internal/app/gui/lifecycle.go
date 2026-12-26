@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -160,18 +159,33 @@ func midway(s *protocol.SessionInfo) bool {
 }
 
 // hasChildren reports whether s started sessions that are still listed, on
-// its node or another. They are closed with it, for good.
+// its node or another (including direct-SSH children spawned from the local
+// daemon with an implicit parent node). They are closed with it, for good.
 func (m *model) hasChildren(s *protocol.SessionInfo) bool {
+	self := m.sessions.selfID()
 	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
-		return o.GetParentSessionId() == s.GetId() && cmp.Or(o.GetParentNodeId(), o.GetNodeId()) == s.GetNodeId()
+		if o.GetParentSessionId() != s.GetId() {
+			return false
+		}
+		parentNode := o.GetParentNodeId()
+		if parentNode == "" {
+			parentNode = o.GetNodeId()
+			if directSSH(o) && self != "" {
+				parentNode = self
+			}
+		}
+		return parentNode == s.GetNodeId()
 	})
 }
 
 // deleteNow deletes chat id, and says so in the window owner once it is gone.
 func (m *model) deleteNow(owner, id string) {
 	s, ok := m.session(id)
-	if !ok || m.sessions.killing[id] != nil {
-		return // gone, or on its way
+	if !ok {
+		return
+	}
+	if k := m.sessions.killing[id]; k != nil && (k.closed == nil || !k.closed.undone) {
+		return // already on its way, and not asked back
 	}
 	name := sessionTitle(s, signal.Peek(m.sessions.Titles)[id])
 	gen := m.link.generation()

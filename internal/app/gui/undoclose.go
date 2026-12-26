@@ -182,6 +182,17 @@ func (m *model) restoreClosed(c *closedSession) {
 		m.applyResumedSession(info)
 		m.settleRow(info.GetId())
 		m.moveTo(c.space, nil, []*protocol.SessionInfo{info}) // another window may have let go of it
+		if ref, ok := paneOfOwner(c.owner); ok {
+			if m.isPaneDetached(ref) && m.peekLayoutForKey(ref.Key).group(ref.GroupID) != nil {
+				m.activateTabInKey(ref.Key, ref.GroupID, info.GetId())
+				m.requestPaneKeyboardFocus(c.owner, ref.Key, ref.GroupID)
+				return
+			}
+			if sw := m.layout.spaceWindow(keySpace(ref.Key)); sw != nil {
+				m.spaceWindowSelectSession(sw, info.GetId())
+				return
+			}
+		}
 		if sw := m.layout.spaceWindow(c.owner); sw != nil {
 			m.spaceWindowSelectSession(sw, info.GetId())
 			return

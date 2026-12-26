@@ -368,10 +368,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   once it, its background commands and the agents it started have been done
   for two seconds, and its row is marked until then. Cancel move in its menu,
   Cancel in the notice, or dropping it back on its own project leaves it
-  where it is. This app keeps the move: quit it, switch daemons or close the
-  session, and it is forgotten, as when the session ends before it could
-  move. A shell, or a session dropped on another host's project,
-  starts again there instead.
+  where it is (best effort once the move request is already in flight). This
+  app keeps the move: quit it, switch daemons or close the session, and it is
+  forgotten, as when the session ends before it could move. A shell, or a
+  session dropped on another host's project, starts again there instead.
 - **Tabs and panes.** Open sessions as tabs, and drag them to split, move
   or reorder panes. Each pane's tab bar has a launcher for every agent the
   node can start. A chat on this machine need not be in a project: pick No
@@ -527,11 +527,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   back without running it again. Delete chat, in a chat's menu, also offers
   Undo in its notice. It asks first where Undo would not bring all of it
   back: the chat is in the middle of something, it started other agents,
-  which go with it for good, or its machine cannot bring chats back. In a text box ⌘Z undoes the typing first, on a
-  web page it stays the page's, and in a terminal Ctrl+Z stays the program's,
-  unless you just brought a session back with it. For a session, Mako on its
-  machine must be up to date and running since you closed it. Change the key in
-  **Settings ▸ Shortcuts**.
+  which go with it for good, or its machine cannot bring chats back. In a
+  text box ⌘Z undoes the typing first, on a web page it stays the page's,
+  and in a terminal Ctrl+Z stays the program's, unless you just brought a
+  session back with it. For a session, Mako on its machine must be up to
+  date and running since you closed it. Change the key in **Settings ▸
+  Shortcuts**.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.

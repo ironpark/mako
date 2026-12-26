@@ -402,7 +402,6 @@ func moveRig(t *testing.T, sessions ...*protocol.SessionInfo) (m *model, p *ggui
 	signal.Set(m.sessions.Sessions, sessions)
 	p = newShortcutsProbe(t, m)
 	m.post = p.Post
-	t.Cleanup(func() { m.post = nil })
 	return m, p, asked, answers
 }
 
@@ -631,4 +630,93 @@ func TestMovesSettle(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Redirected moves preserve an explicit user space change made before either
+// reply, replacement moves inherit the prior move's settled timestamp against
+// stale polls, and detached panes keep their tab when a session changes folder.
+func TestMoveEdgeCases(t *testing.T) {
+	t.Run("redirect keeps later user space change", func(t *testing.T) {
+		m, p, asked, answers := moveRig(t, idleIn("ant", "/w/a"))
+		dirA, dirB, dirC := dirKey("local", "/w/a"), dirKey("local", "/w/b"), dirKey("local", "/w/c")
+		signal.Set(m.Spaces, spaceList{
+			NoAll: true,
+			Spaces: []space{
+				{ID: "one", Projects: []string{dirA, dirB, dirC}},
+				{ID: "two"},
+			},
+		})
+		m.setSpace(1)
+		m.moveSession("ant", sessionGroup{Key: dirB, NodeID: "local", Project: "/w/b"})
+		probeUntil(t, p, "first move sent", func() bool { return len(asked) == 1 })
+		<-asked
+		// Redirect to C, then explicitly move the session to space two before either reply.
+		m.moveSession("ant", sessionGroup{Key: dirC, NodeID: "local", Project: "/w/c"})
+		s, _ := m.session("ant")
+		m.moveTo("two", nil, []*protocol.SessionInfo{s})
+
+		answers <- nil
+		probeUntil(t, p, "second move sent", func() bool { return len(asked) == 1 })
+		if got := <-asked; got != "/w/c" {
+			t.Fatalf("second move dir = %q, want /w/c", got)
+		}
+		answers <- nil
+		probeUntil(t, p, "second move landed", func() bool {
+			s, _ := m.session("ant")
+			return s.GetProject() == "/w/c" && m.moveOf("ant").state == moveSettled
+		})
+		s, _ = m.session("ant")
+		if got := m.spaceOfSession(s); got != "two" {
+			t.Fatalf("session ended in space %q, want two", got)
+		}
+	})
+
+	t.Run("replacement move keeps moved timestamp against stale poll", func(t *testing.T) {
+		m, p, asked, answers := moveRig(t, idleIn("ant", "/w/a"))
+		pollStart := time.Now()
+		m.moveSession("ant", sessionGroup{Key: dirKey("local", "/w/b"), NodeID: "local", Project: "/w/b"})
+		probeUntil(t, p, "first move sent", func() bool { return len(asked) == 1 })
+		<-asked
+		answers <- nil
+		probeUntil(t, p, "first move landed", func() bool {
+			s, _ := m.session("ant")
+			return s.GetProject() == "/w/b" && m.moveOf("ant").state == moveSettled
+		})
+		// Session becomes busy and user queues move to C; a stale poll begun before B landed arrives without ant.
+		m.editSession("ant", func(s *protocol.SessionInfo) { s.Status = protocol.AgentWorking })
+		m.moveSession("ant", sessionGroup{Key: dirKey("local", "/w/c"), NodeID: "local", Project: "/w/c"})
+		kept := m.keepMoving(nil, pollStart)
+		if len(kept) != 1 || kept[0].GetId() != "ant" || kept[0].GetProject() != "/w/b" {
+			t.Fatalf("stale poll dropped or reverted ant: %+v", kept)
+		}
+	})
+
+	t.Run("detached pane keeps tab across project move", func(t *testing.T) {
+		m, p, asked, answers := moveRig(t, idleIn("ant", "/w/a"), idleIn("bee", "/w/a"))
+		keyA := layoutKey(allSpaceID, projectContext(dirKey("local", "/w/a")))
+		m.showLayout(keyA)
+		m.showTab("bee")
+		m.editLayoutForKey(keyA, func(root *layoutNode) int {
+			root.split("ant", root.groups()[0].ID, dropRight)
+			return 0
+		})
+		g := m.layout.peekTree().groupOf("ant")
+		if g == nil || g.ID == m.layout.peekTree().groupOf("bee").ID {
+			t.Fatalf("missing separate detached group for ant: %+v", g)
+		}
+		ref := paneRef{Key: keyA, GroupID: g.ID}
+		signal.Set(m.layout.DetachedPanes, map[paneRef]bool{ref: true})
+
+		m.moveSession("ant", sessionGroup{Key: dirKey("local", "/w/b"), NodeID: "local", Project: "/w/b"})
+		probeUntil(t, p, "move sent", func() bool { return len(asked) == 1 })
+		<-asked
+		answers <- nil
+		probeUntil(t, p, "move landed", func() bool {
+			s, _ := m.session("ant")
+			return s.GetProject() == "/w/b"
+		})
+		if got := m.peekLayoutForKey(keyA).group(ref.GroupID); got == nil || got.Active != "ant" {
+			t.Fatalf("detached pane lost ant after project move: %+v", got)
+		}
+	})
 }
