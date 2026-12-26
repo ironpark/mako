@@ -73,7 +73,7 @@ permissions = ["net:api.github.com", "storage", "sessions:read"]
 [[contributes.block]]
 id = "ci"                 # registered as plugin:ci-status/ci
 title = "CI"
-# icon = "activity"       # optional bundled Lucide icon (revision 49; used in sidebar switcher & custom tabs)
+# icon = "activity"       # optional icon: icons/activity.svg of the folder, else the bundled Lucide one (used in sidebar switcher & custom tabs)
 slots = ["right", "bottom"]   # left, right, top, bottom, sidebar, tab
 # scope = "project"       # optional: global (default), space, project, session, or folder
 # chrome = "auto"         # optional: "auto" (default) or "toolbar" (revision 46)
@@ -107,7 +107,7 @@ Add-ons and in its blocks' places.
 | `api` | 2. |
 | `entry` | A relative path to a `.js`, `.ts` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
 | `permissions` | At most 16; see [Permissions](#permissions). |
-| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias), and, for a block of the `sidebar` slot, optional `aside` (the `id` of another block of the plugin, one that declares the `right` slot and has the same `scope`, which the window shows beside the view; revision 71, see [Sidebar menu views](#sidebar-menu-views--custom-workspace-tabs-revision-49)). |
+| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (an icon name, revision 49; see [Icons](#icons)), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias), and, for a block of the `sidebar` slot, optional `aside` (the `id` of another block of the plugin, one that declares the `right` slot and has the same `scope`, which the window shows beside the view; revision 71, see [Sidebar menu views](#sidebar-menu-views--custom-workspace-tabs-revision-49)). |
 | `contributes.events` | Up to 32 plugin-wide subscriptions (`maxEvents`). Each has a unique `id`, nonempty `topics`, and optional `filter`, `wake` and `optional` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
 | `contributes.tool` | At most 16: `id`, `description` (at most 300 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
@@ -115,6 +115,46 @@ Add-ons and in its blocks' places.
 
 Titles, labels and options may not hold control characters or the Unicode
 marks that reorder or hide text.
+
+### Icons
+
+A block's `icon` names a [bundled icon](../internal/app/gui/iconset/icons),
+or one the plugin ships as `icons/<name>.svg` in its folder, which is used
+over a bundled icon of the same name (revision 100). It is used wherever the
+window shows the block's icon: its tab, its sidebar entry and its badge.
+`window.openTab` may name any icon the plugin ships, one no block declares
+included. An older mako, or a name that is neither, draws a plain square. The
+`icon` of an element inside a block names bundled icons only.
+
+The window draws the icon in one colour, its own for the place, and takes
+only the shape from the file: whatever is opaque is drawn. **Leave the
+background transparent**; an icon on a filled background is a solid square.
+
+An icon is a small, plain SVG:
+
+- The file's name is the icon's, at most 48 lowercase letters, digits and
+  inner hyphens, then `.svg`. It and the folder `icons` are spelled exactly
+  so on every system: neither `icons/Ring.svg` nor `Icons/ring.svg` is `ring`.
+- At most 16 KiB each, and at most 32 icons and 64 KiB in all. Those that
+  blocks declare are taken first.
+- The root has the SVG `xmlns` and a `viewBox`, 1 to 65 536 wide and high.
+- Only `<g>`, `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`,
+  `<polyline>` and `<polygon>` (and `<title>` and `<desc>`), nested at most
+  16 deep. There is no `<use>`, `<defs>`, gradient, clip, mask, filter,
+  image, text or style sheet.
+- No `transform`, `style` or `stroke-dasharray` attribute. Colours are
+  `none`, `currentColor`, `black`, `white` or `#hex`.
+- No other attribute with a namespace prefix than `xmlns:xlink` and
+  `xml:space`, such as those an editor adds, and none twice on an element.
+- At most 1 000 path segments, and no coordinate or length more than 8 times
+  the `viewBox`'s longer side. An arc's rotation is at most 360 either way,
+  and `stroke-miterlimit` at most 100.
+
+A drawing program's export often needs its transforms and styles flattened
+into plain paths first, as [SVGO](https://svgo.dev) does. An icon that breaks
+a rule is left out, with the reason in the plugin's log, and the plugin runs
+without it; `mako plugins pack` refuses to sign a package that holds one.
+Icons are not sent to the window until the user has allowed the plugin.
 
 ## The module
 

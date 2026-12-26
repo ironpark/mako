@@ -111,8 +111,8 @@ public interface PluginBlockOrBuilder extends
 
   /**
    * <pre>
-   * icon is an optional bundled icon name for sidebar switcher, custom tab,
-   * and block picker (revision 49).
+   * icon is an optional icon name for sidebar switcher, custom tab, and
+   * block picker (revision 49): one of PluginInfo.icons, or a bundled one.
    * </pre>
    *
    * <code>string icon = 5 [json_name = "icon"];</code>
@@ -121,8 +121,8 @@ public interface PluginBlockOrBuilder extends
   java.lang.String getIcon();
   /**
    * <pre>
-   * icon is an optional bundled icon name for sidebar switcher, custom tab,
-   * and block picker (revision 49).
+   * icon is an optional icon name for sidebar switcher, custom tab, and
+   * block picker (revision 49): one of PluginInfo.icons, or a bundled one.
    * </pre>
    *
    * <code>string icon = 5 [json_name = "icon"];</code>

@@ -42,7 +42,7 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			}
 			var content []ggui.Widget
 			if isThirdPartyPluginBlock(m, child.Block) {
-				content = append(content, pluginIcon(blockIconName(m, child.Block)).Size(12).Color(fg))
+				content = append(content, blockIcon(m, child.Block, 12, fg))
 			}
 			if glyph := tabGlyph(child.Block, i == current); glyph != nil {
 				content = append(content, glyph)

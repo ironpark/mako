@@ -292,9 +292,6 @@ func (h *host) WindowOpenTab(ctx context.Context, a *hostapi.OpenTabRequest) (*h
 	if icon != "" && !pluginmanifest.ValidIconName(icon) {
 		return nil, hostErrorf(ErrInvalidArgument, "%s: icon %q is not an icon's name", cmdOpenTab, icon)
 	}
-	if icon == "" {
-		icon = decl.Icon
-	}
 	if a.Scope != "" {
 		if _, _, err := parseScopeKey(a.Scope); err != nil {
 			return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)

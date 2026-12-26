@@ -635,6 +635,12 @@ func (p *plugin) info() *protocol.PluginInfo {
 	man := p.v.man
 	out.Version, out.Publisher = man.Version, man.Publisher
 	out.Permissions = man.Permissions
+	switch state {
+	case protocol.PluginWaiting, protocol.PluginDenied, protocol.PluginBlocked, protocol.PluginDisabled:
+		// Nothing of a plugin the user has not let run is drawn.
+	default:
+		out.Icons = p.v.icons
+	}
 	out.Granted = grantsOf(man, g.Granted).list(man)
 	out.AgentAsk, out.AgentsAllowed = p.asks.get().info(), g.AgentsAllowed || len(g.AsksAllowed) > 0
 	out.Asked = asked(man, g.Granted)

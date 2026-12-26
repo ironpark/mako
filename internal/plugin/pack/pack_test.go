@@ -411,3 +411,27 @@ func sha256Hex(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
 }
+
+func TestBuildRefusesABadIcon(t *testing.T) {
+	priv := newKey(t)
+	const good = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>`
+	for name, tc := range map[string]struct{ file, svg, want string }{
+		"good":              {"icons/ring.svg", good, ""},
+		"elsewhere":         {"art/Cover.svg", "<svg", ""},
+		"too big":           {"icons/ring.svg", good + strings.Repeat(" ", 16<<10), "icons/ring.svg: it is over 16 KiB"},
+		"malformed":         {"icons/ring.svg", "<svg", "icons/ring.svg: it is not XML"},
+		"unsafe":            {"icons/ring.svg", strings.Replace(good, "<circle", "<use/><circle", 1), "<use> is not allowed"},
+		"its case":          {"icons/Ring.svg", good, "icons/Ring.svg: the file's name"},
+		"a file":            {"icons", "a list", "icons is not a folder"},
+		"its folder's case": {"Icons/ring.svg", good, "the folder Icons is not read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := testFiles()
+			files[tc.file] = []byte(tc.svg)
+			_, _, err := Build(files, priv)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

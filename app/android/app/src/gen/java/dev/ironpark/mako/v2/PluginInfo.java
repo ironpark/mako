@@ -1932,6 +1932,133 @@ public  final class PluginInfo extends
     authEpoch_ = 0L;
   }
 
+  public static final int ICONS_FIELD_NUMBER = 30;
+  private static final class IconsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, java.lang.String> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, java.lang.String>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "");
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, java.lang.String> icons_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetIcons() {
+    return icons_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetMutableIcons() {
+    if (!icons_.isMutable()) {
+      icons_ = icons_.mutableCopy();
+    }
+    return icons_;
+  }
+  @java.lang.Override
+
+  public int getIconsCount() {
+    return internalGetIcons().size();
+  }
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsIcons(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetIcons().containsKey(key);
+  }
+  /**
+   * Use {@link #getIconsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, java.lang.String> getIcons() {
+    return getIconsMap();
+  }
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, java.lang.String> getIconsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetIcons());
+  }
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+java.lang.String getIconsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetIcons();
+    java.lang.String v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  @java.lang.Override
+
+  public java.lang.String getIconsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetIcons();
+    java.lang.String v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * icons are the SVG documents the plugin ships, by icon name; a name not
+   * here is a bundled icon's. None come of a plugin waiting to be allowed,
+   * refused, blocked or disabled (revision 100).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+   */
+  private java.util.Map<java.lang.String, java.lang.String>
+  getMutableIconsMap() {
+    return internalGetMutableIcons();
+  }
+
   public static dev.ironpark.mako.v2.PluginInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -4020,6 +4147,148 @@ public  final class PluginInfo extends
       return this;
     }
 
+    @java.lang.Override
+
+    public int getIconsCount() {
+      return instance.getIconsMap().size();
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsIcons(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getIconsMap().containsKey(key);
+    }
+
+    public Builder clearIcons() {
+      copyOnWrite();
+      instance.getMutableIconsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+
+    public Builder removeIcons(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableIconsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getIconsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, java.lang.String> getIcons() {
+      return getIconsMap();
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, java.lang.String> getIconsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getIconsMap());
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+java.lang.String getIconsOrDefault(
+        java.lang.String key,
+        /* nullable */
+java.lang.String defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getIconsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    @java.lang.Override
+
+    public java.lang.String getIconsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getIconsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    public Builder putIcons(
+        java.lang.String key,
+        java.lang.String value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableIconsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * icons are the SVG documents the plugin ships, by icon name; a name not
+     * here is a bundled icon's. None come of a plugin waiting to be allowed,
+     * refused, blocked or disabled (revision 100).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; icons = 30 [json_name = "icons"];</code>
+     */
+    public Builder putAllIcons(
+        java.util.Map<java.lang.String, java.lang.String> values) {
+      copyOnWrite();
+      instance.getMutableIconsMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PluginInfo)
   }
   @java.lang.Override
@@ -4071,13 +4340,15 @@ public  final class PluginInfo extends
             "legacyApi_",
             "installId_",
             "authEpoch_",
+            "icons_",
+            IconsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\u001d\u0000\u0001\u0001\u001d\u001d\u0000\b\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001e\u0000\u0001\u0001\u001e\u001e\u0001\b\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0007\u0007\u021a\b\u021a\t\u021a\n\u001b" +
               "\u000b\u001b\f\u001b\r\u0007\u000e\u0208\u000f\u0208\u0010\u0208\u0011\u0208\u0012" +
               "\u1009\u0000\u0013\u0007\u0014\u001b\u0015\u001b\u0016\u0002\u0017\u0002\u0018\u0002" +
-              "\u0019\u0002\u001a\u0007\u001b\u1009\u0001\u001c\u0003\u001d\u0003";
+              "\u0019\u0002\u001a\u0007\u001b\u1009\u0001\u001c\u0003\u001d\u0003\u001e2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

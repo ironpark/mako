@@ -670,7 +670,7 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 		}
 		tip := Tf("Plugin · %s", origin.plugin)
 		badge := widget.Row(
-			pluginIcon(pluginIconName(m, origin.plugin)).Size(12).Color(skin.Muted),
+			pluginBadgeIcon(m, origin.plugin, 12, skin.Muted),
 			chip(origin.plugin),
 		).Gap(4).Align(widget.AlignCenter)
 		return ui.Tooltip(widget.Semantics(badge, ggui.RoleGroup, tip), tip)

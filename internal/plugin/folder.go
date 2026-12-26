@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggrep/regexp"
+	"github.com/ironpark/mako/internal/plugin/icon"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 )
 
@@ -38,8 +40,11 @@ type version struct {
 	src   map[string]string // module name, its path in the folder, to its source (.js plugins)
 	order []string          // the module names, sorted (.js plugins)
 	wasm  []byte            // WebAssembly binary when entry ends in .wasm
+	icons map[string]string // the SVG documents it ships as icons, by name
 	print string            // the folder's fingerprint when read
-	sum   string            // its manifest's and modules'/wasm's content, hashed
+	sum   string            // its manifest's, icons' and modules'/wasm's content, hashed
+
+	iconProblems []error // why files among its icons are not in icons
 }
 
 func (v *version) isWasm() bool {
@@ -169,6 +174,9 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 		if err := walkPluginFS(fsys, func(string, fs.FileInfo) error { return nil }); err != nil {
 			return nil, err
 		}
+		if err := v.readIcons(fsys); err != nil {
+			return nil, err
+		}
 		b, err := readBoundedFS(fsys, man.Entry, maxWasmBytes)
 		if err != nil {
 			return nil, fmt.Errorf("the entry %s: %w", man.Entry, err)
@@ -181,6 +189,7 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 		fmt.Fprintf(h, "%d\x00%s", len(data), data)
 		fmt.Fprintf(h, "%s\x00%d\x00", man.Entry, len(b))
 		h.Write(b)
+		v.hashIcons(h)
 		v.sum = hex.EncodeToString(h.Sum(nil))
 		if v.print == "" {
 			v.print = v.sum
@@ -210,6 +219,9 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := v.readIcons(fsys); err != nil {
+		return nil, err
+	}
 	if _, ok := v.src[man.Entry]; !ok {
 		return nil, fmt.Errorf("the entry %s is not a module of the folder", man.Entry)
 	}
@@ -222,12 +234,61 @@ func readVersionFS(fsys fs.FS, id, print string, bundled bool) (*version, error)
 	for _, name := range v.order {
 		fmt.Fprintf(h, "%s\x00%d\x00%s", name, len(v.src[name]), v.src[name])
 	}
+	v.hashIcons(h)
 	v.sum = hex.EncodeToString(h.Sum(nil))
 	if v.print == "" {
 		v.print = v.sum
 	}
 	v.order = topoOrderModules(v.src, v.order)
 	return v, nil
+}
+
+// readIcons reads the icons a plugin ships, once its folder is known to
+// hold no symbolic link. One that breaks a rule of package icon is left out
+// and noted, and its name is a bundled icon's again: a plugin runs without
+// its icon.
+func (v *version) readIcons(fsys fs.FS) error {
+	// Found by listing: opened by its name, it could be a folder spelled in
+	// another case.
+	top, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return err
+	}
+	var entries []fs.DirEntry
+	for _, e := range top {
+		if err := icon.CheckEntry(e.Name(), e.IsDir()); err != nil {
+			v.iconProblems = append(v.iconProblems, err)
+		} else if e.Name() == icon.Dir {
+			if entries, err = fs.ReadDir(fsys, icon.Dir); err != nil {
+				return err
+			}
+		}
+	}
+	var files, named []string
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			files = append(files, e.Name())
+		}
+	}
+	for _, b := range v.man.Blocks {
+		named = append(named, b.Icon)
+	}
+	icons, problems := icon.Collect(files, named, func(file string) ([]byte, error) {
+		return readBoundedFS(fsys, path.Join(icon.Dir, file), icon.MaxBytes)
+	})
+	v.icons, v.iconProblems = icons, append(v.iconProblems, problems...)
+	return nil
+}
+
+// hashIcons writes the icons to h, and what was wrong with those left out,
+// so that a problem that changes is told anew.
+func (v *version) hashIcons(h io.Writer) {
+	for _, name := range slices.Sorted(maps.Keys(v.icons)) {
+		fmt.Fprintf(h, "icons/%s.svg\x00%d\x00%s", name, len(v.icons[name]), v.icons[name])
+	}
+	for _, err := range v.iconProblems {
+		fmt.Fprintf(h, "%v\x00", err)
+	}
 }
 
 // staticImportRE matches static ES module import/re-export specifiers with

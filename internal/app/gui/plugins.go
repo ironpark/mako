@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/icons"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -43,6 +44,8 @@ type pluginsState struct {
 	// blockCache preserves the last BlockUpdate feed and blockForm per
 	// (block, scope) across solo <-> tabbed WinDoc remounts. UI goroutine only.
 	blockCache map[blockCacheKey]*cachedBlockState
+	// icons holds the parsed icons of List's plugins (see parsedIcon).
+	icons map[string]*icons.SVG
 }
 
 // secretStore is where a node keeps its plugins' secrets.
@@ -65,6 +68,7 @@ func newPluginsState() *pluginsState {
 		Secrets:      ggui.State(secretStore{}),
 		SettingScope: ggui.State(map[string]string{}).WithEqual(maps.Equal[map[string]string]),
 		blockCache:   map[blockCacheKey]*cachedBlockState{},
+		icons:        map[string]*icons.SVG{},
 	}
 }
 
@@ -91,6 +95,7 @@ func (m *model) setPluginList(pl *protocol.Plugins) {
 	signal.Set(m.plugins.Secrets, secretStore{pl.GetSecrets(), pl.GetSecretsNote()})
 	list := pl.GetPlugins()
 	signal.Set(m.plugins.List, list)
+	m.plugins.pruneIcons()
 	var defs []blockDef
 	for _, p := range list {
 		for _, b := range p.GetBlocks() {
@@ -265,7 +270,7 @@ func (m *model) pluginCommands() []command {
 				Run: func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginRun, Command: cmd}) }})
 		}
 		for _, b := range p.GetBlocks() {
-			blockName, title, pid, bIcon, bScope := b.GetName(), b.GetTitle(), p.GetId(), b.GetIcon(), b.GetScope()
+			blockName, title, pid, bScope := b.GetName(), b.GetTitle(), p.GetId(), b.GetScope()
 			bSlots := b.GetSlots()
 			hasSidebar := slices.Contains(bSlots, "sidebar")
 			hasTab := slices.Contains(bSlots, "tab")
@@ -293,7 +298,6 @@ func (m *model) pluginCommands() []command {
 							PluginID: pid,
 							Key:      "default",
 							Title:    title,
-							Icon:     bIcon,
 							Scope:    scopeKey,
 						})
 					},

@@ -39,7 +39,7 @@ type pluginTab struct {
 	PluginID string   // owning plugin ID
 	Key      string   // instance key within block (e.g. "default", "pr-42")
 	Title    string   // tab title
-	Icon     string   // bundled icon name
+	Icon     string   // icon name it was opened with; "" follows the block's own
 	Scope    string   // canonical scope key (optional)
 	Params   string   // JSON object params passed to ctx.tab.params (optional)
 	Root     fileRoot // folder root when opened from a folder scope (for project grouping & sidebar sync)
@@ -95,15 +95,9 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 		if pt.Title == "" {
 			pt.Title = b.GetTitle()
 		}
-		if pt.Icon == "" {
-			pt.Icon = b.GetIcon()
-		}
 		if pt.Scope == "" && isScoped(b.GetScope()) {
 			pt.Scope = signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, b.GetScope()) })
 		}
-	}
-	if pt.Icon == "" {
-		pt.Icon = "package"
 	}
 	if pt.Root.Path == "" && strings.HasPrefix(pt.Scope, protocol.ScopeFolder+":") {
 		if node, folder, ok := protocol.ParseFolderScope(pt.Scope); ok {
@@ -264,7 +258,7 @@ func (m *model) closePluginTabByKeyIn(sw *spaceWindowState, block, key string) {
 func pluginTabFace(m *model, id string, pt pluginTab, selected, focused bool) ggui.Widget {
 	label := pt.Name()
 	fg := pick[color.Color](selected, skin.Fg, skin.Muted)
-	glyph := pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(fg)
+	glyph := namedBlockIcon(m, pt.Block, pt.Icon, 14, fg)
 	return ui.EditorTab(label, func() {
 		if m.layout.tapTab(id, time.Now()) {
 			m.keepPluginTab(id)
@@ -368,7 +362,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	items = append(items, ui.MenuItem(T("Close tab"), func(ggui.UI) { m.closePluginTab(id) }))
 
 	row := []ggui.Widget{
-		pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(skin.Muted),
+		namedBlockIcon(m, pt.Block, pt.Icon, 14, skin.Muted),
 		widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
 	}
 	if pt.Root.Path != "" {

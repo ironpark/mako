@@ -62,26 +62,6 @@ func isThirdPartyPluginBlock(m *model, blockName string) bool {
 	return !m.isBundledPlugin(pid)
 }
 
-// blockIconName is the icon a plugin's block declares, "package" when it
-// declares none or isn't listed yet.
-func blockIconName(m *model, blockName string) string {
-	if def, ok := m.layout.blocks.lookup(blockName); ok && def.Icon != "" {
-		return def.Icon
-	}
-	return "package"
-}
-
-// pluginIconName is the icon of the plugin's first block that declares one,
-// "package" when none does.
-func pluginIconName(m *model, pluginID string) string {
-	for _, b := range m.pluginOf(pluginID).GetBlocks() {
-		if b.GetIcon() != "" {
-			return b.GetIcon()
-		}
-	}
-	return "package"
-}
-
 // blockLabel returns the display title for a block node. Reactive when
 // def.Label reads model state.
 func blockLabel(m *model, def *blockDef, blockName string) string {
@@ -95,6 +75,15 @@ func blockLabel(m *model, def *blockDef, blockName string) string {
 	default:
 		return blockName
 	}
+}
+
+// soloHeaderIcon is a block's icon in its header: a plugin's as the plugin
+// has it now, another's as the block is defined.
+func soloHeaderIcon(m *model, def *blockDef) ggui.Widget {
+	if pluginIDFromBlock(def.Name) != "" {
+		return blockIcon(m, def.Name, 14, skin.Muted)
+	}
+	return pluginIcon(def.Icon).Size(14).Color(skin.Muted)
 }
 
 // otherStacksIn returns all KindStack nodes in doc whose ID differs from
@@ -217,7 +206,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 		parts := []ggui.Widget{surface.Widget(&gripDots{visible: hovered})}
 		if !hideTitle {
 			if def != nil && def.Icon != "" {
-				parts = append(parts, pluginIcon(def.Icon).Size(14).Color(skin.Muted))
+				parts = append(parts, soloHeaderIcon(m, def))
 			}
 			parts = append(parts, widget.Text(label).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis())
 		}

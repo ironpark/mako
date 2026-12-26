@@ -183,9 +183,13 @@ type PluginInfo struct {
 	// bundled says the plugin ships inside mako itself (revision 46).
 	Bundled bool `protobuf:"varint,26,opt,name=bundled,proto3" json:"bundled,omitempty"`
 	// Present when the latest manifest requires migration, including a stale reload.
-	LegacyApi     *PluginLegacyApi `protobuf:"bytes,27,opt,name=legacy_api,json=legacyApi,proto3" json:"legacy_api,omitempty"`
-	InstallId     uint64           `protobuf:"varint,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
-	AuthEpoch     uint64           `protobuf:"varint,29,opt,name=auth_epoch,json=authEpoch,proto3" json:"auth_epoch,omitempty"`
+	LegacyApi *PluginLegacyApi `protobuf:"bytes,27,opt,name=legacy_api,json=legacyApi,proto3" json:"legacy_api,omitempty"`
+	InstallId uint64           `protobuf:"varint,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
+	AuthEpoch uint64           `protobuf:"varint,29,opt,name=auth_epoch,json=authEpoch,proto3" json:"auth_epoch,omitempty"`
+	// icons are the SVG documents the plugin ships, by icon name; a name not
+	// here is a bundled icon's. None come of a plugin waiting to be allowed,
+	// refused, blocked or disabled (revision 100).
+	Icons         map[string]string `protobuf:"bytes,30,rep,name=icons,proto3" json:"icons,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -421,6 +425,13 @@ func (x *PluginInfo) GetAuthEpoch() uint64 {
 		return x.AuthEpoch
 	}
 	return 0
+}
+
+func (x *PluginInfo) GetIcons() map[string]string {
+	if x != nil {
+		return x.Icons
+	}
+	return nil
 }
 
 type PluginLegacyApi struct {
@@ -1333,8 +1344,8 @@ type PluginBlock struct {
 	// scope is the block's declared scope: "", "global", "space", "project" or
 	// "session" (revision 42).
 	Scope string `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`
-	// icon is an optional bundled icon name for sidebar switcher, custom tab,
-	// and block picker (revision 49).
+	// icon is an optional icon name for sidebar switcher, custom tab, and
+	// block picker (revision 49): one of PluginInfo.icons, or a bundled one.
 	Icon string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
 	// aside is the registered name of the block the window shows beside this
 	// one while it is open as a sidebar view, in place of what its right
@@ -5059,7 +5070,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\aPlugins\x12-\n" +
 	"\aplugins\x18\x01 \x03(\v2\x13.mako.v2.PluginInfoR\aplugins\x12\x18\n" +
 	"\asecrets\x18\x02 \x01(\tR\asecrets\x12!\n" +
-	"\fsecrets_note\x18\x03 \x01(\tR\vsecretsNote\"\xb5\a\n" +
+	"\fsecrets_note\x18\x03 \x01(\tR\vsecretsNote\"\xa5\b\n" +
 	"\n" +
 	"PluginInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
@@ -5094,7 +5105,12 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\n" +
 	"install_id\x18\x1c \x01(\x04R\tinstallId\x12\x1d\n" +
 	"\n" +
-	"auth_epoch\x18\x1d \x01(\x04R\tauthEpoch\"^\n" +
+	"auth_epoch\x18\x1d \x01(\x04R\tauthEpoch\x124\n" +
+	"\x05icons\x18\x1e \x03(\v2\x1e.mako.v2.PluginInfo.IconsEntryR\x05icons\x1a8\n" +
+	"\n" +
+	"IconsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"^\n" +
 	"\x0fPluginLegacyApi\x12\x10\n" +
 	"\x03got\x18\x01 \x01(\rR\x03got\x12\x12\n" +
 	"\x04want\x18\x02 \x01(\rR\x04want\x12%\n" +
@@ -5546,7 +5562,7 @@ func file_mako_v2_plugins_proto_rawDescGZIP() []byte {
 	return file_mako_v2_plugins_proto_rawDescData
 }
 
-var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
+var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_mako_v2_plugins_proto_goTypes = []any{
 	(*ListPlugins)(nil),                  // 0: mako.v2.ListPlugins
 	(*Plugins)(nil),                      // 1: mako.v2.Plugins
@@ -5597,9 +5613,10 @@ var file_mako_v2_plugins_proto_goTypes = []any{
 	(*SyncPluginDB)(nil),                 // 46: mako.v2.SyncPluginDB
 	(*JSCacheRequest)(nil),               // 47: mako.v2.JSCacheRequest
 	(*JSCacheResult)(nil),                // 48: mako.v2.JSCacheResult
-	nil,                                  // 49: mako.v2.PluginSetting.ScopedValuesEntry
-	nil,                                  // 50: mako.v2.BlockEvent.ValuesEntry
-	(*HLC)(nil),                          // 51: mako.v2.HLC
+	nil,                                  // 49: mako.v2.PluginInfo.IconsEntry
+	nil,                                  // 50: mako.v2.PluginSetting.ScopedValuesEntry
+	nil,                                  // 51: mako.v2.BlockEvent.ValuesEntry
+	(*HLC)(nil),                          // 52: mako.v2.HLC
 }
 var file_mako_v2_plugins_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Plugins.plugins:type_name -> mako.v2.PluginInfo
@@ -5610,46 +5627,47 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	11, // 5: mako.v2.PluginInfo.tools:type_name -> mako.v2.PluginTool
 	12, // 6: mako.v2.PluginInfo.logs:type_name -> mako.v2.PluginLog
 	3,  // 7: mako.v2.PluginInfo.legacy_api:type_name -> mako.v2.PluginLegacyApi
-	2,  // 8: mako.v2.PluginInspection.plugin:type_name -> mako.v2.PluginInfo
-	6,  // 9: mako.v2.PluginInspection.subscriptions:type_name -> mako.v2.PluginSubscriptionInspection
-	8,  // 10: mako.v2.PluginInspection.mailbox:type_name -> mako.v2.PluginMailboxStats
-	9,  // 11: mako.v2.PluginInspection.watchers:type_name -> mako.v2.PluginWatcherInspection
-	10, // 12: mako.v2.PluginInspection.jobs:type_name -> mako.v2.PluginJobInspection
-	7,  // 13: mako.v2.PluginSubscriptionInspection.filter:type_name -> mako.v2.PluginSubscriptionFilter
-	49, // 14: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
-	19, // 15: mako.v2.PluginDone.open:type_name -> mako.v2.PluginOpen
-	23, // 16: mako.v2.BlockUpdate.tree:type_name -> mako.v2.UiNode
-	36, // 17: mako.v2.BlockUpdate.ops:type_name -> mako.v2.UiOp
-	50, // 18: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
-	23, // 19: mako.v2.UiNode.children:type_name -> mako.v2.UiNode
-	28, // 20: mako.v2.UiNode.series:type_name -> mako.v2.UiSeries
-	29, // 21: mako.v2.UiNode.graph_nodes:type_name -> mako.v2.UiGraphNode
-	30, // 22: mako.v2.UiNode.graph_edges:type_name -> mako.v2.UiGraphEdge
-	31, // 23: mako.v2.UiNode.badges:type_name -> mako.v2.UiBadge
-	32, // 24: mako.v2.UiNode.rows:type_name -> mako.v2.UiRow
-	27, // 25: mako.v2.UiNode.diff_lines:type_name -> mako.v2.UiDiffLine
-	24, // 26: mako.v2.UiNode.canvas_commands:type_name -> mako.v2.UiCanvasCommand
-	25, // 27: mako.v2.UiNode.timeline_lanes:type_name -> mako.v2.UiTimelineLane
-	33, // 28: mako.v2.UiNode.log_lines:type_name -> mako.v2.UiLogLine
-	34, // 29: mako.v2.UiNode.kv_items:type_name -> mako.v2.UiKVItem
-	35, // 30: mako.v2.UiNode.table_rows:type_name -> mako.v2.UiTableRow
-	26, // 31: mako.v2.UiTimelineLane.spans:type_name -> mako.v2.UiTimelineSpan
-	31, // 32: mako.v2.UiGraphNode.badges:type_name -> mako.v2.UiBadge
-	31, // 33: mako.v2.UiRow.badges:type_name -> mako.v2.UiBadge
-	31, // 34: mako.v2.UiRow.meta_badges:type_name -> mako.v2.UiBadge
-	31, // 35: mako.v2.UiTableRow.badges:type_name -> mako.v2.UiBadge
-	23, // 36: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
-	39, // 37: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
-	42, // 38: mako.v2.Panels.panels:type_name -> mako.v2.Panel
-	51, // 39: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
-	43, // 40: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
-	44, // 41: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
-	45, // 42: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	49, // 8: mako.v2.PluginInfo.icons:type_name -> mako.v2.PluginInfo.IconsEntry
+	2,  // 9: mako.v2.PluginInspection.plugin:type_name -> mako.v2.PluginInfo
+	6,  // 10: mako.v2.PluginInspection.subscriptions:type_name -> mako.v2.PluginSubscriptionInspection
+	8,  // 11: mako.v2.PluginInspection.mailbox:type_name -> mako.v2.PluginMailboxStats
+	9,  // 12: mako.v2.PluginInspection.watchers:type_name -> mako.v2.PluginWatcherInspection
+	10, // 13: mako.v2.PluginInspection.jobs:type_name -> mako.v2.PluginJobInspection
+	7,  // 14: mako.v2.PluginSubscriptionInspection.filter:type_name -> mako.v2.PluginSubscriptionFilter
+	50, // 15: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
+	19, // 16: mako.v2.PluginDone.open:type_name -> mako.v2.PluginOpen
+	23, // 17: mako.v2.BlockUpdate.tree:type_name -> mako.v2.UiNode
+	36, // 18: mako.v2.BlockUpdate.ops:type_name -> mako.v2.UiOp
+	51, // 19: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
+	23, // 20: mako.v2.UiNode.children:type_name -> mako.v2.UiNode
+	28, // 21: mako.v2.UiNode.series:type_name -> mako.v2.UiSeries
+	29, // 22: mako.v2.UiNode.graph_nodes:type_name -> mako.v2.UiGraphNode
+	30, // 23: mako.v2.UiNode.graph_edges:type_name -> mako.v2.UiGraphEdge
+	31, // 24: mako.v2.UiNode.badges:type_name -> mako.v2.UiBadge
+	32, // 25: mako.v2.UiNode.rows:type_name -> mako.v2.UiRow
+	27, // 26: mako.v2.UiNode.diff_lines:type_name -> mako.v2.UiDiffLine
+	24, // 27: mako.v2.UiNode.canvas_commands:type_name -> mako.v2.UiCanvasCommand
+	25, // 28: mako.v2.UiNode.timeline_lanes:type_name -> mako.v2.UiTimelineLane
+	33, // 29: mako.v2.UiNode.log_lines:type_name -> mako.v2.UiLogLine
+	34, // 30: mako.v2.UiNode.kv_items:type_name -> mako.v2.UiKVItem
+	35, // 31: mako.v2.UiNode.table_rows:type_name -> mako.v2.UiTableRow
+	26, // 32: mako.v2.UiTimelineLane.spans:type_name -> mako.v2.UiTimelineSpan
+	31, // 33: mako.v2.UiGraphNode.badges:type_name -> mako.v2.UiBadge
+	31, // 34: mako.v2.UiRow.badges:type_name -> mako.v2.UiBadge
+	31, // 35: mako.v2.UiRow.meta_badges:type_name -> mako.v2.UiBadge
+	31, // 36: mako.v2.UiTableRow.badges:type_name -> mako.v2.UiBadge
+	23, // 37: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
+	39, // 38: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
+	42, // 39: mako.v2.Panels.panels:type_name -> mako.v2.Panel
+	52, // 40: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
+	43, // 41: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
+	44, // 42: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
+	45, // 43: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_plugins_proto_init() }
@@ -5665,7 +5683,7 @@ func file_mako_v2_plugins_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_plugins_proto_rawDesc), len(file_mako_v2_plugins_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   51,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
