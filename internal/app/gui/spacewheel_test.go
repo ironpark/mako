@@ -62,6 +62,34 @@ func TestCmdWheelMovesBetweenSpaces(t *testing.T) {
 	}
 }
 
+// macOS turns the wheel sideways while Shift is held. That is no swipe of the
+// sidebar's list, however far it goes; a wheel that is sideways itself is.
+func TestShiftWheelOverTheSidebarMovesNoSpace(t *testing.T) {
+	for _, c := range []struct {
+		mods ggui.Mods
+		want int
+	}{{ggui.Mods{Shift: true}, 0}, {ggui.Mods{}, 1}} {
+		m := newShortcutsTestModel(t)
+		s := newSpaceSwipe(m)
+		s.post = func(func()) {} // the pause that ends it is the test's to make
+		m.newSpace("a")
+		m.setSpace(allSpace)
+		s.at = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(200, 400))
+		for range 10 {
+			s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Scroll: ggui.Pt(-1, 0), Mods: c.mods})
+		}
+		if s.active != (c.want != 0) {
+			t.Errorf("with %v the list is moved: %v", c.mods, s.active)
+		}
+		if s.active {
+			s.release()
+		}
+		if got := m.spacesNow().Space; got != c.want {
+			t.Errorf("with %v shows space %d, not %d", c.mods, got, c.want)
+		}
+	}
+}
+
 // scrolledPane notes the scrolls that reach what is under the pointer.
 type scrolledPane struct{ got int }
 
