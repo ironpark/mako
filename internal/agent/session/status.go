@@ -127,6 +127,10 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	p.seq++
 	switch {
 	case protocol.AtWork(status):
+		// A finished job was an earlier turn's: the agent is at another now.
+		if j := s.jobProgress; !p.inTurn && j != nil && j.GetDone() >= j.GetTotal() {
+			s.jobProgress = nil
+		}
 		p.inTurn = true
 		if p.seen >= p.attention {
 			s.notice = nil

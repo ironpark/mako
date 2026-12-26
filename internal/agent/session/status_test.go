@@ -570,3 +570,27 @@ func TestNoticeClearsOnSeeAndNewAttentionPreservingMonotonicSeq(t *testing.T) {
 		t.Fatalf("post-AgentDone notice = %+v, want seq 3", n)
 	}
 }
+
+// A finished job's progress stays until the agent's next turn, and one that
+// is not finished goes on through it.
+func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	done := func() uint32 { return s.Info().GetJobProgress().GetDone() }
+	s.ReportStatus(protocol.AgentWorking, 10)
+	s.ReportJobProgress(2, 3, time.Now())
+	s.ReportStatus(protocol.AgentDone, 20)
+	s.ReportStatus(protocol.AgentWorking, 30)
+	if done() != 2 {
+		t.Fatalf("an unfinished job's progress = %d, want 2", done())
+	}
+	s.ReportJobProgress(3, 3, time.Now())
+	s.ReportStatus(protocol.AgentWorking, 40)
+	s.ReportStatus(protocol.AgentDone, 50)
+	if done() != 3 {
+		t.Fatalf("a finished job's progress = %d, want 3 until the next turn", done())
+	}
+	s.ReportStatus(protocol.AgentWorking, 60)
+	if p := s.Info().GetJobProgress(); p != nil {
+		t.Fatalf("a finished job's progress outlived its turn: %v", p)
+	}
+}
