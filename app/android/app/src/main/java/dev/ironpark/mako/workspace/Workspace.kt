@@ -5,6 +5,7 @@ import dev.ironpark.mako.v2.HLC
 import dev.ironpark.mako.v2.ProjectEntry
 import dev.ironpark.mako.v2.ProjectRootEntry
 import dev.ironpark.mako.v2.SpaceEntry
+import dev.ironpark.mako.v2.StringReg
 import dev.ironpark.mako.v2.WorkspaceState
 
 // Reading the workspace the node holds, a CRDT (proto/mako/v2/workspace.proto),
@@ -109,6 +110,22 @@ internal fun deletedProject(st: WorkspaceState, id: String): Boolean {
     return !visible(p.createdAt, p.deletedAt, projectKey(id))
 }
 
+/**
+ * Whether what was written of section id at the stamp at went with a
+ * project of that ID, deleted since. What was written from the deletion on
+ * is of the section the project's folder is grouped in once it is gone.
+ */
+internal fun goneWith(st: WorkspaceState, id: String, at: HLC): Boolean =
+    deletedProject(st, id) && compareStamps(st.projectsMap.getValue(id).deletedAt, at, projectKey(id)) > 0
+
+/** The elements in a set, in order, but those that went with a deleted project; section is the ID of the one a key refers to. */
+internal fun shownMembers(st: WorkspaceState, set: Map<String, ElementMeta>, section: (String) -> String = { it }): List<String> =
+    members(set).filterNot { goneWith(st, section(it), set.getValue(it).addedAt) }
+
+/** The pinned sections and roots, as "section\u0000root", in order. */
+internal fun shownPins(st: WorkspaceState): List<String> =
+    shownMembers(st, st.pinnedProjectsMap) { it.substringBefore('\u0000') }
+
 /** A folder on a node, as a root's location key holds it: the node, a NUL, the path. */
 data class Folder(val node: String, val path: String)
 
@@ -191,8 +208,8 @@ fun WorkspaceState.view(): WorkspaceView {
         spaces = visibleSpaces(st).map { sp ->
             Space(
                 sp.id, sp.name.value, sp.color.value, members(sp.ownersMap),
-                members(sp.projectsMap).filterNot { deletedProject(st, it) },
-                members(sp.hiddenMap).filterNot { deletedProject(st, it) },
+                shownMembers(st, sp.projectsMap),
+                shownMembers(st, sp.hiddenMap),
                 sp.layout.value, members(sp.sessionsMap),
             )
         },
@@ -201,10 +218,12 @@ fun WorkspaceState.view(): WorkspaceView {
                 Root(r.id, r.label.value, r.remote.value, r.owner.value, folders(members(r.locationsMap)), folders(members(r.declinedMap)))
             })
         },
-        names = st.namesMap.filter { (k, n) -> n.value.isNotEmpty() && !deletedProject(st, k) }.mapValues { it.value.value },
-        looks = st.looksMap.mapValues { (_, l) -> Look(l.icon.value, l.color.value) }
-            .filter { (k, l) -> l != Look("", "") && !deletedProject(st, k) },
-        pinnedProjects = members(st.pinnedProjectsMap).filterNot { deletedProject(st, it.substringBefore('\u0000')) }
+        names = st.namesMap.filter { (k, n) -> n.value.isNotEmpty() && !goneWith(st, k, n.clock) }.mapValues { it.value.value },
+        looks = st.looksMap.mapValues { (k, l) ->
+            fun shown(r: StringReg) = if (goneWith(st, k, r.clock)) "" else r.value
+            Look(shown(l.icon), shown(l.color))
+        }.filterValues { it != Look("", "") },
+        pinnedProjects = shownPins(st)
             .map { Scope(it.substringBefore('\u0000'), it.substringAfter('\u0000', "")) },
         pinnedSessions = members(st.pinnedSessionsMap),
         held = st.serializedSize > 0,

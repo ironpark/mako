@@ -133,7 +133,7 @@ fun pinSessionDelta(st: WorkspaceState, id: String, pin: Boolean): WorkspaceStat
 /** The delta that pins a project section, or a folder of one, to the top, or unpins it. */
 fun pinScopeDelta(st: WorkspaceState, scope: Scope, pin: Boolean): WorkspaceState {
     // The pins of deleted projects are no window's to order.
-    val now = members(st.pinnedProjectsMap).filterNot { deletedProject(st, it.substringBefore('\u0000')) }
+    val now = shownPins(st)
     val key = scope.section + "\u0000" + scope.root
     return WorkspaceState.newBuilder().putAllPinnedProjects(toggleDelta(st.pinnedProjectsMap, key, pin, now)).build()
 }

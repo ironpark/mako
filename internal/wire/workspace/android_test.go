@@ -147,6 +147,8 @@ func androidState() *protocol.WorkspaceState {
 					},
 				},
 			},
+			// Its ID is the key of the section its folder is grouped in now.
+			"n1\x00/home": {Id: "n1\x00/home", CreatedAt: t1, DeletedAt: t2, Name: fxS("Home", t1)},
 			"pGone": {
 				Id: "pGone", CreatedAt: t1, DeletedAt: t3, Name: fxS("Gone", t1), Rank: fxS("0V", t1),
 				Roots: map[string]*protocol.ProjectRootEntry{
@@ -159,11 +161,13 @@ func androidState() *protocol.WorkspaceState {
 			"n1\x00/tmp/scratch":     fxS("Scratch", t1),
 			"pGone":                  fxS("Still gone", t2),
 			"cleared":                fxS("", t2),
+			"n1\x00/home":            fxS("Chats", t3), // named since its project was deleted
 		},
 		Looks: map[string]*protocol.LookEntry{
 			"pApi":                   {Icon: fxS("rocket", t1), Color: fxS("green", t1)},
 			"repo:github.com/me/web": {Icon: fxS("", t1), Color: fxS("purple", t1)},
 			"pGone":                  {Icon: fxS("star", t1)},
+			"n1\x00/home":            {Icon: fxS("star", t1), Color: fxS("teal", t2)}, // the colour set as it was deleted
 			"blank":                  {Icon: fxS("", t1), Color: fxS("", t1)},
 		},
 		PinnedProjects: map[string]*protocol.ElementMeta{

@@ -18,8 +18,8 @@ import (
 //
 //   - an element of a set that is not in it;
 //   - a layout or window layout deleted, and a layout of a deleted space;
-//   - a name or look cleared, and one of a deleted project;
-//   - a pin of a deleted project, and its membership of a space;
+//   - a name or look cleared, and one that went with a deleted project;
+//   - a pin or a membership of a space that went with a deleted project;
 //   - a deleted root of a project.
 //
 // A deleted space or project is kept, as only its creation and deletion:
@@ -35,13 +35,16 @@ func Compact(st *protocol.WorkspaceState, physNow int64) (changed bool) {
 		return false
 	}
 	c := compactor{physNow}
+	gone := func(section func(key string) string) func(string, *protocol.ElementMeta) bool {
+		return func(key string, e *protocol.ElementMeta) bool { return goneWith(st, section(key), e.GetAddedAt()) }
+	}
 	for id, sp := range st.GetSpaces() {
 		if !visible(sp.GetCreatedAt(), sp.GetDeletedAt(), spaceKey(id)) && c.expired(func(fn func(*protocol.HLC)) { spaceClocks(sp, fn) }) {
 			changed = shrink(sp, &protocol.SpaceEntry{Id: sp.GetId(), CreatedAt: sp.GetCreatedAt(), DeletedAt: sp.GetDeletedAt()}) || changed
 		}
 		changed = c.set(sp.GetOwners(), nil) || changed
-		changed = c.set(sp.GetProjects(), func(id string) bool { return deletedProject(st, id) }) || changed
-		changed = c.set(sp.GetHidden(), func(id string) bool { return deletedProject(st, id) }) || changed
+		changed = c.set(sp.GetProjects(), gone(itself)) || changed
+		changed = c.set(sp.GetHidden(), gone(itself)) || changed
 		changed = c.set(sp.GetSessions(), nil) || changed
 	}
 	for id, p := range st.GetProjects() {
@@ -60,22 +63,18 @@ func Compact(st *protocol.WorkspaceState, physNow int64) (changed bool) {
 		}
 	}
 	for key, n := range st.GetNames() {
-		if (n.GetValue() == "" || deletedProject(st, key)) && c.expired(func(fn func(*protocol.HLC)) { visit(fn, n.GetClock()) }) {
+		if (n.GetValue() == "" || goneWith(st, key, n.GetClock())) && c.expired(func(fn func(*protocol.HLC)) { visit(fn, n.GetClock()) }) {
 			delete(st.Names, key)
 			changed = true
 		}
 	}
 	for key, l := range st.GetLooks() {
-		cleared := l.GetIcon().GetValue() == "" && l.GetColor().GetValue() == ""
-		if (cleared || deletedProject(st, key)) && c.expired(func(fn func(*protocol.HLC)) { visit(fn, l.GetIcon().GetClock(), l.GetColor().GetClock()) }) {
+		if lookOf(st, key, l) == (Look{}) && c.expired(func(fn func(*protocol.HLC)) { visit(fn, l.GetIcon().GetClock(), l.GetColor().GetClock()) }) {
 			delete(st.Looks, key)
 			changed = true
 		}
 	}
-	changed = c.set(st.GetPinnedProjects(), func(key string) bool {
-		section, _, _ := strings.Cut(key, "\x00")
-		return deletedProject(st, section)
-	}) || changed
+	changed = c.set(st.GetPinnedProjects(), gone(pinSection)) || changed
 	changed = c.set(st.GetPinnedSessions(), nil) || changed
 	for key, l := range st.GetLayouts() {
 		space, _, scoped := strings.Cut(key, "|")
@@ -105,9 +104,9 @@ func (c compactor) expired(walk func(fn func(*protocol.HLC))) bool {
 
 // set drops the elements of a set whose stamps have all expired and that
 // are not in it, or, by gone when not nil, refer to what no longer shows.
-func (c compactor) set(set map[string]*protocol.ElementMeta, gone func(key string) bool) (changed bool) {
+func (c compactor) set(set map[string]*protocol.ElementMeta, gone func(key string, e *protocol.ElementMeta) bool) (changed bool) {
 	for k, e := range set {
-		if (!metaOf(e).Active(k) || gone != nil && gone(k)) && c.expired(func(fn func(*protocol.HLC)) { metaClocks(e, fn) }) {
+		if (!metaOf(e).Active(k) || gone != nil && gone(k, e)) && c.expired(func(fn func(*protocol.HLC)) { metaClocks(e, fn) }) {
 			delete(set, k)
 			changed = true
 		}
