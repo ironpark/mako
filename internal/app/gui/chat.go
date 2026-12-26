@@ -887,7 +887,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 	if find != nil {
 		find.area = area
 	}
-	return scroll, lookUpWords(m, area)
+	return scroll, tellSelection(m, id, area, lookUpWords(m, area))
 }
 
 // olderNear is how near the top of the feed the reader comes before older

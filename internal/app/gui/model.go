@@ -151,6 +151,7 @@ type model struct {
 	windows         *windowRegistry              // cross-goroutine thread-safe secondary window registry; see window_registry.go
 	sessions        *sessionViewState            // UI-goroutine-only mesh/node/session/attach/unread/launch state; see session_view_state.go
 	prefsWriter     *fileWriter                  // writes gui.json
+	highlight       *fileWriter                  // tells Definition what is selected in a chat
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// Devices are the mesh's devices, and those the daemon borrows;
@@ -259,6 +260,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		windows:       newWindowRegistry(),
 		sessions:      newSessionViewState(cfg),
 		prefsWriter:   &fileWriter{what: "settings"},
+		highlight:     &fileWriter{what: "what is selected in a chat"},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
 		appearance:    ggui.State(windowAppearance{theme: skin.Theme(skin.Dark), scale: 1}),
@@ -1057,6 +1059,7 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
+	m.highlight.wait()
 	m.persist.wait()
 	m.sessions.waitChatSideHistories()
 	m.titleCache.flush(time.Now())
