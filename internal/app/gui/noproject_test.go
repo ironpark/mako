@@ -1,11 +1,14 @@
 package gui
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -14,8 +17,7 @@ import (
 // taken out of it: it then works in the home folder.
 func TestChatWithoutProject(t *testing.T) {
 	useEnglish(t)
-	t.Setenv("HOME", "/home/me")
-	t.Setenv("USERPROFILE", "/home/me")
+	home := setHome(t)
 	asked := make(chan *protocol.SwitchSessionAgent, 4)
 	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		if env.Type() != protocol.TypeSwitchSessionAgent {
@@ -31,7 +33,7 @@ func TestChatWithoutProject(t *testing.T) {
 		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: agent, Project: project, State: protocol.StateRunning, Status: protocol.AgentIdle}
 	}
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
-		session("in", "claude", "/w/app"), session("out", "claude", "/home/me"), session("shell", "shell", "/w/app"),
+		session("in", "claude", "/w/app"), session("out", "claude", home), session("shell", "shell", "/w/app"),
 	})
 	p := newShortcutsProbe(t, m)
 	m.post = p.Post
@@ -59,10 +61,181 @@ func TestChatWithoutProject(t *testing.T) {
 	m.moveSession("in", g)
 	select {
 	case req := <-asked:
-		if req.GetSessionId() != "in" || req.GetProject() != "/home/me" {
+		if req.GetSessionId() != "in" || req.GetProject() != home {
 			t.Fatalf("asked to move %+v", req)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing was moved")
+	}
+}
+
+// setHome gives the test a home folder of its own.
+func setHome(t *testing.T) string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+// noProjectModel is a window on node "local" that knows node "far" and the SSH
+// host box, whose sessions start in /srv.
+func noProjectModel(t *testing.T) *model {
+	t.Helper()
+	useEnglish(t)
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeSwitchSessionAgent {
+			return false
+		}
+		req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+		return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+			Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: "claude", Project: req.GetProject(), State: protocol.StateRunning},
+		}) == nil
+	})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
+		{Id: "local", Name: "mac", Source: "self", Revision: protocol.Revision}, {Id: "far", Name: "box", Revision: protocol.Revision},
+	})
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{{ID: "box", Host: "box.local", DefaultDir: "/srv"}})
+	return m
+}
+
+// The chats in no project keep that name beside a project whose folder is
+// called as the home folder is, and only those of this machine's home folder
+// that is no repository are.
+func TestNoProjectSection(t *testing.T) {
+	home := setHome(t)
+	base := filepath.Base(home)
+	in := func(id, node, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: node, Agent: "claude", Project: dir, State: protocol.StateRunning}
+	}
+	repo := in("a", "local", home)
+	repo.Repo = home
+	clone := in("a", "local", home)
+	clone.Repo, clone.Remote = home, "github.com/me/dotfiles"
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skip(err)
+	}
+	for _, tt := range []struct {
+		name     string
+		home     string
+		sessions []*protocol.SessionInfo
+		projects []project
+		want     []string
+	}{
+		{"beside its namesake", home, []*protocol.SessionInfo{in("a", "local", home), in("b", "local", "/w/"+base)}, nil, []string{"No project", base}},
+		{"of another machine", home, []*protocol.SessionInfo{in("a", "far", home)}, nil, []string{base}},
+		{"by a link", link, []*protocol.SessionInfo{in("a", "local", home)}, nil, []string{"No project"}},
+		{"a repository", home, []*protocol.SessionInfo{repo}, nil, []string{base}},
+		{"a clone", home, []*protocol.SessionInfo{clone}, nil, []string{base}},
+		{"in a project", home, []*protocol.SessionInfo{in("a", "local", home)},
+			[]project{{ID: "p", Name: "Mine", Roots: []projectRoot{{Locations: []fileRoot{{Node: "local", Path: home}}}}}}, []string{"Mine"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := noProjectModel(t)
+			t.Setenv("HOME", tt.home)
+			t.Setenv("USERPROFILE", tt.home)
+			signal.Set(m.sessions.Sessions, tt.sessions)
+			signal.Set(m.Spaces, spaceList{Projects: tt.projects})
+			groups := m.spaceSections(newSidebarState(m), 0)
+			tree := treeRows{m: m, labels: projectLabels(groups, m.sessions.peekNodes())}
+			var got []string
+			for _, g := range groups {
+				got = append(got, tree.name(g))
+			}
+			slices.Sort(got)
+			slices.Sort(tt.want)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("sections %q, want %q", got, tt.want)
+			}
+			if place, want := m.sessionPlace(tt.sessions[0]), slices.Contains(tt.want, "No project"); (place == "No project") != want {
+				t.Fatalf("the session's place is %q", place)
+			}
+		})
+	}
+}
+
+// Taking a chat out of its project is offered only where it would then be in
+// none.
+func TestTakeOutOfProjectIsOffered(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setUp func(t *testing.T, m *model, home string)
+		want  bool
+	}{
+		"in a project": {func(*testing.T, *model, string) {}, true},
+		"home is a repository": {func(t *testing.T, _ *model, home string) {
+			if err := os.Mkdir(filepath.Join(home, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"home is in a project": {func(_ *testing.T, m *model, home string) {
+			signal.Set(m.Spaces, spaceList{Projects: []project{{ID: "p", Roots: []projectRoot{{Locations: []fileRoot{{Node: "local", Path: home}}}}}}})
+		}, false},
+		"older daemon": {func(_ *testing.T, m *model, _ string) {
+			old := &protocol.Node{Id: "local", Source: "self", Revision: protocol.RevisionMoveSession - 1}
+			signal.Set(m.sessions.Nodes, []*protocol.Node{old})
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: old})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := setHome(t)
+			m := noProjectModel(t)
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "a", NodeId: "local", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+			tt.setUp(t, m, home)
+			if _, ok := m.leavesProject("a"); ok != tt.want {
+				t.Fatalf("offered %v, want %v", ok, tt.want)
+			}
+		})
+	}
+}
+
+// What a new session's folder is called, and what picking the home folder
+// asks for: an SSH host with a default folder starts in that for "".
+func TestLaunchFolderNames(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	ssh := config.SSHHost{ID: "box"}.NodeID()
+	for _, tt := range []struct{ node, dir, want string }{
+		{"local", home, "No project"}, {"local", "", "No project"}, {"local", "/w/app", "app"}, {"local", "/", "/"},
+		{"far", "", "Home folder"}, {"far", home, filepath.Base(home)}, {ssh, "", "srv"}, {ssh, "~", "Home folder"},
+	} {
+		if got := m.launchFolder(tt.node, tt.dir); got != tt.want {
+			t.Errorf("%s:%s is called %q, want %q", tt.node, tt.dir, got, tt.want)
+		}
+	}
+	for node, want := range map[string]string{"local": home, "far": "", ssh: "~"} {
+		if got, _ := m.homeFolder(node); got != want {
+			t.Errorf("the home folder of %s is asked for as %q, want %q", node, got, want)
+		}
+	}
+}
+
+// Taken out of its project from the view of all spaces, a chat stays in the
+// space it is in.
+func TestTakenOutOfProjectKeepsItsSpace(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	app := &protocol.SessionInfo{Id: "a", NodeId: "local", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentIdle}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{app})
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	t.Cleanup(func() { m.post = nil })
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "one"}, {ID: "two", Projects: []string{sectionID(nil, app)}}}})
+	s, _ := m.session("a")
+	if at := m.whereabouts().of(s); at != 2 {
+		t.Fatalf("it starts in space %d", at)
+	}
+	g, ok := m.leavesProject("a")
+	if !ok {
+		t.Fatal("it cannot be taken out")
+	}
+	m.moveSession("a", g)
+	probeUntil(t, p, "the move", func() bool { s, _ := m.session("a"); return s.GetProject() == home })
+	s, _ = m.session("a")
+	if at := m.whereabouts().of(s); at != 2 {
+		t.Fatalf("it is in space %d", at)
 	}
 }

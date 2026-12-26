@@ -294,7 +294,7 @@ func (m *model) tabRows() []pickRow {
 		} else if wt, ok := wtabs[id]; ok {
 			r = pickRow{Label: wt.Name(), Detail: wt.RawURL, Icon: icon("globe").Size(15).Color(skin.Muted)}
 		} else if s, ok := m.session(id); ok {
-			r = sessionPick(s, titles[id], nodes, skin.Muted)
+			r = m.sessionPick(s, titles[id], nodes, skin.Muted)
 		} else {
 			continue
 		}
@@ -306,7 +306,7 @@ func (m *model) tabRows() []pickRow {
 			continue
 		}
 		id := s.GetId()
-		r := sessionPick(s, titles[id], nodes, skin.ExtraMuted)
+		r := m.sessionPick(s, titles[id], nodes, skin.ExtraMuted)
 		r.Run = func() { m.selectSession(id) }
 		rows = append(rows, r)
 	}
@@ -315,7 +315,7 @@ func (m *model) tabRows() []pickRow {
 
 // sessionPick is a session as the palette lists it: its title, where it
 // runs, and its agent's glyph in c.
-func sessionPick(s *protocol.SessionInfo, title string, nodes []*protocol.Node, c color.Color) pickRow {
-	return pickRow{Label: sessionTitle(s, title), Detail: nodeName(nodes, s.GetNodeId()) + ":" + projectName(s.GetProject()),
+func (m *model) sessionPick(s *protocol.SessionInfo, title string, nodes []*protocol.Node, c color.Color) pickRow {
+	return pickRow{Label: sessionTitle(s, title), Detail: nodeName(nodes, s.GetNodeId()) + ":" + m.sessionPlace(s),
 		Icon: agentGlyph(s.GetAgent(), c).Size(15)}
 }

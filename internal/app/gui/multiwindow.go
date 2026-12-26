@@ -1983,7 +1983,7 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 			sid := s.GetId()
 			row := []ggui.Widget{
-				widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
+				widget.Shrinkable(ui.OverflowTooltip(widget.Text(m.sessionPlace(s)).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
 				widget.Shrinkable(whereCrumb(host, path)),
 			}
 			if chip := worktreeSetupChip(s); chip != nil {

@@ -504,6 +504,7 @@ func fakeDaemonModel(t *testing.T, answer func(*transport.Stream, *protocol.Enve
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
 	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 	signal.Set(m.sessions.Agents, []string{"claude"})
+	t.Cleanup(m.shutdown) // it writes into MAKO_HOME until then
 	return m, openCh
 }
 

@@ -38,6 +38,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	o.space = cmp.Or(o.window, o.shown)
 	if o.space == allSpaceID { // which keeps none: it goes where g is
 		home, _ := set.placeOf(g.Key, groupOwners(g))
+		if g.None { // which is no space's: it stays where it is
+			home = m.whereabouts().of(s)
+		}
 		o.space = set.spaceID(home)
 	}
 	if s.GetNodeId() == g.NodeID && s.GetProject() == dir {
@@ -87,7 +90,11 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		if h := res.GetHandoff(); h != nil {
 			detail = handoffDetail(h)
 		}
-		m.toastIn(windowID, ui.Toast(Tf("Moved to %s", groupName(g)), detail))
+		title := Tf("Moved to %s", groupName(g))
+		if g.None {
+			title = T("Took out of project")
+		}
+		m.toastIn(windowID, ui.Toast(title, detail))
 	})
 }
 

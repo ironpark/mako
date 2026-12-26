@@ -25,7 +25,7 @@ import (
 func projectLabels(groups []sessionGroup, nodes []*protocol.Node) map[string]string {
 	byName := map[string][]sessionGroup{}
 	for _, g := range groups {
-		if g.Project != "" && g.Name == "" {
+		if g.Project != "" && g.Name == "" && !g.None {
 			byName[projectName(g.Project)] = append(byName[projectName(g.Project)], g)
 		}
 	}
@@ -173,7 +173,7 @@ func sessionList(m *model, ids []string) string {
 		if !ok {
 			continue
 		}
-		lines = append(lines, "• "+sessionTitle(s, titles[id])+" — "+nodeName(nodes, s.GetNodeId())+" · "+projectName(s.GetProject()))
+		lines = append(lines, "• "+sessionTitle(s, titles[id])+" — "+nodeName(nodes, s.GetNodeId())+" · "+m.sessionPlace(s))
 	}
 	if len(ids) > most {
 		lines = append(lines, Tf("and %d more", len(ids)-most))
