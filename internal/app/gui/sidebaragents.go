@@ -503,6 +503,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	listed := func(id string) bool { return slices.Contains(ids, id) }
 	ask := signal.Get(m.overlays.Renaming)
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
+	l = m.withLaunchGroups(l, launches)
 	var rows []ggui.Widget
 	for i, groupIDs := range m.groupedRows(l, launches) {
 		var g agentGroup
@@ -621,6 +622,8 @@ func agentGroupHeading(m *model, l agentList, g agentGroup, count int, nodes []*
 		lead = lookOf(looks, g.Key).glyph(12)
 		if len(g.Sessions) > 0 {
 			name = cmp.Or(l.where[g.Sessions[0].GetId()], name)
+		} else if j := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key }); j >= 0 {
+			name = groupName(l.sections[j]) // of new sessions only
 		}
 	case l.by == agentGroupMachine:
 		n, up := nodeIn(nodes, g.Key)
@@ -642,9 +645,11 @@ func agentGroupHeading(m *model, l agentList, g agentGroup, count int, nodes []*
 	row := []ggui.Widget{
 		lead,
 		widget.Text(name).Size(12).Color(skin.Muted).NoWrap().Ellipsis(),
-		widget.Text(fmt.Sprint(count)).Size(12).Color(skin.ExtraMuted).NoWrap(),
-		widget.Expanded(widget.EmptyBox().Height(1).Fill(skin.Surface3)),
 	}
+	if len(g.Sessions) > 0 {
+		row = append(row, widget.Text(fmt.Sprint(count)).Size(12).Color(skin.ExtraMuted).NoWrap())
+	}
+	row = append(row, widget.Expanded(widget.EmptyBox().Height(1).Fill(skin.Surface3)))
 	if note != "" {
 		row = append(row, widget.Text(note).Size(11).Color(skin.ExtraMuted).NoWrap())
 	}
