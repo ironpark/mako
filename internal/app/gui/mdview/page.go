@@ -962,9 +962,9 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	r.numCode++
 	src := r.segmentsText(n.Lines())
 	trimmed := strings.TrimSuffix(src, "\n")
+	fenced, _ := n.(*ast.FencedCodeBlock)
+	closed := fenced != nil && r.fenceClosed(fenced)
 	if lang == "math" {
-		fenced, _ := n.(*ast.FencedCodeBlock)
-		closed := fenced != nil && r.fenceClosed(fenced)
 		return r.math(strings.TrimSpace(src), closed, func() ggui.Widget { return r.code(n, "") })
 	}
 	buildBlock := func(withCopy bool) (ggui.Widget, bool) {
@@ -981,7 +981,9 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 		}
 		return w, selectable
 	}
-	if lang != "" {
+	// A diagram still being written is another at every word, each drawn and
+	// kept for nothing: it shows as code until it is whole.
+	if lang != "" && closed {
 		if img := r.host.Diagram(src, lang); img != nil {
 			block := func(withCopy bool) ggui.Widget {
 				w, _ := buildBlock(withCopy)

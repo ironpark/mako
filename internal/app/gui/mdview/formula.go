@@ -88,17 +88,16 @@ func (r *mdRenderer) math(tex string, closed bool, block func() ggui.Widget) ggu
 	})
 }
 
-// fenceClosed reports whether the fenced code block n has its closing
-// fence, which the parser does not say: the line after its last, within
-// the quotes and lists it is in.
+// fenceClosed reports whether the fenced code block n is whole, which the
+// parser does not say: its closing fence follows it, or, where a quote or a
+// list it is in ends without one, what comes after that. One that runs to the
+// end of the source may still be being written.
 func (r *mdRenderer) fenceClosed(n *ast.FencedCodeBlock) bool {
 	lines := n.Lines()
 	if lines.Len() == 0 {
 		return false
 	}
-	line, _, _ := bytes.Cut(r.src[lines.At(lines.Len()-1).Stop:], []byte("\n"))
-	line = bytes.TrimLeft(line, " \t>")
-	return bytes.HasPrefix(line, []byte("```")) || bytes.HasPrefix(line, []byte("~~~"))
+	return len(bytes.Trim(r.src[lines.At(lines.Len()-1).Stop:], " \t\r\n>")) > 0
 }
 
 // centred sets its child in the middle of the width there is, or, where
