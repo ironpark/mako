@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abiriadev/ggpdf/pdfview"
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
@@ -56,7 +58,7 @@ func writeLater(t *testing.T, path string, data []byte, after time.Duration) {
 // pages is how many pages a PDF's tab shows, 0 for none.
 func pages(m *model, id string) int {
 	if doc := m.layout.docModel(id); doc != nil && doc.pdf != nil {
-		return doc.pdf.view.NumPages()
+		return doc.pdf.doc.NumPages()
 	}
 	return 0
 }
@@ -71,8 +73,8 @@ func TestPDFTab(t *testing.T) {
 	}
 	probeUntil(t, p, "the page number", func() bool { _, ok := p.FindText("Page 1 of 3"); return ok })
 
-	view := func() *pdfFile { return m.layout.docModel(id).pdf }
-	p.Do(func(u ggui.UI) { view().view.SetZoom(u, 2) })
+	view := func() *pdfview.View { return m.layout.docModel(id).pdf.view("") }
+	p.Do(func(u ggui.UI) { view().SetZoom(u, 2) })
 
 	half := testPDF(5)
 	writeLater(t, path, half[:20], 2*time.Second)
@@ -86,11 +88,11 @@ func TestPDFTab(t *testing.T) {
 	if d, _ := m.doc(id); d.Stale {
 		t.Fatal("still told of a file since read")
 	}
-	if zoom := signal.Peek(view().view.Zoom()); zoom != 2 {
+	if zoom := signal.Peek(view().Zoom()); zoom != 2 {
 		t.Fatalf("zoom = %v after reading again, want 2", zoom)
 	}
 
-	old := view().doc
+	old := m.layout.docModel(id).pdf.doc
 	m.closeDoc(id)
 	if _, err := old.Render(t.Context(), 0, 1); err == nil {
 		t.Fatal("closing the tab left its document open")
@@ -148,4 +150,124 @@ func TestPDFCheckWaitsForRead(t *testing.T) {
 	})
 	writeLater(t, path, testPDF(2), 2*time.Second)
 	probeUntil(t, p, "the new pages", func() bool { return pages(m, id) == 2 })
+}
+
+// A file caught truncated to nothing is read again once it is written.
+func TestPDFTruncatedToNothing(t *testing.T) {
+	m, p, id, path := docAppNamed(t, "empty.pdf", string(testPDF(2)))
+	probeUntil(t, p, "the pages", func() bool { return pages(m, id) == 2 })
+	writeLater(t, path, nil, 2*time.Second)
+	probeUntil(t, p, "the empty file told of", func() bool { d, _ := m.doc(id); return d.Stale })
+	writeLater(t, path, testPDF(3), 4*time.Second)
+	probeUntil(t, p, "the new pages", func() bool { return pages(m, id) == 3 })
+}
+
+// Pages that show stay over a file the engine can open but that is part
+// written, or has no page.
+func TestPDFKeepsPagesOverPartOfAFile(t *testing.T) {
+	whole := testPDF(9)
+	for name, data := range map[string][]byte{
+		"truncated": whole[:bytes.Index(whole, []byte("xref"))],
+		"no pages":  testPDF(0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, p, id, path := docAppNamed(t, "part.pdf", string(testPDF(2)))
+			probeUntil(t, p, "the pages", func() bool { return pages(m, id) == 2 })
+			writeLater(t, path, data, 2*time.Second)
+			probeUntil(t, p, "the file told of", func() bool { d, _ := m.doc(id); return d.Stale })
+			if n := pages(m, id); n != 2 {
+				t.Fatalf("shows %d pages, want the 2 it had", n)
+			}
+		})
+	}
+}
+
+// A PDF claiming more pages than are previewed is refused.
+func TestPDFTooManyPages(t *testing.T) {
+	m, _, id, _ := docAppNamed(t, "long.pdf", string(testPDF(maxPDFPages+1)))
+	if d, _ := m.doc(id); d.Err != pdfError(errPDFPages) || pages(m, id) != 0 {
+		t.Fatalf("a long file: %+v", d)
+	}
+}
+
+// Closing a tab keeps the file for a layout that still has it.
+func TestPDFCloseKeepsFileOfAnotherLayout(t *testing.T) {
+	m, p, id, _ := docAppNamed(t, "both.pdf", string(testPDF(1)))
+	probeUntil(t, p, "the page", func() bool { return pages(m, id) == 1 })
+	other := newLayout()
+	other.groups()[0].Tabs = []string{id}
+	m.ws.layouts["other"] = other
+	m.closeDoc(id)
+	if pages(m, id) != 1 {
+		t.Fatal("forgot a file another layout shows")
+	}
+	p.Frame()
+}
+
+// Each window has its own view of a PDF, so that two of different widths do
+// not take turns fitting it.
+func TestPDFViewPerWindow(t *testing.T) {
+	m, p, id, path := docAppNamed(t, "two.pdf", string(testPDF(1)))
+	probeUntil(t, p, "the page", func() bool { return pages(m, id) == 1 })
+	other := ggui.ProbeBuilder(func() ggui.Widget { return docViewIn(m, "other", id, takesKeys) }, ggui.Sz(400, 400))
+	defer other.Close()
+	zooms := func() (float64, float64) {
+		pdf := m.layout.docModel(id).pdf
+		return signal.Peek(pdf.view("").Zoom()), signal.Peek(pdf.view("other").Zoom())
+	}
+	probeUntil(t, other, "both fitted", func() bool {
+		p.Frame()
+		a, b := zooms()
+		return a > b && b != pdfview.ActualSize
+	})
+	a, b := zooms()
+	for range 5 {
+		p.Frame()
+		other.Frame()
+		if x, y := zooms(); x != a || y != b {
+			t.Fatalf("zooms went from %v, %v to %v, %v", a, b, x, y)
+		}
+	}
+	writeLater(t, path, testPDF(2), 2*time.Second)
+	probeUntil(t, p, "the new pages", func() bool { return pages(m, id) == 2 })
+	other.Frame()
+	if _, y := zooms(); y != b {
+		t.Fatalf("the other window's zoom = %v after reading again, want %v", y, b)
+	}
+}
+
+// Closing a PDF and opening it again before a frame reads it again.
+func TestPDFReopenedAtOnce(t *testing.T) {
+	m, p, id, path := docAppNamed(t, "again.pdf", string(testPDF(1)))
+	probeUntil(t, p, "the page", func() bool { return pages(m, id) == 1 })
+	node := signal.Peek(m.sessions.Conn).Self.GetId()
+	p.Do(func(ggui.UI) {
+		m.closeDoc(id)
+		m.openFile(fileItem{Node: node, Path: path, Name: baseName(path)})
+	})
+	probeUntil(t, p, "the page again", func() bool { return pages(m, id) == 1 })
+}
+
+// ⌘ and the wheel over a PDF zoom it rather than move between spaces.
+func TestPDFKeepsZoomWheel(t *testing.T) {
+	withSpaceWheel(t, true)
+	var z blockview.WheelZoom
+	m, host, id, _ := docAppNamed(t, "wheel.pdf", string(testPDF(1)))
+	probeUntil(t, host, "the page", func() bool { return pages(m, id) == 1 })
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(blockview.WheelZoomKey, &z, docViewIn(m, "wheel", id, takesKeys))
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Frame()
+	p.Frame()
+	p.Move(ggui.Pt(200, 200))
+	p.Frame()
+	if !z.Zooms() {
+		t.Fatal("the wheel over the pages is left to the window")
+	}
+	p.Move(ggui.Pt(200, 5))
+	p.Frame()
+	if z.Zooms() {
+		t.Fatal("the wheel off the pages is kept")
+	}
 }

@@ -26,12 +26,12 @@ func pdfPreviewSteps(m *model, path string, theme func(), do func(func()) previe
 		}),
 		until("the pages", shown), frames(100), shot("52-pdf"),
 		do(func() {
-			view := m.layout.docModel(id).pdf.view
+			view := m.layout.docModel(id).pdf.view("")
 			ggui.RunAction(func(u ggui.UI) { view.ZoomBy(u, pdfZoomStep*pdfZoomStep) })
 		}),
 		frames(100), shot("53-pdf-zoomed"),
 		do(func() {
-			view := m.layout.docModel(id).pdf.view
+			view := m.layout.docModel(id).pdf.view("")
 			ggui.RunAction(func(u ggui.UI) {
 				view.ZoomToWidth(u)
 				view.GoToPage(u, min(19, view.NumPages()-1))

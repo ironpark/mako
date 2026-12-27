@@ -286,6 +286,7 @@ var catalogKo = gguii18n.Catalog{
 		"Edited":                                        "수정됨",
 		"A binary file, %s.":                            "바이너리 파일, %s.",
 		"PDF preview supports files up to %s.":          "%s 이하의 PDF를 미리 볼 수 있습니다.",
+		"PDF preview supports files of up to %d pages.": "PDF 미리보기는 %d페이지까지의 파일을 지원합니다.",
 		"The file changed while it was being read.":     "읽는 중에 파일이 변경되었습니다.",
 		"Cannot open this PDF. It may be damaged or password protected.": "PDF를 열 수 없습니다. 파일이 손상되었거나 암호가 필요할 수 있습니다.",
 		"The file changed on disk and could not be read again.":          "디스크의 파일이 변경되었지만 다시 읽지 못했습니다.",

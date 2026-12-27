@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
@@ -32,12 +33,21 @@ import (
 // maxPDF is the largest PDF previewed.
 const maxPDF = 64 << 20
 
+// maxPDFPages is the most pages a PDF previewed has: a file of a few bytes
+// can claim any number.
+const maxPDFPages = 20_000
+
+// pdfTail is how far from its end a whole PDF has its end marker.
+const pdfTail = 1024
+
 // pdfZoomStep is how far a tap of a zoom button zooms.
 const pdfZoomStep = 1.25
 
 var (
 	errPDFTooLarge = errors.New("PDF too large to preview")
 	errPDFChanged  = errors.New("file changed while it was read")
+	errPDFPages    = errors.New("PDF has too many pages to preview")
+	errPDFOpen     = errors.New("cannot open PDF")
 )
 
 // isPDF reports whether a file's name says it is a PDF.
@@ -46,19 +56,64 @@ func isPDF(name string) bool { return strings.EqualFold(filepath.Ext(name), ".pd
 // PDF reports whether the file is shown as the pages of a PDF.
 func (d docInfo) PDF() bool { return isPDF(d.Path) }
 
-// pdfFile is a PDF as read: its document and the view showing it.
+// pdfFile is a PDF as read: its document, and the view of it in each window
+// showing it, by the window's owner, for each has its own width, zoom and
+// place.
 type pdfFile struct {
-	doc  ggpdf.Document
-	view *pdfview.View
+	doc   ggpdf.Document
+	views map[string]*pdfview.View
 }
 
-// pdfRead is what reading a PDF from its node gives. A file that is no PDF
-// the engine can open has its error here, beside when it was changed.
+// view is the view of the window owner, made the first time it shows.
+func (f *pdfFile) view(owner string) *pdfview.View {
+	v := f.views[owner]
+	if v == nil {
+		v = pdfview.New(f.doc)
+		v.FollowWidth()
+		f.views[owner] = v
+	}
+	return v
+}
+
+// reread is the file read again as doc, each window keeping its place.
+func (f *pdfFile) reread(doc ggpdf.Document) *pdfFile {
+	next := &pdfFile{doc: doc, views: make(map[string]*pdfview.View, len(f.views))}
+	for owner, old := range f.views {
+		v := pdfview.New(doc)
+		v.Resume(old)
+		next.views[owner] = v
+	}
+	f.doc.Close()
+	return next
+}
+
+// pdfRead is what reading a PDF from its node gives. A file that does not
+// open has its error here, beside when it was changed.
 type pdfRead struct {
 	doc     ggpdf.Document
 	openErr error
+	whole   bool // it ends as a PDF does; the engine opens half of one too
 	size    int64
 	mod     time.Time
+}
+
+// openPDF opens data, with the size of every page read so that showing them
+// reads nothing.
+func openPDF(data []byte) (ggpdf.Document, error) {
+	doc, err := folio.OpenReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, errPDFOpen
+	}
+	switch n := doc.NumPages(); {
+	case n == 0:
+		err = errPDFOpen
+	case n > maxPDFPages:
+		err = errPDFPages
+	default:
+		return ggpdf.Sized(doc), nil
+	}
+	doc.Close()
+	return nil, err
 }
 
 // readPDF reads the PDF at path on node whole and opens it.
@@ -87,7 +142,8 @@ func readPDF(ctx context.Context, c *client.Client, node, path string) (pdfRead,
 	if int64(len(data)) != r.size {
 		return r, errPDFChanged
 	}
-	r.doc, r.openErr = folio.OpenReader(bytes.NewReader(data), r.size)
+	r.whole = bytes.Contains(data[max(0, len(data)-pdfTail):], []byte("%%EOF"))
+	r.doc, r.openErr = openPDF(data)
 	return r, nil
 }
 
@@ -96,6 +152,10 @@ func pdfError(err error) string {
 	switch {
 	case errors.Is(err, errPDFTooLarge):
 		return Tf("PDF preview supports files up to %s.", byteSize(maxPDF))
+	case errors.Is(err, errPDFPages):
+		return Tf("PDF preview supports files of up to %d pages.", maxPDFPages)
+	case errors.Is(err, errPDFOpen):
+		return T("Cannot open this PDF. It may be damaged or password protected.")
 	case errors.Is(err, errPDFChanged):
 		return T("The file changed while it was being read.")
 	}
@@ -129,10 +189,18 @@ func (m *model) loadPDF(id string) {
 			doc.recheck = false
 			defer m.checkDoc(id) // against what this reading gave
 		}
-		if err == nil && r.openErr != nil {
-			err = errors.New(T("Cannot open this PDF. It may be damaged or password protected."))
+		if err == nil {
+			err = r.openErr
+			// Pages that show are not given up for part of a file, as
+			// one still being written is.
+			if err == nil && doc.pdf != nil && !r.whole {
+				r.doc.Close()
+				err = errPDFOpen
+			}
 			// The same file would fail again: wait for another change.
-			doc.mod = r.mod
+			if err != nil {
+				doc.mod = r.mod
+			}
 		}
 		if err != nil {
 			m.updateDoc(id, func(d *docInfo) {
@@ -145,14 +213,12 @@ func (m *model) loadPDF(id string) {
 			})
 			return
 		}
-		view := pdfview.New(r.doc)
-		if old := doc.pdf; old != nil {
-			view.Resume(old.view)
-			old.doc.Close()
+		if doc.pdf != nil {
+			doc.pdf = doc.pdf.reread(r.doc)
 		} else {
-			view.FollowWidth()
+			doc.pdf = &pdfFile{doc: r.doc, views: map[string]*pdfview.View{}}
 		}
-		doc.pdf, doc.mod = &pdfFile{doc: r.doc, view: view}, r.mod
+		doc.mod = r.mod
 		m.updateDoc(id, func(d *docInfo) {
 			*d = docInfo{Node: d.Node, Path: d.Path, Root: d.Root, Preview: d.Preview, Size: r.size, Reads: read}
 		})
@@ -170,17 +236,23 @@ func (m *model) pdfRetry(id string) ggui.Widget {
 	return ui.Button(T("Retry"), func(ggui.UI) { m.retryPDF(id) }).Outline()
 }
 
-// pdfPane is a PDF's tab: the line with its size, page and zoom, and its
-// pages.
-func pdfPane(m *model, id string, info ggui.Readable[docInfo], body ggui.Widget) ggui.Widget {
-	doc := m.layout.docModel(id)
+// pdfPages is the pages of a PDF in the window owner, which keep the wheel
+// with ⌘ or Ctrl held to zoom by.
+func pdfPages(doc *document, owner string) ggui.Widget {
+	view := doc.pdf.view(owner)
+	return blockview.ZoomsOnWheel(view, view.Pages())
+}
+
+// pdfPane is a PDF's tab in the window owner: the line with its size, page
+// and zoom, and its pages.
+func pdfPane(m *model, owner, id string, doc *document, info ggui.Readable[docInfo], body ggui.Widget) ggui.Widget {
 	label := func(s string) ggui.Widget { return muted(widget.Text(s).Size(12).NoWrap()) }
 	status := ggui.Reactive(func() ggui.Widget {
 		d := signal.Get(info)
 		if d.Loading || d.Err != "" || doc.pdf == nil {
 			return widget.EmptyBox()
 		}
-		view := doc.pdf.view
+		view := doc.pdf.view(owner)
 		zoom := func(by float64) func() {
 			return func() { ggui.RunAction(func(u ggui.UI) { view.ZoomBy(u, by) }) }
 		}

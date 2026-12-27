@@ -243,10 +243,10 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 	if _, ok := m.doc(id); ok {
 		return id
 	}
+	m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
 	next := maps.Clone(signal.Peek(m.layout.Docs))
 	next[id] = docInfo{Node: it.Node, Path: it.Path, Root: root, Loading: true}
 	signal.Set(m.layout.Docs, next)
-	m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
 	if !isPDF(it.Path) {
 		m.readDoc(id) // a PDF is read once its tab shows
 	}
@@ -415,10 +415,13 @@ func (m *model) askCloseDoc(id string) {
 	m.closeDoc(id)
 }
 
-// closeDoc closes a file's tab and forgets its text.
+// closeDoc closes a file's tab and, when no other layout has the tab, as a
+// space's window may, forgets its text.
 func (m *model) closeDoc(id string) {
 	m.closeTab(id)
-	m.forgetDoc(id)
+	if !slices.Contains(m.allTabs(), id) {
+		m.forgetDoc(id)
+	}
 }
 
 // forgetDoc forgets an open file whose tab has gone.
@@ -435,6 +438,7 @@ func (m *model) forgetDocs(ids ...string) {
 		m.clearFindForTab(id)
 		if doc := m.layout.docModel(id); doc != nil && doc.pdf != nil {
 			doc.pdf.doc.Close()
+			doc.pdf = nil
 		}
 		delete(m.layout.docs, id)
 		if _, ok := cur[id]; ok {
@@ -497,7 +501,22 @@ func docView(m *model, id string, focus func() bool) ggui.Widget {
 }
 
 func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
-	doc := m.layout.docModel(id)
+	// Closing a file and opening it again replaces what is behind its tab,
+	// maybe before a frame shows that it was gone.
+	current := ggui.Derived(func(read ggui.Read) *document {
+		read.Get(m.layout.Docs)
+		return m.layout.docModel(id)
+	})
+	return ggui.Remount(current, func(_ ggui.Build, doc *document) ggui.Widget {
+		if doc == nil {
+			return widget.EmptyBox()
+		}
+		return docPane(m, owner, id, doc, focus)
+	})
+}
+
+// docPane is a file's tab in the window owner.
+func docPane(m *model, owner, id string, doc *document, focus func() bool) ggui.Widget {
 	info := ggui.Derived(func(read ggui.Read) docInfo { return read.Get(m.layout.Docs)[id] })
 	state := ggui.Derived(func(read ggui.Read) string {
 		d := read.Get(info)
@@ -531,7 +550,7 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 			return ggui.View(doc.text, func(text string) ggui.Widget { return markdownView(m, id, text) })
 		}
 		if d.PDF() {
-			return doc.pdf.view.Pages()
+			return pdfPages(doc, owner)
 		}
 		e := m.docEditor(id)
 		e.ReadOnly(d.ReadOnly()).AutoFocus(focus() && !m.findActiveFor(owner, id))
@@ -569,7 +588,7 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 		})
 	})
 	if d.PDF() {
-		return pdfPane(m, id, info, body)
+		return pdfPane(m, owner, id, doc, info, body)
 	}
 	return widget.Column(docStatus(m, id, info, state), hline(), banner,
 		widget.Expanded(widget.Stack(body, docFindBar(m, owner, id, state)).Expand())).Stretch()

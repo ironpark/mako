@@ -11,8 +11,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
-github.com/abiriadev/ggpdf v0.0.0-20261227133117-161c22bed5d8 h1:BtwDEvpdNx6CkQ292nGySUh7sVzED0zgxdN22C08/cM=
-github.com/abiriadev/ggpdf v0.0.0-20261227133117-161c22bed5d8/go.mod h1:JK9VQWlNv2XhnNr6iowgGKomICODwzcZNZs58ur6m+E=
+github.com/abiriadev/ggpdf v0.0.0-20261227161048-1c30e199d8e6 h1:hhXooGDJH+XD+2aiCg8fVbxfKBm+6ZXzGdQlBeCaxJM=
+github.com/abiriadev/ggpdf v0.0.0-20261227161048-1c30e199d8e6/go.mod h1:JK9VQWlNv2XhnNr6iowgGKomICODwzcZNZs58ur6m+E=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be/go.mod h1:ySMOLuWl6zY27l47sB3qLNK6tF2fkHG55UZxx8oIVo4=
 github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5 h1:0CwZNZbxp69SHPdPJAN/hZIm0C4OItdklCFmMRWYpio=
