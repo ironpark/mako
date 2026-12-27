@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import com.google.protobuf.Timestamp
 import dev.ironpark.mako.v2.Dir
 import dev.ironpark.mako.v2.Diff
+import dev.ironpark.mako.v2.DirEntry
 import dev.ironpark.mako.v2.File
 import dev.ironpark.mako.v2.FileOp
 import dev.ironpark.mako.v2.GitChanges
@@ -22,7 +23,9 @@ import dev.ironpark.mako.v2.SearchResult
 import dev.ironpark.mako.v2.WriteFile
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.util.remoteJoin
+import dev.ironpark.mako.util.remoteParent
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.IOException
 
 /** Files belong to the session's computer; no phone filesystem paths are used. */
 internal interface ProjectFiles {
@@ -42,6 +45,9 @@ internal interface ProjectFiles {
     /** Replaces the file's text, unless it changed since [modTime], when it was read: MakoException.CHANGED. */
     suspend fun writeText(path: String, text: String, modTime: Timestamp): File = throw UnsupportedOperationException()
 
+    /** Writes data at [offset] of the file at path, which is its length but for the first, which replaces it and sets its [mode]. */
+    suspend fun writePiece(path: String, data: ByteString, offset: Long, mode: Int): File = throw UnsupportedOperationException()
+
     /** The file's size and when it last changed, its contents left out but a byte. */
     suspend fun stat(path: String): File = read(path)
 
@@ -50,9 +56,10 @@ internal interface ProjectFiles {
 
     /**
      * Copies what [clip] holds into the folder dir under a name not taken
-     * there, or with cut moves it; returns where it went.
+     * there, or with cut moves it; returns the links it left out, as
+     * [placeAcross] does.
      */
-    suspend fun paste(clip: FileClip, dir: String): String = throw UnsupportedOperationException()
+    suspend fun paste(clip: FileClip, dir: String): List<String> = throw UnsupportedOperationException()
 }
 
 /** A file or folder copied or cut on a node, for Paste in any node's files. */
@@ -83,6 +90,60 @@ internal object FileOps {
 }
 
 /**
+ * Copies what [clip] holds, of the node [from], to the new path [dst] on
+ * another, [to]; with cut it then takes it away from where it was. Returns
+ * the links it left out: while there are any, not all of it was copied, and
+ * it stays.
+ */
+internal suspend fun placeAcross(clip: FileClip, from: ProjectFiles, to: ProjectFiles, dst: String): List<String> {
+    // Its folder's list says whether it is a link; where that cannot be read, the clip says what it is.
+    val name = baseName(clip.path)
+    val listed = try {
+        from.list(remoteParent(clip.path)).entriesList.firstOrNull { it.name == name }
+    } catch (_: MakoException) {
+        null
+    }
+    val left = copyAcross(from, clip.path, listed ?: DirEntry.newBuilder().setName(name).setDir(clip.dir).build(), to, dst)
+    if (clip.cut && left.isEmpty()) from.op(FileOps.DELETE, clip.path)
+    return left
+}
+
+/**
+ * Copies [entry], at path of [from], and all a folder holds, to the new
+ * path [dst] of [to], a piece at a time, keeping files' modes. A link is not
+ * followed: what it leads to may be outside what is copied, or be a folder
+ * it is itself in. Nor can it be made again, as no daemon says where one
+ * leads; it is left out, and returned.
+ */
+private suspend fun copyAcross(from: ProjectFiles, path: String, entry: DirEntry, to: ProjectFiles, dst: String): List<String> {
+    if (entry.link) return listOf(entry.name)
+    if (entry.dir) {
+        val entries = from.list(path).entriesList
+        to.op(FileOps.MKDIR, dst)
+        return entries.flatMap { e ->
+            copyAcross(from, remoteJoin(path, e.name), e, to, remoteJoin(dst, e.name)).map { "${entry.name}/$it" }
+        }
+    }
+    to.op(FileOps.CREATE, dst)
+    // Writable, for the pieces after the first.
+    val mode = if (entry.mode == 0) 0 else entry.mode or OWNER_WRITES
+    var offset = 0L
+    while (true) {
+        val piece = from.readPiece(path, offset)
+        if (piece.data.isEmpty) {
+            if (piece.truncated) throw IOException("$path ended at $offset of ${piece.size} bytes")
+            return emptyList()
+        }
+        to.writePiece(dst, piece.data, offset, mode)
+        offset += piece.data.size()
+        if (!piece.truncated) return emptyList()
+    }
+}
+
+/** The Unix permission bit that lets a file's owner write it. */
+private const val OWNER_WRITES = 128
+
+/**
  * The files of node through the daemon; [copies] says whether a node's
  * daemon copies files itself, which one too old for it has come through.
  */
@@ -91,9 +152,7 @@ internal class NodeProjectFiles(
     override val node: String,
     private val copies: () -> Boolean = { false },
 ) : ProjectFiles {
-    override suspend fun list(path: String): Dir = list(node, path)
-
-    private suspend fun list(node: String, path: String): Dir = daemon.call(envelope {
+    override suspend fun list(path: String): Dir = daemon.call(envelope {
         listDir = ListDir.newBuilder().setNodeId(node).setPath(path).build()
     }).dir
 
@@ -101,10 +160,8 @@ internal class NodeProjectFiles(
         readFile = ReadFile.newBuilder().setNodeId(node).setPath(path).setMax(maxBytes).setImage(image).build()
     }).file
 
-    override suspend fun readPiece(path: String, offset: Long) = readPiece(node, path, offset)
-
-    private suspend fun readPiece(source: String, path: String, offset: Long): File = daemon.call(envelope {
-        readFile = ReadFile.newBuilder().setNodeId(source).setPath(path).setOffset(offset).setRaw(true)
+    override suspend fun readPiece(path: String, offset: Long): File = daemon.call(envelope {
+        readFile = ReadFile.newBuilder().setNodeId(node).setPath(path).setOffset(offset).setRaw(true)
             .setMax(Daemon.STAGE_CHUNK.toLong()).build()
     }).file
 
@@ -158,44 +215,22 @@ internal class NodeProjectFiles(
         return last
     }
 
-    override suspend fun op(op: String, path: String, to: String): File = op(node, op, path, to)
+    override suspend fun writePiece(path: String, data: ByteString, offset: Long, mode: Int): File = daemon.call(envelope {
+        writeFile = WriteFile.newBuilder().setNodeId(node).setPath(path).setData(data).setOffset(offset).setMode(mode).build()
+    }).file
 
-    private suspend fun op(node: String, op: String, path: String, to: String = ""): File = daemon.call(envelope {
+    override suspend fun op(op: String, path: String, to: String): File = daemon.call(envelope {
         fileOp = FileOp.newBuilder().setNodeId(node).setOp(op).setPath(path).setTo(to).build()
     }).file
 
-    override suspend fun paste(clip: FileClip, dir: String): String {
+    override suspend fun paste(clip: FileClip, dir: String): List<String> {
         val taken = list(dir).entriesList.mapTo(HashSet()) { it.name }
         val to = remoteJoin(dir, FileOps.freeName(baseName(clip.path)) { it in taken })
         when {
             clip.node == node && clip.cut -> op(FileOps.RENAME, clip.path, to)
             clip.node == node && copies() -> op(FileOps.COPY, clip.path, to)
-            else -> {
-                copyAcross(clip.node, clip.path, clip.dir, to)
-                if (clip.cut) op(clip.node, FileOps.DELETE, clip.path)
-            }
+            else -> return placeAcross(clip, NodeProjectFiles(daemon, clip.node), this, to)
         }
-        return to
-    }
-
-    /** Copies the file or folder at from on fromNode to the new path to here, a piece at a time. */
-    private suspend fun copyAcross(fromNode: String, from: String, dir: Boolean, to: String) {
-        if (dir) {
-            val entries = list(fromNode, from).entriesList
-            op(FileOps.MKDIR, to)
-            for (e in entries) copyAcross(fromNode, remoteJoin(from, e.name), e.dir, remoteJoin(to, e.name))
-            return
-        }
-        op(FileOps.CREATE, to)
-        var offset = 0L
-        while (true) {
-            val piece = readPiece(fromNode, from, offset)
-            if (piece.data.isEmpty) return
-            daemon.call(envelope {
-                writeFile = WriteFile.newBuilder().setNodeId(node).setPath(to).setData(piece.data).setOffset(offset).build()
-            })
-            offset += piece.data.size()
-            if (!piece.truncated) return
-        }
+        return emptyList()
     }
 }

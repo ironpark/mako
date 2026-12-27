@@ -90,22 +90,18 @@ func (m *model) placeFile(src pathDrag, dir fileItem) {
 	native := same && n.GetRevision() >= protocol.RevisionLinks
 	name := baseName(src.Path)
 	copying := m.toaster.Push(ui.Toast(Tf("Copying %s to %s…", name, baseName(dir.Path)), "").Duration(0))
-	fetch(m, copyTimeout, func(ctx context.Context, c *client.Client) (struct{}, error) {
+	fetch(m, copyTimeout, func(ctx context.Context, c *client.Client) (left []string, err error) {
 		taken, err := remoteNames(ctx, c, to, dir.Path)
 		if err != nil {
-			return struct{}{}, err
+			return nil, err
 		}
 		dst := joinPath(dir.Path, freeName(name, func(n string) bool { return taken[n] }))
 		if native {
 			_, err = c.FileOp(ctx, &protocol.FileOp{NodeId: to, Op: protocol.FileCopy, Path: src.Path, To: dst})
-		} else {
-			err = copyAcross(ctx, c, from, src.Path, src.Dir, to, dst)
+			return nil, err
 		}
-		if err == nil && src.Cut {
-			_, err = c.FileOp(ctx, &protocol.FileOp{NodeId: from, Op: protocol.FileDelete, Path: src.Path})
-		}
-		return struct{}{}, err
-	}, func(_ struct{}, err error) {
+		return placeAcross(ctx, c, from, src, to, dst)
+	}, func(left []string, err error) {
 		m.toaster.Dismiss(copying)
 		m.loadDir(dir.Node, dir.Path, true)
 		if src.Cut {
@@ -113,37 +109,97 @@ func (m *model) placeFile(src pathDrag, dir fileItem) {
 		}
 		if err != nil {
 			m.toaster.Push(ui.Toast(Tf("Could not copy to %s", baseName(dir.Path)), nodeErr(err)).Destructive())
+			return
+		}
+		if len(left) > 0 {
+			m.toaster.Push(ui.Toast(T("Symbolic links were not copied"), leftOut(left, src.Cut)).Warning())
 		}
 	})
+}
+
+// leftOut says which links a copy left out, the first few by name, and
+// that what was cut is still where it was.
+func leftOut(links []string, cut bool) string {
+	const named = 3
+	list := strings.Join(links[:min(named, len(links))], ", ")
+	if more := len(links) - named; more > 0 {
+		list = Tf("%s and %d more", list, more)
+	}
+	if cut {
+		return Tf("Left out: %s. The original was kept.", list)
+	}
+	return Tf("Left out: %s.", list)
 }
 
 // nodeInfo is node's record: this daemon's own for this machine, else as
 // the mesh lists it; ok is false for one not listed.
 func (m *model) nodeInfo(node string) (*protocol.Node, bool) { return m.sessions.nodeInfo(node) }
 
-// copyAcross copies the file or folder at from on the node fromNode to the
-// new path to on toNode, a piece at a time through the daemons.
-func copyAcross(ctx context.Context, c *client.Client, fromNode, from string, isDir bool, toNode, to string) error {
-	if !isDir {
-		if _, err := c.FileOp(ctx, &protocol.FileOp{NodeId: toNode, Op: protocol.FileCreate, Path: to}); err != nil {
-			return err
+// placeAcross copies the file or folder src, on the node from, to the new
+// path dst on to, through the daemons; with src.Cut it then takes it away
+// from where it was. It returns the links it left out: while there are any,
+// not all of src was copied, and it stays.
+func placeAcross(ctx context.Context, c *client.Client, from string, src pathDrag, to, dst string) ([]string, error) {
+	left, err := copyAcross(ctx, c, from, src.Path, entryAt(ctx, c, from, src), to, dst)
+	if err != nil || !src.Cut || len(left) > 0 {
+		return left, err
+	}
+	_, err = c.FileOp(ctx, &protocol.FileOp{NodeId: from, Op: protocol.FileDelete, Path: src.Path})
+	return nil, err
+}
+
+// entryAt is src as its folder lists it, which says whether it is a link,
+// or as src itself says where that folder cannot be read.
+func entryAt(ctx context.Context, c *client.Client, node string, src pathDrag) *protocol.DirEntry {
+	name := baseName(src.Path)
+	if d, err := c.ListDir(ctx, &protocol.ListDir{NodeId: node, Path: parentDir(src.Path)}); err == nil {
+		for _, e := range d.GetEntries() {
+			if e.GetName() == name {
+				return e
+			}
 		}
-		return readPieces(ctx, c, fromNode, from, func(off int64, p []byte) error {
-			_, err := c.WriteFile(ctx, &protocol.WriteFile{NodeId: toNode, Path: to, Data: p, Offset: off})
+	}
+	return &protocol.DirEntry{Name: name, Dir: src.Dir}
+}
+
+// copyAcross copies the entry e at from on the node fromNode, and all a
+// folder holds, to the new path to on toNode, a piece at a time through the
+// daemons, keeping files' modes. A link is not followed: what it leads to
+// may be outside what is copied, or be a folder it is itself in. Nor can it
+// be made again, as no daemon says where one leads; it is left out, and
+// returned.
+func copyAcross(ctx context.Context, c *client.Client, fromNode, from string, e *protocol.DirEntry, toNode, to string) (left []string, err error) {
+	switch {
+	case e.GetLink():
+		return []string{e.GetName()}, nil
+	case !e.GetDir():
+		if _, err := c.FileOp(ctx, &protocol.FileOp{NodeId: toNode, Op: protocol.FileCreate, Path: to}); err != nil {
+			return nil, err
+		}
+		mode := e.GetMode()
+		if mode != 0 {
+			mode |= 0o200 // for the pieces after the first to be written
+		}
+		return nil, readPieces(ctx, c, fromNode, from, func(off int64, p []byte) error {
+			_, err := c.WriteFile(ctx, &protocol.WriteFile{NodeId: toNode, Path: to, Data: p, Offset: off, Mode: mode})
 			return err
 		})
 	}
 	d, err := c.ListDir(ctx, &protocol.ListDir{NodeId: fromNode, Path: from})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := c.FileOp(ctx, &protocol.FileOp{NodeId: toNode, Op: protocol.FileMkdir, Path: to}); err != nil {
-		return err
+		return nil, err
 	}
-	for _, e := range d.GetEntries() {
-		if err := copyAcross(ctx, c, fromNode, joinPath(from, e.GetName()), e.GetDir(), toNode, joinPath(to, e.GetName())); err != nil {
-			return err
+	for _, in := range d.GetEntries() {
+		links, err := copyAcross(ctx, c, fromNode, joinPath(from, in.GetName()), in, toNode, joinPath(to, in.GetName()))
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range links {
+			left = append(left, e.GetName()+"/"+l)
 		}
 	}
-	return nil
+	return left, nil
 }

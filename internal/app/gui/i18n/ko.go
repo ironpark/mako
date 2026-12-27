@@ -3194,6 +3194,12 @@ var catalogKo = gguii18n.Catalog{
 		"Marks %d":                    "표시 %d",
 		"Mark up":                     "표시하기",
 
+		// Copying between computers.
+		"Symbolic links were not copied":       "심볼릭 링크는 복사하지 않았습니다",
+		"Left out: %s.":                        "제외됨: %s.",
+		"Left out: %s. The original was kept.": "제외됨: %s. 원본은 그대로 두었습니다.",
+		"%s and %d more":                       "%s 외 %d개",
+
 		// Copying an image.
 		"Copy image":               "이미지 복사",
 		"Could not copy the image": "이미지를 복사하지 못했습니다",

@@ -3,12 +3,15 @@ package gui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -241,14 +244,90 @@ func TestAFolderIsCopiedAcross(t *testing.T) {
 		t.Fatal(err)
 	}
 	to := filepath.Join(dst, "copy")
-	if err := copyAcross(ctx, c, "", src, true, "", to); err != nil {
-		t.Fatal(err)
+	if left, err := placeAcross(ctx, c, "", pathDrag{Path: src, Dir: true}, "", to); err != nil || len(left) > 0 {
+		t.Fatal(left, err)
 	}
 	for name, want := range files {
 		data, err := os.ReadFile(filepath.Join(to, name))
 		if err != nil || !bytes.Equal(data, want) {
 			t.Fatalf("%s was copied as %d bytes, %v", name, len(data), err)
 		}
+	}
+}
+
+// A link is not followed from one node to another: one to a folder it is in
+// would never end, and one out of what is copied would bring what was not
+// asked for. What is cut stays where it was while any of it was left out.
+func TestLinksAreNotFollowedAcross(t *testing.T) {
+	m, _ := daemonApp(t)
+	src, outside, dst := filepath.Join(t.TempDir(), "app"), t.TempDir(), t.TempDir()
+	write := func(p string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("text"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(src, "sub", "run.sh"), 0o755)
+	write(filepath.Join(outside, "secret"), 0o600)
+	for name, target := range map[string]string{"sub/self": "..", "sub/out": outside, "file": filepath.Join(outside, "secret"), "broken": "nowhere"} {
+		if err := os.Symlink(target, filepath.Join(src, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := m.link.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	left, err := placeAcross(ctx, c, "", pathDrag{Path: src, Dir: true, Cut: true}, "", filepath.Join(dst, "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(left)
+	if want := []string{"app/broken", "app/file", "app/sub/out", "app/sub/self"}; !slices.Equal(left, want) {
+		t.Errorf("left out %q, want %q", left, want)
+	}
+	var got []string
+	err = filepath.WalkDir(filepath.Join(dst, "app"), func(p string, _ fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(dst, p)
+		got = append(got, filepath.ToSlash(rel))
+		return err
+	})
+	if want := []string{"app", "app/sub", "app/sub/run.sh"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("copied %q, %v, want %q", got, err, want)
+	}
+	if info, err := os.Stat(filepath.Join(dst, "app", "sub", "run.sh")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("a program was copied as %v, %v", info, err)
+	}
+	if _, err := os.Lstat(filepath.Join(src, "sub", "self")); err != nil {
+		t.Errorf("a cut took away what it did not copy: %v", err)
+	}
+
+	// The link itself, copied or cut, is left where it is too.
+	link := filepath.Join(src, "sub", "out")
+	left, err = placeAcross(ctx, c, "", pathDrag{Path: link, Dir: true, Cut: true}, "", filepath.Join(dst, "out"))
+	if err != nil || !slices.Equal(left, []string{"out"}) {
+		t.Errorf("a link was copied: left out %q, %v", left, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "out")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a link was followed: %v", err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("a cut took away a link it did not copy: %v", err)
+	}
+
+	// Copied whole, what is cut goes.
+	whole := filepath.Join(src, "sub", "run.sh")
+	if left, err := placeAcross(ctx, c, "", pathDrag{Path: whole, Cut: true}, "", filepath.Join(dst, "run.sh")); err != nil || len(left) > 0 {
+		t.Fatal(left, err)
+	}
+	if _, err := os.Lstat(whole); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("what was moved is still there: %v", err)
 	}
 }
 

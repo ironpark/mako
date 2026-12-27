@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="edit_outdated">This file changed after you began editing it. Saving will not replace the change: copy what you need, then cancel to see the file as it is now.</string>
+    <string name="links_left">Symbolic links were not copied (%2$d): %1$s</string>
+    <string name="links_left_kept">Symbolic links were not copied, so the original was kept (%2$d): %1$s</string>
 </resources>
