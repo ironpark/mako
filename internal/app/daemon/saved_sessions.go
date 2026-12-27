@@ -818,6 +818,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, rec *sessionstore.Recor
 			d.noteOMPRPCTranscript(b)
 		}
 		exitInfo := s.Info()
+		d.log.Info("session exited", "id", id, "agent", exitInfo.GetAgent(), "code", exitInfo.GetExitCode())
 		if title := exitInfo.GetTitle(); title != "" {
 			d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
 				if m.Title == title {
@@ -1227,8 +1228,11 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 		return tx.DeleteSession(lease)
 	}); err != nil {
 		d.log.Warn("closed session not deleted from the store", "session", id, "err", err)
-	} else if reopenable {
-		d.closed.add(closed)
+	} else {
+		d.log.Info("session closed", "id", id, "running", live, "undoable", reopenable)
+		if reopenable {
+			d.closed.add(closed)
+		}
 	}
 	d.deleteSessionRequestEnv(id)
 	if live {
