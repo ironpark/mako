@@ -2121,8 +2121,8 @@ func TestShutTrustedPreservesOneWayStateConn(t *testing.T) {
 	defer makoLocal.Close()
 	defer makoRemote.Close()
 	makoStream := &Stream{Conn: makoLocal, remote: peer}
-	if !h.registerInbound(peer, makoStream) {
-		t.Fatal("registerInbound failed")
+	if !h.registerStream(h.inbound, peer, makoStream) {
+		t.Fatal("registerStream failed")
 	}
 
 	trustedLocal, trustedRemote := net.Pipe()
@@ -2178,5 +2178,49 @@ func TestShutTrustedPreservesOneWayStateConn(t *testing.T) {
 	_ = oneWayRemote.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := oneWayRemote.Read(buf[:]); err == nil {
 		t.Fatal("expected one-way state stream to be closed by shutInbound")
+	}
+}
+
+// A stream this host opened ends when the link to its peer goes, though the
+// peer, gone without a word, never resets it.
+func TestAStreamEndsWithTheLinkToItsPeer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	server, laptop := newHost(t), newHost(t)
+	serving := make(chan *Stream, 1)
+	server.HandleStreams(func(s *Stream) {
+		_, _ = s.Write([]byte("x"))
+		serving <- s
+		<-ctx.Done()
+	})
+	letIn(t, server, laptop)
+	s, err := laptop.Open(ctx, server.ID().String(), server.Addrs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(s, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The server forgets the stream, so nothing on its side ends it.
+	server.unregisterStream(server.inbound, laptop.ID(), <-serving)
+
+	ended := make(chan error, 1)
+	go func() {
+		_, err := s.Read(make([]byte, 1))
+		ended <- err
+	}()
+	laptop.getControl(server.ID()).close()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, ErrReset) {
+			t.Fatalf("the read ended with %v, want ErrReset", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read outlived the link")
+	}
+	laptop.inboundMu.Lock()
+	defer laptop.inboundMu.Unlock()
+	if n := len(laptop.outbound[server.ID()]); n != 0 {
+		t.Fatalf("%d streams kept after the link went", n)
 	}
 }

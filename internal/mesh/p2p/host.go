@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -190,6 +191,7 @@ type Stream struct {
 	remote    PeerID
 	onClose   func()
 	closeOnce sync.Once
+	reset     atomic.Bool // by this end, as when the peer's link went
 }
 
 // RemotePeer returns the cryptographically authenticated IVNP peer ID.
@@ -203,8 +205,29 @@ func (s *Stream) CloseWrite() error {
 	return nil
 }
 
+// Read reads from the stream. One that is reset reads ErrReset, whichever
+// end reset it.
+func (s *Stream) Read(b []byte) (int, error) {
+	n, err := s.Conn.Read(b)
+	return n, s.resetErr(err)
+}
+
+// Write writes to the stream, failing with ErrReset as Read does.
+func (s *Stream) Write(b []byte) (int, error) {
+	n, err := s.Conn.Write(b)
+	return n, s.resetErr(err)
+}
+
+func (s *Stream) resetErr(err error) error {
+	if errors.Is(err, net.ErrClosed) && s.reset.Load() {
+		return ErrReset
+	}
+	return err
+}
+
 // Reset abortively tears down the stream with FlagReset so the peer observes ErrReset.
 func (s *Stream) Reset() error {
+	s.reset.Store(true)
 	var err error
 	if r, ok := s.Conn.(interface{ Reset() error }); ok {
 		err = r.Reset()
@@ -352,9 +375,10 @@ type Host struct {
 	hintProbing map[PeerID]*hintProbeFlight
 	peerHints   map[PeerID]string // peer ID -> last probed local host:port hint
 
-	inboundMu     sync.Mutex
+	inboundMu     sync.Mutex // guards outbound too
 	inboundClosed bool
 	inbound       map[PeerID]map[*Stream]struct{}
+	outbound      map[PeerID]map[*Stream]struct{} // streams this host opened
 	stateConns    map[PeerID]map[net.Conn]stateConnEntry
 
 	stateSem          chan struct{}
@@ -410,6 +434,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		hintProbing:       map[PeerID]*hintProbeFlight{},
 		peerHints:         map[PeerID]string{},
 		inbound:           map[PeerID]map[*Stream]struct{}{},
+		outbound:          map[PeerID]map[*Stream]struct{}{},
 		stateConns:        map[PeerID]map[net.Conn]stateConnEntry{},
 		stateSem:          make(chan struct{}, maxGlobalStateStreams),
 		untrustedStateSem: make(chan struct{}, maxUntrustedGlobalStateStreams),
@@ -666,13 +691,13 @@ func (h *Host) Close() error {
 
 		h.inboundMu.Lock()
 		h.inboundClosed = true
-		var inboundStreams []*Stream
-		for _, set := range h.inbound {
-			for s := range set {
-				inboundStreams = append(inboundStreams, s)
+		var streams []*Stream
+		for _, peers := range []map[PeerID]map[*Stream]struct{}{h.inbound, h.outbound} {
+			for _, set := range peers {
+				streams = slices.AppendSeq(streams, maps.Keys(set))
 			}
+			clear(peers)
 		}
-		clear(h.inbound)
 		var stateStreams []net.Conn
 		for _, set := range h.stateConns {
 			for c := range set {
@@ -681,7 +706,7 @@ func (h *Host) Close() error {
 		}
 		clear(h.stateConns)
 		h.inboundMu.Unlock()
-		for _, s := range inboundStreams {
+		for _, s := range streams {
 			_ = s.Close()
 		}
 		for _, c := range stateStreams {
@@ -881,7 +906,8 @@ func (h *Host) HandleAccess(fn func(from Peer, note, token string)) {
 
 // Open opens a mako protocol stream to peer id, importing any local host:port
 // hints in addrs first if needed. A peer that does not let this host in
-// returns ErrNotTrusted.
+// returns ErrNotTrusted. The stream is reset when the link to the peer goes:
+// nothing else ends a read from a peer that is no longer there.
 func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, error) {
 	p, err := h.linkTo(ctx, id, addrs)
 	if err != nil {
@@ -894,7 +920,14 @@ func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, er
 	if err != nil {
 		return nil, err
 	}
-	return &Stream{Conn: conn, remote: p.ID}, nil
+	s := &Stream{Conn: conn, remote: p.ID}
+	s.onClose = func() { h.unregisterStream(h.outbound, p.ID, s) }
+	// The link may have gone before the stream was kept to be reset with it.
+	if !h.registerStream(h.outbound, p.ID, s) || h.liveControl(ctx, p.ID) == nil {
+		_ = s.Reset()
+		return nil, errGone
+	}
+	return s, nil
 }
 
 // Follow a working LAN control path before racing all networks for every

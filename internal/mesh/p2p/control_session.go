@@ -488,10 +488,10 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 			h.liveControl(h.hostCtx(), sess.remote)
 		}
 		h.ctrlMu.Lock()
-		cur, inboundSet, stateList := h.detachPeerSessionLocked(sess.remote, sess)
+		cur, streams, stateList := h.detachPeerSessionLocked(sess.remote, sess)
 		h.ctrlMu.Unlock()
 		if cur != nil {
-			for s := range inboundSet {
+			for _, s := range streams {
 				_ = s.Reset()
 			}
 			for _, c := range stateList {
