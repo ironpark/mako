@@ -449,8 +449,8 @@ func ReadBootSnapshot(ctx context.Context, client *appserver.AppServerClient, en
 	snap.Model = cmp.Or(split.Model, cfgRes.Config.Model, defaultModel)
 	snap.Effort = cmp.Or(split.Effort, cfgRes.Config.ModelReasoningEffort, defaultEffort)
 	snap.Approval = cmp.Or(split.ApprovalPolicy, ParseApproval(cfgRes.Config.ApprovalPolicy))
-	snap.Sandbox = cmp.Or(normalizeCodexSandboxString(split.Sandbox), normalizeCodexSandboxString(cfgRes.Config.SandboxMode))
-	snap.PermMode = PermissionMode(snap.Approval, snap.Sandbox, "")
+	snap.Sandbox = cmp.Or(appserver.SandboxModeOf(split.Sandbox), appserver.SandboxModeOf(cfgRes.Config.SandboxMode))
+	snap.PermMode = appserver.PermissionMode(snap.Approval, snap.Sandbox, "")
 
 	if snap.Model != "" {
 		snap.Usage.Model = snap.Model
@@ -1161,6 +1161,9 @@ func (m *Manager) Reattach(
 	if threadID != "" && !bound && threadPath != "" {
 		m.maybeBindThread(s, bridge, 1)
 	}
+	// Settings the last daemon could not deliver, or that must be put again,
+	// apply before the thread's next turn, whoever starts it.
+	bridge.flushPendingSettings(s, 1)
 	return bridge, nil
 }
 

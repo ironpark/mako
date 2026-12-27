@@ -91,55 +91,35 @@ func ParseApproval(raw json.RawMessage) string {
 	return ""
 }
 
-func normalizeCodexSandboxString(s string) string {
-	switch strings.TrimSpace(s) {
-	case "dangerFullAccess", "danger-full-access":
-		return "danger-full-access"
-	case "workspaceWrite", "workspace-write":
-		return "workspace-write"
-	case "readOnly", "read-only":
-		return "read-only"
-	default:
-		return strings.TrimSpace(s)
-	}
-}
-
 func NormalizeSandbox(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	var str string
 	if json.Unmarshal(raw, &str) == nil && str != "" {
-		return normalizeCodexSandboxString(str)
+		return appserver.SandboxModeOf(str)
 	}
 	var obj struct {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(raw, &obj) == nil && obj.Type != "" {
-		return normalizeCodexSandboxString(obj.Type)
+		return appserver.SandboxModeOf(obj.Type)
 	}
 	return ""
 }
 
-func PermissionMode(approval, sandbox, collabMode string) string {
-	sandbox = normalizeCodexSandboxString(sandbox)
-	approval = strings.TrimSpace(approval)
-	switch {
-	case strings.EqualFold(strings.TrimSpace(collabMode), "plan"):
-		return "plan"
-	case sandbox == "danger-full-access" && approval == "never":
-		return "bypassPermissions"
-	case sandbox == "workspace-write":
-		return "acceptEdits"
-	case sandbox == "read-only":
-		return "readOnly"
-	case sandbox != "":
-		return "default"
-	default:
-		return ""
-	}
-}
-
+// codexModeToSettings gives the Codex settings that stand for a Mako
+// permission mode, which appserver.PermissionMode reads back.
+//
+// "default", which the GUI calls "Ask first", is Codex's "untrusted"
+// policy: it asks before every command and edit it does not know to be
+// harmless, then runs what was allowed in the workspace sandbox and asks
+// again to leave it. Codex's own "on-request" asks only to leave the
+// sandbox, so it stands for the modes that let the agent work unasked
+// inside one.
+//
+// In Mako's own workspace sandbox (sandboxed) Codex runs without its own,
+// which cannot nest, and Mako's holds the writes in.
 func codexModeToSettings(
 	mode string,
 	sandboxed bool,
@@ -168,7 +148,10 @@ func codexModeToSettings(
 	case "bypassPermissions":
 		return "never", "danger-full-access", appserver.SandboxDangerFullAccess(), makeCollab("default"), true
 	case "default":
-		return "on-request", "danger-full-access", appserver.SandboxDangerFullAccess(), makeCollab("default"), true
+		if sandboxed {
+			return "untrusted", appserver.FullAccess, appserver.SandboxDangerFullAccess(), makeCollab("default"), true
+		}
+		return "untrusted", "workspace-write", appserver.SandboxWorkspaceWrite(writableRoots), makeCollab("default"), true
 	case "acceptEdits":
 		if sandboxed {
 			return "", "", nil, nil, false
@@ -279,6 +262,13 @@ type persistedCodexOverrides struct {
 	ServiceTierDirty bool   `json:"service_tier_dirty,omitempty"`
 }
 
+func (p persistedCodexOverrides) collabMode() string {
+	if p.Mode == "plan" {
+		return "plan"
+	}
+	return "default"
+}
+
 func (p persistedCodexOverrides) isZero() bool {
 	return p == (persistedCodexOverrides{})
 }
@@ -373,6 +363,14 @@ func (b *Bridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *BootSn
 		return
 	}
 	sandboxed := b.isSandboxedLocked()
+	if ov.Mode != "" && ov.Mode != appserver.PermissionMode(ov.Approval, ov.Sandbox, ov.collabMode()) {
+		// The thread runs with settings that no longer stand for the mode it
+		// was put in, as an "Ask first" of an earlier Mako that never asked:
+		// put it in the mode again.
+		if approval, sandbox, _, _, ok := codexModeToSettings(ov.Mode, sandboxed, nil, "", ""); ok {
+			ov.Approval, ov.Sandbox, ov.ModeDirty = approval, sandbox, true
+		}
+	}
 	if ov.Model != "" {
 		b.modelOverride = ov.Model
 		b.modelDirty = ov.ModelDirty
@@ -395,11 +393,7 @@ func (b *Bridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *BootSn
 		b.modeOverride = ov.Mode
 		b.modeDirty = ov.ModeDirty
 		b.permissionMode = ov.Mode
-		if ov.Mode == "plan" {
-			b.collabMode = "plan"
-		} else {
-			b.collabMode = "default"
-		}
+		b.collabMode = ov.collabMode()
 		if snap != nil {
 			snap.PermMode = ov.Mode
 			snap.CollabMode = b.collabMode
@@ -413,7 +407,7 @@ func (b *Bridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *BootSn
 		}
 	}
 	if ov.Sandbox != "" {
-		normSB := normalizeCodexSandboxString(ov.Sandbox)
+		normSB := appserver.SandboxModeOf(ov.Sandbox)
 		if !sandboxed || normSB == appserver.FullAccess {
 			b.sandboxMode = normSB
 			if snap != nil {

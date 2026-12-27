@@ -22,7 +22,8 @@ func TestATurnSaysWhatItRanWith(t *testing.T) {
 		{turn("gpt-6-astra", "high", "never", "danger-full-access", "default"), "gpt-6-astra", "high", "bypassPermissions"},
 		{turn("gpt-5.5", "", "on-request", "workspace-write", "default"), "gpt-5.5", "low", "acceptEdits"},
 		{turn("gpt-5.5", "medium", "on-request", "read-only", "default"), "gpt-5.5", "medium", "readOnly"},
-		{turn("gpt-5.5", "medium", "on-request", "danger-full-access", "default"), "gpt-5.5", "medium", "default"},
+		{turn("gpt-5.5", "medium", "on-request", "danger-full-access", "default"), "gpt-5.5", "medium", "bypassPermissions"},
+		{turn("gpt-5.5", "medium", "untrusted", "workspace-write", "default"), "gpt-5.5", "medium", "default"},
 		{turn("gpt-5.5", "medium", "never", "danger-full-access", "plan"), "gpt-5.5", "medium", "plan"},
 	} {
 		var u protocol.Usage
