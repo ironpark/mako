@@ -10,7 +10,6 @@
 package cloud
 
 import (
-	"image/color"
 	"path/filepath"
 	"time"
 
@@ -50,10 +49,12 @@ func New() *Agent {
 	}
 }
 
-func (*Agent) Info() agent.Info {
+// Info shows the sessions as Claude's, which they are.
+func (a *Agent) Info() agent.Info {
+	of := a.claude.Info()
 	return agent.Info{
 		Name: Name, Programs: []string{agentcli.CloudProgram}, Command: []string{agentcli.CloudProgram},
-		Icon: "cloud", Color: color.NRGBA{0x6c, 0x9b, 0xd9, 0xff},
+		Icon: of.Icon, Color: of.Color,
 	}
 }
 

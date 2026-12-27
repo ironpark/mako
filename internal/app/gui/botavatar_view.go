@@ -68,6 +68,9 @@ var botAvatarStateLabels = map[botavatar.State]string{
 // agent name according to the user's preferences.
 func resolveBotAvatar(p botAvatarPrefs, agentName string) (botavatar.Definition, string, botavatar.Mood) {
 	baseAgent, _ := agentspec.SplitTarget(agentName)
+	if isCloudTarget(baseAgent) {
+		baseAgent = claudeAgent // the same Claude, elsewhere
+	}
 	def, col := botavatar.ForAgent(baseAgent)
 
 	// Prefer the agent driver's signature color when auto-assigning.

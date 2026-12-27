@@ -67,8 +67,15 @@ func (m *model) avatarOf(target string) agentspec.Avatar {
 		return v
 	}
 	name, _ := agentspec.SplitTarget(target)
-	return all[name]
+	if v, ok := all[name]; ok || !isCloudTarget(name) {
+		return v
+	}
+	return all[claudeAgent]
 }
+
+// claudeAgent is the agent whose avatar its cloud sessions are shown with
+// while they have none of their own.
+const claudeAgent = "claude"
 
 // avatarLook is how an avatar is drawn at one place.
 type avatarLook struct {
@@ -123,12 +130,19 @@ func draftAvatar(rows []agentDraft, id int) (row agentDraft, shown agentspec.Ava
 		}
 	}
 	shown = row.Avatar
-	if shown.IsZero() && row.IsProfile {
+	of := func(agent string) (v agentspec.Avatar) {
 		for _, r := range rows {
-			if !r.IsProfile && r.Agent == row.Agent {
-				shown = r.Avatar
+			if !r.IsProfile && r.Agent == agent {
+				v = r.Avatar
 			}
 		}
+		return v
+	}
+	if shown.IsZero() && row.IsProfile {
+		shown = of(row.Agent)
+	}
+	if shown.IsZero() && isCloudTarget(row.Agent) {
+		shown = of(claudeAgent)
 	}
 	return row, shown
 }
@@ -178,6 +192,9 @@ func avatarPicker(m *model, id int, target string) ggui.Widget {
 		Format(func(s string) string { return pick(s == avatarPicture, T("Picture"), T("Bot")) }).Name(T("Kind of avatar")))
 
 	follow := pick(row.IsProfile, Tf("Use %s's", row.Agent), T("Use Appearance's"))
+	if !row.IsProfile && isCloudTarget(row.Agent) {
+		follow = Tf("Use %s's", claudeAgent)
+	}
 	none := ggui.Map(field, agentspec.Avatar.IsZero)
 	return widget.Column(
 		widget.Row(kinds, widget.Spacer(),

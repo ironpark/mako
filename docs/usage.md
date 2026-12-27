@@ -641,7 +641,8 @@ repository. mako starts it with `claude --cloud` and sends it messages with
 `claude -p --cloud`, so it needs Claude Code signed in with a claude.ai
 account ([requirements](https://code.claude.com/docs/en/claude-code-on-the-web)).
 It is offered on macOS and Linux where `claude` is installed; turn it off
-like any agent, in **Settings → Agents**.
+in **Settings → Agents → claude**, under **Claude Code cloud**. Its sessions have
+claude's icon until you pick another there.
 
 Chat shows the session as it shows a local one: what you send, Claude's
 replies and the tools it uses. The terminal shows only while Claude Code asks

@@ -161,6 +161,7 @@ func TestSessionsShowTheirProfilesAvatar(t *testing.T) {
 	shows("claude:client", "Cat")
 	shows("claude:review", "Ghost")
 	shows("claude:unknown-here", "Ghost")
+	shows("claude-cloud", "Ghost") // claude, elsewhere
 	shows("codex", "Rocket")
 
 	// What is saved next shows without a restart.

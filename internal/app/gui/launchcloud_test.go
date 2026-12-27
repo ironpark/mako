@@ -2,9 +2,11 @@ package gui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/osc7501"
@@ -107,5 +109,37 @@ func TestCloudSessionShowsAsChat(t *testing.T) {
 	m.setChatMode("s1", true)
 	if !show(osc7501.StateWorking, "") || show(osc7501.StateBlocked, osc7501.KindPermission) || !show(osc7501.StateBlocked, osc7501.KindQuestion) || !show(osc7501.StateDone, "") {
 		t.Error("chat and terminal shown at the wrong times")
+	}
+}
+
+// Settings has the cloud sessions on claude's page, not as another agent.
+func TestCloudSettingsAreClaudes(t *testing.T) {
+	m, _, _ := cloudModel(t, true)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentSettings(m)) }, ggui.Sz(1100, 1400))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("%s settings", agentcli.CloudAgent)); ok {
+		t.Error("the cloud is an agent of its own in the list")
+	}
+	press(t, p, ggui.RoleButton, Tf("%s settings", claudeAgent))
+	if !strings.Contains(p.Semantics().String(), T("Claude Code cloud")) {
+		t.Error("the cloud's settings have no title")
+	}
+	for _, name := range []string{Tf("Avatar of %s", agentcli.CloudAgent), foldName(agentcli.CloudAgent, T("Access")), foldName(agentcli.CloudAgent, T("Flags and variables"))} {
+		if _, ok := p.Semantics().Find(ggui.RoleButton, name); !ok {
+			t.Errorf("no %q:\n%s", name, p.Semantics())
+		}
+	}
+}
+
+func TestWithoutCloudKeepsItsProfiles(t *testing.T) {
+	cloud := agentEntry{agent: agentDraft{Agent: agentcli.CloudAgent}, profiles: []agentDraft{{Agent: agentcli.CloudAgent, Profile: "bare", IsProfile: true}}}
+	claude := agentEntry{agent: agentDraft{Agent: claudeAgent}, profiles: []agentDraft{{Agent: claudeAgent, Profile: "work", IsProfile: true}}}
+	rest, got := withoutCloud([]agentEntry{claude, cloud})
+	if got == nil || len(rest) != 1 || len(rest[0].profiles) != 2 || len(claude.profiles) != 1 {
+		t.Errorf("claude and its cloud came to %+v and %+v", rest, got)
+	}
+	if rest, got := withoutCloud([]agentEntry{cloud}); got != nil || len(rest) != 1 {
+		t.Errorf("without claude the cloud came to %+v and %+v", rest, got)
 	}
 }
