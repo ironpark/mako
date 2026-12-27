@@ -23,6 +23,10 @@ type ompJournal struct {
 	end         int64
 	leaf        string
 	lastOwnLeaf string
+	// live is the last read of the latest messages, of the branch ending at
+	// liveLeaf, which the next goes on with when the branch grew from there.
+	live     *logRead
+	liveLeaf string
 }
 
 type ompRecord struct {
@@ -170,6 +174,9 @@ func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) 
 			continue
 		}
 		if entry.ID != "" && entry.Type != "session" && entry.Type != "title" {
+			if _, again := j.entries[entry.ID]; again {
+				j.live = nil // it may have read the entry this one replaces
+			}
 			j.entries[entry.ID] = ompRecord{
 				parent: entry.Parent, start: j.end, size: length,
 				visible: entry.Type == "message" || entry.Type == "compaction" || entry.Type == "branch_summary",
@@ -186,15 +193,24 @@ func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) 
 	}
 }
 
+// readBranch reads span of the branch ending at leaf. The latest messages
+// are read on from the last read of them while leaf comes after its own.
 func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span) (window, error) {
-	tools, _ := a.(agent.Tools)
-	r := logRead{dec: a.NewDecoder(), tools: tools, start: span.After}
+	latest := span == (Span{})
+	var r *logRead
+	if latest {
+		r, j.live = j.live, nil // until this read is done
+	}
 	var branch []ompRecord
 	var length int64
+	start, truncated, readOn := span.After, false, false
 	for id, n := leaf, 0; id != ""; n++ {
+		if readOn = r != nil && id == j.liveLeaf; readOn {
+			break
+		}
 		e, exists := j.entries[id]
 		if !exists && n > 0 {
-			r.truncated = true // the journal lost it, and what came before
+			truncated = true // the journal lost it, and what came before
 			break
 		}
 		if !exists {
@@ -208,15 +224,18 @@ func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span
 			continue
 		}
 		if length > 0 && length+e.size > maxRead {
-			r.truncated, r.start = true, branch[len(branch)-1].start
+			truncated, start = true, branch[len(branch)-1].start
 			break
 		}
 		length += e.size
 		branch = append(branch, e)
 	}
+	if !readOn {
+		tools, _ := a.(agent.Tools)
+		r = &logRead{dec: a.NewDecoder(), tools: tools, start: start, truncated: truncated}
+	}
 	var buf []byte
 	for _, e := range slices.Backward(branch) {
-
 		if cap(buf) < int(e.size) {
 			buf = make([]byte, e.size)
 		}
@@ -226,6 +245,9 @@ func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span
 		}
 		r.pos = e.start + e.size
 		r.add(e.start, r.dec.Line(buf))
+	}
+	if latest {
+		j.live, j.liveLeaf = r, leaf
 	}
 	return r.window(), nil
 }
