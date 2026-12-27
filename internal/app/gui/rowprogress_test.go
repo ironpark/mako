@@ -89,6 +89,36 @@ func TestAFinishedRowStaysFullUntilLookedAt(t *testing.T) {
 	}
 }
 
+// An agent that ends its turn without telling of the last steps leaves no part
+// filled row behind, looked at or not. One that waits on the user keeps it,
+// and one back at work has it again.
+func TestAnUnfinishedRowClearsWhenTheTurnEnds(t *testing.T) {
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, left := range []time.Duration{0, 10 * time.Minute} {
+		s := timedSession(at, left)
+		for _, c := range []struct {
+			status protocol.AgentStatus
+			shows  bool
+		}{
+			{protocol.AgentWorking, true},
+			{protocol.AgentWaiting, true},
+			{protocol.AgentCompacting, true},
+			{protocol.AgentDone, false},
+			{protocol.AgentIdle, false},
+			{protocol.AgentError, false},
+			{protocol.AgentWorking, true},
+			{"", true}, // tells nothing of its turns
+		} {
+			s.Status = c.status
+			for _, unread := range []bool{false, true} {
+				if got := jobShare(s, unread, time.Minute, at.Add(time.Minute)); (got > 0) != c.shows {
+					t.Errorf("status %q, unread %v, %v left: the row is at %v, want it filled: %v", c.status, unread, left, got, c.shows)
+				}
+			}
+		}
+	}
+}
+
 // timedSession is an agent at work that told, at at, of one step in four done
 // and of left to go.
 func timedSession(at time.Time, left time.Duration) *protocol.SessionInfo {
