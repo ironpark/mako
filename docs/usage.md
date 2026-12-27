@@ -652,7 +652,7 @@ something there.
 - What you type after that, and what other agents send with `send_message`,
   goes to the same session. `/open` opens its page.
 - Replies come a few seconds after Claude writes them, a message at a time.
-  mako copies the conversation with `claude --teleport`, every 3 to 30 seconds
+  mako copies the conversation with `claude --teleport`, every 1 to 5 seconds
   while the cloud works and every 30 seconds to 10 minutes while it doesn't,
   and keeps it in `~/.mako/cloud-logs`. A copy takes no tokens. Claude Code
   documents `--teleport` for a person, not for a program like this, so a

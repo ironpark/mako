@@ -23,7 +23,7 @@ const (
 	// A copy is made this often while the cloud works, less often the
 	// longer nothing new comes, and now and then while it doesn't, as the
 	// user may go on with it on its page.
-	workGap, workGapMax = 3 * time.Second, 30 * time.Second
+	workGap, workGapMax = time.Second, 5 * time.Second
 	restGap, restGapMax = 30 * time.Second, 10 * time.Minute
 	// lostAfter is how long a turn may bring nothing before the session is
 	// taken to have stopped without a word.
@@ -171,7 +171,7 @@ func copySession(claude, configDir, dir, id string) ([]record, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), copyTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "-p", "--teleport="+id, "--output-format=json",
-		"--strict-mcp-config", `--settings={"disableAllHooks":true}`, "/context")
+		"--strict-mcp-config", `--settings={"disableAllHooks":true}`, "/color")
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
