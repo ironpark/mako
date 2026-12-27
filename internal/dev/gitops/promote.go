@@ -721,7 +721,8 @@ type untrackedBlob struct {
 // lockWorktree that HEAD, symbolic HEAD, real index I, working tree W, and git
 // operation state are unchanged, preflights path obstructions so ignored files
 // or protected bootstrap sources are never deleted, and performs path-scoped
-// restoration instead of a whole-checkout reset --hard.
+// restoration instead of a whole-checkout reset --hard. A file saved while
+// that runs is left as it is, and named in the warning.
 func FinalizePromotionCleanMain(ctx context.Context, repo, snapPrefix, headSHA, headSymRef, headTree, indexTree, workTree, workCommit string) (warning string, err error) {
 	mainGitDir, err := worktreeGitDir(ctx, repo)
 	if err != nil {
@@ -776,32 +777,22 @@ func FinalizePromotionCleanMain(ctx context.Context, repo, snapPrefix, headSHA, 
 	}
 	defer mainRoot.Close()
 
-	// Map W blobs for every path scheduled for removal so we verify blob
-	// equality immediately before unlinking.
-	removeBlobs, err := workTreeBlobs(ctx, repo, workTree)
-	if err != nil {
-		return "", err
-	}
-
 	removed := map[string]bool{}
-	var removePaths []string
-	var writePaths []string
+	clean := make([]treeChange, 0, len(changes))
 	for _, c := range changes {
-		if c.Remove {
-			if isProtectedPath(c.Path, protected) {
+		if isProtectedPath(c.Path, protected) {
+			if c.Remove {
 				continue
 			}
-			removed[c.Path] = true
-			removePaths = append(removePaths, c.Path)
-		} else {
-			if isProtectedPath(c.Path, protected) {
-				_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
-				return "Changes were copied to the worktree, but main checkout contains protected bootstrap paths obstructing cleanup and was left untouched.", nil
-			}
-			writePaths = append(writePaths, c.Path)
+			_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
+			return "Changes were copied to the worktree, but main checkout contains protected bootstrap paths obstructing cleanup and was left untouched.", nil
 		}
+		if c.Remove {
+			removed[c.Path] = true
+		}
+		clean = append(clean, c)
 	}
-	for _, c := range changes {
+	for _, c := range clean {
 		if !c.Remove {
 			if err := restorable(mainRoot, c, removed); err != nil {
 				_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
@@ -810,33 +801,12 @@ func FinalizePromotionCleanMain(ctx context.Context, repo, snapPrefix, headSHA, 
 		}
 	}
 
-	// 3. Path-scoped cleanup: remove verified added/untracked paths (never
-	// protected bootstrap sources), restore modified/deleted tracked paths from
-	// HEAD via temp index, then reset the real index to HEAD.
-	for _, p := range removePaths {
-		u, ok := removeBlobs[p]
-		if !ok || !matchesSnapshotBlob(ctx, repo, mainRoot, u) {
-			continue
-		}
-		native := filepath.FromSlash(p)
-		if err := mainRoot.Remove(native); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("remove promoted file %s: %w", p, err)
-		}
-		removeEmptyParents(mainRoot, p)
-	}
-	if len(writePaths) > 0 {
-		idx, done, err := tempIndex()
-		if err != nil {
-			return "", err
-		}
-		defer done()
-		env := checkpointEnv(idx)
-		if _, err := gitEnvOut(ctx, repo, env, nil, "read-tree", headSHA); err != nil {
-			return "", fmt.Errorf("restore main read-tree: %w", err)
-		}
-		if _, err := gitEnvOut(ctx, repo, env, []byte(strings.Join(writePaths, "\x00")+"\x00"), "checkout-index", "-f", "-z", "--stdin"); err != nil {
-			return "", fmt.Errorf("restore main checkout-index: %w", err)
-		}
+	// 3. Path-scoped cleanup: remove added/untracked paths (never protected
+	// bootstrap sources), restore modified/deleted tracked paths from HEAD,
+	// then reset the real index to HEAD.
+	kept, err := applyChanges(ctx, repo, headSHA, clean)
+	if err != nil {
+		return "", fmt.Errorf("restore main: %w", err)
 	}
 	if _, err := gitOut(ctx, repo, nil, "read-tree", headTree); err != nil {
 		return "", fmt.Errorf("reset main index: %w", err)
@@ -844,30 +814,10 @@ func FinalizePromotionCleanMain(ctx context.Context, repo, snapPrefix, headSHA, 
 	_, _ = gitOut(ctx, repo, nil, "update-index", "-q", "--refresh")
 
 	_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
+	if len(kept) > 0 {
+		return fmt.Sprintf("Changes were moved to the worktree, but files that changed in the main checkout while it was being cleaned were left there as they are: %s.", someOf(kept)), nil
+	}
 	return "", nil
-}
-
-func workTreeBlobs(ctx context.Context, repo, workTree string) (map[string]untrackedBlob, error) {
-	out, err := gitOut(ctx, repo, nil, "ls-tree", "-r", "-z", workTree)
-	if err != nil {
-		return nil, fmt.Errorf("list worktree snapshot: %w", err)
-	}
-	res := map[string]untrackedBlob{}
-	for entry := range strings.SplitSeq(string(out), "\x00") {
-		if entry == "" {
-			continue
-		}
-		metaStr, p, ok := strings.Cut(entry, "\t")
-		if !ok || p == "" {
-			continue
-		}
-		meta := strings.Fields(metaStr)
-		if len(meta) != 3 {
-			continue
-		}
-		res[p] = untrackedBlob{Path: p, Mode: meta[0], SHA: meta[2]}
-	}
-	return res, nil
 }
 
 func protectedBootstrapPrefixes(cfg WorktreeConfig) []string {
