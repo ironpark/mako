@@ -714,7 +714,7 @@ func (m *model) closeTabInKey(key, tabID string) {
 		r.remove(tabID)
 		return 0
 	})
-	m.sessions.deleteLaunch(tabID)
+	m.forgetLaunch(tabID)
 	m.forgetClosedTabs()
 }
 

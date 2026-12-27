@@ -138,6 +138,7 @@ func setup(m *model) {
 	followUpdater(m)
 	setupWorkspace(m)
 	m.restoreBrowserTabs()
+	m.restoreLaunches()
 	m.syncBrowserExtensions(false)
 	m.syncClientActionsState()
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {

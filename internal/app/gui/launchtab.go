@@ -43,7 +43,8 @@ func sessionAgentTargets(targets []string) []string {
 // worktree. What is typed in it is the agent's first prompt, given as it
 // starts; the session then takes the tab's place. Each New session opens
 // another such tab, with what it picks of its own; none is written down
-// with the workspace.
+// with the workspace, which is shared, but in a file of the window's own
+// (launchsave.go).
 
 // launchState is what a new session's tab picks, and why the session it
 // started did not start. UI goroutine.
@@ -203,7 +204,7 @@ func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
 // forgetting what it held.
 func (m *model) closeLaunch(id string) {
 	m.closeTabInKey(m.findLayoutOfTab(id), id)
-	m.sessions.deleteLaunch(id)
+	m.forgetLaunch(id)
 }
 
 // launchView is what new session's tab id shows: a greeting, and under it
@@ -246,6 +247,11 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	branch := l.Form.Field(func(f *newSession) *string { return &f.Branch })
 	base := l.Form.Field(func(f *newSession) *string { return &f.Base })
 	sessionName := l.Form.Field(func(f *newSession) *string { return &f.Name })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		read.Get(l.Form)
+		signal.UntrackDo(m.saveLaunches)
+		return nil
+	})
 	where := ggui.Derived(func(read ggui.Read) launchWhere {
 		f := read.Get(l.Form)
 		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}

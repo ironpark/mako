@@ -33,6 +33,7 @@ func newShortcutsTestModel(t *testing.T) *model {
 
 func newShortcutsProbe(t *testing.T, m *model) *ggui.Probe {
 	t.Helper()
+	t.Cleanup(m.launches.writer.wait) // once closed, before its folder goes
 	p := ggui.ProbeBuilder(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
 	p.Setup(func() { setup(m) })
 	shortcuts(p, m)
@@ -1913,6 +1914,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 
 func newShortcutsWindowProbe(t *testing.T, m *model) *ggui.WindowProbe {
 	t.Helper()
+	t.Cleanup(m.launches.writer.wait) // once closed, before its folder goes
 	wp := ggui.NewWindowProbe(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
 	wp.Window().Setup(func() { setup(m) })
 	shortcuts(wp.Window(), m)
