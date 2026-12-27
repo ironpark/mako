@@ -508,6 +508,18 @@ func TestMakodDuplicateInstanceExitsImmediatelyEvenWithoutSocket(t *testing.T) {
 	}
 }
 
+// A daemon that cannot keep crash dumps says so in its log.
+func TestMakodLogsThatItKeepsNoCrashDumps(t *testing.T) {
+	env := setupMakodEnv(t, "{") // which ends it once it has begun
+	if err := os.WriteFile(filepath.Join(env.makoHome, crashdump.DirName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := runMakodHelper(t, env, []string{"makod"}, false)
+	if code == 0 || !strings.Contains(stderr, "a crash would leave no dump") {
+		t.Fatalf("code %d, stderr %q", code, stderr)
+	}
+}
+
 func TestMakodResourceLimitFlagsOverrideConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix shell test")

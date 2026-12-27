@@ -15,10 +15,12 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -71,6 +73,7 @@ type cpReport struct {
 type cpOptions struct {
 	chunkSize  int64
 	cwd        string
+	localOS    string                               // runtime.GOOS unless a test gives another
 	afterChunk func(dst string, offset int64) error // test hook for mid-transfer failure injection
 }
 
@@ -186,7 +189,7 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	eng := &cpEngine{
 		c:           c,
 		localNodeID: localID,
-		localOS:     runtime.GOOS,
+		localOS:     cmp.Or(opts.localOS, runtime.GOOS),
 		chunkSize:   chunkSize,
 		cwd:         cwd,
 		preserve:    preserve,
@@ -299,7 +302,12 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+		if err := enc.Encode(report); err != nil {
+			return err
+		}
+	}
+	if eng.left > 0 {
+		return fmt.Errorf("%d not copied: %s cannot hold the names", eng.left, dst.Raw)
 	}
 	return nil
 }
@@ -405,6 +413,7 @@ type cpEngine struct {
 	afterChunk  func(dst string, offset int64) error
 	remoteHome  map[string]string
 	nodeOS      map[string]string
+	left        int // entries left out, as the destination has no such names
 }
 
 func (e *cpEngine) warnSkip(format string, args ...any) {
@@ -413,9 +422,15 @@ func (e *cpEngine) warnSkip(format string, args ...any) {
 	}
 }
 
+// leaveOut says that src is not copied, as dstDir can have nothing of its name.
+func (e *cpEngine) leaveOut(src, dstDir string) {
+	e.left++
+	e.warnSkip("not copied: %q has a name %s cannot hold", src, dstDir)
+}
+
 func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
-	if e != nil && e.nodeOS[nodeID] == "windows" {
-		return true
+	if e != nil && e.nodeOS[nodeID] != "" {
+		return e.nodeOS[nodeID] == "windows"
 	}
 	for _, p := range paths {
 		if isWindowsStylePath(p) {
@@ -425,8 +440,9 @@ func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
 	return false
 }
 
-func (e *cpEngine) isWindowsSource(src cpEndpoint, paths ...string) bool {
-	if !src.Remote {
+// isWindowsSide reports whether ep, a source or the destination, is on Windows.
+func (e *cpEngine) isWindowsSide(ep cpEndpoint, paths ...string) bool {
+	if !ep.Remote {
 		localOS := runtime.GOOS
 		if e != nil && e.localOS != "" {
 			localOS = e.localOS
@@ -434,9 +450,9 @@ func (e *cpEngine) isWindowsSource(src cpEndpoint, paths ...string) bool {
 		return strings.EqualFold(localOS, "windows")
 	}
 	all := make([]string, 0, 2+len(paths))
-	all = append(all, src.ResolvedPath, src.Path)
+	all = append(all, ep.ResolvedPath, ep.Path)
 	all = append(all, paths...)
-	return e.isWindowsRemote(src.NodeID, all...)
+	return e.isWindowsRemote(ep.NodeID, all...)
 }
 
 // sanitizePermForSource masks synthetic Windows permission bits (where Go
@@ -496,7 +512,16 @@ func isWindowsStylePath(p string) bool {
 	return isWindowsDrivePath(p) || isWindowsUNCPath(p) || (strings.Contains(p, `\`) && !strings.HasPrefix(p, "/"))
 }
 
+// isUnixPath reports whether p is an absolute path of a Unix node, where a
+// backslash is a character of a name.
+func isUnixPath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//")
+}
+
 func joinRemotePath(base, rel string) string {
+	if isUnixPath(base) {
+		return path.Join(base, rel)
+	}
 	win := isWindowsStylePath(base)
 	bNorm := strings.ReplaceAll(base, `\`, `/`)
 	rNorm := strings.ReplaceAll(rel, `\`, `/`)
@@ -521,7 +546,10 @@ func joinRemotePath(base, rel string) string {
 
 func splitRemoteParentBase(p string) (parent, base string) {
 	win := isWindowsStylePath(p)
-	norm := strings.ReplaceAll(p, `\`, `/`)
+	norm := p
+	if !isUnixPath(p) {
+		norm = strings.ReplaceAll(p, `\`, `/`)
+	}
 	norm = strings.TrimRight(norm, "/")
 	if norm == "" {
 		return "/", ""
@@ -533,6 +561,9 @@ func splitRemoteParentBase(p string) (parent, base string) {
 		return strings.ToUpper(norm) + "/", ""
 	}
 	dir := path.Dir(norm)
+	if strings.HasPrefix(norm, "//") {
+		dir = "/" + path.Dir(norm[1:]) // a share, which path would clean to a folder
+	}
 	b := path.Base(norm)
 	if b == "." || b == "/" {
 		b = ""
@@ -609,6 +640,35 @@ func (e *cpEngine) statEndpoint(ctx context.Context, ep cpEndpoint) (endpointSta
 	return e.statRemote(ctx, ep.NodeID, ep.ResolvedPath)
 }
 
+// heldBy looks up what dir, a listing of a folder on a node, holds by a name;
+// a nil dir holds nothing.
+func (e *cpEngine) heldBy(nodeID string, dir *protocol.Dir) func(name string) endpointStat {
+	fold := func(name string) string { return name }
+	if e.isWindowsRemote(nodeID, dir.GetPath()) {
+		fold = strings.ToLower
+	}
+	held := make(map[string]*protocol.DirEntry, len(dir.GetEntries()))
+	for _, entry := range dir.GetEntries() {
+		held[fold(entry.GetName())] = entry
+	}
+	return func(name string) endpointStat {
+		entry := held[fold(name)]
+		if entry == nil {
+			return endpointStat{}
+		}
+		return endpointStat{
+			exists:  true,
+			isDir:   entry.GetDir(),
+			size:    entry.GetSize(),
+			perm:    fs.FileMode(entry.GetMode() & 0o777),
+			modTime: protocol.TimeOf(entry.GetModTime()),
+		}
+	}
+}
+
+// statRemote asks a node about one path. It may list the whole folder the path
+// is in, so it is for the paths the user gives: what a copy finds below them
+// is known from the listing of the folder, with heldBy.
 func (e *cpEngine) statRemote(ctx context.Context, nodeID, remotePath string) (endpointStat, error) {
 	// 1. Probe as directory via ListDir (also caches children when it is a directory).
 	dir, err := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: remotePath})
@@ -620,34 +680,11 @@ func (e *cpEngine) statRemote(ctx context.Context, nodeID, remotePath string) (e
 	parent, base := splitRemoteParentBase(remotePath)
 	if base != "" && parent != "" && parent != remotePath {
 		if pdir, perr := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: parent}); perr == nil {
-			var matched *protocol.DirEntry
-			for _, entry := range pdir.GetEntries() {
-				if entry.GetName() == base {
-					matched = entry
-					break
-				}
+			st := e.heldBy(nodeID, pdir)(base)
+			if st.isDir {
+				return endpointStat{}, err
 			}
-			if matched == nil && e.isWindowsRemote(nodeID, remotePath, pdir.GetPath()) {
-				for _, entry := range pdir.GetEntries() {
-					if strings.EqualFold(entry.GetName(), base) {
-						matched = entry
-						break
-					}
-				}
-			}
-			if matched != nil {
-				if matched.GetDir() {
-					return endpointStat{}, err
-				}
-				return endpointStat{
-					exists:  true,
-					isDir:   false,
-					size:    matched.GetSize(),
-					perm:    fs.FileMode(matched.GetMode() & 0o777),
-					modTime: protocol.TimeOf(matched.GetModTime()),
-				}, nil
-			}
-			return endpointStat{exists: false}, nil
+			return st, nil
 		}
 	}
 
@@ -779,20 +816,24 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	}
 
 	if !srcStat.isDir {
-		targetPath := dst.ResolvedPath
+		targetPath, target := dst.ResolvedPath, dstStat
 		if dstStat.exists && dstStat.isDir {
 			base := endpointBaseName(src)
 			if base == "" {
 				return cpItemResult{}, fmt.Errorf("cannot determine filename from source %q", src.Raw)
 			}
+			if !e.canHold(dst, dst.ResolvedPath, base) {
+				return cpItemResult{}, fmt.Errorf("%s has a name %s cannot hold", src.Raw, dst.Raw)
+			}
 			targetPath = joinTargetPath(dst.Remote, dst.ResolvedPath, base)
+			target = e.heldBy(dst.NodeID, dstStat.dir)(base)
 		} else if dst.TrailingSlash || multiSrc {
 			return cpItemResult{}, fmt.Errorf("destination directory %q does not exist", dst.Raw)
 		}
 		if e.sameEndpointFile(src, dst, targetPath) {
 			return cpItemResult{}, fmt.Errorf("%q and %q refer to the same file", src.Raw, dst.Raw)
 		}
-		n, err := e.copySingleFile(ctx, src, src.ResolvedPath, srcStat.perm, srcStat.modTime, dst, targetPath)
+		n, err := e.copySingleFile(ctx, src, src.ResolvedPath, srcStat.perm, srcStat.modTime, dst, targetPath, target)
 		if err != nil {
 			return cpItemResult{}, err
 		}
@@ -812,6 +853,9 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	targetDir := dst.ResolvedPath
 	if dstStat.exists && dstStat.isDir {
 		if base := endpointBaseName(src); base != "" {
+			if !e.canHold(dst, dst.ResolvedPath, base) {
+				return cpItemResult{}, fmt.Errorf("%s has a name %s cannot hold", src.Raw, dst.Raw)
+			}
 			targetDir = joinTargetPath(dst.Remote, dst.ResolvedPath, base)
 		}
 	}
@@ -826,11 +870,28 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	return res, nil
 }
 
-// plainEntryName reports whether name is strictly one clean path segment across
-// Unix and Windows (rejecting empty, ".", "..", slashes, colons/drive/ADS forms,
-// and NUL bytes).
+// plainEntryName reports whether name is one path element on every system: a
+// listing with one that is not would have a copy leave its folder.
 func plainEntryName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:\x00")
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
+// windowsDevice matches the names Windows keeps for devices, in any folder and
+// with any extension.
+var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])\s*(\.|$)`)
+
+// canHold reports whether dstDir can have an entry of this name, one path
+// element. Windows takes some for a path, a stream of another file or a device,
+// and drops a dot or space at the end; the protocol's strings are UTF-8.
+func (e *cpEngine) canHold(dst cpEndpoint, dstDir, name string) bool {
+	if dst.Remote && !utf8.ValidString(name) {
+		return false
+	}
+	if !e.isWindowsSide(dst, dstDir) {
+		return true
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || strings.ContainsRune(`<>:"/\|?*`, r) }) &&
+		!strings.HasSuffix(name, ".") && !strings.HasSuffix(name, " ") && !windowsDevice.MatchString(name)
 }
 
 // verifyChildWithinTarget ensures childDst is a strict descendant of dstDir
@@ -859,7 +920,9 @@ func joinTargetPath(remote bool, dir, name string) string {
 	return filepath.Join(dir, name)
 }
 
-func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath string, perm fs.FileMode) (created bool, err error) {
+// ensureTargetDir makes the folder dirPath unless it is there. held is what one
+// there on a node has in it, nil for one just made and for a local one.
+func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath string, perm fs.FileMode) (created bool, held *protocol.Dir, err error) {
 	if perm == 0 {
 		perm = 0o755
 	}
@@ -867,45 +930,43 @@ func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath 
 		info, err := os.Stat(dirPath)
 		if err == nil {
 			if !info.IsDir() {
-				return false, fmt.Errorf("%s already exists and is not a directory", dirPath)
+				return false, nil, fmt.Errorf("%s already exists and is not a directory", dirPath)
 			}
-			return false, nil
+			return false, nil, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return false, err
+			return false, nil, err
 		}
 		if err := os.Mkdir(dirPath, perm|0o700); err != nil {
-			return false, err
+			return false, nil, err
 		}
-		return true, nil
+		return true, nil, nil
 	}
 
-	st, err := e.statRemote(ctx, dst.NodeID, dirPath)
-	if err != nil {
-		return false, err
+	held, err = e.c.ListDir(ctx, &protocol.ListDir{NodeId: dst.NodeID, Path: dirPath})
+	if err == nil {
+		return false, held, nil
 	}
-	if st.exists {
-		if !st.isDir {
-			return false, fmt.Errorf("%s already exists on %s and is not a directory", dirPath, short(dst.NodeID))
-		}
-		return false, nil
+	if !isRemoteNotExistErr(err) {
+		return false, nil, fmt.Errorf("cannot copy into %s on %s: %w", dirPath, short(dst.NodeID), err)
 	}
 	if _, err := e.c.FileOp(ctx, &protocol.FileOp{
 		NodeId: dst.NodeID,
 		Op:     protocol.FileMkdir,
 		Path:   dirPath,
 	}); err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return true, nil
+	return true, nil, nil
 }
 
 func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir string, cachedDir *protocol.Dir, perm fs.FileMode, dst cpEndpoint, dstDir string, stats *cpItemResult) error {
-	dirPerm := sanitizePermForSource(e.isWindowsSource(src, srcDir), perm)
-	created, err := e.ensureTargetDir(ctx, dst, dstDir, dirPerm)
+	dirPerm := sanitizePermForSource(e.isWindowsSide(src, srcDir), perm)
+	created, listing, err := e.ensureTargetDir(ctx, dst, dstDir, dirPerm)
 	if err != nil {
 		return err
 	}
+	held := e.heldBy(dst.NodeID, listing)
 	if created {
 		stats.Directories++
 	}
@@ -924,6 +985,10 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 				return fmt.Errorf("%s lists an entry named %q, which is not a plain file name", srcDir, name)
 			}
 			childSrc := filepath.Join(srcDir, name)
+			if !e.canHold(dst, dstDir, name) {
+				e.leaveOut(childSrc, dstDir)
+				continue
+			}
 			childDst := joinTargetPath(dst.Remote, dstDir, name)
 			if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
 				return err
@@ -951,7 +1016,7 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 				e.warnSkip("skipping non-regular file %s", childSrc)
 				continue
 			}
-			n, err := e.copySingleFile(ctx, src, childSrc, info.Mode().Perm(), info.ModTime(), dst, childDst)
+			n, err := e.copySingleFile(ctx, src, childSrc, info.Mode().Perm(), info.ModTime(), dst, childDst, held(name))
 			if err != nil {
 				return err
 			}
@@ -979,6 +1044,10 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 			return fmt.Errorf("%s lists an entry named %q, which is not a file name", srcDir, name)
 		}
 		childSrc := joinRemotePath(srcDir, name)
+		if !e.canHold(dst, dstDir, name) {
+			e.leaveOut(childSrc, dstDir)
+			continue
+		}
 		childDst := joinTargetPath(dst.Remote, dstDir, name)
 		if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
 			return err
@@ -994,7 +1063,7 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 			}
 			continue
 		}
-		n, err := e.copySingleFile(ctx, src, childSrc, entryPerm, protocol.TimeOf(entry.GetModTime()), dst, childDst)
+		n, err := e.copySingleFile(ctx, src, childSrc, entryPerm, protocol.TimeOf(entry.GetModTime()), dst, childDst, held(name))
 		if err != nil {
 			if ctx.Err() == nil && isRemoteSkippableEntryErr(err, entry.GetLink()) {
 				e.warnSkip("skipping remote non-regular or dangling entry %s: %v", childSrc, err)
@@ -1014,11 +1083,13 @@ func newCpTempFileName() string {
 	return ".mako-cp-" + hex.EncodeToString(b[:]) + ".tmp"
 }
 
-func (e *cpEngine) copySingleFile(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dst cpEndpoint, dstPath string) (int64, error) {
+// copySingleFile copies a file to dstPath. target is what the node of a remote
+// dst has there; a local one is looked at as it is written.
+func (e *cpEngine) copySingleFile(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dst cpEndpoint, dstPath string, target endpointStat) (int64, error) {
 	if !dst.Remote {
 		return e.copyToLocalAtomic(ctx, src, srcPath, srcPerm, srcMod, dstPath)
 	}
-	return e.copyToRemoteAtomic(ctx, src, srcPath, srcPerm, srcMod, dst.NodeID, dstPath)
+	return e.copyToRemoteAtomic(ctx, src, srcPath, srcPerm, srcMod, dst.NodeID, dstPath, target)
 }
 
 // streamSourceFile streams chunks of srcPath (either local or remote) to
@@ -1191,7 +1262,7 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if expectedSize >= 0 && total != expectedSize {
 		return 0, fmt.Errorf("size mismatch writing %s: wrote %d bytes, expected %d", dstPath, total, expectedSize)
 	}
-	winSrc := e.isWindowsSource(src, srcPath)
+	winSrc := e.isWindowsSide(src, srcPath)
 	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
 	finalPerm := cmp.Or(cleanSrcPerm, existingDstPerm, fs.FileMode(0o644))
 	if err := f.Sync(); err != nil {
@@ -1224,17 +1295,13 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	return total, nil
 }
 
-func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dstNodeID, dstPath string) (written int64, err error) {
+func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dstNodeID, dstPath string, target endpointStat) (written int64, err error) {
 	parentDir, base := splitRemoteParentBase(dstPath)
 	if base == "" {
 		return 0, fmt.Errorf("invalid remote file destination %q", dstPath)
 	}
-	var existingDstPerm fs.FileMode
-	if st, serr := e.statRemote(ctx, dstNodeID, dstPath); serr == nil && st.exists {
-		if st.isDir {
-			return 0, fmt.Errorf("%s is a directory on %s", dstPath, short(dstNodeID))
-		}
-		existingDstPerm = st.perm
+	if target.isDir {
+		return 0, fmt.Errorf("%s is a directory on %s", dstPath, short(dstNodeID))
 	}
 
 	tmpPath := joinRemotePath(cmp.Or(parentDir, "/"), newCpTempFileName())
@@ -1295,9 +1362,9 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 	if lastRemoteSz >= 0 && lastRemoteSz != total {
 		return 0, fmt.Errorf("remote staged size mismatch for %s on %s: remote has %d bytes, expected %d", dstPath, short(dstNodeID), lastRemoteSz, total)
 	}
-	winSrc := e.isWindowsSource(src, srcPath)
+	winSrc := e.isWindowsSide(src, srcPath)
 	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
-	finalPerm := cmp.Or(cleanSrcPerm, existingDstPerm, fs.FileMode(0o644))
+	finalPerm := cmp.Or(cleanSrcPerm, target.perm, fs.FileMode(0o644))
 	var mtimeNano int64
 	if e.preserve {
 		mod := srcMod

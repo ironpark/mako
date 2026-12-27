@@ -1788,4 +1788,6 @@ Every file destination (local or remote) is written in chunks to a sibling
 `.mako-cp-*.tmp` file in the destination directory and atomically renamed into
 place only after the full byte count is verified; on any mid-transfer failure,
 the temporary file is removed and any pre-existing destination file remains
-untouched.
+untouched. With `-r`, an entry whose name the destination cannot hold, such as
+`10:15.log` on Windows, is named on stderr and left out; the rest is copied,
+and the command exits with an error.

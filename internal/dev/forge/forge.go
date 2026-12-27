@@ -37,6 +37,7 @@ type backend interface {
 // from, else its first remote's, when that is GitHub or a Forgejo or
 // Gitea; else GitHub, when a remote pushes there.
 func of(ctx context.Context, root string) (backend, error) {
+	var unknown error // why it is not known what the host is
 	if u := gitops.FetchURL(root); u != "" {
 		host, path := gitops.RepoPath(u)
 		if httpHost := gitops.HTTPSHost(u); httpHost != "" {
@@ -50,13 +51,17 @@ func of(ctx context.Context, root string) (backend, error) {
 				return g, nil
 			}
 		default:
-			if flavor := giteaAt(ctx, host); flavor != "" {
+			var flavor string
+			if flavor, unknown = giteaAt(ctx, host); flavor != "" {
 				return &gitea{flavor: flavor, host: host, owner: owner, repo: repo, url: u}, nil
 			}
 		}
 	}
 	if g := gitHubOf(root); g != nil {
 		return g, nil
+	}
+	if unknown != nil {
+		return nil, unknown
 	}
 	return nil, errors.New("this repository is not on a forge mako knows: GitHub, Forgejo or Gitea")
 }

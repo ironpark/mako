@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -56,24 +57,37 @@ func (g *gitea) ops() []string {
 var hostClient = &http.Client{Timeout: 30 * time.Second, Transport: newETagTransport(http.DefaultTransport, 256)}
 
 // How long a host's credentials are kept, and what it is: a host that is
-// no Forgejo or Gitea, as one reached over SSH alone, is asked again less
-// often.
+// no Forgejo or Gitea is asked again less often. One that did not answer may
+// be either, so what it is is not kept; but as each try of a host that drops
+// what it is sent, as one reached over SSH alone may, takes flavorWait, it is
+// left alone for silentTTL after one.
 const (
 	tokenTTL  = 10 * time.Minute
 	flavorTTL = 10 * time.Minute
 	notTTL    = time.Hour
+	silentTTL = 30 * time.Second
+)
+
+// How long a lookup may take, whoever still waits for it: git's helpers may
+// ask the user to unlock a keychain.
+const (
+	tokenWait  = 30 * time.Second
+	flavorWait = 5 * time.Second
+	viewerWait = 5 * time.Second
 )
 
 const maxKeptEntries = 64
 
 type kept struct {
 	value string
+	err   error
 	until time.Time
 }
 
 type keptCall struct {
-	done  chan struct{}
+	done  chan struct{} // closed when value and err are set
 	value string
+	err   error
 }
 
 // keptMap keeps values by key until they expire, releasing its mutex during
@@ -100,74 +114,74 @@ var (
 	giteaViewers = newKeptMap(maxKeptEntries)
 )
 
-// get is the value kept by key, or what get gives, kept as long as ttl
-// says of it.
-func (k *keptMap) get(key string, get func() string, ttl func(string) time.Duration) string {
-	now := time.Now()
+// lookup finds a value and says how long to keep it, not at all for 0. An
+// error is no value: it says that none could be found out, not that there is
+// none, and is kept as itself.
+type lookup func(ctx context.Context) (value string, keep time.Duration, err error)
+
+// get is the value kept by key, or what look finds within wait. A lookup is
+// everyone's who asks for the key meanwhile, so it runs on when the one who
+// began it is gone; each waits for it as long as their own ctx lasts.
+func (k *keptMap) get(ctx context.Context, key string, wait time.Duration, look lookup) (string, error) {
 	k.mu.Lock()
-	if v, ok := k.m[key]; ok && now.Before(v.until) {
+	if v, ok := k.m[key]; ok && time.Now().Before(v.until) {
 		k.mu.Unlock()
-		return v.value
+		return v.value, v.err
 	}
-	if c, ok := k.inflight[key]; ok {
-		k.mu.Unlock()
-		<-c.done
-		return c.value
+	c, ok := k.inflight[key]
+	if !ok {
+		c = &keptCall{done: make(chan struct{})}
+		if k.inflight == nil {
+			k.inflight = map[string]*keptCall{}
+		}
+		k.inflight[key] = c
+		go func() {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
+			defer cancel()
+			var keep time.Duration
+			c.value, keep, c.err = look(lctx)
+			k.mu.Lock()
+			k.put(key, kept{value: c.value, err: c.err}, keep)
+			delete(k.inflight, key)
+			k.mu.Unlock()
+			close(c.done)
+		}()
 	}
-	c := &keptCall{done: make(chan struct{})}
-	if k.inflight == nil {
-		k.inflight = map[string]*keptCall{}
-	}
-	k.inflight[key] = c
 	k.mu.Unlock()
 
-	defer func() {
-		k.mu.Lock()
-		delete(k.inflight, key)
-		k.mu.Unlock()
-		close(c.done)
-	}()
+	select {
+	case <-c.done:
+		return c.value, c.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
 
-	v := get()
-	d := ttl(v)
-	c.value = v
-
-	k.mu.Lock()
-	if d > 0 {
-		if k.m == nil {
-			k.m = map[string]kept{}
-		}
-		now := time.Now()
-		if k.maxSize > 0 && len(k.m) >= k.maxSize {
-			if _, exists := k.m[key]; !exists {
-				for ek, ev := range k.m {
-					if !now.Before(ev.until) {
-						delete(k.m, ek)
-					}
-				}
-				if len(k.m) >= k.maxSize {
-					var oldestKey string
-					var oldestUntil time.Time
-					first := true
-					for ek, ev := range k.m {
-						if first || ev.until.Before(oldestUntil) {
-							oldestKey = ek
-							oldestUntil = ev.until
-							first = false
-						}
-					}
-					if !first {
-						delete(k.m, oldestKey)
-					}
-				}
+// put keeps v by key for d, in place of what expires first when the map is
+// full, or drops what is kept by key when d is 0. k.mu is held.
+func (k *keptMap) put(key string, v kept, d time.Duration) {
+	delete(k.m, key)
+	if d <= 0 {
+		return
+	}
+	if k.m == nil {
+		k.m = map[string]kept{}
+	}
+	now := time.Now()
+	if k.maxSize > 0 && len(k.m) >= k.maxSize {
+		maps.DeleteFunc(k.m, func(_ string, old kept) bool { return !now.Before(old.until) })
+	}
+	if k.maxSize > 0 && len(k.m) >= k.maxSize {
+		var first string
+		for ek, old := range k.m {
+			if first == "" || old.until.Before(k.m[first].until) {
+				first = ek
 			}
 		}
-		k.m[key] = kept{value: v, until: now.Add(d)}
-	} else {
-		delete(k.m, key)
+		delete(k.m, first)
 	}
-	k.mu.Unlock()
-	return v
+	v.until = now.Add(d)
+	k.m[key] = v
 }
 
 func viewerCacheKey(host, tok string) string {
@@ -183,74 +197,97 @@ type version struct {
 	Version string `json:"version"`
 }
 
-// giteaAt is what host serves, forgejo or gitea, "" for neither.
-func giteaAt(ctx context.Context, host string) string {
-	return flavors.get(host, func() string {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		var v, fj version
-		if err := getJSON(ctx, "https://"+host+"/api/v1/version", "", &v); err != nil || v.Version == "" {
-			return ""
+// giteaAt is what host serves, forgejo or gitea, "" for neither. Only an
+// answer of the host's says that; without one, it is an error.
+func giteaAt(ctx context.Context, host string) (string, error) {
+	return flavors.get(ctx, host, flavorWait, func(ctx context.Context) (string, time.Duration, error) {
+		var v version
+		if status, err := getVersion(ctx, "https://"+host+"/api/v1/version", &v); err != nil {
+			var keep time.Duration
+			if ctx.Err() != nil {
+				keep = silentTTL
+			}
+			return "", keep, fmt.Errorf("cannot tell what forge %s is: %w", host, err)
+		} else if status >= 300 || v.Version == "" {
+			return "", notTTL, nil
 		}
-		if getJSON(ctx, "https://"+host+"/api/forgejo/v1/version", "", &fj) == nil && fj.Version != "" {
-			return "forgejo"
+		var fj version
+		if _, err := getVersion(ctx, "https://"+host+"/api/forgejo/v1/version", &fj); err != nil {
+			return "", 0, fmt.Errorf("cannot tell what forge %s is: %w", host, err)
 		}
-		return "gitea"
-	}, func(f string) time.Duration {
-		if f == "" {
-			return notTTL
+		if fj.Version != "" {
+			return "forgejo", flavorTTL, nil
 		}
-		return flavorTTL
+		return "gitea", flavorTTL, nil
 	})
 }
 
-// token is the password git keeps for host, which for a forge is a token,
-// "" for none. git asks no one: a credential it does not have is none.
-func token(ctx context.Context, host string) string {
-	if cred, ok := gitops.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
-		return cred.Password
+// getVersion reads the version endpoint u into v, which stays empty when what
+// answers there is not one, and returns the status answered. A server that
+// says it cannot answer now has not answered.
+func getVersion(ctx context.Context, u string, v *version) (int, error) {
+	body, status, err := callStatus(ctx, http.MethodGet, u, "", nil)
+	switch {
+	case status == 0, status >= 500, status == http.StatusTooManyRequests, status == http.StatusRequestTimeout:
+		return status, err
+	case err == nil:
+		_ = json.Unmarshal(body, v)
 	}
-	return tokens.get(host, func() string {
+	return status, nil
+}
+
+// token is the password git keeps for host, which for a forge is a token,
+// "" for none. git asks no one: a credential it does not have is none. It is
+// an error when git could not be asked, as it is not known then whether there
+// is one.
+func token(ctx context.Context, host string) (string, error) {
+	if cred, ok := gitops.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
+		return cred.Password, nil
+	}
+	return tokens.get(ctx, host, tokenWait, func(ctx context.Context) (string, time.Duration, error) {
 		cmd := exec.CommandContext(ctx, "git", "credential", "fill")
 		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=")
+		cmd.WaitDelay = time.Second // a helper outlives git with its output open
 		out, err := safeexec.Output(cmd)
 		if err != nil {
-			return ""
+			exit, exited := errors.AsType[*exec.ExitError](err)
+			if ctx.Err() == nil && (exited && exit.Exited() || errors.Is(err, exec.ErrNotFound)) {
+				return "", noLoginTTL, nil // git has none, or there is no git to keep one
+			}
+			return "", 0, fmt.Errorf("cannot ask git for %s's credentials: %w", host, cmp.Or(ctx.Err(), err))
 		}
 		for line := range strings.Lines(string(out)) {
-			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "password="); ok {
-				return p
+			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "password="); ok && p != "" {
+				return p, tokenTTL, nil
 			}
 		}
-		return ""
-	}, func(string) time.Duration { return tokenTTL })
+		return "", noLoginTTL, nil
+	})
 }
 
 // viewer returns the authenticated Forgejo/Gitea account login for g.host when
 // a token is configured, or "" when unauthenticated or unknown.
 func (g *gitea) viewer(ctx context.Context) string {
-	tok := token(ctx, g.host)
-	if tok == "" {
+	tok, err := token(ctx, g.host)
+	if err != nil || tok == "" {
 		return ""
 	}
-	return giteaViewers.get(viewerCacheKey(g.host, tok), func() string {
-		vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+	login, _ := giteaViewers.get(ctx, viewerCacheKey(g.host, tok), viewerWait, func(ctx context.Context) (string, time.Duration, error) {
 		var u struct {
 			Login    string `json:"login"`
 			Username string `json:"username"`
 		}
-		if err := getJSON(vctx, "https://"+g.host+"/api/v1/user", tok, &u); err != nil {
-			return ""
+		if err := getJSON(ctx, "https://"+g.host+"/api/v1/user", tok, &u); err != nil {
+			return "", 0, err
 		}
-		return cmp.Or(strings.TrimSpace(u.Login), strings.TrimSpace(u.Username))
-	}, func(v string) time.Duration {
-		if v == "" {
-			return 0
+		login := cmp.Or(strings.TrimSpace(u.Login), strings.TrimSpace(u.Username))
+		if login == "" {
+			return "", 0, nil
 		}
-		return tokenTTL
+		return login, tokenTTL, nil
 	})
+	return login
 }
 
 // getJSON reads a JSON document into v.
@@ -316,16 +353,15 @@ func callResponse(ctx context.Context, method, u, tok string, body any) ([]byte,
 
 // api makes a request of the repository's API, at path under it.
 func (g *gitea) api(ctx context.Context, method, path string, body, v any) error {
-	_, err := g.apiWithHeaders(ctx, method, path, body, v)
-	return err
-}
-
-func (g *gitea) apiWithHeaders(ctx context.Context, method, path string, body, v any) (http.Header, error) {
-	out, _, hdr, err := callResponse(ctx, method, g.apiURL(path), token(ctx, g.host), body)
-	if err != nil || v == nil {
-		return hdr, err
+	tok, err := token(ctx, g.host)
+	if err != nil {
+		return err
 	}
-	return hdr, json.Unmarshal(out, v)
+	out, err := call(ctx, method, g.apiURL(path), tok, body)
+	if err != nil || v == nil {
+		return err
+	}
+	return json.Unmarshal(out, v)
 }
 
 func (g *gitea) apiURL(path string) string {
@@ -387,6 +423,49 @@ type gTask struct {
 	URL        string    `json:"url"`
 	Updated    time.Time `json:"updated_at"`
 	Started    time.Time `json:"run_started_at"`
+}
+
+type gFile struct {
+	Name      string `json:"filename"`
+	From      string `json:"previous_filename"`
+	Status    string `json:"status"`
+	Additions int64  `json:"additions"`
+	Deletions int64  `json:"deletions"`
+}
+
+type gLabel struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// gTasks and gStatuses are lists the API gives inside an object.
+type (
+	gTasks    []gTask
+	gStatuses []gStatus
+)
+
+type gStatus struct {
+	Context   string `json:"context"`
+	Status    string `json:"status"`
+	TargetURL string `json:"target_url"`
+}
+
+func (l *gTasks) UnmarshalJSON(b []byte) error {
+	var in struct {
+		Runs []gTask `json:"workflow_runs"`
+	}
+	err := json.Unmarshal(b, &in)
+	*l = in.Runs
+	return err
+}
+
+func (l *gStatuses) UnmarshalJSON(b []byte) error {
+	var in struct {
+		Statuses []gStatus `json:"statuses"`
+	}
+	err := json.Unmarshal(b, &in)
+	*l = in.Statuses
+	return err
 }
 
 // proto is a pull request, or an issue, as a list shows it.
@@ -466,7 +545,7 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 	if maxItems <= 0 {
 		maxItems = 50
 	}
-	limit := strconv.FormatInt(min(maxItems, 50), 10)
+	limit := int(min(maxItems, 200))
 	branch := r.GetBranch()
 	if r.GetCurrent() && r.GetKind() != protocol.ForgeRelease {
 		if branch = gitops.Branch(r.GetRoot()); branch == "" {
@@ -476,13 +555,11 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 	out := &protocol.ForgeItems{}
 	switch r.GetKind() {
 	case protocol.ForgeRuns:
-		var tasks struct {
-			Runs []gTask `json:"workflow_runs"`
-		}
-		if err := g.api(ctx, http.MethodGet, "/actions/tasks?limit="+limit, nil, &tasks); err != nil {
+		tasks, err := giteaList[gTasks](ctx, g, "/actions/tasks", limit)
+		if err != nil {
 			return nil, err
 		}
-		for _, t := range tasks.Runs {
+		for _, t := range tasks {
 			if branch == "" || t.HeadBranch == branch {
 				out.Items = append(out.Items, t.proto())
 			}
@@ -539,8 +616,8 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if branch != "" {
 			state = "all" // the branch's, whatever became of it
 		}
-		var prs []gPR
-		if err := g.api(ctx, http.MethodGet, pullsPath(r.GetOrder(), state, limit), nil, &prs); err != nil {
+		prs, err := giteaList[[]gPR](ctx, g, pullsPath(r.GetOrder(), state), limit)
+		if err != nil {
 			return nil, err
 		}
 		for _, p := range prs {
@@ -557,8 +634,8 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 		if err != nil {
 			return nil, err
 		}
-		var issues []gPR
-		if err := g.api(ctx, http.MethodGet, "/issues?type=issues&state="+state+"&limit="+limit, nil, &issues); err != nil {
+		issues, err := giteaList[[]gPR](ctx, g, "/issues?type=issues&state="+state, limit)
+		if err != nil {
 			return nil, err
 		}
 		for _, i := range issues {
@@ -567,8 +644,8 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 			}
 		}
 	case protocol.ForgeRelease:
-		var rels []release
-		if err := g.api(ctx, http.MethodGet, "/releases?limit="+limit, nil, &rels); err != nil {
+		rels, err := giteaList[[]release](ctx, g, "/releases", limit)
+		if err != nil {
 			return nil, err
 		}
 		for _, rel := range rels {
@@ -636,23 +713,21 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 	var comments []gComment
 	var reviews []gReview
 	var viewer string
-	var files []struct {
-		Name      string `json:"filename"`
-		From      string `json:"previous_filename"`
-		Status    string `json:"status"`
-		Additions int64  `json:"additions"`
-		Deletions int64  `json:"deletions"`
-	}
+	var files []gFile
 	err := all(
 		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr) },
 		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/issues/%d/comments", n), nil, &comments) },
-		func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d/reviews", n), nil, &reviews) },
+		func() (err error) {
+			reviews, err = giteaList[[]gReview](ctx, g, fmt.Sprintf("/pulls/%d/reviews", n), giteaMaxItems)
+			return err
+		},
 		func() error { viewer = g.viewer(ctx); return nil },
-		func() error {
+		func() (err error) {
 			if r.GetNoFiles() {
 				return nil
 			}
-			return g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d/files?limit=300", n), nil, &files)
+			files, err = giteaList[[]gFile](ctx, g, fmt.Sprintf("/pulls/%d/files", n), giteaMaxItems)
+			return err
 		},
 	)
 	if err != nil {
@@ -688,16 +763,10 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 			})
 		}
 	}
-	var status struct {
-		Statuses []struct {
-			Context   string `json:"context"`
-			Status    string `json:"status"`
-			TargetURL string `json:"target_url"`
-		} `json:"statuses"`
-	}
+	var statuses gStatuses
 	if pr.Head.SHA != "" {
 		reads = append(reads, func() error {
-			_ = g.api(ctx, http.MethodGet, "/commits/"+url.PathEscape(pr.Head.SHA)+"/status", nil, &status)
+			statuses, _ = giteaList[gStatuses](ctx, g, "/commits/"+url.PathEscape(pr.Head.SHA)+"/status", giteaMaxItems)
 			return nil
 		})
 	}
@@ -709,7 +778,7 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 		return protocol.TimeOf(a.GetTime()).Compare(protocol.TimeOf(b.GetTime()))
 	})
 	var checks []check
-	for _, s := range status.Statuses {
+	for _, s := range statuses {
 		c := check{Context: s.Context, TargetURL: s.TargetURL, State: strings.ToUpper(s.Status)}
 		if c.State == "WARNING" {
 			c.State = "SUCCESS" // a warning passes
@@ -782,7 +851,11 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		if h := r.GetHeads(); len(h) == 1 {
 			body["head_commit_id"] = h[0] // refused if the head has moved since
 		}
-		_, status, err := callStatus(ctx, http.MethodPost, g.apiURL(fmt.Sprintf("/pulls/%d/merge", n)), token(ctx, g.host), body)
+		tok, err := token(ctx, g.host)
+		if err != nil {
+			return "", err
+		}
+		_, status, err := callStatus(ctx, http.MethodPost, g.apiURL(fmt.Sprintf("/pulls/%d/merge", n)), tok, body)
 		if err == nil && status == http.StatusCreated {
 			// Put on the merge queue, not merged yet.
 			return mergeQueued, nil
@@ -825,31 +898,17 @@ func (g *gitea) resolveLabelIDs(ctx context.Context, names []string) ([]int64, e
 	if len(clean) == 0 {
 		return []int64{}, nil
 	}
-	type gLabel struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
+	labels, err := giteaList[[]gLabel](ctx, g, "/labels", giteaMaxItems)
+	if err != nil {
+		return nil, err
 	}
 	exact := map[string]int64{}
 	lower := map[string]int64{}
-	for page := 1; page <= 5; page++ {
-		var batch []gLabel
-		path := fmt.Sprintf("/labels?limit=100&page=%d", page)
-		hdr, err := g.apiWithHeaders(ctx, http.MethodGet, path, nil, &batch)
-		if err != nil {
-			return nil, err
-		}
-		for _, l := range batch {
-			exact[l.Name] = l.ID
-			low := strings.ToLower(l.Name)
-			if _, ok := lower[low]; !ok {
-				lower[low] = l.ID
-			}
-		}
-		if len(batch) < 100 {
-			break
-		}
-		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink && !hasNext {
-			break
+	for _, l := range labels {
+		exact[l.Name] = l.ID
+		low := strings.ToLower(l.Name)
+		if _, ok := lower[low]; !ok {
+			lower[low] = l.ID
 		}
 	}
 	ids := make([]int64, 0, len(clean))
@@ -992,12 +1051,12 @@ func (g *gitea) openPR(ctx context.Context, root, branch, base, title, body stri
 // pullsPath is the path a list of pull requests is read at: the most
 // recently active first, or of order created the newest opened first, as
 // the API lists them unsorted.
-func pullsPath(order, state, limit string) string {
+func pullsPath(order, state string) string {
 	sort := "sort=recentupdate&"
 	if order == protocol.ForgeOrderCreated {
 		sort = ""
 	}
-	return "/pulls?" + sort + "state=" + state + "&limit=" + limit
+	return "/pulls?" + sort + "state=" + state
 }
 
 // prItem is pull request p as a list shows it, a fork's said to be.
@@ -1039,61 +1098,42 @@ func (g *gitea) remoteOwner(root, remote string, push bool) string {
 	return repoOwner(g.remoteRepo(root, remote, push))
 }
 
+// A server gives as many items a page as it allows, 50 unless its owner says
+// otherwise, however many are asked for. maxPages of those are read of a list
+// that is wanted whole, and the latest 200 pull requests to find a branch's.
 const (
-	giteaBranchPRPageSize = 50
-	giteaMaxBranchPRPages = 4
+	giteaPageSize    = 50
+	giteaMaxItems    = maxPages * giteaPageSize
+	giteaMaxBranchPR = 200
 )
 
-func linkHeaderHasNext(values []string) (present, hasNext bool) {
-	for _, raw := range values {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		present = true
-		for part := range strings.SplitSeq(raw, ",") {
-			_, params, ok := strings.Cut(part, ">")
-			if !ok {
-				continue
-			}
-			for param := range strings.SplitSeq(params, ";") {
-				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
-				if !ok || !strings.EqualFold(strings.TrimSpace(k), "rel") {
-					continue
-				}
-				v = strings.Trim(strings.TrimSpace(v), `"`)
-				for tok := range strings.FieldsSeq(v) {
-					if strings.EqualFold(tok, "next") {
-						return true, true
-					}
-				}
-			}
-		}
+// giteaList reads a list of the repository's API at path, a page at a time,
+// to its end or to limit items. Where it ends the server says, in its Link
+// header or else by the count of all in X-Total-Count, or by an empty page.
+func giteaList[S ~[]E, E any](ctx context.Context, g *gitea, path string, limit int) (S, error) {
+	tok, err := token(ctx, g.host)
+	if err != nil {
+		return nil, err
 	}
-	return present, false
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	u := g.apiURL(path) + sep + "limit=" + strconv.Itoa(min(limit, giteaPageSize)) + "&page="
+	return readPages[S](limit, func(page int) ([]byte, http.Header, error) {
+		body, _, hdr, err := callResponse(ctx, http.MethodGet, u+strconv.Itoa(page), tok, nil)
+		return body, hdr, err
+	}, func(hdr http.Header, read int) bool {
+		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink {
+			return hasNext
+		}
+		total, err := strconv.Atoi(hdr.Get("X-Total-Count"))
+		return err != nil || read < total
+	})
 }
 
 func (g *gitea) fetchBranchPRs(ctx context.Context, order string) ([]gPR, error) {
-	var all []gPR
-	base := pullsPath(order, "all", strconv.Itoa(giteaBranchPRPageSize))
-	for page := 1; page <= giteaMaxBranchPRPages; page++ {
-		var batch []gPR
-		p := base
-		if page > 1 {
-			p += "&page=" + strconv.Itoa(page)
-		}
-		hdr, err := g.apiWithHeaders(ctx, http.MethodGet, p, nil, &batch)
-		if err != nil {
-			return nil, err
-		}
-		if len(batch) == 0 {
-			break
-		}
-		all = append(all, batch...)
-		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink && !hasNext {
-			break
-		}
-	}
-	return all, nil
+	return giteaList[[]gPR](ctx, g, pullsPath(order, "all"), giteaMaxBranchPR)
 }
 
 func (g *gitea) pullRefSiblings(primary gPR, prs []gPR) []gPR {
@@ -1297,6 +1337,10 @@ func (g *gitea) checkout(ctx context.Context, root string, n int64) (string, err
 }
 
 func (g *gitea) diff(ctx context.Context, _ string, n int64) (string, error) {
-	out, err := call(ctx, http.MethodGet, g.apiURL(fmt.Sprintf("/pulls/%d.diff", n)), token(ctx, g.host), nil)
+	tok, err := token(ctx, g.host)
+	if err != nil {
+		return "", err
+	}
+	out, err := call(ctx, http.MethodGet, g.apiURL(fmt.Sprintf("/pulls/%d.diff", n)), tok, nil)
 	return string(out), err
 }

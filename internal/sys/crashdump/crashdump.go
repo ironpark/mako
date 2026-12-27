@@ -106,6 +106,9 @@ type Guard struct {
 	cleanups     []func()
 }
 
+// resolveMakoDir is makoDir, or the one of makoenv for "". The user may keep it
+// elsewhere and link to it: the link is followed here, once, as only what is
+// inside the folder is held to be no link.
 func resolveMakoDir(makoDir string) (string, error) {
 	if makoDir == "" {
 		var err error
@@ -114,7 +117,11 @@ func resolveMakoDir(makoDir string) (string, error) {
 			return "", err
 		}
 	}
-	return filepath.Clean(makoDir), nil
+	makoDir = filepath.Clean(makoDir)
+	if fi, err := os.Lstat(makoDir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return filepath.EvalSymlinks(makoDir)
+	}
+	return makoDir, nil
 }
 
 // Dir resolves $MAKO_HOME/crashes without creating it.
@@ -169,9 +176,6 @@ func openConfinedCrashesRoot(makoDir string) (*os.Root, string, error) {
 	mfi, err := os.Lstat(base)
 	if err != nil {
 		return nil, "", err
-	}
-	if mfi.Mode()&os.ModeSymlink != 0 {
-		return nil, "", fmt.Errorf("crashdump: MAKO_HOME %s is a symbolic link", base)
 	}
 	if !mfi.IsDir() {
 		return nil, "", fmt.Errorf("crashdump: MAKO_HOME %s is not a directory", base)

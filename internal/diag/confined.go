@@ -24,6 +24,16 @@ var (
 	errConfinedTooLarge   = errors.New("file exceeds diagnostic read limit")
 )
 
+// openMakoRoot opens MAKO_HOME, which may be the user's link to where they
+// keep it. What is inside is read as no link.
+func openMakoRoot(makoDir string) (*os.Root, error) {
+	real, err := filepath.EvalSymlinks(makoDir)
+	if err != nil {
+		return nil, err
+	}
+	return openConfinedDirRoot(real)
+}
+
 func openConfinedDirRoot(baseDir string) (*os.Root, error) {
 	clean := filepath.Clean(baseDir)
 	lfi, err := os.Lstat(clean)
