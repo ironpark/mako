@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -606,5 +607,76 @@ func TestResolveConflictWithADeletedSide(t *testing.T) {
 				t.Errorf("not staged:\n%s", diff)
 			}
 		})
+	}
+}
+
+// Discarding many files, changed, new and staged, takes a few gits, not some
+// for each, and leaves what was not named.
+func TestDiscardManyFiles(t *testing.T) {
+	root, git := cliRepo(t)
+	const n = 120
+	var paths []string
+	for i := range n {
+		p := fmt.Sprintf("dir %d/tracked-%s-%d.txt", i%7, strings.Repeat("x", 100), i)
+		write(t, root, p, "one\n")
+		paths = append(paths, p)
+	}
+	write(t, root, "gone/a.txt", "one\n")
+	write(t, root, "keep.txt", "one\n")
+	git("add", ".")
+	git("commit", "-qm", "first")
+	for i, p := range paths[:n] {
+		write(t, root, p, "two\n")
+		if i%2 == 0 {
+			git("add", "--", p)
+		}
+		added := fmt.Sprintf("dir %d/new-%d.txt", i%7, i)
+		write(t, root, added, "new\n")
+		if i%20 == 0 {
+			git("add", "--", added)
+		}
+		paths = append(paths, added)
+	}
+	git("rm", "-rq", "gone")
+	write(t, root, "keep.txt", "two\n")
+	write(t, root, "new dir/a.txt", "new\n")
+	git("add", "new dir")
+	paths = append(paths, "gone", "new dir")
+
+	gits := 0
+	ctx := WithGitCommandObserver(t.Context(), func(string, []string) { gits++ })
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpDiscardFiles, Paths: paths}); err != nil {
+		t.Fatal(err)
+	}
+	if got := git("status", "--porcelain"); got != " M keep.txt\n" {
+		t.Errorf("left:\n%s", got)
+	}
+	if gits > 6 {
+		t.Errorf("%d gits for %d paths", gits, len(paths))
+	}
+}
+
+func BenchmarkDiscardNewFiles(b *testing.B) {
+	root := b.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			b.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	var paths []string
+	for i := range 200 {
+		paths = append(paths, fmt.Sprintf("%d.txt", i))
+	}
+	for b.Loop() {
+		b.StopTimer()
+		for _, p := range paths {
+			if err := os.WriteFile(filepath.Join(root, p), []byte("new\n"), 0o600); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StartTimer()
+		if _, err := Run(b.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpDiscardFiles, Paths: paths}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

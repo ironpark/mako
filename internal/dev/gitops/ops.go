@@ -336,37 +336,71 @@ func discardFiles(ctx context.Context, root string, paths []string) error {
 	if err != nil {
 		return err
 	}
+	inHead := map[string]bool{}
+	if hasHead {
+		if inHead, err = headPaths(ctx, root, cleanPaths); err != nil {
+			return cmp.Or(ctx.Err(), err)
+		}
+	}
 	var tracked, untracked []string
-	if !hasHead {
-		untracked = append(untracked, cleanPaths...)
-	} else {
-		for _, p := range cleanPaths {
-			out, err := gitOut(ctx, root, nil, "--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", p)
-			if err != nil {
-				return cmp.Or(ctx.Err(), err)
-			}
-			if len(bytes.TrimSpace(out)) > 0 {
-				tracked = append(tracked, p)
-			} else {
-				untracked = append(untracked, p)
-			}
+	for _, p := range cleanPaths {
+		if inHead[p] {
+			tracked = append(tracked, p)
+		} else {
+			untracked = append(untracked, p)
 		}
 	}
 	if len(tracked) > 0 {
-		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"}, tracked...)...); err != nil {
+		if _, err := gitOut(ctx, root, pathspecs(tracked), "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree",
+			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return cmp.Or(ctx.Err(), err)
 		}
 	}
-	for _, p := range untracked {
+	if len(untracked) > 0 {
 		// New to the index, or never added: out of both.
-		if _, err := gitOut(ctx, root, nil, "--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", p); err != nil {
+		if _, err := gitOut(ctx, root, pathspecs(untracked), "--literal-pathspecs", "rm", "--cached", "-r", "--quiet", "--ignore-unmatch",
+			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return cmp.Or(ctx.Err(), err)
 		}
-		if err := rootDir.RemoveAll(filepath.FromSlash(p)); err != nil {
-			return err
+		for _, p := range untracked {
+			if err := rootDir.RemoveAll(filepath.FromSlash(p)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// pathspecs are paths as git reads them with --pathspec-file-nul.
+func pathspecs(paths []string) []byte { return []byte(strings.Join(paths, "\x00")) }
+
+// maxPathArgs is about how many bytes of paths one git is given as arguments:
+// a command line holds 32 KB on Windows.
+const maxPathArgs = 24 << 10
+
+// headPaths are those of paths HEAD has, a file or a folder. git takes the
+// paths to list only as arguments, so they are asked for some at a time.
+func headPaths(ctx context.Context, root string, paths []string) (map[string]bool, error) {
+	in := map[string]bool{}
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && (n == 0 || size+len(paths[n]) < maxPathArgs) {
+			size += len(paths[n]) + 1
+			n++
+		}
+		out, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--"}, paths[:n]...)...)
+		if err != nil {
+			return nil, err
+		}
+		for f := range strings.SplitSeq(string(out), "\x00") {
+			// And the folders it is in.
+			for ; f != "" && f != "." && !in[f]; f = path.Dir(f) {
+				in[f] = true
+			}
+		}
+		paths = paths[n:]
+	}
+	return in, nil
 }
 
 func hasDotGitSegment(p string) bool {
