@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/meshroute"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -785,25 +786,20 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 			out.Peers = append(out.Peers, n)
 		}
 	}
-	full = marshalState(out)
+	full = d.stateEncoder.Encode(meshstate.Full, out)
 	out.Workspace = st.GetWorkspace()
 	if ws := out.GetWorkspace(); ws != nil && !wholeWorkspace {
 		out.Workspace = &protocol.Workspace{Digest: ws.GetDigest()}
 	}
-	shared = marshalState(out)
+	shared = d.stateEncoder.Encode(meshstate.Shared, out)
 	pub := d.publicSelf()
 	pub.LastSeen = out.Node.LastSeen
-	public = marshalState(&protocol.NodeState{
+	public = d.stateEncoder.Encode(meshstate.Public, &protocol.NodeState{
 		Node:              pub,
 		WatchingApprovals: st.GetWatchingApprovals(),
 		WatchingSecrets:   st.GetWatchingSecrets(),
 	})
 	return shared, full, public
-}
-
-func marshalState(st *protocol.NodeState) []byte {
-	b, _ := proto.Marshal(st)
-	return protocol.Compress(b)
 }
 
 type peerStateItem struct {

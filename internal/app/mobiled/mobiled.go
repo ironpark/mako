@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -61,6 +62,7 @@ type Daemon struct {
 	remote       peerReports
 	changes      notifier
 	stateSenders stateSenders
+	stateEncoder *meshstate.Encoder
 	approvals    approvalTracker
 	access       accessRequests
 	pairing      pairing
@@ -95,6 +97,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	d := &Daemon{
 		log:               log,
 		peers:             newPeerTable(),
+		stateEncoder:      meshstate.NewEncoder(log),
 		linking:           map[string]*linkTry{},
 		staticPeers:       map[string]*staticSpec{},
 		ctx:               context.Background(),

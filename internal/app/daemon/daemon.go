@@ -37,6 +37,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/codesearch"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
@@ -167,6 +168,7 @@ type Daemon struct {
 	projects             projectStore              // the projects of several folders; see projects.go
 	linking              map[string]*linkTry       // peer ID -> how its link is being made, until one holds
 	stateSenders         stateSenders              // coalesced per-peer state senders; see mesh.go
+	stateEncoder         *meshstate.Encoder        // what the peers are sent
 	ctx                  context.Context           // Run's, for work that outlasts a request
 
 	kinds  map[string]device.Kind // the kinds of device; see devices.go
@@ -294,6 +296,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		sessionStore: sessionstore.New(snap.NodeID, log),
 		sessions:     newRegistry(),
 		peers:        newPeerTable(),
+		stateEncoder: meshstate.NewEncoder(log),
 		promotions:   newPromotionLedger(),
 		linking:      map[string]*linkTry{},
 		ctx:          context.Background(),

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -722,7 +723,7 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 			out.Peers = append(out.Peers, n)
 		}
 	}
-	full = marshalState(out)
+	full = d.stateEncoder.Encode(meshstate.Full, out)
 	out.Workspace = st.GetWorkspace()
 	if ws := out.GetWorkspace(); ws != nil && !wholeWorkspace {
 		out.Workspace = &protocol.Workspace{Digest: ws.GetDigest()}
@@ -730,18 +731,11 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 	out.PluginSyncDigest = st.GetPluginSyncDigest()
 	out.PluginConfigSyncDigest = st.GetPluginConfigSyncDigest()
 	out.AgentSyncDigest = st.GetAgentSyncDigest()
-	shared = marshalState(out)
+	shared = d.stateEncoder.Encode(meshstate.Shared, out)
 	node = d.publicSelf()
 	node.LastSeen = out.Node.LastSeen
-	public = marshalState(&protocol.NodeState{Node: node, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()})
+	public = d.stateEncoder.Encode(meshstate.Public, &protocol.NodeState{Node: node, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()})
 	return shared, full, public
-}
-
-// marshalState is st as sent, compressed: a state goes to every peer every
-// few seconds.
-func marshalState(st *protocol.NodeState) []byte {
-	b, _ := proto.Marshal(st)
-	return protocol.Compress(b)
 }
 
 type peerStateItem struct {

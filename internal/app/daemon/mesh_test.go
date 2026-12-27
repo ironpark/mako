@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -206,6 +207,22 @@ func TestDaemonsThatLetEachOtherInShareTheirState(t *testing.T) {
 			t.Fatal("the watching front-end did not hear of b's new session")
 		}
 	}
+}
+
+// A session with text protobuf refuses does not keep the node's others, nor
+// the node itself, from its peers.
+func TestASessionThatCannotBeEncodedHidesNoOther(t *testing.T) {
+	a := meshDaemon(t, "a")
+	b := meshDaemon(t, "b", p2pAddr(a))
+	letIn(t, b, a)
+	addSession(t, b, "garbled")
+	garbled, _ := b.sessions.get("garbled")
+	garbled.SetName("caf\xe9")
+	addSession(t, b, "on-b")
+	c := dialDaemon(t, a)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	waitFor(t, "b's sessions on a", func() bool { return lists(ctx, c, "on-b") && lists(ctx, c, "garbled") })
 }
 
 // Trust runs one way: a server that lets a laptop in is driven from the
@@ -1154,7 +1171,7 @@ func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		server.sendStatePayload(ctx, stalePeer, marshalState(leaked))
+		server.sendStatePayload(ctx, stalePeer, server.stateEncoder.Encode(meshstate.Full, leaked))
 
 		// Give any erroneous async delivery a moment to land, then confirm
 		// laptop never learned the revoked session.
