@@ -1265,28 +1265,34 @@ func TestApplySyncedFileLeavesWhatChangedSinceTheCapture(t *testing.T) {
 	}
 }
 
-// TestAgentConfigSyncLoadKeepsWhatItCannotRead: a state file that cannot be
-// read stops the load, and a damaged one is moved aside, not saved over.
-func TestAgentConfigSyncLoadKeepsWhatItCannotRead(t *testing.T) {
-	unreadable := t.TempDir()
-	if err := os.Mkdir(filepath.Join(unreadable, "agent-sync.pb"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var a agentConfigSync
-	if _, err := a.load(unreadable, "self"); err == nil {
-		t.Fatal("a state that cannot be read was taken for empty")
-	}
+// TestConfigSyncLoadKeepsWhatItCannotRead: a state file that cannot be read
+// stops the load, and a damaged one is moved aside, not saved over.
+func TestConfigSyncLoadKeepsWhatItCannotRead(t *testing.T) {
+	for name, load := range map[string]func(dir string) (string, error){
+		"agent-sync.pb":         func(dir string) (string, error) { return new(agentConfigSync).load(dir, "self") },
+		"plugin-config-sync.pb": func(dir string) (string, error) { return new(pluginConfigSync).load(dir, "self") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			unreadable := t.TempDir()
+			if err := os.Mkdir(filepath.Join(unreadable, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := load(unreadable); err == nil {
+				t.Fatal("a state that cannot be read was taken for empty")
+			}
 
-	dir, damaged := t.TempDir(), []byte{0xff, 0xff, 0xff}
-	if err := os.WriteFile(filepath.Join(dir, "agent-sync.pb"), damaged, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	aside, err := a.load(dir, "self")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(aside); err != nil || !bytes.Equal(got, damaged) {
-		t.Fatalf("kept aside at %q: %x, %v", aside, got, err)
+			dir, damaged := t.TempDir(), []byte{0xff, 0xff, 0xff}
+			if err := os.WriteFile(filepath.Join(dir, name), damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			aside, err := load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(aside); err != nil || !bytes.Equal(got, damaged) {
+				t.Fatalf("kept aside at %q: %x, %v", aside, got, err)
+			}
+		})
 	}
 }
 

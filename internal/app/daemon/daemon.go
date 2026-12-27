@@ -509,7 +509,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.keptLoaded(d.workspace.load(dir, cfg.NodeID)); err != nil {
 		return err
 	}
-	d.pluginConfigSync.load(dir, cfg.NodeID)
+	if err := d.keptLoaded(d.pluginConfigSync.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
 	if err := d.keptLoaded(d.agentSync.load(dir, cfg.NodeID)); err != nil {
 		return err
 	}
