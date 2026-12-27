@@ -9,11 +9,10 @@ import (
 	"time"
 
 	"github.com/ironpark/qngg"
-	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
-	"github.com/ironpark/mako/internal/sys/qnggcache"
+	"github.com/ironpark/mako/internal/sys/jsrt"
 )
 
 // Default JS runtime budgets for Meta Prompts v2.
@@ -98,31 +97,16 @@ func getCacheDir() string {
 	return dir
 }
 
-func getJSCache() (qngg.Cache, error) {
-	return qnggcache.Get(getCacheDir())
-}
-
 func newJSRuntime(withAOT bool) (*qngg.Runtime, error) {
 	lim := effectiveRuntimeLimits()
-	opts := []qngg.Option{
-		qngg.WithMemoryLimit(lim.Memory),
-		qngg.WithMaxStackSize(lim.Stack),
-	}
-	if cache, err := getJSCache(); err != nil {
-		return nil, err
-	} else if cache != nil {
-		opts = append(opts, qngg.WithCache(cache))
-	}
+	var opts []qngg.Option
 	if jsDisableBuildCache {
 		opts = append(opts, qngg.WithDisableBuildCache())
 	}
 	if jsLeakCheck {
 		opts = append(opts, qngg.WithLeakCheck())
 	}
-	if withAOT {
-		opts = append(opts, aot.WithAOT())
-	}
-	return qngg.New(opts...)
+	return jsrt.New(jsrt.Config{Memory: lim.Memory, Stack: lim.Stack, CacheDir: getCacheDir(), NoAOT: !withAOT}, opts...)
 }
 
 func wrapMetaPromptProgram(program string) string {

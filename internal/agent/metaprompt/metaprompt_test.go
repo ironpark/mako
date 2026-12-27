@@ -248,14 +248,19 @@ func TestLoadDirAndScriptErrors(t *testing.T) {
 		t.Fatalf("expected block 1 error, got %v", err)
 	}
 
-	loops, err := Parse("loops", []byte("```js run\nfor (;;) {}\n```\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	if _, err := loops.Expand(ctx, "", nil); err == nil || !strings.Contains(err.Error(), "ran too long") {
-		t.Fatalf("expected timeout error, got %v", err)
+	for _, code := range []string{
+		"for (;;) {}",
+		`Array.prototype.join.call({length: 2 ** 53 - 1}, "")`, // within one built-in
+	} {
+		loops, err := Parse("loops", []byte("```js run\n"+code+"\n```\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		if _, err := loops.Expand(ctx, "", nil); err == nil || !strings.Contains(err.Error(), "ran too long") {
+			t.Fatalf("%s: expected timeout error, got %v", code, err)
+		}
 	}
 }
 

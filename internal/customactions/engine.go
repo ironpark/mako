@@ -20,11 +20,11 @@ import (
 	"unicode"
 
 	"github.com/ironpark/qngg"
-	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/customactions/spec"
+	"github.com/ironpark/mako/internal/sys/jsrt"
 	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -43,10 +43,6 @@ const (
 	maxRunLogs                     = 200
 	maxCallerRunIDLen              = 128
 )
-
-func getSharedJSCache(dir string) (qngg.Cache, error) {
-	return qnggcache.Get(dir)
-}
 
 // Config configures an Engine instance.
 type Config struct {
@@ -574,16 +570,8 @@ type generation struct {
 }
 
 func (e *Engine) newJSRuntime() (*qngg.Runtime, error) {
-	opts := []qngg.Option{
-		qngg.WithMemoryLimit(jsMemoryLimit),
-		qngg.WithMaxStackSize(jsStackLimit),
-		qngg.WithTransform(typescript.Transform),
-		aot.WithAOT(),
-	}
-	if cache, err := getSharedJSCache(e.cacheDir); err == nil && cache != nil {
-		opts = append(opts, qngg.WithCache(cache))
-	}
-	return qngg.New(opts...)
+	return jsrt.New(jsrt.Config{Memory: jsMemoryLimit, Stack: jsStackLimit, CacheDir: e.cacheDir},
+		qngg.WithTransform(typescript.Transform))
 }
 
 func (e *Engine) buildGeneration(parentCtx context.Context, src string, minInterval time.Duration, checkOnly bool) (_ *generation, err error) {
