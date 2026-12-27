@@ -38,7 +38,9 @@ internal interface ProjectFiles {
     suspend fun gitLog(root: String, max: Long = 40L): GitHistory = throw UnsupportedOperationException()
     suspend fun gitShow(root: String, hash: String): GitCommitInfo = throw UnsupportedOperationException()
     suspend fun gitRun(req: GitRun): GitResult = throw UnsupportedOperationException()
-    suspend fun writeText(path: String, text: String, modTime: Timestamp? = null): File = throw UnsupportedOperationException()
+
+    /** Replaces the file's text, unless it changed since [modTime], when it was read: MakoException.CHANGED. */
+    suspend fun writeText(path: String, text: String, modTime: Timestamp): File = throw UnsupportedOperationException()
 
     /** The file's size and when it last changed, its contents left out but a byte. */
     suspend fun stat(path: String): File = read(path)
@@ -138,7 +140,7 @@ internal class NodeProjectFiles(
         gitRun = if (req.nodeId.isEmpty()) req.toBuilder().setNodeId(node).build() else req
     }, withinMs = 60_000).gitResult
 
-    override suspend fun writeText(path: String, text: String, modTime: Timestamp?): File {
+    override suspend fun writeText(path: String, text: String, modTime: Timestamp): File {
         val raw = text.toByteArray(Charsets.UTF_8)
         var offset = 0
         var last: File = File.getDefaultInstance()
@@ -149,7 +151,7 @@ internal class NodeProjectFiles(
                 .setPath(path)
                 .setData(ByteString.copyFrom(raw, offset, end - offset))
                 .setOffset(offset.toLong())
-            if (offset == 0 && modTime != null) b.setModTime(modTime)
+            if (offset == 0) b.setModTime(modTime)
             last = daemon.call(envelope { writeFile = b.build() }).file
             offset = end
         } while (offset < raw.size)
