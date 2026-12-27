@@ -88,7 +88,7 @@ func (s *dbStore) withFileLocked(name string, fn func(*sql.DB) error) error {
 			return fn(h.db)
 		}
 	}
-	db, err := openHardenedSQLite(path)
+	db, _, err := openHardenedSQLite(path)
 	if err != nil {
 		return err
 	}
@@ -322,9 +322,6 @@ func (s *dbStore) mergeBucket(bucket *protocol.PluginSyncBucket) (tables []strin
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.checkQuotaLocked(); err != nil {
-		return nil, 0, err
-	}
 	synced := s.syncBucketsLocked(now, "")
 	if !slices.ContainsFunc(synced, func(st *syncBucketState) bool { return st.scope == scopeKey }) && len(synced) >= maxDBSyncScopes {
 		return nil, 0, fmt.Errorf("at most %d synced scope databases per plugin are allowed", maxDBSyncScopes)
@@ -333,6 +330,11 @@ func (s *dbStore) mergeBucket(bucket *protocol.PluginSyncBucket) (tables []strin
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := s.boundLocked(h); err != nil {
+		return nil, 0, err
+	}
+	defer s.settleLocked()
+	defer func() { err = s.quotaErr(err) }()
 	tx, err := h.db.Begin()
 	if err != nil {
 		return nil, 0, err
