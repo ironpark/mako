@@ -177,7 +177,7 @@ func copySession(claude, configDir, dir, id string) ([]record, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return nil, errors.New("Claude Code did not answer in time")
+		return nil, errors.New("claude did not answer in time")
 	}
 	var res struct {
 		Session string  `json:"session_id"`
@@ -188,7 +188,7 @@ func copySession(claude, configDir, dir, id string) ([]record, error) {
 			return nil, errors.New(strings.TrimPrefix(msg, "Error: "))
 		}
 		if err == nil {
-			err = errors.New("Claude Code gave no copy of it")
+			err = errors.New("claude gave no copy of it")
 		}
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func copySession(claude, configDir, dir, id string) ([]record, error) {
 	case err != nil:
 		return nil, err
 	case len(logs) == 0:
-		return nil, errors.New("Claude Code kept no copy of it")
+		return nil, errors.New("claude kept no copy of it")
 	}
 	return records(log), nil
 }

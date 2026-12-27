@@ -412,7 +412,7 @@ func (r *runner) send(text string) error {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return errors.New("Claude Code did not answer in time, so it may have arrived; check the page before sending it again")
+		return errors.New("claude did not answer in time, so it may have arrived; check the page before sending it again")
 	}
 	return sent(stdout.Bytes(), stderr.Bytes(), err)
 }
@@ -434,7 +434,7 @@ func sent(stdout, stderr []byte, err error) error {
 	if msg := strings.TrimSpace(textutil.StripANSI(string(stderr))); msg != "" {
 		return errors.New(strings.TrimPrefix(msg, "Error: "))
 	}
-	return cmp.Or(err, errors.New("Claude Code did not say it was sent"))
+	return cmp.Or(err, errors.New("claude did not say it was sent"))
 }
 
 func openURL(url string) error {
