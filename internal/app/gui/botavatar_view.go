@@ -273,6 +273,21 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 	return sessionAvatarTile(m, s, frame, frame/2, "sidebar")
 }
 
+// agentFace is the avatar of the agent or profile target as an icon beside its
+// name, or glyph while avatars are off. key names its place.
+func agentFace(m *model, target, key string, glyph ggui.Widget) ggui.Widget {
+	return ggui.Reactive(func() ggui.Widget {
+		cfg := signal.Get(m.botAvatar)
+		if !cfg.Enabled {
+			return glyph
+		}
+		return drawAvatar(cfg, m.avatarOf(target), target, avatarLook{
+			// A bot leaves room around itself, so it takes more than a glyph's 14.
+			Size: 18, State: botavatar.StateIdle, FPS: 15, Still: true, Key: key,
+		})
+	})
+}
+
 // launchAvatar draws a large interactive pointer-following bot avatar on the
 // New Session greeting screen (or the classic sparkles icon when disabled).
 func launchAvatar(m *model, tabID, agent string) ggui.Widget {

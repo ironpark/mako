@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -65,10 +66,13 @@ func TestGiteaListsAreReadToTheirEnd(t *testing.T) {
 		requests int // of the labels, one more to find the end when it is not said
 	}{{"link", 50, 3}, {"total", 50, 3}, {"", 50, 4}, {"total", 20, 7}} {
 		t.Run(fmt.Sprintf("%s by %d", tc.headers, tc.size), func(t *testing.T) {
+			var reqMu sync.Mutex
 			requests := map[string]int{}
 			swapHostClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				path := strings.TrimPrefix(r.URL.Path, "/api/v1/repos/o/r")
+				reqMu.Lock()
 				requests[path]++
+				reqMu.Unlock()
 				switch path {
 				case "/labels":
 					return paged(r, n, tc.size, tc.headers, func(i int) any { return map[string]any{"id": i, "name": fmt.Sprintf("l%d", i)} }, nil)
@@ -95,7 +99,10 @@ func TestGiteaListsAreReadToTheirEnd(t *testing.T) {
 			if err != nil || len(ids) != 2 || ids[0] != 129 || ids[1] != 60 {
 				t.Errorf("labels %v, %v", ids, err)
 			}
-			if got := requests["/labels"]; got != tc.requests {
+			reqMu.Lock()
+			got := requests["/labels"]
+			reqMu.Unlock()
+			if got != tc.requests {
 				t.Errorf("%d requests of the labels, want %d", got, tc.requests)
 			}
 			d, err := g.view(t.Context(), &protocol.ForgeView{Kind: protocol.ForgePR, Number: 7})

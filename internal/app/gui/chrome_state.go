@@ -156,15 +156,14 @@ func (c *chromeState) setScope(s sidebarScope) {
 	})
 }
 
-// moveScopes gives the scope picked in each space the section now maps its
-// own to, as projects merge or are keyed anew.
-func (c *chromeState) moveScopes(now func(section string) string) {
+// moveScopes has the scope picked in each space be the one now maps it to, as
+// projects merge or are keyed anew.
+func (c *chromeState) moveScopes(now func(k scopeKey) scopeKey) {
 	move := func(scopes map[string]scopeKey) map[string]scopeKey {
 		scopes = maps.Clone(scopes)
 		for space, k := range scopes {
 			if k.Section != "" {
-				k.Section = now(k.Section)
-				scopes[space] = k
+				scopes[space] = now(k)
 			}
 		}
 		return scopes

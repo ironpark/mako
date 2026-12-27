@@ -440,12 +440,11 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 	if got := paneTabs(m); !samePanes(got, []string{"w1"}, []string{"a1", "a2"}) {
 		t.Fatalf("after dragging api chip to right edge: %q", got)
 	}
-	// Sub-project chips remain visible even when each pane holds only one sub-project.
-	if _, ok := p.Find(Tf("Fold %s", "web")); !ok {
-		t.Fatalf("web sub-project chip disappeared when alone in its pane:\n%s", p.Semantics().String())
-	}
-	if _, ok := p.Find(Tf("Fold %s", "api")); !ok {
-		t.Fatalf("api sub-project chip disappeared when alone in its pane:\n%s", p.Semantics().String())
+	// A pane of one folder's tabs needs no chip to tell them apart.
+	for _, name := range []string{"api", "web"} {
+		if _, ok := p.Find(Tf("Fold %s", name)); ok {
+			t.Fatalf("%s alone in its pane still has a chip:\n%s", name, p.Semantics().String())
+		}
 	}
 }
 

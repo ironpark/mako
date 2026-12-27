@@ -31,7 +31,8 @@ func (m *model) listedLaunches(spaceID, shown string, scope scopeKey) []string {
 		if root == nil || keySpace(key) != spaceID {
 			return
 		}
-		if scope.Section != "" && key != shown && key != layoutKey(spaceID, projectContext(scope.Section)) {
+		_, context, _ := strings.Cut(key, "|")
+		if of, _ := contextScope(context); key != shown && !scope.holds(of) {
 			return
 		}
 		for _, g := range root.groups() {
@@ -290,7 +291,14 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 		signal.Set(l.Err, "")
 	}
 	if key := m.findLayoutOfTab(id); key != "" {
-		m.carryTab(id, key, layoutKey(keySpace(key), projectContext(g.Key)))
+		to := scopeKey{Section: g.Key}
+		if g.multiRoot() {
+			f := signal.Peek(l.Form)
+			if in := rootScope(m.projectsNow(), fileRoot{Node: f.NodeID, Path: f.Project}); in.Section == g.Key {
+				to = in
+			}
+		}
+		m.carryTab(id, key, layoutKey(keySpace(key), m.folderShown(keySpace(key), to).context()))
 	}
 	if !here {
 		m.toastIn(m.moveWindow(id), ui.Toast(movedTitle(groupName(g), g.None), ""))

@@ -88,7 +88,7 @@ func stdioNext(t *testing.T, c *StdioClient, typ corewire.FrameType) StdioEvent 
 			t.Fatalf("want %x, got %x (open=%v, err=%v, line=%.256s)", typ, e.Type, ok, e.Err, e.Line)
 		}
 		return e
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute): // 32 MiB take a slow machine long under the race detector
 		t.Fatalf("timeout waiting for %x", typ)
 	}
 	return StdioEvent{}

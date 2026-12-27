@@ -628,8 +628,8 @@ func (m *model) openNew(nodeID, project string) *launchState {
 func (m *model) openNewAt(nodeID, project string) *launchState {
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
 	if f.Project != "" {
-		if pl := placeIn(m.projectsNow(), f.NodeID, f.Project, "", ""); pl.At >= 0 {
-			m.showProjectTabs(m.projectsNow()[pl.At].ID)
+		if placeIn(m.projectsNow(), f.NodeID, f.Project, "", "").At >= 0 {
+			m.showProjectTabs(rootScope(m.projectsNow(), fileRoot{Node: f.NodeID, Path: f.Project}))
 		}
 	}
 	_, l := m.newLaunch(f)
@@ -657,8 +657,8 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 		if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
 			signal.Set(sw.sidebarPage, "")
 		}
-		if sec := sectionID(m.projectsNow(), s); sec != "" {
-			ctx := projectContext(sec)
+		if k := sessionScope(m.projectsNow(), s); k.Section != "" {
+			ctx := k.context()
 			signal.Set(sw.context, ctx)
 			m.ws.contexts[sw.spaceID] = ctx
 		}
@@ -670,8 +670,8 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 		return l
 	}
 	if f.Project != "" {
-		if pl := placeIn(m.projectsNow(), f.NodeID, f.Project, "", ""); pl.At >= 0 {
-			m.showProjectTabs(m.projectsNow()[pl.At].ID)
+		if placeIn(m.projectsNow(), f.NodeID, f.Project, "", "").At >= 0 {
+			m.showProjectTabs(rootScope(m.projectsNow(), fileRoot{Node: f.NodeID, Path: f.Project}))
 		}
 	}
 	_, l := m.newLaunch(f)
@@ -880,7 +880,7 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 		m.showOpened(o, info)
 		return
 	}
-	targetKey := layoutKey(m.spacesNow().spaceID(m.spacesNow().Space), projectContext(sectionID(m.projectsNow(), info)))
+	targetKey := layoutKey(m.spacesNow().spaceID(m.spacesNow().Space), sessionScope(m.projectsNow(), info).context())
 	if m.ws.layoutKey == targetKey {
 		m.replaceTab(tab, info.GetId())
 	} else {
@@ -897,7 +897,7 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 // it there before: it has the one tab in the space.
 func (m *model) showStartedIn(key, tab string, info *protocol.SessionInfo) {
 	id, space := info.GetId(), keySpace(key)
-	context := projectContext(sectionID(m.projectsNow(), info))
+	context := sessionScope(m.projectsNow(), info).context()
 	target := layoutKey(space, context)
 	pane := paneRef{Key: key, GroupID: m.peekLayoutForKey(key).groupOf(tab).ID}
 	if key == target || signal.Peek(m.layout.DetachedPanes)[pane] {

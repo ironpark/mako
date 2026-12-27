@@ -268,7 +268,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 	tabs := ggui.Reactive(func() ggui.Widget {
 		g := signal.Get(group)
 		projects := signal.Get(projectsOf)
-		grouped := showProjectChips(g.Tabs, projects)
+		grouped := manyProjects(g.Tabs, projects)
 		dragItem := signal.Get(m.layout.DragItem)
 		chipHeld := signal.Get(m.layout.ChipHeld)
 		lifted := make(map[string]bool, len(dragItem.ids()))

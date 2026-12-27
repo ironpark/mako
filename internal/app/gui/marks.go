@@ -24,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What is drawn on the images attached to a draft (annotator.go) goes with
@@ -224,7 +225,8 @@ func readRemoteImage(ctx context.Context, link *daemonLink, node, path string) (
 	if err != nil {
 		return nil, err
 	}
-	err = readPieces(ctx, c, node, path, func(_ int64, p []byte) error {
+	err = readPieces(ctx, c, node, path, func(_ int64, piece *protocol.File) error {
+		p := piece.GetData()
 		if len(data)+len(p) > maxLocalImage {
 			return errImageTooLarge()
 		}

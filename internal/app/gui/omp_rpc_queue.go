@@ -153,7 +153,8 @@ func (m *model) abortOMPQueue(id string) {
 			return result, err
 		}
 		var text strings.Builder
-		if err := readPieces(ctx, c, node, result.TextFile, func(_ int64, p []byte) error {
+		if err := readPieces(ctx, c, node, result.TextFile, func(_ int64, piece *protocol.File) error {
+			p := piece.GetData()
 			_, err := text.Write(p)
 			return err
 		}); err == nil {

@@ -1173,7 +1173,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 		{Id: "s-c", Name: "Sess C", NodeId: "n1", Agent: "codex", Project: "/work/c", State: protocol.StateRunning},
 	})
 	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; p.Language = "en"; return p })
-	m.showProjectTabs("p-a")
+	m.showProjectTabs(scopeKey{Section: "p-a"})
 	m.selectSession("s-a1")
 	m.activateTabInKey(m.ws.layoutKey, 1, "s-a2")
 	m.openPluginTab(pluginTab{Block: "plugin:demo/graph", PluginID: "demo", Key: "main-det", Title: "Main Graph"})
@@ -1230,7 +1230,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 
 	// 2. Main window navigates to p-c and language switches (triggering ggui.Remount rebuild on detachedPaneRoot).
 	// Graph context popup must still open, and Open session must route to main (NOT cand).
-	m.showProjectTabs("p-c")
+	m.showProjectTabs(scopeKey{Section: "p-c"})
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "ko"; return p })
 	pr.Draw(img)
 

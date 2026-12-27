@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
+	github.com/abiriadev/ggpdf v0.0.0-20261227161048-1c30e199d8e6
 	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
@@ -66,6 +67,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
+	github.com/gen2brain/folio v0.3.3 // indirect
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gogpu/naga v0.22.12 // indirect

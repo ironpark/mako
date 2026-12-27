@@ -1233,13 +1233,13 @@ func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
 	p.Setup(func() { setup(m) })
 	p.Frame()
 
-	select {
-	case got := <-requested:
-		if got != "copilot" {
-			t.Fatalf("requested catalog for %q, want copilot", got)
+	// A window of a test before may ask late, for an agent of its own.
+	for deadline, got := time.After(5*time.Second), ""; got != "copilot"; {
+		select {
+		case got = <-requested:
+		case <-deadline:
+			t.Fatal("timed out waiting for ensureAgentCatalog to request ACP agent catalog")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for ensureAgentCatalog to request ACP agent catalog")
 	}
 	if _, ok := p.Find(Tf("Refresh %s models", "copilot")); !ok {
 		t.Fatal("expected Refresh models button for ACP agent")

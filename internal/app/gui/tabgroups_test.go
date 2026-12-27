@@ -66,28 +66,23 @@ func TestRootColorsTurnPastTheGrey(t *testing.T) {
 	}
 }
 
-func TestShowProjectChipsAlwaysShowsForSubProjects(t *testing.T) {
-	singleNormal := map[string]tabProject{
-		"s1": {Key: "p1", Name: "app", Root: false},
-		"s2": {Key: "p1", Name: "app", Root: false},
+// The tabs of one project, or of one folder of a project of several, are not
+// headed by its name: only those of several are.
+func TestProjectChipsTellProjectsApart(t *testing.T) {
+	of := map[string]tabProject{
+		"s1": {Key: "p1", Name: "app"}, "s2": {Key: "p1", Name: "app"},
+		"a1": {Key: "mono\x000", Name: "api", Root: true}, "a2": {Key: "mono\x000", Name: "api", Root: true},
+		"w1": {Key: "mono\x001", Name: "web", Root: true},
 	}
-	if showProjectChips([]string{"s1", "s2"}, singleNormal) {
-		t.Fatal("single non-sub-project should not force project chips")
-	}
-
-	singleSubProject := map[string]tabProject{
-		"a1": {Key: "mono\x000", Name: "api", Root: true},
-		"a2": {Key: "mono\x000", Name: "api", Root: true},
-	}
-	if !showProjectChips([]string{"a1", "a2"}, singleSubProject) {
-		t.Fatal("sub-project tabs must always show their project chip")
-	}
-
-	multiNormal := map[string]tabProject{
-		"s1": {Key: "p1", Name: "app"},
-		"s2": {Key: "p2", Name: "lib"},
-	}
-	if !showProjectChips([]string{"s1", "s2"}, multiNormal) {
-		t.Fatal("multiple projects must show project chips")
+	for _, c := range []struct {
+		tabs []string
+		want bool
+	}{
+		{nil, false}, {[]string{"s1", "s2"}, false}, {[]string{"a1", "a2"}, false},
+		{[]string{"a1", "w1"}, true}, {[]string{"s1", "a1"}, true},
+	} {
+		if got := manyProjects(c.tabs, of); got != c.want {
+			t.Errorf("chips over %v: %v", c.tabs, got)
+		}
 	}
 }

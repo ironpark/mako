@@ -477,14 +477,10 @@ func workspaceHeader(m *model) ggui.Widget {
 		if !ok {
 			return widget.Text("mako").Size(14).Weight(ggui.WeightMedium)
 		}
-		host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 		id := s.GetId()
-		title := sessionTitle(s, m.sessions.titles()[id])
 		row := []ggui.Widget{
 			sessionLiveTile(m, id),
-			widget.Shrinkable(ui.OverflowTooltip(widget.Text(title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())),
-			widget.Shrinkable(sessionRunsWith(m, s)),
-			widget.Shrinkable(whereCrumb(host, path)),
+			widget.Shrinkable(sessionHeading(m, s, sessionTitle(s, m.sessions.titles()[id]))),
 			widget.Spacer(),
 			teamAsks(m, id),
 			widget.Shrinkable(sessionBranch(s)),

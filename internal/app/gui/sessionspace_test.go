@@ -651,7 +651,7 @@ func TestATabOpenedEarlyMovesWithItsSession(t *testing.T) {
 	for _, shown := range []int{1, 3} {
 		m := hubAndGame(t)
 		m.setSpace(shown)
-		m.showProjectTabs(homeSection)
+		m.showProjectTabs(scopeKey{Section: homeSection})
 		live := map[string]bool{"local": true}
 		m.adoptExternalSessions(nil, live)
 		s := &protocol.SessionInfo{Id: "s", NodeId: "local", Agent: "claude", Project: "/home/me", State: protocol.StateRunning}
@@ -689,7 +689,7 @@ func TestASessionStartedAmongAnotherProjectsTabsHasOneTab(t *testing.T) {
 			tab, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/home/me"})
 			if got := m.findLayoutOfTab(tab); got != other {
 				m.closeTab(tab)
-				m.showProjectTabs(sectionID(nil, elsewhere))
+				m.showProjectTabs(scopeKey{Section: sectionID(nil, elsewhere)})
 				m.showTab(tab)
 			}
 			if got := m.findLayoutOfTab(tab); got != other {
@@ -697,7 +697,7 @@ func TestASessionStartedAmongAnotherProjectsTabsHasOneTab(t *testing.T) {
 			}
 			o := m.originOf(tab)
 			m.setSpace(1)
-			m.showProjectTabs(homeSection)
+			m.showProjectTabs(scopeKey{Section: homeSection})
 			var sw *spaceWindowState
 			want := home
 			switch where {

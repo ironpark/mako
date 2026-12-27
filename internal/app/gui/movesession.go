@@ -325,14 +325,14 @@ func (m *model) spaceOfSession(s *protocol.SessionInfo) string {
 func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult) {
 	mv.moved = time.Now()
 	old, _ := m.session(mv.id)
-	section, from, to := sectionID(m.projectsNow(), old), m.spaceOfSession(old), mv.space
+	was, from, to := sessionScope(m.projectsNow(), old), m.spaceOfSession(old), mv.space
 	if from != mv.from {
 		to = from
 	}
 	m.showSwitchedSession(mv.id, res)
 	if now, ok := m.session(mv.id); ok {
 		m.updateSpaces(m.moving(to, nil, []*protocol.SessionInfo{now}))
-		m.moveProjectTab(now, section, from)
+		m.moveProjectTab(now, was, from)
 	}
 	detail := ""
 	if h := res.GetHandoff(); h != nil {
@@ -353,16 +353,16 @@ func movedTitle(name string, none bool) string {
 	return Tf("Moved to %s", name)
 }
 
-// moveProjectTab moves the tabs of session s, until now of section section in
-// the space of ID from, to the tabs of the project and space it is in now.
-func (m *model) moveProjectTab(s *protocol.SessionInfo, section, from string) {
+// moveProjectTab moves the tabs of session s, until now of scope was in the
+// space of ID from, to the tabs of the project and space it is in now.
+func (m *model) moveProjectTab(s *protocol.SessionInfo, was scopeKey, from string) {
 	id, to := s.GetId(), m.spaceOfSession(s)
-	was, context := projectContext(section), projectContext(sectionID(m.projectsNow(), s))
+	context := sessionScope(m.projectsNow(), s).context()
 	keys := append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey)
 	slices.Sort(keys)
 	for _, key := range slices.Compact(keys) {
 		space, in, _ := strings.Cut(key, "|")
-		if in != was && (space != from || from == to) {
+		if in != was.context() && (space != from || from == to) {
 			continue
 		}
 		m.carryTab(id, key, layoutKey(pick(space == from, to, space), context))

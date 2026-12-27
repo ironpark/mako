@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"image"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -267,5 +269,48 @@ func TestToolImagesSetting(t *testing.T) {
 	p.Click(call.Center())
 	if !shows() {
 		t.Fatalf("no screenshot in the opened call: %s", p.Semantics().String())
+	}
+}
+
+// A slash command and what it printed are one row, which says both; the
+// turns are still counted as the log has them.
+func TestCommandAndItsOutputAreOneTurn(t *testing.T) {
+	said := func(id, text string) *protocol.ChatMessage {
+		return &protocol.ChatMessage{Role: "user", Id: id, Text: text}
+	}
+	printed := func(id, name, text string) *protocol.ChatMessage {
+		return &protocol.ChatMessage{Role: "tool", Id: id, Tool: name, Kind: protocol.ToolCommand, Detail: text, Text: text, Output: true}
+	}
+	long := "/goal " + strings.Repeat("every test passes ", 10)
+	msgs := []*protocol.ChatMessage{
+		said("1", "/effort medium"), printed("2", "/effort", "Set effort level to medium"),
+		said("3", "/effort high"), printed("4", "/effort", "Set effort level to high"),
+		said("5", "/simplify"), {Role: "assistant", Id: "6", Text: "Looking."},
+		said("7", long), printed("8", "/goal", "Goal set"),
+		said("9", "/tmp/log is full"), {Role: "tool", Id: "10", Tool: "Bash", Kind: protocol.ToolShell},
+	}
+	state := newModel(config.Default(), "").chatState("s")
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
+	_, turns := conversationTurns(state, false)
+	var got []string
+	for _, turn := range signal.Peek(turns) {
+		msg := turn.Messages[0]
+		got = append(got, msg.GetRole()+" "+cmp.Or(msg.GetTool(), msg.GetText()))
+	}
+	want := []string{"tool /effort medium", "tool /effort high", "user /simplify", "assistant Looking.", "user " + long, "tool /goal", "user /tmp/log is full", "tool Bash"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the turns are %q, want %q", got, want)
+	}
+	if n := signal.Peek(turns)[2].UserTurnIndex; n != 2 {
+		t.Errorf("the third prompt is counted as %d", n)
+	}
+	if msgs[1].GetTool() != "/effort" {
+		t.Error("the log's own message was changed")
+	}
+	find := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
+	signal.Set(state.seek, chatSeek{Words: chatWords{Role: "user", ID: "3"}, Until: time.Now().Add(time.Minute)})
+	newModel(config.Default(), "").seekMessage("s", state, find)
+	if find.pending == nil || find.pending.key != signal.Peek(turns)[1].Key {
+		t.Errorf("a command found by a search is not gone to: %+v", find.pending)
 	}
 }

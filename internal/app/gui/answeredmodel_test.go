@@ -82,7 +82,10 @@ func answeredModel(t *testing.T, answer func(asked)) (m *model, run func(what st
 	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
 	m.link.setDaemon(sock)
 	m.link.setLinked(true)
-	t.Cleanup(m.link.hangUp)
+	t.Cleanup(func() {
+		m.link.hangUp()
+		m.shutdown()
+	})
 	return m, func(what string, done func() bool) {
 		t.Helper()
 		late := time.After(10 * time.Second)
