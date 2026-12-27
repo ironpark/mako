@@ -103,6 +103,8 @@ func TestIsSensitiveKeyExpandedCoverage(t *testing.T) {
 		"HMAC_KEY",
 		"AUTH_KEY",
 		"WEBHOOK_KEY",
+		"DB_PASS",
+		"smtp_pass",
 		"psk",
 		"PSK",
 		"PRE_SHARED_KEY",
@@ -131,6 +133,8 @@ func TestIsSensitiveKeyExpandedCoverage(t *testing.T) {
 		"max_tokens",
 		"input_tokens",
 		"token_count",
+		"pass",
+		"bypass",
 	}
 	for _, k := range nonSensitive {
 		if redact.IsSensitiveKey(k) {
