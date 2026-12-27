@@ -462,6 +462,12 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   message; a folder dropped on a new session's tab is where the session
   works instead, when that is on this machine. A file dropped anywhere
   else opens in a tab.
+- **PDFs.** A PDF opens in a tab as its pages, from this machine or another,
+  up to 64 MB. It opens fitted to the width of the pane; zoom with the
+  buttons above it, or the wheel with Ctrl held (⌘ on a Mac), and **Fit
+  width** fits it again. A PDF that changes on disk is read again where you
+  were. There is no search or text selection yet, password-protected files
+  do not open, and some CMYK images show in the wrong colors.
 - **Marking up images.** Click an image attached to a message or to a new
   session to comment on it or draw on it before it is sent. Click a spot,
   or drag over an area, and type the comment; the other tools draw. Each

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,13 +56,16 @@ type docInfo struct {
 	// tab opens takes its place, until it is edited, opened again or its
 	// tab is double-clicked, which keep it.
 	Preview bool
+	// Reads counts which reading of a PDF shows, for its pages to be made
+	// again for another.
+	Reads int
 }
 
 // Name is the file's name.
 func (d docInfo) Name() string { return baseName(d.Path) }
 
 // ReadOnly reports whether the file is shown but not edited.
-func (d docInfo) ReadOnly() bool { return d.Truncated || d.Binary }
+func (d docInfo) ReadOnly() bool { return d.Truncated || d.Binary || d.PDF() }
 
 type (
 	codeEditor = codeedit.Editor
@@ -96,6 +100,13 @@ type document struct {
 	// is the ModTime the user was told of, so they are told once.
 	checking bool
 	staleMod time.Time
+	// pdf is a PDF as last read, nil before that; reads counts the
+	// readings of it begun.
+	pdf   *pdfFile
+	reads int
+	// reading is set while the last of them is under way, and recheck
+	// when a change was to be looked for meanwhile.
+	reading, recheck bool
 }
 
 // docCheckEvery is how often an open file that shows is looked at for a
@@ -108,6 +119,10 @@ const docCheckEvery = 2 * time.Second
 func (m *model) checkDoc(id string) {
 	d, ok := m.doc(id)
 	doc := m.layout.docModel(id)
+	if doc != nil && doc.reading {
+		doc.recheck = true
+		return
+	}
 	if !ok || doc == nil || doc.checking || d.Loading || d.Saving || d.Err != "" || d.Binary || doc.mod.IsZero() {
 		return
 	}
@@ -232,7 +247,9 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 	next[id] = docInfo{Node: it.Node, Path: it.Path, Root: root, Loading: true}
 	signal.Set(m.layout.Docs, next)
 	m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
-	m.readDoc(id)
+	if !isPDF(it.Path) {
+		m.readDoc(id) // a PDF is read once its tab shows
+	}
 	return id
 }
 
@@ -281,6 +298,10 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 	d, ok := m.doc(id)
 	orig := m.layout.docModel(id)
 	if !ok || orig == nil {
+		return
+	}
+	if d.PDF() {
+		m.loadPDF(id)
 		return
 	}
 	req := &protocol.ReadFile{NodeId: m.remoteID(d.Node), Path: d.Path, Max: docEditMax}
@@ -412,6 +433,9 @@ func (m *model) forgetDocs(ids ...string) {
 	var next map[string]docInfo
 	for _, id := range ids {
 		m.clearFindForTab(id)
+		if doc := m.layout.docModel(id); doc != nil && doc.pdf != nil {
+			doc.pdf.doc.Close()
+		}
 		delete(m.layout.docs, id)
 		if _, ok := cur[id]; ok {
 			if next == nil {
@@ -482,6 +506,8 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 			return "loading"
 		case d.Err != "":
 			return "error"
+		case d.PDF():
+			return "pdf " + strconv.Itoa(d.Reads)
 		case d.Binary:
 			return "binary"
 		case read.Get(doc.preview) && isMarkdown(d.Name()):
@@ -495,11 +521,17 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 		case "loading":
 			return widget.Center(ui.Spinner())
 		case "error":
+			if d.PDF() {
+				return widget.Center(widget.Column(muted(widget.Text(d.Err).Size(13)), m.pdfRetry(id)).Gap(10).Align(widget.AlignCenter))
+			}
 			return paneNote(d.Err)
 		case "binary":
 			return paneNote(Tf("A binary file, %s.", byteSize(d.Size)))
 		case "preview":
 			return ggui.View(doc.text, func(text string) ggui.Widget { return markdownView(m, id, text) })
+		}
+		if d.PDF() {
+			return doc.pdf.view.Pages()
 		}
 		e := m.docEditor(id)
 		e.ReadOnly(d.ReadOnly()).AutoFocus(focus() && !m.findActiveFor(owner, id))
@@ -523,6 +555,10 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 		}
 		return widget.EmptyBox()
 	})
+	d, _ := m.doc(id)
+	if d.PDF() && d.Loading && doc.reads == 0 {
+		m.loadPDF(id)
+	}
 	// While it shows, a change on disk is followed: told of by its node,
 	// or else looked for.
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
@@ -532,6 +568,9 @@ func docViewIn(m *model, owner, id string, focus func() bool) ggui.Widget {
 			}
 		})
 	})
+	if d.PDF() {
+		return pdfPane(m, id, info, body)
+	}
 	return widget.Column(docStatus(m, id, info, state), hline(), banner,
 		widget.Expanded(widget.Stack(body, docFindBar(m, owner, id, state)).Expand())).Stretch()
 }

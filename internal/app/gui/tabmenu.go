@@ -27,7 +27,7 @@ func docActionMenuItems(m *model, owner, id string, d docInfo, includeKeep bool,
 		items = append(items, ui.MenuItem(label, func(ggui.UI) { m.togglePreview(id) }).
 			Shortcut(chordLabel(m.shortcutChord("toggle_preview"))))
 	}
-	if !d.Binary && !d.Loading && d.Err == "" {
+	if !d.Binary && !d.PDF() && !d.Loading && d.Err == "" {
 		items = append(items, ui.MenuItem(T("Find…"), func(ggui.UI) { m.openFindForTab(owner, id) }).
 			Shortcut(chordLabel(m.shortcutChord("find_in_session"))))
 	}

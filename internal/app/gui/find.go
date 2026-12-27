@@ -70,7 +70,7 @@ func (m *model) openFindForTab(owner, id string) {
 	}
 	if isDocTab(id) {
 		d, ok := m.doc(id)
-		if !ok || m.layout.docModel(id) == nil || d.Binary || d.Loading || d.Err != "" {
+		if !ok || m.layout.docModel(id) == nil || d.Binary || d.PDF() || d.Loading || d.Err != "" {
 			return
 		}
 	} else if !isSessionTab(id) {
