@@ -99,9 +99,13 @@ func TestMicSlotIsToldWhereverABoxShows(t *testing.T) {
 		}
 		signal.Set(m.settings.Page, "workspace")
 		beside(T("Start session"))
-		signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginDisabled}})
-		if at := told(); at != nil {
-			t.Errorf("compact %v: the plugin is off and has a place, %+v", compact, *at)
+		for _, state := range []string{protocol.PluginDisabled, protocol.PluginWaiting, protocol.PluginDenied, protocol.PluginFailed, protocol.PluginBlocked} {
+			signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: state}})
+			if at := told(); at != nil {
+				t.Errorf("compact %v: the plugin is %s and has a place, %+v", compact, state, *at)
+			}
+			signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginReady}})
+			beside(T("Start session"))
 		}
 	}
 }

@@ -52,10 +52,10 @@ type micReport struct {
 	Slot *micPlace `json:"slot"`
 }
 
-// dictates says whether the plugin is among list, and on.
+// dictates says whether the plugin is among list, and may run.
 func dictates(list []*protocol.PluginInfo) bool {
 	return slices.ContainsFunc(list, func(p *protocol.PluginInfo) bool {
-		return p.GetId() == dictationPlugin && p.GetState() != protocol.PluginDisabled
+		return p.GetId() == dictationPlugin && (p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning)
 	})
 }
 
