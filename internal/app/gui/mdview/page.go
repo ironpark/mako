@@ -33,7 +33,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // markdown uses GFM features with double-tilde-only strikethrough ("~~text~~")
@@ -92,6 +91,9 @@ func (doubleTildeStrikethrough) Extend(m goldmark.Markdown) {
 // mdBodySize is the page's text size; headings scale from it.
 const mdBodySize = 14
 
+// columnGap is the room between the blocks of a Column.
+const columnGap = 10
+
 // mdRenderer turns one file's syntax tree into widgets.
 type mdRenderer struct {
 	host     Host
@@ -114,7 +116,7 @@ func Page(h Host, src string) ggui.Widget {
 // Column is Markdown's blocks alone, to set in a column of their own: a
 // message, or text written somewhere other than a file, as on GitHub.
 func Column(h Host, src string) ggui.Widget {
-	return widget.Column(render(h, src)...).Gap(10).Stretch()
+	return widget.Column(render(h, src)...).Gap(columnGap).Stretch()
 }
 
 // render is src's blocks, parsed and laid out.
@@ -125,11 +127,15 @@ func render(h Host, src string) []ggui.Widget {
 
 // blocks renders the block children of n.
 func (r *mdRenderer) blocks(n ast.Node) []ggui.Widget {
+	return r.blockList(children(n))
+}
+
+func children(n ast.Node) []ast.Node {
 	var nodes []ast.Node
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		nodes = append(nodes, c)
 	}
-	return r.blockList(nodes)
+	return nodes
 }
 
 func (r *mdRenderer) block(n ast.Node) ggui.Widget {
@@ -187,7 +193,7 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 type mdPicture struct {
 	dest, alt, link string
 	width, height   float64
-	inline          *Image // pre-rendered inline <svg> media when non-nil
+	svg             string // the <svg> it is written as, in place of dest
 }
 
 func (r *mdRenderer) dark() bool {
@@ -195,13 +201,6 @@ func (r *mdRenderer) dark() bool {
 		return th.Dark()
 	}
 	return false
-}
-
-func (r *mdRenderer) svgDrawOptions() svgdraw.Options {
-	if r.dark() {
-		return svgdraw.Options{Dark: true, CurrentColor: skin.Dark.Fg}
-	}
-	return svgdraw.Options{Dark: false, CurrentColor: skin.Light.Fg}
 }
 
 // themeMatchesDest honors GitHub's #gh-dark-mode-only and #gh-light-mode-only
@@ -599,12 +598,7 @@ func (r *mdRenderer) html(s string) ggui.Widget {
 	for _, tag := range htmlTag.FindAllString(s, -1) {
 		if rest, ok := strings.CutPrefix(tag, "<"+svgPlaceholder); ok {
 			if idx, err := strconv.Atoi(strings.TrimSuffix(rest, ">")); err == nil && idx >= 0 && idx < len(inlineSVGs) {
-				if pic, ok := svgdraw.DrawWithOptions([]byte(inlineSVGs[idx]), r.svgDrawOptions()); ok {
-					img := ImageOf(nil, &pic)
-					if img.Ready() {
-						pics = append(pics, mdPicture{alt: "svg", link: link, inline: &img})
-					}
-				}
+				pics = append(pics, mdPicture{alt: "svg", link: link, svg: inlineSVGs[idx]})
 			}
 			continue
 		}
@@ -962,9 +956,9 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	r.numCode++
 	src := r.segmentsText(n.Lines())
 	trimmed := strings.TrimSuffix(src, "\n")
+	fenced, _ := n.(*ast.FencedCodeBlock)
+	closed := fenced != nil && r.fenceClosed(fenced)
 	if lang == "math" {
-		fenced, _ := n.(*ast.FencedCodeBlock)
-		closed := fenced != nil && r.fenceClosed(fenced)
 		return r.math(strings.TrimSpace(src), closed, func() ggui.Widget { return r.code(n, "") })
 	}
 	buildBlock := func(withCopy bool) (ggui.Widget, bool) {
@@ -981,7 +975,9 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 		}
 		return w, selectable
 	}
-	if lang != "" {
+	// A diagram still being written is another at every word, each drawn and
+	// kept for nothing: it shows as code until it is whole.
+	if lang != "" && closed {
 		if img := r.host.Diagram(src, lang); img != nil {
 			block := func(withCopy bool) ggui.Widget {
 				w, _ := buildBlock(withCopy)
