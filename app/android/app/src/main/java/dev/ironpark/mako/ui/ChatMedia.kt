@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import dev.ironpark.mako.R
 import dev.ironpark.mako.net.ProjectFiles
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.v2.File
 import dev.ironpark.mako.v2.SessionInfo
 import java.net.HttpURLConnection
 import java.net.URI
@@ -84,9 +86,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** A thumbnail and the version of the file it is of, "" for one of the web. */
+private class Kept(val image: ImageBitmap, val version: String = "")
+
 /** Images read from sessions' nodes, small enough for a thumbnail, by node and path. */
-private val thumbnails = object : LruCache<String, ImageBitmap>(16 shl 20) {
-    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+private val thumbnails = object : LruCache<String, Kept>(16 shl 20) {
+    override fun sizeOf(key: String, value: Kept) = value.image.width * value.image.height * 4
 }
 // Markdown may request one image for measurement and again for display.
 // Serialize equal keys while bounding the number of large reads in flight.
@@ -101,25 +106,38 @@ private sealed interface Thumb {
     data object Missing : Thumb
 }
 
+/** Which contents of its file a thumbnail is of: its thumbnail is read again once the file has others. */
+private val File.version get() = "${modTime.seconds}.${modTime.nanos} $size"
+
+/**
+ * The thumbnail of a file on a node. A path can be written again with
+ * another picture, so where one is kept it shows at once, and its file is
+ * looked at, once for each place that shows it, for whether it changed.
+ */
 @Composable
 private fun rememberThumbnail(files: ProjectFiles, path: String): Thumb {
     val key = files.node + "\u0000" + path
-    var thumb by remember(key) { mutableStateOf(thumbnails.get(key)?.let { Thumb.Ready(it) } ?: Thumb.Loading) }
+    var thumb by remember(key) { mutableStateOf(thumbnails.get(key)?.let { Thumb.Ready(it.image) } ?: Thumb.Loading) }
+    var seen by rememberSaveable(key) { mutableStateOf("") }
     LaunchedEffect(key) {
-        if (thumb !is Thumb.Loading) return@LaunchedEffect
+        if (thumb is Thumb.Ready && seen == thumbnails.get(key)?.version) return@LaunchedEffect
         thumb = try {
             thumbnailLoads[key.hashCode().mod(thumbnailLoads.size)].withLock {
-                thumbnails.get(key)?.let { return@withLock Thumb.Ready(it) }
-                val file = files.read(path, image = true)
-                val image = if (file.truncated) null else withContext(Dispatchers.Default) {
-                    decodeSampled(file.data.toByteArray(), THUMB_PIXELS)
-                }
-                image?.asImageBitmap()?.also { thumbnails.put(key, it) }?.let { Thumb.Ready(it) } ?: Thumb.Missing
+                // Before the picture is read: one written meanwhile is found out the next time.
+                val version = files.stat(path).version
+                val image = thumbnails.get(key)?.takeIf { it.version == version }?.image ?: run {
+                    val file = files.read(path, image = true)
+                    if (file.truncated) null else withContext(Dispatchers.Default) {
+                        decodeSampled(file.data.toByteArray(), THUMB_PIXELS)?.asImageBitmap()
+                    }
+                }?.also { thumbnails.put(key, Kept(it, version)) }
+                seen = version
+                image?.let { Thumb.Ready(it) } ?: Thumb.Missing
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            Thumb.Missing
+            thumb as? Thumb.Ready ?: Thumb.Missing
         }
     }
     return thumb
@@ -131,14 +149,14 @@ private fun rememberWebThumbnail(url: String): Pair<Thumb, Boolean> {
     val staticBadge = remember(url) { parseShieldsBadgeUrl(url) }
     val key = "web\u0000$url"
     var result by remember(key) {
-        val cached = thumbnails.get(key)
+        val cached = thumbnails.get(key)?.image
         val isBadge = staticBadge != null || url.contains("shields.io", ignoreCase = true) || url.endsWith(".svg", ignoreCase = true)
         mutableStateOf(
             when {
                 cached != null -> Thumb.Ready(cached) to isBadge
                 staticBadge != null -> {
                     val bmp = renderBadgeBitmap(staticBadge, density).asImageBitmap()
-                    thumbnails.put(key, bmp)
+                    thumbnails.put(key, Kept(bmp))
                     Thumb.Ready(bmp) to true
                 }
                 else -> Thumb.Loading to isBadge
@@ -149,18 +167,18 @@ private fun rememberWebThumbnail(url: String): Pair<Thumb, Boolean> {
         if (result.first !is Thumb.Loading) return@LaunchedEffect
         result = try {
             thumbnailLoads[key.hashCode().mod(thumbnailLoads.size)].withLock {
-                thumbnails.get(key)?.let { return@withLock Thumb.Ready(it) to result.second }
+                thumbnails.get(key)?.let { return@withLock Thumb.Ready(it.image) to result.second }
                 val bytes = withContext(Dispatchers.IO) { fetchBounded(url, 4 shl 20) }
                 val asText = bytes.take(64 * 1024).toByteArray().toString(Charsets.UTF_8)
                 val badge = parseSvgBadge(asText)
                 if (badge != null) {
                     val img = withContext(Dispatchers.Default) { renderBadgeBitmap(badge, density).asImageBitmap() }
-                    thumbnails.put(key, img)
+                    thumbnails.put(key, Kept(img))
                     Thumb.Ready(img) to true
                 } else {
                     val img = withContext(Dispatchers.Default) { decodeSampled(bytes, THUMB_PIXELS)?.asImageBitmap() }
                     if (img != null) {
-                        thumbnails.put(key, img)
+                        thumbnails.put(key, Kept(img))
                         Thumb.Ready(img) to false
                     } else {
                         Thumb.Missing to result.second
