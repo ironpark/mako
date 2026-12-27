@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -640,6 +643,56 @@ func TestCpMultiChunkReadOnlyAndPreserveMtimeOnRemoteDestinations(t *testing.T) 
 	assertNoCpTempFiles(t, remoteDirB)
 }
 
+// A folder copied to a node costs a write and a rename for each file, however
+// many there are: the folder it goes to is listed once, not for each of them.
+func TestCpListsTheTargetFolderOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	node := startLinkedMeshNode(t, "solo", nil)
+	t.Setenv("MAKO_HOME", node.home)
+
+	// Each request is a connection of its own.
+	var requests atomic.Int64
+	c, err := client.DialFunc(t.Context(), func(ctx context.Context) (net.Conn, error) {
+		requests.Add(1)
+		return new(net.Dialer).DialContext(ctx, "unix", node.sock)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	src, dst := filepath.Join(t.TempDir(), "src"), filepath.Join(t.TempDir(), "dst")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := 0
+	cost := func(upTo int) int64 {
+		t.Helper()
+		for ; files < upTo; files++ {
+			if err := os.WriteFile(filepath.Join(src, fmt.Sprint(files)), []byte(fmt.Sprint(files)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := requests.Load()
+		var out, errBuf bytes.Buffer
+		if err := runCp(t.Context(), c, cpOptions{}, []string{"-r", src, node.nodeID + ":" + dst}, &out, &errBuf); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadDir(dst); err != nil || len(got) != files {
+			t.Fatalf("%d of %d files copied: %v", len(got), files, err)
+		}
+		return requests.Load() - before
+	}
+
+	made := cost(5)
+	if err := os.RemoveAll(dst); err != nil {
+		t.Fatal(err)
+	}
+	if more := cost(15) - made; more != 2*10 {
+		t.Errorf("10 more files took %d more requests", more)
+	}
+}
+
 func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
 	for _, tc := range []struct {
 		win  bool
@@ -707,7 +760,7 @@ func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
 	}
 	winSrcEP := cpEndpoint{Remote: true, NodeID: winPeer.nodeID, Path: win0666, ResolvedPath: win0666}
 	localDst := filepath.Join(t.TempDir(), "pulled-from-win.txt")
-	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{ResolvedPath: localDst}, localDst); err != nil {
+	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{ResolvedPath: localDst}, localDst, endpointStat{}); err != nil {
 		t.Fatalf("copySingleFile(win remote -> local unix): %v", err)
 	}
 	if st, err := os.Stat(localDst); err != nil || st.Mode().Perm() != 0o644 {
@@ -715,7 +768,7 @@ func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
 	}
 
 	remoteUnixDst := filepath.Join(t.TempDir(), "relayed-from-win.txt")
-	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: remoteUnixDst}, remoteUnixDst); err != nil {
+	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: remoteUnixDst}, remoteUnixDst, endpointStat{}); err != nil {
 		t.Fatalf("copySingleFile(win remote -> remote unix): %v", err)
 	}
 	if st, err := os.Stat(remoteUnixDst); err != nil || st.Mode().Perm() != 0o644 {
@@ -734,7 +787,7 @@ func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
 	}
 	localWinSrc := cpEndpoint{Remote: false, Path: win0666, ResolvedPath: win0666}
 	pushedFromWin := filepath.Join(t.TempDir(), "pushed-from-win.txt")
-	if _, err := engWinClient.copySingleFile(ctx, localWinSrc, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: pushedFromWin}, pushedFromWin); err != nil {
+	if _, err := engWinClient.copySingleFile(ctx, localWinSrc, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: pushedFromWin}, pushedFromWin, endpointStat{}); err != nil {
 		t.Fatalf("copySingleFile(win client -> remote unix): %v", err)
 	}
 	if st, err := os.Stat(pushedFromWin); err != nil || st.Mode().Perm() != 0o644 {
