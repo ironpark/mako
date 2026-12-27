@@ -705,6 +705,12 @@ the agent's arguments in the configuration:
 
 Your skills, hooks, plugins and MCP servers do not go along.
 
+A cloud session can't call mako's `report_progress`, so mako asks it, before
+the first message it sends, to mark its steps in a shell line that does
+nothing (`: mako-progress 3/8 12`: 3 of 8 steps, about 12 minutes left). mako
+reads the line from the copies, fills the session's row by it, and leaves it
+out of the commands the chat shows.
+
 ### Limitations
 
 - **Claude Code.** None beyond Claude's own; its approvals and status line

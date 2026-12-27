@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -73,6 +74,22 @@ type Report struct {
 	Message     string
 	Progress    int // 0..100 when HasProgress is true, -1 otherwise
 	HasProgress bool
+	// Job is how far the program is in what it was asked for. It is mako's
+	// own addition, which others skip as they do any key they don't know.
+	Job Job
+}
+
+// Job is a job's steps, Total being 0 for none told of, and the minutes the
+// rest is expected to take, 0 when that is not said.
+type Job struct{ Done, Total, Minutes int }
+
+// The most steps a job has, and minutes it takes: a week.
+const maxJobSteps, maxJobMinutes = 1000, 7 * 24 * 60
+
+// Valid reports whether a job can be carried by a status report.
+func (j Job) Valid() bool {
+	return j.Total >= 1 && j.Total <= maxJobSteps && j.Done >= 0 && j.Done <= j.Total &&
+		j.Minutes >= 0 && j.Minutes <= maxJobMinutes
 }
 
 // Parse parses the body of an OSC 7501 sequence (the bytes between "7501;" and
@@ -134,6 +151,8 @@ func Parse(body []byte) (Report, error) {
 				rep.Progress = -1
 				rep.HasProgress = false
 			}
+		case "job":
+			rep.Job = parseJob(string(val))
 		case "title":
 			txt, err := decodeText(val, "title", MaxTitleEncodedBytes, MaxTitleDecodedBytes)
 			if err != nil {
@@ -159,6 +178,9 @@ func Parse(body []byte) (Report, error) {
 	if rep.State != StateWorking && rep.State != StateBlocked {
 		rep.Progress = -1
 		rep.HasProgress = false
+	}
+	if rep.State != StateWorking && rep.State != StateBlocked && rep.State != StateDone {
+		rep.Job = Job{}
 	}
 	if rep.State == StateClear {
 		rep.App = ""
@@ -230,6 +252,27 @@ func validateApp(app string) error {
 		return fmt.Errorf("%w: %q", ErrInvalidApp, app)
 	}
 	return nil
+}
+
+// parseJob reads done/total/minutes, and is the zero Job for anything else.
+func parseJob(s string) Job {
+	var n [3]int
+	parts := strings.Split(s, "/")
+	if len(parts) != len(n) {
+		return Job{}
+	}
+	for i, part := range parts {
+		v, err := strconv.ParseUint(part, 10, 16)
+		if err != nil {
+			return Job{}
+		}
+		n[i] = int(v)
+	}
+	j := Job{Done: n[0], Total: n[1], Minutes: n[2]}
+	if !j.Valid() {
+		return Job{}
+	}
+	return j
 }
 
 func parseProgress(b []byte) (int, bool) {

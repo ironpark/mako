@@ -243,8 +243,15 @@ func (l *chatLog) add(conversation []record) (int, error) {
 			if d.Decode(&rec) != nil {
 				continue
 			}
-			if m, ok := rec["message"].(map[string]any); ok && r.Type == "user" && strings.HasPrefix(r.text(), contextStart) {
-				m["content"] = withoutContext(r.text())
+			message, _ := rec["message"].(map[string]any)
+			switch {
+			case r.queuedCommand():
+				attachment, _ := rec["attachment"].(map[string]any)
+				stripContext(attachment, "prompt")
+			case r.Type == "user":
+				stripContext(message, "content")
+			case r.Type == "assistant":
+				hideProgress(message["content"])
 			}
 		}
 		line, err := l.line(rec)
@@ -265,9 +272,38 @@ func (l *chatLog) add(conversation []record) (int, error) {
 	return len(added), nil
 }
 
+func (r *record) queuedCommand() bool {
+	return r.Type == "attachment" && r.Attachment.Type == "queued_command"
+}
+
+// Only the first text block carries the prefix. Keep images and other blocks intact.
+func stripContext(message map[string]any, key string) {
+	switch content := message[key].(type) {
+	case string:
+		message[key] = withoutContext(content)
+	case []any:
+		for _, item := range content {
+			block, _ := item.(map[string]any)
+			if text, ok := block["text"].(string); ok && block["type"] == "text" {
+				block["text"] = withoutContext(text)
+				return
+			}
+		}
+	}
+}
+
 // echoOfUnmatched is the first message waiting (not already matched in this
 // batch) that text is the copy of.
 func (l *chatLog) echoOfUnmatched(text string, matched map[string]bool) (string, bool) {
+	if len(l.waiting) == 0 {
+		return "", false
+	}
+	// Prefer a literal echo even if the user pasted the exact instruction.
+	for _, e := range l.waiting {
+		if !matched[e.uuid] && e.text == text {
+			return e.uuid, true
+		}
+	}
 	text = strings.TrimSpace(withoutContext(text))
 	for _, e := range l.waiting {
 		if matched[e.uuid] {
@@ -387,7 +423,7 @@ func conversationOf(copied []record) []record {
 		case r.UUID == "" || r.Meta || r.Sidechain:
 		case r.Type == "user" && !isPlaceholderToolResult(r.Message.Content),
 			r.Type == "assistant" && !(r.Message.Model == synthetic && bytes.Contains(r.Message.Content, []byte(noReply))),
-			r.Type == "attachment" && r.Attachment.Type == "queued_command":
+			r.queuedCommand():
 			out = append(out, r)
 		}
 	}

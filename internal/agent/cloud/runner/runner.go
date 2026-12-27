@@ -50,8 +50,9 @@ const (
 var errNotStarted = errors.New("no cloud session was started")
 
 type sendResult struct {
-	uuid string
-	err  error
+	uuid  string
+	asked bool // for the session's progress, before the message
+	err   error
 }
 
 type queuedSend struct {
@@ -97,7 +98,7 @@ func Run(args []string, in, out *os.File) int {
 	if st.Project != "" && project != "" && filepath.Clean(st.Project) != filepath.Clean(project) {
 		// The session moved to a different folder/repository; start fresh
 		// rather than sending messages to a cloud clone of the old repo.
-		st.ID, st.Starting, st.FollowOff, st.Project = "", false, false, project
+		st.ID, st.Starting, st.FollowOff, st.Asked, st.Project = "", false, false, false, project
 	}
 	log, err := openChatLog(filepath.Join(home, filepath.FromSlash(agentcli.CloudLogs)), *conversation, project)
 	if err != nil {
@@ -174,6 +175,9 @@ type runner struct {
 	// configDir is Claude Code's, and dir an empty folder to copy sessions in.
 	home, project, configDir, dir string
 
+	// job is how far the cloud said it is, for the next report to tell.
+	job string
+
 	f follower
 }
 
@@ -207,6 +211,10 @@ func (r *runner) report(state, kind string) {
 	body := "state=" + state
 	if kind != "" {
 		body += ":kind=" + kind
+	}
+	if r.job != "" {
+		body += ":job=" + r.job
+		r.job = ""
 	}
 	fmt.Fprint(r.out, "\x1b]7501;"+body+"\x1b\\")
 }
@@ -357,17 +365,28 @@ func (r *runner) isQueuedEcho(uuid string) bool {
 	return false
 }
 
+// asks reports whether the cloud session is to be asked for its progress
+// before text: once, when its answers can be read, and not in front of a
+// command, which would then be none.
+func (r *runner) asks(text string) bool {
+	return !r.st.Asked && r.f.log.on() && !r.f.off && !strings.HasPrefix(text, "/")
+}
+
 func (r *runner) beginSend(uuid, text string) {
 	r.report(osc7501.StateWorking, "")
 	r.sending = true
 	r.sendingUUID = uuid
 	id := r.st.ID
+	asked := r.asks(text)
+	if asked {
+		text = progressNote + text
+	}
 	r.sendWG.Add(1)
 	go func() {
 		defer r.sendWG.Done()
 		err := r.send(id, text)
 		select {
-		case r.sends <- sendResult{uuid: uuid, err: err}:
+		case r.sends <- sendResult{uuid: uuid, asked: asked, err: err}:
 		case <-r.ctx.Done():
 		}
 	}()
@@ -383,6 +402,12 @@ func (r *runner) finishSend(res sendResult) {
 		}
 	} else {
 		r.f.log.touch(res.uuid, time.Now())
+		if res.asked {
+			r.st.Asked = true
+			if err := r.st.save(); err != nil {
+				r.say("%sThis cloud session could not be remembered: %v%s", red, err, reset)
+			}
+		}
 		r.say("%sSent.%s", dim, reset)
 		r.sent()
 	}
@@ -468,13 +493,17 @@ func (r *runner) start(task string) {
 		r.rest()
 		return
 	}
-	id, err := r.create(built.text)
+	msg, asked := built.text, false
+	if r.asks(task) && len("--cloud=")+len(progressNote)+len(msg) <= maxArgBytes {
+		msg, asked = progressNote+msg, true
+	}
+	id, err := r.create(msg)
 	if id == "" && r.ctx.Err() != nil {
 		// Interrupted by SIGTERM/SIGHUP before claude finished: keep
 		// Starting=true on disk because the cloud session may have been made.
 		return
 	}
-	r.st.ID, r.st.Starting = id, false
+	r.st.ID, r.st.Starting, r.st.Asked = id, false, asked && id != ""
 	if serr := r.st.save(); serr != nil {
 		r.say("%sThis cloud session could not be remembered: %v%s", red, serr, reset)
 	}

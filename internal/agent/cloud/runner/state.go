@@ -27,6 +27,9 @@ type state struct {
 	// restarts do not keep triggering paid copies.
 	FollowOff bool `json:"follow_off,omitempty"`
 
+	// Asked is set once the session has been asked to tell its progress.
+	Asked bool `json:"asked_progress,omitempty"`
+
 	path string // "" keeps it nowhere
 }
 

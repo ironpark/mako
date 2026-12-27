@@ -111,6 +111,7 @@ func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 
 	s.SetStatus(protocol.AgentWorking)
+	s.ReportJobProgress(1, 5, 7*time.Minute, time.Now())
 	before := s.Info()
 	if before.GetStatus() != protocol.AgentWorking || before.GetAttentionSeq() != 0 {
 		t.Fatalf("initial agent status=%q att=%d", before.GetStatus(), before.GetAttentionSeq())
@@ -118,8 +119,11 @@ func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
 
 	// Emitting OSC 7501 blocked/error must surface ProgramStatus without overriding
 	// the coding agent driver's status or bumping AttentionSeq.
-	s.feed([]byte("\x1b]7501;state=blocked:kind=permission:app=claude-code:msg=" + b64Enc("Allow Bash?") + "\x1b\\"))
+	s.feed([]byte("\x1b]7501;state=blocked:job=3/4/1:kind=permission:app=claude-code:msg=" + b64Enc("Allow Bash?") + "\x1b\\"))
 	after := s.Info()
+	if p := after.GetJobProgress(); p.GetDone() != 1 || p.GetTotal() != 5 || p.GetLeftMs() != (7*time.Minute).Milliseconds() {
+		t.Fatalf("OSC 7501 overwrote agent progress: %+v", p)
+	}
 	if after.GetStatus() != protocol.AgentWorking {
 		t.Fatalf("OSC 7501 overrode agent driver status: got %q, want %q", after.GetStatus(), protocol.AgentWorking)
 	}
@@ -333,5 +337,24 @@ func TestProgramReportsInOneReadEmitEachStatus(t *testing.T) {
 	s.feedAndCommitSeq([]byte("\x1b]7501;state=working\x07\x1b]7501;state=done\x07"), 10)
 	if !slices.Equal(statuses, []string{protocol.AgentWorking, protocol.AgentDone}) {
 		t.Fatalf("statuses in one read %v", statuses)
+	}
+}
+
+func TestProgramTellsItsJob(t *testing.T) {
+	s, err := Start(Spec{ID: "prog-job", Agent: "shell", Command: []string{"/bin/sh", "-c", "sleep 10"}, Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.feed([]byte("\x1b]7501;state=idle\x07"))
+	s.feed([]byte("\x1b]7501;state=working:job=4/4/0\x07"))
+	if p := s.Info().GetJobProgress(); p.GetDone() != 4 || p.GetTotal() != 4 {
+		t.Fatalf("lost completion on entering turn: %+v", p)
+	}
+	s.feed([]byte("\x1b]7501;state=working:job=3/8/12\x1b\\"))
+	s.feed([]byte("\x1b]7501;state=working\x1b\\")) // tells nothing new of it
+	p := s.Info().GetJobProgress()
+	if p.GetDone() != 3 || p.GetTotal() != 8 || p.GetLeftMs() != (12*time.Minute).Milliseconds() {
+		t.Fatalf("job progress %+v", p)
 	}
 }
