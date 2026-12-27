@@ -219,7 +219,7 @@ func TestRepliesReachTheChat(t *testing.T) {
 	s.until("state=working")
 	s.until(done)
 	s.close()
-	if got, want := said(t, home, "conv1"), []string{"user: Fix it", "assistant: Working in the cloud. You can also follow it on [claude.ai](https://claude.ai/code/session_1).", "assistant: Fixed."}; !slices.Equal(got, want) {
+	if got, want := said(t, home, "conv1"), []string{"user: Fix it", "assistant: Cloud session started. [Open it on claude.ai](https://claude.ai/code/session_1).", "assistant: Fixed."}; !slices.Equal(got, want) {
 		t.Errorf("the chat has %q, want %q", got, want)
 	}
 	if left, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", "*.jsonl")); len(left) > 0 {
