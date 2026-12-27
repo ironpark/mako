@@ -447,3 +447,91 @@ func TestSendingCancelsPendingSearchSeek(t *testing.T) {
 		t.Fatal("chat did not stay at latest after send with pending seek")
 	}
 }
+
+// Unmounting the last mounted view of a conversation releases its cached
+// older scrollback pages and idle subagent transcript, while keeping them
+// alive as long as another view is still following the same session or a
+// search seek is targeting it.
+func TestInactiveChatReleasesOlderPagesOnUnmount(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	show1 := ggui.State(true)
+	show2 := ggui.State(true)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Row(
+			widget.Expanded(ggui.Remount(show1, func(_ ggui.Build, on bool) ggui.Widget {
+				if !on {
+					return widget.EmptyBox()
+				}
+				return chatView(c.m, "s", 1)
+			})),
+			widget.Expanded(ggui.Remount(show2, func(_ ggui.Build, on bool) ggui.Widget {
+				if !on {
+					return widget.EmptyBox()
+				}
+				return chatView(c.m, "s", 2)
+			})),
+		).Stretch()
+	}, ggui.Sz(1200, 700))
+	defer p.Close()
+	c.m.post = p.Window().Post
+	settleChat(p)
+
+	older := make([]*protocol.ChatMessage, 12)
+	for i := range older {
+		older[i] = &protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("older %d", i)}
+	}
+	signal.Set(c.state.older, chatPages{Start: 0, End: 12, Messages: older})
+	c.m.agentState("s", "sub-1")
+	if c.state.followers != 2 {
+		t.Fatalf("followers = %d, want 2 with two mounted views", c.state.followers)
+	}
+
+	// Unmounting only one view leaves the second view following: older stays.
+	signal.Set(show2, false)
+	settleChat(p)
+	if c.state.followers != 1 {
+		t.Fatalf("followers = %d, want 1 after unmounting second view", c.state.followers)
+	}
+	if got := len(signal.Peek(c.state.older).Messages); got != len(older) {
+		t.Fatalf("older pages dropped while second view still mounted: got %d, want %d", got, len(older))
+	}
+
+	// Unmounting the last view while a seek is pending preserves older.
+	signal.Set(c.state.seek, chatSeek{
+		Needle: "older 0",
+		Words:  chatWords{Start: 0, Role: "user", Text: "older 0"},
+		Until:  time.Now().Add(time.Minute),
+	})
+	signal.Set(show1, false)
+	settleChat(p)
+	if c.state.followers != 0 {
+		t.Fatalf("followers = %d, want 0 after unmounting all views", c.state.followers)
+	}
+	if got := len(signal.Peek(c.state.older).Messages); got != len(older) {
+		t.Fatalf("older pages dropped during pending seek: got %d, want %d", got, len(older))
+	}
+
+	// Once the seek clears, sweeping inactive chats drops older pages and idle subagent state.
+	signal.Set(c.state.seek, chatSeek{})
+	c.m.trimInactiveChats()
+	if got := signal.Peek(c.state.older); got.End != 0 || len(got.Messages) != 0 {
+		t.Fatalf("inactive chat kept older pages after trim: %+v", got)
+	}
+	if c.state.sub != nil {
+		t.Fatal("inactive chat kept idle subagent state after trim")
+	}
+
+	// Remount, populate older pages, then unmount cleanly: cleanup releases them automatically.
+	signal.Set(show1, true)
+	settleChat(p)
+	signal.Set(c.state.older, chatPages{Start: 0, End: 12, Messages: older})
+	c.m.agentState("s", "sub-2")
+	signal.Set(show1, false)
+	settleChat(p)
+	if got := signal.Peek(c.state.older); got.End != 0 || len(got.Messages) != 0 {
+		t.Fatalf("unmounting last view did not release older pages: %+v", got)
+	}
+	if c.state.sub != nil {
+		t.Fatal("unmounting last view did not release idle subagent state")
+	}
+}

@@ -1,12 +1,17 @@
 package gui
 
 import (
+	"context"
+	"image"
 	"image/color"
 	"iter"
 	"math"
 	"slices"
 	"strings"
+	"sync"
+	"weak"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -103,12 +108,14 @@ func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Reada
 }
 
 func backdropSurface(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool], scale float64, seen *ggui.Size) ggui.Widget {
+	ready := &backdropReady{}
 	return surface.Widget(&backdropView{
 		settings: ggui.Map(m.Prefs, func(p prefs) backdrop { return *slot.of(&p) }),
 		seen:     seen,
-		layer:    backdropLayer(m, slot, scale, soft),
+		layer:    backdropLayer(m, slot, scale, soft, ready),
 		scrim:    backdropScrim(m, slot),
 		child:    child,
+		ready:    ready,
 	})
 }
 
@@ -122,11 +129,99 @@ func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 	})
 }
 
+type backdropTexKey struct {
+	path string
+	soft bool
+	tile bool
+}
+
+type backdropTexResult struct {
+	tex  *ggfx.Image
+	size ggui.Size
+	done bool
+}
+
+var backdropTextures struct {
+	mu      sync.Mutex
+	entries map[backdropTexKey]weak.Pointer[ggui.StateValue[backdropTexResult]]
+}
+
+// loadBackdropTexture decodes and uploads a backdrop image off the UI thread,
+// sharing one GPU texture across all windows and previews that show the same
+// (path, soft, tile) combination until none remain mounted.
+func loadBackdropTexture(path string, soft, tile bool, post func(func())) *ggui.StateValue[backdropTexResult] {
+	key := backdropTexKey{path: path, soft: soft, tile: tile}
+	backdropTextures.mu.Lock()
+	if wp, ok := backdropTextures.entries[key]; ok {
+		if st := wp.Value(); st != nil {
+			backdropTextures.mu.Unlock()
+			return st
+		}
+		delete(backdropTextures.entries, key)
+	}
+	if backdropTextures.entries == nil {
+		backdropTextures.entries = map[backdropTexKey]weak.Pointer[ggui.StateValue[backdropTexResult]]{}
+	} else if len(backdropTextures.entries) >= 32 {
+		for k, wp := range backdropTextures.entries {
+			if wp.Value() == nil {
+				delete(backdropTextures.entries, k)
+			}
+		}
+	}
+	st := ggui.State(backdropTexResult{})
+	wst := weak.Make(st)
+	backdropTextures.entries[key] = wst
+	backdropTextures.mu.Unlock()
+
+	deliver := post
+	if deliver == nil {
+		if host, ok := ggui.LookupHost(); ok && host != nil {
+			deliver = host.Post
+		}
+	}
+	go func() {
+		res := backdropTexResult{done: true}
+		if raw, err := widget.LoadImage(context.Background(), key.path); err == nil {
+			var px *image.RGBA
+			if key.soft {
+				px = soften(raw, key.tile)
+			} else {
+				px = fitted(raw, backdropMaxSize)
+			}
+			b := px.Bounds()
+			if b.Dx() > 0 && b.Dy() > 0 {
+				res.tex = ggfx.NewImageFromImage(px)
+				res.size = ggui.Sz(float64(b.Dx()), float64(b.Dy()))
+			}
+		}
+		apply := func() {
+			if live := wst.Value(); live != nil {
+				signal.Set(live, res)
+			}
+		}
+		if deliver != nil {
+			deliver(apply)
+		} else {
+			apply()
+		}
+	}()
+	return st
+}
+
+// backdropReady carries the latest resolved backdrop texture and placement
+// from backdropImage.Layout to backdropView.Paint so image overlays can sample
+// the backdrop texture directly without an intermediate full-screen layer.
+type backdropReady struct {
+	tex     *ggfx.Image
+	b       backdrop
+	natural ggui.Size
+}
+
 // backdropLayer is the slot's image, placed as its settings say, with its
 // lengths scaled by scale: 1 under the window, less in the settings'
 // preview of it. It is rebuilt when the placement changes or soft does,
 // which finds the image, and the softened copy of it, already decoded.
-func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readable[bool]) ggui.Widget {
+func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readable[bool], ready *backdropReady) ggui.Widget {
 	placement := ggui.Map(m.Prefs, func(p prefs) backdrop {
 		b := *slot.of(&p)
 		b.Opacity = 0                 // handled at composition time
@@ -136,16 +231,14 @@ func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readabl
 	return ggui.Reactive(func() ggui.Widget {
 		b := signal.Get(placement)
 		if b.Image == "" {
+			if ready != nil {
+				*ready = backdropReady{}
+			}
 			return widget.EmptyBox()
 		}
 		path := fsutil.ExpandHome(b.Image)
-		var img *widget.AsyncImageWidget
-		if signal.Get(soft) {
-			img = softImage(path, b.Fit == "repeat")
-		} else {
-			img = widget.AsyncImage(path).MaxSize(backdropMaxSize)
-		}
-		return surface.Widget(&backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale})
+		tex := loadBackdropTexture(path, signal.Get(soft), b.Fit == "repeat", m.post)
+		return surface.Widget(&backdropImage{tex: tex, b: b.scaled(scale), scale: scale, ready: ready})
 	})
 }
 
@@ -155,6 +248,7 @@ type backdropView struct {
 	seen         *ggui.Size // where the size it was last laid out at is kept, for the preview
 	layer, scrim ggui.Widget
 	child        ggui.Widget
+	ready        *backdropReady
 
 	from, cleared *uitheme.Theme // the theme last cleared, and what clearing made of it
 }
@@ -180,7 +274,7 @@ func (b *backdropView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (b *backdropView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if b.current.Image != "" && b.current.Overlay.Enabled {
-		paintImageOverlay(dst, r, b.child, b.layer, b.current.Overlay.Mode, b.current.Opacity)
+		paintImageOverlay(dst, r, b.child, b.layer, b.ready, b.current.Overlay.Mode, b.current.Opacity)
 		return
 	}
 	if b.current.Image != "" {
@@ -193,12 +287,27 @@ func (b *backdropView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // backdropImage paints an image as b places it, once loaded.
 type backdropImage struct {
 	img     *widget.AsyncImageWidget
+	tex     *ggui.StateValue[backdropTexResult]
+	loaded  *ggfx.Image
+	ready   *backdropReady
 	b       backdrop // its lengths scaled
 	scale   float64
 	natural ggui.Size // the image's, scaled; zero until it loads
 }
 
 func (a *backdropImage) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if a.tex != nil {
+		res := signal.Get(a.tex)
+		a.loaded = res.tex
+		a.natural = ggui.Size{}
+		if res.tex != nil {
+			a.natural = ggui.Sz(res.size.W*a.scale, res.size.H*a.scale)
+		}
+		if a.ready != nil {
+			*a.ready = backdropReady{tex: a.loaded, b: a.b, natural: a.natural}
+		}
+		return c.Max()
+	}
 	// Under no bounds of its own the image asks for its natural size,
 	// which MaxSize already holds within these.
 	n := a.img.Layout(ggui.Loose(ggui.Sz(backdropMaxSize, backdropMaxSize)), env)
@@ -213,6 +322,10 @@ func (a *backdropImage) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if a.natural.W <= 0 || a.natural.H <= 0 {
 		return
 	}
+	if a.loaded != nil {
+		paintBackdropDirect(dst, r, a.loaded, a.b, a.natural, 1)
+		return
+	}
 	room := a.b.room(r)
 	if room.Empty() {
 		return
@@ -225,6 +338,26 @@ func (a *backdropImage) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	for tile := range tiles(at, room) {
 		dst.Paint(a.img, tile)
+	}
+}
+
+func paintBackdropDirect(dst *ggui.Canvas, r ggui.Rect, tex *ggfx.Image, b backdrop, natural ggui.Size, opacity float64) {
+	if tex == nil || natural.W <= 0 || natural.H <= 0 || opacity <= 0 {
+		return
+	}
+	room := b.room(r)
+	if room.Empty() {
+		return
+	}
+	at := b.place(natural, room)
+	dst = dst.Clip(room)
+	opts := ggui.ImageOptions{Fit: ggui.FitFill, Fade: 1 - opacity}
+	if b.Fit != "repeat" {
+		dst.DrawImage(tex, at, opts)
+		return
+	}
+	for tile := range tiles(at, room) {
+		dst.DrawImage(tex, tile, opts)
 	}
 }
 
@@ -284,16 +417,26 @@ func anchor(position string) (x, y float64) {
 // room is drawn at a size that keeps to it.
 const maxTiles = 1024
 
+// tileSize is at's tile size clamped so a tiny tile over a large room never
+// exceeds maxTiles copies.
+func tileSize(at, room ggui.Rect) ggui.Size {
+	s := at.Size
+	if s.W <= 0 || s.H <= 0 {
+		return ggui.Size{}
+	}
+	if n := math.Ceil(room.Size.W/s.W+1) * math.Ceil(room.Size.H/s.H+1); n > maxTiles {
+		k := math.Sqrt(n / maxTiles)
+		s = ggui.Sz(s.W*k, s.H*k)
+	}
+	return s
+}
+
 // tiles are the copies of the tile at that cover room, on its grid.
 func tiles(at, room ggui.Rect) iter.Seq[ggui.Rect] {
 	return func(yield func(ggui.Rect) bool) {
-		s := at.Size
+		s := tileSize(at, room)
 		if s.W <= 0 || s.H <= 0 {
 			return
-		}
-		if n := math.Ceil(room.Size.W/s.W+1) * math.Ceil(room.Size.H/s.H+1); n > maxTiles {
-			k := math.Sqrt(n / maxTiles)
-			s = ggui.Sz(s.W*k, s.H*k)
 		}
 		x0 := at.Origin.X - math.Ceil((at.Origin.X-room.Origin.X)/s.W)*s.W
 		y0 := at.Origin.Y - math.Ceil((at.Origin.Y-room.Origin.Y)/s.H)*s.H

@@ -621,6 +621,7 @@ func (m *model) poll(ctx context.Context) {
 		m.sessions.advanceMinute(time.Now())
 		m.attachVisible()
 		m.sleepIdle(time.Now())
+		m.trimInactiveChats()
 		m.syncTitles()
 		if ws != nil && m.link.generation() == gen {
 			m.takeWorkspace(ws) // not of a daemon the window has left

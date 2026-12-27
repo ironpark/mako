@@ -1,6 +1,8 @@
 package codeedit
 
 import (
+	"image/color"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -275,4 +277,168 @@ func TestGoToLineAfterAsyncTextLoad(t *testing.T) {
 	if c := signal.Peek(e.Caret); c.Line != 4 || c.Col != 1 {
 		t.Fatalf("caret after deferred GoToLine = %+v, want line 4 col 1", c)
 	}
+}
+
+func TestPaintLineClampsHugeSingleLine(t *testing.T) {
+	// A 500 KB single-line minified payload must only emit the visible columns,
+	// both at scrollX=0 and scrolled deep into the line.
+	const total = 500_000
+	line := strings.Repeat("abcdefghij", total/10)
+	fg := color.RGBA{R: 200, G: 200, B: 200, A: 255}
+	hi := color.RGBA{R: 255, G: 100, B: 100, A: 255}
+	spans := []StyleSpan{{Start: 250_005, End: 250_015, Color: hi}}
+
+	const cellW = 8.0
+	const left = 40.0
+	const right = 40.0 + 80*cellW // 80 visible columns
+
+	for _, tc := range []struct {
+		name    string
+		scrollX float64
+		wantMax int
+	}{
+		{"start", 0, 85},
+		{"scrolled-mid", 250_000 * cellW, 85},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var emittedBytes int
+			var sawHighlight bool
+			visitVisibleLineRuns(line, 0, spans, left-tc.scrollX, left, right, cellW, 4, fg, func(run string, x float64, c color.Color, ascii bool) {
+				emittedBytes += len(run)
+				if c == hi {
+					sawHighlight = true
+				}
+				if x+float64(len(run))*cellW < left-cellW {
+					t.Errorf("emitted off-screen left run %q at x=%.1f (left=%.1f)", run, x, left)
+				}
+				if x > right {
+					t.Errorf("emitted off-screen right run %q at x=%.1f (right=%.1f)", run, x, right)
+				}
+			})
+			if emittedBytes == 0 || emittedBytes > tc.wantMax {
+				t.Fatalf("emitted %d bytes, want in (0, %d]", emittedBytes, tc.wantMax)
+			}
+			if tc.name == "scrolled-mid" && !sawHighlight {
+				t.Fatal("expected highlighted span in scrolled viewport")
+			}
+		})
+	}
+}
+
+func FuzzPaintLineClamping(f *testing.F) {
+	f.Add("hello\tworld 한á🎉  end", 0, 120, 4, 3, 10)
+	f.Add(strings.Repeat("xy", 200), 150, 80, 4, 20, 40)
+	f.Add("   \t\t가나다라마바사\t1234567890", 30, 60, 8, 5, 18)
+
+	fg := color.RGBA{R: 10, G: 20, B: 30, A: 255}
+	hi := color.RGBA{R: 200, G: 50, B: 60, A: 255}
+
+	type cell struct {
+		text string
+		fg   color.Color
+	}
+	f.Fuzz(func(t *testing.T, line string, scrollCols, viewCols, tabSize, spanA, spanB int) {
+		if !utf8.ValidString(line) || len(line) > 4096 {
+			return
+		}
+		scrollCols = ((scrollCols % 500) + 500) % 500
+		viewCols = ((viewCols%200)+200)%200 + 1
+		tabSize = ((tabSize%8)+8)%8 + 1
+
+		var spans []StyleSpan
+		if len(line) > 0 {
+			a := ((spanA % len(line)) + len(line)) % len(line)
+			b := ((spanB % len(line)) + len(line)) % len(line)
+			if a > b {
+				a, b = b, a
+			}
+			if a < b {
+				spans = []StyleSpan{{Start: a, End: b, Color: hi}}
+			}
+		}
+
+		const cellW = 8.0
+		const left = 32.0
+		right := left + float64(viewCols)*cellW
+		x0 := left - float64(scrollCols)*cellW
+
+		// Reference: walk the whole line and record every non-space grapheme
+		// whose horizontal interval overlaps [left, right].
+		want := map[int]cell{}
+		col := 0
+		for i := 0; i < len(line); {
+			x := x0 + float64(col)*cellW
+			c := line[i]
+			switch {
+			case c == '\t':
+				col += tabSize - col%tabSize
+				i++
+			case c == ' ':
+				col++
+				i++
+			case c < utf8.RuneSelf:
+				var colr color.Color = fg
+				if len(spans) == 1 && i >= spans[0].Start && i < spans[0].End {
+					colr = hi
+				}
+				if x+cellW > left && x < right {
+					want[col] = cell{text: line[i : i+1], fg: colr}
+				}
+				col++
+				i++
+			default:
+				r, n := utf8.DecodeRuneInString(line[i:])
+				j := i + n
+				for j < len(line) {
+					r2, n2 := utf8.DecodeRuneInString(line[j:])
+					if RuneCells(r2) != 0 {
+						break
+					}
+					j += n2
+				}
+				w := max(RuneCells(r), 1)
+				var colr color.Color = fg
+				if len(spans) == 1 && i >= spans[0].Start && i < spans[0].End {
+					colr = hi
+				}
+				if x+float64(w)*cellW > left && x < right {
+					want[col] = cell{text: line[i:j], fg: colr}
+				}
+				col += w
+				i = j
+			}
+		}
+
+		got := map[int]cell{}
+		visitVisibleLineRuns(line, 0, spans, x0, left, right, cellW, tabSize, fg, func(run string, x float64, c color.Color, ascii bool) {
+			if ascii {
+				baseCol := int(math.Round((x - x0) / cellW))
+				for k := range len(run) {
+					if run[k] == ' ' {
+						continue
+					}
+					cx := x0 + float64(baseCol+k)*cellW
+					if cx+cellW > left && cx < right {
+						got[baseCol+k] = cell{text: run[k : k+1], fg: c}
+					}
+				}
+			} else {
+				baseCol := int(math.Round((x - x0) / cellW))
+				r, _ := utf8.DecodeRuneInString(run)
+				w := max(RuneCells(r), 1)
+				if x+float64(w)*cellW > left && x < right {
+					got[baseCol] = cell{text: run, fg: c}
+				}
+			}
+		})
+
+		if len(got) != len(want) {
+			t.Fatalf("visible cell count mismatch: got %d, want %d (line=%q scroll=%d view=%d)", len(got), len(want), line, scrollCols, viewCols)
+		}
+		for k, w := range want {
+			if g, ok := got[k]; !ok || g != w {
+				t.Fatalf("col %d: got %+v (ok=%v), want %+v", k, g, ok, w)
+			}
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -1004,5 +1005,56 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	if signal.Peek(m.Proj.AddPath) != "/local/keep" {
 		t.Fatalf("AddPath = %q, want /local/keep (stale space picker must not overwrite)", signal.Peek(m.Proj.AddPath))
+	}
+}
+
+// TestFolderPickerListVirtualizesLargeDirectory verifies that pickerList uses
+// ui.Tree's virtualized viewport instead of laying out every directory entry
+// eagerly inside an unbounded Scroll.
+func TestFolderPickerListVirtualizesLargeDirectory(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	cfg := config.Default()
+	m := newModel(cfg, "")
+	t.Cleanup(m.shutdown)
+
+	const total = 400
+	entries := make([]*protocol.DirEntry, total)
+	for i := range total {
+		entries[i] = &protocol.DirEntry{Name: fmt.Sprintf("dir-%04d", i), Dir: true}
+	}
+	const nodeID = "n1"
+	const dirPath = "/srv/many"
+	signal.Update(m.files.Dirs, func(d map[string]dirListing) map[string]dirListing {
+		out := make(map[string]dirListing, len(d)+1)
+		for k, v := range d {
+			out[k] = v
+		}
+		out[dirKey(nodeID, dirPath)] = dirListing{Entries: entries}
+		return out
+	})
+	m.Pick.Node = nodeID
+	m.Pick.Home = dirPath
+	m.Pick.reset(dirPath)
+	signal.Set(m.Pick.On, true)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return folderPickerDialog(m) }, ggui.Sz(840, 600))
+	defer p.Close()
+	p.Frame()
+
+	// Visible top entry must be mounted and selectable, while deep offscreen
+	// entries must not be materialized into the widget/semantics tree.
+	firstRow, ok := p.Semantics().Find(ggui.RoleTreeItem, "dir-0000")
+	if !ok {
+		t.Fatalf("expected dir-0000 to be visible in picker tree:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleTreeItem, "dir-0399"); ok {
+		t.Fatal("dir-0399 should be virtualized offscreen, not eagerly laid out")
+	}
+
+	p.Click(firstRow.Rect.Origin.Add(ggui.Pt(firstRow.Rect.Size.W/2, firstRow.Rect.Size.H/2)))
+	p.Frame()
+	if got, want := signal.Peek(m.Pick.Sel), dirKey(nodeID, dirPath+"/dir-0000"); got != want {
+		t.Fatalf("Pick.Sel = %q, want %q", got, want)
 	}
 }

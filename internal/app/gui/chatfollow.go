@@ -181,5 +181,5 @@ func returnToLatest(m *model, state *chatState, scroll *widget.ScrollController)
 func jumpToLatest(state *chatState, scroll *widget.ScrollController) {
 	signal.Set(state.seek, chatSeek{})
 	scroll.JumpTo(math.Inf(1))
-	signal.Set(state.older, chatPages{})
+	clearOlderPages(state)
 }

@@ -604,16 +604,49 @@ func TailLog(path string, maxLines int) ([]string, error) {
 			raw = raw[i+1:]
 		}
 	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	text = strings.TrimSuffix(text, "\n")
-	if text == "" {
-		return nil, nil
+	return tailLines(raw, maxLines), nil
+}
+
+// tailLines splits up to the last maxLines lines from raw (normalizing \r\n
+// and trimming one trailing newline) without converting discarded prefix bytes
+// into strings or retaining the backing slice in memory.
+func tailLines(raw []byte, maxLines int) []string {
+	if maxLines <= 0 {
+		return nil
 	}
-	lines := strings.Split(text, "\n")
-	if len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
+	if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+		raw = raw[:len(raw)-1]
+		if len(raw) > 0 && raw[len(raw)-1] == '\r' {
+			raw = raw[:len(raw)-1]
+		}
 	}
-	return lines, nil
+	if len(raw) == 0 {
+		return nil
+	}
+	tail := raw
+	seen := 1
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i] == '\n' {
+			if seen == maxLines {
+				tail = raw[i+1:]
+				break
+			}
+			seen++
+		}
+	}
+	lines := make([]string, 0, seen)
+	for {
+		idx := bytes.IndexByte(tail, '\n')
+		if idx < 0 {
+			lines = append(lines, string(tail))
+			break
+		}
+		line := tail[:idx]
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+		lines = append(lines, string(line))
+		tail = tail[idx+1:]
+	}
+	return lines
 }
 
 // FollowLog writes up to initialLines trailing lines of path to w and then
