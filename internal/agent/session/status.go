@@ -45,7 +45,8 @@ type published struct {
 
 	// seq numbers the changes to status, approval, and authError; attention
 	// is the seq of the last that asks for the user: a turn done, unless a
-	// quiet one (SetQuietTurn), a request for an answer, or a provider authentication failure. seen is the
+	// quiet one (SetQuietTurn), a request for an answer, or a provider
+	// authentication failure. seen is the
 	// attention the user has looked at, as a front-end says with See. A
 	// front-end shows the session unread while attention is past seen, and
 	// tells the user of each attention it had not seen before.

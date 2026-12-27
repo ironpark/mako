@@ -278,8 +278,10 @@ type Session struct {
 	question                    openQuestion
 	turnTold, endTold           bool
 	// quietTurn says the turn at hand is not the user's to look at once
-	// done, as SetQuietTurn has it.
+	// done, as SetQuietTurn has it; loudAt is the seq of the latest report
+	// that one is: a prompt that is not quiet, or a tool's end.
 	quietTurn bool
+	loudAt    int64
 	// screen is what the agent's screen shows, read by its driver's
 	// rules; nil for an agent whose screen is not read.
 	screen *screenWatch
@@ -969,9 +971,27 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 func (s *Session) SetQuietTurn(quiet bool, seq int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seq > s.lastTurnEnd {
-		s.quietTurn = quiet
+	switch {
+	case !quiet:
+		s.loudTurnLocked(seq)
+	case seq > max(s.lastTurnEnd, s.loudAt) && !s.owesEndLocked():
+		s.quietTurn = true
 	}
+}
+
+// loudTurnLocked has the end of the turn at hand at seq ask for the user.
+func (s *Session) loudTurnLocked(seq int64) {
+	if seq > s.lastTurnEnd {
+		s.quietTurn, s.loudAt = false, max(s.loudAt, seq)
+	}
+}
+
+// owesEndLocked reports whether the end of a turn that is not quiet is yet
+// to be shown: the turn goes on, or it ended and is held, or waits for its
+// subagents. A prompt taken meanwhile ends together with it.
+func (s *Session) owesEndLocked() bool {
+	return !s.quietTurn && protocol.AtWork(s.pub.status) &&
+		(!protocol.AtWork(s.status) || s.loudAt > s.lastTurnEnd)
 }
 
 // ReportConversationStart is ReportStatus of AgentIdle from a report that
@@ -1024,9 +1044,7 @@ func (s *Session) EndUntold() bool {
 func (s *Session) ReportToolDone(seq int64) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	if seq > s.lastTurnEnd {
-		s.quietTurn = false
-	}
+	s.loudTurnLocked(seq)
 	if s.status == protocol.AgentIdle || s.status == protocol.AgentDone {
 		return false
 	}

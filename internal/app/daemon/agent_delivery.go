@@ -2,11 +2,8 @@ package daemon
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
-
-	"github.com/ironpark/ggrep/regexp"
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -178,35 +175,46 @@ func (d *Daemon) agentPrompt(messages []agentMessage) string {
 	return b.String()
 }
 
-// promptHeader matches the head agentPrompt gives a message.
-var promptHeader = regexp.MustCompile(`(?m)^\[Mako [a-z ]+ ([0-9]+)`)
-
 // unaskedMessages reports whether prompt, given to session id, is messages
-// other agents sent it of their own accord, and nothing else: not the
-// user's, a plugin's or Mako's, nor from an agent it started or wrote to,
-// whose word the user may be waiting on through it.
+// other agents sent it of their own accord, as agentPrompt has them, and
+// nothing else.
 func (d *Daemon) unaskedMessages(id, prompt string) bool {
-	if !strings.HasPrefix(prompt, "[Mako message ") {
+	rest := strings.TrimSpace(prompt)
+	if rest == "" {
 		return false
 	}
-	messages := &d.projectAgents.messages
-	for _, head := range promptHeader.FindAllStringSubmatch(prompt, -1) {
-		n, err := strconv.ParseUint(head[1], 10, 64)
-		if err != nil {
+	for rest != "" {
+		var n uint64
+		if _, err := fmt.Sscanf(rest, "[Mako message %d from", &n); err != nil {
 			return false
 		}
-		msg, ok := messages.received(id, n)
-		if !ok || msg.Note || msg.Event || msg.From == userSender || fromPlugin(msg.From) != "" {
+		msg, ok := d.projectAgents.messages.received(id, n)
+		if !ok || !d.unasked(id, msg) {
 			return false
 		}
-		if rec, ok := d.storeSessions().Get(msg.From); ok && rec.Def.ParentID == id {
+		// Matched whole, as a message may quote another, and a user one
+		// they write about.
+		after, ok := strings.CutPrefix(rest, strings.TrimSpace(d.agentPrompt([]agentMessage{msg})))
+		if !ok {
 			return false
 		}
-		if _, ok := d.projectAgents.remoteChild(msg.From); ok || messages.sentSince(id, msg.From, time.Time{}) {
-			return false
-		}
+		rest = strings.TrimSpace(after)
 	}
 	return true
+}
+
+// unasked reports whether msg, sent to session id, is another agent's own
+// word: not the user's, a plugin's or Mako's, nor from an agent id started or
+// wrote to, whose word the user may be waiting on through it.
+func (d *Daemon) unasked(id string, msg agentMessage) bool {
+	if msg.Note || msg.Event || msg.From == userSender || fromPlugin(msg.From) != "" {
+		return false
+	}
+	if rec, ok := d.storeSessions().Get(msg.From); ok && rec.Def.ParentID == id {
+		return false
+	}
+	_, child := d.projectAgents.remoteChild(msg.From)
+	return !child && !d.projectAgents.messages.sentSince(id, msg.From, time.Time{})
 }
 
 // typable is text without the control characters that would act as keys
