@@ -619,6 +619,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 // terminal, whether the daemon says it cannot tell or its answer is lost;
 // and one the session did not take goes back to its card.
 func TestInboxQuickReplyIsNeverTypedTwice(t *testing.T) {
+	useEnglish(t)
 	for _, c := range []struct {
 		name     string
 		revision int64 // the daemon's: with session hosts, or before them

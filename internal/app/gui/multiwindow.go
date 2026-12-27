@@ -1634,6 +1634,7 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		signal.Set(m.Proj.AddOwner, "")
 	}
 	if signal.Peek(m.settings.SSH.Owner) == spaceID {
+		m.settings.SSH.leave()
 		m.settings.SSH.onSaved = nil
 		m.settings.SSH.onClose = nil
 		signal.Set(m.settings.SSH.Open, false)
