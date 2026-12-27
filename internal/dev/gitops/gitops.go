@@ -94,7 +94,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 			continue
 		}
 		full := filepath.Join(out.GetRoot(), filepath.FromSlash(f.GetPath()))
-		info, err := os.Stat(full)
+		info, err := os.Lstat(full) // a link is a file of its own, whatever it points to
 		curOK := err == nil && !info.IsDir()
 		if f.GetStatus() == protocol.GitAdded && !curOK {
 			continue // added to the index and gone from the disk: nothing to show

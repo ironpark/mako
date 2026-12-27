@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -290,6 +291,36 @@ func TestStatusAndDiffRejectCraftedGitPointers(t *testing.T) {
 				t.Fatalf("Diff(%s) accepted crafted .git: %+v", name, d)
 			}
 		})
+	}
+}
+
+// A new link is a change, whatever it points to: a file, a folder or nothing;
+// its one line is the path it holds.
+func TestStatusListsNewLinks(t *testing.T) {
+	root, _ := cliRepo(t)
+	write(t, root, "dir/file.txt", "one\ntwo\n")
+	for name, target := range map[string]string{"tofile": "dir/file.txt", "todir": "dir", "tonothing": "gone"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	st, err := Status(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, f := range st.GetFiles() {
+		if f.GetStatus() != protocol.GitAdded || f.GetBinary() {
+			t.Errorf("%v", f)
+		}
+		got[f.GetPath()] = f.GetAdded()
+	}
+	if want := (map[string]int64{"dir/file.txt": 2, "tofile": 1, "todir": 1, "tonothing": 1}); !maps.Equal(got, want) {
+		t.Errorf("lines added: %v, want %v", got, want)
+	}
+	d, err := Diff(root, "todir", "")
+	if err != nil || len(d.GetLines()) != 2 || d.GetLines()[1].GetText() != "dir" {
+		t.Errorf("diff %v, %v", d.GetLines(), err)
 	}
 }
 
