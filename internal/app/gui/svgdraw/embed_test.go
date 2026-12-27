@@ -58,6 +58,48 @@ func TestAnEmbedIsDrawnAsScaledWhole(t *testing.T) {
 	}
 }
 
+// An embed lands where its SVG says, at the scale the SVG is drawn at: Scale,
+// or less for one too large for that.
+func TestAnEmbedLandsWhereItsSVGSays(t *testing.T) {
+	var b bytes.Buffer
+	red := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	xdraw.Draw(red, red.Rect, image.NewUniform(color.RGBA{R: 255, A: 255}), image.Point{}, xdraw.Src)
+	if err := png.Encode(&b, red); err != nil {
+		t.Fatal(err)
+	}
+	inner := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#f00"/></svg>`
+	for _, href := range []string{
+		"image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes()),
+		"image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(inner)),
+	} {
+		for _, c := range []struct{ box, pixels, slack int }{
+			{100, 100 * Scale, 0},
+			{4000, 4096, 1}, // where its edges fall within a pixel
+		} {
+			// From its corner at 1/2, 1/4 of the box, a fifth of it wide and
+			// high, the view box starting at -box, box.
+			n := c.box
+			p, ok := Draw(fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="%d %d %d %d"><image x="%d" y="%d" width="%d" height="%d" href="data:%s"/></svg>`,
+				-n, n, n, n, -n+n/2, n+n/4, n/5, n/5, href))
+			if !ok || p.Pixels.Rect != image.Rect(0, 0, c.pixels, c.pixels) {
+				t.Fatalf("box %d: drawn %v, %v", n, ok, p.Pixels.Rect)
+			}
+			got := image.Rectangle{}
+			for y := range c.pixels {
+				for x := range c.pixels {
+					if p.Pixels.RGBAAt(x, y).A > 127 {
+						got = got.Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			px := func(percent int) int { return (c.pixels*percent + 50) / 100 }
+			if want := image.Rect(px(50), px(25), px(70), px(45)); !got.In(want.Inset(-c.slack)) || !want.Inset(c.slack).In(got) {
+				t.Errorf("box %d, %.13s: drawn at %v, want %v", n, href, got, want)
+			}
+		}
+	}
+}
+
 // An embed made far larger than the SVG shows takes memory for what shows.
 func TestAnEmbedTakesMemoryForWhatShows(t *testing.T) {
 	var b bytes.Buffer
