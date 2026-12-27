@@ -1185,8 +1185,10 @@ const snapshotChunk = 256 << 10
 // front-end feeds to its terminal like live output.
 func sendSnapshot(w attachWire, snap *protocol.Snapshot) error {
 	text := snap.GetText()
-	snap.Text = ""
-	if err := w.snapshot(snap); err != nil {
+	// A copy: an exited session gives everyone who attaches the one it kept.
+	head := shallow(snap)
+	head.Text = ""
+	if err := w.snapshot(head); err != nil {
 		return err
 	}
 	for len(text) > 0 {
