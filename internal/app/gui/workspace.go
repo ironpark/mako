@@ -77,8 +77,8 @@ type workspaceFile struct {
 // as the others' are.
 const allSpaceID = "all"
 
-// A space keeps tabs and panes for each project, the one shown following
-// the project last picked in the sidebar, or the session last picked;
+// A space keeps tabs and panes for each project, and for each folder of one
+// of several (foldertabs.go), the one shown following the project last picked in the sidebar, or the session last picked;
 // those of a space before any project was picked are its own.
 
 // layoutKey is what a set of tabs and panes is kept by: its space's ID, and
@@ -88,8 +88,8 @@ func layoutKey(spaceID, context string) string { return spaceID + "|" + context 
 // keySpace is the space a layout key is in.
 func keySpace(key string) string { s, _, _ := strings.Cut(key, "|"); return s }
 
-// projectContext is the set of tabs a project section is kept by in a
-// space.
+// projectContext is the set of tabs a project section of one folder is kept
+// by in a space; see scopeKey.context.
 func projectContext(section string) string { return "project:" + section }
 
 // fits reports whether context is a project's, as a space keeps tabs by;
@@ -164,6 +164,7 @@ func setupWorkspace(m *model) {
 	moveOldSpaces(m)
 	m.pickScopes(f.Scopes)
 	m.migrateProjectKeys()
+	m.splitFolders()
 	m.showLayout(m.shownKey())
 	// Another space shows its own, and the sidebar follows its active tab.
 	shown := ggui.Derived(func(read ggui.Read) string { p := m.spaces(); return p.spaceID(p.Space) })
@@ -172,6 +173,7 @@ func setupWorkspace(m *model) {
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	signal.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
+		m.splitFolders() // of tabs whose sessions were not known
 		m.noteAgents()
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
@@ -191,8 +193,8 @@ func (m *model) pickScopes(saved map[string]scopeKey) {
 	if saved == nil {
 		saved = map[string]scopeKey{}
 		for space, context := range m.ws.contexts {
-			if section, ok := strings.CutPrefix(context, "project:"); ok {
-				saved[space] = scopeKey{Section: section}
+			if k, ok := contextScope(context); ok {
+				saved[space] = scopeKey{Section: k.Section}
 			}
 		}
 	}
@@ -255,15 +257,17 @@ func keyedLayouts(layouts map[string]*layoutNode) map[string]*layoutNode {
 // showContext shows, in the space shown, the tabs and panes of the project
 // of session s.
 func (m *model) showContext(s *protocol.SessionInfo) {
-	m.showProjectTabs(sectionID(m.projectsNow(), s))
+	m.showProjectTabs(sessionScope(m.projectsNow(), s))
 }
 
-// showProjectTabs shows, in the space shown, the tabs and panes of the
-// project section with ID section.
-func (m *model) showProjectTabs(section string) {
+// showProjectTabs shows, in the space shown, the tabs and panes of scope k,
+// which it returns: of a project of several folders, one of them (folderShown).
+func (m *model) showProjectTabs(k scopeKey) scopeKey {
 	id := m.spacesNow().spaceID(m.spacesNow().Space)
-	m.ws.contexts[id] = projectContext(section)
+	k = m.folderShown(id, k)
+	m.ws.contexts[id] = k.context()
 	m.showLayout(layoutKey(id, m.ws.contexts[id]))
+	return k
 }
 
 // takeLayout takes key's panes out of those put by, or one empty pane for
@@ -318,8 +322,11 @@ func isSSHWorkspaceKey(key string) bool {
 		return true
 	}
 	if _, ctx, ok := strings.Cut(key, "|"); ok {
-		if sec, ok := strings.CutPrefix(ctx, "project:"); ok {
-			key = sec
+		if k, ok := contextScope(ctx); ok {
+			if k.Root != "" && isSSHWorkspaceKey(k.Root) {
+				return true
+			}
+			key = k.Section
 		}
 	}
 	key = strings.TrimPrefix(key, "free:")
@@ -713,6 +720,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 	m.ws.applied = view
 	m.showDoc(doc)
 	m.ws.base = m.docNow()
+	m.splitFolders() // an edit of the window's
 	m.writeWorkspace()
 }
 
@@ -765,11 +773,12 @@ func (m *model) spaceWindowForKey(key string) *spaceWindowState {
 // tabs, and files with unsaved edits) and each pane's active tab selection
 // when that tab is still present. UI goroutine.
 func (m *model) showDoc(doc workspaceDoc) {
+	prevSpaces := signal.Peek(m.Spaces)
+	signal.Set(m.Spaces, m.preserveLocalSSHSpaceEntries(doc.spaceList, prevSpaces))
+	m.followFolders(prevSpaces.Projects, nil)
 	shownKey, shown := m.ws.layoutKey, m.layout.peekTree().clone()
 	prevFocus := m.layout.peekFocusGroup()
 	prevLayouts := m.ws.layouts
-	prevSpaces := signal.Peek(m.Spaces)
-	signal.Set(m.Spaces, m.preserveLocalSSHSpaceEntries(doc.spaceList, prevSpaces))
 	m.ws.layouts = keyedLayouts(doc.Layouts)
 	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
@@ -1115,11 +1124,11 @@ func (m *model) followSections() {
 	kept := signal.Peek(m.Prefs).Projects
 	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), kept, l.Projects, l.Names)
 	for space, ctx := range m.ws.contexts {
-		section, ok := strings.CutPrefix(ctx, "project:")
+		k, ok := contextScope(ctx)
 		if !ok {
 			continue
 		}
-		if to := sectionNow(section, groups, l.Projects, kept); to != section {
+		if to := sectionNow(k.Section, groups, l.Projects, kept); to != k.Section {
 			m.ws.contexts[space] = ""
 			if to != "" {
 				m.ws.contexts[space] = projectContext(to)
@@ -1128,8 +1137,9 @@ func (m *model) followSections() {
 	}
 	// A pick of a section gone lists every agent, and is kept for when its
 	// sessions are back.
-	m.chrome.moveScopes(func(section string) string {
-		return cmp.Or(sectionNow(section, groups, l.Projects, kept), section)
+	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+		k.Section = cmp.Or(sectionNow(k.Section, groups, l.Projects, kept), k.Section)
+		return k
 	})
 }
 

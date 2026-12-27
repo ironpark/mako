@@ -401,14 +401,15 @@ func TestContextsFollowTheirSections(t *testing.T) {
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/api"}}},
 		{Locations: []fileRoot{{Node: "n1", Path: "/src/web"}}},
 	}}
+	api := scopeKey{Section: "pj", Root: rootKey(merged.Roots[0])}
 	doc := workspaceDoc{
 		Projects: []project{merged}, Spaces: []space{{ID: "w1", Name: "work"}},
 		Layouts: map[string]*layoutNode{
-			layoutKey(allSpaceID, projectContext("pj")): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+			layoutKey(allSpaceID, api.context()): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
 		},
 	}
 	m.takeWorkspace(&protocol.Workspace{State: stateOf(t, doc)})
-	if got := m.ws.contexts[allSpaceID]; got != projectContext("pj") {
+	if got := m.ws.contexts[allSpaceID]; got != api.context() {
 		t.Fatalf("the context followed to %q", got)
 	}
 	if got := m.chrome.scopeOf(allSpaceID); got != (scopeKey{Section: "pj"}) {

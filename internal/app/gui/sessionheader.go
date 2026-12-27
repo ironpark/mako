@@ -3,7 +3,6 @@ package gui
 import (
 	"maps"
 	"strconv"
-	"strings"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -15,7 +14,7 @@ import (
 )
 
 // What the workspace's header says of the session it shows: a tile lit
-// while its agent is at a turn, its title, what runs it, how many of the
+// while its agent is at a turn, its title, how many of the
 // agents it spawned wait on the user, its branch, and what its work tree
 // has changed.
 
@@ -32,20 +31,11 @@ func sessionLiveTile(m *model, id string) ggui.Widget {
 	})
 }
 
-// sessionRunsWith is what runs session s: its agent, and the model and
-// effort its latest reply says, as "claude · opus-5 · high".
-func sessionRunsWith(m *model, s *protocol.SessionInfo) ggui.Widget {
-	state := m.chatState(s.GetId())
-	return ggui.Reactive(func() ggui.Widget {
-		u := signal.Get(state.result).Chat.GetUsage()
-		var parts []string
-		for _, p := range []string{s.GetAgent(), u.GetModel(), u.GetEffort()} {
-			if p != "" {
-				parts = append(parts, p)
-			}
-		}
-		return muted(widget.Text(strings.Join(parts, " · ")).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis())
-	})
+// sessionHeading is title, the session s's, with where it runs in a tooltip:
+// the pane under it already names its node, and what it runs with.
+func sessionHeading(m *model, s *protocol.SessionInfo, title string) ggui.Widget {
+	where := nodeName(m.sessions.nodes(), s.GetNodeId()) + " · " + prettyPath(s.GetProject())
+	return ui.Tooltip(widget.Text(title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis(), title+"\n"+where)
 }
 
 // teamAsks is how many of the agents session id spawned wait on the

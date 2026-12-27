@@ -619,13 +619,14 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 		}
 		return l
 	})
-	m.moveContexts(moved)
+	m.moveContexts(before.Projects, moved)
 	m.settleSections(slices.Collect(maps.Values(moved))...)
 	after := signal.Peek(m.Spaces).Spaces
 	if notice == "" || m.toaster == nil {
 		return
 	}
 	m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), func(turn ggui.UI) {
+		undone := m.projectsNow()
 		turn.Update(m.Spaces, func(now spaceList) spaceList {
 			// The projects, names and spaces' projects as they were; the
 			// rest as it is now.
@@ -643,7 +644,7 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 		for from, to := range moved {
 			back[to] = from
 		}
-		m.moveContexts(back)
+		m.moveContexts(undone, back)
 	}))
 }
 
@@ -882,38 +883,53 @@ func (m *model) dropProjects(groups ...sessionGroup) (restore func() bool) {
 	}
 }
 
-// moveContexts gives the tabs and panes a space kept for each section in
-// moved to the one it maps to, where that one kept none, and shows the new
-// one's where the old one's showed; the pins move as well.
-func (m *model) moveContexts(moved map[string]string) {
+// moveContexts has the tabs and panes the spaces kept for each folder follow
+// it, now that the projects before changed (followFolders), and those of each
+// section in moved go to the one it maps to; the pins move as well.
+func (m *model) moveContexts(before []project, moved map[string]string) {
 	m.movePins(moved)
-	contexts := map[string]string{}
-	for from, to := range moved {
-		if from != to {
-			contexts["project:"+from] = "project:" + to
-		}
-	}
-	if len(contexts) == 0 {
-		return
-	}
-	m.rekeyContexts(contexts)
+	m.followFolders(before, moved)
+	m.splitFolders()
 	m.workspaceChanged()
 }
 
 // rekeyContexts moves the tabs and panes the spaces kept under each layout
-// context in moved to the context it maps to, where that one has none, and
-// the spaces showing or picking the one to the other. The panes shown move too, or
-// give way to the new context's own.
+// context in moved to the context it maps to, beside those that one has, and
+// the spaces and windows showing the one to the other. One may move to where
+// another moves from.
 func (m *model) rekeyContexts(moved map[string]string) {
-	for key, root := range maps.Clone(m.ws.layouts) {
+	dest := func(key string) (string, bool) {
 		space, ctx, _ := strings.Cut(key, "|")
 		to, ok := moved[ctx]
-		if !ok {
-			continue
+		return layoutKey(space, to), ok
+	}
+	type move struct {
+		to   string
+		root *layoutNode
+	}
+	var moves []move
+	for _, key := range slices.Sorted(maps.Keys(m.ws.layouts)) {
+		if to, ok := dest(key); ok {
+			if key != m.ws.layoutKey { // whose panes are the window's
+				moves = append(moves, move{to, m.ws.layouts[key]})
+			}
+			delete(m.ws.layouts, key)
 		}
-		delete(m.ws.layouts, key)
-		if _, taken := m.ws.layouts[layoutKey(space, to)]; !taken && m.ws.layoutKey != layoutKey(space, to) {
-			m.ws.layouts[layoutKey(space, to)] = root
+	}
+	if to, ok := dest(m.ws.layoutKey); ok && m.ws.layoutKey != "" {
+		if root := m.ws.layouts[to]; root != nil {
+			moves = append(moves, move{to, root})
+			delete(m.ws.layouts, to)
+		}
+		was := m.ws.layoutKey
+		m.ws.layoutKey = to
+		m.rekeyTabEases(was, to)
+	}
+	for _, mv := range moves {
+		if m.ws.layouts[mv.to] == nil && mv.to != m.ws.layoutKey {
+			m.ws.layouts[mv.to] = mv.root
+		} else {
+			m.giveTabs(mv.to, mv.root, func(string) bool { return true })
 		}
 	}
 	for space, ctx := range m.ws.contexts {
@@ -921,26 +937,14 @@ func (m *model) rekeyContexts(moved map[string]string) {
 			m.ws.contexts[space] = to
 		}
 	}
-	m.chrome.moveScopes(func(section string) string {
-		if to, ok := moved[projectContext(section)]; ok {
-			return strings.TrimPrefix(to, "project:")
+	for _, sw := range m.layout.spaceWindows {
+		if sw == nil {
+			continue
 		}
-		return section
-	})
-	if space, ctx, _ := strings.Cut(m.ws.layoutKey, "|"); m.ws.layoutKey != "" {
-		if to, ok := moved[ctx]; ok {
-			nextKey := layoutKey(space, to)
-			if _, own := m.ws.layouts[nextKey]; own {
-				m.showLayout(nextKey)
-				delete(m.ws.layouts, layoutKey(space, ctx))
-			} else {
-				oldKey := m.ws.layoutKey
-				m.ws.layoutKey = nextKey
-				m.rekeyTabEases(oldKey, nextKey)
-			}
+		if to, ok := moved[signal.Peek(sw.context)]; ok {
+			signal.Set(sw.context, to)
 		}
 	}
-	m.forgetClosedTabs() // the tabs of panes given way
 }
 
 // joinClones adds the new clones of the projects' repositories to their
@@ -985,6 +989,8 @@ func (m *model) joinClones(sessions []*protocol.SessionInfo) {
 		}
 	}
 	apply := func(edits ...edit) {
+		before := m.projectsNow()
+		defer func() { m.followFolders(before, nil) }() // a folder is keyed by its repository
 		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			for _, e := range edits {
 				i := projectByID(l.Projects, e.id)
@@ -1028,6 +1034,10 @@ func (m *model) migrateProjectKeys() {
 		return
 	}
 	m.movePins(sections)
+	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+		k.Section = cmp.Or(sections[k.Section], k.Section)
+		return k
+	})
 	m.rekeyContexts(moved)
 }
 

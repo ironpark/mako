@@ -305,7 +305,7 @@ func (m *model) moveSessionTab(s *protocol.SessionInfo, from, to string) {
 	if len(held) == 0 {
 		return
 	}
-	m.addTabTo(layoutKey(to, projectContext(sectionID(set.Projects, s))), id)
+	m.addTabTo(layoutKey(to, sessionScope(set.Projects, s).context()), id)
 	m.removeTabFrom(id, held)
 }
 
@@ -416,7 +416,7 @@ func (m *model) showOpened(o origin, info *protocol.SessionInfo) {
 	case at != allSpace && o.window == "" && shown == o.shown:
 		m.setSpace(at)
 	default:
-		space, context := set.spaceID(at), projectContext(sectionID(set.Projects, info))
+		space, context := set.spaceID(at), sessionScope(set.Projects, info).context()
 		m.ws.contexts[space] = context
 		m.activateTabInKey(layoutKey(space, context), 0, id)
 		return

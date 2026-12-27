@@ -18,7 +18,10 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// A pane's tabs are kept together by project: a session's tab is of the
+// A space keeps the tabs of each project, and of each folder of a project of
+// several, apart (foldertabs.go), but one of no project yet picked, or a file
+// of another, brings several together. A pane's are then kept together by
+// project: a session's tab is of the
 // project section the sidebar lists it in, and a file's or a diff's of
 // the section holding the file, or the diff's repository; of a project of
 // several folders, merged from several, each folder counts as a project
@@ -239,21 +242,6 @@ func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[str
 func manyProjects(tabs []string, projects map[string]tabProject) bool {
 	for _, id := range tabs {
 		if projects[id].Key != projects[tabs[0]].Key {
-			return true
-		}
-	}
-	return false
-}
-
-// showProjectChips reports whether a pane's tab bar should display project
-// chips: whenever tabs span multiple projects, or any tab belongs to a
-// sub-project (a folder root of a multi-root project).
-func showProjectChips(tabs []string, projects map[string]tabProject) bool {
-	if manyProjects(tabs, projects) {
-		return true
-	}
-	for _, id := range tabs {
-		if projects[id].Root {
 			return true
 		}
 	}

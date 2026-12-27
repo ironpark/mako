@@ -134,7 +134,7 @@ func (m *model) scopeIn(i int) scopeKey {
 }
 
 // pickScope scopes the agents to k in the space shown, and shows the
-// tabs of its project; picking the scope shown again shows every agent of
+// tabs of its project, or of its folder; picking the scope shown again shows every agent of
 // the space.
 func (m *model) pickScope(k scopeKey) {
 	p := m.spacesNow()
@@ -154,8 +154,7 @@ func (m *model) setScope(k scopeKey) {
 		p := m.spacesNow()
 		m.chrome.setScope(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
 		if k.Section != "" {
-			m.showProjectTabs(k.Section)
-			m.activateScopedSession(k)
+			m.activateScopedSession(m.showProjectTabs(k))
 		}
 	}, func() scopeSync {
 		p := m.spacesNow()

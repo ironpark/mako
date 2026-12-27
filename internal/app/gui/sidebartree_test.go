@@ -167,7 +167,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 	}
 
 	// Open a /w/mako session tab in the project's pane, then scope to empty #ggui.
-	m.showProjectTabs("xxgg")
+	m.showProjectTabs(scopeKey{Section: "xxgg"})
 	m.editLayout(func(root *layoutNode) int {
 		g := root.groups()[0]
 		g.Tabs = []string{makoSession}

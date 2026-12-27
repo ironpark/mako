@@ -1675,7 +1675,8 @@ func (m *model) spaceWindowSetScope(sw *spaceWindowState, k scopeKey) {
 	}
 	m.noteSpaceWindowScope(sw, k)
 	if k.Section != "" {
-		ctx := projectContext(k.Section)
+		k = m.folderShown(sw.spaceID, k)
+		ctx := k.context()
 		signal.Set(sw.context, ctx)
 		m.ws.contexts[sw.spaceID] = ctx
 		key := sw.peekLayoutKey()
@@ -1752,8 +1753,7 @@ func (m *model) spaceWindowSelectSession(sw *spaceWindowState, id string) {
 		signal.Set(sw.sidebarPage, "")
 	}
 	if s, ok := m.session(id); ok {
-		sec := sectionID(m.projectsNow(), s)
-		ctx := projectContext(sec)
+		ctx := sessionScope(m.projectsNow(), s).context()
 		signal.Set(sw.context, ctx)
 		m.ws.contexts[sw.spaceID] = ctx
 	} else if ctx, ok := m.launchContext(sw.spaceID, id); ok {
@@ -2196,11 +2196,9 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 		}
 		if s, ok := sessionIn(m.sessions.list(), id); ok {
-			host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 			sid := s.GetId()
 			row := []ggui.Widget{
-				widget.Shrinkable(ui.OverflowTooltip(widget.Text(m.sessionPlace(s)).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
-				widget.Shrinkable(whereCrumb(host, path)),
+				widget.Shrinkable(sessionHeading(m, s, m.sessionPlace(s))),
 			}
 			if chip := worktreeSetupChip(s); chip != nil {
 				row = append(row, chip)

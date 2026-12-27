@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -37,7 +38,7 @@ func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, w whereabouts)
 		return ""
 	}
 	at := w.of(s)
-	ctx := projectContext(sec)
+	ctx := sessionScope(set.Projects, s).context()
 	if set.Space == allSpace && len(set.Spaces) > 0 {
 		allKey := layoutKey(allSpaceID, ctx)
 		if m.ws.layoutKey == allKey || m.ws.layouts[allKey] != nil {
@@ -122,6 +123,9 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 			// after the target project layout was last edited, or when that
 			// project has never had a layout entry (nor detach tombstone) yet.
 			entry := m.ws.state.GetLayouts()[key]
+			if whole, _, ok := strings.Cut(key, folderMark); ok && entry == nil {
+				entry = m.ws.state.GetLayouts()[whole] // its folders' tabs together, until lately
+			}
 			if entry == nil {
 				adopt = true
 			} else if clockMs := entry.GetClock().GetWallTime(); clockMs > 0 {

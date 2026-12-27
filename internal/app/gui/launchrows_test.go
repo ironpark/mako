@@ -32,7 +32,7 @@ func TestNewSessionsAreListedUnderTheAgents(t *testing.T) {
 	press("cmd+1", "ant000000")
 	m.openNew("n1", "/w/app")
 	first := m.layout.peekActiveTab()
-	m.showProjectTabs("elsewhere")
+	m.showProjectTabs(scopeKey{Section: "elsewhere"})
 	m.newLaunch(newSession{NodeID: "n1", Project: "/w/other"})
 	second := m.layout.peekActiveTab()
 	m.setScope(scopeKey{})

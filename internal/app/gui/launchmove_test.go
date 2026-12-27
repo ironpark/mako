@@ -272,7 +272,7 @@ func TestNewSessionDraggedToPaneHasOneTab(t *testing.T) {
 		m := newShortcutsTestModel(t)
 		signal.Set(m.sessions.Sessions, slotSessions("ant"))
 		newShortcutsProbe(t, m)
-		m.showProjectTabs("elsewhere")
+		m.showProjectTabs(scopeKey{Section: "elsewhere"})
 		id, _ := m.newLaunch(newSession{NodeID: "n1", Project: "/w/other"})
 		m.selectSession("ant000000")
 		m.splitTab(id, m.layout.peekFocusGroup(), edge)
