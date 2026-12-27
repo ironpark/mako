@@ -19,6 +19,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // daemonApp is the window with a daemon of its own, for what goes through
@@ -334,5 +336,39 @@ func TestTransferWindowProgressUploadAndDownload(t *testing.T) {
 	mu.Unlock()
 	if lastFail.state != ggui.ProgressNone || lastFail.value != 0 {
 		t.Fatalf("cancelled upload did not clear progress: last=%+v", lastFail)
+	}
+}
+
+// readPieces must fail rather than return a silently truncated file if the
+// remote side returns an empty piece while reporting Truncated=true.
+func TestReadPiecesRejectsEmptyTruncatedPiece(t *testing.T) {
+	calls := 0
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeReadFile {
+			return false
+		}
+		calls++
+		if calls == 1 {
+			return s.Send(protocol.TypeFile, env.GetId(), &protocol.File{
+				Path: "/tmp/big.bin", Size: 8000, Data: []byte("abcd"), Truncated: true,
+			}) == nil
+		}
+		return s.Send(protocol.TypeFile, env.GetId(), &protocol.File{
+			Path: "/tmp/big.bin", Size: 8000, Data: nil, Truncated: true,
+		}) == nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := m.link.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	err = readPieces(ctx, c, "", "/tmp/big.bin", func(_ int64, p []byte) error {
+		got = append(got, p...)
+		return nil
+	})
+	if err != io.ErrUnexpectedEOF {
+		t.Fatalf("readPieces err = %v, want %v (got %q)", err, io.ErrUnexpectedEOF, got)
 	}
 }

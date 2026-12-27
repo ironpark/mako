@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -429,6 +430,9 @@ func readPieces(ctx context.Context, c *client.Client, node, from string, got fu
 			return err
 		}
 		if len(piece.GetData()) == 0 {
+			if piece.GetTruncated() {
+				return io.ErrUnexpectedEOF
+			}
 			return nil
 		}
 		if err := got(off, piece.GetData()); err != nil {

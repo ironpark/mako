@@ -196,12 +196,28 @@ fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME
 	if req.GetRaw() || req.GetImage() {
 		readCount = limit
 	}
-	// tail seeks to the offset in a regular file. The pipeline's status is
-	// head's, so an unreadable file is told of before it.
-	readScript := fmt.Sprintf(`_p=%s
+	// Open the file as stdin so unreadable/missing files always fail, seek in
+	// place with dd count=0 (which lseeks regular files without copying bytes
+	// and handles >4 GiB offsets on macOS, GNU, and BusyBox), and let head own
+	// both the payload and the exit status without a pipeline masking errors.
+	var readScript string
+	switch {
+	case offset >= size:
+		readScript = fmt.Sprintf(`_p=%s
 %s
-if [ ! -r "$_p" ]; then echo "cannot read: $_p" >&2; exit 1; fi
-tail -c +%d "$_p" | head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset+1, readCount)
+exec <"$_p" || exit 1`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
+	case offset > 0:
+		readScript = fmt.Sprintf(`_p=%s
+%s
+exec <"$_p" || exit 1
+dd bs=1 skip=%d count=0 2>/dev/null || exit 1
+head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset, readCount)
+	default:
+		readScript = fmt.Sprintf(`_p=%s
+%s
+exec <"$_p" || exit 1
+head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), readCount)
+	}
 
 	data, err := sshremote.RunSSH(ctx, h, controlPath, readScript)
 	if err != nil {

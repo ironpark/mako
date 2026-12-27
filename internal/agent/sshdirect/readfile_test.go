@@ -65,11 +65,38 @@ func TestReadFileUnreadable(t *testing.T) {
 	if err := os.WriteFile(path, []byte("secret"), 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, offset := range []int64{0, 2} {
+	for _, offset := range []int64{0, 2, 100} {
 		_, err := ReadFile(context.Background(), config.SSHHost{ID: "h", Host: "fake.local"}, "", "",
 			&protocol.ReadFile{Path: path, Offset: offset, Raw: true})
 		if err == nil {
 			t.Errorf("reading an unreadable file at %d succeeded", offset)
+		}
+	}
+}
+
+func TestReadFilePropagatesReadError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	useFakeSSH(t)
+	// Shadow head in PATH with one that fails with exit 1 to verify that a
+	// failing reader is never masked as empty EOF.
+	binDir := t.TempDir()
+	failHead := filepath.Join(binDir, "head")
+	if err := os.WriteFile(failHead, []byte("#!/bin/sh\necho 'simulated I/O error' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	path := filepath.Join(t.TempDir(), "data.bin")
+	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int64{0, 4} {
+		_, err := ReadFile(context.Background(), config.SSHHost{ID: "h", Host: "fake.local"}, "", "",
+			&protocol.ReadFile{Path: path, Offset: offset, Max: 4, Raw: true})
+		if err == nil {
+			t.Errorf("offset %d: expected read error when head fails, got nil", offset)
 		}
 	}
 }
