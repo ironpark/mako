@@ -2,6 +2,7 @@ package bridgehost
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,5 +60,41 @@ func TestToProtoModelsAndNewUUID(t *testing.T) {
 	u1, u2 := NewUUID(), NewUUID()
 	if u1 == u2 || len(u1) != 36 || strings.Count(u1, "-") != 4 {
 		t.Fatalf("NewUUID produced invalid/duplicate UUIDs: %q vs %q", u1, u2)
+	}
+}
+
+func FuzzLastNonEmptyLine(f *testing.F) {
+	for _, s := range []string{"", " \n\t\n", "one\ntwo", "one\n  two \r\n\n \n", "one\n" + strings.Repeat("가", 100) + "\n", "a\n\u0085\u2028\xff\n\u00a0"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		want := ""
+		for _, line := range slices.Backward(strings.Split(s, "\n")) {
+			if want = strings.TrimSpace(line); want != "" {
+				break
+			}
+		}
+		if len(want) > 240 {
+			want = TruncateUTF8(want, 240) + "…"
+		}
+		if got := LastNonEmptyLine(s); got != want {
+			t.Fatalf("LastNonEmptyLine(%q) = %q, want %q", s, got, want)
+		}
+	})
+}
+
+// BenchmarkLastNonEmptyLine is the live line of a thought that grows by a few
+// words at a time.
+func BenchmarkLastNonEmptyLine(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		var thought strings.Builder
+		for i := range 8000 {
+			thought.WriteString("some words ")
+			if i%6 == 5 {
+				thought.WriteByte('\n')
+			}
+			LastNonEmptyLine(thought.String())
+		}
 	}
 }
