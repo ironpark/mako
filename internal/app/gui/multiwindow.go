@@ -20,7 +20,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Multi-window support:
@@ -2113,8 +2112,8 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
-		rows := agentGroupRows(m, l, listed, launches, nodes, set.Looks, nil, drags, sw.spaceID, func(sess *protocol.SessionInfo, rowKey agentRowKey) ggui.Widget {
-			sid := sess.GetId()
+		rows := agentGroupRows(m, l, listed, launches, nodes, set.Looks, nil, drags, sw.spaceID, func(sid string, rowKey agentRowKey) ggui.Widget {
+			sess, _ := m.session(sid)
 			label := sessionTitle(sess, titles[sid])
 			titleText := widget.Text(label).Size(pick(v.Compact, 13.0, 13.5)).NoWrap().Ellipsis()
 			if !v.Compact {
