@@ -88,25 +88,25 @@ func collectInboxItems(sessions []*protocol.SessionInfo, unread map[string]bool)
 	return out
 }
 
+// filter is the filter that shows items of kind k, besides all of them.
+func (k inboxKind) filter() inboxFilter {
+	switch k {
+	case inboxApproval:
+		return inboxFilterApprovals
+	case inboxUnread:
+		return inboxFilterUnread
+	}
+	return inboxFilterWaiting
+}
+
 func filterInboxItems(items []inboxItem, f inboxFilter) []inboxItem {
 	if f == inboxFilterAll {
 		return items
 	}
 	var out []inboxItem
 	for _, it := range items {
-		switch f {
-		case inboxFilterApprovals:
-			if it.Kind == inboxApproval {
-				out = append(out, it)
-			}
-		case inboxFilterWaiting:
-			if it.Kind == inboxAuthError || it.Kind == inboxProgramError || it.Kind == inboxWaiting {
-				out = append(out, it)
-			}
-		case inboxFilterUnread:
-			if it.Kind == inboxUnread {
-				out = append(out, it)
-			}
+		if it.Kind.filter() == f {
+			out = append(out, it)
 		}
 	}
 	return out
@@ -428,22 +428,15 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 		shown := filterInboxItems(allItems, curFilter)
 		batchable := batchApprovableItems(allItems)
 
-		var nApprovals, nWaiting, nUnread int
+		counts := map[inboxFilter]int{inboxFilterAll: len(allItems)}
 		for _, it := range allItems {
-			switch it.Kind {
-			case inboxApproval:
-				nApprovals++
-			case inboxAuthError, inboxWaiting:
-				nWaiting++
-			case inboxUnread:
-				nUnread++
-			}
+			counts[it.Kind.filter()]++
 		}
 
-		pill := func(f inboxFilter, label string, count int) ggui.Widget {
+		pill := func(f inboxFilter, label string) ggui.Widget {
 			on := curFilter == f
 			text := label
-			if count > 0 {
+			if count := counts[f]; count > 0 {
 				text = fmt.Sprintf("%s (%d)", label, count)
 			}
 			b := ui.Button(text, func(turn ggui.UI) { turn.Set(filter, f) }).Pad(4, 10).Radius(8)
@@ -454,10 +447,10 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 		}
 
 		toolbarLeft := widget.Row(
-			pill(inboxFilterAll, T("All"), len(allItems)),
-			pill(inboxFilterApprovals, T("Approvals"), nApprovals),
-			pill(inboxFilterWaiting, T("Waiting"), nWaiting),
-			pill(inboxFilterUnread, T("Unread"), nUnread),
+			pill(inboxFilterAll, T("All")),
+			pill(inboxFilterApprovals, T("Approvals")),
+			pill(inboxFilterWaiting, T("Waiting")),
+			pill(inboxFilterUnread, T("Unread")),
 		).Gap(6).Align(widget.AlignCenter)
 
 		var actions []ggui.Widget
@@ -466,7 +459,7 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 				m.askBatchApproveAll(allItems, sw)
 			}).Pad(4, 10).Radius(8))
 		}
-		if nUnread > 0 {
+		if counts[inboxFilterUnread] > 0 {
 			actions = append(actions, ui.Button(T("Mark unread seen"), signal.Action(m.markAllUnreadSeen)).Outline().Pad(4, 10).Radius(8))
 		}
 		toolbarRow := []ggui.Widget{toolbarLeft, widget.Spacer()}

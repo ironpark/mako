@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -689,5 +690,44 @@ func TestInboxQuickReplyIsNeverTypedTwice(t *testing.T) {
 				t.Errorf("the composer's draft is %q", got)
 			}
 		})
+	}
+}
+
+// Each of the inbox's filters counts what it lists.
+func TestInboxFiltersCountWhatTheyList(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "approval", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a", Tool: "Bash"}},
+		{Id: "auth", State: protocol.StateRunning, AuthError: &protocol.AuthError{Summary: "expired"}},
+		{Id: "failed", State: protocol.StateRunning, Status: protocol.AgentError},
+		{Id: "waiting", State: protocol.StateRunning, Status: protocol.AgentWaiting},
+		{Id: "unread", State: protocol.StateRunning, Status: protocol.AgentDone},
+	})
+	m.sessions.setUnread(map[string]bool{"unread": true})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(900, 4000))
+	defer p.Close()
+	p.Frame()
+	for _, label := range []string{"All (5)", "Approvals (1)", "Waiting (3)", "Unread (1)"} {
+		btn, ok := p.Semantics().Find(ggui.RoleButton, label)
+		if !ok {
+			t.Fatalf("no filter says %q:\n%s", label, p.Semantics().String())
+		}
+		p.Click(btn.Rect.Center())
+		p.Frame()
+		var want int
+		if _, err := fmt.Sscanf(label[strings.Index(label, "("):], "(%d)", &want); err != nil {
+			t.Fatal(err)
+		}
+		shown := 0
+		for _, b := range p.FindAll(ggui.RoleButton) {
+			if b.Label == "Open session" {
+				shown++
+			}
+		}
+		if shown != want {
+			t.Errorf("%s lists %d", label, shown)
+		}
 	}
 }
