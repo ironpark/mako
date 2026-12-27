@@ -5,8 +5,11 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
@@ -387,4 +390,57 @@ func FuzzCodexSettingsNormalization(f *testing.F) {
 			t.Fatalf("ApplyThreadMetadata PermissionMode=%q != appserver.PermissionMode=%q", u.GetPermissionMode(), pm)
 		}
 	})
+}
+
+// A thread longer than a connection takes for one message is reattached with
+// the turn it is in, and that turn can be stopped.
+func TestLongThreadReattachesAndAborts(t *testing.T) {
+	var interrupted atomic.Value
+	var mock *mockCodexWSServer
+	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+		result := map[string]any{}
+		switch method {
+		case "thread/read", "thread/resume":
+			thread := map[string]any{"id": "th-long", "status": map[string]any{"type": "active"}}
+			var p appserver.ThreadReadParams
+			_ = json.Unmarshal(params, &p)
+			if p.IncludeTurns {
+				thread["turns"] = []map[string]any{{"id": "turn-now", "status": "inProgress", "items": strings.Repeat("a", 17<<20)}}
+			}
+			result["thread"] = thread
+		case "thread/turns/list":
+			result["data"] = []map[string]any{{"id": "turn-now", "status": "inProgress"}, {"id": "turn-old", "status": "completed"}}
+		case "turn/interrupt":
+			var p appserver.TurnInterruptParams
+			_ = json.Unmarshal(params, &p)
+			interrupted.Store(p.TurnID)
+			go mock.sendNotification(t, "turn/completed", map[string]any{
+				"threadId": "th-long", "turn": map[string]any{"id": p.TurnID, "status": "interrupted"},
+			})
+		}
+		reply(map[string]any{"id": id, "result": result})
+	})
+	s, err := session.StartHeadless(session.Spec{ID: "codex-long", NodeID: "test-node", Agent: "codex", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := newTestManager()
+	meta := corewire.Metadata{Codex: &corewire.CodexMeta{Transport: "ws", Addr: mock.wsURL()}}
+	b, err := m.Reattach(t.Context(), s, &protocol.SessionInfo{ConversationId: "th-long"}, meta, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	b.mu.Lock()
+	got := b.activeTurnID
+	b.activeTurnID = "" // as when its turn/started was missed
+	b.mu.Unlock()
+	if got != "turn-now" {
+		t.Fatalf("active turn after reattach = %q", got)
+	}
+	res := m.AbortTurn(t.Context(), s, b, AbortOptions{GracePeriod: 5 * time.Second})
+	if !res.Aborted || res.ForcedRestart || interrupted.Load() != "turn-now" {
+		t.Fatalf("abort = %+v, interrupted %v", res, interrupted.Load())
+	}
 }
