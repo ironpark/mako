@@ -523,6 +523,7 @@ func (d *Daemon) onConfigReloaded() {
 	}
 	if d.syncsPlugins() {
 		d.captureLocalPluginConfig()
+		d.pluginConfigSync.applyWanted() // what came while it did not sync them
 	}
 	d.syncProjectAgentsFromReload()
 	d.changes.fire(true, true)

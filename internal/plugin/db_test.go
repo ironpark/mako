@@ -3,6 +3,9 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,69 +15,339 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+func newTestDBStore(t *testing.T, quota int) *dbStore {
+	t.Helper()
+	store := newDBStore("p", filepath.Join(t.TempDir(), "db"), quota, newSyncClock("n"), nil)
+	store.timeout = time.Minute // a busy machine's
+	t.Cleanup(store.closeAll)
+	return store
+}
+
+func mustExec(t *testing.T, s *dbStore, scope string, stmts ...string) {
+	t.Helper()
+	for _, sql := range stmts {
+		if _, err := s.exec(context.Background(), scope, sql, nil); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+}
+
 func TestDBSQLSandboxGuardrails(t *testing.T) {
-	// Read-only Query must reject DML/DDL, multi-statement, PRAGMA, ATTACH.
-	badQueries := []string{
+	ctx := context.Background()
+	store := newTestDBStore(t, defaultDBQuota)
+	if err := store.syncEnable(ctx, "", "items"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.syncPut(ctx, "", "items", "a", `{"title":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, store, "",
+		"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)", "INSERT INTO t (v) VALUES ('x')",
+		"CREATE VIRTUAL TABLE f USING fts5(v)", "INSERT INTO f VALUES ('hello')")
+	outside := filepath.Join(t.TempDir(), "out.db")
+
+	// state is all a refused statement could have changed.
+	state := func() string {
+		res, err := store.query(ctx, "", `SELECT (SELECT group_concat(type || name || coalesce(sql, '')) FROM sqlite_master),
+			(SELECT group_concat(v) FROM t), (SELECT group_concat(v) FROM f), (SELECT group_concat(table_name || row_id || doc || hlc_wall || deleted) FROM _mako_sync),
+			(SELECT group_concat(k || v) FROM _mako_sync_meta), (SELECT group_concat(name) FROM _mako_sync_tables), (SELECT count(*) FROM sqlite_temp_master)`, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.RowsJson[0]
+	}
+	before := state()
+	refused := func(kind string, run func(string) error, stmts []string) {
+		t.Helper()
+		for _, sql := range stmts {
+			if err := run(sql); err == nil {
+				t.Errorf("%s(%q) succeeded", kind, sql)
+			}
+			if now := state(); now != before {
+				t.Fatalf("%s(%q) changed the database:\n%s\n%s", kind, sql, before, now)
+			}
+		}
+		if _, err := os.Stat(outside); err == nil {
+			t.Errorf("%s wrote a file outside the plugin's", kind)
+		}
+	}
+	query := func(sql string) error { _, err := store.query(ctx, "", sql, nil); return err }
+	exec := func(sql string) error { _, err := store.exec(ctx, "", sql, nil); return err }
+	batch := func(sql string) error {
+		_, err := store.batch(ctx, "", []*hostapi.DbStatement{{Sql: "INSERT INTO t (v) VALUES ('y')"}, {Sql: sql}, {Sql: "INSERT INTO t (v) VALUES ('z')"}})
+		return err
+	}
+
+	// A query may not write, whatever it begins with.
+	refused("query", query, []string{
 		"",
-		"INSERT INTO t VALUES (1)",
+		"-- nothing",
+		"INSERT INTO t (v) VALUES ('y')",
+		"INSERT INTO t (v) VALUES ('y') RETURNING v",
+		"REPLACE INTO t VALUES (1, 'y')",
 		"DELETE FROM t",
 		"DROP TABLE t",
-		"PRAGMA user_version",
-		"ATTACH DATABASE '/tmp/evil.db' AS evil",
-		"SELECT 1; DROP TABLE t",
 		"WITH x AS (SELECT 1) DELETE FROM t",
+		"INSERT INTO f (f) VALUES ('delete-all')",
+		"PRAGMA user_version",
+		"PRAGMA writable_schema = ON",
+		"VACUUM",
+		"ATTACH DATABASE '" + outside + "' AS evil",
+		"SELECT 1; DROP TABLE t",
 		"SELECT load_extension('evil.so')",
 		"SELECT 1 /* unterminated",
-	}
-	for _, sql := range badQueries {
-		if err := checkSQL(sql, true); err == nil {
-			t.Errorf("checkSQL(%q, readOnly=true) unexpectedly succeeded", sql)
-		}
-	}
-
-	// Exec/Batch must reject ATTACH, PRAGMA, VACUUM, transactions, multi-stmt, and internal _mako_sync mutation.
-	badExecs := []string{
+		"SELECT 1\x00; DROP TABLE t",
+	})
+	both := []string{
 		"",
-		"ATTACH DATABASE '/tmp/evil.db' AS evil",
-		"DETACH DATABASE evil",
+		"ATTACH DATABASE '" + outside + "' AS evil",
+		"ATTACH DATABASE '' AS evil",
+		"DETACH DATABASE main",
 		"PRAGMA trusted_schema = ON",
-		"VACUUM",
-		"REINDEX",
+		"PRAGMA max_page_count = 1000000",
+		"VACUUM INTO '" + outside + "'",
 		"BEGIN TRANSACTION",
 		"COMMIT",
+		"ROLLBACK",
+		"SAVEPOINT s",
 		"CREATE TABLE a (id INT); CREATE TABLE b (id INT)",
+		"SELECT load_extension('x')",
+		// A database's rows as synced are mako's, by any way of naming them.
 		"DELETE FROM _mako_sync",
+		"DELETE FROM '_mako_sync'",
+		"DELETE FROM main.[_MAKO_SYNC]",
 		"INSERT INTO _mako_sync_meta (k, v) VALUES ('a', 'b')",
 		`UPDATE "_mako_sync_tables" SET name = 'x'`,
-		"SELECT load_extension('x')",
+		"UPDATE '_mako_sync' SET deleted = 1",
+		"DROP TABLE '_mako_sync'",
+		"ALTER TABLE '_mako_sync' ADD COLUMN x",
+		"ALTER TABLE '_mako_sync' RENAME TO mine",
+		"ALTER TABLE t RENAME TO '_mako_sync_mine'",
+		"CREATE TABLE '_mako_sync_mine' (x)",
+		"CREATE INDEX i ON '_mako_sync' (doc)",
+		"CREATE TRIGGER tr AFTER INSERT ON '_mako_sync' BEGIN DELETE FROM t; END",
+		"UPDATE sqlite_dbpage SET data = zeroblob(4096) WHERE pgno = 1",
+		// What is temporary is outside the quota.
+		"CREATE TEMP TABLE tt (x)",
+		"CREATE TABLE temp.tt (x)",
+		"CREATE TEMP TABLE tt AS SELECT * FROM t",
+		"CREATE TEMP VIEW tt AS SELECT 1",
+		"CREATE TEMP TRIGGER tt AFTER INSERT ON t BEGIN SELECT 1; END",
+		"CREATE VIRTUAL TABLE temp.tt USING fts5(x)",
 	}
-	for _, sql := range badExecs {
-		if err := checkSQL(sql, false); err == nil {
-			t.Errorf("checkSQL(%q, readOnly=false) unexpectedly succeeded", sql)
-		}
-	}
+	refused("exec", exec, both)
+	refused("batch", batch, append(both, "VACUUM"))
 
-	// Valid queries & statements must pass, including semicolons inside string literals.
-	goodQueries := []string{
+	// What only looks like any of those runs.
+	for _, sql := range []string{
 		"SELECT 1",
+		"VALUES (1)",
 		"SELECT 'a; DROP TABLE t' AS s",
-		"WITH cte AS (SELECT id FROM items) SELECT * FROM cte -- comment",
-		"SELECT id, json_extract(doc, '$.title') FROM cards WHERE deleted = 0;",
-	}
-	for _, sql := range goodQueries {
-		if err := checkSQL(sql, true); err != nil {
-			t.Errorf("checkSQL(%q, readOnly=true) failed: %v", sql, err)
+		"SELECT replace('a', 'a', 'b')",
+		`SELECT v AS "delete", v AS [update], 'PRAGMA' FROM t`,
+		"WITH cte AS (SELECT id FROM t) SELECT * FROM cte -- comment",
+		"SELECT id, json_extract(doc, '$.title') FROM items WHERE deleted = 0;",
+		"SELECT v FROM f WHERE f MATCH 'hello'",
+		"SELECT name FROM pragma_table_info('t')",
+		"SELECT row_id FROM _mako_sync",
+		"EXPLAIN QUERY PLAN SELECT * FROM t",
+	} {
+		if err := query(sql); err != nil {
+			t.Errorf("query(%q): %v", sql, err)
 		}
 	}
-	goodExecs := []string{
+	for _, sql := range []string{
 		"CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, body TEXT)",
 		"CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, body)",
-		"INSERT INTO notes VALUES (?, ?)",
-	}
-	for _, sql := range goodExecs {
-		if err := checkSQL(sql, false); err != nil {
-			t.Errorf("checkSQL(%q, readOnly=false) failed: %v", sql, err)
+		"INSERT INTO notes VALUES ('pragma', '_mako_sync; commit')",
+		"CREATE INDEX i ON notes (body)",
+		"ALTER TABLE notes ADD COLUMN attach",
+		"ALTER TABLE notes RENAME COLUMN attach TO detach",
+		"ALTER TABLE notes RENAME TO notes2",
+		"ALTER TABLE notes_fts RENAME TO notes_fts2",
+		"REINDEX",
+		"ANALYZE",
+		"VACUUM",
+		"DROP TABLE notes2",
+		"DROP TABLE notes_fts2",
+	} {
+		if err := exec(sql); err != nil {
+			t.Errorf("exec(%q): %v", sql, err)
 		}
+	}
+}
+
+// A statement over its time is interrupted, for which database/sql opens
+// the database anew: what bounds the plugin holds on that connection too.
+func TestDBBoundsOutliveAnInterruptedStatement(t *testing.T) {
+	ctx := context.Background()
+	store := newTestDBStore(t, defaultDBQuota)
+	mustExec(t, store, "", "CREATE TABLE t (v)")
+	store.timeout = 100 * time.Millisecond
+	const settings = "SELECT (SELECT * FROM pragma_trusted_schema), (SELECT * FROM pragma_foreign_keys), (SELECT * FROM pragma_max_page_count) <= 4096"
+	read := func() string {
+		res, err := store.query(ctx, "", settings, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.RowsJson[0]
+	}
+	if got := read(); got != "[0,1,1]" {
+		t.Fatalf("a new database: %s", got)
+	}
+	if _, err := store.query(ctx, "", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT COUNT(*) FROM c", nil); err == nil {
+		t.Fatal("an endless query ended")
+	}
+	if got := read(); got != "[0,1,1]" {
+		t.Fatalf("after an interrupted query: %s", got)
+	}
+	if _, err := store.exec(ctx, "", "CREATE TEMP TABLE tt (v)", nil); err == nil {
+		t.Fatal("after an interrupted query, the policy is gone")
+	}
+}
+
+// fillDB inserts until the store refuses for its quota.
+func fillDB(t *testing.T, s *dbStore, scope, insert string) {
+	t.Helper()
+	for range 10000 {
+		if _, err := s.exec(context.Background(), scope, insert, nil); err != nil {
+			if !strings.Contains(err.Error(), "quota") {
+				t.Fatalf("filling: %v", err)
+			}
+			return
+		}
+		if used := s.used(); used > int64(s.quota) {
+			t.Fatalf("%d bytes used, over the quota of %d", used, s.quota)
+		}
+	}
+	t.Fatal("the quota was never reached")
+}
+
+// At its quota a plugin deletes and drops what it kept, of plain, full-text
+// and synced tables, and has the space again, in that database and in its
+// others, and never holds more than the quota.
+func TestDBQuotaIsRecoveredByDeleting(t *testing.T) {
+	ctx := context.Background()
+	const quota = 512 << 10
+	big := "INSERT INTO t VALUES (hex(randomblob(4000)))"
+	words := "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 300) INSERT INTO f SELECT group_concat(hex(randomblob(3)), ' ') FROM n"
+	other := testSyncScope
+	for name, c := range map[string]struct {
+		setup []string
+		fill  string
+		free  func(*dbStore) error
+	}{
+		"delete": {nil, big, func(s *dbStore) error { _, err := s.exec(ctx, "", "DELETE FROM t", nil); return err }},
+		"drop":   {nil, big, func(s *dbStore) error { _, err := s.exec(ctx, "", "DROP TABLE t", nil); return err }},
+		"batch": {nil, big, func(s *dbStore) error {
+			_, err := s.batch(ctx, "", []*hostapi.DbStatement{{Sql: "DELETE FROM t WHERE rowid % 2"}, {Sql: "DELETE FROM t"}})
+			return err
+		}},
+		"full text": {[]string{"CREATE VIRTUAL TABLE f USING fts5(v)"}, words, func(s *dbStore) error { _, err := s.exec(ctx, "", "DELETE FROM f", nil); return err }},
+		"full text by row": {[]string{"CREATE VIRTUAL TABLE f USING fts5(v)"}, words,
+			func(s *dbStore) error {
+				for {
+					res, err := s.exec(ctx, "", "DELETE FROM f WHERE rowid = (SELECT min(rowid) FROM f)", nil)
+					if err != nil || res.GetRowsAffected() == 0 {
+						return err
+					}
+				}
+			}},
+		"vacuum": {[]string{"CREATE TABLE s (id INTEGER PRIMARY KEY, v)"}, "INSERT INTO s (v) SELECT hex(randomblob(400)) FROM (VALUES (1),(2),(3),(4),(5),(6),(7),(8))",
+			func(s *dbStore) error {
+				for _, sql := range []string{"DELETE FROM s WHERE id % 4", "VACUUM"} {
+					if _, err := s.exec(ctx, "", sql, nil); err != nil {
+						return fmt.Errorf("%s: %w", sql, err)
+					}
+				}
+				return nil
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newTestDBStore(t, quota)
+			mustExec(t, store, "", "CREATE TABLE t (v)")
+			mustExec(t, store, other, "CREATE TABLE t (v)")
+			mustExec(t, store, "", c.setup...)
+			fillDB(t, store, "", c.fill)
+			if _, err := store.exec(ctx, other, "INSERT INTO t VALUES (zeroblob(100000))", nil); err == nil {
+				t.Fatal("another database grew over the plugin's quota")
+			}
+			// Also once the daemon starts again.
+			store.closeAll()
+			if err := c.free(store); err != nil {
+				t.Fatalf("at the quota: %v", err)
+			}
+			if used := store.used(); used > quota {
+				t.Errorf("%d bytes used, over the quota of %d", used, quota)
+			}
+			mustExec(t, store, other, "INSERT INTO t VALUES (zeroblob(50000))")
+			mustExec(t, store, "", "CREATE TABLE IF NOT EXISTS t (v)")
+			fillDB(t, store, "", big)
+			if used := store.used(); used > quota || used < quota/2 {
+				t.Errorf("%d bytes used of a quota of %d filled anew", used, quota)
+			}
+		})
+	}
+}
+
+// Neither a batch nor databases without number go over the quota.
+func TestDBNoWriteGoesOverTheQuota(t *testing.T) {
+	ctx := context.Background()
+	const quota = 512 << 10
+	store := newTestDBStore(t, quota)
+	mustExec(t, store, "", "CREATE TABLE t (v)")
+	if _, err := store.batch(ctx, "", []*hostapi.DbStatement{
+		{Sql: "INSERT INTO t VALUES (zeroblob(200000))"}, {Sql: "INSERT INTO t VALUES (zeroblob(200000))"}, {Sql: "INSERT INTO t VALUES (zeroblob(200000))"},
+	}); err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Errorf("a batch over the quota: %v", err)
+	}
+	if n := countRows(t, store, "", "SELECT COUNT(*) FROM t"); n != 0 {
+		t.Errorf("%d rows are left of a batch that failed", n)
+	}
+	// Nor is a database for every scope there is.
+	var err error
+	for i := range 1000 {
+		if _, err = store.query(ctx, fmt.Sprintf("space:s%d", i), "SELECT 1", nil); err != nil {
+			break
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Errorf("databases without end: %v", err)
+	}
+	if used := store.used(); used > quota {
+		t.Errorf("%d bytes used, over the quota of %d", used, quota)
+	}
+}
+
+// A database an older mako made, which keeps the pages it frees, gives
+// them back once this one has opened it, with all it held.
+func TestDBOfAnOlderMakoGivesItsPagesBack(t *testing.T) {
+	ctx := context.Background()
+	store := newTestDBStore(t, defaultDBQuota)
+	path := filepath.Join(store.dir, dbFileName(""))
+	if err := os.MkdirAll(store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"PRAGMA journal_mode = WAL", "CREATE TABLE t (id INTEGER PRIMARY KEY, v)", "INSERT INTO t VALUES (1, 'kept')", "INSERT INTO t (v) VALUES (zeroblob(900000))"} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, store, "", "DELETE FROM t WHERE id > 1")
+	res, err := store.query(ctx, "", "SELECT v, (SELECT * FROM pragma_auto_vacuum), (SELECT * FROM pragma_page_count) < 10 FROM t", nil)
+	if err != nil || len(res.RowsJson) != 1 || res.RowsJson[0] != `["kept",1,1]` {
+		t.Fatalf("after: %v, %v", res, err)
+	}
+	store.closeAll()
+	if fi, err := os.Stat(path); err != nil || fi.Size() > 10*dbPageSize {
+		t.Fatalf("the file is of %d bytes, %v", fi.Size(), err)
 	}
 }
 

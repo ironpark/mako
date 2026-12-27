@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -37,6 +37,9 @@ import (
 // secrets-index.json: the keychains have no listing mako may trust to
 // be its own, and a plugin removed has each of its secrets removed by
 // name.
+//
+// What cannot be read is never taken for nothing kept: a vault whose files
+// do not read answers with the error, and writes nothing over them.
 
 const (
 	// maxSecret bounds a secret's value: what every system's store takes
@@ -65,10 +68,17 @@ type vault struct {
 	index   string            // secrets-index.json
 	file    string            // secrets.json
 
+	// op is held by one use of the keychain at a time, and by each change
+	// of what the vault holds. The keychain may wait for the user, who may
+	// take their time: nothing that only asks what is kept waits for op,
+	// and mu, taken after it, is never held for the keychain.
+	op sync.Mutex
+
 	mu     sync.Mutex
 	loaded bool
-	names  map[string]bool   // what the keychain holds, or the file
-	values map[string]string // read so far, or the file's whole
+	names  map[string]bool   // what the keychain holds, as the index says
+	values map[string]string // of those, the ones read so far
+	inFile map[string]string // the file's: all of them without a keychain, else those still to move into it
 }
 
 // keychainService is the service a plugin's secrets are kept under in
@@ -93,72 +103,103 @@ func newVault(m *Manager, id string) *vault {
 
 // reset forgets what was read, for a vault whose files were removed.
 func (v *vault) reset() {
+	v.op.Lock()
+	defer v.op.Unlock()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.loaded, v.names, v.values = false, nil, nil
+	v.loaded, v.names, v.values, v.inFile = false, nil, nil, nil
 }
 
-// loadLocked reads the index, or the file; and, with a keychain, moves
-// into it what a file holds from before, once.
-func (v *vault) loadLocked() {
+// readStored decodes the JSON file at path into what into points to, and
+// leaves it as it is without one. A file that is there but not read, or
+// not understood, is an error: to take it for an empty one would have the
+// next save write over what it holds.
+func readStored(path string, into any) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, into)
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	return nil
+}
+
+// locked runs fn under mu on what the vault holds, once that is read.
+func (v *vault) locked(fn func() error) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.loadLocked(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// loadLocked reads the file, and with a keychain the index, once both can
+// be read.
+func (v *vault) loadLocked() error {
 	if v.loaded {
-		return
+		return nil
 	}
+	inFile := map[string]string{}
+	if err := readStored(v.file, &inFile); err != nil {
+		return err
+	}
+	names, err := v.readIndex()
+	if err != nil {
+		return err
+	}
+	if inFile == nil { // "null"
+		inFile = map[string]string{}
+	}
+	v.names, v.values, v.inFile = names, map[string]string{}, inFile
 	v.loaded = true
-	v.names, v.values = map[string]bool{}, map[string]string{}
-	var file map[string]string
-	if b, err := os.ReadFile(v.file); err == nil {
-		_ = json.Unmarshal(b, &file)
-	}
-	if v.kc == nil {
-		for k, val := range file {
-			v.names[k], v.values[k] = true, val
-		}
-		return
-	}
-	var names []string
-	if b, err := os.ReadFile(v.index); err == nil {
-		_ = json.Unmarshal(b, &names)
-	}
-	for _, n := range names {
-		v.names[n] = true
-	}
-	if len(file) == 0 {
-		return
-	}
-	left := map[string]string{}
-	for k, val := range file {
-		if err := v.kc.Set(v.service, k, val); err != nil {
-			left[k] = val
-			continue
-		}
-		v.names[k], v.values[k] = true, val
-	}
-	if v.saveIndexLocked() != nil {
-		return
-	}
-	v.writeFileLocked(left)
+	return nil
 }
 
-func (v *vault) saveIndexLocked() error {
-	names := make([]string, 0, len(v.names))
-	for n := range v.names {
-		names = append(names, n)
+// readIndex reads which secrets the keychain holds, none without one.
+func (v *vault) readIndex() (map[string]bool, error) {
+	names := map[string]bool{}
+	if v.kc == nil {
+		return names, nil
 	}
-	sort.Strings(names)
-	b, _ := json.Marshal(names)
+	var list []string
+	if err := readStored(v.index, &list); err != nil {
+		return nil, err
+	}
+	for _, n := range list {
+		names[n] = true
+	}
+	return names, nil
+}
+
+// saveIndexLocked writes the index, and takes names for it once written.
+func (v *vault) saveIndexLocked(names map[string]bool) error {
+	b, err := json.Marshal(slices.Sorted(maps.Keys(names)))
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(v.index), 0o700); err != nil {
 		return err
 	}
-	return fsutil.Write(v.index, b)
+	if err := fsutil.Write(v.index, b); err != nil {
+		return err
+	}
+	v.names = names
+	return nil
 }
 
-// writeFileLocked writes the file's secrets, or removes it with none.
-func (v *vault) writeFileLocked(values map[string]string) error {
+// saveFileLocked writes the file's secrets, or removes it with none, and
+// takes values for them once written.
+func (v *vault) saveFileLocked(values map[string]string) error {
 	if len(values) == 0 {
-		if err := os.Remove(v.file); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(v.file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		v.inFile = values
 		return nil
 	}
 	b, err := json.Marshal(values)
@@ -168,132 +209,212 @@ func (v *vault) writeFileLocked(values map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(v.file), 0o700); err != nil {
 		return err
 	}
-	return fsutil.Write(v.file, b) // 0600
+	if err := fsutil.Write(v.file, b); err != nil { // 0600
+		return err
+	}
+	v.inFile = values
+	return nil
+}
+
+// dropFromFileLocked takes name out of the file, if it is there.
+func (v *vault) dropFromFileLocked(name string) error {
+	if _, ok := v.inFile[name]; !ok {
+		return nil
+	}
+	left := maps.Clone(v.inFile)
+	delete(left, name)
+	return v.saveFileLocked(left)
+}
+
+// migrate moves into the keychain, if there is one, what the file holds
+// from before. A secret that does not move stays in the file, and is read
+// from there.
+func (v *vault) migrate() error {
+	v.op.Lock()
+	defer v.op.Unlock()
+	var left map[string]string
+	if err := v.locked(func() error { left = v.inFile; return nil }); err != nil || v.kc == nil {
+		return err
+	}
+	var first error
+	for _, name := range slices.Sorted(maps.Keys(left)) {
+		if err := v.write(name, left[name]); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // has says the vault holds name, without reading its value.
-func (v *vault) has(name string) bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
-	return v.names[name]
+func (v *vault) has(name string) (held bool, err error) {
+	err = v.locked(func() error { held = v.hasLocked(name); return nil })
+	return held, err
+}
+
+func (v *vault) hasLocked(name string) bool {
+	_, ok := v.inFile[name]
+	return ok || v.names[name]
 }
 
 // get reads name's value.
 func (v *vault) get(name string) (string, bool, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
-	if !v.names[name] {
-		return "", false, nil
+	if val, held, known, err := v.peek(name); known || err != nil {
+		return val, held, err
 	}
-	if val, ok := v.values[name]; ok {
-		return val, true, nil
+	v.op.Lock()
+	defer v.op.Unlock()
+	// It may have been read, written or removed while this waited.
+	if val, held, known, err := v.peek(name); known || err != nil {
+		return val, held, err
 	}
 	val, err := v.kc.Get(v.service, name)
 	if errors.Is(err, keychain.ErrNotFound) {
 		// Removed from the keychain by hand: the index follows.
-		delete(v.names, name)
-		_ = v.saveIndexLocked()
-		return "", false, nil
+		return "", false, v.locked(func() error { return v.unindexLocked(name) })
 	}
 	if err != nil {
 		return "", false, err
 	}
-	v.values[name] = val
-	return val, true, nil
+	return val, true, v.locked(func() error { v.values[name] = val; return nil })
+}
+
+// peek is get without the keychain, which alone knows the value when it is
+// not known.
+func (v *vault) peek(name string) (val string, held, known bool, err error) {
+	err = v.locked(func() error {
+		if val, held = v.inFile[name]; !held {
+			val, held = v.values[name]
+		}
+		known = held || !v.names[name]
+		return nil
+	})
+	return val, held, known, err
+}
+
+func (v *vault) unindexLocked(name string) error {
+	names := maps.Clone(v.names)
+	delete(names, name)
+	delete(v.values, name)
+	return v.saveIndexLocked(names)
 }
 
 // set writes name's value.
 func (v *vault) set(name, value string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
+	v.op.Lock()
+	defer v.op.Unlock()
+	return v.write(name, value)
+}
+
+// write is set, for one who holds op.
+func (v *vault) write(name, value string) error {
 	if v.kc == nil {
-		next := maps.Clone(v.values)
-		next[name] = value
-		if err := v.writeFileLocked(next); err != nil {
-			return err
-		}
-		v.names[name], v.values[name] = true, value
-		return nil
+		return v.locked(func() error {
+			next := maps.Clone(v.inFile)
+			next[name] = value
+			return v.saveFileLocked(next)
+		})
 	}
 	// The index names it first, so that a secret the keychain holds is
 	// never one a removal would not know of.
-	had := v.names[name]
-	v.names[name] = true
-	if err := v.saveIndexLocked(); err != nil {
-		v.names[name] = had
+	var had bool
+	if err := v.locked(func() error {
+		delete(v.values, name)
+		if had = v.names[name]; had {
+			return nil
+		}
+		names := maps.Clone(v.names)
+		names[name] = true
+		return v.saveIndexLocked(names)
+	}); err != nil {
 		return err
 	}
 	if err := v.kc.Set(v.service, name, value); err != nil {
 		if !had {
-			delete(v.names, name)
-			_ = v.saveIndexLocked()
+			_ = v.locked(func() error { return v.unindexLocked(name) })
 		}
-		delete(v.values, name)
 		return err
 	}
-	v.values[name] = value
-	return nil
+	return v.locked(func() error {
+		v.values[name] = value
+		// The file's, from before, would be read in its place.
+		return v.dropFromFileLocked(name)
+	})
 }
 
 // del removes name, reporting whether there was one.
 func (v *vault) del(name string) (bool, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
-	if !v.names[name] {
-		return false, nil
-	}
-	if v.kc == nil {
-		next := maps.Clone(v.values)
-		delete(next, name)
-		if err := v.writeFileLocked(next); err != nil {
-			return false, err
-		}
-	} else if err := v.kc.Delete(v.service, name); err != nil && !errors.Is(err, keychain.ErrNotFound) {
+	v.op.Lock()
+	defer v.op.Unlock()
+	var held, indexed bool
+	if err := v.locked(func() error { held, indexed = v.hasLocked(name), v.names[name]; return nil }); err != nil || !held {
 		return false, err
 	}
-	delete(v.names, name)
-	delete(v.values, name)
-	if v.kc != nil {
-		return true, v.saveIndexLocked()
+	if indexed {
+		if err := v.kc.Delete(v.service, name); err != nil && !errors.Is(err, keychain.ErrNotFound) {
+			return false, err
+		}
+	}
+	if err := v.locked(func() error {
+		if indexed {
+			if err := v.unindexLocked(name); err != nil {
+				return err
+			}
+		}
+		return v.dropFromFileLocked(name)
+	}); err != nil {
+		return false, err
 	}
 	return true, nil
 }
 
-// list is the names of a kind, without its prefix, sorted.
-func (v *vault) list(prefix string) []string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
-	var out []string
-	for n := range v.names {
-		if rest, ok := strings.CutPrefix(n, prefix); ok {
-			out = append(out, rest)
-		}
+// put is set, but for "", which is del.
+func (v *vault) put(name, value string) error {
+	if value == "" {
+		_, err := v.del(name)
+		return err
 	}
+	return v.set(name, value)
+}
+
+// list is the names of a kind, without its prefix, sorted.
+func (v *vault) list(prefix string) (out []string, err error) {
+	err = v.locked(func() error {
+		add := func(n string) {
+			if rest, ok := strings.CutPrefix(n, prefix); ok {
+				out = append(out, rest)
+			}
+		}
+		for n := range v.names {
+			add(n)
+		}
+		for n := range v.inFile {
+			if !v.names[n] {
+				add(n)
+			}
+		}
+		return nil
+	})
 	slices.Sort(out)
-	return out
+	return out, err
 }
 
 // purge removes every secret of the plugin's from the keychain, as the
 // plugin is removed; its files go with its data folder. It returns the
-// first error, having tried every secret.
+// first error, having tried every secret the index names; without the
+// index it cannot tell which they are, and says so.
 func (v *vault) purge() error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loadLocked()
+	v.op.Lock()
+	defer v.op.Unlock()
+	names, err := v.readIndex()
+	if err != nil {
+		return err
+	}
 	var first error
-	if v.kc != nil {
-		for n := range v.names {
-			if err := v.kc.Delete(v.service, n); err != nil && !errors.Is(err, keychain.ErrNotFound) && first == nil {
-				first = err
-			}
+	for n := range names {
+		if err := v.kc.Delete(v.service, n); err != nil && !errors.Is(err, keychain.ErrNotFound) && first == nil {
+			first = err
 		}
 	}
-	v.loaded, v.names, v.values = false, nil, nil
 	return first
 }
 

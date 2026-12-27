@@ -61,7 +61,9 @@ func (p *plugin) reload() {
 		p.recordLog("warn", err.Error()+"; a bundled icon is drawn in its place")
 	}
 	p.failures, p.renderFailures = 0, 0
-	p.stores.settings.migrateAll(next.man)
+	if err := p.stores.settings.migrateAll(next.man); err != nil {
+		p.m.cfg.Log.Warn("plugin's secrets were not all moved out of its files", "plugin", p.id, "err", err)
+	}
 	p.m.cfg.Log.Info("plugin loaded", "plugin", p.id, "version", next.man.Version)
 	if !wasRunning && !p.watched() {
 		return

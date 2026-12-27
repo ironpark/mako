@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -276,13 +277,16 @@ func TestDBSyncDeleteNeedsARowAndQuota(t *testing.T) {
 	if _, err := store.syncPut(ctx, testSyncScope, "items", "b", `{"v":2}`); err != nil {
 		t.Fatal(err)
 	}
+	// At the quota no row is put, and rows are still deleted.
 	store.quota = 1
-	if _, err := store.syncDelete(ctx, testSyncScope, "items", "b"); err == nil || !strings.Contains(err.Error(), "quota") {
-		t.Fatalf("delete over quota = %v, want quota error", err)
+	if _, err := store.syncPut(ctx, testSyncScope, "items", "c", `{"v":"`+strings.Repeat("x", 100_000)+`"}`); err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Fatalf("put over quota = %v, want quota error", err)
 	}
-	store.quota = defaultDBQuota
-	if n := countRows(t, store, testSyncScope, "SELECT COUNT(*) FROM items WHERE id = 'b' AND deleted = 0"); n != 1 {
-		t.Fatal("refused delete still removed the row")
+	if had, err := store.syncDelete(ctx, testSyncScope, "items", "b"); err != nil || !had {
+		t.Fatalf("delete over quota = %v, %v", had, err)
+	}
+	if n := tombstones(); n != 2 {
+		t.Fatalf("tombstones = %d, want 2", n)
 	}
 }
 
@@ -658,41 +662,49 @@ func FuzzPluginDBSyncMerge(f *testing.F) {
 	})
 }
 
-// FuzzCheckSQL: checkSQL never panics, and SQL it accepts as read-only
-// changes nothing when run.
-func FuzzCheckSQL(f *testing.F) {
+// FuzzPluginSQL: whatever a plugin runs, a query changes nothing, a write
+// leaves the synced rows as they are, and nothing temporary is made.
+func FuzzPluginSQL(f *testing.F) {
 	for _, s := range []string{
 		"SELECT 1", "SELECT * FROM t", "WITH x AS (SELECT 1) SELECT * FROM x", "EXPLAIN SELECT 1",
 		"SELECT 'a;b'; DROP TABLE t", "SELECT 1 /* x */ ; -- y", `SELECT "t"."v" FROM [t]`,
 		"WITH x AS (SELECT 1) INSERT INTO t VALUES (1)", "SELECT 1; ", "PRAGMA x", "select`a`",
+		"DELETE FROM '_mako_sync'", "ALTER TABLE t RENAME TO _mako_sync2", "VACUUM; ATTACH '' AS x", "REINDEX;PRAGMA auto_vacuum=0",
+		"CREATE TRIGGER x AFTER INSERT ON items BEGIN DELETE FROM [_mako_sync]; END", "CREATE TEMP TABLE x AS SELECT 1", "ROLLBACK",
 	} {
 		f.Add(s)
 	}
 	ctx := context.Background()
 	f.Fuzz(func(t *testing.T, sqlStr string) {
-		_ = checkSQL(sqlStr, false)
-		if checkSQL(sqlStr, true) != nil {
-			return
-		}
-		store := newDBStore("p", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("n"), nil)
-		defer store.closeAll()
-		if _, err := store.exec(ctx, "", "CREATE TABLE t (v TEXT)", nil); err != nil {
+		store := newTestDBStore(t, defaultDBQuota)
+		store.timeout = 5 * time.Second // for what never ends
+		mustExec(t, store, "", "CREATE TABLE t (v TEXT)", "INSERT INTO t VALUES ('x')")
+		if err := store.syncEnable(ctx, "", "items"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.exec(ctx, "", "INSERT INTO t VALUES ('x')", nil); err != nil {
+		if _, err := store.syncPut(ctx, "", "items", "a", "{}"); err != nil {
 			t.Fatal(err)
 		}
-		state := func() string {
-			res, err := store.query(ctx, "", "SELECT (SELECT group_concat(sql, '|') FROM sqlite_master) || '/' || (SELECT group_concat(v, '|') FROM t)", nil)
+		state := func(sql string) string {
+			res, err := store.query(ctx, "", sql, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return strings.Join(res.RowsJson, ",")
 		}
-		before := state()
+		const all = "SELECT (SELECT group_concat(sql, '|') FROM sqlite_master) || '/' || (SELECT group_concat(v, '|') FROM t)"
+		const synced = `SELECT (SELECT group_concat(table_name || row_id || doc || hlc_wall || hlc_node || deleted) FROM _mako_sync), (SELECT group_concat(name) FROM _mako_sync_tables),
+			(SELECT group_concat(name) FROM sqlite_master WHERE name LIKE '#_mako%' ESCAPE '#'), (SELECT count(*) FROM sqlite_temp_master), (SELECT count(*) FROM pragma_database_list WHERE name NOT IN ('main', 'temp'))`
+		before := state(all)
 		_, _ = store.query(ctx, "", sqlStr, nil)
-		if after := state(); after != before {
-			t.Fatalf("read-only %q changed the database: %s -> %s", sqlStr, before, after)
+		if after := state(all); after != before {
+			t.Fatalf("query %q changed the database: %s -> %s", sqlStr, before, after)
+		}
+		before = state(synced)
+		_, _ = store.exec(ctx, "", sqlStr, nil)
+		_, _ = store.batch(ctx, "", []*hostapi.DbStatement{{Sql: sqlStr}, {Sql: sqlStr}})
+		if after := state(synced); after != before {
+			t.Fatalf("exec %q changed what is mako's: %s -> %s", sqlStr, before, after)
 		}
 	})
 }

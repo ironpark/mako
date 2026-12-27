@@ -648,8 +648,8 @@ typed `host-error` record.
 | `mesh.listSessions()` | `sessions:read` | `{sessions}`: sessions across this node and reachable trusted peers. |
 | `http.fetch({url, method, headers, body})` | `net:<host>` | `{status, headers, body}`; see [Permissions](#permissions). |
 | `db.query({sql, paramsJson, scope})` | `db` | `{columns, rowsJson, truncated}`: read-only SQLite query (`SELECT`/`WITH`/`EXPLAIN`, FTS5/JSON1 supported); `ctx.db.query(sql, params)` returns `{columns, rows, truncated}` as row objects. |
-| `db.exec({sql, paramsJson, scope})` | `db` | `{rowsAffected, lastInsertId}`: single DML or DDL statement against the scoped SQLite database. |
-| `db.batch({statements, scope})` | `db` | `{results}`: up to 64 DML/DDL statements run atomically in one transaction. |
+| `db.exec({sql, paramsJson, scope})` | `db` | `{rowsAffected, lastInsertId}`: single DML or DDL statement against the scoped SQLite database, or `VACUUM`. Refused are `TEMP` tables, `ATTACH`, `PRAGMA`, triggers, transactions, writes to mako's `_mako_sync*` tables, and what would grow the plugin's databases over their quota. At the quota `DELETE`, `DROP` and `VACUUM` still run, and what they free can be used again at once. |
+| `db.batch({statements, scope})` | `db` | `{results}`: up to 64 DML/DDL statements run atomically in one transaction, each as `db.exec` allows but for `VACUUM`. |
 | `db.stats({scope})` | `db` | `{usedBytes, quotaBytes, syncTables}`: total plugin SQLite disk usage, quota, and synced tables in that scope. |
 | `db.syncEnable({table, scope})` | `db:sync` | `{table}`: registers a row-level CRDT synced table `(id, doc, updated_at, deleted)` replicated across mutually trusted peers. |
 | `db.syncPut({table, id, docJson, scope})` | `db:sync` | `{updatedAt}`: stamps a JSON document row with the node's HLC clock, updates SQLite, and schedules P2P replication. |
