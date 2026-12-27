@@ -137,6 +137,13 @@ func (p spaceSet) firstSpace() int {
 // through the last.
 func (p spaceSet) hasSpace(i int) bool { return i >= p.firstSpace() && i <= len(p.Spaces) }
 
+// lacks reports whether the space the layout key is of is not there, as one
+// deleted.
+func (p spaceSet) lacks(key string) bool {
+	space := keySpace(key)
+	return spaceIndex(p.Spaces, space) < 0 && (space != allSpaceID || !p.hasSpace(allSpace))
+}
+
 // spaceName is the name the sidebar shows for space i.
 func (p spaceSet) spaceName(i int) string {
 	sp, ok := p.spaceOf(i)

@@ -111,6 +111,10 @@ type webTab struct {
 	closedCh  chan struct{}
 	closeOnce sync.Once
 	unwatch   ggui.Cleanup // ends watchPageFocus
+
+	// unreached is set for a page restored while its node could not be
+	// reached, which it loads from once it can.
+	unreached bool
 }
 
 func (wt *webTab) close() {
@@ -179,6 +183,12 @@ type webManager struct {
 
 	// scope is the app's, for what lasts longer than the view of a page.
 	scope ggui.Scope
+
+	// path is browser-tabs.json, "" until its tabs were restored, as writing
+	// before would lose them, and unopened those of it that did not open,
+	// written back as they were.
+	path     string
+	unopened []persistedBrowserTab
 
 	writer *fileWriter
 	now    func() time.Time // optional clock override for tests
@@ -321,6 +331,7 @@ type webTabOptions struct {
 	Background    bool              // restore without stealing focus
 	InlineOnly    bool              // keep docked inside the owning agent's Chat UI instead of adding a workspace tab
 	NoPersist     bool              // skip saving browser-tabs.json (e.g. during restore)
+	Restored      bool              // open it though its node is not reached yet, as none is while the window starts
 }
 
 func (m *model) browserDataDir() string {
@@ -329,14 +340,6 @@ func (m *model) browserDataDir() string {
 		return ""
 	}
 	return filepath.Join(dir, "browser-profiles")
-}
-
-func (m *model) browserTabsPath() (string, error) {
-	dir, err := config.Dir()
-	if err != nil || dir == "" {
-		return "", fmt.Errorf("config dir unavailable: %w", err)
-	}
-	return filepath.Join(dir, browserTabsFile), nil
 }
 
 // canReachRemoteNode reports whether remote nodeID is currently connected and
@@ -445,7 +448,8 @@ func (m *model) ensureWebProxy(nodeID string, kind webTabKind, allowedPorts []in
 }
 
 // syncWebProxies updates disconnected state on every remote node proxy so
-// losing a peer immediately tears down active tunnels and fails closed.
+// losing a peer immediately tears down active tunnels and fails closed. A page
+// restored before its node was reached loads again once it is.
 func (m *model) syncWebProxies() {
 	if m == nil || m.web == nil {
 		return
@@ -469,6 +473,13 @@ func (m *model) syncWebProxies() {
 			continue
 		}
 		e.srv.SetDisconnected(m.canReachRemoteNode(e.key.Node) != nil)
+	}
+	for _, wt := range m.layout.webTabs {
+		if wt.unreached && m.canReachRemoteNode(wt.Info.OriginNode) == nil {
+			wt.unreached = false
+			// Not Reload, which does nothing where no page came of the first.
+			wt.Ctrl.LoadURL(cmp.Or(signal.Peek(wt.Ctrl.URL()), wt.Info.RawURL))
+		}
 	}
 }
 
@@ -740,12 +751,21 @@ func (m *model) openWebTab(opts webTabOptions) string {
 			opts.ProjectKey = sc.Section
 		}
 	}
+	if opts.Kind == webTabNormal {
+		// This machine by no name: a window started again restores the tab,
+		// on the same store of cookies, before it knows its node's.
+		opts.OriginNode = m.sessions.remoteID(opts.OriginNode)
+	}
 	targetURL := m.rewriteForNode(opts.URL, opts.OriginNode, opts.Kind)
 
 	// Fail closed for remote loopback when the remote node cannot be reached.
+	// A tab restored is kept all the same: its proxy fails closed for it.
+	unreached := false
 	if targetURL != "" && !m.onThisMachine(opts.OriginNode) {
 		if u, err := url.Parse(targetURL); err == nil && webproxy.MatchesSyntheticHost(u.Hostname(), opts.OriginNode) {
-			if err := m.canReachRemoteNode(opts.OriginNode); err != nil {
+			err := m.canReachRemoteNode(opts.OriginNode)
+			unreached = err != nil
+			if unreached && !opts.Restored {
 				where := nodeName(m.sessions.peekNodes(), opts.OriginNode)
 				if m.toaster != nil {
 					m.toaster.Push(ui.Toast(Tf("Could not reach %s", cmp.Or(where, opts.OriginNode)), nodeErr(err)).Destructive())
@@ -793,6 +813,7 @@ func (m *model) openWebTab(opts webTabOptions) string {
 		CertPrompt: ggui.State((*certChallenge)(nil)),
 		LastActive: m.web.clock(),
 		closedCh:   make(chan struct{}),
+		unreached:  unreached,
 	}
 	wt.Ctrl = ggui.NewWebViewController(m.makeWebViewConfig(wt, opts.Kind, opts.OriginNode, srv))
 	m.registerWebTab(wt)
@@ -1073,11 +1094,12 @@ type persistedBrowserState struct {
 }
 
 func (m *model) buildPersistedBrowserState() persistedBrowserState {
-	var tabs []persistedBrowserTab
+	tabs := slices.Clone(m.web.unopened)
 	for _, wt := range m.layout.webTabs {
 		if wt == nil || wt.Info.Kind != webTabNormal {
 			continue // never persist agent-verify or artifact tabs
 		}
+		key := cmp.Or(m.findLayoutOfTab(wt.ID), wt.Info.LayoutKey)
 		rawURL := wt.Info.RawURL
 		if wt.Ctrl != nil {
 			if cur := signal.Peek(wt.Ctrl.URL()); cur != "" {
@@ -1100,7 +1122,7 @@ func (m *model) buildPersistedBrowserState() persistedBrowserState {
 			OriginNode: wt.Info.OriginNode,
 			ProjectKey: wt.Info.ProjectKey,
 			Root:       wt.Info.Root,
-			LayoutKey:  wt.Info.LayoutKey,
+			LayoutKey:  key,
 		})
 	}
 	slices.SortFunc(tabs, func(a, b persistedBrowserTab) int {
@@ -1110,18 +1132,14 @@ func (m *model) buildPersistedBrowserState() persistedBrowserState {
 }
 
 func (m *model) saveBrowserTabs() {
-	if m == nil || m.web == nil {
-		return
-	}
-	path, err := m.browserTabsPath()
-	if err != nil {
+	if m == nil || m.web == nil || m.web.path == "" {
 		return
 	}
 	body, err := json.MarshalIndent(m.buildPersistedBrowserState(), "", "  ")
 	if err != nil {
 		return
 	}
-	m.web.writer.write(path, body)
+	m.web.writer.write(m.web.path, body)
 }
 
 func (m *model) saveBrowserTabsSync() {
@@ -1133,21 +1151,28 @@ func (m *model) saveBrowserTabsSync() {
 }
 
 // restoreBrowserTabs restores saved normal user browser tabs from local
-// $MAKO_HOME/browser-tabs.json (never touching WorkspaceState CRDT).
+// $MAKO_HOME/browser-tabs.json (never touching WorkspaceState CRDT). None is
+// lost for what the window does not know yet: the pages of nodes not reached
+// load once they are, and one whose space is gone goes to the layout shown.
 func (m *model) restoreBrowserTabs() {
 	if m == nil {
 		return
 	}
-	path, err := m.browserTabsPath()
+	path, err := configFile(browserTabsFile)
 	if err != nil {
 		return
 	}
 	var st persistedBrowserState
 	_, _ = m.web.writer.load(path, &st) // what reads of it is restored; see tellUnread
+	m.web.path = path
+	set := m.spacesNow()
 	for _, pt := range st.Tabs {
 		clean, ok := webproxy.SanitizeURLForPersistence(pt.URL)
 		if !ok {
 			continue
+		}
+		if pt.LayoutKey != "" && set.lacks(pt.LayoutKey) {
+			pt.LayoutKey = m.ws.layoutKey
 		}
 		id := m.openWebTab(webTabOptions{
 			URL:        clean,
@@ -1158,7 +1183,12 @@ func (m *model) restoreBrowserTabs() {
 			LayoutKey:  pt.LayoutKey,
 			Background: true,
 			NoPersist:  true,
+			Restored:   true,
 		})
+		if id == "" {
+			m.web.unopened = append(m.web.unopened, pt)
+			continue
+		}
 		if wt := m.layout.webTab(id); wt != nil && pt.Title != "" {
 			wt.Info.Title = pt.Title
 			m.syncWebTabMetadata(wt)

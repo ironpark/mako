@@ -139,8 +139,7 @@ func (m *model) restoreLaunches() {
 	m.launches.path = path
 	set := m.spacesNow()
 	for _, s := range saved {
-		space := keySpace(s.Key)
-		if spaceIndex(set.Spaces, space) < 0 && (space != allSpaceID || !set.hasSpace(allSpace)) {
+		if set.lacks(s.Key) {
 			s.Key = m.ws.layoutKey
 		}
 		s.Form.Attached = slices.DeleteFunc(s.Form.Attached, func(path string) bool {
