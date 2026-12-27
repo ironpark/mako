@@ -280,7 +280,8 @@ func (m *model) rereadDoc(id string) { m.loadDoc(id, true) }
 
 func (m *model) loadDoc(id string, keepEdits bool) {
 	d, ok := m.doc(id)
-	if !ok {
+	orig := m.layout.docModel(id)
+	if !ok || orig == nil {
 		return
 	}
 	req := &protocol.ReadFile{NodeId: m.remoteID(d.Node), Path: d.Path, Max: docEditMax}
@@ -288,8 +289,8 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 		return c.ReadFile(ctx, req)
 	}, func(f *protocol.File, err error) {
 		doc := m.layout.docModel(id)
-		if doc == nil {
-			return // closed meanwhile
+		if doc != orig {
+			return // closed or reopened meanwhile
 		}
 		if keepEdits && signal.Peek(doc.text) != doc.saved {
 			if err == nil {
@@ -348,12 +349,13 @@ func (m *model) saveDoc(id string, force bool) {
 	if force {
 		req.ModTime = nil
 	}
+	orig := doc
 	m.updateDoc(id, func(d *docInfo) { d.Saving = true })
 	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
 		return c.WriteFile(ctx, req)
 	}, func(f *protocol.File, err error) {
 		doc := m.layout.docModel(id)
-		if doc == nil {
+		if doc != orig {
 			return
 		}
 		if err == nil {
@@ -372,6 +374,9 @@ func (m *model) saveDoc(id string, force bool) {
 				d.Stale = false
 			}
 		})
+		if err == nil && !dirty && !slices.Contains(m.allTabs(), id) {
+			m.forgetDoc(id)
+		}
 	})
 }
 
@@ -397,12 +402,28 @@ func (m *model) closeDoc(id string) {
 }
 
 // forgetDoc forgets an open file whose tab has gone.
-func (m *model) forgetDoc(id string) {
-	m.clearFindForTab(id)
-	delete(m.layout.docs, id)
-	next := maps.Clone(signal.Peek(m.layout.Docs))
-	delete(next, id)
-	signal.Set(m.layout.Docs, next)
+func (m *model) forgetDoc(id string) { m.forgetDocs(id) }
+
+// forgetDocs forgets open files whose tabs have gone in a single signal update.
+func (m *model) forgetDocs(ids ...string) {
+	if len(ids) == 0 {
+		return
+	}
+	cur := signal.Peek(m.layout.Docs)
+	var next map[string]docInfo
+	for _, id := range ids {
+		m.clearFindForTab(id)
+		delete(m.layout.docs, id)
+		if _, ok := cur[id]; ok {
+			if next == nil {
+				next = maps.Clone(cur)
+			}
+			delete(next, id)
+		}
+	}
+	if next != nil {
+		signal.Set(m.layout.Docs, next)
+	}
 }
 
 // saveSelected saves the file the current pane shows, as ⌘S does.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 	shared "github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/crdt"
 )
@@ -1156,5 +1158,124 @@ func TestSyncForgetsClosedFiles(t *testing.T) {
 	}
 	if _, ok := wa.doc(edited); !ok || wa.layout.docModel(edited) == nil {
 		t.Error("the closed file's unsaved edits were dropped")
+	}
+}
+
+// A stale loadDoc callback from a document forgotten by a sync must not
+// overwrite a reopened instance of the same file (or clear its edits).
+func TestStaleLoadDocDoesNotOverwriteReopenedFile(t *testing.T) {
+	firstGate := make(chan struct{})
+	secondGate := make(chan struct{})
+	firstStarted := make(chan struct{})
+	var calls int
+	var mu sync.Mutex
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeReadFile {
+			return false
+		}
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			close(firstStarted)
+			<-firstGate
+			return s.Send(protocol.TypeFile, env.GetId(), &protocol.File{Path: "/p/a.go", Data: []byte("old")}) == nil
+		}
+		<-secondGate
+		return s.Send(protocol.TypeFile, env.GetId(), &protocol.File{Path: "/p/a.go", Data: []byte("fresh")}) == nil
+	})
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	p.Frame()
+
+	it := fileItem{Node: "", Path: "/p/a.go", Name: "a.go"}
+	root := fileRoot{Node: "", Path: "/p"}
+	id := m.ensureDoc(it, root)
+	<-firstStarted
+
+	// Sync forgets the still-loading document, then the user reopens it.
+	m.forgetClosedTabs()
+	if _, ok := m.doc(id); ok {
+		t.Fatal("loading doc was not forgotten")
+	}
+	m.ensureDoc(it, root)
+	close(secondGate)
+	probeUntil(t, p, "second load", func() bool {
+		d, ok := m.doc(id)
+		return ok && !d.Loading
+	})
+	doc2 := m.layout.docModel(id)
+	signal.Set(doc2.text, "user edit")
+	m.docEdited(id, "user edit")
+	if d, _ := m.doc(id); !d.Dirty {
+		t.Fatal("reopened doc not marked dirty")
+	}
+
+	// Now let the stale first fetch complete; it must be ignored.
+	close(firstGate)
+	for range 20 {
+		p.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := signal.Peek(doc2.text); got != "user edit" {
+		t.Fatalf("stale loadDoc overwrote text: got %q, want %q", got, "user edit")
+	}
+	if d, _ := m.doc(id); !d.Dirty {
+		t.Fatal("stale loadDoc cleared Dirty flag")
+	}
+}
+
+// A file tab open in a Space window that a sync closes and a later sync brings
+// back reloads its document instead of leaving the Space window blank.
+func TestSyncRestoresClosedFileInSpaceWindow(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.showTab("s1")
+
+	signal.Update(wa.Spaces, func(l spaceList) spaceList {
+		l.Spaces = []space{{ID: "sp1", Name: "One"}, {ID: "sp2", Name: "Two"}}
+		return l
+	})
+	sp2Key := layoutKey("sp2", "")
+	sw := wa.openSpaceWindow("sp2")
+	if sw == nil {
+		t.Fatal("failed to open Space window")
+	}
+	fileID := docTabID("a", "/p/note.md")
+	wa.ensureDoc(fileItem{Node: "a", Path: "/p/note.md", Name: "note.md"}, fileRoot{Node: "a", Path: "/p"})
+	wa.ws.layouts[sp2Key] = &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{fileID}, Active: fileID}}
+	pa.Frame()
+	wa.saveWorkspace()
+
+	// Sync 1 closes the file tab in sp2; document is forgotten.
+	db.pull(da)
+	db.edit(t, workspaceDoc{
+		spaceList: signal.Peek(wa.Spaces),
+		Layouts: map[string]*layoutNode{
+			wa.ws.layoutKey: {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+			sp2Key:          {ID: 1, Group: &tabGroup{ID: 1}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+	if _, ok := wa.doc(fileID); ok {
+		t.Fatal("closed Space-window file document was not forgotten")
+	}
+
+	// Sync 2 restores the file tab in sp2; Space window must reload its doc.
+	db.edit(t, workspaceDoc{
+		spaceList: signal.Peek(wa.Spaces),
+		Layouts: map[string]*layoutNode{
+			wa.ws.layoutKey: {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+			sp2Key:          {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{fileID}, Active: fileID}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+	if _, ok := wa.doc(fileID); !ok || wa.layout.docModel(fileID) == nil {
+		t.Fatal("restored Space-window file tab did not reload its document")
 	}
 }

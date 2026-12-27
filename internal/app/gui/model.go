@@ -555,11 +555,13 @@ func (m *model) forgetClosedTabs() {
 	}
 	m.forgetTabs(func(id string) bool { return !open[id] })
 	// A file edited and unsaved stays, for opening it again to show the edits.
+	var dropDocs []string
 	for id, d := range signal.Peek(m.layout.Docs) {
 		if !open[id] && !d.Dirty && !d.Saving {
-			m.forgetDoc(id)
+			dropDocs = append(dropDocs, id)
 		}
 	}
+	m.forgetDocs(dropDocs...)
 	if m.layout.PluginTabs != nil {
 		var dropped []pluginTab
 		signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {

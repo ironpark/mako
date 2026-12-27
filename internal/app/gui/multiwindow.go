@@ -2581,8 +2581,16 @@ func (m *model) attachVisibleMultiWindow() {
 			}
 		}
 	}
+	ensureDocs := func(g *tabGroup) {
+		for _, id := range g.Tabs {
+			if isDocTab(id) {
+				m.bringBack(id)
+			}
+		}
+	}
 	for ref := range signal.Peek(m.layout.DetachedPanes) {
 		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil {
+			ensureDocs(g)
 			attachActive(g.Active)
 		}
 	}
@@ -2591,6 +2599,7 @@ func (m *model) attachVisibleMultiWindow() {
 			continue
 		}
 		for _, g := range m.peekLayoutForKey(sw.peekLayoutKey()).groups() {
+			ensureDocs(g)
 			attachActive(g.Active)
 		}
 	}
