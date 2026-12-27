@@ -144,41 +144,24 @@ func ReadFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome str
 		limit = maxRemoteRead
 	}
 
-	// First stat the file to get size and mtime.
-	statScript := fmt.Sprintf(`_p=%s
+	// Stat the file first: were it to change before its bytes are read, a
+	// write by this time is refused, rather than let through.
+	statScript := fmt.Sprintf(`set -e
+%s
+_p=%s
 %s
 if [ ! -f "$_p" ]; then echo "file not found: $_p" >&2; exit 1; fi
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "$_p" <<'PY'
-import os, sys
-st = os.stat(sys.argv[1])
-print(f"{st.st_size}\t{int(st.st_mtime)}\t{st.st_mode & 0o777}\t{os.path.realpath(sys.argv[1])}")
-PY
-else
-  _sz="$(wc -c < "$_p" | tr -d ' ')"
-  printf '%%s\t0\t0\t%%s\n' "$_sz" "$_p"
-fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-
+_stat "$_p"
+%s`, sshremote.StatFunc, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), sshremote.StatLine)
 	statOut, err := sshremote.RunSSH(ctx, h, controlPath, statScript)
 	if err != nil {
 		return nil, err
 	}
-	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 4)
-	if len(parts) < 2 {
-		return nil, fmt.Errorf("failed to stat remote file %q", target)
+	st, err := sshremote.ParseStat(string(statOut))
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", target, err)
 	}
-	size, _ := strconv.ParseInt(parts[0], 10, 64)
-	mtime, _ := strconv.ParseInt(parts[1], 10, 64)
-	var fileMode uint64
-	resolvedPath := target
-	if len(parts) == 4 {
-		fileMode, _ = strconv.ParseUint(parts[2], 10, 32)
-		if parts[3] != "" {
-			resolvedPath = parts[3]
-		}
-	} else if len(parts) == 3 && parts[2] != "" {
-		resolvedPath = parts[2]
-	}
+	size, resolvedPath := st.Size, st.Path
 
 	offset := req.GetOffset()
 	if req.GetRaw() && offset < 0 {
@@ -224,14 +207,7 @@ head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath
 		return nil, err
 	}
 
-	res := &protocol.File{
-		Path: resolvedPath,
-		Size: size,
-		Mode: uint32(fileMode) & 0o777,
-	}
-	if mtime > 0 {
-		res.ModTime = timestamppb.New(time.Unix(mtime, 0))
-	}
+	res := remoteFile(st)
 	if req.GetRaw() || req.GetImage() {
 		res.Data = data
 		res.Truncated = offset+int64(len(data)) < size
@@ -260,53 +236,30 @@ func isBinaryData(data []byte) bool {
 	return len(sample) > 0 && !utf8.Valid(sample)
 }
 
-// WriteFile writes or appends bytes to a file on the remote SSH host.
+// remoteFile is a file as the remote host tells of it.
+func remoteFile(st sshremote.FileStat) *protocol.File {
+	return &protocol.File{Path: st.Path, Size: st.Size, Mode: st.Mode, ModTime: protocol.Time(st.ModTime)}
+}
+
+// WriteFile replaces a file on the remote SSH host, or adds a later piece of
+// an upload to it, as the daemon of this node does its own: see PutFile.
 func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.WriteFile) (*protocol.File, error) {
 	target, err := sshremote.ValidateRemoteFileOpPath(req.GetPath())
 	if err != nil {
 		return nil, err
 	}
-	var script string
-	if req.GetOffset() > 0 {
-		// Append chunk at offset for chunked uploads.
-		script = fmt.Sprintf(`set -e
-_p=%s
-cat >> "$_p"
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	} else if perm := req.GetMode() & 0o777; perm != 0 {
-		script = fmt.Sprintf(`set -e
-_p=%s
-mkdir -p -- "$(dirname -- "$_p")"
-_tmp="$_p.mako.tmp.$$"
-trap 'rm -f -- "$_tmp"' EXIT
-(umask 077 && cat > "$_tmp")
-chmod %o "$_tmp"
-mv -f -- "$_tmp" "$_p"
-trap - EXIT
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), perm)
-	} else {
-		// With Mode == 0, preserve an existing file's permissions in place and
-		// let newly created files inherit the remote shell's default umask.
-		script = fmt.Sprintf(`set -e
-_p=%s
-mkdir -p -- "$(dirname -- "$_p")"
-cat > "$_p"
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	}
-	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
+	st, err := sshremote.PutFile(ctx, h, controlPath, sshremote.Put{
+		Path:    target,
+		Data:    bytes.NewReader(req.GetData()),
+		Size:    int64(len(req.GetData())),
+		Offset:  max(req.GetOffset(), 0),
+		Mode:    req.GetMode() & 0o777,
+		ModTime: protocol.TimeOf(req.GetModTime()),
+	})
 	if err != nil {
 		return nil, err
 	}
-	size, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	return &protocol.File{
-		Path:    target,
-		Size:    size,
-		ModTime: timestamppb.Now(),
-		Mode:    req.GetMode() & 0o777,
-	}, nil
+	return remoteFile(st), nil
 }
 
 // FileOp performs create, mkdir, rename, delete, or copy on the remote SSH host.
@@ -417,23 +370,18 @@ func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	} else {
 		remotePath = sshremote.ExpandRemotePath(remotePath, remoteHome)
 	}
-	var script string
-	if req.GetOffset() > 0 {
-		script = fmt.Sprintf(`_p=%s; %s; cat >> "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, sshremote.ShellQuote(remotePath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-	} else {
-		script = fmt.Sprintf(`_p=%s; %s; _d="$(dirname -- "$_p")"; mkdir -p -- "$_d" && chmod 700 "$_d" && cat > "$_p" && chmod 600 "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, sshremote.ShellQuote(remotePath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-	}
-	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
+	st, err := sshremote.PutFile(ctx, h, controlPath, sshremote.Put{
+		Path:       remotePath,
+		Data:       bytes.NewReader(req.GetData()),
+		Size:       int64(len(req.GetData())),
+		Offset:     max(req.GetOffset(), 0),
+		Mode:       0o600,
+		PrivateDir: true,
+	})
 	if err != nil {
 		return nil, err
 	}
-	line := strings.TrimRight(string(out), "\r\n")
-	sizeStr, resolvedPath, hasTab := strings.Cut(line, "\t")
-	size, _ := strconv.ParseInt(strings.TrimSpace(sizeStr), 10, 64)
-	if hasTab && resolvedPath != "" {
-		remotePath = resolvedPath
-	}
-	return &protocol.Staged{Path: remotePath, Size: size}, nil
+	return &protocol.Staged{Path: st.Path, Size: st.Size}, nil
 }
 
 // Search lists project files or searches text inside root on the remote SSH host.
@@ -442,7 +390,8 @@ func Search(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 	if req.GetFiles() {
 		script := fmt.Sprintf(`%s; _r=%s; %s
 if git -C "$_r" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$_r" ls-files -co --exclude-standard | head -n 50001
+  # A line for each, as head counts them: a line end in a name is sent as NUL.
+  git -C "$_r" ls-files -co --exclude-standard -z | LC_ALL=C tr '\0\n' '\n\0' | head -n 50001
 else
   cd "$_r" && find . -maxdepth 8 \( -name .git -o -name node_modules -o -name target -o -name vendor \) -prune -o -type f -print | sed 's|^\./||' | head -n 50001
 fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`))
@@ -452,7 +401,6 @@ fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExp
 		}
 		res := &protocol.SearchResult{}
 		for line := range strings.SplitSeq(string(out), "\n") {
-			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
 			}
@@ -460,7 +408,7 @@ fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExp
 				res.Truncated = true
 				break
 			}
-			res.Files = append(res.Files, line)
+			res.Files = append(res.Files, strings.ReplaceAll(line, "\x00", "\n"))
 		}
 		return res, nil
 	}
@@ -473,7 +421,7 @@ fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExp
 if command -v rg >/dev/null 2>&1; then
   cd "$_r" && rg --no-heading --line-number --column --color never --fixed-strings --smart-case --no-require-git --path-separator / --glob '!node_modules/' --max-count 100 --max-columns 300 -- "$_q" . || true
 elif git -C "$_r" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$_r" grep -n --column -I -i --untracked --fixed-strings -e "$_q" || true
+  git -C "$_r" grep -z -n --column -I -i --untracked --fixed-strings -e "$_q" || true
 else
   cd "$_r" && grep -rnI -F --exclude-dir=.git --exclude-dir=node_modules -- "$_q" . || true
 fi | head -n 1001`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(q))
@@ -495,8 +443,12 @@ func parseSearchMatches(raw string) *protocol.SearchResult {
 			res.Truncated = true
 			break
 		}
-		p, rest, ok := strings.Cut(line, ":")
-		if !ok {
+		// git ends the path with NUL, and is asked to: it quotes an unusual
+		// one otherwise. The numbers after it may end with one too.
+		p, rest, ok := strings.Cut(line, "\x00")
+		if ok {
+			rest = strings.Replace(rest, "\x00", ":", 2)
+		} else if p, rest, ok = strings.Cut(line, ":"); !ok {
 			continue
 		}
 		p = strings.TrimPrefix(p, "./")
@@ -640,24 +592,28 @@ git -C "$_r" --no-optional-locks worktree list --porcelain -z`, sshremote.Remote
 	return list, nil
 }
 
+// gitStatusScript prints the state of the work tree _d is in, for
+// ParseGitStatusOutput. Paths are ended with NUL: git quotes one that is not
+// plain ASCII where it ends them with a line.
+const gitStatusScript = `_r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1'; exit 0; }
+printf 'ROOT=%s\0===STATUS===\0' "$_r"
+git -C "$_r" --no-optional-locks status --porcelain=v2 --branch -uall -z 2>/dev/null || true
+printf '\0===NUMSTAT===\0'
+git -C "$_r" --no-optional-locks diff --numstat -z HEAD 2>/dev/null || git -C "$_r" --no-optional-locks diff --numstat -z 2>/dev/null || true
+printf '\0===BRANCHES===\0'
+git -C "$_r" --no-optional-locks for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null || true
+printf '\0===REMOTES===\0'
+git -C "$_r" --no-optional-locks for-each-ref --format='%(refname:short)' refs/remotes 2>/dev/null || true
+printf '\0===STASH===\0'
+git -C "$_r" --no-optional-locks stash list --format='%gd%x09%ct%x09%gs' 2>/dev/null || true`
+
 func gitStatusIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitStatus, pathPrefix string) (*protocol.GitChanges, error) {
 	if base := strings.TrimSpace(req.GetBase()); base != "" {
 		return gitBaseStatusIn(ctx, h, controlPath, remoteHome, req.GetPath(), base, pathPrefix)
 	}
 	target := sshremote.ExpandRemotePath(req.GetPath(), remoteHome)
 	script := fmt.Sprintf(`%s; _d=%s; %s
-_r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1\n'; exit 0; }
-printf 'ROOT=%%s\n' "$_r"
-printf '===STATUS===\n'
-git -C "$_r" --no-optional-locks status --porcelain=v2 --branch -uall 2>/dev/null || true
-printf '===NUMSTAT===\n'
-git -C "$_r" --no-optional-locks diff --numstat HEAD 2>/dev/null || git -C "$_r" --no-optional-locks diff --numstat 2>/dev/null || true
-printf '===BRANCHES===\n'
-git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/heads 2>/dev/null || true
-printf '===REMOTES===\n'
-git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/remotes 2>/dev/null || true
-printf '===STASH===\n'
-git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>/dev/null || true`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`))
+%s`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), gitStatusScript)
 
 	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -887,58 +843,8 @@ func parseGitBaseStatusOutput(raw []byte) *protocol.GitChanges {
 		}
 	}
 
-	var files []*protocol.GitFile
-	at := map[string]int{}
-	f := strings.Split(names, "\x00")
-	for i := 0; i+1 < len(f); i += 2 {
-		if f[i] == "" {
-			continue
-		}
-		file := &protocol.GitFile{Path: f[i+1]}
-		switch f[i][0] {
-		case 'A':
-			file.Status = protocol.GitAdded
-		case 'D':
-			file.Status = protocol.GitDeleted
-		case 'R', 'C':
-			if i+2 >= len(f) {
-				continue
-			}
-			file.Status, file.From, file.Path = protocol.GitRenamed, f[i+1], f[i+2]
-			if f[i][0] == 'C' {
-				file.Status, file.From = protocol.GitAdded, ""
-			}
-			i++
-		default:
-			file.Status = protocol.GitModified
-		}
-		at[file.GetPath()] = len(files)
-		files = append(files, file)
-	}
-
-	n := strings.Split(nums, "\x00")
-	for i := 0; i < len(n); i++ {
-		parts := strings.SplitN(n[i], "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		p := parts[2]
-		if p == "" && i+2 < len(n) {
-			p = n[i+2]
-			i += 2
-		}
-		j, ok := at[p]
-		if !ok {
-			continue
-		}
-		if parts[0] == "-" || parts[1] == "-" {
-			files[j].Binary = true
-			continue
-		}
-		files[j].Added, _ = strconv.ParseInt(parts[0], 10, 64)
-		files[j].Removed, _ = strconv.ParseInt(parts[1], 10, 64)
-	}
-
+	files := parseNameStatus(names)
+	countNumstat(files, nums)
 	for rec := range strings.SplitSeq(untracked, "\x00") {
 		if rec == "" {
 			continue
@@ -957,6 +863,69 @@ func parseGitBaseStatusOutput(raw []byte) *protocol.GitChanges {
 	}
 	ch.Files = files
 	return ch
+}
+
+// parseNameStatus reads git diff's -z --name-status as the files changed.
+func parseNameStatus(raw string) []*protocol.GitFile {
+	var files []*protocol.GitFile
+	f := strings.Split(raw, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] == "" {
+			continue
+		}
+		file := &protocol.GitFile{Path: f[i+1]}
+		switch f[i][0] {
+		case 'A':
+			file.Status = protocol.GitAdded
+		case 'D':
+			file.Status = protocol.GitDeleted
+		case 'R', 'C': // a rename or copy: the path it came from, then its own
+			if i+2 >= len(f) {
+				continue
+			}
+			file.Status, file.From, file.Path = protocol.GitRenamed, f[i+1], f[i+2]
+			if f[i][0] == 'C' {
+				file.Status, file.From = protocol.GitAdded, ""
+			}
+			i++
+		default:
+			file.Status = protocol.GitModified
+		}
+		files = append(files, file)
+	}
+	return files
+}
+
+// countNumstat gives files the lines git diff's -z --numstat counts for
+// them: "added\tremoved\tpath", or for a rename "added\tremoved\t" and then
+// the two paths as records of their own; "-" counts are binary.
+func countNumstat(files []*protocol.GitFile, raw string) {
+	at := make(map[string]*protocol.GitFile, len(files))
+	for _, f := range files {
+		at[f.GetPath()] = f
+	}
+	n := strings.Split(raw, "\x00")
+	for i := 0; i < len(n); i++ {
+		parts := strings.SplitN(n[i], "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		p := parts[2]
+		if p == "" && i+2 < len(n) {
+			p = n[i+2]
+			i += 2
+		}
+		f := at[p]
+		if f == nil {
+			continue
+		}
+		if parts[0] == "-" || parts[1] == "-" {
+			f.Binary = true
+			continue
+		}
+		f.Added, _ = strconv.ParseInt(parts[0], 10, 64)
+		f.Removed, _ = strconv.ParseInt(parts[1], 10, 64)
+	}
 }
 
 // GitWorkTreeScope describes the physical directory of a remote Git target,
@@ -1027,78 +996,49 @@ fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellE
 	return sc, nil
 }
 
-// ParseGitStatusOutput parses the multi-section output produced by GitStatus.
+// ParseGitStatusOutput parses the multi-section output of gitStatusScript.
 func ParseGitStatusOutput(raw string) *protocol.GitChanges {
+	if strings.HasPrefix(raw, "NOT_REPO=1") {
+		return &protocol.GitChanges{NotRepo: true}
+	}
 	ch := &protocol.GitChanges{}
-	section := ""
-	type statNum struct {
-		added, removed int64
-		binary         bool
+	until := func(mark string) string {
+		var section string
+		section, raw, _ = strings.Cut(raw, "\x00==="+mark+"===\x00")
+		return section
 	}
-	nums := map[string]statNum{}
-
+	ch.Root = strings.TrimPrefix(until("STATUS"), "ROOT=")
+	parsePorcelainV2(ch, until("NUMSTAT"))
+	countNumstat(ch.Files, until("BRANCHES"))
+	for b := range strings.SplitSeq(until("REMOTES"), "\n") {
+		if b != "" {
+			ch.Branches = append(ch.Branches, b)
+		}
+	}
+	for b := range strings.SplitSeq(until("STASH"), "\n") {
+		if b != "" && !strings.HasSuffix(b, "/HEAD") {
+			ch.RemoteBranches = append(ch.RemoteBranches, b)
+		}
+	}
 	for line := range strings.SplitSeq(raw, "\n") {
-		line = strings.TrimRight(line, "\r")
-		switch line {
-		case "NOT_REPO=1":
-			return &protocol.GitChanges{NotRepo: true}
-		case "===STATUS===", "===NUMSTAT===", "===BRANCHES===", "===REMOTES===", "===STASH===":
-			section = line
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
 			continue
 		}
-		if section == "" {
-			if r, ok := strings.CutPrefix(line, "ROOT="); ok {
-				ch.Root = r
-			}
-			continue
-		}
-		switch section {
-		case "===STATUS===":
-			parsePorcelainV2Line(ch, line)
-		case "===NUMSTAT===":
-			parts := strings.SplitN(line, "\t", 3)
-			if len(parts) == 3 {
-				if parts[0] == "-" || parts[1] == "-" {
-					nums[parts[2]] = statNum{binary: true}
-				} else {
-					a, _ := strconv.ParseInt(parts[0], 10, 64)
-					r, _ := strconv.ParseInt(parts[1], 10, 64)
-					nums[parts[2]] = statNum{added: a, removed: r}
+		idx := int64(len(ch.Stashes))
+		if open := strings.IndexByte(parts[0], '{'); open >= 0 {
+			if close := strings.IndexByte(parts[0][open:], '}'); close > 1 {
+				if parsed, err := strconv.ParseInt(parts[0][open+1:open+close], 10, 64); err == nil {
+					idx = parsed
 				}
 			}
-		case "===BRANCHES===":
-			if b := strings.TrimSpace(line); b != "" {
-				ch.Branches = append(ch.Branches, b)
-			}
-		case "===REMOTES===":
-			if b := strings.TrimSpace(line); b != "" && !strings.HasSuffix(b, "/HEAD") {
-				ch.RemoteBranches = append(ch.RemoteBranches, b)
-			}
-		case "===STASH===":
-			parts := strings.SplitN(line, "\t", 3)
-			if len(parts) == 3 {
-				idx := int64(len(ch.Stashes))
-				if open := strings.IndexByte(parts[0], '{'); open >= 0 {
-					if close := strings.IndexByte(parts[0][open:], '}'); close > 1 {
-						if parsed, err := strconv.ParseInt(parts[0][open+1:open+close], 10, 64); err == nil {
-							idx = parsed
-						}
-					}
-				}
-				ts, _ := strconv.ParseInt(parts[1], 10, 64)
-				st := &protocol.GitStash{Index: idx, Message: parts[2]}
-				if ts > 0 {
-					st.Time = timestamppb.New(time.Unix(ts, 0))
-				}
-				ch.Stashes = append(ch.Stashes, st)
-			}
 		}
-	}
-
-	for _, f := range ch.Files {
-		if n, ok := nums[f.GetPath()]; ok {
-			f.Added, f.Removed, f.Binary = n.added, n.removed, n.binary
+		ts, _ := strconv.ParseInt(parts[1], 10, 64)
+		st := &protocol.GitStash{Index: idx, Message: parts[2]}
+		if ts > 0 {
+			st.Time = timestamppb.New(time.Unix(ts, 0))
 		}
+		ch.Stashes = append(ch.Stashes, st)
 	}
 	slices.Sort(ch.Branches)
 	slices.Sort(ch.RemoteBranches)
@@ -1106,39 +1046,43 @@ func ParseGitStatusOutput(raw string) *protocol.GitChanges {
 	return ch
 }
 
-func parsePorcelainV2Line(ch *protocol.GitChanges, line string) {
-	switch {
-	case strings.HasPrefix(line, "# branch.head "):
-		b := strings.TrimPrefix(line, "# branch.head ")
-		if b != "(detached)" {
-			ch.Branch = b
-		}
-	case strings.HasPrefix(line, "# branch.upstream "):
-		ch.Upstream = strings.TrimPrefix(line, "# branch.upstream ")
-	case strings.HasPrefix(line, "# branch.ab "):
-		fields := strings.Fields(strings.TrimPrefix(line, "# branch.ab "))
-		if len(fields) >= 2 {
-			ch.Ahead, _ = strconv.ParseInt(strings.TrimPrefix(fields[0], "+"), 10, 64)
-			ch.Behind, _ = strconv.ParseInt(strings.TrimPrefix(fields[1], "-"), 10, 64)
-		}
-	case strings.HasPrefix(line, "? "):
-		p := strings.TrimPrefix(line, "? ")
-		ch.Files = append(ch.Files, &protocol.GitFile{Path: p, Status: protocol.GitAdded})
-	case strings.HasPrefix(line, "1 "):
-		fields := strings.SplitN(line, " ", 9)
-		if len(fields) == 9 {
-			ch.Files = append(ch.Files, &protocol.GitFile{Path: fields[8], Status: xyStatus(fields[1])})
-		}
-	case strings.HasPrefix(line, "2 "):
-		fields := strings.SplitN(line, " ", 10)
-		if len(fields) == 10 {
-			to, from, _ := strings.Cut(fields[9], "\t")
-			ch.Files = append(ch.Files, &protocol.GitFile{Path: to, From: from, Status: protocol.GitRenamed})
-		}
-	case strings.HasPrefix(line, "u "):
-		fields := strings.SplitN(line, " ", 11)
-		if len(fields) == 11 {
-			ch.Files = append(ch.Files, &protocol.GitFile{Path: fields[10], Status: protocol.GitConflicted})
+// parsePorcelainV2 reads git status --porcelain=v2 --branch -z into ch.
+func parsePorcelainV2(ch *protocol.GitChanges, raw string) {
+	records := strings.Split(raw, "\x00")
+	for i := 0; i < len(records); i++ {
+		r := records[i]
+		switch {
+		case strings.HasPrefix(r, "# branch.head "):
+			b := strings.TrimPrefix(r, "# branch.head ")
+			if b != "(detached)" {
+				ch.Branch = b
+			}
+		case strings.HasPrefix(r, "# branch.upstream "):
+			ch.Upstream = strings.TrimPrefix(r, "# branch.upstream ")
+		case strings.HasPrefix(r, "# branch.ab "):
+			fields := strings.Fields(strings.TrimPrefix(r, "# branch.ab "))
+			if len(fields) >= 2 {
+				ch.Ahead, _ = strconv.ParseInt(strings.TrimPrefix(fields[0], "+"), 10, 64)
+				ch.Behind, _ = strconv.ParseInt(strings.TrimPrefix(fields[1], "-"), 10, 64)
+			}
+		case strings.HasPrefix(r, "? "):
+			p := strings.TrimPrefix(r, "? ")
+			ch.Files = append(ch.Files, &protocol.GitFile{Path: p, Status: protocol.GitAdded})
+		case strings.HasPrefix(r, "1 "):
+			fields := strings.SplitN(r, " ", 9)
+			if len(fields) == 9 {
+				ch.Files = append(ch.Files, &protocol.GitFile{Path: fields[8], Status: xyStatus(fields[1])})
+			}
+		case strings.HasPrefix(r, "2 "): // the path it had is the next record
+			fields := strings.SplitN(r, " ", 10)
+			if i++; len(fields) == 10 && i < len(records) {
+				ch.Files = append(ch.Files, &protocol.GitFile{Path: fields[9], From: records[i], Status: protocol.GitRenamed})
+			}
+		case strings.HasPrefix(r, "u "):
+			fields := strings.SplitN(r, " ", 11)
+			if len(fields) == 11 {
+				ch.Files = append(ch.Files, &protocol.GitFile{Path: fields[10], Status: protocol.GitConflicted})
+			}
 		}
 	}
 }
@@ -1442,26 +1386,15 @@ func GitSnapshotIn(ctx context.Context, h config.SSHHost, controlPath, remoteHom
 			target := sshremote.ExpandRemotePath(req.GetPath(), remoteHome)
 			known := req.GetHistoryKnown()
 			script := fmt.Sprintf(`%s; _d=%s; %s; _known=%s
-_r="$(git -C "$_d" --no-optional-locks rev-parse --show-toplevel 2>/dev/null)" || { printf 'NOT_REPO=1\n'; exit 0; }
-printf 'ROOT=%%s\n' "$_r"
-printf '===STATUS===\n'
-git -C "$_r" --no-optional-locks status --porcelain=v2 --branch -uall 2>/dev/null || true
-printf '===NUMSTAT===\n'
-git -C "$_r" --no-optional-locks diff --numstat HEAD 2>/dev/null || git -C "$_r" --no-optional-locks diff --numstat 2>/dev/null || true
-printf '===BRANCHES===\n'
-git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/heads 2>/dev/null || true
-printf '===REMOTES===\n'
-git -C "$_r" --no-optional-locks for-each-ref --format='%%(refname:short)' refs/remotes 2>/dev/null || true
-printf '===STASH===\n'
-git -C "$_r" --no-optional-locks stash list --format='%%gd%%x09%%ct%%x09%%gs' 2>/dev/null || true
-printf '===HISTORY===\n'
+%s
+printf '\0===HISTORY===\0'
 _cur="$(git -C "$_r" --no-optional-locks rev-parse HEAD 2>/dev/null || true)"
 printf 'CUR=%%s\n' "$_cur"
 if [ -n "$_known" ] && [ "$_cur" = "$_known" ]; then
   printf 'UNCHANGED=1\n'
 else
   git -C "$_r" --no-optional-locks log -n %d --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ct%%x1f%%s%%x1f%%D' 2>/dev/null || true
-fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), sshremote.ShellQuote(known), histLimit+1)
+fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_d", `"$HOME"`), sshremote.ShellQuote(known), gitStatusScript, histLimit+1)
 
 			out, err := sshremote.RunSSH(ctx, h, controlPath, script)
 			if err != nil {
@@ -1471,7 +1404,7 @@ fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellE
 				mu.Unlock()
 				return
 			}
-			statusPart, histPart, hasHist := strings.Cut(string(out), "===HISTORY===\n")
+			statusPart, histPart, hasHist := strings.Cut(string(out), "\x00===HISTORY===\x00")
 			ch := ParseGitStatusOutput(statusPart)
 			if !ch.GetNotRepo() && req.GetWorktrees() {
 				ch.Worktrees, _ = gitWorktrees(ctx, h, controlPath, cmp.Or(ch.GetRoot(), target))
@@ -1935,12 +1868,12 @@ _top="$(git -C "$_r" --no-optional-locks rev-parse --show-toplevel)"
 git -C "$_top" --no-optional-locks show -s --format='%%H%%x1f%%P%%x1f%%an%%x1f%%ae%%x1f%%ct%%x1f%%s%%x1f%%b' "$_h" --
 printf '\n===FILES===\n'
 _p="$(git -C "$_top" --no-optional-locks rev-parse --verify -q "$_h^" 2>/dev/null || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
-git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -r -M --root "$_p" "$_h" --`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetHash()))
+git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -z -r -M --root "$_p" "$_h" --`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetHash()))
 	if gitops.IsStashRef(req.GetHash()) {
 		// A stash keeps its untracked files in its rootless third parent.
 		script += `
 if git -C "$_top" --no-optional-locks rev-parse --verify -q "$_h^3" >/dev/null 2>&1; then
-git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -r --root 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$_h^3" --
+git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -z -r --root 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$_h^3" --
 fi`
 	}
 
@@ -1966,30 +1899,11 @@ fi`
 			info.Body = strings.TrimSpace(parts[6])
 		}
 	}
-	for line := range strings.SplitSeq(filesPart, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		f := strings.Split(line, "\t")
-		if len(f) < 2 {
-			continue
-		}
-		if slices.ContainsFunc(info.Files, func(g *protocol.GitFile) bool { return g.GetPath() == f[len(f)-1] }) {
+	for _, f := range parseNameStatus(filesPart) {
+		if slices.ContainsFunc(info.Files, func(g *protocol.GitFile) bool { return g.GetPath() == f.GetPath() }) {
 			continue // a stash's untracked file listed again
 		}
-		gf := &protocol.GitFile{Path: f[1], Status: protocol.GitModified}
-		switch {
-		case strings.HasPrefix(f[0], "A"):
-			gf.Status = protocol.GitAdded
-		case strings.HasPrefix(f[0], "D"):
-			gf.Status = protocol.GitDeleted
-		case strings.HasPrefix(f[0], "R") && len(f) >= 3:
-			gf.Status = protocol.GitRenamed
-			gf.From = f[1]
-			gf.Path = f[2]
-		}
-		info.Files = append(info.Files, gf)
+		info.Files = append(info.Files, f)
 	}
 	return info, nil
 }

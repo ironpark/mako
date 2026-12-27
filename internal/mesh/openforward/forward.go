@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -517,14 +516,6 @@ func (f *Forwarder) signalAllEmptyLocked() {
 	}
 }
 
-func isAddrInUse(err error) bool {
-	if errors.Is(err, syscall.EADDRINUSE) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "address already in use")
-}
-
 func listenerPort(ln net.Listener) (int, error) {
 	if ta, ok := ln.Addr().(*net.TCPAddr); ok {
 		return ta.Port, nil
@@ -548,7 +539,7 @@ func listenLoopbackPreferPort(listenFn func(network, addr string) (net.Listener,
 		if err6 == nil {
 			return []net.Listener{ln4, ln6}, port, true, nil
 		}
-		if !isAddrInUse(err6) {
+		if !errors.Is(err6, errAddrInUse) {
 			// IPv6 loopback is unavailable on this host; 127.0.0.1 alone owns the port.
 			return []net.Listener{ln4}, port, false, nil
 		}

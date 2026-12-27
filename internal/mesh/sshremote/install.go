@@ -156,7 +156,7 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 	// upload or remote build never leaves the host without a runnable daemon.
 	if coreUploadPath != "" {
 		progress(fmt.Sprintf("Uploading mako-core to %s…", remoteCoreDest))
-		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, coreUploadPath, remoteCoreDest, `"$HOME/mako-core"`); err != nil {
+		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, coreUploadPath, remoteCoreDest); err != nil {
 			return InstallResult{}, fmt.Errorf("upload mako-core: %w", err)
 		}
 	}
@@ -175,7 +175,7 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 	}
 	if uploadPath != "" {
 		progress(fmt.Sprintf("Uploading makod to %s…", dest))
-		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest, `"$HOME/makod"`); err != nil {
+		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest); err != nil {
 			return InstallResult{}, fmt.Errorf("upload makod: %w", err)
 		}
 	}
@@ -330,27 +330,18 @@ func crossCompileBinaries(ctx context.Context, goBin, srcDir, targetOS, targetAr
 	return makodPath, corePath, cleanup, nil
 }
 
-func uploadRemoteBinary(ctx context.Context, h config.SSHHost, controlPath, localPath, remoteDest, tildeDefault string) error {
+func uploadRemoteBinary(ctx context.Context, h config.SSHHost, controlPath, localPath, remoteDest string) error {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	// Stream the binary to a sibling temp file and atomically replace it via mv.
-	script := fmt.Sprintf(`set -e
-_dst=%s
-%s
-_dir="$(dirname -- "$_dst")"
-mkdir -p -- "$_dir"
-_tmp="${_dst}.tmp.$$"
-trap 'rm -f "$_tmp"' EXIT
-cat > "$_tmp"
-chmod 755 "$_tmp"
-mv -f -- "$_tmp" "$_dst"
-trap - EXIT`, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", tildeDefault))
-
-	_, err = RunSSHStdin(ctx, h, controlPath, script, f)
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = PutFile(ctx, h, controlPath, Put{Path: remoteDest, Data: f, Size: info.Size(), Mode: 0o755, ReplaceLink: true})
 	return err
 }
 

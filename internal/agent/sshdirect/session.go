@@ -115,7 +115,7 @@ func BuildSessionCommand(spec SessionLaunch) (cmd []string, shown []string, err 
 	}
 
 	argv := append([]string{sshremote.SSHBinary}, base...)
-	argv = append(argv, "sh -c "+sshremote.ShellQuote(script.String()))
+	argv = append(argv, sshremote.RemoteCommand(script.String()))
 
 	shown = append([]string{"ssh", sshremote.Target(spec.Host)}, remoteArgs...)
 	if len(remoteArgs) == 0 {

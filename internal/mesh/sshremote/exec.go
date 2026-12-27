@@ -24,7 +24,7 @@ func RunSSHStdin(ctx context.Context, h config.SSHHost, controlPath, script stri
 	if err != nil {
 		return nil, err
 	}
-	args = append(args, "sh -c "+ShellQuote(script))
+	args = append(args, RemoteCommand(script))
 	cmd := exec.CommandContext(ctx, SSHBinary, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -47,7 +47,7 @@ func StreamSSH(ctx context.Context, h config.SSHHost, controlPath, script string
 	if err != nil {
 		return err
 	}
-	args = append(args, "sh -c "+ShellQuote(script))
+	args = append(args, RemoteCommand(script))
 	cmdCtx, cmdCancel := context.WithCancel(ctx)
 	defer cmdCancel()
 
