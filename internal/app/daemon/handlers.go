@@ -1076,20 +1076,28 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 	if req.GetPackStream() {
 		w.stream.PackStream()
 	}
-	sub := s.Subscribe()
-	defer func() { sub.Close() }()
+	var sub *session.Subscription
+	defer func() {
+		if sub != nil {
+			sub.Close()
+		}
+	}()
 
+	// resync follows the output from the screen as it is now on.
 	resync := func() error {
-		snap, err := s.Snapshot(true)
+		next, snap, err := s.SubscribeSnapshot(true)
 		if err != nil {
 			return err
 		}
+		sub = next
 		return sendSnapshot(w, snap)
 	}
 	if req.GetReplay() {
 		if err := resync(); err != nil {
 			return err
 		}
+	} else {
+		sub = s.Subscribe()
 	}
 
 	served := ctx
@@ -1152,7 +1160,6 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 				// and resync from the current screen instead of
 				// reporting an exit.
 				sub.Close()
-				sub = s.Subscribe()
 				if err := resync(); err != nil {
 					return err
 				}
