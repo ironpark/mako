@@ -26,6 +26,10 @@ type heldTurn struct {
 	quiet time.Time // since when it has said none does, zero while it has not
 }
 
+// hushedTurn is a turn whose end did not ask for the user, of the reports
+// after after and up to end.
+type hushedTurn struct{ after, end int64 }
+
 // openQuestion is a question the agent asked of the user with a tool, which
 // the end of its call, callID, answers.
 type openQuestion struct {

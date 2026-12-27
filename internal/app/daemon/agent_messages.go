@@ -29,6 +29,10 @@ type agentMessageRecord struct {
 	State     string       `json:"state"`
 	LocalOnly bool         `json:"local_only,omitempty"`
 	Stamped   bool         `json:"stamped,omitempty"`
+	// Unasked says the message was the sender's own word when it was left:
+	// an agent's that the recipient had neither started nor written to, so
+	// that the user is not waiting on it through the recipient.
+	Unasked bool `json:"unasked,omitempty"`
 }
 
 type agentMessage struct {
@@ -61,6 +65,27 @@ type messageFile struct {
 	// Offers are the messages at the head of an inbox that a hook of its
 	// agent replied with, and the agent may have.
 	Offers map[string]messageOffer `json:"offers,omitempty"`
+	// Contacts are the agents each session wrote to, which the history,
+	// kept short, forgets.
+	Contacts map[string][]string `json:"contacts,omitempty"`
+}
+
+// addContact has msg's sender know its recipient, if an agent wrote it. The
+// slices are shared with other copies of f, and never written to.
+func (f *messageFile) addContact(msg agentMessage) {
+	if !msg.fromAgent() || slices.Contains(f.Contacts[msg.From], msg.To) {
+		return
+	}
+	if f.Contacts == nil {
+		f.Contacts = map[string][]string{}
+	}
+	f.Contacts[msg.From] = append(slices.Clip(f.Contacts[msg.From]), msg.To)
+}
+
+// fromAgent reports whether msg is an agent's word: not the user's, a
+// plugin's or Mako's.
+func (msg agentMessage) fromAgent() bool {
+	return !msg.Note && !msg.Event && msg.From != userSender && fromPlugin(msg.From) == ""
 }
 
 // proto is msg as the wire carries it, in state.
@@ -182,6 +207,9 @@ type agentMessages struct {
 	// isSSHSession, when set, identifies locally-held direct-SSH sessions so
 	// records involving them are stamped LocalOnly at write time.
 	isSSHSession func(string) bool
+	// started, when set, reports whether session parent started the agent of
+	// session id.
+	started func(parent, id string) bool
 	// added, if set, is told of each message left, outside the lock: the
 	// plugins subscribed to agents' messages hear of it.
 	added func(agentMessageRecord)
@@ -365,6 +393,11 @@ func (m *agentMessages) load(dir string) error {
 		})
 		m.data.History = trimAgentHistory(m.data.History)
 	}
+	if m.data.Contacts == nil { // of a daemon that kept none
+		for _, r := range m.data.History {
+			m.data.addContact(r.Message)
+		}
+	}
 	return nil
 }
 
@@ -373,7 +406,7 @@ func (m *agentMessages) copyLocked() messageFile {
 	if inboxes == nil {
 		inboxes = map[string][]agentMessage{}
 	}
-	return messageFile{Version: m.data.Version, Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History), Offers: maps.Clone(m.data.Offers)}
+	return messageFile{Version: m.data.Version, Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History), Offers: maps.Clone(m.data.Offers), Contacts: maps.Clone(m.data.Contacts)}
 }
 
 func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
@@ -425,6 +458,7 @@ func (m *agentMessages) relayed(msg agentMessage, project string) error {
 			msg.Created = time.Now().UTC()
 		}
 		next.History = trimAgentHistory(append(next.History, agentMessageRecord{Message: msg, Project: project, State: "relayed", Stamped: true}))
+		next.addContact(msg)
 		return next, true, nil
 	})
 }
@@ -463,15 +497,15 @@ func (m *agentMessages) sentSince(from, to string, t time.Time) bool {
 
 // received is the message n that was left to session id, false when the
 // history no longer has it.
-func (m *agentMessages) received(id string, n uint64) (agentMessage, bool) {
+func (m *agentMessages) received(id string, n uint64) (agentMessageRecord, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range m.data.History {
 		if r.Message.ID == n && r.Message.To == id {
-			return r.Message, true
+			return r, true
 		}
 	}
-	return agentMessage{}, false
+	return agentMessageRecord{}, false
 }
 
 func (m *agentMessages) add(msg agentMessage, project string) (agentMessage, error) {
@@ -487,6 +521,7 @@ func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessag
 	if m.isSSHSession != nil {
 		localOnly = m.isSSHSession(msg.From) || m.isSSHSession(msg.To)
 	}
+	unasked := msg.fromAgent() && (m.started == nil || !m.started(msg.To, msg.From))
 	var created agentMessage
 	var rec agentMessageRecord
 	err := m.mutate(func() (messageFile, bool, error) {
@@ -505,7 +540,9 @@ func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessag
 			State:     "pending",
 			LocalOnly: localOnly,
 			Stamped:   true,
+			Unasked:   unasked && !slices.Contains(next.Contacts[to], msg.From),
 		}
+		next.addContact(created)
 		next.Inboxes[to] = append(append([]agentMessage(nil), next.Inboxes[to]...), created)
 		next.History = trimAgentHistory(append(next.History, rec))
 		return next, true, nil

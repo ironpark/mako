@@ -433,6 +433,32 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 		return parent.Info().GetStatus() == protocol.AgentDone
 	})
 
+	// Its reports are what the parent waits for, past the time the parent's
+	// node remembers the spawn itself; they are not what a sibling does.
+	a.projectAgents.mu.Lock()
+	delete(a.projectAgents.remoteChildren, child.ID())
+	a.projectAgents.mu.Unlock()
+	for to, unasked := range map[*agentPeer]bool{parentPeer: false, siblingPeer: true} {
+		// Not through what the parent wrote to it above.
+		a.projectAgents.messages.mu.Lock()
+		delete(a.projectAgents.messages.data.Contacts, to.id)
+		a.projectAgents.messages.mu.Unlock()
+		msg, err := b.sendAgentMessage(ctx, childPeer, to.id, "All done")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, ok := a.projectAgents.messages.received(to.id, msg.ID); !ok || rec.Unasked != unasked {
+			t.Fatalf("a remote child's report to %s: %+v, want unasked %v", to.id, rec, unasked)
+		}
+	}
+	a.projectAgents.recordRemoteChild(child.Info(), parent.ID(), "")
+	if !a.startedAgent(parent.ID(), child.ID()) || a.startedAgent(siblingPeer.id, child.ID()) {
+		t.Fatal("a remote child is not its parent's alone")
+	}
+	a.projectAgents.mu.Lock()
+	delete(a.projectAgents.remoteChildren, child.ID())
+	a.projectAgents.mu.Unlock()
+
 	// A sibling cannot stop a remote child it did not spawn; the parent can.
 	if _, err := a.stopProjectAgent(ctx, siblingPeer, child.ID()); err == nil {
 		t.Fatal("sibling stopped another agent's remote child")

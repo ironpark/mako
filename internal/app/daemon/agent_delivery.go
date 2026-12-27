@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -188,13 +189,13 @@ func (d *Daemon) unaskedMessages(id, prompt string) bool {
 		if _, err := fmt.Sscanf(rest, "[Mako message %d from", &n); err != nil {
 			return false
 		}
-		msg, ok := d.projectAgents.messages.received(id, n)
-		if !ok || !d.unasked(id, msg) {
+		rec, ok := d.projectAgents.messages.received(id, n)
+		if !ok || !rec.Unasked {
 			return false
 		}
 		// Matched whole, as a message may quote another, and a user one
 		// they write about.
-		after, ok := strings.CutPrefix(rest, strings.TrimSpace(d.agentPrompt([]agentMessage{msg})))
+		after, ok := strings.CutPrefix(rest, strings.TrimSpace(d.agentPrompt([]agentMessage{rec.Message})))
 		if !ok {
 			return false
 		}
@@ -203,18 +204,20 @@ func (d *Daemon) unaskedMessages(id, prompt string) bool {
 	return true
 }
 
-// unasked reports whether msg, sent to session id, is another agent's own
-// word: not the user's, a plugin's or Mako's, nor from an agent id started or
-// wrote to, whose word the user may be waiting on through it.
-func (d *Daemon) unasked(id string, msg agentMessage) bool {
-	if msg.Note || msg.Event || msg.From == userSender || fromPlugin(msg.From) != "" {
-		return false
+// startedAgent reports whether session parent, of this node, started the agent
+// of session id, here or on another node.
+func (d *Daemon) startedAgent(parent, id string) bool {
+	self := d.config().NodeID
+	if rec, ok := d.storeSessions().Get(id); ok {
+		return rec.Def.ParentID == parent && cmp.Or(rec.Def.ParentNodeID, self) == self
 	}
-	if rec, ok := d.storeSessions().Get(msg.From); ok && rec.Def.ParentID == id {
-		return false
+	for _, info := range d.meshSessions(d.routing()) {
+		if info.GetId() == id && info.GetParentSessionId() == parent && cmp.Or(info.GetParentNodeId(), self) == self {
+			return true
+		}
 	}
-	_, child := d.projectAgents.remoteChild(msg.From)
-	return !child && !d.projectAgents.messages.sentSince(id, msg.From, time.Time{})
+	rc, ok := d.projectAgents.remoteChild(id) // its node's state may not say yet
+	return ok && rc.parentID == parent
 }
 
 // typable is text without the control characters that would act as keys

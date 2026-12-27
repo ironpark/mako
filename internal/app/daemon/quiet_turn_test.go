@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -208,5 +209,141 @@ func TestAQuietPromptServedLateDoesNotQuietItsTurn(t *testing.T) {
 	q.send(toolDone("Bash"))
 	if q.asks(q.told("peer")) {
 		t.Error("a tool of the turn before made a message unread")
+	}
+}
+
+// What the recipient expected is said when a message is left: the project's
+// history forgets whom it wrote to, and a closed agent's record is gone.
+func TestAnExpectedMessageStaysExpected(t *testing.T) {
+	q := newQuietTurns(t)
+	id, messages := q.s.ID(), &q.d.projectAgents.messages
+	send := func(from, to, text string) {
+		t.Helper()
+		msg, err := messages.send(from, to, text, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := messages.ackMessages(to, msg.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(id, "asked", "Is main green?")
+	if err := messages.relayed(agentMessage{From: id, To: "far", Text: "Is main green?"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range maxAgentHistory + 1 {
+		send("x", "y", "unrelated")
+	}
+	for _, peer := range []string{"asked", "far"} {
+		if messages.sentSince(id, peer, time.Time{}) {
+			t.Fatalf("the history still has the message to %s", peer)
+		}
+		if !q.asks(q.told(peer)) {
+			t.Errorf("the answer of %s, asked long ago, is not unread", peer)
+		}
+	}
+
+	seedTestRecord(t, q.d, sessionstore.Record{ID: "child", Def: sessionstore.Definition{Agent: "claude", ParentID: id}})
+	report := q.told("child")
+	if err := q.d.closeSession("child"); err != nil {
+		t.Fatal(err)
+	}
+	if q.d.storeSessions().HasRecord("child") {
+		t.Fatal("the closed agent is still on record")
+	}
+	if !q.asks(report) {
+		t.Error("the report of an agent closed since is not unread")
+	}
+	if q.asks(q.told("peer")) {
+		t.Error("another agent's own word is unread")
+	}
+}
+
+// A daemon that kept no contacts left a history that says some.
+func TestContactsAreReadFromAnOlderHistory(t *testing.T) {
+	dir := t.TempDir()
+	var old, m agentMessages
+	if err := old.load(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.send("a", "b", "Is main green?", ""); err != nil {
+		t.Fatal(err)
+	}
+	old.data.Contacts = nil
+	data, err := json.Marshal(old.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old.path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.load(dir); err != nil {
+		t.Fatal(err)
+	}
+	for from, want := range map[string]bool{"b": false, "c": true} {
+		msg, err := m.send(from, "a", "It is.", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, _ := m.received("a", msg.ID); rec.Unasked != want {
+			t.Errorf("the message of %s is unasked: %v, want %v", from, rec.Unasked, want)
+		}
+	}
+}
+
+// A tool's hook served after its turn's Stop still says the turn did work.
+func TestAToolToldOfAfterItsTurnEndedTurnsItUnread(t *testing.T) {
+	q := newQuietTurns(t)
+	if !q.asked(func() {
+		at := q.seq + 1
+		q.sendAt(at, prompted(q.told("peer")))
+		q.sendAt(at+2, stopped)
+		q.sendAt(at+1, toolDone("Bash"))
+		q.seq = at + 2
+	}) {
+		t.Error("the work of the turn is not unread")
+	}
+	// One of the turn before is none of the next's.
+	if !q.asks("Fix the parser") {
+		t.Fatal("the user's turn is not unread")
+	}
+	before := q.seq
+	if q.asked(func() {
+		q.seq += 2
+		q.send(prompted(q.told("peer")))
+		q.sendAt(before-1, toolDone("Bash"))
+		q.send(stopped)
+		q.sendAt(before-1, toolDone("Bash"))
+	}) {
+		t.Error("a tool of the turn before made a message unread")
+	}
+	// Nor is it lost while the turn waits for its subagents.
+	if !q.asked(func() {
+		at := q.seq + 1
+		q.sendAt(at, prompted(q.told("peer")))
+		q.s.ReportSubagent("", "a1", true, at)
+		q.sendAt(at+2, stopped)
+		q.sendAt(at+1, toolDone("Bash"))
+		q.seq = at + 3
+		q.s.ReportSubagent("", "a1", false, q.seq)
+	}) {
+		t.Error("the work of a turn that waited for its subagent is not unread")
+	}
+}
+
+// A message's prompt hook served after the user interrupted its turn says
+// nothing of the next turn, which may start without a prompt hook.
+func TestAStalePromptDoesNotQuietTheNextTurn(t *testing.T) {
+	q := newQuietTurns(t)
+	if !q.asked(func() {
+		q.seq += 2
+		q.s.ReportStatus(protocol.AgentIdle, q.seq)
+		q.sendAt(q.seq-1, prompted(q.told("peer")))
+		q.seq++
+		q.s.ReportStatus(protocol.AgentWorking, q.seq)
+		q.sendAt(q.seq-2, prompted(q.told("peer")))
+		q.send(stopped)
+	}) {
+		t.Error("a message of the turn before quieted this one")
 	}
 }

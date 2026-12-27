@@ -318,6 +318,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)
 	d.workspace.isSSHSession = d.isLocalSSHSession
 	d.projectAgents.messages.isSSHSession = d.isLocalSSHSession
+	d.projectAgents.messages.started = d.startedAgent
 	return d
 }
 

@@ -45,7 +45,7 @@ type published struct {
 
 	// seq numbers the changes to status, approval, and authError; attention
 	// is the seq of the last that asks for the user: a turn done, unless a
-	// quiet one (SetQuietTurn), a request for an answer, or a provider
+	// quiet one (ReportPrompt), a request for an answer, or a provider
 	// authentication failure. seen is the
 	// attention the user has looked at, as a front-end says with See. A
 	// front-end shows the session unread while attention is past seen, and
@@ -163,8 +163,11 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 			s.notice = nil
 		}
 	}
-	if !protocol.AtWork(status) {
-		s.quietTurn = false // it ended, or asked the user
+	if s.quietTurn && !protocol.AtWork(status) { // it ended, or asked the user
+		if status == protocol.AgentDone {
+			s.hushed = hushedTurn{after: s.quietAfter, end: s.restAt}
+		}
+		s.quietTurn = false
 	}
 	s.changedLocked()
 }
@@ -308,6 +311,10 @@ func (s *Session) MarkAttention() {
 	if s.state == protocol.StateExited {
 		return
 	}
+	s.markAttentionLocked()
+}
+
+func (s *Session) markAttentionLocked() {
 	s.pub.seq++
 	s.pub.attention = s.pub.seq
 	s.changedLocked()
