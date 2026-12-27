@@ -577,6 +577,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   scope badges, tags, and domain argument completion); Tab completes it, and
   Enter executes it on `makod` with live progress streaming. `//meta` and a
   description has the agent author one for you; `//plugin` builds a Plugin API v2 plugin.
+  A new session's first prompt calls them too: the session starts with what
+  the meta prompt makes.
 
 ## The Android app
 
