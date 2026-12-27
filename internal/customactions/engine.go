@@ -40,8 +40,12 @@ const (
 	defaultBackgroundPromptTimeout = 60 * time.Second
 	maxConcurrentHostOps           = 16
 	maxQueuedBackgroundEvents      = 512
-	maxRunLogs                     = 200
-	maxCallerRunIDLen              = 128
+	// maxEventRuns bounds the mako.on handlers yet to finish. As many as may
+	// be queued can be in the batch the actor took from the queue too, so that
+	// the oldest of more has begun.
+	maxEventRuns      = 2 * maxQueuedBackgroundEvents
+	maxRunLogs        = 200
+	maxCallerRunIDLen = 128
 )
 
 // Config configures an Engine instance.
@@ -523,6 +527,7 @@ type runOutcome struct {
 
 type inFlightRun struct {
 	runID    string
+	seq      uint64 // the order runs were registered in
 	actionID string
 	kind     string // "action", "event", "timer"
 	ctx      context.Context
@@ -565,8 +570,9 @@ type generation struct {
 	eventSet  map[string]bool
 	timers    []time.Duration
 
-	runsMu sync.Mutex
-	runs   map[string]*inFlightRun
+	runsMu  sync.Mutex
+	runs    map[string]*inFlightRun
+	lastRun uint64 // the last run's seq
 }
 
 func (e *Engine) newJSRuntime() (*qngg.Runtime, error) {
@@ -1061,9 +1067,45 @@ func (g *generation) registerRun(run *inFlightRun, claimGlobal bool) error {
 			Message: fmt.Sprintf("custom action run_id %q is already in flight", run.runID),
 		}
 	}
+	g.lastRun++
+	run.seq = g.lastRun
 	g.runs[run.runID] = run
 	g.runsMu.Unlock()
 	return nil
+}
+
+// cancelRun ends a run that has yet to settle: what it waits for in JavaScript
+// is let go, and its handler told.
+func (g *generation) cancelRun(runID, why string) {
+	g.enqueue(func() {
+		_ = g.invokeAndDrain("cancelRun", runID, why)
+	})
+	g.settleRun(runID, false, "", why)
+}
+
+// boundEventRuns cancels the oldest event run while there are more than
+// maxEventRuns. A handler may wait for as long as it likes, for a later event
+// say, but one that waits for what never comes would be kept for every event.
+func (g *generation) boundEventRuns() {
+	for {
+		var oldest *inFlightRun
+		n := 0
+		g.runsMu.Lock()
+		for _, r := range g.runs {
+			if r.kind != "event" {
+				continue
+			}
+			n++
+			if oldest == nil || r.seq < oldest.seq {
+				oldest = r
+			}
+		}
+		g.runsMu.Unlock()
+		if n <= maxEventRuns {
+			return
+		}
+		g.cancelRun(oldest.runID, "cancelled: too many event handlers wait to finish")
+	}
 }
 
 func (g *generation) lookupRun(runID string) *inFlightRun {
@@ -1227,10 +1269,7 @@ func (g *generation) runAction(ctx context.Context, req *protocol.RunCustomActio
 
 	case <-ctx.Done():
 		g.engine.prompts.cancelRun(runID)
-		g.enqueue(func() {
-			_ = g.invokeAndDrain("cancelRun", runID, ctx.Err().Error())
-		})
-		g.settleRun(runID, false, "", ctx.Err().Error())
+		g.cancelRun(runID, ctx.Err().Error())
 		return nil, ctx.Err()
 
 	case <-g.actorDone:
@@ -1269,6 +1308,7 @@ func (g *generation) dispatchEvent(eventName string, ev LifecycleEvent) {
 	if err := g.registerRun(run, false); err != nil {
 		return
 	}
+	g.boundEventRuns()
 	if !g.enqueue(func() {
 		if ierr := g.invokeAndDrain("startEvent", runID, eventName, string(payload)); ierr != nil {
 			g.settleRun(runID, false, "", ierr.Error())
