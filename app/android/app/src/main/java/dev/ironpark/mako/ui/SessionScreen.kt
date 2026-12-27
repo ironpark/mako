@@ -145,6 +145,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SessionScreen is one session: its conversation, where its agent's driver
@@ -455,9 +456,25 @@ internal fun SessionScreen(
     var planning by rememberSaveable(node, id) { mutableStateOf(false) }
     val asked = if (session?.asks() == true) session.approval.questionsList else keyed
     // A session asleep, or restored, starts again on its conversation once
-    // attached: opening it wakes it, so what is typed in chat reaches it.
+    // attached. Opening it wakes it, so what is typed in chat reaches it, as
+    // sending to it does; one put to sleep while it shows is left asleep.
     val asleep = session?.state == "stopped"
-    val attached = pager.currentPage == terminalPage || pager.targetPage == terminalPage || question || !canSend || asleep
+    var waking by rememberSaveable(node, id) { mutableStateOf(true) }
+    LaunchedEffect(session?.state) { if (session != null && !asleep) waking = false }
+    val attached = if (asleep) waking
+    else pager.currentPage == terminalPage || pager.targetPage == terminalPage || question || !canSend
+    val shown by rememberUpdatedState(session)
+    /** Wakes the session if it is asleep, and says whether it was. */
+    suspend fun awaken(): Boolean {
+        if (shown?.state != "stopped") return false
+        waking = true
+        withTimeoutOrNull(WAKE_WITHIN) {
+            snapshotFlow { shown?.state }.first { it != "stopped" && it != "starting" }
+            // What is sent to it goes by its terminal where its computer takes no more than that.
+            if (!canSend) term.status.first { it == TermSession.Status.Live }
+        } ?: throw MakoException(resources.getString(R.string.session_wake_failed))
+        return true
+    }
     LaunchedEffect(request, pager.settledPage, pager.isScrollInProgress) {
         if (request.isNotEmpty() && chat && pager.settledPage == 1 && !pager.isScrollInProgress) {
             if (keyed.isNotEmpty()) form = true else question = true
@@ -471,14 +488,13 @@ internal fun SessionScreen(
     }
     LaunchedEffect(asked.isEmpty()) { if (asked.isEmpty()) form = false }
     val swipeHint = stringResource(R.string.swipe_tabs)
-    val started by rememberUpdatedState(session?.startedAt)
     LaunchedEffect(lifecycle, term, attached) {
         if (attached) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val run = started
+                val run = shown?.startedAt
                 term.run()
                 // The session's program ended: it is attached again once it has another.
-                snapshotFlow { started }.first { it != run }
+                snapshotFlow { shown?.startedAt }.first { it != run }
             }
         }
     }
@@ -948,6 +964,20 @@ internal fun SessionScreen(
                     )
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
                 }
+                AnimatedVisibility(
+                    visible = asleep,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    val attach by term.status.collectAsState()
+                    val failed = (attach as? TermSession.Status.Failed)?.message.takeIf { waking }
+                    MakoTheme(dark = pageTab == 1 || systemDark) {
+                        RestingBanner(
+                            stringResource(R.string.session_asleep_banner), failed ?: stringResource(R.string.session_asleep_hint),
+                            stringResource(if (waking) R.string.session_waking else R.string.session_wake), enabled = !waking,
+                        ) { waking = true }
+                    }
+                }
                 if (pageTab == 0 && session != null) {
                     val links = rememberLinkOpener(mesh, session, onFile)
                     AnimatedVisibility(
@@ -1010,43 +1040,50 @@ internal fun SessionScreen(
                         }
                     }
                     AnimatedVisibility(
-                        visible = canResume && session.ended(),
+                        visible = canResume && session.state == "exited",
                         enter = MakoMotion.cardEnter,
                         exit = MakoMotion.cardExit,
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(14.dp),
-                            border = MakoColors.cardBorderStroke,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        stringResource(R.string.session_ended_banner),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                    Text(
-                                        stringResource(R.string.session_ended_resume_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Button(onClick = { act { mesh.resumeSession(session) } }) {
-                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.resume_session_menu))
-                                }
-                            }
-                        }
+                        RestingBanner(
+                            stringResource(R.string.session_ended_banner), stringResource(R.string.session_ended_resume_hint),
+                            stringResource(R.string.resume_session_menu),
+                        ) { act { mesh.resumeSession(session) } }
                     }
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
                     val queued = hostState?.queue?.itemsList.orEmpty()
+                    suspend fun queuePrompt(text: String) {
+                        sendingPrompt = true
+                        try {
+                            val seq = queueAttempt.seqFor(text)
+                            mesh.daemon.sessionAction(
+                                SessionAction.newBuilder()
+                                    .setNodeId(node)
+                                    .setSessionId(id)
+                                    .setClientId(clientId)
+                                    .setClientSeq(seq)
+                                    .setSendPrompt(
+                                        HostSendPrompt.newBuilder()
+                                            .setText(text)
+                                            .setQueue(true)
+                                            .setClearDraft(true)
+                                            .setKeys(ByteString.copyFromUtf8("\r"))
+                                            .setSubmitMode(if (canSteer) SubmitMode.SUBMIT_MODE_QUEUE else SubmitMode.SUBMIT_MODE_UNSPECIFIED)
+                                            .build(),
+                                    )
+                                    .build(),
+                            )
+                            queueAttempt.onSuccess()
+                            submitted(text)
+                        } catch (e: Throwable) {
+                            queueAttempt.onError(e)
+                            throw e
+                        } finally {
+                            sendingPrompt = false
+                        }
+                    }
                     suspend fun submitPrompt(text: String, submitMode: SubmitMode = SubmitMode.SUBMIT_MODE_UNSPECIFIED) {
+                        // An agent just woken is not at its prompt yet: its host types what is queued once it is.
+                        if (awaken() && canSessionHost) return queuePrompt(text)
                         val now = System.currentTimeMillis()
                         val msgId = ++pendingSeq
                         pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
@@ -1166,36 +1203,7 @@ internal fun SessionScreen(
                             }
                         }) else null,
                         canQueue = canSessionHost,
-                        onQueue = if (canSessionHost) ({ text ->
-                            sendingPrompt = true
-                            try {
-                                val seq = queueAttempt.seqFor(text)
-                                mesh.daemon.sessionAction(
-                                    SessionAction.newBuilder()
-                                        .setNodeId(node)
-                                        .setSessionId(id)
-                                        .setClientId(clientId)
-                                        .setClientSeq(seq)
-                                        .setSendPrompt(
-                                            HostSendPrompt.newBuilder()
-                                                .setText(text)
-                                                .setQueue(true)
-                                                .setClearDraft(true)
-                                                .setKeys(ByteString.copyFromUtf8("\r"))
-                                                .setSubmitMode(if (canSteer) SubmitMode.SUBMIT_MODE_QUEUE else SubmitMode.SUBMIT_MODE_UNSPECIFIED)
-                                                .build(),
-                                        )
-                                        .build(),
-                                )
-                                queueAttempt.onSuccess()
-                                submitted(text)
-                            } catch (e: Throwable) {
-                                queueAttempt.onError(e)
-                                throw e
-                            } finally {
-                                sendingPrompt = false
-                            }
-                        }) else null,
+                        onQueue = if (canSessionHost) ({ text -> queuePrompt(text) }) else null,
                         canSteer = canSessionHost && canSteer,
                         onSteer = if (canSessionHost && canSteer) ({ text ->
                             submitPrompt(text, SubmitMode.SUBMIT_MODE_STEER)
@@ -1416,6 +1424,36 @@ internal fun SessionScreen(
                 Toast.makeText(context, R.string.repo_trust_trusted, Toast.LENGTH_SHORT).show()
             },
         )
+    }
+}
+
+/** How long a message waits for the session it wakes, in milliseconds. */
+private const val WAKE_WITHIN = 30_000L
+
+/** RestingBanner says that a session's program does not run, and offers to start it again. */
+@Composable
+private fun RestingBanner(title: String, hint: String, action: String, enabled: Boolean = true, onAction: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        border = MakoColors.cardBorderStroke,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = onAction, enabled = enabled) {
+                Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(action)
+            }
+        }
     }
 }
 

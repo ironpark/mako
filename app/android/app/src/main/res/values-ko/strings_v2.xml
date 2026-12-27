@@ -146,6 +146,11 @@
     <string name="resume_session_menu">세션 재개</string>
     <string name="session_ended_banner">세션이 종료되었습니다</string>
     <string name="session_ended_resume_hint">세션을 그 자리에서 재개해 대화를 이어갈 수 있습니다.</string>
+    <string name="session_asleep_banner">세션이 잠들었습니다</string>
+    <string name="session_asleep_hint">깨우거나 메시지를 보내면 대화를 이어갈 수 있습니다.</string>
+    <string name="session_wake">깨우기</string>
+    <string name="session_waking">깨우는 중…</string>
+    <string name="session_wake_failed">세션이 깨어나지 않았습니다. 다시 시도해 주세요.</string>
 
     <!-- Session Process Inspector (rev 84) -->
     <string name="processes_menu">프로세스</string>
