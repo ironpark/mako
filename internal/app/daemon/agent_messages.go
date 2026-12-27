@@ -461,6 +461,19 @@ func (m *agentMessages) sentSince(from, to string, t time.Time) bool {
 	return false
 }
 
+// received is the message n that was left to session id, false when the
+// history no longer has it.
+func (m *agentMessages) received(id string, n uint64) (agentMessage, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.data.History {
+		if r.Message.ID == n && r.Message.To == id {
+			return r.Message, true
+		}
+	}
+	return agentMessage{}, false
+}
+
 func (m *agentMessages) add(msg agentMessage, project string) (agentMessage, error) {
 	created, rec, err := m.addLocked(msg, project)
 	if err == nil && m.added != nil {

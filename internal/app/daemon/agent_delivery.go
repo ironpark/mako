@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ironpark/ggrep/regexp"
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -173,6 +176,37 @@ func (d *Daemon) agentPrompt(messages []agentMessage) string {
 		fmt.Fprintf(&b, "[Mako message %d from session %s. Answer with send_message to %s if it asks for one.]\n%s", msg.ID, d.agentLabel(msg.From, &mesh), msg.From, typable(msg.Text))
 	}
 	return b.String()
+}
+
+// promptHeader matches the head agentPrompt gives a message.
+var promptHeader = regexp.MustCompile(`(?m)^\[Mako [a-z ]+ ([0-9]+)`)
+
+// unaskedMessages reports whether prompt, given to session id, is messages
+// other agents sent it of their own accord, and nothing else: not the
+// user's, a plugin's or Mako's, nor from an agent it started or wrote to,
+// whose word the user may be waiting on through it.
+func (d *Daemon) unaskedMessages(id, prompt string) bool {
+	if !strings.HasPrefix(prompt, "[Mako message ") {
+		return false
+	}
+	messages := &d.projectAgents.messages
+	for _, head := range promptHeader.FindAllStringSubmatch(prompt, -1) {
+		n, err := strconv.ParseUint(head[1], 10, 64)
+		if err != nil {
+			return false
+		}
+		msg, ok := messages.received(id, n)
+		if !ok || msg.Note || msg.Event || msg.From == userSender || fromPlugin(msg.From) != "" {
+			return false
+		}
+		if rec, ok := d.storeSessions().Get(msg.From); ok && rec.Def.ParentID == id {
+			return false
+		}
+		if _, ok := d.projectAgents.remoteChild(msg.From); ok || messages.sentSince(id, msg.From, time.Time{}) {
+			return false
+		}
+	}
+	return true
 }
 
 // typable is text without the control characters that would act as keys

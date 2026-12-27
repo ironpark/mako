@@ -277,6 +277,9 @@ type Session struct {
 	held                        heldTurn
 	question                    openQuestion
 	turnTold, endTold           bool
+	// quietTurn says the turn at hand is not the user's to look at once
+	// done, as SetQuietTurn has it.
+	quietTurn bool
 	// screen is what the agent's screen shows, read by its driver's
 	// rules; nil for an agent whose screen is not read.
 	screen *screenWatch
@@ -959,6 +962,18 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 	return true
 }
 
+// SetQuietTurn says whether the turn a prompt starts at seq is quiet:
+// another agent's word began it, which the user is not waiting on. Its end
+// does not ask for the user, unless the agent ran a tool in it or waited on
+// the user. Said before the prompt is reported.
+func (s *Session) SetQuietTurn(quiet bool, seq int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seq > s.lastTurnEnd {
+		s.quietTurn = quiet
+	}
+}
+
 // ReportConversationStart is ReportStatus of AgentIdle from a report that
 // the agent began a conversation, or switched to one: the end of its
 // session is news again from then on.
@@ -1009,6 +1024,9 @@ func (s *Session) EndUntold() bool {
 func (s *Session) ReportToolDone(seq int64) bool {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
+	if seq > s.lastTurnEnd {
+		s.quietTurn = false
+	}
 	if s.status == protocol.AgentIdle || s.status == protocol.AgentDone {
 		return false
 	}
