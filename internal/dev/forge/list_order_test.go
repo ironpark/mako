@@ -85,10 +85,10 @@ func TestGitHubListSaysOrderAndOrigin(t *testing.T) {
 }
 
 func TestGiteaListSaysOrderAndForks(t *testing.T) {
-	if p := pullsPath("", "open", "20"); p != "/pulls?sort=recentupdate&state=open&limit=20" {
+	if p := pullsPath("", "open"); p != "/pulls?sort=recentupdate&state=open" {
 		t.Errorf("pulls path = %q", p)
 	}
-	if p := pullsPath(protocol.ForgeOrderCreated, "all", "20"); strings.Contains(p, "sort=") {
+	if p := pullsPath(protocol.ForgeOrderCreated, "all"); strings.Contains(p, "sort=") {
 		t.Errorf("pulls path of the newest = %q; the API lists the newest first unsorted", p)
 	}
 	g := &gitea{owner: "o", repo: "r"}

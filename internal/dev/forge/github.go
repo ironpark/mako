@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
@@ -142,6 +143,25 @@ func (g *github) rest(ctx context.Context, method, path string, body, v any) err
 	return json.Unmarshal(out, v)
 }
 
+// githubPageSize is the most items GitHub gives a page.
+const githubPageSize = 100
+
+// githubList reads a list of the repository's at path with query, a page at a
+// time, to its end or to limit items. GitHub names a next page in its Link
+// header, and leaves that out where all is on one.
+func githubList[S ~[]E, E any](ctx context.Context, g *github, path, query string, limit int) (S, error) {
+	if query != "" {
+		query += "&"
+	}
+	u := fmt.Sprintf("%s%s?%sper_page=%d&page=", githubAPI, g.path(path), query, min(limit, githubPageSize))
+	return readPages[S](limit, func(page int) ([]byte, http.Header, error) {
+		return githubResponse(ctx, http.MethodGet, u+strconv.Itoa(page), "", nil)
+	}, func(hdr http.Header, _ int) bool {
+		_, hasNext := linkHeaderHasNext(hdr.Values("Link"))
+		return hasNext
+	})
+}
+
 // graphql asks the GraphQL API query, with vars, and reads its data into
 // v. An error of the API's is one, though some data came with it.
 func (g *github) graphql(ctx context.Context, query string, vars map[string]any, v any) error {
@@ -172,21 +192,27 @@ func (g *github) graphql(ctx context.Context, query string, vars map[string]any,
 // body JSON, and returns the reply's, as accept asks for it, JSON by
 // default. A redirect, as to a log, is followed without the login.
 func githubCall(ctx context.Context, method, u, accept string, body any) ([]byte, error) {
+	out, _, err := githubResponse(ctx, method, u, accept, body)
+	return out, err
+}
+
+// githubResponse is githubCall, returning the reply's header too.
+func githubResponse(ctx context.Context, method, u, accept string, body any) ([]byte, http.Header, error) {
 	tok, err := githubToken(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var in io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		in = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Accept", cmp.Or(accept, "application/vnd.github+json"))
 	req.Header.Set("Authorization", "token "+tok)
@@ -197,20 +223,20 @@ func githubCall(ctx context.Context, method, u, accept string, body any) ([]byte
 	}
 	resp, err := hostClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusUnauthorized {
 			forgetGitHubToken()
 		}
-		return nil, githubError(resp, out)
+		return nil, nil, githubError(resp, out)
 	}
-	return out, nil
+	return out, resp.Header, nil
 }
 
 // githubError is what GitHub said of a request it refused.

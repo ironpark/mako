@@ -14,18 +14,6 @@ import (
 	"time"
 )
 
-// roundTrip answers the requests of hostClient in a test.
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func serveHosts(t *testing.T, f roundTrip) {
-	t.Helper()
-	saved := hostClient
-	hostClient = &http.Client{Transport: f}
-	t.Cleanup(func() { hostClient = saved })
-}
-
 func answer(status int, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Header: http.Header{},
 		Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body))}, nil
@@ -110,13 +98,13 @@ func TestAFailedLookupIsNoValue(t *testing.T) {
 func TestOnlyAHostsAnswerSaysItIsNoForge(t *testing.T) {
 	var reply func() (*http.Response, error)
 	asked := 0
-	serveHosts(t, func(r *http.Request) (*http.Response, error) {
+	swapHostClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != "/api/v1/version" {
 			return answer(http.StatusNotFound, "")
 		}
 		asked++
 		return reply()
-	})
+	}))
 	const host = "code.kept.example"
 	t.Cleanup(func() { delete(flavors.m, host) })
 
