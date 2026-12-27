@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/svgx"
 	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/math/f64"
 
 	"github.com/ironpark/mako/internal/app/gui/imganim"
 )
@@ -99,6 +100,9 @@ func raster(cleaned []byte, k func(w float64) float64, opts Options) (doc *svgx.
 	if w*s*h*s > maxPixels {
 		s = math.Sqrt(maxPixels / (w * h))
 	}
+	// A side of less than a pixel takes one, so a thin box is held by its
+	// long side.
+	s = min(s, maxPixels/max(w, h))
 	px = image.NewRGBA(image.Rect(0, 0, int(math.Ceil(w*s)), int(math.Ceil(h*s))))
 	var m svgx.Matrix
 	m.Translate(-x, -y)
@@ -144,7 +148,36 @@ func drawEmbed(px *image.RGBA, e svgEmbed, x, y float64, opts Options) {
 	}
 	r := image.Rect(int(math.Round((min(x0, x1)-x)*Scale)), int(math.Round((min(y0, y1)-y)*Scale)),
 		int(math.Round((max(x0, x1)-x)*Scale)), int(math.Round((max(y0, y1)-y)*Scale)))
-	xdraw.CatmullRom.Scale(px, r, src, src.Bounds(), xdraw.Over, nil)
+	drawScaled(px, r, src)
+}
+
+// drawScaled draws src over r of px, at a cost of the pixels src has and px
+// shows, however far r reaches outside px. A Kernel's Scale takes memory for
+// r's width by the image's height, so it shrinks an image first, on the axes
+// r is smaller on, and enlarges it only when all of r shows; Transform,
+// slower for each pixel, draws only those that show.
+func drawScaled(px *image.RGBA, r image.Rectangle, src image.Image) {
+	if !r.Overlaps(px.Rect) {
+		return
+	}
+	b := src.Bounds()
+	if small := image.Rect(0, 0, min(b.Dx(), r.Dx()), min(b.Dy(), r.Dy())); small.Size() != b.Size() {
+		shrunk := image.NewRGBA(small)
+		xdraw.CatmullRom.Scale(shrunk, small, src, b, xdraw.Src, nil)
+		src, b = shrunk, small
+	}
+	switch {
+	case b.Size() == r.Size():
+		xdraw.Draw(px, r, src, b.Min, xdraw.Over)
+	case r.In(px.Rect):
+		xdraw.CatmullRom.Scale(px, r, src, b, xdraw.Over, nil)
+	default:
+		kx, ky := float64(r.Dx())/float64(b.Dx()), float64(r.Dy())/float64(b.Dy())
+		xdraw.CatmullRom.Transform(px, f64.Aff3{
+			kx, 0, float64(r.Min.X) - kx*float64(b.Min.X),
+			0, ky, float64(r.Min.Y) - ky*float64(b.Min.Y),
+		}, src, b, xdraw.Over, nil)
+	}
 }
 
 // ImagePixels bounds the pixels of a picture read to be shown: an 8K
