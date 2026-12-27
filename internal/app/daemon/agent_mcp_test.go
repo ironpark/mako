@@ -588,11 +588,22 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	if cl, ok := findAvail(listed.Available, "claude"); !ok || len(cl.Profiles) == 0 || cl.Profiles[0].Description != "Updated race detection" {
 		t.Fatalf("first session did not reflect live profile edit: %+v", listed.Available)
 	}
-	for _, tl := range tools.Tools {
-		if (tl.Name == "list_agents" || tl.Name == "list_agent_profiles") && !strings.Contains(tl.Description, "Updated race detection") {
-			t.Fatalf("%s schema description stayed stale: %q", tl.Name, tl.Description)
-		}
+	// toolChanged tells of the other connection: this one's tools change on their own.
+	waitFirstTools := func(what string, ok func([]*sdk.Tool) bool) {
+		t.Helper()
+		waitFor(t, what, func() bool {
+			got, err := firstClient.ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ok(got.Tools)
+		})
 	}
+	waitFirstTools("the first session's tools to describe the edited profile", func(tools []*sdk.Tool) bool {
+		return !slices.ContainsFunc(tools, func(tl *sdk.Tool) bool {
+			return (tl.Name == "list_agents" || tl.Name == "list_agent_profiles") && !strings.Contains(tl.Description, "Updated race detection")
+		})
+	})
 
 	// 2. Disable built-in mako MCP at node level; both running sessions reflect it immediately.
 	for len(toolChanged) > 0 {
@@ -610,9 +621,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	if gotTools, err := stdioClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 0 {
 		t.Fatalf("stdio tools after disable = %d (err=%v), want 0", len(gotTools.Tools), err)
 	}
-	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 0 {
-		t.Fatalf("first session tools after disable = %d (err=%v), want 0", len(gotTools.Tools), err)
-	}
+	waitFirstTools("the first session to lose its tools", func(tools []*sdk.Tool) bool { return len(tools) == 0 })
 	if res, err := firstClient.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_agents"}); err == nil && !res.IsError {
 		t.Fatal("client called tool while mako MCP was disabled")
 	}
@@ -644,9 +653,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed when re-enabled")
 	}
-	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != len(agentMCPToolNames) {
-		t.Fatalf("first session tools after re-enable = %d (err=%v), want %d", len(gotTools.Tools), err, len(agentMCPToolNames))
-	}
+	waitFirstTools("the first session to have its tools again", func(tools []*sdk.Tool) bool { return len(tools) == len(agentMCPToolNames) })
 	if res := callProjectTool[listAgentsResult](t, stdioClient, "list_agents", struct{}{}); func() bool {
 		cl, ok := findAvail(res.Available, "claude")
 		return !ok || len(cl.Profiles) == 0 || cl.Profiles[0].Description != "Re-enabled specialist"
