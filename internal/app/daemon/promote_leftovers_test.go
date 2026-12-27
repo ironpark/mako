@@ -70,7 +70,7 @@ func onlyMainLeft(t *testing.T, d *Daemon, entry PromotionEntry, git func(string
 	if list := git(entry.Repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
 		t.Errorf("worktrees left:\n%s", list)
 	}
-	if left, _ := filepath.Glob(filepath.Join(entry.Repo+".worktrees", ".mako-retired", "*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(entry.Repo+".worktrees", ".mako-retired*")); len(left) != 0 {
 		t.Errorf("left in quarantine: %v", left)
 	}
 	if _, ok := d.promotions.Get(entry.Token); ok {
@@ -91,7 +91,7 @@ func TestRetireLeftoverFailsUntilItIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, p := range []string{ro, filepath.Join(entry.Repo+".worktrees", ".mako-retired", entry.Token, "cache", "mod")} {
+		for _, p := range []string{ro, filepath.Join(entry.Repo+".worktrees", ".mako-retired-"+entry.Token, "cache", "mod")} {
 			_ = os.Chmod(p, 0o755)
 		}
 	})
@@ -120,10 +120,7 @@ func TestLeftoverInQuarantine(t *testing.T) {
 	d := meshDaemon(t, "a")
 	quarantined := func(t *testing.T) (PromotionEntry, string, func(string, ...string) string) {
 		entry, git := orphanWorktree(t, d)
-		at := filepath.Join(entry.Repo+".worktrees", ".mako-retired", entry.Token)
-		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		at := filepath.Join(entry.Repo+".worktrees", ".mako-retired-"+entry.Token)
 		git(entry.Repo, "worktree", "move", entry.WorktreePath, at)
 		return entry, at, git
 	}

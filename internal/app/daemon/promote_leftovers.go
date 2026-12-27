@@ -89,7 +89,7 @@ func (d *Daemon) listWorktreeLeftovers(ctx context.Context, req *protocol.ListWo
 			if errors.Is(statErr, os.ErrNotExist) {
 				// A retirement cut short left it in quarantine: resolving
 				// the entry puts it back first.
-				if at, err := gitops.RetiredPath(entry.Repo, entry.Token); err != nil {
+				if at, err := gitops.RetiredPath(entry.WorktreePath, entry.Token); err != nil {
 					statErr = err
 				} else if at != "" {
 					item.WorktreePath = at

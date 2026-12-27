@@ -408,7 +408,7 @@ func TestRemoveWorktreeThatFailsCanBeTriedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		left, _ := filepath.Glob(filepath.Join(root+".worktrees", ".mako-retired", "*", "cache"))
+		left, _ := filepath.Glob(filepath.Join(root+".worktrees", ".mako-retired-*", "cache"))
 		for _, p := range append(left, ro) {
 			_ = os.Chmod(p, 0o755)
 		}
