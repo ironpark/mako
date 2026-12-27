@@ -393,7 +393,7 @@ func agentSwitchMenu(m *model, id, agentName, profile string) ggui.Widget {
 		}
 		return ui.Tooltip(
 			widget.Box(widget.Row(
-				agentGlyph(agentName, skin.ExtraMuted).Size(14),
+				agentFace(m, curTarget, "switch-avatar:"+id, agentGlyph(agentName, skin.ExtraMuted).Size(14)),
 				widget.Text(label).Size(12.5).Color(skin.ExtraMuted).NoWrap(),
 			).Gap(5).Align(widget.AlignCenter)).Pad(4, 6),
 			reason,
@@ -411,7 +411,7 @@ func agentSwitchMenu(m *model, id, agentName, profile string) ggui.Widget {
 	items = append(items, ui.MenuItem(T("Switch agent with options…"), func(ggui.UI) { m.askSwitchAgent(id, "") }))
 
 	chip := widget.Box(widget.Row(
-		agentGlyph(agentName, skin.Muted).Size(14),
+		agentFace(m, curTarget, "switch-avatar:"+id, agentGlyph(agentName, skin.Muted).Size(14)),
 		widget.Text(label).Size(12.5).Color(skin.Muted).NoWrap(),
 		icon("chevron-down").Size(12).Color(skin.Muted),
 	).Gap(5).Align(widget.AlignCenter)).Pad(4, 6)
