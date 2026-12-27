@@ -235,7 +235,7 @@ func TestALinkIsNotFollowed(t *testing.T) {
 		t.Errorf("read %.20q, %v", got, ok)
 	}
 	hunk := []*protocol.DiffLine{{Op: "+", New: 1, Text: "x"}}
-	if err := DiscardHunk(root, "zero", hunk); err == nil {
+	if err := DiscardHunk(t.Context(), root, "zero", hunk); err == nil {
 		t.Error("a hunk was discarded through a link")
 	}
 }
@@ -300,7 +300,11 @@ func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := repo(t, map[string]string{"nested/file.txt": "line1\nline2\n"})
+	root := repo(t, map[string]string{
+		"nested/file.txt":       "line1\nline2\n",
+		".vscode/settings.json": "{\n  \"tabSize\": 2\n}\n",
+		".envrc":                "export A=1\nexport B=1\n",
+	})
 	write(t, root, "nested/file.txt", "line1\nmodified\n")
 	if err := os.Chmod(filepath.Join(root, "nested", "file.txt"), 0o640); err != nil {
 		t.Fatal(err)
@@ -324,7 +328,7 @@ func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
 		{Op: "-", Old: 2, Text: "old"},
 		{Op: "+", New: 2, Text: "change"},
 	}
-	if err := DiscardHunk(root, "escape/victim.txt", escapeHunk); err == nil {
+	if err := DiscardHunk(t.Context(), root, "escape/victim.txt", escapeHunk); err == nil {
 		t.Fatal("DiscardHunk followed intermediate symlink outside root")
 	}
 	if b, err := os.ReadFile(victimFile); err != nil || string(b) != "keep\nchange\n" {
@@ -336,18 +340,18 @@ func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
 		{Op: "-", Old: 2, Text: "line2"},
 		{Op: "+", New: 2, Text: "modified"},
 	}
-	if err := DiscardHunk(root, "alias/file.txt", fileHunk); err == nil {
+	if err := DiscardHunk(t.Context(), root, "alias/file.txt", fileHunk); err == nil {
 		t.Fatal("DiscardHunk followed intra-root intermediate symlink")
 	}
-	if err := DiscardHunk(root, "leaf-link", fileHunk); err == nil {
+	if err := DiscardHunk(t.Context(), root, "leaf-link", fileHunk); err == nil {
 		t.Fatal("DiscardHunk followed target file symlink")
 	}
-	if err := DiscardHunk(root, ".git/config", fileHunk); err == nil {
+	if err := DiscardHunk(t.Context(), root, ".git/config", fileHunk); err == nil {
 		t.Fatal("DiscardHunk accepted .git path")
 	}
 
 	// Normal nested file discard succeeds, restores content, preserves mode, and leaves no temp file.
-	if err := DiscardHunk(root, "nested/file.txt", fileHunk); err != nil {
+	if err := DiscardHunk(t.Context(), root, "nested/file.txt", fileHunk); err != nil {
 		t.Fatalf("DiscardHunk(nested/file.txt): %v", err)
 	}
 	b, err := os.ReadFile(filepath.Join(root, "nested", "file.txt"))
@@ -371,17 +375,18 @@ func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
 	// Normal repo dotfiles such as .vscode/settings.json and .envrc must remain discardable.
 	write(t, root, ".vscode/settings.json", "{\n  \"tabSize\": 4\n}\n")
 	write(t, root, ".envrc", "export A=1\nexport B=2\n")
-	if err := DiscardHunk(root, ".vscode/settings.json", []*protocol.DiffLine{
+	if err := DiscardHunk(t.Context(), root, ".vscode/settings.json", []*protocol.DiffLine{
 		{Op: " ", Old: 1, New: 1, Text: "{"},
 		{Op: "-", Old: 2, Text: `  "tabSize": 2`},
 		{Op: "+", New: 2, Text: `  "tabSize": 4`},
+		{Op: " ", Old: 3, New: 3, Text: "}"},
 	}); err != nil {
 		t.Fatalf("DiscardHunk(.vscode/settings.json): %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(root, ".vscode", "settings.json")); err != nil || !strings.Contains(string(got), `"tabSize": 2`) {
 		t.Fatalf(".vscode/settings.json after DiscardHunk = %q, %v", got, err)
 	}
-	if err := DiscardHunk(root, ".envrc", []*protocol.DiffLine{
+	if err := DiscardHunk(t.Context(), root, ".envrc", []*protocol.DiffLine{
 		{Op: " ", Old: 1, New: 1, Text: "export A=1"},
 		{Op: "-", Old: 2, Text: "export B=1"},
 		{Op: "+", New: 2, Text: "export B=2"},

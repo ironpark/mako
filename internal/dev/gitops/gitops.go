@@ -308,14 +308,18 @@ func headTree(repo *git.Repository) *object.Tree {
 	return tree
 }
 
-// headContent is a file as HEAD has it, and whether it has it.
+// headContent is a file as HEAD has it, and whether it has it; one too large
+// to diff is a NUL, which then shows as binary.
 func headContent(tree *object.Tree, p string) (string, bool) {
 	if tree == nil {
 		return "", false
 	}
 	f, err := tree.File(p)
-	if err != nil || f.Size > maxCounted {
-		return "", err == nil
+	if err != nil {
+		return "", false
+	}
+	if f.Size > maxCounted {
+		return "\x00", true
 	}
 	s, err := f.Contents()
 	return s, err == nil
@@ -395,8 +399,6 @@ func Binary[T string | []byte](s T) bool {
 func count(old, cur string) (added, removed int) {
 	return gitref.CountLineChanges(old, cur)
 }
-
-func splitLines(s string) []string { return gitref.SplitLines(s) }
 
 func lineCount(s string) int {
 	if s == "" {

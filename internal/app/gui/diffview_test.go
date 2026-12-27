@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,5 +153,47 @@ func TestDiffTabSiblingsAndFollowChanges(t *testing.T) {
 	m.stepDiff(1)
 	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "y.go") {
 		t.Fatalf("commit stepDiff(1) selected %q, want y.go", sel)
+	}
+}
+
+// A hunk the diff was cut in is not offered to discard, being no whole change;
+// the hunks before it are.
+func TestAHunkCutShortIsNotOfferedToDiscard(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(&config.Config{NodeID: "local"}, "")
+	file := &protocol.GitFile{Path: "a.go", Status: protocol.GitModified}
+	id := m.putDiff(diffTab{Root: fileRoot{Node: "local", Path: "/repo"}, Repo: "/repo"}, file, false)
+	// The headers of the hunks that offer it once pointed at.
+	offered := func(truncated bool) (hunks []string) {
+		m.updateDiff(id, func(d *diffTab) {
+			d.Loading = false
+			d.Diff = &protocol.Diff{Truncated: truncated, Lines: []*protocol.DiffLine{
+				{Op: "@", Text: "@@ -1,1 +1,1 @@"}, {Op: "-", Text: "a", Old: 1}, {Op: "+", Text: "b", New: 1},
+				{Op: "@", Text: "@@ -20,2 +20,2 @@"}, {Op: "-", Text: "c", Old: 20}, {Op: "-", Text: "d", Old: 21},
+			}}
+		})
+		p := ggui.ProbeBuilder(func() ggui.Widget { return diffTabView(m, id) }, ggui.Sz(800, 600))
+		for _, l := range signal.Peek(m.layout.Diffs)[id].Diff.GetLines() {
+			if l.GetOp() != "@" {
+				continue
+			}
+			header, ok := semNode(p, l.GetText())
+			if !ok {
+				t.Fatalf("no hunk %s:\n%s", l.GetText(), p.Semantics().String())
+			}
+			p.Move(header.Rect.Center())
+			p.Frame()
+			if _, ok := semNode(p, "Discard this hunk"); ok {
+				hunks = append(hunks, l.GetText())
+			}
+		}
+		return hunks
+	}
+	if got := offered(false); len(got) != 2 {
+		t.Fatalf("a whole diff offers %q", got)
+	}
+	if got := offered(true); !slices.Equal(got, []string{"@@ -1,1 +1,1 @@"}) {
+		t.Fatalf("a diff cut short offers %q", got)
 	}
 }

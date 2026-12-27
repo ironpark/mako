@@ -574,7 +574,7 @@ func Run(ctx context.Context, r *protocol.GitRun) (string, error) {
 		if len(r.GetPaths()) != 1 {
 			return "", errors.New("a discard is of one file")
 		}
-		return "", DiscardHunk(r.GetRoot(), r.GetPaths()[0], r.GetHunk())
+		return "", DiscardHunk(ctx, r.GetRoot(), r.GetPaths()[0], r.GetHunk())
 	case protocol.GitOpRestoreCheckpoint, protocol.GitOpListCheckpoints:
 		return runCheckpointOp(ctx, r.GetOp(), r.GetRoot(), r.GetCommit(), strings.TrimSpace(r.GetMessage()))
 	case protocol.GitOpMerge, protocol.GitOpRemoveWT:
