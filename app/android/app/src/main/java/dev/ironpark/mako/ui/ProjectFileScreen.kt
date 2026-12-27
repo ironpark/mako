@@ -61,21 +61,27 @@ internal fun ProjectFileScreen(
     files: ProjectFiles, root: String, path: String, line: Long,
     diffPath: String, from: String, deleted: Boolean, onBack: () -> Unit,
     onFile: (ChatLink.File) -> Unit = {},
+    edits: FileEdits = LocalContext.current.mako.fileEdits,
 ) {
     var diff by rememberSaveable { mutableStateOf(diffPath.isNotEmpty()) }
     val webMime = webDocumentMime(path)
     val canPreview = webMime != null || markdownFile(path)
     var preview by rememberSaveable(path, line) { mutableStateOf(canPreview && line == 0L) }
     var refresh by remember { mutableIntStateOf(0) }
-    var editing by rememberSaveable(path) { mutableStateOf(false) }
-    var editText by rememberSaveable(path) { mutableStateOf("") }
-    var editModTime by remember(path) { mutableStateOf<com.google.protobuf.Timestamp?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var editableFile by remember(path) { mutableStateOf<FilePreview?>(null) }
+    // An edit left unsaved is gone on with, here or after the app's end.
+    val edit = edits[files.node, path].takeUnless { diff }
+    val saving = edits.saving(files.node, path)
+    var restored by remember(files, path) { mutableStateOf(false) }
+    LaunchedEffect(files, path) {
+        edits.restore(files.node, path)
+        restored = true
+    }
+    var editableFile by remember(files, path) { mutableStateOf<FilePreview?>(null) }
     val context = LocalContext.current
     // While it shows, a change on disk, by an agent or an editor, is read
     // again in place.
     var changed by remember { mutableIntStateOf(0) }
+    var onDisk by remember(files, path) { mutableStateOf<com.google.protobuf.Timestamp?>(null) }
     val shown by context.mako.foreground.collectAsState()
     LaunchedEffect(path, shown) {
         var seen: com.google.protobuf.Timestamp? = null
@@ -84,6 +90,7 @@ internal fun ProjectFileScreen(
                 val mod = files.stat(path).modTime
                 if (seen != null && mod != seen) changed++
                 seen = mod
+                onDisk = mod
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -106,34 +113,31 @@ internal fun ProjectFileScreen(
                     Icon(if (diff) Icons.Outlined.Description else Icons.Outlined.Difference,
                         stringResource(if (diff) R.string.view_file else R.string.view_diff))
                 }
-                if (!diff && canPreview && !editing) IconButton(onClick = { preview = !preview }) {
+                if (!diff && canPreview && edit == null) IconButton(onClick = { preview = !preview }) {
                     Icon(if (preview) Icons.Outlined.Code else Icons.AutoMirrored.Outlined.Article,
                         stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown))
                 }
-                if (!diff && !deleted && !imageFile(path) && !path.endsWith(".pdf", ignoreCase = true) && !editing) {
-                    IconButton(enabled = editableFile != null, onClick = {
+                if (!diff && !deleted && !imageFile(path) && !path.endsWith(".pdf", ignoreCase = true) && edit == null) {
+                    IconButton(enabled = restored && editableFile != null, onClick = {
                         val cur = editableFile ?: return@IconButton
-                        editText = cur.text
-                        editModTime = if (cur.file.hasModTime()) cur.file.modTime else null
-                        editing = true
+                        editableFile = null // read again after the edit
+                        onDisk = null
+                        edits.begin(files.node, path, cur.text, cur.file.modTime)
                     }) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_file)) }
                 }
-                if (editing) {
-                    IconButton(enabled = !saving, onClick = { editing = false }) {
+                if (edit != null) {
+                    IconButton(enabled = !saving, onClick = { edits.discard(files.node, path) }) {
                         Icon(Icons.Outlined.Close, stringResource(R.string.cancel))
                     }
                     IconButton(enabled = !saving, onClick = {
-                        saving = true
                         scope.launch {
                             try {
-                                files.writeText(path, editText, editModTime)
-                                editing = false
-                                refresh++
+                                edits.save(files, path)
                                 Toast.makeText(context, R.string.file_saved, Toast.LENGTH_SHORT).show()
-                            } catch (e: Throwable) {
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
                                 Toast.makeText(context, e.message.orEmpty().ifBlank { e.javaClass.simpleName }, Toast.LENGTH_LONG).show()
-                            } finally {
-                                saving = false
                             }
                         }
                     }) {
@@ -165,6 +169,17 @@ internal fun ProjectFileScreen(
                         }
                     }
                 }
+            } else if (edit != null) {
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    if (!saving && onDisk != null && onDisk != edit.base) FileNotice(stringResource(R.string.edit_outdated))
+                    OutlinedTextField(
+                        value = edit.text,
+                        onValueChange = { edits.type(files.node, path, it) },
+                        enabled = !saving,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp),
+                    )
+                }
             } else if (path.endsWith(".pdf", ignoreCase = true)) {
                 PdfPreview(files, path, refresh, changed, retry = { refresh++ })
             } else {
@@ -177,17 +192,9 @@ internal fun ProjectFileScreen(
                 }
                 RemoteContent(result, retry = { refresh++ }) { opened ->
                     SideEffect {
-                        editableFile = if (!image && !opened.file.binary && !opened.file.truncated) opened else null
+                        editableFile = if (!image && !opened.file.binary && !opened.file.truncated && opened.file.hasModTime()) opened else null
                     }
-                    if (editing) {
-                        OutlinedTextField(
-                            value = editText,
-                            onValueChange = { editText = it },
-                            enabled = !saving,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.fillMaxSize().padding(12.dp).imePadding(),
-                        )
-                    } else Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
                         Text(dotted(Formatter.formatShortFileSize(context, opened.file.size), if (opened.file.hasModTime()) ago(opened.file.modTime.millis()) else ""),
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)

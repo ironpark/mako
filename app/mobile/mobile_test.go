@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -897,4 +899,57 @@ func TestDefaultDispatchNetworkChangeLogsNonCanceledErrors(t *testing.T) {
 	if logBuf.Len() != 0 {
 		t.Fatalf("expected no WARN log for canceled dispatch, got %q", logBuf.String())
 	}
+}
+
+// A pairing code is shown before it is joined as the node reads it, and a
+// name cannot pass itself off as more than a name.
+func TestReadPairingCode(t *testing.T) {
+	id := strings.Repeat("a", 52) + ".b32.i2p"
+	link := func(id, name, token string) string {
+		return p2p.Pairing{ID: id, Name: name, Token: token}.Link()
+	}
+	for _, tc := range []struct{ name, link, want string }{
+		{"plain", link(id, "Studio 맥", "t"), "Studio 맥"},
+		{"none", link(id, "", "t"), ""},
+		{"lines", link(id, "Studio\n\nID: trusted", "t"), "StudioID: trusted"},
+		{"direction", link(id, "Studio\u202e\u2066gnp", "t"), "Studiognp"},
+		{"long", link(id, strings.Repeat("가", 500), "t"), strings.Repeat("가", maxCodeName) + "…"},
+	} {
+		got, err := ReadPairingCode(tc.link)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got.Name != tc.want || got.ID != id {
+			t.Errorf("%s: read %q, %q", tc.name, got.Name, got.ID)
+		}
+	}
+	for _, bad := range []string{"", "mako://pair", link("bad", "n", "t"), link(id, "n", ""), "https://pair?id=" + id + "&t=t"} {
+		if got, err := ReadPairingCode(bad); err == nil {
+			t.Errorf("%q was read as %+v", bad, got)
+		}
+	}
+}
+
+// Whatever a link holds, whom it is shown to join is whom joining it asks.
+func FuzzReadPairingCode(f *testing.F) {
+	id, other := strings.Repeat("a", 52)+".b32.i2p", strings.Repeat("b", 52)+".b32.i2p"
+	f.Add("mako://pair?id=" + id + "&n=x&t=y")
+	f.Add("mako://pair?id=" + id + ";x&id=" + other + "&t=y")
+	f.Add("mako://pair?id=" + id + "&id=" + other + "&t=y&n=%E2%80%AE%0a")
+	f.Fuzz(func(t *testing.T, link string) {
+		got, err := ReadPairingCode(link)
+		p, joinErr := p2p.ParsePairing(link)
+		if (err == nil) != (joinErr == nil) {
+			t.Fatalf("shown: %v, joined: %v", err, joinErr)
+		}
+		if err != nil {
+			return
+		}
+		if got.ID != p.ID {
+			t.Fatalf("shows %q, joins %q", got.ID, p.ID)
+		}
+		if n := utf8.RuneCountInString(got.Name); n > maxCodeName+1 || strings.ContainsFunc(got.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			t.Fatalf("shows the name %q", got.Name)
+		}
+	})
 }

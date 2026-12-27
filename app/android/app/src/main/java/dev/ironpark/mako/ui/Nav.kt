@@ -30,7 +30,6 @@ import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.util.remoteParent
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 
 internal enum class PopTransitionKind {
     Modal,
@@ -54,17 +53,16 @@ private fun NavBackStackEntry.isModalRoute(): Boolean =
  * MakoNav is the app's screens: home, the projects; a project, its tabs;
  * the mesh, reading a pairing code, a new session, a project's files and
  * agents, the panels. A pairing code another app read comes as pairing,
- * which joins its computer; a session a notification names opens in its
- * project.
+ * whose computer onPair joins once the user agrees to; a session a
+ * notification names opens in its project.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableStateFlow<String?>) {
+fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableStateFlow<String?>, onPair: (String) -> Unit) {
     val nav = rememberNavController()
     val homeState = rememberHomeState()
     val open by target.collectAsState()
     val pair by pairing.collectAsState()
-    val join = rememberJoin(mesh)
     val context = LocalContext.current
     val sessions by mesh.sessions.collectAsState()
     // The project and tab seen last, as "key\ntab", for a swipe from the right edge of home to bring back.
@@ -74,14 +72,13 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
     LaunchedEffect(lastSeen) { homePrefs.edit { putString("lastSeen", lastSeen) } }
     val last = lastSeen.substringAfter('\n').takeIf { it.isNotEmpty() }?.let { id -> sessions.firstOrNull { it.id == id } }
 
-    LaunchedEffect(pair) {
-        val link = pair ?: return@LaunchedEffect
-        pairing.value = null
-        nav.popBackStack("home", inclusive = false)
-        nav.navigate("mesh")
-        // Opened by the link, the app may not have its node running yet.
-        mesh.state.first { it == Mesh.State.Running }
-        join(link) {}
+    pair?.let { link ->
+        PairDialog(link, onDismiss = { pairing.value = null }, onJoin = {
+            pairing.value = null
+            onPair(link)
+            nav.popBackStack("home", inclusive = false)
+            nav.navigate("mesh")
+        })
     }
 
     fun openProject(key: String, tab: String?) {
@@ -118,6 +115,18 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
             PopTransitionKind.SharedToHome -> MakoMotion.sharedPopExit()
             PopTransitionKind.Drill -> MakoMotion.drillPopExit()
         }
+    }
+
+    // A screen of what the computers have, which there is none of while this device is disconnected.
+    fun NavGraphBuilder.nodeScreen(
+        route: String,
+        enter: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition)? = null,
+        exit: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition)? = null,
+        popEnter: (AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition)? = null,
+        content: @Composable (NavBackStackEntry) -> Unit,
+    ) = screen(route, enter, exit, popEnter) { entry ->
+        val running by mesh.state.collectAsState()
+        if (running == Mesh.State.Stopped) Disconnected(onBack = { nav.popBackStack() }) else content(entry)
     }
 
     val modalEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = { MakoMotion.modalEnter() }
@@ -162,7 +171,7 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         state = homeState,
                     )
                 }
-                screen(
+                nodeScreen(
                     "project?key={key}&tab={tab}",
                     enter = { if (initialState.destination.route == "home") MakoMotion.sharedEnter() else MakoMotion.drillEnter() },
                     exit = drillExit,
@@ -204,19 +213,19 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     )
                 }
                 // The agents of a session's project, on its node.
-                screen("agents/{node}/{path}/{self}") { entry ->
+                nodeScreen("agents/{node}/{path}/{self}") { entry ->
                     val a = entry.arguments
                     ProjectAgentsScreen(mesh, a?.getString("node").orEmpty(), a?.getString("path").orEmpty(), a?.getString("self").orEmpty(),
                         onBack = { nav.popBackStack() }, onOpen = { openProject("", it.id) })
                 }
-                screen("files/{node}/{root}") { entry ->
+                nodeScreen("files/{node}/{root}") { entry ->
                     val node = entry.arguments?.getString("node").orEmpty()
                     val root = entry.arguments?.getString("root").orEmpty()
                     val files = remember(mesh.daemon, node) { NodeProjectFiles(mesh.daemon, node) { mesh.copiesFiles(node) } }
                     FilesScreen(files, root, mesh.nodeName(node), onBack = { nav.popBackStack() })
                 }
                 // A file a conversation links to, on its session's node.
-                screen("file/{node}/{root}/{path}?line={line}") { entry ->
+                nodeScreen("file/{node}/{root}/{path}?line={line}") { entry ->
                     val a = entry.arguments
                     val node = a?.getString("node").orEmpty()
                     val files = remember(mesh.daemon, node) { NodeProjectFiles(mesh.daemon, node) }
@@ -229,13 +238,13 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         })
                 }
                 // The panels of a computer, and one of them a page of its own.
-                screen("panels/{node}") { entry ->
+                nodeScreen("panels/{node}") { entry ->
                     val node = entry.arguments?.getString("node").orEmpty()
                     PanelsScreen(mesh, node, homeState.space.value, onBack = { nav.popBackStack() }, onOpen = { p ->
                         nav.navigate(blockRoute(node, p, space = homeState.space.value))
                     })
                 }
-                screen("block/{node}/{block}?title={title}&scope={scope}&scopeKind={scopeKind}&space={space}&project={project}&session={session}&instance={instance}&params={params}") { entry ->
+                nodeScreen("block/{node}/{block}?title={title}&scope={scope}&scopeKind={scopeKind}&space={space}&project={project}&session={session}&instance={instance}&params={params}") { entry ->
                     val a = entry.arguments
                     val blockNode = a?.getString("node").orEmpty()
                     val activeSession = a?.getString("session").orEmpty()
@@ -319,14 +328,14 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         onBack = { nav.popBackStack() },
                     )
                 }
-                screen("usage?node={node}") { entry ->
+                nodeScreen("usage?node={node}") { entry ->
                     AccountUsageScreen(
                         mesh = mesh,
                         initialNode = entry.arguments?.getString("node").orEmpty(),
                         onBack = { nav.popBackStack() },
                     )
                 }
-                screen("routines?node={node}") { entry ->
+                nodeScreen("routines?node={node}") { entry ->
                     RoutinesScreen(
                         mesh = mesh,
                         initialNode = entry.arguments?.getString("node").orEmpty(),
@@ -344,11 +353,11 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     val updates = remember(context) { GitHubAppUpdates(context.applicationContext) }
                     UpdatesScreen(updates, onBack = { nav.popBackStack() })
                 }
-                screen("mesh") { MeshScreen(mesh, onBack = { nav.popBackStack() }, onScan = { nav.navigate("scan") }) }
-                screen("scan", enter = modalEnter, exit = modalExit, popEnter = modalEnter) {
+                nodeScreen("mesh") { MeshScreen(mesh, onBack = { nav.popBackStack() }, onScan = { nav.navigate("scan") }) }
+                nodeScreen("scan", enter = modalEnter, exit = modalExit, popEnter = modalEnter) {
                     ScanScreen(mesh, onBack = { nav.popBackStack() })
                 }
-                screen("new?project={project}&node={node}&folder={folder}&prompt={prompt}&worktree={worktree}&branch={branch}&base={base}&start={start}", enter = modalEnter, exit = modalExit, popEnter = modalEnter) { entry ->
+                nodeScreen("new?project={project}&node={node}&folder={folder}&prompt={prompt}&worktree={worktree}&branch={branch}&base={base}&start={start}", enter = modalEnter, exit = modalExit, popEnter = modalEnter) { entry ->
                     val key = keyOfRoute(entry.arguments?.getString("project").orEmpty())
                     val workspace by mesh.workspace.collectAsState()
                     val view = remember(workspace.state) { workspace.state.view() }
