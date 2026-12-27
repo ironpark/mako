@@ -102,9 +102,9 @@ func teamCapsule(m *model, parent, kid string) ggui.Widget {
 			widget.Text(statusLabel(s)).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
 		row := widget.Row(agentBadged(m, s, 44, 20, "team:"+parent), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
-		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share})
+		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share, radius: capsuleRadius - 1})
 	})
-	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius).Clip()
+	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius)
 	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
 	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: capsuleRadius}), func(ggui.UI) { m.openThread(parent, kid) }).
 		Ghost().Pad(0).Radius(capsuleRadius).Name(label)
@@ -132,11 +132,14 @@ func agentBadged(m *model, s *protocol.SessionInfo, size, radius float64, scope 
 }
 
 // contextWash is its child over the share of its width from the left filled in
-// the accent, faintly: how full a capsule's agent's context is.
+// the accent, faintly: how full a capsule's agent's context is. Clipping the
+// wash via a scissor rect around FillRounded avoids opening an offscreen
+// ClipRoundedInset layer that would block compositor offload for child avatars.
 type contextWash struct {
-	child ggui.Widget
-	share float64
-	fill  color.Color
+	child  ggui.Widget
+	share  float64
+	radius float64
+	fill   color.Color
 }
 
 func (w *contextWash) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -146,7 +149,12 @@ func (w *contextWash) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.share > 0 {
-		dst.FillRect(ggui.Rct(r.Origin, ggui.Sz(r.Size.W*min(w.share, 1), r.Size.H)), w.fill)
+		wash := ggui.Rct(r.Origin, ggui.Sz(r.Size.W*min(w.share, 1), r.Size.H))
+		if w.radius > 0 {
+			dst.Clip(wash).FillRounded(r, ggui.AllCorners(w.radius), w.fill)
+		} else {
+			dst.FillRect(wash, w.fill)
+		}
 	}
 	dst.Paint(w.child, r)
 }

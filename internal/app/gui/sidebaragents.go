@@ -402,8 +402,10 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
-	// (sidebar), staying put as a swipe moves the list.
-	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 56, 0)
+	// (sidebar), staying put as a swipe moves the list. Keep the fade height
+	// strictly under reveal.foot (44) so rows at rest stay in FadeEdges's
+	// clear middle and keep compositor offload active.
+	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 40, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 

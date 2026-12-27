@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -311,47 +313,286 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 
 // dockFrame is a box rounded by radius, the dock or a capsule in it, whose
 // edge breathes in the accent while its agent is at a turn: in the
-// compositor, as an animated SVG over the box's own edge, so the window
-// draws nothing for it.
+// compositor, via direct MotionSprite corner layers over the box's own edge,
+// so wide Retina docks offload at any width without svgMaxSide fallback or
+// per-frame CPU SVG rasterization.
 type dockFrame struct {
 	child   ggui.Widget
 	working ggui.Readable[bool]
 	radius  float64
-	ring    *svgSized
 	size    ggui.Size
+
+	accentA color.NRGBA
+	accentB color.NRGBA
+	shape   ggui.CornerShape
+	reduced bool
+
+	offloadID uint64
+	begin     time.Time
+	edgeKey   dockEdgeKey
+	pieces    []dockEdgePiece
+}
+
+type dockEdgeKey struct {
+	wPx, hPx int
+	rPx      int
+	scale100 int
+	exp100   int
+	a, b     color.NRGBA
+}
+
+type dockEdgePiece struct {
+	layerID       uint64
+	spriteID      uint64
+	spriteVersion uint64
+	frame         image.Rectangle
+	sprite        *image.RGBA
+}
+
+const dockBreathPeriod = 2600 * time.Millisecond
+
+func (f *dockFrame) releaseEdge() {
+	f.edgeKey = dockEdgeKey{}
+	f.pieces = nil
+	f.begin = time.Time{}
 }
 
 func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.size = ggui.MeasureWidget(f.child, c, env)
-	if signal.Peek(f.working) {
-		if f.ring == nil {
-			f.ring = &svgSized{build: func(w, h float64, env ggui.Env) string { return breathingEdge(w, h, f.radius, env) }}
-		}
-		f.ring.Layout(ggui.Tight(f.size), env)
-	} else if f.ring != nil && (f.ring.svg != nil || f.ring.src != "") {
-		f.ring.src, f.ring.svg = "", nil
+	f.reduced = env.ReducedMotion()
+	if !signal.Peek(f.working) {
+		f.releaseEdge()
+		return f.size
 	}
+	f.accentA = color.NRGBAModel.Convert(ggui.ResolveColor(skin.AccentBright, env)).(color.NRGBA)
+	f.accentB = color.NRGBAModel.Convert(ggui.ResolveColor(skin.HueBlue, env)).(color.NRGBA)
+	f.shape, _ = env.Get(ggui.CornerShapeKey)
 	return f.size
 }
 
 func (f *dockFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(f.child, r)
-	if signal.Get(f.working) && f.ring != nil {
-		dst.Paint(surface.Widget(f.ring), r)
+	if !signal.Get(f.working) || r.Size.W <= 0 || r.Size.H <= 0 {
+		return
 	}
+	focused := ggui.WindowFocused()
+	if !f.reduced && focused && dst.SupportsOffload() && f.paintOffloaded(dst, r) {
+		return
+	}
+	alpha := 0.675
+	if !f.reduced && focused {
+		phase := float64(ggui.FrameTime().UnixNano()%int64(dockBreathPeriod)) / float64(dockBreathPeriod)
+		alpha = 0.675 - 0.325*math.Cos(2*math.Pi*phase)
+		ggui.Paced(time.Second / 15)
+	}
+	inner := ggui.Rct(r.Origin.Add(ggui.Pt(0.5, 0.5)), ggui.Sz(max(r.Size.W-1, 0), max(r.Size.H-1, 0)))
+	dst.StrokeRounded(inner, ggui.AllCorners(max(f.radius-0.5, 0)), 1, uitheme.Fade(f.accentA, alpha))
 }
 
-// breathingEdge is the edge of a box w by h rounded by radius, as an SVG:
-// a line in the accent, fading in and out.
-func breathingEdge(w, h, radius float64, env ggui.Env) string {
-	a, b := hexOf(ggui.ResolveColor(skin.AccentBright, env)), hexOf(ggui.ResolveColor(skin.HueBlue, env))
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
-		`<defs><linearGradient id="e" x1="0" y1="0" x2="1" y2="1">`+
-		`<stop offset="0" stop-color="%[4]s"/><stop offset=".3" stop-color="%[4]s" stop-opacity="0"/>`+
-		`<stop offset=".7" stop-color="%[5]s" stop-opacity="0"/><stop offset="1" stop-color="%[5]s"/></linearGradient></defs>`+
-		`<path d="%[3]s" fill="none" stroke="url(#e)" stroke-width="1">`+
-		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></path></svg>`,
-		w, h, dockOutline(env, .5, .5, w-1, h-1, radius-.5), a, b)
+func (f *dockFrame) paintOffloaded(dst *ggui.Canvas, r ggui.Rect) bool {
+	scale := dst.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+	wPx := max(int(math.Round(r.Size.W*scale)), 1)
+	hPx := max(int(math.Round(r.Size.H*scale)), 1)
+	rPx := max(min(int(math.Round(f.radius*scale)), min(wPx, hPx)/2), 0)
+	exp := f.shape.Exponent()
+	if exp <= 0 {
+		exp = 2
+	}
+	key := dockEdgeKey{
+		wPx:      wPx,
+		hPx:      hPx,
+		rPx:      rPx,
+		scale100: int(math.Round(scale * 100)),
+		exp100:   int(math.Round(exp * 100)),
+		a:        f.accentA,
+		b:        f.accentB,
+	}
+	resident := dst.SupportsResidentOffloadSprites()
+	if key != f.edgeKey || len(f.pieces) == 0 {
+		f.rebuildEdge(key, scale, exp)
+	} else {
+		// Re-rasterize on demand if the GPU evicted a previously released sprite.
+		for i := range f.pieces {
+			p := &f.pieces[i]
+			if p.sprite == nil && (!resident || !dst.HasOffloadSprite(p.spriteID, p.spriteVersion)) {
+				p.sprite = rasterizeDockEdgePiece(wPx, hPx, float64(rPx), scale, exp, f.accentA, f.accentB, p.frame)
+			}
+		}
+	}
+	if len(f.pieces) == 0 {
+		return false
+	}
+	if f.offloadID == 0 {
+		f.offloadID = ggui.NextNativeLoopID()
+	}
+	if f.begin.IsZero() {
+		f.begin = ggui.FrameTime()
+	}
+	layers := make([]ggui.MotionLayer, len(f.pieces))
+	hasCPU := false
+	for i := range f.pieces {
+		p := &f.pieces[i]
+		sp := p.sprite
+		if sp != nil {
+			hasCPU = true
+		}
+		layers[i] = ggui.MotionLayer{
+			ID:    p.layerID,
+			Frame: p.frame,
+			Content: ggui.MotionContent{
+				Kind:          ggui.MotionSprite,
+				SpriteID:      p.spriteID,
+				SpriteVersion: p.spriteVersion,
+				Sprite:        sp,
+			},
+			Tracks: []ggui.MotionTrack{{
+				Property: ggui.MotionOpacity,
+				Values:   []float32{0.35, 1, 0.35},
+				Times:    []float32{0, 0.5, 1},
+				Duration: dockBreathPeriod,
+				Repeat:   math.Inf(1),
+				Begin:    f.begin,
+				Hold:     true,
+			}},
+		}
+	}
+	spec := ggui.OffloadSpec{
+		ID:     f.offloadID,
+		Layers: layers,
+	}
+	if resident && hasCPU {
+		pieces := f.pieces
+		spec.OnUploaded = func() {
+			for i := range pieces {
+				pieces[i].sprite = nil
+			}
+		}
+	}
+	return dst.Offload(r, spec)
+}
+
+func (f *dockFrame) rebuildEdge(key dockEdgeKey, scale, exp float64) {
+	wF, hF := float64(key.wPx), float64(key.hPx)
+	// Along linearGradient(0,0 -> 1,1) with stops at 0.3 and 0.7, pixels are
+	// non-zero only near the top-left (t < 0.3) and bottom-right (t > 0.7).
+	// Splitting wide boxes into two corner pieces skips the empty middle and
+	// keeps each sprite compact even on 5K displays.
+	pad := int(math.Ceil(scale)) + 2
+	tlW := min(key.wPx, int(math.Ceil(0.3*(wF+hF*hF/wF)))+pad)
+	tlH := min(key.hPx, int(math.Ceil(0.3*(hF+wF*wF/hF)))+pad)
+	var rects []image.Rectangle
+	if tlW*2 < key.wPx {
+		rects = []image.Rectangle{
+			image.Rect(0, 0, tlW, tlH),
+			image.Rect(key.wPx-tlW, key.hPx-tlH, key.wPx, key.hPx),
+		}
+	} else {
+		rects = []image.Rectangle{image.Rect(0, 0, key.wPx, key.hPx)}
+	}
+	old := f.pieces
+	pieces := make([]dockEdgePiece, len(rects))
+	for i, rect := range rects {
+		var layerID, spriteID, spriteVer uint64
+		if i < len(old) {
+			layerID = old[i].layerID
+			spriteID = old[i].spriteID
+			spriteVer = old[i].spriteVersion + 1
+		}
+		if layerID == 0 {
+			layerID = ggui.NextNativeLoopID()
+		}
+		if spriteID == 0 {
+			spriteID = ggui.NextNativeLoopID()
+			spriteVer = 1
+		}
+		pieces[i] = dockEdgePiece{
+			layerID:       layerID,
+			spriteID:      spriteID,
+			spriteVersion: spriteVer,
+			frame:         rect,
+			sprite:        rasterizeDockEdgePiece(key.wPx, key.hPx, float64(key.rPx), scale, exp, key.a, key.b, rect),
+		}
+	}
+	f.edgeKey = key
+	f.pieces = pieces
+}
+
+// rasterizeDockEdgePiece draws the antialiased 1dp squircle/rounded border with
+// the diagonal corner gradient into a sprite covering sub-rectangle sub of a
+// wPx×hPx dock.
+func rasterizeDockEdgePiece(wPx, hPx int, rPx, strokeW, exp float64, a, b color.NRGBA, sub image.Rectangle) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, sub.Dx(), sub.Dy()))
+	wF, hF := float64(wPx), float64(hPx)
+	denom := wF*wF + hF*hF
+	if denom <= 0 || strokeW <= 0 {
+		return img
+	}
+	halfW, halfH := wF*0.5, hF*0.5
+	innerW, innerH := max(halfW-rPx, 0), max(halfH-rPx, 0)
+	band := int(math.Ceil(strokeW)) + 2
+	cornerR := int(math.Ceil(rPx)) + band
+
+	for py := sub.Min.Y; py < sub.Max.Y; py++ {
+		nearY := py < cornerR || py >= hPx-cornerR
+		y := float64(py) + 0.5
+		qy := math.Abs(y-halfH) - innerH
+		rowOff := (py - sub.Min.Y) * img.Stride
+		for px := sub.Min.X; px < sub.Max.X; px++ {
+			if !nearY && px >= band && px < wPx-band {
+				continue
+			}
+			x := float64(px) + 0.5
+			t := (x*wF + y*hF) / denom
+			var col color.NRGBA
+			var gradA float64
+			if t < 0.3 {
+				col, gradA = a, 1-t/0.3
+			} else if t > 0.7 {
+				col, gradA = b, (t-0.7)/0.3
+			} else {
+				continue
+			}
+			qx := math.Abs(x-halfW) - innerW
+			var sd float64
+			if qx > 0 && qy > 0 && rPx > 0 {
+				nx, ny := qx/rPx, qy/rPx
+				if exp == 2 {
+					sd = math.Hypot(qx, qy) - rPx
+				} else {
+					fVal := math.Pow(nx, exp) + math.Pow(ny, exp) - 1
+					gx := math.Pow(nx, exp-1)
+					gy := math.Pow(ny, exp-1)
+					grad := (exp / rPx) * math.Hypot(gx, gy)
+					if grad > 1e-6 {
+						sd = fVal / grad
+					} else {
+						sd = max(qx, qy) - rPx
+					}
+				}
+			} else {
+				sd = max(qx, qy) - rPx
+			}
+			// 1dp stroke centered 0.5*strokeW inward from the outer edge.
+			sdStroke := math.Abs(sd+0.5*strokeW) - 0.5*strokeW
+			cov := min(max(0.5-sdStroke, 0), 1)
+			if cov <= 0 {
+				continue
+			}
+			alpha := cov * gradA * (float64(col.A) / 255.0)
+			if alpha <= 0 {
+				continue
+			}
+			o := rowOff + (px-sub.Min.X)*4
+			img.Pix[o] = uint8(math.Round(float64(col.R) * alpha))
+			img.Pix[o+1] = uint8(math.Round(float64(col.G) * alpha))
+			img.Pix[o+2] = uint8(math.Round(float64(col.B) * alpha))
+			img.Pix[o+3] = uint8(math.Round(255.0 * alpha))
+		}
+	}
+	return img
 }
 
 // pulse lays w, of w by h, under a copy of itself that fades in and out in

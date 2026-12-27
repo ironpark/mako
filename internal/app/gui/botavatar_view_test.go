@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/botavatar"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -179,32 +180,128 @@ func TestALiveAvatarAsksForFramesOnlyWhileItsGazeMoves(t *testing.T) {
 	}
 }
 
-func TestDockFrameReleasesSVGWhenIdleAndKeepsStableKeyOnResize(t *testing.T) {
+func TestDockFrameOffloadsWideRetinaAndReleasesWhenIdle(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
 	working := ggui.State(true)
 	df := &dockFrame{
-		child:   widget.EmptyBox().Size(200, 48),
+		child:   widget.EmptyBox().Size(1600, 240),
 		working: working,
-		radius:  12,
+		radius:  dockRadius,
 	}
-	env := ggui.Env{}
-	df.Layout(ggui.Tight(ggui.Sz(200, 48)), env)
-	if df.ring == nil || df.ring.svg == nil {
-		t.Fatal("expected active dockFrame to build breathingEdge SVG")
-	}
-	ringPtr := df.ring
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, surface.Widget(df))
+	}, ggui.Sz(1640, 280))
+	defer p.Close()
 
-	// Resizing rebuilds the SVG document but keeps the same svgSized pointer as slot key.
-	df.child = widget.EmptyBox().Size(320, 64)
-	df.Layout(ggui.Tight(ggui.Sz(320, 64)), env)
-	if df.ring != ringPtr || df.ring.svg == nil {
-		t.Fatal("expected dockFrame to reuse svgSized across resize")
+	var commits int
+	var lastLayers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		commits++
+		lastLayers = append(lastLayers[:0], l...)
+		return true
+	})
+
+	p.SetFocused(true)
+	p.Step(0)
+	if len(lastLayers) != 2 {
+		t.Fatalf("expected wide Retina dockFrame to offload 2 corner layers, got %d", len(lastLayers))
+	}
+	for i, l := range lastLayers {
+		if l.Content.Kind != ggui.MotionSprite || l.Content.Sprite == nil {
+			t.Fatalf("layer %d missing MotionSprite: %+v", i, l.Content)
+		}
+		if l.Frame.Dx() >= 1600 {
+			t.Fatalf("layer %d was not split into compact corner piece: frame=%v", i, l.Frame)
+		}
+		inked := false
+		for j := 3; j < len(l.Content.Sprite.Pix); j += 4 {
+			if l.Content.Sprite.Pix[j] != 0 {
+				inked = true
+				break
+			}
+		}
+		if !inked {
+			t.Fatalf("layer %d corner sprite had zero inked pixels", i)
+		}
 	}
 
-	// Going idle releases the retained SVG widget and XML source.
+	// Steady frames must not re-commit motion layers.
+	before := commits
+	for range 10 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	if commits != before {
+		t.Fatalf("dockFrame thrashed commits across steady frames: %d -> %d", before, commits)
+	}
+
+	// Going idle releases retained edge pieces cleanly.
 	signal.Set(working, false)
-	df.Layout(ggui.Tight(ggui.Sz(320, 64)), env)
-	if df.ring.svg != nil || df.ring.src != "" {
-		t.Fatalf("expected idle dockFrame to release SVG, got svg=%v srcLen=%d", df.ring.svg != nil, len(df.ring.src))
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if len(df.pieces) != 0 {
+		t.Fatalf("expected idle dockFrame to release pieces, got %d", len(df.pieces))
+	}
+}
+
+func TestTeamCapsuleOffloadsAvatarAndDockFrameWithoutLayerClip(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.BotAvatar.Enabled = true
+		return p
+	})
+	parent := &protocol.SessionInfo{Id: "parent", Agent: "claude", State: protocol.StateRunning}
+	kid := &protocol.SessionInfo{Id: "kid", Agent: "claude", ParentSessionId: "parent", State: protocol.StateRunning, Status: protocol.AgentWorking}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{parent, kid})
+	signal.Set(m.usageState("kid").usage, &protocol.Usage{Context: 40000, Window: 100000})
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Box(teamCapsule(m, "parent", "kid")).Width(280)
+	}, ggui.Sz(320, 100))
+	defer p.Close()
+
+	var commits int
+	var lastLayers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		commits++
+		lastLayers = append(lastLayers[:0], l...)
+		return true
+	})
+
+	p.SetFocused(true)
+	// Keep the pointer outside the capsule so its tooltip overlay does not cover it.
+	p.Move(ggui.Pt(310, 90))
+	for range 20 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	// Must contain offloaded layers for BOTH the bot avatar and the breathing dockFrame.
+	roots := 0
+	for _, l := range lastLayers {
+		if l.Parent == 0 {
+			roots++
+		}
+	}
+	if roots < 3 {
+		t.Fatalf("expected teamCapsule to offload both avatar and dockFrame (without BoxWidget.Clip blocking), got %d root layers (%d total)", roots, len(lastLayers))
+	}
+	// Steady-state frames must settle to skipped with zero offload commits.
+	before := commits
+	for range 5 {
+		now = now.Add(16 * time.Millisecond)
+		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("expected settled teamCapsule frame to be skipped, got %v", fr.Painted)
+		}
+	}
+	if commits != before {
+		t.Fatalf("teamCapsule thrashed offload commits at rest: %d -> %d", before, commits)
 	}
 }
 
