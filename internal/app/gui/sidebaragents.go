@@ -497,7 +497,7 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 		}
 		return row
 	}, func(id string, key agentRowKey) ggui.Widget {
-		return launchRow(m, id, key, id == selected, keys[id], v.Compact, m.selectSession)
+		return launchRow(m, id, key, id == selected, keys[id], v.Compact, agentRowButtons, m.selectSession)
 	})
 }
 
@@ -775,12 +775,12 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 			ui.ButtonWith(icon("x").Size(13), func(ggui.UI) { m.askKill(id) }).Ghost().Pad(3).Radius(4).Name(Tf("Close %s", label)),
 		).Gap(0).Align(widget.AlignCenter)
 	}).Else(func() ggui.Widget {
-		return widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(id)}))).Size(19, 19)
+		return widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(id)}))).Size(rowButtonSize, rowButtonSize)
 	})
 	content := widget.Row(
 		sessionProfileAvatar(m, s, compact),
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
-		end,
+		rowEnd(end, agentRowButtons),
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
 	if editing {
 		return renamingRow(content, pick(compact, 5.0, 8.0))
@@ -792,6 +792,19 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}
 	return widget.Pointer(w).OnHover(signal.Setter(hover))
+}
+
+// rowButtonSize is the side of a button at a row's end, and of the dot shown
+// in its place, and agentRowButtons how many an agent's row has on hover.
+const (
+	rowButtonSize   = 19.0
+	agentRowButtons = 2
+)
+
+// rowEnd is a row's end with room for its buttons kept while they are hidden,
+// so that what is before it, as the shortcut, stays put as they come and go.
+func rowEnd(end ggui.Widget, buttons int) ggui.Widget {
+	return widget.Box(widget.Row(end).Justify(widget.JustifyEnd).Align(widget.AlignCenter)).Width(rowButtonSize * float64(buttons))
 }
 
 // agentKeyHint says in an agent's row the shortcut that goes to it.

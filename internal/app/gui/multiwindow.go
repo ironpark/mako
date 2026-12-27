@@ -2120,7 +2120,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			return row
 		}, func(id string, rowKey agentRowKey) ggui.Widget {
-			return launchRow(m, id, rowKey, id == activeTab, keys[id], v.Compact, func(id string) { m.spaceWindowSelectSession(sw, id) })
+			return launchRow(m, id, rowKey, id == activeTab, keys[id], v.Compact, 1, func(id string) { m.spaceWindowSelectSession(sw, id) })
 		})
 		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()
