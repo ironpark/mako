@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,123 @@ func TestTeamRowsStackAndFold(t *testing.T) {
 		if _, shown := p.Semantics().Find(ggui.RoleButton, "agent a"); shown != (label == T("Expand team")) {
 			t.Fatalf("wrong visibility after %s: %s", label, p.Semantics().String())
 		}
+	}
+
+	// Collapsing one chat's team must leave another chat's team expanded.
+	if signal.Peek(m.chatState("other").teamCollapsed) {
+		t.Fatal("unrelated chat started collapsed")
+	}
+	signal.Set(m.chatState("s").teamCollapsed, true)
+	if signal.Peek(m.chatState("other").teamCollapsed) {
+		t.Fatal("collapsing chat s affected unrelated chat")
+	}
+	signal.Set(m.chatState("s").teamCollapsed, false)
+	p.Frame()
+
+	// The 6-row child list must stay bounded and scroll to reveal the last child.
+	lastBefore, _ := p.Semantics().Find(ggui.RoleButton, "agent f")
+	listPoint := ggui.Pt(a.Rect.Center().X, a.Rect.Center().Y)
+	for range 8 {
+		p.Scroll(listPoint, ggui.Pt(0, -120))
+		p.Frame()
+	}
+	lastAfter, okF := p.Semantics().Find(ggui.RoleButton, "agent f")
+	if !okF {
+		t.Fatalf("agent f missing after scroll:\n%s", p.Semantics().String())
+	}
+	if lastAfter.Rect.Origin.Y >= lastBefore.Rect.Origin.Y {
+		t.Fatalf("expected scrolling to move agent f upward: before=%v after=%v", lastBefore.Rect, lastAfter.Rect)
+	}
+}
+
+func TestTeamRowsUpdateLiveOnSessionChanges(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	m.sessions.advanceMinute(now)
+	parent := &protocol.SessionInfo{Id: "s", Name: "Lead", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentIdle}
+	kid := &protocol.SessionInfo{Id: "kid", Name: "Worker", Agent: "codex", ParentSessionId: "s", State: protocol.StateRunning, Status: protocol.AgentIdle}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{parent, kid})
+	signal.Set(m.usageState("kid").usage, &protocol.Usage{Context: 25000, Window: 100000})
+
+	prev := rowFillPainted
+	defer func() { rowFillPainted = prev }()
+	fills := map[string]float64{}
+	rowFillPainted = func(id string, share float64) { fills[id] = share }
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return dockTeam(m, "s", m.chatState("s"))
+	}, ggui.Sz(550, 260))
+	defer p.Close()
+
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers = append(layers[:0], l...)
+		return true
+	})
+	dockEdgeLayers := func() int {
+		n := 0
+		for _, l := range layers {
+			if l.Parent == 0 && l.Content.Kind == ggui.MotionSprite {
+				n++
+			}
+		}
+		return n
+	}
+	p.SetFocused(true)
+	_ = p.Window().Semantics()
+	p.Move(ggui.Pt(540, 250))
+	p.Step(0)
+
+	// Idle agent with 25% context usage and no JobProgress must paint 0 fill and no breathing edge.
+	if fills["kid"] != 0 {
+		t.Fatalf("expected 0 fill before progress report, got %v", fills["kid"])
+	}
+	if n := dockEdgeLayers(); n != 0 {
+		t.Fatalf("expected 0 breathing dockFrame layers while idle, got %d", n)
+	}
+
+	// Update Sessions post-mount WITHOUT advancing Minute: working + 50% progress + 10m ETA.
+	next := []*protocol.SessionInfo{
+		{Id: "s", Name: "Lead", Agent: "claude", State: protocol.StateExited},
+		{Id: "kid", Name: "Worker", Agent: "codex", ParentSessionId: "s", State: protocol.StateRunning, Status: protocol.AgentWorking,
+			JobProgress: &protocol.JobProgress{Done: 1, Total: 2, LeftMs: int64(10 * time.Minute / time.Millisecond), At: protocol.Time(now)}},
+	}
+	m.sessions.noteJobs(next, now)
+	signal.Set(m.sessions.Sessions, next)
+	for range 4 {
+		now = now.Add(rowFillDuration)
+		p.Step(rowFillDuration)
+	}
+	if fills["kid"] < 0.49 {
+		t.Fatalf("expected post-mount progress fill >= 0.5, got %v", fills["kid"])
+	}
+	if n := dockEdgeLayers(); n == 0 {
+		t.Fatal("expected dockFrame breathing edge to activate when kid starts working")
+	}
+	sem := p.Window().Semantics().String()
+	if !strings.Contains(sem, Tf("~%dm left", 10)) {
+		t.Fatalf("expected live ETA text after post-mount report:\n%s", sem)
+	}
+	if !strings.Contains(sem, T("Main agent")+" · "+stateLabel(protocol.StateExited)) {
+		t.Fatalf("expected exited main agent status label:\n%s", sem)
+	}
+
+	// Transition to Waiting (Needs you) without advancing Minute.
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "s", Name: "Lead", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentIdle},
+		{Id: "kid", Name: "Worker", Agent: "codex", ParentSessionId: "s", State: protocol.StateRunning, Status: protocol.AgentWaiting},
+	})
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if _, ok := p.Window().Semantics().Find(ggui.RoleText, T("Needs you")); !ok {
+		t.Fatalf("expected Needs you badge after post-mount status transition:\n%s", p.Window().Semantics().String())
+	}
+	if n := dockEdgeLayers(); n != 0 {
+		t.Fatalf("expected breathing edge to stop when kid waits on user, got %d layers", n)
 	}
 }
 

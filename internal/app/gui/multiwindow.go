@@ -2154,7 +2154,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
 			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
-			row := rowProgress(m, sid, false, btn)
+			row := rowProgress(m, sid, "space", false, btn)
 			if sid == activeTab {
 				return widget.Box(row).Fill(skin.SidebarSel).Radius(8)
 			}

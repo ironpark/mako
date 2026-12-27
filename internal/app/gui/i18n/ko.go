@@ -2920,6 +2920,7 @@ var catalogKo = gguii18n.Catalog{
 		"Rose most":                            "증가 폭이 가장 큰 열",
 		"%d other lines":                       "표로 인식하지 못한 나머지 %d줄",
 		"%d subagents":                         "서브에이전트 %d",
+		"1 agent through mako":                 "mako로 부른 에이전트 1",
 		"%d agents through mako":               "mako로 부른 에이전트 %d",
 		"%dms":                                 "%dms",
 		"%.1fs":                                "%.1f초",

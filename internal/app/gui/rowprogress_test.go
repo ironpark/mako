@@ -59,7 +59,7 @@ func TestAFinishedRowStaysFullUntilLookedAt(t *testing.T) {
 	var shown float64
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			return rowProgress(m, "ant000000", false, widget.EmptyBox().Size(200, 40))
+			return rowProgress(m, "ant000000", "sidebar", false, widget.EmptyBox().Size(200, 40))
 		})
 	}, ggui.Sz(200, 40))
 	defer p.Close()
@@ -236,7 +236,7 @@ func TestATimedRowFillStepsWithoutRepainting(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			signal.Get(m.sessions.Sessions)
-			return rowProgress(m, "ant000000", false, widget.EmptyBox().Size(200, 40))
+			return rowProgress(m, "ant000000", "sidebar", false, widget.EmptyBox().Size(200, 40))
 		})
 	}, ggui.Sz(200, 40))
 	defer p.Close()
@@ -362,7 +362,7 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	signal.Update(m.Prefs, func(p prefs) prefs { p.AgentProgress = false; return p })
 	row := widget.EmptyBox()
-	if rowProgress(m, "a", false, row) != ggui.Widget(row) {
+	if rowProgress(m, "a", "sidebar", false, row) != ggui.Widget(row) {
 		t.Fatal("a row is filled with the setting off")
 	}
 }
@@ -448,5 +448,42 @@ func TestFinishedRowClearsWhenViewedInSpaceWindow(t *testing.T) {
 	p.Frame()
 	if got := painted["ant000000"]; got != 0 {
 		t.Fatalf("after viewing in Space window: painted=%v, want 0", got)
+	}
+}
+
+// Sidebar (keepDone=false) and team dock (keepDone=true) can paint the same
+// finished-and-read session in the same window with opposing fill targets
+// (0 vs 1). Separate retain scopes must let both settle cleanly without
+// ping-ponging frames.
+func TestRowProgressScopesDoNotThrashBetweenSidebarAndTeam(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	m := newShortcutsTestModel(t)
+	m.sessions.advanceMinute(now)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "parent", Agent: "claude", State: protocol.StateRunning},
+		{Id: "kid", Agent: "codex", ParentSessionId: "parent", State: protocol.StateRunning, Status: protocol.AgentDone},
+	})
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Column(
+			rowProgress(m, "kid", "sidebar", false, widget.EmptyBox().Size(200, 32)),
+			rowProgress(m, "kid", "team:parent", true, widget.EmptyBox().Size(200, 32)),
+		).Gap(4)
+	}, ggui.Sz(240, 100))
+	defer p.Close()
+
+	// Settle initial transition frames.
+	for range 4 {
+		now = now.Add(rowFillDuration)
+		p.Step(rowFillDuration)
+	}
+	// Once settled, subsequent frames must be skipped (no 0 <-> 1 ping-pong).
+	for range 5 {
+		now = now.Add(16 * time.Millisecond)
+		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("expected settled sidebar+team rows to skip frames, got %v", fr.Painted)
+		}
 	}
 }

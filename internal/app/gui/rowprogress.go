@@ -46,7 +46,13 @@ var (
 )
 
 // rowFillID is what the fill's motion is kept under as rows are rebuilt.
-type rowFillID struct{ session string }
+// scope distinguishes simultaneous placements of the same session's row in
+// one window (e.g. sidebar with keepDone=false vs. team dock with keepDone=true)
+// so their retained motions never retarget each other.
+type rowFillID struct {
+	scope   string
+	session string
+}
 
 // jobClock is how long an agent has been at work since it last told of its
 // job, counted by the window's own clock from what the daemon last said, as
@@ -167,10 +173,12 @@ func jobLeftText(m *model, id string) ggui.Widget {
 	return widget.Text(left).Size(11).Color(skin.Muted).NoWrap()
 }
 
-// rowProgress fills what is behind child, session id's row. With keepDone the
-// row of an agent that finished its turn is full, looked at or not, and
-// whether or not it told of its last step.
-func rowProgress(m *model, id string, keepDone bool, child ggui.Widget) ggui.Widget {
+// rowProgress fills what is behind child, session id's row. scope names the
+// surface placement (e.g. "sidebar", "space", "team:<parent>") so two views
+// of the same session in one window keep independent fill motions. With
+// keepDone the row of an agent that finished its turn is full, looked at or
+// not, and whether or not it told of its last step.
+func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) ggui.Widget {
 	p := signal.Get(ggui.Map(m.Prefs, func(p prefs) rowFillPrefs { return rowFillPrefs{p.AgentProgress, p.AgentProgressColor} }))
 	if !p.On {
 		return child
@@ -180,7 +188,7 @@ func rowProgress(m *model, id string, keepDone bool, child ggui.Widget) ggui.Wid
 	m.sessions.minute()
 	// And to the user looking at the agent, which clears a full one.
 	signal.Get(ggui.Map(m.sessions.Unread, func(unread map[string]bool) bool { return unread[id] }))
-	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() rowShare {
+	return surface.Widget(&rowFill{child: child, id: id, scope: scope, fill: rowFillColor(p.Color), share: func() rowShare {
 		s, _ := m.session(id)
 		if keepDone && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentDone && !waitsOnUser(s) {
 			return rowShare{Of: 1}
@@ -255,6 +263,7 @@ func progressColorPicker(m *model) ggui.Widget {
 type rowFill struct {
 	child  ggui.Widget
 	id     string
+	scope  string
 	fill   color.Color
 	share  func() rowShare
 	tint   color.Color // fill in the theme of the window, let through
@@ -272,7 +281,7 @@ func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	to, at, glide := f.share(), ggui.Anchor{ID: rowFillID{f.id}}, f.motion
+	to, at, glide := f.share(), ggui.Anchor{ID: rowFillID{scope: f.scope, session: f.id}}, f.motion
 	if !to.Creeps.IsZero() {
 		ggui.WakeAt(ggui.FrameTime().Add(to.Next))
 		// A step of the creep is too small to need a glide, and one each

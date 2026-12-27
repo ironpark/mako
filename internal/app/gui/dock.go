@@ -360,13 +360,12 @@ func (f *dockFrame) releaseEdge() {
 func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.size = ggui.MeasureWidget(f.child, c, env)
 	f.reduced = env.ReducedMotion()
-	if !signal.Peek(f.working) {
-		f.releaseEdge()
-		return f.size
-	}
 	f.accentA = color.NRGBAModel.Convert(ggui.ResolveColor(skin.AccentBright, env)).(color.NRGBA)
 	f.accentB = color.NRGBAModel.Convert(ggui.ResolveColor(skin.HueBlue, env)).(color.NRGBA)
 	f.shape, _ = env.Get(ggui.CornerShapeKey)
+	if !signal.Peek(f.working) {
+		f.releaseEdge()
+	}
 	return f.size
 }
 

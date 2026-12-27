@@ -35,6 +35,13 @@ func waitsOnUser(s *protocol.SessionInfo) bool {
 	return s.GetStatus() == protocol.AgentWaiting || s.GetDialog() != nil || s.GetApproval() != nil
 }
 
+const (
+	teamListMaxHeight = 154.0
+	teamListMinHeight = 52.0
+)
+
+type teamToggleKey struct{ session string }
+
 // dockTeam is session id's team in its dock; nothing for none.
 func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 	team := ggui.Derived(func(read ggui.Read) []string {
@@ -48,31 +55,60 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 		if len(ids) == 0 {
 			return widget.EmptyBox()
 		}
-		return ggui.View(state.teamCollapsed, func(folded bool) ggui.Widget {
+		countLabel := pick(len(ids) == 1, T("1 agent through mako"), Tf("%d agents through mako", len(ids)))
+		toggle := ggui.View(state.teamCollapsed, func(folded bool) ggui.Widget {
 			label := pick(folded, T("Expand team"), T("Collapse team"))
-			toggle := ui.ButtonWith(widget.Row(
+			btn := ui.ButtonWith(widget.Row(
 				icon(pick(folded, "chevron-right", "chevron-down")).Size(13).Color(skin.Muted),
 				widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
-				muted(widget.Text(Tf("%d agents through mako", len(ids))).Size(11).NoWrap()),
-			).Gap(6).Align(widget.AlignCenter), func(ggui.UI) { signal.Set(state.teamCollapsed, !folded) }).Ghost().Pad(3, 4).Name(label)
-			head := widget.Row(ui.Tooltip(toggle, label), widget.Spacer(), sonarButton(m, id, state),
-				teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
-			).Gap(8).Align(widget.AlignCenter)
-			mainUsage := ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() })
-			parts := []ggui.Widget{head, teamFace(m, id, id, mainUsage)}
-			if !folded {
-				rows := make([]ggui.Widget, len(ids))
-				for i, kid := range ids {
-					rows[i] = teamRow(m, id, kid)
-				}
-				list := widget.Column(rows...).Gap(2).Stretch()
-				divider := widget.Column(hline(), hline()).Gap(2).Stretch()
-				parts = append(parts, widget.Box(divider).Pad(2, 6), widget.Box(widget.HugY(skin.Scroll(list))).MaxHeight(154))
-			}
-			return widget.Box(widget.Column(parts...).Gap(3).Stretch()).Pad(4).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(13)
+				muted(widget.Text(countLabel).Size(11).NoWrap()),
+			).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) {
+				turn.Set(state.teamCollapsed, !turn.Peek(state.teamCollapsed))
+			}).Ghost().Pad(3, 4).Name(label).Key(teamToggleKey{session: id})
+			return ui.Tooltip(btn, label)
 		})
+		head := widget.Row(toggle, widget.Spacer(), sonarButton(m, id, state),
+			teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
+		).Gap(8).Align(widget.AlignCenter)
+		mainUsage := ggui.Distinct(ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }), protocol.Same)
+		mainFace := teamFace(m, id, id, mainUsage)
+		children := ggui.View(state.teamCollapsed, func(folded bool) ggui.Widget {
+			if folded {
+				return widget.EmptyBox()
+			}
+			rows := make([]ggui.Widget, len(ids))
+			for i, kid := range ids {
+				rows[i] = teamRow(m, id, kid)
+			}
+			list := widget.Column(rows...).Gap(2).Stretch()
+			divider := widget.Column(hline(), hline()).Gap(2).Stretch()
+			return widget.Box(widget.Column(
+				widget.Box(divider).Pad(2, 6),
+				surface.Widget(&teamListCap{child: widget.HugY(skin.Scroll(list)), maxH: teamListMaxHeight, minH: teamListMinHeight}),
+			).Gap(3).Stretch()).Pad(3, 0, 0, 0)
+		})
+		top := widget.Column(head, mainFace).Gap(3).Stretch()
+		return widget.Box(widget.Column(top, children).Stretch()).Pad(4).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(13)
 	})
 }
+
+// teamListCap bounds the expanded child list to at most maxH, yielding in short
+// split panes so the feed and composer keep room.
+type teamListCap struct {
+	child      ggui.Widget
+	maxH, minH float64
+}
+
+func (t *teamListCap) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	capH := t.maxH
+	if c.MaxH > 0 && !math.IsInf(c.MaxH, 1) {
+		capH = min(capH, max(min(t.minH, c.MaxH), math.Floor(c.MaxH*0.35)))
+	}
+	c.MaxH = min(c.MaxH, capH)
+	return ggui.MeasureWidget(t.child, c, env)
+}
+
+func (t *teamListCap) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(t.child, r) }
 
 func teamRow(m *model, parent, kid string) ggui.Widget {
 	usage := m.usageState(kid)
@@ -83,27 +119,40 @@ func teamRow(m *model, parent, kid string) ggui.Widget {
 	face := teamFace(m, parent, kid, usage.usage)
 	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
 	button := ui.ButtonWith(face, func(ggui.UI) { m.openThread(parent, kid) }).
-		Ghost().Pad(0).Radius(9).Name(label)
+		Ghost().Pad(0).Radius(rowFillRadius).Name(label)
 	return ui.Tooltip(button, T("Open its thread"))
 }
 
 // The main agent already owns this chat. Only its children open side threads.
 func teamFace(m *model, parent, id string, usage ggui.Readable[*protocol.Usage]) ggui.Widget {
+	sess := m.sessions.follow(id)
+	title := ggui.Map(m.sessions.Titles, func(t map[string]string) string { return t[id] })
+	showProgress := ggui.Map(m.Prefs, func(p prefs) bool { return p.AgentProgress })
 	live := ggui.Derived(func(read ggui.Read) bool {
-		s, _ := m.session(id)
-		return s.GetState() == protocol.StateRunning && (s.GetStatus() == protocol.AgentWorking || s.GetStatus() == protocol.AgentCompacting)
+		s := read.Get(sess)
+		if s.GetState() != protocol.StateRunning {
+			return false
+		}
+		switch s.GetStatus() {
+		case protocol.AgentWorking, protocol.AgentCompacting:
+			return true
+		}
+		return id == parent && m.busy(id)
 	})
 	body := ggui.Reactive(func() ggui.Widget {
-		s, _ := m.session(id)
+		s := signal.Get(sess)
+		if s == nil {
+			s = &protocol.SessionInfo{Id: id}
+		}
 		u := signal.Get(usage)
 		head := []ggui.Widget{
-			widget.Shrinkable(widget.Text(sessionTitle(s, m.sessions.titles()[id])).Size(12.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
+			widget.Shrinkable(widget.Text(sessionTitle(s, signal.Get(title))).Size(12.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 			widget.Spacer(),
 		}
 
 		if u.GetContext() > 0 && u.GetWindow() > 0 {
 			share := float64(u.GetContext()) / float64(u.GetWindow())
-			head = append(head, widget.Text(Tf("Context %d%% · %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()))).
+			head = append(head, widget.Text(Tf("Context %d%% · %s", int(share*100), tokens(u.GetContext()))).
 				Size(11).Font(ggui.DefaultMonoFont()).Color(shareColor(share, skin.Fg)).NoWrap())
 		}
 		if waitsOnUser(s) {
@@ -111,10 +160,15 @@ func teamFace(m *model, parent, id string, usage ggui.Readable[*protocol.Usage])
 				Pad(0, 6).Radius(5).Border(1, skin.DotWaiting.Alpha(.45)))
 		}
 		status := statusLabel(s)
+		if s.GetState() != "" && s.GetState() != protocol.StateRunning {
+			status = stateLabel(s.GetState())
+		} else if id == parent && s.GetStatus() != protocol.AgentWorking && s.GetStatus() != protocol.AgentCompacting && m.busy(id) {
+			status = T("Working")
+		}
 		if id == parent {
 			status = T("Main agent") + " · " + status
 		}
-		if signal.Get(ggui.Map(m.Prefs, func(p prefs) bool { return p.AgentProgress })) {
+		if signal.Get(showProgress) {
 			m.sessions.minute()
 			if left := jobLeft(s, m.sessions.jobWorked(id), ggui.ClockTime()); left != "" {
 				status += " · " + left
@@ -125,10 +179,9 @@ func teamFace(m *model, parent, id string, usage ggui.Readable[*protocol.Usage])
 			widget.Text(status).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
 		row := widget.Row(agentBadged(m, s, 34, 15, "team:"+parent), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
-		return rowProgress(m, id, true, widget.Box(row).Pad(5, 10, 5, 5))
+		return rowProgress(m, id, "team:"+parent, true, widget.Box(row).Pad(5, 10, 5, 5))
 	})
-	face := widget.Box(body).Radius(9)
-	return surface.Widget(&dockFrame{child: face, working: live, radius: 9})
+	return surface.Widget(&dockFrame{child: body, working: live, radius: rowFillRadius})
 }
 
 // agentBadged is session s's avatar on a tile of size rounded by radius,
