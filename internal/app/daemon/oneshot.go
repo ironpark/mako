@@ -428,7 +428,7 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 			snippet = strings.TrimSpace(stdout.buf.String())
 		}
 		if len(snippet) > 512 {
-			snippet = snippet[:512] + "..."
+			snippet = bridgehost.TruncateUTF8(snippet, 512) + "..."
 		}
 		if snippet != "" {
 			return nil, fmt.Errorf("%s failed: %w: %s", agentName, err, snippet)
