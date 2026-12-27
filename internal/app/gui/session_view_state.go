@@ -887,8 +887,9 @@ func (s *sessionViewState) launchOf(id string) *launchState {
 	if l == nil {
 		l = &launchState{
 			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false), Placed: ggui.State(false), dropOver: ggui.State(false),
-			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
+			Models: newLaunchModelState(), Skills: newLaunchSkillState(), Prompts: newMetaPromptMenu(),
 		}
+		l.Prompts.holds = l.Starting
 		s.launches[id] = l
 	}
 	return l
@@ -915,8 +916,13 @@ func (s *sessionViewState) launchIDs() []string {
 	return slices.SortedFunc(maps.Keys(s.launches), func(a, b string) int { return cmp.Compare(seq(a), seq(b)) })
 }
 
-// deleteLaunch removes launch state for tab id.
-func (s *sessionViewState) deleteLaunch(id string) { delete(s.launches, id) }
+// deleteLaunch removes launch state for tab id, with what it still runs.
+func (s *sessionViewState) deleteLaunch(id string) {
+	if l := s.launches[id]; l != nil {
+		l.Prompts.cancel()
+		delete(s.launches, id)
+	}
+}
 
 // noteLastAgent remembers agent as the last launched agent if it is not a shell.
 func (s *sessionViewState) noteLastAgent(agent string) {
@@ -1227,7 +1233,11 @@ func (s *sessionViewState) forgetTabs(gone func(id string) bool) {
 		}
 		return true
 	})
-	maps.DeleteFunc(s.launches, func(id string, _ *launchState) bool { return gone(id) })
+	for id := range s.launches {
+		if gone(id) {
+			s.deleteLaunch(id)
+		}
+	}
 	maps.DeleteFunc(s.usages, func(id string, _ *usageState) bool { return gone(id) })
 	maps.DeleteFunc(s.redials, func(id string, _ redial) bool { return gone(id) })
 	for id := range signal.Peek(s.ChatModes) {

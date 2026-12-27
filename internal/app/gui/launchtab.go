@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
@@ -71,6 +72,32 @@ type launchState struct {
 	marks        imageMarks // what is drawn on the images attached
 	Models       launchModelState
 	Skills       launchSkillState
+	Prompts      *metaPromptMenu // the meta prompts its prompt calls
+}
+
+// launchMetaPrompts is new session's tab id, as a caller of meta prompts.
+func (m *model) launchMetaPrompts(id string, l *launchState) metaPromptCaller {
+	prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
+	return metaPromptCaller{
+		menu: l.Prompts, draft: prompt,
+		info: func() *protocol.SessionInfo {
+			f := signal.Get(l.Form)
+			agent, profile := agentspec.SplitTarget(f.Agent)
+			return &protocol.SessionInfo{NodeId: cmp.Or(f.NodeID, signal.Get(m.sessions.Conn).Self.GetId()), Project: f.Project, Agent: agent, Profile: profile}
+		},
+		// Agents compared get the same prompt, so it is for each of them.
+		takes: func(mp *spec.MetaPrompt) bool {
+			f := signal.Get(l.Form)
+			return !slices.ContainsFunc(append([]string{f.Agent}, f.RaceTargets...), func(target string) bool {
+				agent, profile := agentspec.SplitTarget(target)
+				return isShellTarget(target) || !mp.For(agent, profile)
+			})
+		},
+		model:  func() string { return signal.Peek(l.Form).Model },
+		submit: func() { m.submitLaunch(id) },
+		clear:  func() { signal.Set(prompt, "") },
+		fail:   func(_, why string) { signal.Set(l.Err, why) },
+	}
 }
 
 // launchOf is the state of new session's tab id, made for one it has none
@@ -403,7 +430,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		m.submitLaunch(id)
 	}
-	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
+	prompts := m.launchMetaPrompts(id, l)
+	prompts.submit = start
+	m.followMetaPrompts(prompts)
+	// Another folder or node has other meta prompts.
+	signal.Watch(where, func(launchWhere) { m.primeMetaPrompts(prompts) })
+	suggestion, claim, key := launchCommandMenu(m, prompts, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
 		editor := launchField(m, prompt, sh, start, claim, key).OnPasteImage(func(png []byte) bool {
@@ -539,7 +571,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		errLine,
 	).Gap(6).Stretch()
 	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
-	return surface.Widget(&lane{child: widget.Box(widget.Column(suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
+	return surface.Widget(&lane{child: widget.Box(widget.Column(metaPromptRunningBar(l.Prompts), suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
 }
 
 // launchWhere is what a new session's tab picks besides its prompt: the
@@ -711,13 +743,28 @@ func (m *model) browseLaunchFolder(l *launchState) {
 	})
 }
 
-func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readable[bool], openModel func(), openSkill func(string)) (ggui.Widget, func(ggui.KeyEvent) bool, func(ggui.KeyEvent) bool) {
-	dismissed, selected := ggui.State(""), ggui.State(0)
-	signal.Watch(prompt, func(string) { signal.Set(selected, 0) })
+// launchCommandMenu lists over a new session's prompt what it begins: a
+// command, or a meta prompt and what that takes, as composerMenu does.
+func launchCommandMenu(m *model, prompts metaPromptCaller, models, skills ggui.Readable[bool], openModel func(), openSkill func(string)) (ggui.Widget, func(ggui.KeyEvent) bool, func(ggui.KeyEvent) bool) {
+	prompt := prompts.draft
+	dismissed, selected, navigated := ggui.State(""), ggui.State(0), false
+	signal.Watch(prompt, func(draft string) {
+		signal.Set(selected, 0)
+		navigated = false
+		if signal.Peek(dismissed) != draft {
+			signal.Set(dismissed, "")
+		}
+	})
 	items := ggui.Derived(func(read ggui.Read) []menuItem {
 		draft := read.Get(prompt)
+		if draft == read.Get(dismissed) {
+			return nil
+		}
+		if _, ok := spec.ParseDraft(draft); ok {
+			return m.metaPromptItems(prompts, draft)
+		}
 		query, ok := commandQuery(draft)
-		if !ok || draft == read.Get(dismissed) {
+		if !ok {
 			return nil
 		}
 		var list []menuItem
@@ -732,41 +779,24 @@ func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readabl
 		return list
 	})
 	suggestion := ggui.Reactive(func() ggui.Widget {
-		list := signal.Get(items)
-		if len(list) == 0 {
-			return widget.EmptyBox()
-		}
-		pick := min(signal.Get(selected), len(list)-1)
-		rows := make([]ggui.Widget, len(list))
-		for i, item := range list {
-			rows[i] = menuRow(item, i == pick)
-		}
-		return widget.Box(menuPanel(widget.Column(rows...).Gap(2).Stretch())).Pad(0, 0, 6, 0)
+		return menuList(signal.Get(items), selected, m.metaPromptHint(prompts))
 	})
 	claim := func(ev ggui.KeyEvent) bool {
-		return ev.Key == ggui.KeyTab && plainKey(ev) && len(signal.Peek(items)) > 0
+		if !plainKey(ev) {
+			return false
+		}
+		return ev.Key == ggui.KeyTab && len(signal.Peek(items)) > 0 ||
+			ev.Key == ggui.KeyEscape && signal.Peek(prompts.menu.running)
 	}
 	key := func(ev ggui.KeyEvent) bool {
-		list := signal.Peek(items)
-		if !plainKey(ev) || len(list) == 0 {
+		if !plainKey(ev) {
 			return false
 		}
-		if stepPick(selected, len(list), ev.Key) {
+		if ev.Key == ggui.KeyEscape && prompts.menu.cancel() {
 			return true
 		}
-		switch ev.Key {
-		case ggui.KeyEscape:
-			signal.Set(dismissed, signal.Peek(prompt))
-		case ggui.KeyEnter, ggui.KeyNumpadEnter, ggui.KeyTab:
-			item := list[min(signal.Peek(selected), len(list)-1)]
-			if ev.Key != ggui.KeyTab && item.passEnter {
-				return false
-			}
-			item.take()
-		default:
-			return false
-		}
-		return true
+		list := signal.Peek(items)
+		return len(list) > 0 && pressMenu(list, selected, &navigated, dismissed, prompt, ev)
 	}
 	return suggestion, claim, key
 }

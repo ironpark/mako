@@ -700,6 +700,25 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
+	if isShellTarget(f.Agent) {
+		m.startLaunch(id, l, f)
+		return
+	}
+	signal.Set(l.Err, "")
+	// A prompt that calls a meta prompt starts the session with what it
+	// makes; the tab keeps the call, should the session not start.
+	m.expandDraft(m.launchMetaPrompts(id, l), f.Prompt, func(prompt string) {
+		if m.sessions.peekLaunch(id) != l {
+			return // closed meanwhile
+		}
+		f.Prompt = prompt
+		m.startLaunch(id, l, f)
+	})
+}
+
+// startLaunch starts the session f, of new session's tab id, describes, once
+// the files it goes with are on its node.
+func (m *model) startLaunch(id string, l *launchState, f newSession) {
 	start := func(files outgoing) {
 		if isCloudTarget(f.Agent) && len(files.files) > 0 {
 			if len("--cloud=")+len(strings.TrimSpace(f.Prompt)) > cloudFirstArgMax-(2<<10) {

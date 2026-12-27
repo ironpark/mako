@@ -137,9 +137,59 @@ type metaPromptMenu struct {
 	statusText *ggui.StateValue[string]
 	runCancel  context.CancelFunc // UI goroutine only
 	runGen     uint64             // UI goroutine only
+	// holds is set too while a run is active, nil for nothing: a new
+	// session's tab takes no change to what it starts meanwhile.
+	holds *ggui.StateValue[bool]
 }
 
 type metaPromptFailure struct{ draft, why string }
+
+// metaPromptCaller is a composer whose draft calls meta prompts: a session's
+// chat's, or a new session's tab's, whose session has not started yet.
+type metaPromptCaller struct {
+	id    string // the session's, "" before it starts
+	menu  *metaPromptMenu
+	draft ggui.Binding[string]
+	// info is the session the prompt goes to: before it starts, where and
+	// with which agent it will. Reactive.
+	info func() *protocol.SessionInfo
+	// takes reports whether mp is for every agent the prompt goes to. Reactive.
+	takes  func(mp *spec.MetaPrompt) bool
+	model  func() string
+	submit func()                  // sends the draft
+	clear  func()                  // empties the composer
+	fail   func(draft, why string) // says why draft was not sent
+}
+
+// peek is info without subscribing.
+func (c metaPromptCaller) peek() *protocol.SessionInfo { return signal.Untrack(c.info) }
+
+// takesNow is takes without subscribing.
+func (c metaPromptCaller) takesNow(mp *spec.MetaPrompt) bool {
+	return signal.Untrack(func() bool { return c.takes(mp) })
+}
+
+// chatMetaPrompts is session id's composer, as a caller of meta prompts.
+func (m *model) chatMetaPrompts(id string, state *chatState) metaPromptCaller {
+	info := func() *protocol.SessionInfo {
+		s, _ := sessionIn(m.sessions.list(), id)
+		return s
+	}
+	return metaPromptCaller{
+		id: id, menu: state.metaPrompts, draft: state.draft, info: info,
+		takes: func(mp *spec.MetaPrompt) bool {
+			s := info()
+			return mp.For(s.GetAgent(), s.GetProfile())
+		},
+		model:  func() string { return signal.Peek(state.result).Chat.GetUsage().GetModel() },
+		submit: func() { m.sendComposer(id) },
+		clear: func() {
+			m.composerCleared(state)
+			m.setComposerDraft(id, "")
+		},
+		fail: func(draft, why string) { signal.Set(state.metaPrompts.failed, metaPromptFailure{draft, why}) },
+	}
+}
 
 func newMetaPromptMenu() *metaPromptMenu {
 	return &metaPromptMenu{
@@ -163,11 +213,28 @@ const (
 func (m *model) invalidateSessionMetaPrompts() {
 	m.sessions.forEachChat(func(state *chatState) {
 		if state != nil && state.metaPrompts != nil {
-			state.metaPrompts.read = time.Time{}
-			state.metaPrompts.loaded = false
-			state.metaPrompts.gen++
+			state.metaPrompts.invalidate()
 		}
 	})
+	for _, l := range m.sessions.launches {
+		l.Prompts.invalidate()
+	}
+}
+
+// invalidate has the meta prompts read again when next asked for.
+func (menu *metaPromptMenu) invalidate() {
+	menu.read = time.Time{}
+	menu.loaded = false
+	menu.gen++
+}
+
+// setRunning notes whether a run is active.
+func (menu *metaPromptMenu) setRunning(on bool) {
+	signal.Set(menu.running, on)
+	signal.Set(menu.statusText, "")
+	if menu.holds != nil {
+		signal.Set(menu.holds, on)
+	}
 }
 
 func (m *model) metaPromptCacheKey(id string, s *protocol.SessionInfo) (nodeID, projectDir, key string) {
@@ -177,15 +244,15 @@ func (m *model) metaPromptCacheKey(id string, s *protocol.SessionInfo) (nodeID, 
 	return nodeID, projectDir, key
 }
 
-// readMetaPrompts fetches the resolved meta prompts for session id from the
-// daemon, scoped to the session's node_id, session_id, and project_dir.
-func (m *model) readMetaPrompts(id string, state *chatState, force bool) {
-	menu := state.metaPrompts
+// readMetaPrompts fetches the resolved meta prompts for by from the daemon,
+// scoped to its node_id, session_id, and project_dir.
+func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
+	menu := by.menu
 	if m == nil || m.link == nil || !m.link.isLinked() {
 		return
 	}
-	s, _ := m.session(id)
-	nodeID, projectDir, key := m.metaPromptCacheKey(id, s)
+	s := by.peek()
+	nodeID, projectDir, key := m.metaPromptCacheKey(by.id, s)
 	keyChanged := menu.cacheKey != key
 	if keyChanged {
 		force = true
@@ -209,7 +276,7 @@ func (m *model) readMetaPrompts(id string, state *chatState, force bool) {
 	reqGen := menu.gen
 	req := &protocol.ListMetaPrompts{
 		NodeId:     nodeID,
-		SessionId:  id,
+		SessionId:  by.id,
 		ProjectDir: projectDir,
 	}
 	post := m.post
@@ -235,7 +302,7 @@ func (m *model) readMetaPrompts(id string, state *chatState, force bool) {
 		rerun := menu.pendingForce || menu.gen != reqGen
 		menu.pendingForce = false
 		if rerun {
-			m.readMetaPrompts(id, state, true)
+			m.readMetaPrompts(by, true)
 			return
 		}
 		menu.read = time.Now()
@@ -256,14 +323,14 @@ func (m *model) readMetaPrompts(id string, state *chatState, force bool) {
 	}()
 }
 
-// readMetaPromptBranches caches Git branches for session id's project via the
+// readMetaPromptBranches caches Git branches for by's project via the
 // daemon's GitStatus RPC for branch-typed argument completion.
-func (m *model) readMetaPromptBranches(id string, state *chatState) {
-	menu := state.metaPrompts
+func (m *model) readMetaPromptBranches(by metaPromptCaller) {
+	menu := by.menu
 	if m == nil || m.link == nil || !m.link.isLinked() {
 		return
 	}
-	s, _ := m.session(id)
+	s := by.peek()
 	projectDir := s.GetProject()
 	if projectDir == "" {
 		return
@@ -343,12 +410,12 @@ func collectBranchCandidates(st *protocol.GitChanges) []string {
 
 // readMetaPromptFiles caches project-relative directory listings via the
 // daemon's ListDir RPC for file/files argument completion.
-func (m *model) readMetaPromptFiles(id string, state *chatState, relDir string) {
-	menu := state.metaPrompts
+func (m *model) readMetaPromptFiles(by metaPromptCaller, relDir string) {
+	menu := by.menu
 	if m == nil || m.link == nil || !m.link.isLinked() {
 		return
 	}
-	s, _ := m.session(id)
+	s := by.peek()
 	projectDir := s.GetProject()
 	if projectDir == "" {
 		return
@@ -435,9 +502,29 @@ func (m *model) readMetaPromptFiles(id string, state *chatState, relDir string) 
 	}()
 }
 
+// followMetaPrompts reads what by's draft lists as it is written: the meta
+// prompts, and what the argument at its end completes to.
+func (m *model) followMetaPrompts(by metaPromptCaller) {
+	signal.Watch(by.draft, func(string) { m.primeMetaPrompts(by) })
+	signal.Watch(by.menu.entries, func([]metaPromptEntry) {
+		if draft := signal.Peek(by.draft); strings.HasPrefix(draft, "//") {
+			m.primeMetaPromptCompletions(by, draft)
+		}
+	})
+}
+
+// primeMetaPrompts reads what by's draft lists, if it calls a meta prompt.
+func (m *model) primeMetaPrompts(by metaPromptCaller) {
+	draft := signal.Peek(by.draft)
+	if _, ok := spec.ParseDraft(draft); ok {
+		m.readMetaPrompts(by, false)
+		m.primeMetaPromptCompletions(by, draft)
+	}
+}
+
 // primeMetaPromptCompletions triggers any needed async daemon fetches when the
 // composer draft is editing a branch, file, or files argument.
-func (m *model) primeMetaPromptCompletions(id string, state *chatState, draft string) {
+func (m *model) primeMetaPromptCompletions(by metaPromptCaller, draft string) {
 	if !strings.ContainsAny(draft, " \t\n") {
 		return
 	}
@@ -445,10 +532,9 @@ func (m *model) primeMetaPromptCompletions(id string, state *chatState, draft st
 	if !ok || call.Name == "" {
 		return
 	}
-	s, _ := m.session(id)
-	entries := signal.Peek(state.metaPrompts.entries)
+	entries := signal.Peek(by.menu.entries)
 	idx := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
-		return e.mp != nil && e.mp.Name == call.Name && e.mp.For(s.GetAgent(), s.GetProfile())
+		return e.mp != nil && e.mp.Name == call.Name && by.takesNow(e.mp)
 	})
 	if idx < 0 {
 		return
@@ -459,14 +545,14 @@ func (m *model) primeMetaPromptCompletions(id string, state *chatState, draft st
 	}
 	switch an.active.Type {
 	case spec.Branch:
-		m.readMetaPromptBranches(id, state)
+		m.readMetaPromptBranches(by)
 	case spec.File:
 		relDir, _ := splitRelPathQuery(an.typedVal)
-		m.readMetaPromptFiles(id, state, relDir)
+		m.readMetaPromptFiles(by, relDir)
 	case spec.Files:
 		_, curTok := splitMultiArgToken(an.typedVal)
 		relDir, _ := splitRelPathQuery(curTok)
-		m.readMetaPromptFiles(id, state, relDir)
+		m.readMetaPromptFiles(by, relDir)
 	}
 }
 
@@ -509,12 +595,11 @@ func metaPromptScopeBadge(scope spec.Scope) menuBadge {
 // matching meta prompts (with scope badges, tags, and workflow indicator) or
 // domain-aware argument completions once the name is followed by whitespace.
 // Reactive.
-func (m *model) metaPromptItems(id string, state *chatState, draft string) []menuItem {
+func (m *model) metaPromptItems(by metaPromptCaller, draft string) []menuItem {
 	call, _ := spec.ParseDraft(draft)
-	s, _ := sessionIn(m.sessions.list(), id)
 	var ours []metaPromptEntry
-	for _, e := range signal.Get(state.metaPrompts.entries) {
-		if e.mp != nil && e.mp.For(s.GetAgent(), s.GetProfile()) {
+	for _, e := range signal.Get(by.menu.entries) {
+		if e.mp != nil && by.takes(e.mp) {
 			ours = append(ours, e)
 		}
 	}
@@ -523,7 +608,7 @@ func (m *model) metaPromptItems(id string, state *chatState, draft string) []men
 		if idx < 0 {
 			return nil
 		}
-		return m.metaPromptArgItems(id, state, ours[idx].mp, draft, call)
+		return m.metaPromptArgItems(by, ours[idx].mp, draft, call)
 	}
 	q := strings.ToLower(call.Name)
 	matches := matchMetaPromptEntries(ours, q)
@@ -541,7 +626,7 @@ func (m *model) metaPromptItems(id string, state *chatState, draft string) []men
 			badges:      badges,
 			tags:        mp.Tags,
 			complete:    "//" + mp.Name + " ",
-			take:        func() { m.takeMetaPrompt(id, mp) },
+			take:        func() { takeMetaPrompt(by, mp) },
 		}
 	}
 	return items
@@ -572,13 +657,13 @@ func matchMetaPromptEntries(entries []metaPromptEntry, query string) []metaPromp
 
 // takeMetaPrompt puts mp in the composer: sent at once when it needs no
 // required argument, otherwise followed by a space to type them.
-func (m *model) takeMetaPrompt(id string, mp *spec.MetaPrompt) {
+func takeMetaPrompt(by metaPromptCaller, mp *spec.MetaPrompt) {
 	if slices.ContainsFunc(mp.Args, func(a spec.Arg) bool { return a.Required }) {
-		m.setComposerDraft(id, "//"+mp.Name+" ")
+		signal.Set(by.draft, "//"+mp.Name+" ")
 		return
 	}
-	m.setComposerDraft(id, "//"+mp.Name)
-	m.sendComposer(id)
+	signal.Set(by.draft, "//"+mp.Name)
+	by.submit()
 }
 
 // callAnalysis summarizes the partially typed arguments of a //name call.
@@ -856,7 +941,7 @@ func formatMultiArgItem(val string) string {
 	return b.String()
 }
 
-func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPrompt, draft string, call spec.Call) []menuItem {
+func (m *model) metaPromptArgItems(by metaPromptCaller, mp *spec.MetaPrompt, draft string, call spec.Call) []menuItem {
 	if len(mp.Args) == 0 {
 		return nil
 	}
@@ -867,7 +952,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 	_, bindErr := mp.BindArgs(call.Args)
 	callValid := bindErr == nil
 
-	s, _ := sessionIn(m.sessions.list(), id)
+	s := by.info()
 	var items []menuItem
 
 	if an.active != nil {
@@ -895,7 +980,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 					tag:         tag,
 					complete:    nextDraft,
 					passEnter:   callValid,
-					take:        func() { m.setComposerDraft(id, nextDraft) },
+					take:        func() { signal.Set(by.draft, nextDraft) },
 				})
 			}
 
@@ -915,12 +1000,12 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 					tag:         string(spec.Agent),
 					complete:    nextDraft,
 					passEnter:   callValid,
-					take:        func() { m.setComposerDraft(id, nextDraft) },
+					take:        func() { signal.Set(by.draft, nextDraft) },
 				})
 			}
 
 		case spec.Branch:
-			branches := signal.Get(state.metaPrompts.branches)
+			branches := signal.Get(by.menu.branches)
 			if len(branches) == 0 && s.GetBranch() != "" {
 				branches = []string{s.GetBranch()}
 			}
@@ -942,7 +1027,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 					tag:         tag,
 					complete:    nextDraft,
 					passEnter:   callValid,
-					take:        func() { m.setComposerDraft(id, nextDraft) },
+					take:        func() { signal.Set(by.draft, nextDraft) },
 				})
 			}
 
@@ -954,7 +1039,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 				multiPrefix, typedPath = splitMultiArgToken(an.typedVal)
 			}
 			relDir, basePrefix := splitRelPathQuery(typedPath)
-			filesByDir := signal.Get(state.metaPrompts.files)
+			filesByDir := signal.Get(by.menu.files)
 			entries := filesByDir[relDir]
 			matched := matchByName(entries, strings.ToLower(basePrefix), func(c fileCandidate) string { return c.name })
 			for _, entry := range matched {
@@ -992,7 +1077,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 					tag:         tag,
 					complete:    nextDraft,
 					passEnter:   callValid,
-					take:        func() { m.setComposerDraft(id, nextDraft) },
+					take:        func() { signal.Set(by.draft, nextDraft) },
 				})
 			}
 		}
@@ -1027,7 +1112,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 					tag:         T("argument"),
 					complete:    nextDraft,
 					passEnter:   callValid,
-					take:        func() { m.setComposerDraft(id, nextDraft) },
+					take:        func() { signal.Set(by.draft, nextDraft) },
 				})
 				if len(items) >= maxMenuItems {
 					break
@@ -1052,8 +1137,7 @@ func (menu *metaPromptMenu) beginRun() (context.Context, uint64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	menu.runGen++
 	menu.runCancel = cancel
-	signal.Set(menu.running, true)
-	signal.Set(menu.statusText, "")
+	menu.setRunning(true)
 	return ctx, menu.runGen
 }
 
@@ -1068,18 +1152,13 @@ func (menu *metaPromptMenu) finishRun(gen uint64) bool {
 		menu.runCancel = nil
 		cancel()
 	}
-	signal.Set(menu.running, false)
-	signal.Set(menu.statusText, "")
+	menu.setRunning(false)
 	return true
 }
 
-// cancelMetaPrompt cancels an in-flight RunMetaPrompt execution for state,
+// cancel cancels an in-flight RunMetaPrompt execution,
 // reporting whether a run was active and cancelled.
-func (m *model) cancelMetaPrompt(state *chatState) bool {
-	if state == nil || state.metaPrompts == nil {
-		return false
-	}
-	menu := state.metaPrompts
+func (menu *metaPromptMenu) cancel() bool {
 	if !signal.Peek(menu.running) && menu.runCancel == nil {
 		return false
 	}
@@ -1089,8 +1168,7 @@ func (m *model) cancelMetaPrompt(state *chatState) bool {
 		menu.runCancel = nil
 		cancel()
 	}
-	signal.Set(menu.running, false)
-	signal.Set(menu.statusText, "")
+	menu.setRunning(false)
 	return true
 }
 
@@ -1098,18 +1176,18 @@ func (m *model) cancelMetaPrompt(state *chatState) bool {
 // executes it by name on the daemon via RunMetaPrompt (preserving 3-tier
 // project > user > builtin resolution and repotrust gating). Unknown names are
 // sent literally as normal messages.
-func (m *model) expandDraft(id string, state *chatState, draft string, send func(string)) {
+func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)) {
 	call, ok := spec.ParseCall(draft)
 	if !ok || !spec.ValidName(call.Name) {
 		send(draft)
 		return
 	}
-	menu := state.metaPrompts
+	menu := by.menu
 	if signal.Peek(menu.running) {
 		return // already running
 	}
-	fail := func(why string) { signal.Set(menu.failed, metaPromptFailure{draft, why}) }
-	s, _ := m.session(id)
+	fail := func(why string) { by.fail(draft, why) }
+	s := by.peek()
 
 	entries := signal.Peek(menu.entries)
 	idx := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
@@ -1118,7 +1196,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 
 	if idx >= 0 {
 		entry := entries[idx]
-		if !entry.mp.For(s.GetAgent(), s.GetProfile()) {
+		if !by.takesNow(entry.mp) {
 			fail(Tf("//%s is not for %s", entry.mp.Name, s.GetAgent()))
 			return
 		}
@@ -1133,18 +1211,18 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		// Offline fallback for pure unit tests without a daemon link.
 		if m.link == nil || !m.link.isLinked() {
 			if !entry.mp.HasScripts() && entry.mp.Body != "" {
-				out, err := entry.mp.ExpandPlain(call.Args, m.metaPromptBuiltins(id, state))
+				out, err := entry.mp.ExpandPlain(call.Args, m.metaPromptBuiltins(by))
 				if err != nil {
 					fail(metaPromptError(err))
 					return
 				}
-				m.completeMetaPromptRun(id, state, draft, call.Name, string(entry.mp.Mode), out, nil, send)
+				m.completeMetaPromptRun(by, draft, call.Name, string(entry.mp.Mode), out, nil, send)
 				return
 			}
 			fail(T("Daemon link is unavailable"))
 			return
 		}
-		m.runMetaPromptOnDaemon(id, state, draft, call, send)
+		m.runMetaPromptOnDaemon(by, draft, call, send)
 		return
 	}
 
@@ -1164,11 +1242,11 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 	// while unknown //names still pass through literally.
 	ctx, myGen := menu.beginRun()
 
-	nodeID, projectDir, cacheKey := m.metaPromptCacheKey(id, s)
+	nodeID, projectDir, cacheKey := m.metaPromptCacheKey(by.id, s)
 	post := m.post
 	listReq := &protocol.ListMetaPrompts{
 		NodeId:     nodeID,
-		SessionId:  id,
+		SessionId:  by.id,
 		ProjectDir: projectDir,
 	}
 	dispatch := func(fn func()) {
@@ -1223,9 +1301,8 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 				return
 			}
 			entry := loaded[found]
-			curSess, _ := m.session(id)
-			if !entry.mp.For(curSess.GetAgent(), curSess.GetProfile()) {
-				fail(Tf("//%s is not for %s", entry.mp.Name, curSess.GetAgent()))
+			if !by.takesNow(entry.mp) {
+				fail(Tf("//%s is not for %s", entry.mp.Name, by.peek().GetAgent()))
 				return
 			}
 			if entry.parseError != "" {
@@ -1236,7 +1313,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 				fail(metaPromptError(err))
 				return
 			}
-			m.runMetaPromptOnDaemon(id, state, draft, call, send)
+			m.runMetaPromptOnDaemon(by, draft, call, send)
 		})
 	}()
 }
@@ -1244,19 +1321,19 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 // runMetaPromptOnDaemon executes call by name on the daemon (leaving Source
 // empty so the daemon performs 3-tier project > user > builtin resolution and
 // repotrust verification), streaming status updates until completion or cancel.
-func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string, call spec.Call, send func(string)) {
-	menu := state.metaPrompts
-	fail := func(why string) { signal.Set(menu.failed, metaPromptFailure{draft, why}) }
-	s, _ := m.session(id)
+func (m *model) runMetaPromptOnDaemon(by metaPromptCaller, draft string, call spec.Call, send func(string)) {
+	menu := by.menu
+	fail := func(why string) { by.fail(draft, why) }
+	s := by.peek()
 	conn := m.sessions.peekConn()
 	nodeID := cmp.Or(m.remoteID(s.GetNodeId()), conn.Self.GetId())
 	req := &protocol.RunMetaPrompt{
 		NodeId:     m.remoteID(s.GetNodeId()),
-		SessionId:  id,
+		SessionId:  by.id,
 		ProjectDir: s.GetProject(),
 		Name:       call.Name,
 		Args:       call.Args,
-		Builtins:   m.metaPromptBuiltins(id, state),
+		Builtins:   m.metaPromptBuiltins(by),
 	}
 
 	ctx, myGen := menu.beginRun()
@@ -1315,20 +1392,20 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 					trustNode = nodeID
 				}
 				if !m.askMetaPromptTrust(trustNode, call.Name, tf, func() {
-					m.runMetaPromptOnDaemon(id, state, draft, call, send)
+					m.runMetaPromptOnDaemon(by, draft, call, send)
 				}) {
 					fail(T("Finish the active repository trust request before running this meta prompt."))
 				}
 				return
 			}
-			m.completeMetaPromptRun(id, state, draft, call.Name, res.GetMode(), res.GetOutput(), res.GetSpawned(), send)
+			m.completeMetaPromptRun(by, draft, call.Name, res.GetMode(), res.GetOutput(), res.GetSpawned(), send)
 		})
 	}()
 }
 
 // completeMetaPromptRun attaches spawned child sessions and handles the
 // completion branch for prompt vs workflow modes.
-func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, mode, out string, spawned []*protocol.SessionInfo, send func(string)) {
+func (m *model) completeMetaPromptRun(by metaPromptCaller, draft, name, mode, out string, spawned []*protocol.SessionInfo, send func(string)) {
 	for _, info := range spawned {
 		m.noteRepoHooks(info)
 		m.noteOpenedSession(info)
@@ -1338,9 +1415,8 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 		// Workflow meta prompts orchestrate via mako.* without sending an empty
 		// chat user turn. Clear the composer draft and surface completion
 		// feedback as a toast notice.
-		if m.composerDraft(id) == draft {
-			m.composerCleared(state)
-			m.setComposerDraft(id, "")
+		if signal.Peek(by.draft) == draft {
+			by.clear()
 		}
 		if trimmed := strings.TrimSpace(out); trimmed != "" {
 			m.toast(ui.Toast(Tf("//%s completed", name), trimmed))
@@ -1354,17 +1430,14 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
 		if len(spawned) > 0 {
-			if m.composerDraft(id) == draft {
-				m.composerCleared(state)
-				m.setComposerDraft(id, "")
+			if signal.Peek(by.draft) == draft {
+				by.clear()
 			}
 			m.toast(ui.Toast(Tf("//%s completed", name), Tf("Started %d session(s).", len(spawned))))
 			return
 		}
 		msg := T("Meta prompt produced empty output; nothing was sent.")
-		if state != nil && state.metaPrompts != nil {
-			signal.Set(state.metaPrompts.failed, metaPromptFailure{draft, msg})
-		}
+		by.fail(draft, msg)
 		m.toast(ui.Toast(Tf("//%s produced no output", name), msg))
 		return
 	}
@@ -1402,13 +1475,13 @@ func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, 
 	return true
 }
 
-// metaPromptBuiltins returns the built-in variables' values for session id.
-func (m *model) metaPromptBuiltins(id string, state *chatState) map[string]string {
-	s, _ := m.session(id)
+// metaPromptBuiltins returns the built-in variables' values for by.
+func (m *model) metaPromptBuiltins(by metaPromptCaller) map[string]string {
+	s := by.peek()
 	return map[string]string{
 		"agent":   s.GetAgent(),
 		"profile": s.GetProfile(),
-		"model":   signal.Peek(state.result).Chat.GetUsage().GetModel(),
+		"model":   by.model(),
 		"project": s.GetProject(),
 		"branch":  s.GetBranch(),
 		"repo":    s.GetRemote(),
@@ -1467,12 +1540,12 @@ func typeWant(t spec.Type, options []string) string {
 // metaPromptRunningBar renders an inline progress bar above the composer while
 // a meta prompt is executing, showing live mako.status(...) updates and a
 // Cancel button (Esc). Reactive.
-func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
+func metaPromptRunningBar(menu *metaPromptMenu) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		if !signal.Get(state.metaPrompts.running) {
+		if !signal.Get(menu.running) {
 			return widget.EmptyBox()
 		}
-		status := signal.Get(state.metaPrompts.statusText)
+		status := signal.Get(menu.statusText)
 		if status == "" {
 			status = T("Running meta prompt…")
 		}
@@ -1480,7 +1553,7 @@ func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
 			ui.Spinner().Size(13),
 			widget.Expanded(widget.Text(status).Size(12.5).Color(skin.Fg).NoWrap().Ellipsis()),
 			muted(widget.Text("Esc").Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
-			ui.Button(T("Cancel"), func(ggui.UI) { m.cancelMetaPrompt(state) }).Ghost().Pad(3, 8).Radius(6).Name(T("Cancel meta prompt")),
+			ui.Button(T("Cancel"), func(ggui.UI) { menu.cancel() }).Ghost().Pad(3, 8).Radius(6).Name(T("Cancel meta prompt")),
 		).Gap(8).Align(widget.AlignCenter)
 		return widget.Box(widget.Box(row).Fill(skin.Surface1).Border(1, skin.BorderAccent).Radius(10).Pad(6, 10)).Pad(0, 0, 6, 0)
 	})
@@ -1489,16 +1562,15 @@ func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
 // metaPromptHint renders the interactive argument pill bar, active argument
 // description, and validation errors when editing a //name call with arguments.
 // Reactive.
-func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
-	draft := signal.Get(state.draft)
+func (m *model) metaPromptHint(by metaPromptCaller) ggui.Widget {
+	draft := signal.Get(by.draft)
 	call, ok := spec.ParseCall(draft)
 	if !ok || !strings.ContainsAny(draft, " \t\n") {
 		return nil
 	}
-	s, _ := sessionIn(m.sessions.list(), id)
-	entries := signal.Get(state.metaPrompts.entries)
+	entries := signal.Get(by.menu.entries)
 	i := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
-		return e.mp != nil && e.mp.Name == call.Name && e.mp.For(s.GetAgent(), s.GetProfile())
+		return e.mp != nil && e.mp.Name == call.Name && by.takes(e.mp)
 	})
 	if i < 0 {
 		return nil
@@ -1529,7 +1601,7 @@ func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
 	lines := []ggui.Widget{widget.Row(headerParts...).Gap(8).Align(widget.AlignCenter)}
 
 	why := ""
-	if f := signal.Get(state.metaPrompts.failed); f.draft == draft {
+	if f := signal.Get(by.menu.failed); f.draft == draft {
 		why = f.why
 	} else if entry.parseError != "" {
 		why = entry.parseError
@@ -1537,7 +1609,7 @@ func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
 		why = metaPromptError(err)
 	}
 	switch {
-	case signal.Get(state.metaPrompts.running):
+	case signal.Get(by.menu.running):
 		// Live progress + Cancel button are shown in metaPromptRunningBar.
 	case why != "":
 		lines = append(lines, widget.Text(why).Size(12).Color(uitheme.Destructive))

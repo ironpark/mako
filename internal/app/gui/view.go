@@ -691,7 +691,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		},
 		func(ev ggui.KeyEvent) bool {
 			plain := !ev.Mods.Shift && !ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta
-			if ev.Key == ggui.KeyEscape && plain && m.cancelMetaPrompt(state) {
+			if ev.Key == ggui.KeyEscape && plain && state.metaPrompts.cancel() {
 				return true
 			}
 			if refs.deleteAt(field.Input(), ev) || m.menuKey(id, state, ev) {
@@ -775,7 +775,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	return widget.Column(
 		m.ompDesktopPanels(id, state),
 		m.ompQueueInline(id, state.ompPanelOpen("queue")),
-		m.metaPromptRunningBar(state),
+		metaPromptRunningBar(state.metaPrompts),
 		composerMenu(m, id, state), box,
 	).Stretch()
 }

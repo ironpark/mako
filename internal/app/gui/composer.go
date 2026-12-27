@@ -190,7 +190,7 @@ func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 	}
 	// A draft that calls a template sends the prompt it makes, and stays
 	// as it is while the call is wrong.
-	m.expandDraft(id, state, draft, func(prompt string) {
+	m.expandDraft(m.chatMetaPrompts(id, state), draft, func(prompt string) {
 		effectiveMode := mode
 		if effectiveMode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
 			cur, found := m.session(id)
