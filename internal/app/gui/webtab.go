@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -184,6 +185,10 @@ type webManager struct {
 	// scope is the app's, for what lasts longer than the view of a page.
 	scope ggui.Scope
 
+	// mesh is what the window last knew of the nodes, for the goroutines of
+	// the proxies: the window's own signals are the UI goroutine's.
+	mesh atomic.Pointer[meshView]
+
 	// path is browser-tabs.json, "" until its tabs were restored, as writing
 	// before would lose them, and unopened those of it that did not open,
 	// written back as they were.
@@ -342,16 +347,39 @@ func (m *model) browserDataDir() string {
 	return filepath.Join(dir, "browser-profiles")
 }
 
+// meshView is the daemon's connection and the nodes as the window had them at
+// one moment, never changed after.
+type meshView struct {
+	conn  connState
+	nodes []*protocol.Node
+}
+
+func (m *model) meshNow() *meshView {
+	return &meshView{conn: m.sessions.peekConn(), nodes: m.sessions.peekNodes()}
+}
+
+func (v *meshView) onThisMachine(nodeID string) bool {
+	return nodeID == "" || nodeID == v.conn.Self.GetId()
+}
+
 // canReachRemoteNode reports whether remote nodeID is currently connected and
 // authorized to accept loopback tunnels from this GUI window.
 func (m *model) canReachRemoteNode(nodeID string) error {
-	if m == nil || m.onThisMachine(nodeID) {
+	if m == nil {
 		return nil
 	}
-	if !m.sessions.peekConn().OK {
+	return m.meshNow().reach(nodeID)
+}
+
+// reach is canReachRemoteNode as of v, for any goroutine.
+func (v *meshView) reach(nodeID string) error {
+	if v.onThisMachine(nodeID) {
+		return nil
+	}
+	if !v.conn.OK {
 		return fmt.Errorf("daemon is not connected")
 	}
-	n, ok := m.nodeInfo(nodeID)
+	n, ok := nodeIn(v.nodes, nodeID)
 	if !ok {
 		return fmt.Errorf("node %s is offline", nodeID)
 	}
@@ -388,11 +416,13 @@ func (m *model) ensureWebProxy(nodeID string, kind webTabKind, allowedPorts []in
 		}
 	}
 
+	m.web.mesh.Store(m.meshNow())
 	dialNode := func(ctx context.Context, targetNode string, port int) (io.ReadWriteCloser, error) {
-		if m.onThisMachine(targetNode) {
+		mesh := m.web.mesh.Load()
+		if mesh.onThisMachine(targetNode) {
 			return m.dialLocalLoopback(ctx, port)
 		}
-		if err := m.canReachRemoteNode(targetNode); err != nil {
+		if err := mesh.reach(targetNode); err != nil {
 			return nil, err
 		}
 		return m.dialTunnelContext(ctx, targetNode, port)
@@ -447,13 +477,16 @@ func (m *model) ensureWebProxy(nodeID string, kind webTabKind, allowedPorts []in
 	return created, true, nil
 }
 
-// syncWebProxies updates disconnected state on every remote node proxy so
-// losing a peer immediately tears down active tunnels and fails closed. A page
-// restored before its node was reached loads again once it is.
+// syncWebProxies gives the proxies the nodes as they are now, and updates
+// disconnected state on every remote node proxy so losing a peer immediately
+// tears down active tunnels and fails closed. A page restored before its node
+// was reached loads again once it is.
 func (m *model) syncWebProxies() {
 	if m == nil || m.web == nil {
 		return
 	}
+	mesh := m.meshNow()
+	m.web.mesh.Store(mesh)
 	m.web.mu.Lock()
 	entries := make([]struct {
 		key webProxyKey
@@ -468,14 +501,10 @@ func (m *model) syncWebProxies() {
 	m.web.mu.Unlock()
 
 	for _, e := range entries {
-		if m.onThisMachine(e.key.Node) {
-			e.srv.SetDisconnected(false)
-			continue
-		}
-		e.srv.SetDisconnected(m.canReachRemoteNode(e.key.Node) != nil)
+		e.srv.SetDisconnected(mesh.reach(e.key.Node) != nil)
 	}
 	for _, wt := range m.layout.webTabs {
-		if wt.unreached && m.canReachRemoteNode(wt.Info.OriginNode) == nil {
+		if wt.unreached && mesh.reach(wt.Info.OriginNode) == nil {
 			wt.unreached = false
 			// Not Reload, which does nothing where no page came of the first.
 			wt.Ctrl.LoadURL(cmp.Or(signal.Peek(wt.Ctrl.URL()), wt.Info.RawURL))
@@ -590,7 +619,7 @@ func (m *model) makeWebViewConfig(wt *webTab, kind webTabKind, nodeID string, sr
 		BlockDirectLoopback: blockLoopback,
 		DisableWebRTC:       disableWebRTC,
 		CheckNavigate: func(req ggui.NavigationRequest) bool {
-			return m.checkWebNavigate(kind, nodeID, req)
+			return m.checkWebNavigate(kind, nodeID, local, req)
 		},
 		CheckCertError: func(host string, certErr error) bool {
 			return m.checkWebCertError(wt, host, certErr)
@@ -601,7 +630,9 @@ func (m *model) makeWebViewConfig(wt *webTab, kind webTabKind, nodeID string, sr
 	}
 }
 
-func (m *model) checkWebNavigate(kind webTabKind, nodeID string, req ggui.NavigationRequest) bool {
+// checkWebNavigate says whether a page of nodeID, local for this machine, may
+// go where req asks. The web engine may ask off the UI goroutine.
+func (m *model) checkWebNavigate(kind webTabKind, nodeID string, local bool, req ggui.NavigationRequest) bool {
 	raw := strings.TrimSpace(req.URL)
 	if raw == "" {
 		return false
@@ -627,7 +658,7 @@ func (m *model) checkWebNavigate(kind webTabKind, nodeID string, req ggui.Naviga
 	if scheme == "http" || scheme == "https" {
 		host := u.Hostname()
 		// Defense in depth: block literal loopback on remote nodes and restricted profiles.
-		if (!m.onThisMachine(nodeID) || kind != webTabNormal) && webproxy.IsLiteralLoopback(host) {
+		if (!local || kind != webTabNormal) && webproxy.IsLiteralLoopback(host) {
 			return false
 		}
 		// Never allow navigating to another node's synthetic host.

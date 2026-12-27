@@ -1,10 +1,20 @@
 package gui
 
 import (
+	"bufio"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"testing"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/webproxy"
@@ -110,4 +120,58 @@ func TestAWindowNotSetUpLeavesTheBrowserTabs(t *testing.T) {
 	if got := tabURLs(savedBrowserTabs(t)); !slices.Equal(got, []string{" https://example.com/"}) {
 		t.Fatalf("after a second launch: %q", got)
 	}
+}
+
+// A page's requests and navigations are answered on goroutines of the proxy
+// and the web engine, which do not read what the UI goroutine writes: with
+// -tags ggui_debug, ggui panics at the read.
+func TestWebPagesAreServedOffTheUIGoroutine(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m, p := startedWindow(t)
+	firstPoll(m)
+	// Not trusting this node, it is refused before anything is dialed.
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "far", Name: "far", Revision: protocol.Revision}})
+	p.Frame()
+	srv, _, err := m.ensureWebProxy("far", webTabNormal, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetDisconnected(false) // as while the poll that says so is on its way
+	navigate := m.makeWebViewConfig(&webTab{ID: newWebTabID()}, webTabNormal, "far", srv).CheckNavigate
+	asked := make(chan error, 1)
+	go func() {
+		if navigate(ggui.NavigationRequest{URL: "http://localhost:3000/", IsMainFrame: true}) {
+			asked <- errors.New("a page of another node may open this machine's localhost")
+			return
+		}
+		asked <- requestThrough(t.Context(), srv, "http://"+webproxy.SyntheticHost("far")+":3000/")
+	}()
+	if err := <-asked; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// requestThrough asks srv for rawURL, whatever the answer.
+func requestThrough(ctx context.Context, srv *webproxy.Server, rawURL string) error {
+	at, err := url.Parse(srv.URL())
+	if err != nil {
+		return err
+	}
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", at.Host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return err
+	}
+	user, pass := srv.Credentials()
+	fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: Basic %s\r\nConnection: close\r\n\r\n",
+		rawURL, u.Host, base64.StdEncoding.EncodeToString([]byte(user+":"+pass)))
+	res, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
 }
