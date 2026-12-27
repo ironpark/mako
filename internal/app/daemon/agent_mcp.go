@@ -61,6 +61,7 @@ type projectAgents struct {
 	modPollUntil   map[string]time.Time    // grace window between mod long-poll cycles so PTY fallback never races
 	remoteChildren map[string]*remoteChild // recently spawned remote children before peer NodeState catches up
 	stoppedRemote  map[string]time.Time    // remote children explicitly stopped by their parent
+	followedRemote sync.Map                // the remote children being followed, by session ID (followRemoteChild)
 	codemodeMu     sync.Mutex
 	codemode       *codemode.Runner
 }

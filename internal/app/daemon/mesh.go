@@ -632,6 +632,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
+			d.followRemoteChildren(relayed)
 			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
 			relayedChanged := !sameSessions(relayed, lastRelayed)
 			routesChanged := routesOnlyChanged || relayedChanged
