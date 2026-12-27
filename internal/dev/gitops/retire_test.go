@@ -390,3 +390,38 @@ func TestPreparePromotionNonDestructiveAndTokenIsolated(t *testing.T) {
 		t.Fatalf("destructive git commands recorded: %v", destructive)
 	}
 }
+
+// A forced removal that fails part way leaves the worktree where the session
+// has it, so that it can be removed again.
+func TestRemoveWorktreeThatFailsCanBeTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a folder that cannot be written")
+	}
+	root, _ := initPromoteTestRepo(t, "")
+	prep, err := PreparePromotion(t.Context(), PromoteOptions{SessionID: "s", Project: root, Branch: "feat/stuck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ro := filepath.Join(prep.Made.Path, "cache")
+	writeFiles(t, ro, map[string]string{"f": "x"})
+	if err := os.Chmod(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		left, _ := filepath.Glob(filepath.Join(root+".worktrees", ".mako-retired", "*", "cache"))
+		for _, p := range append(left, ro) {
+			_ = os.Chmod(p, 0o755)
+		}
+	})
+	w := &protocol.Worktree{Repo: prep.Made.Repo, Path: prep.Made.Path, Branch: prep.Made.Branch}
+	if _, err := RemoveWorktree(t.Context(), w, RemoveWorktreeOptions{Force: true}); err == nil {
+		t.Fatal("removed a worktree with a folder that cannot be emptied")
+	}
+	if err := os.Chmod(ro, 0o755); err != nil {
+		t.Fatalf("the worktree is not back in its place: %v", err)
+	}
+	if _, err := RemoveWorktree(t.Context(), w, RemoveWorktreeOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, root+".worktrees", "feat-stuck")
+}

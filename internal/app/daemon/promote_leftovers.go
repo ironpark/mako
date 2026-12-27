@@ -85,9 +85,20 @@ func (d *Daemon) listWorktreeLeftovers(ctx context.Context, req *protocol.ListWo
 			item.UpdatedAt = timestamppb.New(entry.UpdatedAt)
 		}
 		if entry.WorktreePath != "" {
-			if _, statErr := os.Stat(entry.WorktreePath); statErr == nil {
+			_, statErr := os.Stat(entry.WorktreePath)
+			if errors.Is(statErr, os.ErrNotExist) {
+				// A retirement cut short left it in quarantine: resolving
+				// the entry puts it back first.
+				if at, err := gitops.RetiredPath(entry.Repo, entry.Token); err != nil {
+					statErr = err
+				} else if at != "" {
+					item.WorktreePath = at
+					_, statErr = os.Stat(at)
+				}
+			}
+			if statErr == nil {
 				item.WorktreeExists = true
-				files, inspectErr := gitops.InspectWorktree(ctx, entry.Repo, entry.WorktreePath, entry.BootstrapFiles)
+				files, inspectErr := gitops.InspectWorktree(ctx, entry.Repo, item.WorktreePath, entry.BootstrapFiles)
 				if inspectErr != nil {
 					item.InspectError = inspectErr.Error()
 				} else {
@@ -128,6 +139,12 @@ func (d *Daemon) resolveWorktreeLeftover(ctx context.Context, req *protocol.Reso
 	}
 	if entry.Phase != PromoOrphaned {
 		return nil, fmt.Errorf("resolve worktree leftover: promotion %q is in phase %q, not orphaned", token, entry.Phase)
+	}
+
+	if entry.Repo != "" && entry.WorktreePath != "" {
+		if err := gitops.RecoverRetired(ctx, entry.Repo, entry.WorktreePath, entry.Token); err != nil {
+			return nil, fmt.Errorf("resolve worktree leftover: %w", err)
+		}
 	}
 
 	switch action {
@@ -220,6 +237,15 @@ func (d *Daemon) resolveLeftoverRetire(ctx context.Context, entry PromotionEntry
 			branchDeleted = res.BranchDeleted
 		} else if !errors.Is(statErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("stat worktree %s: %w", entry.WorktreePath, statErr)
+		} else if entry.Repo != "" {
+			// Gone from its slot is only gone if no worktree has its token.
+			at, err := gitops.FindWorktree(retireCtx, entry.Repo, entry.Token)
+			if err != nil {
+				return nil, fmt.Errorf("retire worktree %s: %w", entry.WorktreePath, err)
+			}
+			if at != "" {
+				return nil, fmt.Errorf("retire worktree %s: it was moved to %s; remove it there, or keep it", entry.WorktreePath, at)
+			}
 		}
 	}
 
