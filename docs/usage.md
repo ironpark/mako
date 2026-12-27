@@ -549,10 +549,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   Try **Multiply** to darken the interface or **Screen** to brighten it.
   The image lets clicks and text selection pass through. **Reset** keeps
   the image and restores its default settings.
-- **Claude Code in the cloud.** Pick **Claude Code cloud** in the New
+- **Claude cloud.** Pick **Claude cloud** in the New
   Session **Environment** picker to run the session on Anthropic's machines,
   where it goes on with your computer closed. See
-  [Claude Code cloud sessions](#claude-code-cloud-sessions).
+  [Claude cloud sessions](#claude-cloud-sessions).
 - **Remote SSH hosts.** Connect to any Linux or macOS server over OpenSSH
   directly from the New Session **Environment** picker (**Add SSH host…**) or
   **Settings ▸ Your devices**. Mako reads your `~/.ssh/config` aliases (including
@@ -599,7 +599,7 @@ logs read. Any other program runs as a plain terminal session.
 | ACP agents | Beta | Validated against `acp-go` v1/v2 conformance suites and simulated wire-protocol harnesses for third-party CLIs (`copilot --acp`, `opencode acp`, `gemini --experimental-acp`, `goose acp`, GLM/DeepSeek; not yet against live proprietary binaries in CI), with Settings presets, `session/list` discovery/import, and Windows Job Object teardown |
 | pi, omp, omo | Experimental | Written from their published formats; the extension runs under Node in tests, not yet in the agents |
 | OpenCode, OmO on it | Experimental | Written from OpenCode's source; the plugin runs under Node in tests, not yet in OpenCode |
-| Claude Code cloud (`claude-cloud`) | Experimental | Started, messaged and reopened on a live account, on macOS |
+| Claude cloud (`claude-cloud`) | Experimental | Started, messaged and reopened on a live account, on macOS |
 | Shell | Stable | A terminal, nothing more to follow |
 
 | Platform | Status |
@@ -620,7 +620,7 @@ logs read. Any other program runs as a plain terminal session.
 | OmO (own edition) | `omo` | ✓, with OmO's agent tools | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
 | OpenCode, OmO on it | `opencode` | ✓, as mako's plugin writes it down | a plugin mako writes, in `OPENCODE_CONFIG_CONTENT` | — | the same variable | `--session` | learned from its plugin |
 | An ACP agent | any, with `"protocol": "acp"`: a command over stdio, or an `acp.endpoint` | ✓, with subagents, from mako's own transcript | ACP session updates | ✓ | `session/new` and resume, as far as its MCP transports go | `session/resume` (v1: `session/resume` or `session/load`, as it advertises) | set by mako |
-| Claude Code cloud | `mako-cloud`, which mako installs and which runs `claude` | ✓, from copies of the cloud session | OSC 7501, from the copies | — | — | the same cloud session | set by mako (`--session-id`) |
+| Claude cloud | `mako-cloud`, which mako installs and which runs `claude` | ✓, from copies of the cloud session | OSC 7501, from the copies | — | — | the same cloud session | set by mako (`--session-id`) |
 | Shell, anything else | `$SHELL`, any | — | — | — | — | — | — |
 
 Status is the session's dot: working, waiting for you, done, or error. Every
@@ -634,14 +634,14 @@ sessions also support the **Program Status Protocol (OSC 7501)**, allowing tools
 `question`, `auth`), `done`, `error`, and `clear`, and to probe support with
 `\x1b]7501;?\x1b\\`.
 
-### Claude Code cloud sessions
+### Claude cloud sessions
 
 A cloud session works on Anthropic's machines, on a clone of the folder's
 repository. mako starts it with `claude --cloud` and sends it messages with
 `claude -p --cloud`, so it needs Claude Code signed in with a claude.ai
 account ([requirements](https://code.claude.com/docs/en/claude-code-on-the-web)).
 It is offered on macOS and Linux where `claude` is installed; turn it off
-in **Settings → Agents → claude**, under **Claude Code cloud**. Its sessions have
+in **Settings → Agents → claude**, under **Claude cloud**. Its sessions have
 claude's icon until you pick another there.
 
 Chat shows the session as it shows a local one: what you send, Claude's

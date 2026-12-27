@@ -149,7 +149,7 @@ func (r *runner) report(state, kind string) {
 }
 
 func (r *runner) run(prompt string) int {
-	r.say("%sClaude Code in the cloud%s", bold, reset)
+	r.say("%sClaude cloud%s", bold, reset)
 	switch {
 	case r.st.ID != "":
 		r.showSession()

@@ -50,7 +50,7 @@ func press(t *testing.T, p *ggui.Probe, role ggui.Role, name string) {
 func TestNewSessionRunsInTheCloudAndBack(t *testing.T) {
 	m, l, p := cloudModel(t, true)
 	press(t, p, ggui.RoleMenu, T("Environment"))
-	press(t, p, ggui.RoleMenuItem, T("Claude Code cloud"))
+	press(t, p, ggui.RoleMenuItem, T("Claude cloud"))
 	f := signal.Peek(l.Form)
 	if f.Agent != agentcli.CloudAgent || f.Worktree || f.Prompt != "Fix it" || f.Project != "/w/app" {
 		t.Fatalf("in the cloud: %+v", f)
@@ -75,7 +75,7 @@ func TestNewSessionRunsInTheCloudAndBack(t *testing.T) {
 func TestCloudIsOfferedWhereTheNodeHasIt(t *testing.T) {
 	_, _, p := cloudModel(t, false)
 	press(t, p, ggui.RoleMenu, T("Environment"))
-	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, T("Claude Code cloud")); ok {
+	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, T("Claude cloud")); ok {
 		t.Error("offered by a node without it")
 	}
 	if got := sessionAgentTargets([]string{"claude", agentcli.CloudAgent, "codex"}); !slices.Equal(got, []string{"claude", "codex"}) {
@@ -122,7 +122,7 @@ func TestCloudSettingsAreClaudes(t *testing.T) {
 		t.Error("the cloud is an agent of its own in the list")
 	}
 	press(t, p, ggui.RoleButton, Tf("%s settings", claudeAgent))
-	if !strings.Contains(p.Semantics().String(), T("Claude Code cloud")) {
+	if !strings.Contains(p.Semantics().String(), T("Claude cloud")) {
 		t.Error("the cloud's settings have no title")
 	}
 	for _, name := range []string{Tf("Avatar of %s", agentcli.CloudAgent), foldName(agentcli.CloudAgent, T("Access")), foldName(agentcli.CloudAgent, T("Flags and variables"))} {

@@ -10,6 +10,9 @@ import (
 // targetLabel shows a launch target as the pickers and tabs name it.
 func targetLabel(target string) string {
 	agent, profile := agentspec.SplitTarget(target)
+	if isCloudTarget(agent) {
+		agent = T("Claude cloud")
+	}
 	if profile == "" {
 		return agent
 	}

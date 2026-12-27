@@ -87,5 +87,5 @@ func (*Agent) WithServers(*agent.Launch, []agent.Server, string, string) (func()
 
 // SpawnHint tells an agent that spawned the session what to expect of it.
 func (*Agent) SpawnHint() string {
-	return "This is a Claude Code cloud session. It works on a clone of the repository's pushed branch, not on this folder's files, and it has none of Mako's tools, so it won't message you: end your turn after watch_agent, which tells you when its turn ends, then read its reply with read_agent. Ask in the prompt for changes as a pushed branch or pull request. send_message passes further messages on to it. If Claude Code asks to trust the folder or upload the repository, the user answers in the session's terminal."
+	return "This is a Claude cloud session. It works on a clone of the repository's pushed branch, not on this folder's files, and it has none of Mako's tools, so it won't message you: end your turn after watch_agent, which tells you when its turn ends, then read its reply with read_agent. Ask in the prompt for changes as a pushed branch or pull request. send_message passes further messages on to it. If Claude Code asks to trust the folder or upload the repository, the user answers in the session's terminal."
 }

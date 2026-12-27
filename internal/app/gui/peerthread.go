@@ -241,7 +241,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 		).Gap(8).Align(widget.AlignCenter)
 		fact := widget.Row(
 			agentGlyph(s.GetAgent(), skin.Muted).Size(12),
-			muted(widget.Text(s.GetAgent()).Size(12).NoWrap()),
+			muted(widget.Text(targetLabel(s.GetAgent())).Size(12).NoWrap()),
 			widget.Expanded(widget.Text(statusLabel(s)).Size(12).Color(skin.Muted).NoWrap().Ellipsis()),
 			ui.ButtonWith(widget.Row(widget.Text(T("Open session")).Size(12).Color(skin.Fg).NoWrap(), icon("external-link").Size(12).Color(skin.Muted)).Gap(5).Align(widget.AlignCenter),
 				func(ggui.UI) { m.showTab(peer) }).Ghost().Pad(3, 7).Radius(7).Name(T("Open session")),

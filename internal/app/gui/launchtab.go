@@ -616,7 +616,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 			}))
 		}
 		if slices.Contains(nodeTargets(nodes, f.NodeID, signal.Get(m.sessions.Agents)), agentcli.CloudAgent) {
-			items = append(items, ui.MenuItem(checked(T("Claude Code cloud"), inCloud), func(ggui.UI) { l.setCloud(agentcli.CloudAgent, "") }).
+			items = append(items, ui.MenuItem(checked(T("Claude cloud"), inCloud), func(ggui.UI) { l.setCloud(agentcli.CloudAgent, "") }).
 				Leading(icon("cloud").Size(14).Color(skin.Muted)))
 		}
 		if len(items) > 0 {

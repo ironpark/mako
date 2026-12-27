@@ -9,6 +9,6 @@ import (
 
 // Run reports that the program is not available.
 func Run([]string, *os.File, *os.File) int {
-	fmt.Fprintln(os.Stderr, "Claude Code cloud sessions are not available in mako on Windows yet")
+	fmt.Fprintln(os.Stderr, "Claude cloud sessions are not available in mako on Windows yet")
 	return 1
 }

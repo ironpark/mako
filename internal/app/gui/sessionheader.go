@@ -39,7 +39,7 @@ func sessionRunsWith(m *model, s *protocol.SessionInfo) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		u := signal.Get(state.result).Chat.GetUsage()
 		var parts []string
-		for _, p := range []string{s.GetAgent(), u.GetModel(), u.GetEffort()} {
+		for _, p := range []string{targetLabel(s.GetAgent()), u.GetModel(), u.GetEffort()} {
 			if p != "" {
 				parts = append(parts, p)
 			}
