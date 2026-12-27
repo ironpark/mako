@@ -316,19 +316,11 @@ func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 	return h, nil
 }
 
-func sshHostToProto(h config.SSHHost) *protocol.SSHHostSpec {
-	return &protocol.SSHHostSpec{
-		Id:           h.ID,
-		Name:         h.Name,
-		Host:         h.Host,
-		Port:         int32(h.Port),
-		User:         h.User,
-		IdentityFile: h.IdentityFile,
-		ProxyJump:    h.ProxyJump,
-		DefaultDir:   h.DefaultDir,
-		Mode:         h.Mode,
-		RemoteBinary: h.RemoteBinary,
-	}
+// daemonTakesSSH reports whether the window's daemon is to test h or
+// install on it, rather than the window itself: while linked to one that
+// does not leave out h's flags.
+func (m *model) daemonTakesSSH(h config.SSHHost) bool {
+	return m.link.isLinked() && (len(h.ExtraArgs) == 0 || m.sessions.peekConn().Self.GetRevision() >= protocol.RevisionSSHExtraArgs)
 }
 
 func (m *model) testSSHHostDraft() {
@@ -346,7 +338,7 @@ func (m *model) testSSHHostDraft() {
 	signal.Set(a.TestOK, false)
 	signal.Set(a.TestMsg, T("Testing SSH connection…"))
 
-	useDaemon := m.link != nil && m.link.isLinked()
+	useDaemon := m.daemonTakesSSH(h)
 	showing := a.showing
 	offUI(m, 15*time.Second, func(ctx context.Context) (sshremote.ProbeResult, error) {
 		ctx, cancel := context.WithCancel(ctx)
@@ -359,7 +351,7 @@ func (m *model) testSSHHostDraft() {
 		if err != nil {
 			return sshremote.ProbeResult{}, err
 		}
-		out, err := c.TestSSHHost(ctx, &protocol.TestSSHHost{Host: sshHostToProto(h)})
+		out, err := c.TestSSHHost(ctx, &protocol.TestSSHHost{Host: sshremote.HostSpec(h)})
 		if err != nil {
 			return sshremote.ProbeResult{}, err
 		}
@@ -422,7 +414,7 @@ func (m *model) installSSHHostMakod() {
 	signal.Set(a.InstallOK, false)
 
 	editingID := signal.Peek(a.EditingID)
-	useDaemon := m.link != nil && m.link.isLinked()
+	useDaemon := m.daemonTakesSSH(h)
 	post, showing := m.post, a.showing
 	// shown reports whether the dialog showing is the one the install began
 	// in, or another opened since for its host.
@@ -447,7 +439,7 @@ func (m *model) installSSHHostMakod() {
 		if err != nil {
 			return sshremote.InstallResult{}, err
 		}
-		out, err := c.InstallSSHHost(ctx, &protocol.InstallSSHHost{Host: sshHostToProto(h)}, setStep)
+		out, err := c.InstallSSHHost(ctx, &protocol.InstallSSHHost{Host: sshremote.HostSpec(h)}, setStep)
 		if err != nil {
 			return sshremote.InstallResult{}, err
 		}

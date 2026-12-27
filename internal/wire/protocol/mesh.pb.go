@@ -1833,17 +1833,21 @@ func (x *AccessRequest) GetAt() *timestamppb.Timestamp {
 // SSHHostSpec carries the SSH connection fields a front-end tests or installs
 // makod onto through its daemon (revision 63).
 type SSHHostSpec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Host          string                 `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
-	Port          int32                  `protobuf:"varint,4,opt,name=port,proto3" json:"port,omitempty"`
-	User          string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
-	IdentityFile  string                 `protobuf:"bytes,6,opt,name=identity_file,json=identityFile,proto3" json:"identity_file,omitempty"`
-	ProxyJump     string                 `protobuf:"bytes,7,opt,name=proxy_jump,json=proxyJump,proto3" json:"proxy_jump,omitempty"`
-	DefaultDir    string                 `protobuf:"bytes,8,opt,name=default_dir,json=defaultDir,proto3" json:"default_dir,omitempty"`
-	Mode          string                 `protobuf:"bytes,9,opt,name=mode,proto3" json:"mode,omitempty"`
-	RemoteBinary  string                 `protobuf:"bytes,10,opt,name=remote_binary,json=remoteBinary,proto3" json:"remote_binary,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name         string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Host         string                 `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
+	Port         int32                  `protobuf:"varint,4,opt,name=port,proto3" json:"port,omitempty"`
+	User         string                 `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
+	IdentityFile string                 `protobuf:"bytes,6,opt,name=identity_file,json=identityFile,proto3" json:"identity_file,omitempty"`
+	ProxyJump    string                 `protobuf:"bytes,7,opt,name=proxy_jump,json=proxyJump,proto3" json:"proxy_jump,omitempty"`
+	DefaultDir   string                 `protobuf:"bytes,8,opt,name=default_dir,json=defaultDir,proto3" json:"default_dir,omitempty"`
+	Mode         string                 `protobuf:"bytes,9,opt,name=mode,proto3" json:"mode,omitempty"`
+	RemoteBinary string                 `protobuf:"bytes,10,opt,name=remote_binary,json=remoteBinary,proto3" json:"remote_binary,omitempty"`
+	// extra_args are flags for ssh, used as given (revision 102). As with
+	// -o ProxyCommand, they may run a command on the daemon's machine, which
+	// whoever reaches its own socket can do anyway.
+	ExtraArgs     []string `protobuf:"bytes,11,rep,name=extra_args,json=extraArgs,proto3" json:"extra_args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1946,6 +1950,13 @@ func (x *SSHHostSpec) GetRemoteBinary() string {
 		return x.RemoteBinary
 	}
 	return ""
+}
+
+func (x *SSHHostSpec) GetExtraArgs() []string {
+	if x != nil {
+		return x.ExtraArgs
+	}
+	return nil
 }
 
 // TestSSHHost probes an SSH host from the daemon without leaving a persistent
@@ -3236,7 +3247,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x03key\x18\x02 \x01(\v2\x12.mako.v2.AccessKeyR\x03key\x12(\n" +
 	"\x05owner\x18\x03 \x01(\v2\x12.mako.v2.AccessKeyR\x05owner\x12\x12\n" +
 	"\x04note\x18\x04 \x01(\tR\x04note\x12*\n" +
-	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x8b\x02\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xaa\x02\n" +
 	"\vSSHHostSpec\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3250,7 +3261,9 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"defaultDir\x12\x12\n" +
 	"\x04mode\x18\t \x01(\tR\x04mode\x12#\n" +
 	"\rremote_binary\x18\n" +
-	" \x01(\tR\fremoteBinary\"7\n" +
+	" \x01(\tR\fremoteBinary\x12\x1d\n" +
+	"\n" +
+	"extra_args\x18\v \x03(\tR\textraArgs\"7\n" +
 	"\vTestSSHHost\x12(\n" +
 	"\x04host\x18\x01 \x01(\v2\x14.mako.v2.SSHHostSpecR\x04host\"\xd3\x01\n" +
 	"\x11SSHHostTestResult\x12\x0e\n" +

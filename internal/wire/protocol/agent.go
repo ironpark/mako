@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionJobLeft
+const Revision = RevisionSSHExtraArgs
+
+// RevisionSSHExtraArgs adds SSHHostSpec.extra_args, which an older daemon
+// tests and installs without.
+const RevisionSSHExtraArgs = 102
 
 // RevisionJobLeft adds JobProgress.left_ms and worked_ms, how much longer an
 // agent's job is expected to take.

@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -522,5 +523,47 @@ func TestSSHHostInstallShowsOnlyForItsHost(t *testing.T) {
 	}
 	if open(hostA); signal.Peek(a.Installing) {
 		t.Fatal("an install that ended still shows")
+	}
+}
+
+// A test uses the host's extra flags, through the daemon if it takes them,
+// and from the window itself if it is too old to.
+func TestSSHHostTestKeepsExtraFlags(t *testing.T) {
+	flags := []string{"-o", "HostKeyAlias=box"}
+	for name, revision := range map[string]int64{"daemon": protocol.Revision, "older daemon": protocol.RevisionSSHExtraArgs - 1} {
+		t.Run(name, func(t *testing.T) {
+			ran := filepath.Join(t.TempDir(), "args")
+			ssh := filepath.Join(t.TempDir(), "ssh")
+			if err := os.WriteFile(ssh, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+ran+"'\nexit 255\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			old := sshremote.SSHBinary
+			sshremote.SSHBinary = ssh
+			t.Cleanup(func() { sshremote.SSHBinary = old })
+			daemonGot := make(chan []string, 1)
+			m, run := answeredModel(t, func(a asked) {
+				if req := a.GetTestSshHost(); req != nil {
+					daemonGot <- req.GetHost().GetExtraArgs()
+					a.reply(protocol.TypeError, &protocol.Error{Message: "no route to host"})
+				}
+			})
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: revision}})
+			m.openEditSSHHost(config.SSHHost{ID: "a", Name: "A", Host: "a.example", ExtraArgs: flags})
+			m.testSSHHostDraft()
+			run("the test's end", func() bool { return !signal.Peek(m.settings.SSH.Testing) })
+			var got []string
+			if revision == protocol.Revision {
+				got = <-daemonGot
+			} else {
+				body, err := os.ReadFile(ran)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = strings.Fields(string(body))
+			}
+			if !slices.Contains(got, flags[1]) {
+				t.Fatalf("ran with %q, want %q among them", got, flags)
+			}
+		})
 	}
 }
