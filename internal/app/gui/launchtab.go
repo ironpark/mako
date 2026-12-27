@@ -248,8 +248,10 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	base := l.Form.Field(func(f *newSession) *string { return &f.Base })
 	sessionName := l.Form.Field(func(f *newSession) *string { return &f.Name })
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
-		read.Get(l.Form)
-		signal.UntrackDo(m.saveLaunches)
+		for _, path := range read.Get(l.Form).Attached {
+			read.Get(l.marks.of(path).history)
+		}
+		m.saveLaunchesIn(launchSave)
 		return nil
 	})
 	where := ggui.Derived(func(read ggui.Read) launchWhere {

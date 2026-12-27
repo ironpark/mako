@@ -226,6 +226,7 @@ type model struct {
 
 func newModel(cfg *config.Config, addr string) *model {
 	go i18n.System() // asks the platform, so not on the first frame
+	launches := launchesFileFor(addr)
 	if addr == "" {
 		// The configuration's socket, found now: requests dial it from
 		// goroutines, which must not find another should MAKO_HOME change,
@@ -267,7 +268,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		windows:       newWindowRegistry(),
 		sessions:      newSessionViewState(cfg),
 		prefsWriter:   &fileWriter{what: "settings"},
-		launches:      launchFile{writer: fileWriter{what: "new sessions"}},
+		launches:      launchFile{name: launches, writer: fileWriter{what: "new sessions"}},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
 		appearance:    ggui.State(windowAppearance{theme: skin.Theme(skin.Dark), scale: 1}),
@@ -1058,6 +1059,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, flushes state, and closes windows while
 // leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
+	m.launches.writer.wait() // to know of a write that failed
 	m.saveLaunches()
 	m.stopUpdaterBackground()
 	m.unbindTransferTracker()

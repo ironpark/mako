@@ -257,3 +257,27 @@ func TestFlattenChangesOnlyWhatIsMarked(t *testing.T) {
 		}
 	}
 }
+
+// Items a file kept are drawn on as any, and one without its points, which
+// could not be drawn, is left out.
+func TestHistoryOfItemsKept(t *testing.T) {
+	p := ggui.Pt(1, 2)
+	h := HistoryOf([]Item{
+		{ID: 7, Kind: Pen, Points: []ggui.Point{p}},
+		{ID: 7, Kind: Arrow, Points: []ggui.Point{p}},
+		{ID: 9, Kind: Text},
+		{ID: 3, Kind: Text + 1, Points: []ggui.Point{p, p}},
+		{ID: 7, Kind: Rect, Points: []ggui.Point{p, p}},
+	})
+	if h.CanUndo() || len(h.Items()) != 2 || h.Items()[1].Kind != Rect {
+		t.Fatalf("items %+v", h.Items())
+	}
+	h = h.Add(Item{Kind: Comment, Points: []ggui.Point{p}})
+	seen := map[int]bool{}
+	for _, it := range h.Items() {
+		seen[it.ID] = true
+	}
+	if len(seen) != 3 || len(h.Undo().Items()) != 2 {
+		t.Errorf("IDs %v, undone %+v", seen, h.Undo().Items())
+	}
+}
