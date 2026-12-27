@@ -53,7 +53,7 @@ func TestStreamingMarkdownKeepsCodeColors(t *testing.T) {
 	}
 	wait()
 	p.Frame()
-	if second.painted.src != second.painted.text {
+	if second.painted.from.src != second.painted.text {
 		t.Fatal("updated highlights did not reach the rebuilt block")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/pkg/rope"
 )
 
@@ -441,4 +442,35 @@ func FuzzPaintLineClamping(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestTheEditorAsksForTheColoursOfWhatShows(t *testing.T) {
+	text := strings.Repeat("some text\r\n", 500) + "the end"
+	v := ggui.State(text)
+	type asked struct{ from, to int }
+	var last asked
+	e := New(v, defaultStyle).Colors(func(s string, from, to int, _ skin.Palette) []StyleSpan {
+		if s != text {
+			t.Fatalf("asked for the colours of %q", s)
+		}
+		last = asked{from, to}
+		return nil
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(600, 400))
+	defer p.Close()
+	p.Frame()
+	line := len("some text\r\n")
+	if last.from != 0 || last.to < 15*line || last.to > 40*line {
+		t.Fatalf("at the start it asks for %+v", last)
+	}
+	e.GoToLine(250)
+	p.Frame()
+	if last.from > 249*line || last.to < 250*line-2 || last.to-last.from > 40*line || last.from%line != 0 {
+		t.Fatalf("at line 250 it asks for %+v, line %d", last, 249*line)
+	}
+	e.GoToLine(501)
+	p.Frame()
+	if last.to != len(text) {
+		t.Fatalf("at the end it asks for %+v of %d", last, len(text))
+	}
 }

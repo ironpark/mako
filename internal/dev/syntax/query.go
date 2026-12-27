@@ -359,7 +359,7 @@ func (q *Query) Matches(t *Tree, src []byte, start, end int) ([]Match, error) {
 	defer r.free(lenp)
 	start = max(start, 0)
 	end = max(end, start)
-	p, err := r.call1("shim_query_matches", uint64(q.ptr), uint64(t.ptr),
+	p, err := r.callWithin(callBudget(len(src)), "shim_query_matches", uint64(q.ptr), uint64(t.ptr),
 		uint64(uint32(start)), uint64(uint32(min(end, 1<<32-1))), matchLimit, uint64(lenp))
 	if err != nil {
 		return nil, err

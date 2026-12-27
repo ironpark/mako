@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"bytes"
+	"errors"
 	"image/color"
 	"maps"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/dev/syntax"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -233,7 +236,8 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 	id := docTabID("local", "/p/Cargo.lock")
 	signal.Set(m.layout.Docs, maps.Clone(map[string]docInfo{id: {Node: "local", Path: "/p/Cargo.lock"}}))
 
-	colors := m.docColors(id)
+	docColors := m.docColors(id)
+	colors := func(text string, pal skin.Palette) []styleSpan { return docColors(text, 0, len(text), pal) }
 	text := "name = \"mako\" # hi\n"
 	colors(text, skin.Dark)
 	select {
@@ -273,5 +277,212 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 	}
 	if signal.Peek(m.layout.Docs)[id].Path != "/p/Cargo.lock" {
 		t.Fatal("unexpected doc state")
+	}
+}
+
+// awaitIdle waits until d has nothing left to parse.
+func awaitIdle(t *testing.T, d *docSyntax) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		d.mu.Lock()
+		running := d.running
+		d.mu.Unlock()
+		if !running {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still parsing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestTypingInAStringKeepsItsColour(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	l, _ := h.languageFor("/p/main.go", "")
+	d := &docSyntax{h: h, lang: l, wake: func() {}}
+	text := "package x\n\nvar s = \"a long string literal\"\n"
+	d.colors(text, skin.Dark)
+	awaitIdle(t, d)
+	str := captureColor("string", skin.Dark)
+	if c := colorAt(d.colors(text, skin.Dark), text, "literal"); c != str {
+		t.Fatalf("the string is coloured %v", c)
+	}
+
+	// The worker waits for the runtime, so what shows is the colours moved.
+	h.rtMu.Lock()
+	h.mu.Lock()
+	h.loaded = map[string]*loadedLanguage{}
+	h.mu.Unlock()
+	typed := strings.Replace(text, "long", "very long", 1)
+	spans := d.colors(typed, skin.Dark)
+	for _, sub := range []string{"a very", "very", "literal"} {
+		if c := colorAt(spans, typed, sub); c != str {
+			t.Errorf("typed into, %q of the string is coloured %v", sub, c)
+		}
+	}
+	// Cut out and put back before any of it is parsed, it has its colours.
+	d.colors(strings.Replace(text, "a long string literal", "", 1), skin.Dark)
+	back := d.colors(text, skin.Dark)
+	h.rtMu.Unlock()
+	if c := colorAt(back, text, "literal"); c != str {
+		t.Errorf("undone, the string is coloured %v", c)
+	}
+	awaitIdle(t, d)
+	if c := colorAt(d.colors(text, skin.Dark), text, "literal"); c != str {
+		t.Errorf("undone and parsed, the string is coloured %v", c)
+	}
+}
+
+// Moved with an edit, every byte outside it keeps its colour, and the spans
+// stay in order and apart.
+func FuzzShiftSpans(f *testing.F) {
+	f.Add("aabbb  cc", "aabb  cc")
+	f.Add("aaaa", "aaxaa")
+	f.Add("aabbcc", "aaxxcc")
+	f.Add("a한한b", "a한글한b")
+	f.Fuzz(func(t *testing.T, a, b string) {
+		// Each run of a letter is a span, coloured by it.
+		var spans []styleSpan
+		for i := 0; i < len(a); i++ {
+			if a[i] == ' ' {
+				continue
+			}
+			if n := len(spans); n > 0 && spans[n-1].End == i && a[i-1] == a[i] {
+				spans[n-1].End++
+				continue
+			}
+			spans = append(spans, styleSpan{Start: i, End: i + 1, Color: color.Gray{Y: a[i]}})
+		}
+		e := editBetween(a, b)
+		got := make([]color.Color, len(b))
+		at := 0
+		for _, s := range shiftSpans(spans, e) {
+			if s.Start < at || s.End <= s.Start || s.End > len(b) {
+				t.Fatalf("%q to %q: a span %d..%d after %d", a, b, s.Start, s.End, at)
+			}
+			for at = s.Start; at < s.End; at++ {
+				got[at] = s.Color
+			}
+		}
+		for i := range len(b) {
+			if i >= e.StartByte && i < e.NewEndByte {
+				continue
+			}
+			var want color.Color
+			if b[i] != ' ' {
+				want = color.Gray{Y: b[i]}
+			}
+			if got[i] != want {
+				t.Fatalf("%q to %q: byte %d is %v, want %v", a, b, i, got[i], want)
+			}
+		}
+	})
+}
+
+// A text whose query would run for minutes is given up, and shown in one
+// colour; the texts beside it lose the runtime with it and are highlighted in
+// a new one, as is the one that comes after.
+func TestASlowTextDoesNotHoldUpTheOthers(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	doc := func(path string) *docSyntax {
+		l, ok := h.languageFor(path, "")
+		if !ok {
+			t.Fatalf("no language for %s", path)
+		}
+		return &docSyntax{h: h, lang: l, wake: func() {}}
+	}
+	keyword := captureColor("keyword", skin.Dark)
+	src := "package x\n\nfunc f() {}\n"
+	slowText := src + strings.Repeat("(", 300<<10)
+	prompt := "```go\nfunc g() {}\n```\n"
+
+	before, slow, beside := doc("/p/a.go"), doc("/p/slow.go"), doc("/p/b.py")
+	before.colors(src, skin.Dark)
+	awaitIdle(t, before)
+	slow.colors(src, skin.Dark)
+	awaitIdle(t, slow)
+	if colorAt(slow.colors(src, skin.Dark), src, "func") != keyword {
+		t.Fatal("func is no keyword")
+	}
+	rt := h.rt
+
+	slow.colors(slowText, skin.Dark)
+	py := "def f():\n    return 1\n"
+	beside.colors(py, skin.Dark)
+	code := &metaPromptCodeHighlighter{h: h}
+	code.colors(prompt, skin.Dark)
+	awaitIdle(t, slow)
+	awaitIdle(t, beside)
+	if got := slow.colors(slowText, skin.Dark); len(got) != 0 {
+		t.Errorf("the slow text has %d colours", len(got))
+	}
+	if colorAt(beside.colors(py, skin.Dark), py, "def") != keyword {
+		t.Error("the file beside it was not highlighted")
+	}
+	// One parsed before goes on in the new runtime, in the same language.
+	typed := src + "\nvar y = 1\n"
+	before.colors(typed, skin.Dark)
+	awaitIdle(t, before)
+	if colorAt(before.colors(typed, skin.Dark), typed, "var") != keyword {
+		t.Error("a file edited after it was not highlighted")
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		if spans, _ := code.colors(prompt, skin.Dark); colorAt(spans, prompt, "func") == keyword {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the prompt beside it was not highlighted")
+		}
+	}
+	h.rtMu.Lock()
+	defer h.rtMu.Unlock()
+	if h.rt == rt || h.rt.Err() != nil {
+		t.Errorf("the runtime was not replaced: %v", h.rt.Err())
+	}
+}
+
+// A grammar that crashes is turned off, alone: a file in it has no colours,
+// a file with a part in it goes without that part's.
+func TestACrashingGrammarIsTurnedOff(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	loads := 0
+	var lang language
+	for i := range h.langs {
+		l := &h.langs[i]
+		if l.Grammar != "python" {
+			continue
+		}
+		wasm := l.wasm
+		l.wasm = func() ([]byte, error) {
+			loads++
+			b, err := wasm()
+			// Its scanner calls a function the runtime lacks.
+			return bytes.Replace(b, []byte("calloc"), []byte("CALLOC"), 1), err
+		}
+		lang = *l
+	}
+	block := "def f(x):\n    return \"a\"\n"
+	doc := "# Title\n\n```python\n" + block + "```\n\n```go\nfunc f() {}\n```\n"
+	md, _ := h.languageFor("/p/README.md", "")
+	d := &docSyntax{h: h, lang: md, wake: func() {}}
+	d.colors(doc, skin.Dark)
+	awaitIdle(t, d)
+	spans := d.colors(doc, skin.Dark)
+	if colorAt(spans, doc, "func") != captureColor("keyword", skin.Dark) || colorAt(spans, doc, "Title") == nil {
+		t.Fatalf("the rest of the file is not highlighted: %+v", spans)
+	}
+	f := &docSyntax{h: h, lang: lang, wake: func() {}}
+	f.colors(block, skin.Dark)
+	awaitIdle(t, f)
+	if got := f.colors(block, skin.Dark); len(got) != 0 {
+		t.Fatalf("a file in it has the colours %+v", got)
+	}
+	if _, err := h.load(lang); !errors.Is(err, syntax.ErrTrap) || loads != 1 {
+		t.Fatalf("loaded %d times, now with %v", loads, err)
 	}
 }

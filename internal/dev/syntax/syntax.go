@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ironpark/mako/internal/sys/wasmrt"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
@@ -66,7 +67,9 @@ var runtimeMod = sync.OnceValues(func() (*runtimeModuleInfo, error) {
 	if err := wasmrt.LoadError(); err != nil {
 		return nil, err
 	}
-	engine = wasmtime.NewEngine()
+	cfg := wasmtime.NewConfig()
+	cfg.SetEpochInterruption(true) // for callWithin
+	engine = wasmtime.NewEngineWithConfig(cfg)
 	secs, err := readSections(runtimeWasm)
 	if err != nil {
 		return nil, err
@@ -97,6 +100,19 @@ type runtimeModuleInfo struct {
 // ErrClosed is returned after the Runtime is closed.
 var ErrClosed = errors.New("syntax: runtime closed")
 
+// Errors of a call that took the Runtime down with it, and of every call
+// after that one. A wasm call stopped half way leaves the C heap mid-update,
+// so nothing in the Runtime is used again: its languages have to be loaded
+// into a new one.
+var (
+	// ErrTimeout is of the call that ran past its budget.
+	ErrTimeout = errors.New("syntax: took too long")
+	// ErrTrap is of the call that crashed, as in a grammar's own code.
+	ErrTrap = errors.New("syntax: trapped")
+	// ErrLost is of the calls after either.
+	ErrLost = errors.New("syntax: runtime lost")
+)
+
 // Runtime is one wasmtime store holding the tree-sitter instance and every
 // language loaded into it. It is safe for concurrent use; calls into wasm
 // are serialized by a mutex.
@@ -111,8 +127,12 @@ type Runtime struct {
 	libc    map[string]uint32 // libc export -> function table index
 	table   uint32            // next free reserved table slot
 	tblEnd  uint32
-	err     error // sticky: set once a trap leaves wasm state unknown
+	err     error // sticky: ErrLost, once a trap leaves wasm state unknown
 	closed  bool
+
+	// The budget of the call under way, for interrupt.
+	deadline time.Time // zero without one
+	expired  bool
 }
 
 // NewRuntime compiles and starts the tree-sitter runtime. ctx only
@@ -140,6 +160,8 @@ func NewRuntime(ctx context.Context) (*Runtime, error) {
 		table:   info.tableBase,
 		tblEnd:  info.tableBase + tableReserve,
 	}
+	store.SetEpochDeadlineCallback(r.interrupt)
+	store.SetEpochDeadline(1)
 	fail := func(err error) (*Runtime, error) {
 		linker.Close()
 		store.Close()
@@ -217,12 +239,63 @@ func (r *Runtime) Close() error {
 	return nil
 }
 
+// Err is why the runtime can no longer be used: ErrLost, ErrClosed, or nil
+// while it can.
+func (r *Runtime) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.usable()
+}
+
 // usable reports why wasm can't be called right now. Callers hold r.mu.
 func (r *Runtime) usable() error {
-	if r.closed {
+	if r.err == nil && r.closed {
 		return ErrClosed
 	}
 	return r.err
+}
+
+// lose gives the runtime up after a trap, and returns the error of the call
+// it was in.
+func (r *Runtime) lose(what string, trap error) error {
+	err := fmt.Errorf("%w in %s: %w", ErrTrap, what, trap)
+	if r.expired {
+		err = fmt.Errorf("%w in %s", ErrTimeout, what)
+	}
+	r.err = fmt.Errorf("%w: %v", ErrLost, err)
+	return err
+}
+
+// callBudget is how long a parse or a query of n bytes may take: many times
+// what one of ordinary text does, which is some 100 ms a megabyte, and short
+// enough that the texts waiting for the runtime do not wait long on a query
+// whose time grows with the square of its input.
+func callBudget(n int) time.Duration {
+	return 500*time.Millisecond + time.Duration(n)*time.Second>>20
+}
+
+// callWithin is call for the ones whose time the text decides: it gives up,
+// and the runtime with it, once budget is over.
+func (r *Runtime) callWithin(budget time.Duration, name string, args ...uint64) (uint32, error) {
+	r.deadline = time.Now().Add(budget)
+	r.store.SetEpochDeadline(1)
+	// Every runtime shares the engine and so its epoch: the tick reaches the
+	// calls of the others too, which interrupt lets go on.
+	tick := time.AfterFunc(budget, engine.IncrementEpoch)
+	res, err := r.call(name, args...)
+	tick.Stop()
+	r.deadline = time.Time{}
+	return res, err
+}
+
+// interrupt runs inside a call when the engine's epoch moves on, and stops
+// the call if its time is over.
+func (r *Runtime) interrupt() (delta uint64, err error) {
+	if r.deadline.IsZero() || time.Now().Before(r.deadline) {
+		return 1, nil
+	}
+	r.expired = true
+	return 0, ErrTimeout
 }
 
 // call runs an exported runtime function. A trap poisons the runtime:
@@ -240,8 +313,7 @@ func (r *Runtime) call(name string, args ...uint64) (uint32, error) {
 	}
 	res, err := callFunc(r.store, f, args)
 	if err != nil {
-		r.err = fmt.Errorf("syntax: runtime trapped in %s: %w", name, err)
-		return 0, r.err
+		return 0, r.lose(name, err)
 	}
 	return res, nil
 }

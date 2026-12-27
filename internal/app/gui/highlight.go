@@ -2,12 +2,15 @@ package gui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"image/color"
 	"log"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -24,9 +27,9 @@ import (
 // that one's, as its injection query finds them. The languages come from
 // the Zed extensions installed, which carry their grammars as wasm, and
 // from the ones mako ships for the languages Zed builds in. Parsing runs
-// on a worker, again after each edit from the tree before it; until it is
-// done the editor shows the colours from before, moved along with the
-// edit.
+// on a worker, again after each edit from the tree before it, and only the
+// text around what shows is queried; until it is done the editor shows the
+// colours from before, moved along with the edit.
 
 // language is a language the editor can highlight.
 type language struct {
@@ -96,14 +99,16 @@ type highlighter struct {
 	langs  []language
 	loaded map[string]*loadedLanguage // by Key
 	rtMu   sync.Mutex
-	rt     *syntax.Runtime // made on first use
+	rt     *syntax.Runtime // made on first use, and again once one is lost
 	rtErr  error
+	trees  treeStore
 }
 
 // loadedLanguage is a language's grammar loaded into the runtime, with its
 // queries. Its fields are set before ready is closed.
 type loadedLanguage struct {
 	ready      chan struct{}
+	rt         *syntax.Runtime // the one it is loaded into
 	lang       *syntax.Language
 	query      *syntax.Query
 	injections *syntax.Query // nil without any
@@ -188,14 +193,21 @@ func (m *model) syntaxFor(l language) *docSyntax {
 	return &docSyntax{h: m.hl, lang: l, wake: m.wake}
 }
 
-// load is a language ready to parse with, loading it the first time. A
-// worker asking for a language another is loading waits for that load.
+// load is a language ready to parse with, loading it the first time, and
+// again when the runtime it was in is lost. A worker asking for a language
+// another is loading waits for that load.
 func (h *highlighter) load(l language) (*loadedLanguage, error) {
 	h.mu.Lock()
-	if ll, ok := h.loaded[l.Key]; ok {
+	for ll := h.loaded[l.Key]; ll != nil; ll = h.loaded[l.Key] {
 		h.mu.Unlock()
 		<-ll.ready
-		return ll, ll.err
+		if ll.err != nil || ll.rt.Err() == nil {
+			return ll, ll.err
+		}
+		h.mu.Lock()
+		if h.loaded[l.Key] == ll {
+			delete(h.loaded, l.Key)
+		}
 	}
 	ll := &loadedLanguage{ready: make(chan struct{})}
 	h.loaded[l.Key] = ll
@@ -203,44 +215,129 @@ func (h *highlighter) load(l language) (*loadedLanguage, error) {
 	defer close(ll.ready)
 	h.rtMu.Lock()
 	defer h.rtMu.Unlock()
+	for {
+		if ll.rt, ll.err = h.runtime(); ll.err != nil {
+			return ll, ll.err
+		}
+		// A parse in another language can lose the runtime meanwhile.
+		if ll.err = ll.load(l); !errors.Is(ll.err, syntax.ErrLost) {
+			break
+		}
+	}
+	if ll.err != nil {
+		log.Printf("mako: highlighting %s: %v", l.Name, ll.err)
+	}
+	return ll, ll.err
+}
+
+// runtime is the runtime to load languages into: a new one after the last
+// is lost. Callers hold rtMu.
+func (h *highlighter) runtime() (*syntax.Runtime, error) {
+	if h.rt != nil && h.rt.Err() != nil {
+		h.rt.Close()
+		h.rt = nil
+	}
 	if h.rt == nil && h.rtErr == nil {
 		h.rt, h.rtErr = syntax.NewRuntime(context.Background())
 	}
-	if ll.err = h.rtErr; ll.err != nil {
-		return ll, ll.err
-	}
+	return h.rt, h.rtErr
+}
+
+// load loads the grammar of l and its queries into ll's runtime.
+func (ll *loadedLanguage) load(l language) error {
 	wasm, err := l.wasm()
-	if err == nil {
-		ll.lang, err = h.rt.LoadLanguage(l.Grammar, wasm)
+	if err != nil {
+		return err
 	}
-	var src string
-	if err == nil {
-		src, err = l.highlights()
+	if ll.lang, err = ll.rt.LoadLanguage(l.Grammar, wasm); err != nil {
+		return err
 	}
-	if err == nil {
-		ll.query, err = ll.lang.NewQuery(src)
+	src, err := l.highlights()
+	if err != nil {
+		return err
 	}
-	if err == nil {
-		// A language highlights without its injections if they do not
-		// compile, as when they name a node its grammar lacks.
-		if inj, ierr := l.injections(); ierr == nil && strings.TrimSpace(inj) != "" {
-			if ll.injections, ierr = ll.lang.NewQuery(inj); ierr != nil {
-				log.Printf("mako: injections of %s: %v", l.Name, ierr)
-			}
+	if ll.query, err = ll.lang.NewQuery(src); err != nil {
+		return err
+	}
+	// A language highlights without its injections if they do not
+	// compile, as when they name a node its grammar lacks.
+	if inj, err := l.injections(); err == nil && strings.TrimSpace(inj) != "" {
+		if ll.injections, err = ll.lang.NewQuery(inj); lost(err) {
+			return err
+		} else if err != nil {
+			log.Printf("mako: injections of %s: %v", l.Name, err)
 		}
 	}
-	if err != nil {
-		log.Printf("mako: highlighting %s: %v", l.Name, err)
-		ll.err = err
-	}
-	return ll, ll.err
+	return nil
+}
+
+// lost reports whether a call ended with the runtime no longer usable,
+// whether by its own doing or another's.
+func lost(err error) bool {
+	return errors.Is(err, syntax.ErrLost) || errors.Is(err, syntax.ErrTimeout) || errors.Is(err, syntax.ErrTrap)
+}
+
+// disable turns a language off whose grammar crashed, so the texts in it do
+// not take the runtime from the others again and again. The extensions
+// being read again gives one of theirs another try.
+func (h *highlighter) disable(l language, err error) {
+	log.Printf("mako: highlighting %s turned off: %v", l.Name, err)
+	ll := &loadedLanguage{ready: make(chan struct{}), err: err}
+	close(ll.ready)
+	h.mu.Lock()
+	h.loaded[l.Key] = ll
+	h.mu.Unlock()
 }
 
 func (h *highlighter) close() {
 	h.rtMu.Lock()
 	defer h.rtMu.Unlock()
+	h.rtErr = syntax.ErrClosed
 	if h.rt != nil {
 		h.rt.Close()
+	}
+}
+
+// spans is what ll's highlights colour of the bytes [from, to) of src,
+// parsed as tree.
+func (ll *loadedLanguage) spans(tree *syntax.Tree, src []byte, from, to int) ([]syntax.Capture, error) {
+	caps, err := ll.query.Captures(tree, src, from, to)
+	if err != nil {
+		return nil, err
+	}
+	// What a node that goes on outside is coloured there is not known: the
+	// nodes in it were not asked for.
+	spans := syntax.Spans(caps)
+	out := spans[:0]
+	for _, s := range spans {
+		s.Start, s.End = max(s.Start, from), min(s.End, to)
+		if s.Start < s.End {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// highlight is all of src in a language, without its injections.
+func (h *highlighter) highlight(l language, src []byte) (hlLayer, error) {
+	for {
+		ll, err := h.load(l)
+		if err != nil {
+			return hlLayer{}, err
+		}
+		layer := hlLayer{names: ll.query.CaptureNames()}
+		tree, err := ll.lang.Parse(src, nil)
+		if err == nil {
+			layer.spans, err = ll.spans(tree, src, 0, len(src))
+			tree.Close()
+		}
+		switch {
+		case errors.Is(err, syntax.ErrLost):
+			continue // by another text: once more, in a new runtime
+		case errors.Is(err, syntax.ErrTrap):
+			h.disable(l, err)
+		}
+		return layer, err
 	}
 }
 
@@ -259,16 +356,18 @@ const (
 	maxDepth      = 2
 )
 
-// inject highlights the parts of src, parsed as tree with ll, that its
-// injection query puts in another language, and theirs in turn.
-func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, depth int, out []hlLayer) []hlLayer {
+// inject highlights the parts of the bytes [from, to) of src, parsed as tree
+// with ll, that its injection query puts in another language, and theirs in
+// turn. A part that cannot be is left out; the error is of the runtime lost,
+// and tree with it.
+func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, from, to, depth int, out []hlLayer) ([]hlLayer, error) {
 	q := ll.injections
 	if q == nil || depth >= maxDepth {
-		return out
+		return out, nil
 	}
-	ms, err := q.Matches(tree, src, 0, len(src))
+	ms, err := q.Matches(tree, src, from, to)
 	if err != nil {
-		return out
+		return out, err
 	}
 	content, named := q.CaptureIndex("injection.content"), q.CaptureIndex("injection.language")
 	for _, m := range ms {
@@ -290,7 +389,7 @@ func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, 
 				}
 			}
 		}
-		if a < 0 || b <= a || name == "" {
+		if a < 0 || b <= a || name == "" || b <= from || a >= to {
 			continue
 		}
 		l, ok := h.languageNamed(name)
@@ -301,28 +400,59 @@ func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, 
 		if err != nil {
 			continue
 		}
-		part := src[a:b]
-		t, err := sub.lang.Parse(part, nil)
-		if err != nil {
-			continue
+		own, err := h.injected(l, sub, src[a:b], max(from-a, 0), min(to, b)-a, depth+1)
+		if lost(err) {
+			return out, err
 		}
-		caps, err := sub.query.Captures(t, part, 0, len(part))
-		if err == nil {
-			// This part's layers, and those injected into it, from the
-			// part's start to the file's.
-			own := []hlLayer{{depth: depth + 1, spans: syntax.Spans(caps), names: sub.query.CaptureNames()}}
-			for _, in := range h.inject(sub, t, part, depth+1, own) {
-				for i := range in.spans {
-					in.spans[i].Start += a
-					in.spans[i].End += a
-				}
-				out = append(out, in)
+		// From the part's start to the file's.
+		for _, in := range own {
+			for i := range in.spans {
+				in.spans[i].Start += a
+				in.spans[i].End += a
 			}
+			out = append(out, in)
 		}
-		t.Close()
 	}
-	return out
+	return out, nil
 }
+
+// injected is the layers of the bytes [from, to) of a part of a file in
+// language l, and of those injected into it.
+func (h *highlighter) injected(l language, ll *loadedLanguage, part []byte, from, to, depth int) ([]hlLayer, error) {
+	tree, err := ll.lang.Parse(part, nil)
+	if err != nil {
+		return nil, h.blame(l, err)
+	}
+	defer tree.Close()
+	spans, err := ll.spans(tree, part, from, to)
+	if err != nil {
+		return nil, h.blame(l, err)
+	}
+	layers, err := h.inject(ll, tree, part, from, to, depth, []hlLayer{{depth: depth, spans: spans, names: ll.query.CaptureNames()}})
+	return layers, h.blame(l, err)
+}
+
+// blame turns l off if err is of its grammar crashing. The file the part is
+// in can be highlighted without it then, so to that the runtime is only
+// lost.
+func (h *highlighter) blame(l language, err error) error {
+	if !errors.Is(err, syntax.ErrTrap) {
+		return err
+	}
+	h.disable(l, err)
+	return fmt.Errorf("%w: %v", syntax.ErrLost, err)
+}
+
+// Bounds on what an edit costs.
+const (
+	// hlMargin is how many bytes are highlighted before and after the ones
+	// asked for. Coming within half of it of the end asks for more, so
+	// scrolling does not reach text without its colours.
+	hlMargin = 16 << 10
+	// settleAfter is how long a text stays as it is before it is parsed
+	// from its start; see docSyntax.settle.
+	settleAfter = 500 * time.Millisecond
+)
 
 // docSyntax is one open file's highlighting: what its worker parses, and
 // the layers it last found.
@@ -332,95 +462,253 @@ type docSyntax struct {
 	wake func() // asks for a frame, once spans are ready
 
 	mu      sync.Mutex
-	want    string // the latest text asked for
+	want    hlRequest // the latest asked for
+	done    hlRequest // the latest answered
 	running bool
-	src     string    // the text layers are for
-	layers  []hlLayer // the file's own first
+	got     *highlighted
 	failed  bool
+	timer   *time.Timer // runs settle, while there is a reason to
 
-	// On the window's goroutine: the layers coloured for a palette, and
+	// On the window's goroutine: got's layers coloured for a palette, and
 	// moved along to the text last painted.
 	painted struct {
-		src, text string
-		pal       string
-		out       []styleSpan
+		from *highlighted
+		text string
+		pal  string
+		out  []styleSpan
 	}
 }
 
-// request asks for the spans of text, parsed on the worker.
-func (d *docSyntax) request(text string) {
+// hlRequest is the bytes [from, to) of a text, to be highlighted.
+type hlRequest struct {
+	text     string
+	from, to int
+	settled  bool // from a tree no edit went into
+}
+
+// highlighted is what the bytes [from, to) of src are coloured.
+type highlighted struct {
+	src      string
+	from, to int
+	layers   []hlLayer // the file's own first
+}
+
+func (a *highlighted) equal(b *highlighted) bool {
+	return a.from == b.from && a.to == b.to && a.src == b.src && slices.EqualFunc(a.layers, b.layers, func(a, b hlLayer) bool {
+		return a.depth == b.depth && slices.Equal(a.spans, b.spans) && slices.Equal(a.names, b.names)
+	})
+}
+
+// request asks for the spans of the bytes [from, to) of text, and some
+// around them, parsed on the worker.
+func (d *docSyntax) request(text string, from, to int) {
+	around := func(margin int) (int, int) { return max(from-margin, 0), min(to+margin, len(text)) }
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.failed || text == d.want {
+	if lo, hi := around(hlMargin / 2); d.failed || text == d.want.text && d.want.from <= lo && hi <= d.want.to {
 		return
 	}
-	d.want = text
+	d.want = hlRequest{text: text}
+	d.want.from, d.want.to = around(hlMargin)
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
 	if !d.running {
 		d.running = true
 		go d.work()
 	}
 }
 
-// work parses until it has caught up with the text asked for, each time
-// from the tree before.
+// settle parses the text again from its start once it has not changed for a
+// while. A tree edited into can differ from the one its text alone gives:
+// tree-sitter recovers from an error by what it had, and some grammars'
+// scanners keep state it cannot see. So the colours while typing are quick,
+// and what is left in the end does not depend on how the text came to be.
+func (d *docSyntax) settle() {
+	d.mu.Lock()
+	if d.running {
+		d.mu.Unlock()
+		return
+	}
+	d.want.settled, d.running = true, true
+	d.mu.Unlock()
+	d.work()
+}
+
+// work answers requests until it has caught up with them, each from the
+// tree before.
 func (d *docSyntax) work() {
-	ll, err := d.h.load(d.lang)
-	var tree *syntax.Tree
-	var treeSrc string
-	defer func() {
-		if tree != nil {
-			tree.Close()
-		}
-	}()
+	last := d.h.trees.take(d)
 	for {
 		d.mu.Lock()
-		text := d.want
-		if err != nil || text == treeSrc && tree != nil {
-			d.failed = d.failed || err != nil
+		want := d.want
+		if d.failed || want == d.done {
 			d.running = false
+			if last != nil && !last.settled {
+				d.timer = time.AfterFunc(settleAfter, d.settle)
+			}
+			// Before the next worker looks for it.
+			dropped := d.h.trees.put(d, last)
 			d.mu.Unlock()
+			for _, p := range dropped {
+				p.tree.Close() // which can wait for the runtime
+			}
 			return
 		}
 		d.mu.Unlock()
 
-		if tree != nil {
-			tree.Edit(editBetween(treeSrc, text))
+		next, layers, err := d.parse(want, last)
+		if last != nil && last != next {
+			last.tree.Close()
 		}
-		src := []byte(text)
-		next, perr := ll.lang.Parse(src, tree)
-		if tree != nil {
-			tree.Close()
+		last = next
+		if errors.Is(err, syntax.ErrLost) {
+			continue // by another text: from the start, in a new runtime
 		}
-		tree, treeSrc = next, text
-		if perr != nil {
-			err = perr
-			continue
-		}
-		caps, qerr := ll.query.Captures(tree, src, 0, len(src))
-		if qerr != nil {
-			err = qerr
-			continue
-		}
-		layers := []hlLayer{{spans: syntax.Spans(caps), names: ll.query.CaptureNames()}}
-		layers = d.h.inject(ll, tree, src, 0, layers)
+		// A text that cannot be highlighted is shown in one colour.
+		got := &highlighted{src: want.text, from: want.from, to: want.to, layers: layers}
 		d.mu.Lock()
-		d.src, d.layers = text, layers
+		d.done, d.failed = want, err != nil
+		same := d.got != nil && d.got.equal(got)
+		if !same {
+			d.got = got
+		}
 		d.mu.Unlock()
-		d.wake()
+		if !same && !errors.Is(err, syntax.ErrClosed) {
+			d.wake()
+		}
 	}
 }
 
-// colors is the editor's colours for text under a palette: the layers
-// last found, moved along with any edit made since.
+// parse is the layers of what is wanted and the text's tree: last, the one
+// before, if it is the text's already, or one parsed from it. There is no
+// tree with an error.
+func (d *docSyntax) parse(want hlRequest, last *parsedText) (*parsedText, []hlLayer, error) {
+	ll, err := d.h.load(d.lang)
+	if err != nil {
+		return nil, nil, err
+	}
+	src := []byte(want.text)
+	p := last
+	switch {
+	case last == nil || last.ll != ll || want.settled && !last.settled:
+		p = &parsedText{ll: ll, src: want.text, settled: true}
+		p.tree, err = ll.lang.Parse(src, nil)
+	case last.src != want.text:
+		p = &parsedText{ll: ll, src: want.text}
+		last.tree.Edit(editBetween(last.src, want.text))
+		p.tree, err = ll.lang.Parse(src, last.tree)
+	}
+	if err != nil {
+		return nil, nil, d.blame(err)
+	}
+	spans, err := ll.spans(p.tree, src, want.from, want.to)
+	layers := []hlLayer{{spans: spans, names: ll.query.CaptureNames()}}
+	if err == nil {
+		layers, err = d.h.inject(ll, p.tree, src, want.from, want.to, 0, layers)
+	}
+	if err != nil {
+		if p != last {
+			p.tree.Close()
+		}
+		return nil, nil, d.blame(err)
+	}
+	return p, layers, nil
+}
+
+// parsedText is a text's tree, kept to parse the next one from.
+type parsedText struct {
+	ll      *loadedLanguage
+	tree    *syntax.Tree
+	src     string
+	settled bool // parsed from its start
+}
+
+// Bounds on the trees kept, which take many times their text in the
+// runtime's memory. A text whose tree is dropped is parsed from its start at
+// its next edit.
+const (
+	maxTrees     = 16
+	maxTreeBytes = 8 << 20 // of the texts
+)
+
+// treeStore keeps the trees of the texts parsed last between their workers.
+// A file closed leaves its tree here until others push it out.
+type treeStore struct {
+	mu   sync.Mutex
+	kept []keptTree // the latest last
+}
+
+type keptTree struct {
+	of *docSyntax
+	*parsedText
+}
+
+// take takes d's tree out, or nil.
+func (s *treeStore) take(d *docSyntax) *parsedText {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.kept, func(k keptTree) bool { return k.of == d })
+	if i < 0 {
+		return nil
+	}
+	p := s.kept[i].parsedText
+	s.kept = slices.Delete(s.kept, i, i+1)
+	return p
+}
+
+// put keeps p, if any, for d, and returns what it pushed out, to be closed.
+func (s *treeStore) put(d *docSyntax, p *parsedText) (dropped []*parsedText) {
+	if p == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kept = append(s.kept, keptTree{of: d, parsedText: p})
+	size := 0
+	for _, k := range s.kept {
+		size += len(k.src)
+	}
+	n := 0
+	for ; len(s.kept)-n > maxTrees || size > maxTreeBytes; n++ {
+		size -= len(s.kept[n].src)
+		dropped = append(dropped, s.kept[n].parsedText)
+	}
+	s.kept = slices.Delete(s.kept, 0, n)
+	return dropped
+}
+
+// blame turns the file's language off if err is of its grammar crashing.
+func (d *docSyntax) blame(err error) error {
+	if errors.Is(err, syntax.ErrTrap) {
+		d.h.disable(d.lang, err)
+	}
+	return err
+}
+
+// colors is the colours for text under a palette, all of it.
 func (d *docSyntax) colors(text string, pal skin.Palette) []styleSpan {
-	d.request(text)
+	return d.colorsIn(text, 0, len(text), pal)
+}
+
+// colorsIn is the editor's colours for text under a palette, those of its
+// bytes [from, to) at least: the layers last found, moved along with any
+// edit made since.
+func (d *docSyntax) colorsIn(text string, from, to int, pal skin.Palette) []styleSpan {
+	d.request(text, from, to)
 	d.mu.Lock()
-	src, layers := d.src, d.layers
+	got := d.got
 	d.mu.Unlock()
+	if got == nil {
+		return nil
+	}
 	p := &d.painted
-	if p.src != src || p.pal != pal.Name || p.out == nil {
-		p.out = colorLayers(layers, pal)
-		p.src, p.text, p.pal = src, src, pal.Name
+	// Text that is back to the one parsed takes its colours whole again,
+	// not what moving them there and back left of them.
+	if p.from != got || p.pal != pal.Name || text == got.src && p.text != text {
+		p.out = colorLayers(got.layers, pal)
+		p.from, p.text, p.pal = got, got.src, pal.Name
 	}
 	if p.text != text {
 		p.out = shiftSpans(p.out, editBetween(p.text, text))
@@ -542,19 +830,26 @@ func pointAt(s string, i int) syntax.Point {
 	return syntax.Point{Row: row, Column: col}
 }
 
-// shiftSpans moves spans along with an edit: those after it by its
-// length, those across it cut to its start, those inside it dropped.
+// shiftSpans moves spans along with an edit: what is after it moves by its
+// length and what it replaced is dropped. A span with text on both sides of
+// it, as a comment typed into, takes in what was put there.
 func shiftSpans(spans []styleSpan, e syntax.InputEdit) []styleSpan {
 	delta := e.NewEndByte - e.OldEndByte
 	out := make([]styleSpan, 0, len(spans))
 	for _, s := range spans {
+		before, after := s.Start < e.StartByte, s.End > e.OldEndByte
 		switch {
 		case s.End <= e.StartByte:
 		case s.Start >= e.OldEndByte:
 			s.Start += delta
 			s.End += delta
-		case s.Start < e.StartByte:
+		case before && after:
+			s.End += delta
+		case before:
 			s.End = e.StartByte
+		case after:
+			s.Start = e.NewEndByte
+			s.End += delta
 		default:
 			continue
 		}

@@ -46,10 +46,11 @@ func TestFilesTabFollowsGitChanges(t *testing.T) {
 		}
 	})
 	probeUntil(t, p, "file status badges", func() bool { return painted["main.go"] && painted["M"] && painted["A"] })
-	plugins := signal.Peek(m.plugins.List)
-	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: sourceControlPlugin, State: protocol.PluginDisabled}})
+	// The daemon is asked, as the settings page asks it: a listing of its own
+	// may be on the way and would undo one written here.
+	m.actOnPlugin(&protocol.PluginAction{PluginId: sourceControlPlugin, Op: protocol.PluginDisable})
 	probeUntil(t, p, "no badges with Git disabled", func() bool { return painted["main.go"] && !painted["M"] && !painted["A"] })
-	signal.Set(m.plugins.List, plugins)
+	m.actOnPlugin(&protocol.PluginAction{PluginId: sourceControlPlugin, Op: protocol.PluginEnable})
 	probeUntil(t, p, "badges after re-enabling Git", func() bool { return painted["main.go"] && painted["M"] && painted["A"] })
 	git("add", "-A")
 	git("commit", "-qm", "Save changes")
