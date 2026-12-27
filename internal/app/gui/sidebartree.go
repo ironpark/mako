@@ -273,7 +273,8 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 	}
 }
 
-// tabScope resolves tab id to its project or sub-project scope in spaceIdx.
+// tabScope resolves tab id to its project or sub-project scope in spaceIdx,
+// the whole space for one in no project.
 func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 	if id == "" {
 		return scopeKey{}, false
@@ -281,7 +282,11 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 	p := m.spacesNow()
 	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
 	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(spaceIdx, all)
-	return m.tabScopeInGroups(id, p.Projects, groups)
+	k, ok := m.tabScopeInGroups(id, p.Projects, groups)
+	if slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.None && g.Key == k.Section }) {
+		return scopeKey{}, ok
+	}
+	return k, ok
 }
 
 // syncScopeToTab moves the left sidebar's active project (or sub-project) to
@@ -461,7 +466,7 @@ func projectMachines(groups []sessionGroup, nodes []*protocol.Node, selected str
 // scrollable project tree.
 func projectsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	head := ggui.Reactive(func() ggui.Widget {
-		return projectMachineBar(m, m.spaceSections(st, i), m.sessions.nodes(), signal.Get(st.projectMachine))
+		return projectMachineBar(m, projectsOf(m.spaceSections(st, i)), m.sessions.nodes(), signal.Get(st.projectMachine))
 	})
 	tree := skin.Scroll(widget.Padding(projectTree(m, st, i), 6, 0, 10, 8)).Gutter().Key(projectTreeScrollKey{i})
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
@@ -535,7 +540,7 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 // its own, and neither shows again below.
 func projectTree(m *model, st sidebarState, i int) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		allGroups := m.spaceSections(st, i)
+		allGroups := projectsOf(m.spaceSections(st, i))
 		nodes := m.sessions.nodes()
 		machine := signal.Get(st.projectMachine)
 		groups := filterGroupsByMachine(allGroups, machine)

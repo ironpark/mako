@@ -48,6 +48,7 @@ type strictGUIKeptProject struct {
 	Path   string `json:"path"`
 	Owner  string `json:"owner,omitempty"`
 	Remote string `json:"remote,omitempty"`
+	Added  bool   `json:"added,omitempty"`
 }
 
 type strictGUISpace struct {

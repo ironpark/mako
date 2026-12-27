@@ -1,16 +1,21 @@
 package gui
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // A chat in the home folder is in no project, and one in a project can be
@@ -240,8 +245,8 @@ func TestTakenOutOfProjectKeepsItsSpace(t *testing.T) {
 }
 
 // Home inside an ancestor git repository or symlinked into an explicit project
-// does not qualify as "No project", custom section names apply to sessionPlace,
-// and home launch selection matches by identity rather than display name.
+// does not qualify as "No project", a name once given to the home folder is not
+// shown for its chats, and home launch selection matches by identity rather than display name.
 func TestNoProjectEdgeCases(t *testing.T) {
 	t.Run("ancestor git repo", func(t *testing.T) {
 		root := t.TempDir()
@@ -284,7 +289,7 @@ func TestNoProjectEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("home launch identity and custom name", func(t *testing.T) {
+	t.Run("home launch identity and old name", func(t *testing.T) {
 		home := setHome(t)
 		m := noProjectModel(t)
 		ssh := config.SSHHost{ID: "box"}.NodeID()
@@ -300,8 +305,156 @@ func TestNoProjectEdgeCases(t *testing.T) {
 		s := &protocol.SessionInfo{Id: "a", NodeId: "local", Agent: "claude", Project: home}
 		key := sectionID(m.projectsNow(), s)
 		signal.Set(m.Spaces, spaceList{Names: map[string]string{key: "Personal"}})
-		if got := m.sessionPlace(s); got != "Personal" {
-			t.Fatalf("sessionPlace = %q, want Personal", got)
+		if got := m.sessionPlace(s); got != "No project" {
+			t.Fatalf("sessionPlace = %q, want No project", got)
 		}
 	})
+}
+
+// Chats started in no project are listed in their space with neither a project
+// in the tree nor a heading or a name among the agents, though the home folder
+// was named once, and showing one shows the whole space.
+func TestChatsInNoProjectHaveNoHeading(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	app, pinned, loose, other := in("app", "/w/app"), in("pinned", "/w/app"), in("loose", home), in("other", home)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{app, pinned, loose, other})
+	homeKey, appKey := sectionID(nil, loose), sectionID(nil, app)
+	signal.Set(m.Spaces, spaceList{
+		Spaces: []space{{ID: "hub", Projects: []string{homeKey}}, {ID: "games", Projects: []string{appKey}, Sessions: []string{shared.SessionKey("local", "loose")}}},
+		Names:  map[string]string{homeKey: "Experimental"},
+		Pinned: []string{"pinned"},
+	})
+	m.setSpace(2)
+	st := newSidebarState(m)
+	if tree := projectsOf(m.spaceSections(st, 2)); len(tree) != 1 || tree[0].Key != appKey {
+		t.Fatalf("the project tree lists %+v", tree)
+	}
+	if tree := projectsOf(m.spaceSections(st, 1)); len(tree) != 0 {
+		t.Fatalf("the project tree of a space without projects lists %+v", tree)
+	}
+
+	l := m.listAgents(st, 2, agentView{Group: agentGroupFolder, Sort: agentSortName})
+	if got := l.ids(); !slices.Equal(got, []string{"pinned", "loose", "app"}) {
+		t.Fatalf("agents listed as %q", got)
+	}
+	if l.loose(l.groups[0]) || !l.loose(l.groups[1]) || l.loose(l.groups[2]) {
+		t.Fatalf("groups without a heading are not those in no project: %+v", l.groups)
+	}
+	if where := l.where["loose"]; where != "" {
+		t.Fatalf("its row says it is in %q", where)
+	}
+
+	signal.Update(m.Prefs, func(p prefs) prefs { p.AgentGroup = agentGroupFolder; return p })
+	for name, draw := range map[string]func() ggui.Widget{
+		"agents":   func() ggui.Widget { return agentsPanel(m, st, 2) },
+		"projects": func() ggui.Widget { return projectsPanel(m, st, 2) },
+	} {
+		p := ggui.ProbeBuilder(draw, ggui.Sz(320, 700))
+		p.Frame()
+		drawn := p.Semantics().String()
+		p.Close()
+		if !strings.Contains(drawn, "app") {
+			t.Errorf("the %s lack the project:\n%s", name, drawn)
+		}
+		for _, not := range []string{"Experimental", "No project", filepath.Base(home)} {
+			if strings.Contains(drawn, not) {
+				t.Errorf("the %s say %q:\n%s", name, not, drawn)
+			}
+		}
+	}
+
+	m.setScope(scopeKey{Section: appKey})
+	m.syncScopeToTab("loose", true)
+	if got := m.chrome.peekScope().scopeKey; got != (scopeKey{}) {
+		t.Fatalf("showing it scopes the space to %+v", got)
+	}
+}
+
+// The home folder added to the sidebar by hand is a project like any other,
+// until it is removed; the folders inside it stay their own, in their spaces.
+func TestHomeFolderAddedIsAProject(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	chat, note, app := in("chat", home), in("note", filepath.Join(home, "notes")), in("app", "/w/app")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{chat, note, app})
+	m.keepProjects(m.sessions.peekList()) // as the sidebar keeps the folders of sessions
+	homeKey, notesKey := sectionID(nil, chat), sectionID(nil, note)
+	signal.Set(m.Spaces, spaceList{
+		Spaces: []space{{ID: "hub"}, {ID: "life", Projects: []string{notesKey}}},
+		Names:  map[string]string{notesKey: "My notes"},
+	})
+	m.setSpace(1)
+	st := newSidebarState(m)
+	listed := func(space int) map[string][]string {
+		out := map[string][]string{}
+		for _, g := range projectsOf(m.spaceSections(st, space)) {
+			ids := []string{}
+			for _, s := range g.Sessions {
+				ids = append(ids, s.GetId())
+			}
+			out[groupName(g)] = ids
+		}
+		return out
+	}
+	if _, ok := m.leavesProject("app"); !ok {
+		t.Fatal("a chat cannot be taken out of its project before")
+	}
+
+	m.keepProjectFolder("local", home, "")
+	m.keepProjects(m.sessions.peekList())
+	if got := listed(1); !slices.Equal(got[filepath.Base(home)], []string{"chat"}) {
+		t.Errorf("the space it was added in lists %v", got)
+	} else if _, ok := got["My notes"]; ok {
+		t.Errorf("the folder inside it moved to its space: %v", got)
+	}
+	if got, want := listed(2), map[string][]string{"My notes": {"note"}}; !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the space of the folder inside it lists %v, want %v", got, want)
+	}
+	// The daemon scopes agents by the projects defined, whose folders hold
+	// those inside them.
+	if defs := m.projectsNow(); len(defs) != 0 {
+		t.Errorf("it defined projects: %+v", defs)
+	}
+	if got := m.sessionPlace(chat); got != filepath.Base(home) {
+		t.Errorf("its chat's place is %q", got)
+	}
+	if got := m.chrome.peekScope().Section; got != homeKey {
+		t.Errorf("the scope is %q, want it", got)
+	}
+	if _, ok := m.leavesProject("app"); ok {
+		t.Error("a chat can be taken out into it as into no project")
+	}
+
+	m.forgetProject(fileRoot{Node: "local", Path: home})
+	if got := m.sessionPlace(chat); got != "No project" {
+		t.Errorf("once it is removed, its chat's place is %q", got)
+	}
+}
+
+// Chats in no project are one group, whichever path of the home folder each
+// was recorded with.
+func TestChatsInNoProjectAreOneGroupThroughALink(t *testing.T) {
+	home := setHome(t)
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("HOME", link)
+	t.Setenv("USERPROFILE", link)
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{in("a", link), in("b", home), in("app", "/w/app")})
+	l := m.listAgents(newSidebarState(m), 0, agentView{Group: agentGroupFolder, Sort: agentSortName})
+	if len(l.groups) != 2 || !l.loose(l.groups[0]) || len(l.groups[0].Sessions) != 2 || l.loose(l.groups[1]) {
+		t.Fatalf("grouped as %+v", l.groups)
+	}
 }

@@ -377,8 +377,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   node can start. A chat on this machine need not be in a project: pick No
   project as a new session's folder, or Take out of project in a chat's
   menu, and it works in the home folder. Neither is offered while the home
-  folder is itself a repository or in a project. On another machine, pick
-  Home folder; its chats are listed by that folder's name.
+  folder is itself a repository or in a project, as it is once you add it to
+  the sidebar with +. The sidebar lists chats in no project above the
+  projects' agents, without a heading. On another machine, pick Home folder;
+  its chats are listed by that folder's name.
 - **Terminal.** Colours, wide characters, the IME, the mouse, links that
   open with ⌘-click, image previews, pasted screenshots, and files dropped
   in as paths, even to a session on another machine. A link to a server

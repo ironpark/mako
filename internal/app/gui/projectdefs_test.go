@@ -180,7 +180,7 @@ func TestOldProjectKeysMove(t *testing.T) {
 	m := newModel(config.Default(), "")
 	old := "project:" + dirKey("mac", "/w/server")
 	signal.Update(m.Prefs, func(p prefs) prefs {
-		p.Projects = []keptProject{{fileRoot{Node: "mac", Path: "/w/server"}, "github.com/acme", "github.com/acme/server"}}
+		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "mac", Path: "/w/server"}, Owner: "github.com/acme", Remote: "github.com/acme/server"}}
 		return p
 	})
 	signal.Update(m.Spaces, func(l spaceList) spaceList {

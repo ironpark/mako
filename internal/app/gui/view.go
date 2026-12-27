@@ -377,10 +377,16 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	if dir == "" {
 		return
 	}
-	r := keptProject{Node: node, Path: dir}
+	if g, ok := m.noProject(node); ok && isHome(dir) {
+		dir = g.Project // as its chats have it, whichever way it was written
+	}
+	r := keptProject{Node: node, Path: dir, Added: true}
 	signal.Update(m.Prefs, func(p prefs) prefs {
-		if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
-			p.Projects = append(slices.Clone(p.Projects), r)
+		p.Projects = slices.Clone(p.Projects)
+		if i := slices.IndexFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }); i >= 0 {
+			p.Projects[i].Added = true
+		} else {
+			p.Projects = append(p.Projects, r)
 		}
 		return p
 	})

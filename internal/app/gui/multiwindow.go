@@ -1903,7 +1903,7 @@ func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) g
 		if !ok {
 			return widget.EmptyBox().Height(4)
 		}
-		return projectMachineBar(m, m.spaceSections(st, idx), m.sessions.nodes(), signal.Get(st.projectMachine))
+		return projectMachineBar(m, projectsOf(m.spaceSections(st, idx)), m.sessions.nodes(), signal.Get(st.projectMachine))
 	})
 	tree := skin.Scroll(widget.Padding(spaceWindowProjectTree(m, st, sw), 6, 8, 10, 8))
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
@@ -1916,7 +1916,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 		if !ok {
 			return widget.EmptyBox()
 		}
-		allGroups := m.spaceSections(st, idx)
+		allGroups := projectsOf(m.spaceSections(st, idx))
 		nodes := m.sessions.nodes()
 		machine := signal.Get(st.projectMachine)
 		groups := filterGroupsByMachine(allGroups, machine)
