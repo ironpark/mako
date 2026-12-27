@@ -74,7 +74,8 @@ type Report struct {
 	Message     string
 	Progress    int // 0..100 when HasProgress is true, -1 otherwise
 	HasProgress bool
-	// Job is how far the program is in what it was asked for. It is mako's
+	// Job is how far the program is in what it was asked for, which only a
+	// report of the program as a whole, one without an ID, tells. It is mako's
 	// own addition, which others skip as they do any key they don't know.
 	Job Job
 }
@@ -179,7 +180,7 @@ func Parse(body []byte) (Report, error) {
 		rep.Progress = -1
 		rep.HasProgress = false
 	}
-	if rep.State != StateWorking && rep.State != StateBlocked && rep.State != StateDone {
+	if rep.ID != "" || rep.State != StateWorking && rep.State != StateBlocked && rep.State != StateDone {
 		rep.Job = Job{}
 	}
 	if rep.State == StateClear {

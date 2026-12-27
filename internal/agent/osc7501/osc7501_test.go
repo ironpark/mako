@@ -338,4 +338,7 @@ func TestJobStates(t *testing.T) {
 			t.Errorf("state=%s job=%+v err=%v", state, rep.Job, err)
 		}
 	}
+	if rep, err := Parse([]byte("state=working:job=1/2/3:id=part")); err != nil || rep.Job != (Job{}) {
+		t.Errorf("a part of the program told its job: %+v err=%v", rep.Job, err)
+	}
 }

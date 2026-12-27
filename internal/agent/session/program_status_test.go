@@ -357,4 +357,19 @@ func TestProgramTellsItsJob(t *testing.T) {
 	if p.GetDone() != 3 || p.GetTotal() != 8 || p.GetLeftMs() != (12*time.Minute).Milliseconds() {
 		t.Fatalf("job progress %+v", p)
 	}
+	// Parts of the program tell nothing of the whole, nor does their end.
+	s.feed([]byte("\x1b]7501;state=done:id=part:job=1/1/0\x1b\\\x1b]7501;state=clear:id=part\x1b\\"))
+	if p := s.Info().GetJobProgress(); p.GetDone() != 3 || p.GetTotal() != 8 {
+		t.Fatalf("a part's report changed the job: %+v", p)
+	}
+	s.feed([]byte("\x1b]7501;state=clear\x1b\\"))
+	if p := s.Info().GetJobProgress(); p != nil {
+		t.Fatalf("the job outlived the program's report: %+v", p)
+	}
+	// What the agent told by its tool is not the program's to clear.
+	s.ReportJobProgress(1, 5, 0, time.Now())
+	s.feed([]byte("\x1b]7501;state=clear\x1b\\"))
+	if p := s.Info().GetJobProgress(); p.GetDone() != 1 {
+		t.Fatalf("a program cleared the agent's job: %+v", p)
+	}
 }

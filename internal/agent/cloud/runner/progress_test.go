@@ -3,11 +3,14 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/agent/claude"
 )
 
 func bashLine(uuid, command string) string {
@@ -46,16 +49,65 @@ func TestOldMarksHaveLessLeft(t *testing.T) {
 	}
 }
 
-func TestWithoutProgress(t *testing.T) {
+func TestParseProgressLeavesTheRest(t *testing.T) {
 	for in, want := range map[string]string{
 		": mako-progress 3/8 12\ngo test ./...\necho hi": "go test ./...\necho hi",
 		": mako-progress 3/8 12; go vet":                 "go vet",
 		": mako-progress 3/8 && go vet":                  "go vet",
-		": mako-progress 8/8 0":                          ": mako-progress 8/8 0",
+		": mako-progress 8/8 0":                          "",
 		"go vet":                                         "go vet",
 	} {
-		if got := withoutProgress(in); got != want {
-			t.Errorf("%q shows as %q, want %q", in, got, want)
+		if _, got := parseProgress(in); got != want {
+			t.Errorf("%q leaves %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The chat, as Claude's decoder reads it, shows neither the line nor a call
+// that is nothing else, whose result may come in a later copy than the call.
+func TestChatHidesProgress(t *testing.T) {
+	log, err := openChatLog(t.TempDir(), "conv1", "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed := line(map[string]any{"type": "assistant", "uuid": "a2", "message": map[string]any{"role": "assistant", "model": "m",
+		"usage": map[string]any{"input_tokens": 7}, "content": []any{
+			map[string]any{"type": "text", "text": "Testing."},
+			map[string]any{"type": "tool_use", "id": "alone", "name": "Bash", "input": map[string]any{"command": ": mako-progress 1/2 3"}},
+			map[string]any{"type": "tool_use", "id": "tests", "name": "Bash", "input": map[string]any{"command": ": mako-progress 1/2 3\ngo test"}},
+		}}})
+	first := userLine("u1", "Fix it") + bashLine("a1", ": mako-progress 0/2 5\n")
+	second := first + resultLine("r1", "t-a1", "(no output)") + mixed +
+		resultLine("r2", "alone", "(no output)") + resultLine("r3", "tests", "ok") +
+		bashLine("a3", ": mako-progress 9/2") + resultLine("r4", "t-a3", "out of range")
+	for _, copied := range []string{first, second} {
+		if _, err := log.add(records([]byte(copied))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(log.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"input_tokens":7`) {
+		t.Errorf("lost the usage of a message: %s", data)
+	}
+	var got []string
+	decoder := claude.New().NewDecoder()
+	for l := range strings.Lines(string(data)) {
+		for _, m := range decoder.Line([]byte(l)) {
+			got = append(got, m.GetRole()+" "+m.GetId()+" "+m.GetText())
+		}
+	}
+	chat := strings.Join(got, "\n")
+	for _, hidden := range []string{"t-a1", "alone", "1/2"} {
+		if strings.Contains(chat, hidden) {
+			t.Errorf("the chat shows %q:\n%s", hidden, chat)
+		}
+	}
+	for _, shown := range []string{"Fix it", "Testing.", "tests", "go test", "9/2", "out of range"} {
+		if !strings.Contains(chat, shown) {
+			t.Errorf("the chat lacks %q:\n%s", shown, chat)
 		}
 	}
 }
@@ -86,7 +138,7 @@ func TestProgressReachesMako(t *testing.T) {
 		t.Errorf("asked again: %q", calls)
 	}
 	chat, _ := os.ReadFile(filepath.Join(home, ".mako", "cloud-logs", "conv1.jsonl"))
-	if strings.Contains(string(chat), progressStart) || strings.Contains(string(chat), "mako-progress 1/4") || !strings.Contains(string(chat), "go test") {
+	if strings.Contains(string(chat), progressStart) || strings.Contains(string(chat), "mako-progress") || !strings.Contains(string(chat), "go test") {
 		t.Errorf("the chat has %s", chat)
 	}
 }
@@ -115,7 +167,7 @@ func TestProgressOnlyConsumesValidLeadingLine(t *testing.T) {
 	const heredoc = "cat <<'EOF'\n: mako-progress 8/8 0\nEOF"
 	const valid = ": mako-progress 1/3 5\n"
 	for _, command := range []string{heredoc, ": mako-progress 5/4 3\nls", ": mako-progress 0/0\nls", ": mako-progress 1/1001\nls", ": mako-progress 2/4 10081\nls"} {
-		if got := withoutProgress(command); got != command {
+		if _, got := parseProgress(command); got != command {
 			t.Errorf("changed %q to %q", command, got)
 		}
 		log := bashLine("a1", valid+"ls") + bashLine("a2", command)
@@ -123,7 +175,7 @@ func TestProgressOnlyConsumesValidLeadingLine(t *testing.T) {
 			t.Errorf("%q masked previous mark: %+v", command, got)
 		}
 	}
-	if got := withoutProgress(valid + heredoc); got != heredoc {
+	if _, got := parseProgress(valid + heredoc); got != heredoc {
 		t.Errorf("heredoc changed: %q", got)
 	}
 	if got := markOf(records([]byte(bashLine("a1", valid+heredoc)))); got.done != 1 {
@@ -165,11 +217,11 @@ func TestCopiedCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
 		sending, waiting, failed bool
-		want                     string
+		want, marked             string
 	}{
-		{"sending", true, false, false, "state=working"},
-		{"restart", false, true, false, "state=working"},
-		{"recovered", false, false, true, "state=done:job=4/4/0"},
+		{"sending", true, false, false, "state=working", ""},
+		{"restart", false, true, false, "state=working", ""},
+		{"recovered", false, false, true, "state=done:job=4/4/0", "a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log, err := openChatLog(t.TempDir(), "conv1", "/work")
@@ -197,8 +249,56 @@ func TestCopiedCompletion(t *testing.T) {
 			}
 			r.take(old)
 			data, err := os.ReadFile(out.Name())
-			if err != nil || string(data) != "\x1b]7501;"+tc.want+"\x1b\\" || r.f.marked != "a" {
+			if err != nil || string(data) != "\x1b]7501;"+tc.want+"\x1b\\" || r.f.marked != tc.marked {
 				t.Fatalf("report %q, mark %q, err %v", data, r.f.marked, err)
+			}
+		})
+	}
+}
+
+// A turn that ends while a send is under way tells of its last step once the
+// send is settled, whichever of the two turns it was.
+func TestProgressOfATurnEndingDuringASend(t *testing.T) {
+	finished := userLine("u", "First") + bashLine("a", ": mako-progress 4/4") + replyLine("end", "end_turn", "Finished")
+	next := finished + userLine("u2", "Next") + bashLine("b", ": mako-progress 2/2") + replyLine("end2", "end_turn", "Finished too")
+	for _, tc := range []struct {
+		name, copied string
+		err          error
+		want         string
+	}{
+		{"not sent", finished, errors.New("no"), "state=done:job=4/4/0"},
+		{"sent and done at once", next, nil, "state=done:job=2/2/0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := openChatLog(t.TempDir(), "conv1", "/work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			uuid, err := log.sent("Next")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := os.CreateTemp(t.TempDir(), "reports")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			r := runner{out: out, st: &state{ID: "session_1"}, sending: true, sendingUUID: uuid,
+				f: follower{log: log, at: turnWorking, timer: time.NewTimer(time.Hour)}}
+			defer r.f.timer.Stop()
+			r.take(copied{records: records([]byte(tc.copied))})
+			if data, _ := os.ReadFile(out.Name()); strings.Contains(string(data), "job=") {
+				t.Fatalf("told of a job before the send was settled: %q", data)
+			}
+			r.finishSend(sendResult{uuid: uuid, err: tc.err})
+			r.take(copied{records: records([]byte(tc.copied))})
+			data, err := os.ReadFile(out.Name())
+			if err != nil || !strings.HasSuffix(string(data), "\x1b]7501;"+tc.want+"\x1b\\") {
+				t.Fatalf("reports %q, want %q last, err %v", data, tc.want, err)
+			}
+			r.take(copied{records: records([]byte(tc.copied))})
+			if again, _ := os.ReadFile(out.Name()); string(again) != string(data) {
+				t.Fatalf("told again: %q", again[len(data):])
 			}
 		})
 	}

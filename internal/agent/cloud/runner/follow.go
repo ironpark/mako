@@ -61,7 +61,7 @@ type follower struct {
 	at         turn
 	asked      string // the question told of last
 	scanned    bool   // the first copy after restart may already be in the log
-	marked     string // the last progress message handled
+	marked     string // the last progress message told of
 }
 
 type copied struct {
@@ -156,9 +156,12 @@ func (r *runner) take(c copied) {
 	if !f.scanned || added > 0 || changed || wasFailed {
 		f.scanned = true
 		if m := markOf(conversation); m.uuid != "" && m.uuid != f.marked {
-			f.marked = m.uuid
-			// A completed copy predating the pending send belongs to the previous turn.
+			// With a send pending, a turn that has ended may be the one before
+			// or the new one. Its mark is kept for when the send is settled:
+			// markOf stops at a message that arrived, so what it then finds is
+			// of the last turn.
 			if !(pending && copiedTurn == turnDone) && (at != turnDone || changed || wasFailed) {
+				f.marked = m.uuid
 				r.job = m.job(now)
 			}
 		}

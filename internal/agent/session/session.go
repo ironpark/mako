@@ -228,6 +228,7 @@ type Session struct {
 	progTracker           osc7501.Tracker         // guarded by mu
 	progStatus            *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
 	jobProgress           *protocol.JobProgress   // how far the agent says its job is, guarded by mu
+	jobOfProgram          bool                    // jobProgress is of an OSC 7501 report, guarded by mu
 	jobStart              time.Duration           // workedLocked when it began that job, guarded by mu
 	jobStartShare         float64                 // how much of it was done then, guarded by mu
 	jobTold               time.Duration           // workedLocked when it last told of it, guarded by mu
@@ -817,6 +818,7 @@ func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at t
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reportJobProgressLocked(done, total, left, at)
+	s.jobOfProgram = false
 }
 
 func (s *Session) reportJobProgressLocked(done, total uint32, left time.Duration, at time.Time) {
@@ -2895,8 +2897,16 @@ func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
 		s.recomputeLocked(now)
 	}
 	// Enter the turn before recording its job: a new turn clears completed work.
-	if j := rep.Job; j.Total > 0 && !s.progSuppressAttention && !s.hasAgentDriverLocked() {
+	if s.progSuppressAttention || s.hasAgentDriverLocked() {
+		return
+	}
+	switch j := rep.Job; {
+	case j.Total > 0:
 		s.reportJobProgressLocked(uint32(j.Done), uint32(j.Total), time.Duration(j.Minutes)*time.Minute, now)
+		s.jobOfProgram = true
+	case rep.State == osc7501.StateClear && rep.ID == "" && s.jobOfProgram && s.jobProgress != nil:
+		s.jobProgress = nil
+		s.changedLocked()
 	}
 }
 

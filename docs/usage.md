@@ -708,8 +708,8 @@ Your skills, hooks, plugins and MCP servers do not go along.
 A cloud session can't call mako's `report_progress`, so mako asks it, before
 the first message it sends, to mark its steps in a shell line that does
 nothing (`: mako-progress 3/8 12`: 3 of 8 steps, about 12 minutes left). mako
-reads the line from the copies, fills the session's row by it, and leaves it
-out of the commands the chat shows.
+reads the line from the copies and fills the session's row by it. The chat
+shows neither the line nor a command that is nothing else.
 
 ### Limitations
 

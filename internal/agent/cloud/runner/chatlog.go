@@ -224,6 +224,7 @@ func (l *chatLog) add(conversation []record) (int, error) {
 	var settled []string
 	batchSeen := map[string]bool{}
 	matchedEcho := map[string]bool{}
+	alone := progressCalls(conversation)
 	for _, r := range conversation {
 		if l.seen[r.UUID] || batchSeen[r.UUID] {
 			continue
@@ -250,8 +251,11 @@ func (l *chatLog) add(conversation []record) (int, error) {
 				stripContext(attachment, "prompt")
 			case r.Type == "user":
 				stripContext(message, "content")
+				fallthrough
 			case r.Type == "assistant":
-				hideProgress(message["content"])
+				if content, ok := message["content"]; ok {
+					message["content"] = hideProgress(content, alone)
+				}
 			}
 		}
 		line, err := l.line(rec)

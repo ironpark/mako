@@ -49,25 +49,74 @@ func parseProgress(command string) (mark, string) {
 	return m, command[len(match[0]):]
 }
 
-// withoutProgress is command as the chat shows it: without the line, unless
-// that is all of it.
-func withoutProgress(command string) string {
-	if _, rest := parseProgress(command); strings.TrimSpace(rest) != "" {
-		return rest
+// bashCalls are the calls of Bash in a message of the agent's that may hold
+// the line, in order.
+func (r *record) bashCalls() []bashCall {
+	if r.Type != "assistant" || !bytes.Contains(r.Message.Content, []byte(": mako-progress")) {
+		return nil
 	}
-	return command
-}
-
-// hideProgress takes the line out of the commands in a message's content.
-func hideProgress(content any) {
-	blocks, _ := content.([]any)
+	var blocks []struct {
+		Type string
+		Name string
+		bashCall
+	}
+	// A block of another tool may not fit; the rest is read all the same.
+	_ = json.Unmarshal(r.Message.Content, &blocks)
+	var calls []bashCall
 	for _, b := range blocks {
-		block, _ := b.(map[string]any)
-		input, _ := block["input"].(map[string]any)
-		if command, ok := input["command"].(string); ok && block["name"] == "Bash" {
-			input["command"] = withoutProgress(command)
+		if b.Type == "tool_use" && b.Name == "Bash" {
+			calls = append(calls, b.bashCall)
 		}
 	}
+	return calls
+}
+
+type bashCall struct {
+	ID    string
+	Input struct{ Command string }
+}
+
+// progressCalls are the IDs of the calls in conversation that run the line
+// and nothing else.
+func progressCalls(conversation []record) map[string]bool {
+	calls := map[string]bool{}
+	for i := range conversation {
+		for _, c := range conversation[i].bashCalls() {
+			if m, rest := parseProgress(c.Input.Command); m.total > 0 && c.ID != "" && strings.TrimSpace(rest) == "" {
+				calls[c.ID] = true
+			}
+		}
+	}
+	return calls
+}
+
+// hideProgress is a message's content as the chat shows it: without the line
+// in its commands, and without the calls in alone and their results.
+func hideProgress(content any, alone map[string]bool) any {
+	blocks, ok := content.([]any)
+	if !ok {
+		return content
+	}
+	shown := make([]any, 0, len(blocks))
+	for _, b := range blocks {
+		block, _ := b.(map[string]any)
+		switch block["type"] {
+		case "tool_use":
+			if id, _ := block["id"].(string); alone[id] {
+				continue
+			}
+			input, _ := block["input"].(map[string]any)
+			if command, ok := input["command"].(string); ok && block["name"] == "Bash" {
+				_, input["command"] = parseProgress(command)
+			}
+		case "tool_result":
+			if id, _ := block["tool_use_id"].(string); alone[id] {
+				continue
+			}
+		}
+		shown = append(shown, b)
+	}
+	return shown
 }
 
 // mark is how far the cloud session said it is.
@@ -85,21 +134,9 @@ func markOf(conversation []record) mark {
 		if r.queuedCommand() || (r.Type == "user" && r.text() != "") {
 			break // what the turn is for; results of tools have no text
 		}
-		if r.Type != "assistant" || !bytes.Contains(r.Message.Content, []byte(": mako-progress")) {
-			continue
-		}
-		var blocks []struct {
-			Type  string
-			Name  string
-			Input struct{ Command string }
-		}
-		// A block of another tool may not fit; the rest is read all the same.
-		_ = json.Unmarshal(r.Message.Content, &blocks)
-		for j := len(blocks) - 1; j >= 0; j-- {
-			if blocks[j].Type != "tool_use" || blocks[j].Name != "Bash" {
-				continue
-			}
-			m, _ := parseProgress(blocks[j].Input.Command)
+		calls := r.bashCalls()
+		for j := len(calls) - 1; j >= 0; j-- {
+			m, _ := parseProgress(calls[j].Input.Command)
 			if m.total == 0 {
 				continue
 			}
