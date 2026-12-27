@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -82,9 +83,15 @@ var errHostClosed = errors.New("the session closed")
 // events are numbered from, and the sessions' drafts, which outlast the
 // daemon.
 type hostHub struct {
+	// seq is the seq of the last event numbered: the run's number in its
+	// high half, the events numbered this run in its low.
+	seq atomic.Uint64
+
+	// saving is held while host.json is written, and taken before mu, which
+	// is not held then: events and drafts do not wait for the disk.
+	saving sync.Mutex
+
 	mu     sync.Mutex
-	epoch  uint64 // the run's number, in the seq's high half
-	n      uint64 // the events numbered this run
 	hosts  map[string]*sessionHost
 	drafts map[string]*protocol.HostDraft
 	// closed are the sessions closed, which no host is started for: true
@@ -92,9 +99,13 @@ type hostHub struct {
 	// before are refused. stopped, once the daemon stops, none is started.
 	closed  map[string]bool
 	stopped bool
-	path    string      // host.json, "" before load
-	save    *time.Timer // a save due
+	path    string                     // host.json, "" before load
+	save    *time.Timer                // a save due
+	write   func(string, []byte) error // fsutil.Write, unless a test's
 }
+
+// hostEpochShift is where a seq's high half, its run's number, starts.
+const hostEpochShift = 32
 
 // hostFile is host.json.
 type hostFile struct {
@@ -130,29 +141,38 @@ func (hub *hostHub) load(dir string, keep func(id string) bool) error {
 			drafts[id] = &protocol.HostDraft{Text: dr.Text, ClientId: dr.ClientID, At: timestamppb.New(dr.At)}
 		}
 	}
+	hub.saving.Lock()
+	defer hub.saving.Unlock()
+	hub.seq.Store((f.Epoch + 1) << hostEpochShift)
 	hub.mu.Lock()
-	defer hub.mu.Unlock()
 	hub.path = path
-	hub.epoch = (f.Epoch + 1) << 32
-	hub.n = 0
 	hub.drafts = drafts
-	return hub.saveLocked()
+	out := hub.fileLocked()
+	hub.mu.Unlock()
+	return hub.writeFile(path, out)
 }
 
-// saveLocked writes host.json now.
-func (hub *hostHub) saveLocked() error {
-	if hub.path == "" {
-		return nil
-	}
-	f := hostFile{Epoch: hub.epoch >> 32, Drafts: map[string]hostDraft{}}
+// fileLocked is host.json as it is to be written now.
+func (hub *hostHub) fileLocked() hostFile {
+	f := hostFile{Epoch: hub.seq.Load() >> hostEpochShift, Drafts: make(map[string]hostDraft, len(hub.drafts))}
 	for id, dr := range hub.drafts {
 		f.Drafts[id] = hostDraft{Text: dr.GetText(), ClientID: dr.GetClientId(), At: dr.GetAt().AsTime()}
 	}
+	return f
+}
+
+// writeFile writes f as host.json at path. The caller holds saving since
+// before it took f, so that an older f is never written over a newer.
+func (hub *hostHub) writeFile(path string, f hostFile) error {
 	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
-	return fsutil.Write(hub.path, data)
+	write := hub.write
+	if write == nil {
+		write = fsutil.Write
+	}
+	return write(path, data)
 }
 
 // setDraft keeps the draft of h's session, saved soon: while h is its
@@ -265,47 +285,33 @@ func (hub *hostHub) saveSoonLocked(log func(error)) {
 		return
 	}
 	hub.save = time.AfterFunc(hostSaveDelay, func() {
-		hub.mu.Lock()
-		defer hub.mu.Unlock()
-		hub.save = nil
-		if err := hub.saveLocked(); err != nil {
+		if err := hub.flush(); err != nil {
 			log(err)
 		}
 	})
 }
 
-// flush writes a save that is due now.
+// flush writes a save that is due now, once one under way is through.
 func (hub *hostHub) flush() error {
+	hub.saving.Lock()
+	defer hub.saving.Unlock()
 	hub.mu.Lock()
-	defer hub.mu.Unlock()
 	if hub.save == nil {
+		hub.mu.Unlock()
 		return nil
 	}
 	hub.save.Stop()
-	hub.save = nil
-	return hub.saveLocked()
+	hub.save = nil // what changes from here on is due another
+	path, f := hub.path, hub.fileLocked()
+	hub.mu.Unlock()
+	return hub.writeFile(path, f)
 }
 
 // next numbers an event. Seqs grow across all of this daemon's hosts.
-func (hub *hostHub) next() uint64 {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	if hub.epoch == 0 {
-		hub.epoch = 1 << 32 // never loaded, as in a test
-	}
-	hub.n++
-	return hub.epoch | hub.n
-}
+func (hub *hostHub) next() uint64 { return hub.seq.Add(1) }
 
-// now is the seq of the last event numbered, the epoch for none.
-func (hub *hostHub) now() (seq, epoch uint64) {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	if hub.epoch == 0 {
-		hub.epoch = 1 << 32
-	}
-	return hub.epoch | hub.n, hub.epoch
-}
+// epoch is the first seq of this run.
+func (hub *hostHub) epoch() uint64 { return hub.seq.Load() >> hostEpochShift << hostEpochShift }
 
 // host is session s's host, started for it if it has none, and what lets
 // it go: a host held so does not stop as its last subscriber's linger
@@ -351,9 +357,6 @@ func (d *Daemon) newHostLocked(s *session.Session) *sessionHost {
 	if hub.hosts == nil {
 		hub.hosts = map[string]*sessionHost{}
 	}
-	if hub.epoch == 0 {
-		hub.epoch = 1 << 32
-	}
 	// The host outlives the request that started it: the daemon's run
 	// bounds it.
 	base := d.ctx
@@ -361,10 +364,11 @@ func (d *Daemon) newHostLocked(s *session.Session) *sessionHost {
 		base = context.Background() // a daemon not run, as in a test
 	}
 	alive, stop := context.WithCancel(base)
+	seq := hub.seq.Load()
 	h := &sessionHost{
 		d: d, id: s.ID(), s: s, alive: alive, stop: stop,
-		state:    &protocol.HostState{Seq: hub.epoch | hub.n, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
-		floor:    hub.epoch | hub.n,
+		state:    &protocol.HostState{Seq: seq, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
+		floor:    seq,
 		subs:     map[*hostSub]struct{}{},
 		clients:  map[string]*hostClient{},
 		known:    map[string]*hostKnown{},
@@ -633,8 +637,7 @@ func (h *sessionHost) subscribeWith(req *protocol.SubscribeSession, origin strin
 		onSubscribe(sub)
 	}
 	h.clearReturnedLocked(sub.client)
-	_, epoch := h.d.hosts.now()
-	first := &protocol.HostSubscribed{Epoch: epoch}
+	first := &protocol.HostSubscribed{Epoch: h.d.hosts.epoch()}
 	if last := req.GetLastSeenSeq(); last != 0 && last >= h.floor && last <= h.state.GetSeq() {
 		first.Replay = h.afterLocked(last)
 	} else {
@@ -912,9 +915,8 @@ func (h *sessionHost) pending(sub *hostSub) ([]*protocol.HostEvent, *protocol.Ho
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if sub.cursor < h.floor {
-		_, epoch := h.d.hosts.now()
 		sub.cursor = h.state.GetSeq()
-		return nil, &protocol.HostSubscribed{State: h.stateLocked(), Epoch: epoch}
+		return nil, &protocol.HostSubscribed{State: h.stateLocked(), Epoch: h.d.hosts.epoch()}
 	}
 	i := sort.Search(len(h.ring), func(i int) bool { return h.ring[i].GetSeq() > sub.cursor })
 	events := slices.Clone(h.ring[i:])

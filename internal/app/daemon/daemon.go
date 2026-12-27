@@ -312,6 +312,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		hookBinary: hookProgram,
 	}
 	d.cfgSnap.Store(snap)
+	d.hosts.seq.Store(1 << hostEpochShift) // until Run loads the last run's
 	d.kinds = deviceKinds(snap, d.sandboxDenyLoopbackPort)
 	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)

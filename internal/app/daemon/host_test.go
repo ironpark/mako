@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // hostFollower is a front-end following a session's host: each state it
@@ -457,6 +458,75 @@ func TestSessionHostReplay(t *testing.T) {
 	_, first, err := h.subscribe(&protocol.SubscribeSession{ClientId: "c", LastSeenSeq: start + 1}, "")
 	if err != nil || first.GetState() == nil {
 		t.Fatalf("behind the ring: %v %v", first, err)
+	}
+}
+
+// Drafts and events go on while host.json is written, a stop waits for the
+// write under way, and what is saved last is the last draft.
+func TestSessionHostDoesNotWaitForTheDisk(t *testing.T) {
+	d := New(&config.Config{NodeID: "n"}, nil)
+	hub, dir := &d.hosts, t.TempDir()
+	if err := hub.load(dir, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	h := &sessionHost{d: d, id: "s", state: &protocol.HostState{}}
+	hub.hosts = map[string]*sessionHost{"s": h}
+	draft := func(text string) {
+		if _, err := h.setDraft(&protocol.HostOrigin{ClientId: "c"}, text); err != nil {
+			t.Error(err)
+		}
+	}
+	writing, disk := make(chan struct{}, 2), make(chan struct{})
+	var written atomic.Int32
+	hub.write = func(path string, data []byte) error {
+		writing <- struct{}{}
+		<-disk
+		defer written.Add(1)
+		return fsutil.Write(path, data)
+	}
+	flush := func(least int32) <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := hub.flush(); err != nil {
+				t.Error(err)
+			}
+			if n := written.Load(); n < least {
+				t.Errorf("flushed after %d writes, want %d", n, least)
+			}
+		}()
+		return done
+	}
+
+	draft("one")
+	first := flush(1)
+	<-writing
+	stop := flush(1) // nothing more is due, but the write is not through
+	typed := make(chan struct{})
+	go func() {
+		defer close(typed)
+		draft("two")
+	}()
+	select {
+	case <-typed:
+	case <-time.After(10 * time.Second):
+		t.Error("a draft waits for the disk")
+	}
+	close(disk)
+	<-typed
+	<-first
+	<-stop
+	<-flush(2)
+
+	var next hostHub
+	if err := next.load(dir, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if got := next.drafts["s"].GetText(); got != "two" {
+		t.Fatalf("the draft saved is %q", got)
+	}
+	if next.epoch() <= hub.next() {
+		t.Fatalf("the next run's seqs start at %d, not after this one's", next.epoch())
 	}
 }
 
