@@ -2,7 +2,11 @@ package metaprompt
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
@@ -74,6 +78,36 @@ func FuzzParseAndCompileMetaPrompt(f *testing.F) {
 			if allOptional {
 				_, _ = m.Expand(context.Background(), "", map[string]string{"agent": "claude"})
 			}
+		}
+	})
+}
+
+func FuzzReadSandboxedFileCut(f *testing.F) {
+	for _, s := range []string{"", "plain", "가나다", "a🙂b", "\xea\xb0", "ok\xff\xfe", "é"} {
+		for n := range 5 {
+			f.Add([]byte(s), n+1)
+		}
+	}
+	root := f.TempDir()
+	f.Fuzz(func(t *testing.T, data []byte, maxBytes int) {
+		if maxBytes <= 0 || maxBytes > MaxFSReadBytes {
+			return
+		}
+		if err := os.WriteFile(filepath.Join(root, "f"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadSandboxedFile(root, "f", maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(data), got) || len(got) > maxBytes {
+			t.Fatalf("read %q of %q, at most %d bytes", got, data, maxBytes)
+		}
+		if whole := min(len(data), maxBytes); len(got) != whole && (len(data) <= maxBytes || len(got) <= whole-utf8.UTFMax) {
+			t.Fatalf("read %d bytes of %d, at most %d", len(got), len(data), maxBytes)
+		}
+		if utf8.Valid(data) && !utf8.ValidString(got) {
+			t.Fatalf("cut %q within a character: %q", data, got)
 		}
 	})
 }

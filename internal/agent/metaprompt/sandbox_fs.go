@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/dev/codesearch"
 )
@@ -47,7 +48,8 @@ var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 // few seconds' work.
 var maxFSGlobEntries = 500_000
 
-// ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root.
+// ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root,
+// less a character that a longer file has across the end of them.
 // It rejects empty paths, absolute paths, NUL bytes, parent traversal, .git
 // paths, symlinks escaping root or targeting .git, and non-regular files
 // (directories, FIFOs, devices, sockets), using a rooted non-blocking open and
@@ -119,11 +121,27 @@ func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 		return "", fmt.Errorf("path %q changed while opening", displayRel)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)))
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
 	if err != nil {
 		return "", sanitizePathError(displayRel, err)
 	}
+	if len(data) > maxBytes {
+		data = trimPartialRune(data[:maxBytes])
+	}
 	return string(data), nil
+}
+
+// trimPartialRune is b without the UTF-8 character it ends in the middle of.
+func trimPartialRune(b []byte) []byte {
+	for i := len(b) - 1; i >= max(0, len(b)-utf8.UTFMax); i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // GlobSandboxed finds regular files inside root matching pattern (supporting *,
