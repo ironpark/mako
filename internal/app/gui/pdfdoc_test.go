@@ -271,3 +271,61 @@ func TestPDFKeepsZoomWheel(t *testing.T) {
 		t.Fatal("the wheel off the pages is kept")
 	}
 }
+
+// Replacing a preview tab keeps the file for another layout that still has it.
+func TestPDFPreviewReplaceKeepsFileOfAnotherLayout(t *testing.T) {
+	m, p, id, path := docAppNamed(t, "prevA.pdf", string(testPDF(1)))
+	probeUntil(t, p, "the page", func() bool { return pages(m, id) == 1 })
+	m.updateDoc(id, func(d *docInfo) { d.Preview = true })
+	other := newLayout()
+	other.groups()[0].Tabs = []string{id}
+	m.ws.layouts["other"] = other
+
+	otherPath := strings.TrimSuffix(path, "prevA.pdf") + "prevB.pdf"
+	if err := os.WriteFile(otherPath, testPDF(2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	node := signal.Peek(m.sessions.Conn).Self.GetId()
+	m.previewFile(fileItem{Node: node, Path: otherPath, Name: "prevB.pdf"})
+	if pages(m, id) != 1 {
+		t.Fatal("preview replacement forgot a file another layout shows")
+	}
+	p.Frame()
+}
+
+// ZoomsOnWheel keeps tracking the PDF across auto-reloads so leaving clears it.
+func TestPDFZoomWheelSurvivesReload(t *testing.T) {
+	withSpaceWheel(t, true)
+	var z blockview.WheelZoom
+	m, host, id, path := docAppNamed(t, "reloadwheel.pdf", string(testPDF(1)))
+	probeUntil(t, host, "the page", func() bool { return pages(m, id) == 1 })
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(blockview.WheelZoomKey, &z, docViewIn(m, "reloadwheel", id, takesKeys))
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Frame()
+	p.Frame()
+	p.Move(ggui.Pt(200, 200))
+	p.Frame()
+	if !z.Zooms() {
+		t.Fatal("expected WheelZoom active over PDF pages")
+	}
+	writeLater(t, path, testPDF(2), 2*time.Second)
+	probeUntil(t, host, "the reloaded pages", func() bool { return pages(m, id) == 2 })
+	p.Frame()
+	p.Move(ggui.Pt(200, 5))
+	p.Frame()
+	if z.Zooms() {
+		t.Fatal("WheelZoom stayed stuck after auto-reload and pointer exit")
+	}
+}
+
+// A PDF whose MediaBox overflows to non-finite dimensions is refused rather
+// than blanking the view with NaN zoom.
+func TestPDFRejectsNaNMediaBox(t *testing.T) {
+	huge := strings.Repeat("9", 60) + ".0"
+	bad := bytes.Replace(testPDF(1), []byte("612 792"), []byte(huge+" "+huge), 1)
+	if _, err := openPDF(bad); err == nil {
+		t.Fatal("expected non-finite MediaBox PDF to fail openPDF")
+	}
+}

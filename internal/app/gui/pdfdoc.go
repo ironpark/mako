@@ -110,7 +110,15 @@ func openPDF(data []byte) (ggpdf.Document, error) {
 	case n > maxPDFPages:
 		err = errPDFPages
 	default:
-		return ggpdf.Sized(doc), nil
+		sized := ggpdf.Sized(doc)
+		for i := range n {
+			sz, serr := sized.PageSize(i)
+			if serr != nil || math.IsNaN(sz.W) || math.IsInf(sz.W, 0) || math.IsNaN(sz.H) || math.IsInf(sz.H, 0) || sz.W <= 0 || sz.H <= 0 {
+				sized.Close()
+				return nil, errPDFOpen
+			}
+		}
+		return sized, nil
 	}
 	doc.Close()
 	return nil, err
@@ -236,11 +244,18 @@ func (m *model) pdfRetry(id string) ggui.Widget {
 	return ui.Button(T("Retry"), func(ggui.UI) { m.retryPDF(id) }).Outline()
 }
 
+// pdfWheelKey identifies a PDF tab in a window for WheelZoom, surviving
+// auto-reloads that replace pdfview.View.
+type pdfWheelKey struct {
+	doc   *document
+	owner string
+}
+
 // pdfPages is the pages of a PDF in the window owner, which keep the wheel
 // with ⌘ or Ctrl held to zoom by.
 func pdfPages(doc *document, owner string) ggui.Widget {
 	view := doc.pdf.view(owner)
-	return blockview.ZoomsOnWheel(view, view.Pages())
+	return blockview.ZoomsOnWheel(pdfWheelKey{doc: doc, owner: owner}, view.Pages())
 }
 
 // pdfPane is a PDF's tab in the window owner: the line with its size, page

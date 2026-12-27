@@ -209,7 +209,7 @@ func (m *model) previewFile(it fileItem) {
 	m.updateDoc(id, func(d *docInfo) { d.Preview = true })
 	if old != "" && old != id {
 		m.replaceTab(old, id)
-		m.forgetDoc(old)
+		m.forgetUnusedDoc(old)
 	}
 	m.showTab(id)
 }
@@ -419,6 +419,11 @@ func (m *model) askCloseDoc(id string) {
 // space's window may, forgets its text.
 func (m *model) closeDoc(id string) {
 	m.closeTab(id)
+	m.forgetUnusedDoc(id)
+}
+
+// forgetUnusedDoc forgets id once no layout holds its tab.
+func (m *model) forgetUnusedDoc(id string) {
 	if !slices.Contains(m.allTabs(), id) {
 		m.forgetDoc(id)
 	}
