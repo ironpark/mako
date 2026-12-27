@@ -747,12 +747,12 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 
 	// Round 1: Node A (owner of sshSess) merges Node B's state -> strips &
 	// tombstones opaque Names/Looks/PinnedSessions + re-stamps layouts with T2 > T1b.
-	if !nodeA.merge(nodeB.shared()) {
+	if changed, err := nodeA.merge(nodeB.shared()); err != nil || !changed {
 		t.Fatal("nodeA.merge(nodeB) returned changed=false, want true")
 	}
 	// Round 2: Node B (isSSHSession == nil) merges Node A's state -> accepts
 	// tombstones & clean layouts and deletes ssh-keyed entries!
-	if !nodeB.merge(nodeA.shared()) {
+	if changed, err := nodeB.merge(nodeA.shared()); err != nil || !changed {
 		t.Fatal("nodeB.merge(nodeA) returned changed=false, want true")
 	}
 	for label, ws := range map[string]*protocol.Workspace{"nodeA": nodeA.shared(), "nodeB": nodeB.shared()} {
@@ -782,10 +782,10 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 		t.Fatalf("upgraded 2-node digests diverged after convergence: A=%x B=%x", digestA, digestB)
 	}
 	// Re-merging in either direction MUST be a no-op (ZERO sync storm, ZERO zombie resurrection).
-	if nodeA.merge(nodeB.shared()) {
+	if changed, err := nodeA.merge(nodeB.shared()); err != nil || changed {
 		t.Fatal("sync storm: nodeA changed on redundant merge after convergence")
 	}
-	if nodeB.merge(nodeA.shared()) {
+	if changed, err := nodeB.merge(nodeA.shared()); err != nil || changed {
 		t.Fatal("sync storm: nodeB changed on redundant merge after convergence")
 	}
 
@@ -808,7 +808,7 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 	unpatchedClock := crdt.NewClock("old-peer", true)
 	now := physNow()
 	workspace.Observe(unpatchedState, unpatchedClock, now)
-	if !nodeClean.merge(&protocol.Workspace{State: unpatchedState, Digest: workspace.Digest(unpatchedState)}) {
+	if changed, err := nodeClean.merge(&protocol.Workspace{State: unpatchedState, Digest: workspace.Digest(unpatchedState)}); err != nil || !changed {
 		t.Fatal("nodeClean.merge(unpatched) returned changed=false, want true")
 	}
 	if !workspace.Merge(unpatchedState, nodeClean.shared().GetState(), unpatchedClock, now) {
@@ -817,7 +817,7 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 	if !bytes.Equal(nodeClean.currentDigest(), workspace.Digest(unpatchedState)) {
 		t.Fatalf("unpatched peer digest diverged: clean=%x unpatched=%x", nodeClean.currentDigest(), workspace.Digest(unpatchedState))
 	}
-	if nodeClean.merge(&protocol.Workspace{State: unpatchedState, Digest: workspace.Digest(unpatchedState)}) {
+	if changed, err := nodeClean.merge(&protocol.Workspace{State: unpatchedState, Digest: workspace.Digest(unpatchedState)}); err != nil || changed {
 		t.Fatal("sync storm: nodeClean changed on redundant merge with unpatched peer")
 	}
 	if workspace.Merge(unpatchedState, nodeClean.shared().GetState(), unpatchedClock, now) {

@@ -493,9 +493,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	cfg := d.config()
-	d.workspace.load(dir, cfg.NodeID)
+	if err := d.keptLoaded(d.workspace.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
 	d.pluginConfigSync.load(dir, cfg.NodeID)
-	d.agentSync.load(dir, cfg.NodeID)
+	if err := d.keptLoaded(d.agentSync.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
 	d.layouts.load(dir)
 	d.projects.load(dir)
 	d.syncWorkspaceProjects()

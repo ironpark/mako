@@ -424,7 +424,7 @@ func TestAgentSyncMetaPromptsValidationAndRejection(t *testing.T) {
 			"clean.md":          {Value: validV2, Clock: clk},
 		},
 	}
-	if _, changed := d.agentSync.merge(d.config().NodeID, st); !changed {
+	if _, changed, err := d.agentSync.merge(d.config().NodeID, st); err != nil || !changed {
 		t.Fatal("expected merge to report changed")
 	}
 	d.applyAgentConfigSync()
@@ -897,6 +897,31 @@ func TestAgentConfigSyncLoadPurgesLegacyTag4(t *testing.T) {
 	}
 }
 
+// TestAgentConfigSyncLoadKeepsWhatItCannotRead: a state file that cannot be
+// read stops the load, and a damaged one is moved aside, not saved over.
+func TestAgentConfigSyncLoadKeepsWhatItCannotRead(t *testing.T) {
+	unreadable := t.TempDir()
+	if err := os.Mkdir(filepath.Join(unreadable, "agent-sync.pb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var a agentConfigSync
+	if _, err := a.load(unreadable, "self"); err == nil {
+		t.Fatal("a state that cannot be read was taken for empty")
+	}
+
+	dir, damaged := t.TempDir(), []byte{0xff, 0xff, 0xff}
+	if err := os.WriteFile(filepath.Join(dir, "agent-sync.pb"), damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aside, err := a.load(dir, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(aside); err != nil || !bytes.Equal(got, damaged) {
+		t.Fatalf("kept aside at %q: %x, %v", aside, got, err)
+	}
+}
+
 // TestAgentConfigSyncFreshNodeYieldsToMesh: a node that never joined a peer
 // counts its stamps, so that what it captured on its own loses to the
 // mesh's settings once it joins, however much later in real time it was
@@ -927,7 +952,7 @@ func TestAgentConfigSyncFreshNodeYieldsToMesh(t *testing.T) {
 	mesh := &protocol.AgentSyncState{MetaPrompts: map[string]*protocol.BytesReg{
 		"review.md": {Value: meshContent, Clock: syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 3_600_000, NodeID: "old-node"})},
 	}}
-	if _, changed := d.agentSync.merge(node, mesh); !changed {
+	if _, changed, err := d.agentSync.merge(node, mesh); err != nil || !changed {
 		t.Fatal("merging the mesh changed nothing")
 	}
 	d.applyAgentConfigSync()
@@ -1057,7 +1082,7 @@ func TestConfigSyncCompactedNodeSettles(t *testing.T) {
 		"live.md": {Value: []byte("x"), Clock: live},
 		"gone.md": {Deleted: true, Clock: expired},
 	}}
-	if _, changed := a.merge("self", peer); changed || !bytes.Equal(before, a.currentDigest()) {
+	if _, changed, err := a.merge("self", peer); err != nil || changed || !bytes.Equal(before, a.currentDigest()) {
 		t.Fatalf("merging an expired tombstone changed the state (changed=%v)", changed)
 	}
 
@@ -1070,7 +1095,7 @@ func TestConfigSyncCompactedNodeSettles(t *testing.T) {
 		PinnedSessions: map[string]*protocol.ElementMeta{"s": {AddedAt: syncstate.FromHLC(crdt.HLC{WallTime: 1, NodeID: "peer"}), RemovedAt: expired}},
 		Layouts:        map[string]*protocol.LayoutEntry{"x|y": {Deleted: true, Clock: expired}},
 	}
-	if w.merge(&protocol.Workspace{State: stale}) || !bytes.Equal(wbefore, w.currentDigest()) {
+	if changed, err := w.merge(&protocol.Workspace{State: stale}); err != nil || changed || !bytes.Equal(wbefore, w.currentDigest()) {
 		t.Fatal("merging expired workspace tombstones changed the state")
 	}
 }

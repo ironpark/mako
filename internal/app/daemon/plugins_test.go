@@ -492,7 +492,7 @@ func setTestWorkspaceSpaceAndProjects(t *testing.T, d *Daemon, dirA, dirB string
 			},
 		},
 	}
-	if !d.workspace.edit(delta) {
+	if changed, err := d.workspace.edit(delta); err != nil || !changed {
 		t.Fatal("workspace edit had no effect")
 	}
 	d.syncWorkspaceProjects()
@@ -1211,7 +1211,7 @@ func TestResolvePluginScopeFolder(t *testing.T) {
 			},
 		},
 	}
-	if !d.workspace.edit(remoteDelta) {
+	if changed, err := d.workspace.edit(remoteDelta); err != nil || !changed {
 		t.Fatal("remote workspace edit had no effect")
 	}
 

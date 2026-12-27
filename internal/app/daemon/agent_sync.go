@@ -107,23 +107,33 @@ func (a *agentConfigSync) clearConflictLocked(name string) bool {
 	return true
 }
 
-func (a *agentConfigSync) load(dir, nodeID string) {
-	a.mu.Lock()
-	a.dir = dir
-	a.path = filepath.Join(dir, "agent-sync.pb")
+// load reads the state kept in dir, for the node nodeID. A file that cannot
+// be read is an error, and a damaged one is moved aside, to the path
+// returned (loadKept).
+func (a *agentConfigSync) load(dir, nodeID string) (aside string, err error) {
+	path := filepath.Join(dir, "agent-sync.pb")
 	st := &protocol.AgentSyncState{}
 	changed := false
-	if data, err := os.ReadFile(a.path); err == nil {
-		if proto.Unmarshal(data, st) != nil {
-			st = &protocol.AgentSyncState{}
-		} else if len(st.ProtoReflect().GetUnknown()) > 0 {
+	aside, err = loadKept(path, func(data []byte) error {
+		kept := &protocol.AgentSyncState{}
+		if err := proto.Unmarshal(data, kept); err != nil {
+			return err
+		}
+		st = kept
+		if len(st.ProtoReflect().GetUnknown()) > 0 {
 			// Purge unknown fields (e.g. legacy tag-4 v1 templates from
 			// revisions 47–78) so they are removed from disk and cannot skew
 			// DigestAgentConfig.
 			st.ProtoReflect().SetUnknown(nil)
 			changed = true
 		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
+	a.mu.Lock()
+	a.dir, a.path = dir, path
 	now := physNow()
 	a.state, a.clock = st, nil
 	a.ensureLocked(nodeID, now)
@@ -133,8 +143,9 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 	a.digest = syncstate.DigestAgentConfig(st)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		err = a.save()
 	}
+	return aside, err
 }
 
 // ensureLocked makes sure there is a state, and a clock for node that
@@ -161,7 +172,9 @@ func (a *agentConfigSync) settleLocked(now int64) bool {
 	return true
 }
 
-func (a *agentConfigSync) save() {
+// save writes the state down. One that could not be is held all the same,
+// and goes with the next change.
+func (a *agentConfigSync) save() error {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
 	a.mu.Lock()
@@ -172,16 +185,16 @@ func (a *agentConfigSync) save() {
 	}
 	a.mu.Unlock()
 	if path == "" || snap == nil {
-		return
+		return nil
 	}
 	data, err := proto.Marshal(snap)
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
+		return err
 	}
-	_ = fsutil.Write(path, data)
+	return fsutil.Write(path, data)
 }
 
 func (a *agentConfigSync) snapshot() (*protocol.AgentSyncState, []byte) {
@@ -201,8 +214,9 @@ func (a *agentConfigSync) currentDigest() []byte {
 
 // merge merges a peer's state into this node's, for the node node, and
 // reports whether it changed; the clock times its stamps from then on, as
-// pluginConfigSync.merge does.
-func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool) {
+// pluginConfigSync.merge does. An error is the merged state's not being
+// written down; it is held all the same.
+func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool, err error) {
 	a.mu.Lock()
 	now := physNow()
 	a.ensureLocked(node, now)
@@ -214,9 +228,22 @@ func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (m
 	merged = proto.CloneOf(a.state)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		err = a.save()
 	}
-	return merged, changed
+	return merged, changed, err
+}
+
+// mergeAgentConfig merges a peer's agent config into this node's, applies
+// what changed, and returns the state held after.
+func (d *Daemon) mergeAgentConfig(remote *protocol.AgentSyncState) *protocol.AgentSyncState {
+	merged, changed, err := d.agentSync.merge(d.config().NodeID, remote)
+	if err != nil {
+		d.log.Warn("synced agent config not saved", "err", err)
+	}
+	if changed {
+		d.applyAgentConfigSync()
+	}
+	return merged
 }
 
 func (d *Daemon) syncsAgents() bool {
@@ -495,7 +522,9 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	changed := a.settleLocked(now)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		if err := a.save(); err != nil {
+			d.log.Warn("agent config sync state not saved", "err", err)
+		}
 	}
 	if conflictsChanged {
 		d.changes.fire(true, false)
@@ -1003,9 +1032,7 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 	if !supportsMetaPrompts {
 		remoteState = stripMetaPrompts(remoteState)
 	}
-	if _, changed := d.agentSync.merge(d.config().NodeID, remoteState); changed {
-		d.applyAgentConfigSync()
-	}
+	d.mergeAgentConfig(remoteState)
 	return true
 }
 
@@ -1023,10 +1050,7 @@ func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.St
 	if !supportsMetaPrompts {
 		incoming = stripMetaPrompts(incoming)
 	}
-	merged, changed := d.agentSync.merge(d.config().NodeID, incoming)
-	if changed {
-		d.applyAgentConfigSync()
-	}
+	merged := d.mergeAgentConfig(incoming)
 	if !supportsMetaPrompts {
 		merged = stripMetaPrompts(merged)
 	}

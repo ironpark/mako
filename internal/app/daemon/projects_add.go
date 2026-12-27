@@ -232,7 +232,11 @@ func (d *Daemon) registerWorkspaceProject(absPath, customName, owner, remote, sp
 		return agentProjectAddResult{}, err
 	}
 	if plan.Delta != nil {
-		if d.workspace.edit(plan.Delta) {
+		changed, err := d.workspace.edit(plan.Delta)
+		if err != nil {
+			return agentProjectAddResult{}, err
+		}
+		if changed {
 			d.workspaceChanged()
 		}
 	}
