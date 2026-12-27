@@ -705,7 +705,8 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 				if p == "" {
 					continue
 				}
-				if idx, dup := byPath[p]; dup {
+				wire := gitref.WirePath(p)
+				if idx, dup := byPath[wire]; dup {
 					cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
 					if !ok {
 						continue
@@ -720,7 +721,7 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 							}
 							dropped[idx] = true
 						} else {
-							f := &protocol.GitFile{Path: p, Status: protocol.GitModified}
+							f := &protocol.GitFile{Path: wire, Status: protocol.GitModified}
 							if !eligible || Binary(old) || Binary(cur) {
 								f.Binary = true
 							} else {
@@ -738,8 +739,8 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 					// with search eligibility so Branch status and search agree.
 					continue
 				}
-				f := &protocol.GitFile{Path: p, Status: protocol.GitAdded, Added: int64(added)}
-				byPath[p] = len(files)
+				f := &protocol.GitFile{Path: wire, Status: protocol.GitAdded, Added: int64(added)}
+				byPath[wire] = len(files)
 				files = append(files, f)
 			}
 			if len(dropped) > 0 {
@@ -810,7 +811,8 @@ func readEligibleUntrackedInRoot(r *os.Root, p string) (content string, eligible
 	return string(b), true, true
 }
 
-// BaseDiff is one file's changes since the work tree left base.
+// BaseDiff is one file's changes since the work tree left base, its paths as
+// the disk has them.
 func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, error) {
 	if err := cmp.Or(inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
@@ -825,7 +827,7 @@ func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, 
 	}
 	old := blob(ctx, top, mb, cmp.Or(from, p))
 	cur, _ := diskContent(top, p)
-	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeBranch}
+	out := &protocol.Diff{Path: gitref.WirePath(p), DiffScope: protocol.DiffScopeBranch}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

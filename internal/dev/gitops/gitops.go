@@ -51,12 +51,12 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.GitChanges{Root: wt.Filesystem.Root(), Branch: branch(repo)}
+	out := &protocol.GitChanges{Root: wt.Filesystem.Root(), Branch: gitref.ValidText(branch(repo))}
 	st, track, heads, err := status(ctx, wt, out.GetRoot())
 	if err != nil {
 		return nil, err
 	}
-	out.Upstream, out.Ahead, out.Behind = track.upstream, int64(track.ahead), int64(track.behind)
+	out.Upstream, out.Ahead, out.Behind = gitref.ValidText(track.upstream), int64(track.ahead), int64(track.behind)
 	remote := "origin"
 	if r, _, ok := strings.Cut(out.Upstream, "/"); ok && r != "" {
 		remote = r
@@ -64,7 +64,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	out.DefaultBranch = RemoteDefaultBranch(out.GetRoot(), remote)
 	if refs, err := repo.Branches(); err == nil {
 		_ = refs.ForEach(func(r *plumbing.Reference) error {
-			out.Branches = append(out.Branches, r.Name().Short())
+			out.Branches = append(out.Branches, gitref.ValidText(r.Name().Short()))
 			return nil
 		})
 		slices.Sort(out.Branches)
@@ -72,7 +72,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if refs, err := repo.References(); err == nil {
 		_ = refs.ForEach(func(r *plumbing.Reference) error {
 			if r.Name().IsRemote() && !strings.HasSuffix(r.Name().String(), "/HEAD") {
-				out.RemoteBranches = append(out.RemoteBranches, r.Name().Short())
+				out.RemoteBranches = append(out.RemoteBranches, gitref.ValidText(r.Name().Short()))
 			}
 			return nil
 		})
@@ -94,17 +94,17 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 		if !ok {
 			continue
 		}
-		full := filepath.Join(out.GetRoot(), filepath.FromSlash(f.GetPath()))
+		full := filepath.Join(out.GetRoot(), filepath.FromSlash(p))
 		info, err := os.Lstat(full) // a link is a file of its own, whatever it points to
 		curOK := err == nil && !info.IsDir()
 		if f.GetStatus() == protocol.GitAdded && !curOK {
 			continue // added to the index and gone from the disk: nothing to show
 		}
-		if unmerged[f.GetPath()] {
+		if unmerged[p] {
 			f.Status = protocol.GitConflicted
 		}
 		head, asGit := heads[p] // none from go-git, nor for a conflict
-		key := countKey{path: f.GetPath(), head: head, cur: curOK}
+		key := countKey{path: p, head: head, cur: curOK}
 		if curOK {
 			key.size, key.mod = info.Size(), info.ModTime().UnixNano()
 		}
@@ -113,12 +113,13 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 			if !treeRead {
 				tree, treeRead = headTree(repo), true
 			}
-			c = countFile(tree, cmp.Or(f.GetFrom(), f.GetPath()), out.GetRoot(), f.GetPath())
+			c = countFile(tree, cmp.Or(f.GetFrom(), p), out.GetRoot(), p)
 			if asGit {
 				known.put(key, c)
 			}
 		}
 		f.Binary, f.Added, f.Removed = c.binary, int64(c.added), int64(c.removed)
+		f.Path, f.From = gitref.WirePath(p), gitref.WirePath(f.GetFrom())
 		out.Files = append(out.Files, f)
 	}
 	counts.keep(out.GetRoot(), known)
@@ -294,7 +295,8 @@ func parsePorcelain(out []byte) (git.Status, tracking, map[string]string) {
 	return st, t, heads
 }
 
-// change reads a file's status codes as one change, or reports none.
+// change reads a file's status codes as one change, its paths as the disk has
+// them, or reports none.
 func change(p string, fs *git.FileStatus) (*protocol.GitFile, bool) {
 	f := &protocol.GitFile{Path: p}
 	switch {
@@ -444,7 +446,7 @@ func lineCount(s string) int {
 }
 
 // Diff is one file's changes against HEAD as unified diff hunks. from is
-// the path HEAD has it at, for a rename, or "".
+// the path HEAD has it at, for a rename, or ""; both as the disk has them.
 func Diff(root, p, from string) (*protocol.Diff, error) {
 	if err := cmp.Or(inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
@@ -455,7 +457,7 @@ func Diff(root, p, from string) (*protocol.Diff, error) {
 	}
 	old, _ := headContent(headTree(repo), cmp.Or(from, p))
 	cur, _ := diskContent(root, p)
-	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeUncommitted}
+	out := &protocol.Diff{Path: gitref.WirePath(p), DiffScope: protocol.DiffScopeUncommitted}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

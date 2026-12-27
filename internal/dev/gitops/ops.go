@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -736,7 +737,7 @@ func stashes(ctx context.Context, root string) []*protocol.GitStash {
 			continue
 		}
 		at, _ := strconv.ParseInt(f[1], 10, 64)
-		list = append(list, &protocol.GitStash{Index: i, Message: f[2], Time: protocol.Time(time.Unix(at, 0))})
+		list = append(list, &protocol.GitStash{Index: i, Message: gitref.ValidText(f[2]), Time: protocol.Time(time.Unix(at, 0))})
 	}
 	return list
 }

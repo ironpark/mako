@@ -29,8 +29,10 @@ type diffLine struct {
 	old, cur int
 }
 
+// proto is l as a message holds it, what is not UTF-8 of it replaced: it is to
+// be shown, and what it changes is taken from the texts themselves.
 func (l diffLine) proto() *protocol.DiffLine {
-	return &protocol.DiffLine{Op: string(l.op), Text: strings.TrimSuffix(l.text, "\n"), Old: int64(l.old), New: int64(l.cur)}
+	return &protocol.DiffLine{Op: string(l.op), Text: ValidText(strings.TrimSuffix(l.text, "\n")), Old: int64(l.old), New: int64(l.cur)}
 }
 
 func diffLines(src, dst string) []diffmatchpatch.Diff {
