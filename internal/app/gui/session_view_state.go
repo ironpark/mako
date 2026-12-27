@@ -989,13 +989,19 @@ func (s *sessionViewState) setChatMode(id string, chat bool) {
 	})
 }
 
-// cachedImage returns the cached image state for key, or starts read once.
+// cachedImage returns the cached image state for key, starting read the first
+// time, and again for one that could not be read (see retryDue).
 func (s *sessionViewState) cachedImage(key string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
-	if img, ok := s.chatImages.get(key); ok {
+	c := s.chatImages
+	img, ok := c.get(key)
+	if !ok {
+		img = c.add(key)
+	} else if e := c.keys[key]; e.retryDue(c.now()) {
+		e.reading = true
+	} else {
 		return img
 	}
-	img := s.chatImages.add(key)
-	read(func(d decodedImage, err error) { s.chatImages.set(key, img, asMDImage(d, err)) })
+	read(func(d decodedImage, err error) { c.done(key, img, d, err) })
 	return img
 }
 

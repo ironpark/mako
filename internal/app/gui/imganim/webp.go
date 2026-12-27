@@ -229,12 +229,17 @@ func decodeWebPFirstFrame(data []byte, maxFramePixels int) (image.Image, error) 
 	if !animated {
 		return decodeStillWebP(data, maxFramePixels)
 	}
-	fc := parsed.frames[0]
+	return parsed.firstFrame()
+}
+
+// firstFrame decodes the first frame alone, on the canvas.
+func (p parsedWebPAnim) firstFrame() (image.Image, error) {
+	fc := p.frames[0]
 	img, err := decodeWebPFrame(fc, nil)
 	if err != nil {
 		return nil, err
 	}
-	canvas := image.NewRGBA(image.Rect(0, 0, parsed.canvasW, parsed.canvasH))
+	canvas := image.NewRGBA(image.Rect(0, 0, p.canvasW, p.canvasH))
 	draw.Draw(canvas, image.Rect(fc.x, fc.y, fc.x+fc.w, fc.y+fc.h), img, image.Point{}, draw.Src)
 	return canvas, nil
 }
@@ -249,32 +254,19 @@ func decodeWebP(data []byte, maxFramePixels, boxW, boxH int) (image.Image, *Anim
 		return img, nil, err
 	}
 
-	canvasRect := image.Rect(0, 0, parsed.canvasW, parsed.canvasH)
-	canvas := image.NewRGBA(canvasRect)
+	n, pixels := len(parsed.frames), int64(0)
+	for _, fc := range parsed.frames {
+		pixels += int64(fc.w) * int64(fc.h)
+	}
+	anim := newAnimBuilder(parsed.canvasW, parsed.canvasH, n, pixels, boxW, boxH)
+	if anim == nil {
+		img, err := parsed.firstFrame()
+		return img, nil, err
+	}
+
+	canvas := image.NewRGBA(image.Rect(0, 0, parsed.canvasW, parsed.canvasH))
 	var frameBuf *image.NRGBA
-
-	if len(parsed.frames) == 1 {
-		fc := parsed.frames[0]
-		frameBuf, err = decodeWebPFrame(fc, frameBuf)
-		if err != nil {
-			return nil, nil, err
-		}
-		draw.Draw(canvas, image.Rect(fc.x, fc.y, fc.x+fc.w, fc.y+fc.h), frameBuf, image.Point{}, draw.Src)
-		return canvas, nil, nil
-	}
-
-	n := len(parsed.frames)
-	stride := 1
-	if n > MaxAnimFrames {
-		stride = (n + MaxAnimFrames - 1) / MaxAnimFrames
-	}
-	keptCount := (n + stride - 1) / stride
-	dstW, dstH := computeAnimScale(parsed.canvasW, parsed.canvasH, keptCount, boxW, boxH)
-
-	frames := make([]*image.RGBA, 0, keptCount)
-	delays := make([]time.Duration, 0, keptCount)
-
-	for i, fc := range parsed.frames {
+	for _, fc := range parsed.frames {
 		frameBuf, err = decodeWebPFrame(fc, frameBuf)
 		if err != nil {
 			return nil, nil, err
@@ -285,18 +277,11 @@ func decodeWebP(data []byte, maxFramePixels, boxW, boxH int) (image.Image, *Anim
 			op = draw.Src
 		}
 		draw.Draw(canvas, dstRect, frameBuf, image.Point{}, op)
-
-		if i%stride == 0 {
-			frames = append(frames, snapshotFrame(canvas, dstW, dstH))
-			delays = append(delays, fc.delay)
-		} else {
-			delays[len(delays)-1] += fc.delay
-		}
-
+		anim.add(canvas, fc.delay)
 		if fc.disposeBg {
 			draw.Draw(canvas, dstRect, image.Transparent, image.Point{}, draw.Src)
 		}
 	}
 
-	return nil, NewAnimation(frames, delays, parsed.loopCount, image.Pt(parsed.canvasW, parsed.canvasH)), nil
+	return nil, NewAnimation(anim.frames, anim.delays, parsed.loopCount, image.Pt(parsed.canvasW, parsed.canvasH)), nil
 }

@@ -89,7 +89,6 @@ type document struct {
 	// preview shows a Markdown file rendered rather than its source.
 	preview  *ggui.StateValue[bool]
 	mdFind   *mdview.Finder
-	images   map[string]*ggui.StateValue[mdview.Image] // what its preview shows, by path
 	diagrams map[int]*ggui.StateValue[mdview.DiagramView]
 	folds    map[int]*ggui.StateValue[bool] // whether its preview's details are open, in order
 	line     int                            // the line to put the caret on once read, 0 for none

@@ -1161,7 +1161,7 @@ func readImage(path string) (*protocol.File, error) {
 	if info.IsDir() {
 		return nil, errors.New("a directory is not a file")
 	}
-	out := &protocol.File{Path: path, Size: info.Size(), Binary: true, Mode: uint32(info.Mode().Perm())}
+	out := &protocol.File{Path: path, Size: info.Size(), Binary: true, ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm())}
 	if info.Size() > maxImage {
 		out.Truncated = true
 		return out, nil

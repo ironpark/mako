@@ -248,6 +248,26 @@ func TestAnimatedWebPDecodeAndCompositing(t *testing.T) {
 	}
 }
 
+// An animated WebP whose frames together are too large to decode shows its
+// first frame, as a GIF does: a frame of one color takes a few bytes.
+func TestAWebPOfTooManyPixelsShowsItsFirstFrame(t *testing.T) {
+	frame := testAnimWebPFrame{img: solidNRGBA(4096, 4096, color.NRGBA{R: 200, A: 255}), durMs: 50, lossless: true}
+	one := buildTestAnimatedWebP(t, 4096, 4096, 0, []testAnimWebPFrame{frame}, false)
+	i := bytes.Index(one, []byte("ANMF"))
+	data := append(one[:i:i], bytes.Repeat(one[i:], 100)...)
+	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+	img, anim, err := Decode(data, MaxFramePixels, 1600, 1600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anim != nil || img == nil || img.Bounds().Dx() != 4096 {
+		t.Fatalf("a WebP of %d KB was decoded to an animation", len(data)>>10)
+	}
+	if got := color.NRGBAModel.Convert(img.At(9, 9)); got != (color.NRGBA{R: 200, A: 255}) {
+		t.Errorf("it shows %v", got)
+	}
+}
+
 func TestAnimatedGIFDisposalAndLoopCount(t *testing.T) {
 	pal := color.Palette{
 		color.RGBA{0, 0, 0, 0},     // 0: transparent
