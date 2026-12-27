@@ -42,8 +42,10 @@ func GrepSandboxed(ctx context.Context, root string, req FSGrepRequest, pool *co
 // foldCase matches repotrust's convention for case-insensitive macOS/Windows filesystems.
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
-// maxFSGlobEntries bounds total filesystem entries visited during a single GlobSandboxed walk.
-var maxFSGlobEntries = 50_000
+// maxFSGlobEntries bounds total filesystem entries visited during a single
+// GlobSandboxed walk: more than the dependencies of a project take up, and a
+// few seconds' work.
+var maxFSGlobEntries = 500_000
 
 // ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root.
 // It rejects empty paths, absolute paths, NUL bytes, parent traversal, .git
@@ -127,9 +129,10 @@ func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 // GlobSandboxed finds regular files inside root matching pattern (supporting *,
 // ?, [...], and recursive ** segments). It never follows symlinks outside root,
 // skips .git unless pattern explicitly starts with .git, prunes unreachable
-// directories, bounds traversal work, and returns sorted slash-separated
-// relative paths capped at MaxFSGlobResults.
-func GlobSandboxed(root, pattern string) ([]string, error) {
+// directories, and returns sorted slash-separated relative paths capped at
+// MaxFSGlobResults. A walk that ctx or maxFSGlobEntries cuts short is an error,
+// for the files it did not come to would read as files that are not there.
+func GlobSandboxed(ctx context.Context, root, pattern string) ([]string, error) {
 	realRoot, err := resolveSandboxRoot(root)
 	if err != nil {
 		return nil, err
@@ -153,8 +156,11 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 			return nil
 		}
 		visited++
-		if maxFSGlobEntries > 0 && visited > maxFSGlobEntries {
-			return fs.SkipAll
+		if visited > maxFSGlobEntries {
+			return fmt.Errorf("glob %q looks through more than %d files and folders; start it from a folder", pattern, maxFSGlobEntries)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		relFS, ok := relWithinRoot(realRoot, fullPath)
 		if !ok || relFS == "." {

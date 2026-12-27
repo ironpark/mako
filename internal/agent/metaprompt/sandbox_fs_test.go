@@ -1,6 +1,8 @@
 package metaprompt
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -101,7 +103,7 @@ func TestGlobSandboxed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := GlobSandboxed(root, "**/*.go")
+	got, err := GlobSandboxed(t.Context(), root, "**/*.go")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(**/*.go): %v", err)
 	}
@@ -110,7 +112,7 @@ func TestGlobSandboxed(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	got2, err := GlobSandboxed(root, "internal/**/foo*.go")
+	got2, err := GlobSandboxed(t.Context(), root, "internal/**/foo*.go")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(internal/**/foo*.go): %v", err)
 	}
@@ -120,7 +122,7 @@ func TestGlobSandboxed(t *testing.T) {
 	}
 
 	// .git skipped by default.
-	all, err := GlobSandboxed(root, "**")
+	all, err := GlobSandboxed(t.Context(), root, "**")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(**): %v", err)
 	}
@@ -131,7 +133,7 @@ func TestGlobSandboxed(t *testing.T) {
 	}
 
 	// Explicit .git pattern matches .git files.
-	gitFiles, err := GlobSandboxed(root, ".git/*")
+	gitFiles, err := GlobSandboxed(t.Context(), root, ".git/*")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(.git/*): %v", err)
 	}
@@ -141,7 +143,7 @@ func TestGlobSandboxed(t *testing.T) {
 
 	// Invalid / escaping patterns rejected.
 	for _, bad := range []string{"", "a\x00b", "/abs/*.go", "../**/*.go", "a/../b", "[unclosed"} {
-		if _, err := GlobSandboxed(root, bad); err == nil {
+		if _, err := GlobSandboxed(t.Context(), root, bad); err == nil {
 			t.Errorf("GlobSandboxed(%q) unexpectedly succeeded", bad)
 		}
 	}
@@ -155,7 +157,7 @@ func TestGlobSandboxedCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := GlobSandboxed(root, "*.txt")
+	got, err := GlobSandboxed(t.Context(), root, "*.txt")
 	if err != nil {
 		t.Fatalf("GlobSandboxed: %v", err)
 	}
@@ -215,7 +217,7 @@ func TestReadSandboxedFileBlocksGitAndSanitizesErrors(t *testing.T) {
 	}
 
 	// Symlink into .git must also not leak via default GlobSandboxed(**).
-	all, err := GlobSandboxed(root, "**")
+	all, err := GlobSandboxed(t.Context(), root, "**")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(**): %v", err)
 	}
@@ -282,7 +284,7 @@ func TestGlobSandboxedBoundedTraversalAndPruning(t *testing.T) {
 	maxFSGlobEntries = 25
 	t.Cleanup(func() { maxFSGlobEntries = origMax })
 
-	got, err := GlobSandboxed(root, "*.txt")
+	got, err := GlobSandboxed(t.Context(), root, "*.txt")
 	if err != nil {
 		t.Fatalf("GlobSandboxed(*.txt): %v", err)
 	}
@@ -290,13 +292,20 @@ func TestGlobSandboxedBoundedTraversalAndPruning(t *testing.T) {
 		t.Fatalf("got %v, want [top.txt]", got)
 	}
 
-	// Lowering maxFSGlobEntries below total files bounds walk cleanly without error.
-	maxFSGlobEntries = 5
-	gotBounded, err := GlobSandboxed(root, "**/*.txt")
-	if err != nil {
-		t.Fatalf("GlobSandboxed bounded: %v", err)
+	// A walk that does not reach every file says so: top.txt comes after dir00..dir19.
+	for _, pattern := range []string{"**/*.txt", "**/top.txt"} {
+		if got, err := GlobSandboxed(t.Context(), root, pattern); err == nil {
+			t.Fatalf("GlobSandboxed(%s) cut short = %v, want an error", pattern, got)
+		}
 	}
-	if len(gotBounded) > 5 {
-		t.Fatalf("bounded glob returned %d entries, want <= 5", len(gotBounded))
+	maxFSGlobEntries = 41 // all there is
+	if got, err := GlobSandboxed(t.Context(), root, "**/*.txt"); err != nil || len(got) != 21 {
+		t.Fatalf("GlobSandboxed(**/*.txt) = %d files, %v, want 21", len(got), err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := GlobSandboxed(ctx, root, "**/*.txt"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GlobSandboxed after cancel = %v, %v", got, err)
 	}
 }
