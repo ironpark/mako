@@ -101,7 +101,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			m.cfg.ConfigSyncChanged()
 		}
 	case protocol.PluginReload:
-		p.post(p.reload)
+		p.signalReread()
 	case protocol.PluginRun:
 		if v == nil || !contains(commandIDs(v.man), a.GetCommand()) {
 			return nil, fmt.Errorf("the plugin has no command %q", a.GetCommand())

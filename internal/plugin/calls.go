@@ -285,7 +285,7 @@ func (p *plugin) load(in *instance) {
 		requeue := in.dirty && in.subs > 0
 		p.mu.Unlock()
 		if requeue {
-			p.post(func() { p.reloadInstance(in.key) })
+			p.enqueueControl(func() { p.reloadInstance(in.key) })
 		}
 	}()
 	if p.rt == nil {

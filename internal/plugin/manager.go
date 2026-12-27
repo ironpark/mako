@@ -372,7 +372,7 @@ func (m *Manager) scan() {
 		}
 		m.mu.Unlock()
 		if p.noteFolder(print) {
-			p.post(func() { p.reload() })
+			p.signalReread()
 		}
 	}
 	m.mu.Lock()

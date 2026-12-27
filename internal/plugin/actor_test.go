@@ -81,3 +81,28 @@ func TestCallsGivenUpWhileQueuedDoNotRun(t *testing.T) {
 		t.Fatalf("the first call to run counted %s, %v", out, err)
 	}
 }
+
+func TestFolderChangeIsReadHoweverFullTheQueue(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("sat", map[string]string{ManifestName: manifest("sat", nil, ""), "main.js": block(``, `ui.text("v1")`)})
+	w := r.watch("plugin:sat/ui")
+	w.until("v1", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "v1") })
+	p, release := r.hold("sat")
+	for p.post(func() {}) {
+	}
+	r.write("sat", map[string]string{"main.js": block(``, `ui.text("v2")`)})
+	changed := fingerprint(r.dir, "sat")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		p.mu.Lock()
+		seen := p.folder == changed
+		p.mu.Unlock()
+		if seen {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the change was not seen")
+		}
+	}
+	release()
+	w.until("v2", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "v2") })
+}

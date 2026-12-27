@@ -132,6 +132,7 @@ type plugin struct {
 	devDir      string
 	jobs        chan func()
 	recheck     chan struct{} // how the plugin stands as installed may have changed
+	reread      chan struct{} // its folder is to be read again
 	denyClose   atomic.Bool   // PluginDeny requested immediate runtime teardown
 	enableReset atomic.Bool   // PluginEnable requested clearing failErr on fallback
 	installID   atomic.Uint64 // owner generation, advanced on disown
@@ -314,6 +315,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		m: m, id: id,
 		jobs:       make(chan func(), 32),
 		recheck:    make(chan struct{}, 1),
+		reread:     make(chan struct{}, 1),
 		mailbox:    newPluginMailbox(),
 		done:       make(chan struct{}),
 		exited:     make(chan struct{}),
@@ -358,6 +360,9 @@ func (p *plugin) run(ctx context.Context) {
 		case <-p.recheck:
 			p.restand()
 			continue
+		case <-p.reread:
+			p.reload()
+			continue
 		default:
 		}
 		select {
@@ -365,6 +370,8 @@ func (p *plugin) run(ctx context.Context) {
 			job()
 		case <-p.recheck:
 			p.restand()
+		case <-p.reread:
+			p.reload()
 		case <-p.mailbox.wakeCh:
 			p.drainMailbox()
 		case <-tick.C:
@@ -390,6 +397,15 @@ func (p *plugin) signalRecheck() {
 	}
 	select {
 	case p.recheck <- struct{}{}:
+	default:
+	}
+}
+
+// signalReread has the actor read the plugin's folder again, before the jobs
+// it has yet to run. However full their queue, a change is not lost.
+func (p *plugin) signalReread() {
+	select {
+	case p.reread <- struct{}{}:
 	default:
 	}
 }
