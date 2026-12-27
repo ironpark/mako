@@ -177,6 +177,7 @@ type plugin struct {
 	rt              pluginRuntime
 	saved           map[string]string // blocks' states while the runtime is down
 	failures        int               // the handlers' calls failed in a row
+	refreshing      bool              // tick is loading blocks again
 	// renderFailures are the renders failed in a row.
 	renderFailures int
 	lastUsed       time.Time
@@ -244,8 +245,8 @@ type instance struct {
 	dirty    bool          // watch notified while loading or pending reload; guarded by plugin.mu
 	lastUsed time.Time     // LRU timestamp; guarded by plugin.mu
 
-	loaded   bool // the actor's: load ran since the runtime started
-	lastLoad time.Time
+	loaded   bool      // the actor's: load ran since the runtime started
+	lastLoad time.Time // when it last ran, or failed; guarded by plugin.mu
 	refresh  time.Duration
 }
 

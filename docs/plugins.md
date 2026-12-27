@@ -211,7 +211,8 @@ use `ctx.window` to open a URL, copy text or navigate.
 
 Declare periodic reads with `refresh: seconds` or `refresh(state, ctx)`
 returning seconds. Zero disables polling. While the block is shown, a positive
-interval is bounded to 15 seconds through 24 hours.
+interval is bounded to 15 seconds through 24 hours. A periodic load that fails
+is tried again at its next time.
 
 Use a static array or `subscribes(state, ctx)` to declare the events the
 current block needs. These declarations are reconciled as its state changes
@@ -1024,7 +1025,7 @@ request is logged with the plugin's name, host, path and status.
 | Memory | 32 MiB of JavaScript heap or WebAssembly linear memory; an out-of-memory error that reaches the daemon stops the plugin |
 | Time | 2 s of JavaScript or WebAssembly CPU time a call (`activate`, `load`, a message, a command, a render); time spent waiting on the Host API does not count, but a call takes 30 s at most |
 | Nesting | recursion deep enough to run out of stack stops the plugin |
-| Failures | 3 calls failing in a row, or 3 renders, stop the plugin |
+| Failures | 3 calls failing in a row, or 3 renders, stop the plugin; a periodic load that fails does not count |
 | Idle | with no block shown and nothing run for 5 minutes, the plugin is stopped, its blocks' state kept (256 KiB each) for when it starts again |
 | Storage | 1 MiB; a key 256 bytes, a value 256 KiB, 1 024 keys |
 | Secrets | 32 kept through `secrets`, a value 2 048 bytes (a secret setting's too), names of letters, digits and `._-`, at most 64; 60 calls of `secrets` a minute |
