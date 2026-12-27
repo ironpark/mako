@@ -107,6 +107,14 @@ func TestAnalyticsTakeTheMostARequestSays(t *testing.T) {
 	}
 }
 
+// A reply whose text was cut in the middle of an emoji still cost its tokens.
+func TestAnalyticsCountAReplyWithACutEmoji(t *testing.T) {
+	root := t.TempDir()
+	cut := strings.Replace(reply("m", 1000, 10, 100), `"text":"ok"`, `"text":"ok \ud83d"`, 1)
+	writeFile(t, filepath.Join(root, "projects", "p", "0b7e6c1e-0000-4000-8000-000000000001.jsonl"), prompt("p")+cut)
+	wantTokens(t, "a cut emoji", scanUsage(t, NewAnalyticsScanner(), logDay, "daily", []AnalyticsRoot{{Agent: "claude", RootDir: root}}, nil), 1000, 10, 100)
+}
+
 // What a session's subagents used counts, a workflow's too, though the
 // session is one.
 func TestAnalyticsCountSubagents(t *testing.T) {

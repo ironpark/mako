@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	jsonv2 "encoding/json/v2"
 	"io"
 	"io/fs"
 	"os"
@@ -237,7 +236,7 @@ func (c *claudeCounter) line(line []byte, mod time.Time) {
 			} `json:"usage"`
 		} `json:"message"`
 	}
-	if jsonv2.Unmarshal(line, &r) != nil || r.Type != "assistant" || r.Message.Usage == nil {
+	if agent.DecodeOutput(line, &r) != nil || r.Type != "assistant" || r.Message.Usage == nil {
 		return
 	}
 	u := r.Message.Usage
@@ -281,7 +280,7 @@ func (c *codexCounter) line(line []byte, mod time.Time) {
 				Model string `json:"model"`
 			} `json:"payload"`
 		}
-		if jsonv2.Unmarshal(line, &tc) == nil && tc.Type == "turn_context" && tc.Payload.Model != "" {
+		if agent.DecodeOutput(line, &tc) == nil && tc.Type == "turn_context" && tc.Payload.Model != "" {
 			c.model = c.intern(tc.Payload.Model)
 		}
 		return
@@ -304,7 +303,7 @@ func (c *codexCounter) line(line []byte, mod time.Time) {
 			} `json:"info"`
 		} `json:"payload"`
 	}
-	if jsonv2.Unmarshal(line, &r) != nil || r.Payload.Type != "token_count" || r.Payload.Info == nil {
+	if agent.DecodeOutput(line, &r) != nil || r.Payload.Type != "token_count" || r.Payload.Info == nil {
 		return
 	}
 	of := func(n counts) tokens {
@@ -349,7 +348,7 @@ func (c *agyCounter) line(line []byte, mod time.Time) {
 		Cached    int64     `json:"cache_read_tokens"`
 		Output    int64     `json:"output_tokens"`
 	}
-	if jsonv2.Unmarshal(line, &hdr) != nil {
+	if agent.DecodeOutput(line, &hdr) != nil {
 		return
 	}
 	c.at = cmp.Or(hdr.CreatedAt, c.at)
