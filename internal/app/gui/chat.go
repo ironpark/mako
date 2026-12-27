@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/ggui"
@@ -795,7 +796,7 @@ func conversationTurns(state *chatState, thinking bool) (loaded ggui.Readable[[]
 		v, older := read.Get(state.result), read.Get(state.older)
 		fullHistory, outerTruncated := chatHistoryContiguous(v.Chat, older)
 		turns := chatTurnsWithSegments(read.Get(loaded), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
-		return append(turns, pendingTurns(read.Get(state.pending))...)
+		return append(joinCommands(turns), pendingTurns(read.Get(state.pending))...)
 	}).WithEqual(deepEqual)
 	return loaded, withLive(logged, state, thinking)
 }
@@ -1091,6 +1092,45 @@ func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.Sub
 	return turns
 }
 
+// commandTitleMax is how long a slash command may be, in runes, to be the
+// title of its output's row: a longer one is shown as it was typed.
+const commandTitleMax = 60
+
+// joinCommands makes one turn of a slash command the user typed and what it
+// printed, whose row says the command: "/effort high", and what came of it.
+// A command that printed nothing, a skill's say, is a prompt as any other. The
+// turns are to be counted before, as the log has them.
+func joinCommands(turns []chatTurnItem) []chatTurnItem {
+	out := turns[:0:0]
+	for _, t := range turns {
+		if n := len(out); n > 0 && t.printedBy(out[n-1]) {
+			typed := out[n-1].Messages[0]
+			t.Command = typed
+			t.Messages = slices.Clone(t.Messages)
+			t.Messages[0] = proto.CloneOf(t.Messages[0])
+			t.Messages[0].Tool = strings.TrimSpace(typed.GetText())
+			out[n-1] = t
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// printedBy reports whether t starts with what the slash command typed in
+// the turn before it printed.
+func (t chatTurnItem) printedBy(before chatTurnItem) bool {
+	if len(t.Messages) == 0 || len(before.Messages) != 1 {
+		return false
+	}
+	typed, printed := before.Messages[0], t.Messages[0]
+	text := strings.TrimSpace(typed.GetText())
+	name, _, _ := strings.Cut(text, " ")
+	return typed.GetRole() == "user" && len(typed.GetImages()) == 0 &&
+		strings.HasPrefix(name, "/") && !strings.Contains(text, "\n") && utf8.RuneCountInString(text) <= commandTitleMax &&
+		printed.GetKind() == protocol.ToolCommand && printed.GetOutput() && printed.GetTool() == name
+}
+
 // handoffSegmentMeta is the segment anchor metadata carried in a handoff
 // divider message's Result JSON (produced by daemon/handoff.go).
 type handoffSegmentMeta struct {
@@ -1198,12 +1238,13 @@ type chatTurnItem struct {
 	Activity      string // presentation only, after live and archived turns have been joined
 	Messages      []*protocol.ChatMessage
 	Agents        []*protocol.SubAgent
-	UserTurnIndex int         // 0-based index among user turns in the current segment; -1 for archived/non-user turns
-	FullHistory   bool        // true when offset 0 of the current conversation log is loaded with no pagination gap
-	Branch        *turnBranch // non-nil for user turns in a branchable segment (archived or current)
-	Sending       bool        // a message sent, not yet in the log
-	Thinking      bool        // the agent thinks or reports a live activity status
-	Status        string      // live activity label (e.g. "Reading file…"), empty for default "Thinking…"
+	UserTurnIndex int                   // 0-based index among user turns in the current segment; -1 for archived/non-user turns
+	FullHistory   bool                  // true when offset 0 of the current conversation log is loaded with no pagination gap
+	Branch        *turnBranch           // non-nil for user turns in a branchable segment (archived or current)
+	Command       *protocol.ChatMessage // the slash command typed that Messages[0] is the output of, named there; see joinCommands
+	Sending       bool                  // a message sent, not yet in the log
+	Thinking      bool                  // the agent thinks or reports a live activity status
+	Status        string                // live activity label (e.g. "Reading file…"), empty for default "Thinking…"
 }
 
 // text is what the turn's first message says.

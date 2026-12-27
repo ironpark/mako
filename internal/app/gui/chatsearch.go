@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -921,10 +922,10 @@ func (m *model) seekMessageFor(id string, state *chatState, find *chatFinder, wh
 		return
 	}
 	for _, t := range slices.Backward(signal.Peek(find.turns)) {
-		if len(t.Messages) != 1 || t.Sending {
+		if len(t.Messages) == 0 || t.Sending {
 			continue
 		}
-		if seek.Words.is(t.Messages[0]) {
+		if seek.Words.is(cmp.Or(t.Command, t.Messages[0])) {
 			signal.Set(state.seek, chatSeek{})
 			find.show(seek.Needle, t.Key)
 			return
