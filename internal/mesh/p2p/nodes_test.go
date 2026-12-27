@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -43,9 +42,12 @@ func quit(t *testing.T, a, h *Host) {
 		t.Fatal(err)
 	}
 	if link := a.getControl(h.ID()); link != nil {
-		a.closePeerSession(h.ID(), link)
+		link.close()
 	}
-	waitFor(t, "the closed host to be gone", func() bool { return !a.Connected(h.ID().String()) })
+	waitFor(t, "the closed host to be gone", func() bool {
+		_, ok := a.Peer(h.ID().String())
+		return !ok && !a.Connected(h.ID().String())
+	})
 }
 
 // goesBy is the node ID a has the peer b go by.
@@ -245,8 +247,8 @@ func TestAServerMadeAnewIsJoinedByItsCode(t *testing.T) {
 	quit(t, laptop, server)
 
 	anew := newHost(t, claims(server))
-	var tokens []string
-	anew.HandleAccess(func(_ Peer, _, token string) { tokens = append(tokens, token) })
+	asked := make(chan string, 2)
+	anew.HandleAccess(func(_ Peer, _, token string) { asked <- token })
 	if _, err := laptop.RequestAccess(ctx, anew.ID().String(), anew.Addrs(), "", ""); err == nil {
 		t.Fatal("the user is not told that the server has another key")
 	}
@@ -254,8 +256,16 @@ func TestAServerMadeAnewIsJoinedByItsCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Node != server.cfg.Node || !slices.Equal(tokens, []string{"token"}) {
-		t.Fatalf("joined, the server goes by %q; it was asked with %q", p.Node, tokens)
+	if p.Node != server.cfg.Node {
+		t.Fatalf("joined, the server goes by %q", p.Node)
+	}
+	select {
+	case token := <-asked: // first, so the request refused did not reach it
+		if token != "token" {
+			t.Fatalf("the server was asked with %q", token)
+		}
+	case <-ctx.Done():
+		t.Fatal("the server was not asked")
 	}
 }
 

@@ -1327,7 +1327,12 @@ func TestALostEditIsGivenAgainAtTheNextPoll(t *testing.T) {
 		return cond()
 	}
 	run("the edit's loss", func() bool { return is(func() bool { return lost == 1 }) && !m.ws.giving })
-	go m.poll(t.Context())
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		m.poll(t.Context())
+	}()
+	t.Cleanup(func() { <-pollDone })
 	run("the edit, given again", func() bool { return is(func() bool { return len(d.given) > 0 }) && !m.ws.giving })
 	mu.Lock()
 	defer mu.Unlock()
