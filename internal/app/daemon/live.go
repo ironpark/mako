@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -365,8 +366,9 @@ func (h *liveHub) notifyChanged(sessionID string) {
 }
 
 // follow is what the conversation key's followers hear, the first at
-// once, until stop; size says how large its log is now. The first
-// follower starts its look-out, and the last stops it.
+// once, until stop, or until the session is forgotten, which closes feed;
+// size says how large its log is now. The first follower starts its
+// look-out, and the last stops it.
 func (h *liveHub) follow(key string, size func() int64) (feed <-chan *protocol.ChatLive, stop func()) {
 	return h.followWith(key, size, nil)
 }
@@ -510,7 +512,9 @@ func (h *liveHub) clear(session string) {
 	}
 }
 
-// forget drops a session's replies, its subagents' too, as it closes.
+// forget drops a session's replies, its subagents' too, as it closes, and
+// closes the feeds of their followers: what the session posts once it is
+// back is another chat's, which they follow anew.
 func (h *liveHub) forget(session string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -519,6 +523,10 @@ func (h *liveHub) forget(session string) {
 			if c.stop != nil {
 				c.stop()
 			}
+			for ch := range c.subs {
+				close(ch)
+			}
+			clear(c.subs)
 			delete(h.chats, key)
 		}
 	}
@@ -836,7 +844,8 @@ func (d *Daemon) liveLog(s *session.Session, agent string) string {
 }
 
 // handleWatchChat follows a session's conversation for a front-end, on its
-// node, until the front-end hangs up.
+// node, until the front-end hangs up or the session closes, sleeps or
+// changes its agent.
 func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) (err error) {
 	req, err := protocol.Body[*protocol.WatchChat](env)
 	if err != nil {
@@ -886,7 +895,10 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 	}()
 	for {
 		select {
-		case l := <-feed:
+		case l, ok := <-feed:
+			if !ok {
+				return errors.New("the session is no longer followed: watch its chat again")
+			}
 			if err := stream.Send(protocol.TypeChatLive, env.GetId(), l); err != nil {
 				return err
 			}

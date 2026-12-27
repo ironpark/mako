@@ -1076,20 +1076,28 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 	if req.GetPackStream() {
 		w.stream.PackStream()
 	}
-	sub := s.Subscribe()
-	defer func() { sub.Close() }()
+	var sub *session.Subscription
+	defer func() {
+		if sub != nil {
+			sub.Close()
+		}
+	}()
 
+	// resync follows the output from the screen as it is now on.
 	resync := func() error {
-		snap, err := s.Snapshot(true)
+		next, snap, err := s.SubscribeSnapshot(true)
 		if err != nil {
 			return err
 		}
+		sub = next
 		return sendSnapshot(w, snap)
 	}
 	if req.GetReplay() {
 		if err := resync(); err != nil {
 			return err
 		}
+	} else {
+		sub = s.Subscribe()
 	}
 
 	served := ctx
@@ -1152,7 +1160,6 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 				// and resync from the current screen instead of
 				// reporting an exit.
 				sub.Close()
-				sub = s.Subscribe()
 				if err := resync(); err != nil {
 					return err
 				}
@@ -1178,8 +1185,10 @@ const snapshotChunk = 256 << 10
 // front-end feeds to its terminal like live output.
 func sendSnapshot(w attachWire, snap *protocol.Snapshot) error {
 	text := snap.GetText()
-	snap.Text = ""
-	if err := w.snapshot(snap); err != nil {
+	// A copy: an exited session gives everyone who attaches the one it kept.
+	head := shallow(snap)
+	head.Text = ""
+	if err := w.snapshot(head); err != nil {
 		return err
 	}
 	for len(text) > 0 {

@@ -12,14 +12,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -1892,4 +1895,68 @@ func TestAgyScreenLiveIdleBaselineAndGateBSurviveCompletedTurn(t *testing.T) {
 		a.tick()
 		a.wantLive("Fresh Turn 2 reply.")
 	})
+}
+
+// A chat watched as its session sleeps is told its watch is over, rather
+// than left on a stream nothing comes on once the session wakes.
+func TestAWatchedChatEndsAsItsSessionSleeps(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	claude := filepath.Join(bin, "claude")
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --help|-h|--version) exit 0;; esac; done\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, c := startTestDaemonForGoalWithConfig(t, func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{"claude": {Command: []string{claude}}}
+	})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	// watch follows the chat until what is posted as text comes, and then
+	// until the watch ends.
+	watch := func(text string) (heard, ended chan struct{}) {
+		heard, ended = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		go func() {
+			defer close(ended)
+			_ = c.WatchChat(ctx, &protocol.WatchChat{SessionId: id}, func(l *protocol.ChatLive) {
+				if texts(l.GetBlocks()) == text {
+					once.Do(func() { close(heard) })
+				}
+			})
+		}()
+		return heard, ended
+	}
+	wait := func(what string, ch chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatalf("%s: never", what)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%s: only as the test gave up", what)
+		}
+	}
+	post := func(text string) {
+		d.live.take(livePost{Session: id, Step: text, Pieces: []livePiece{{Kind: "text", Text: text}}})
+	}
+
+	post("one")
+	heard, ended := watch("one")
+	wait("the reply before the sleep", heard)
+	if _, err := d.sleepSession(id); err != nil {
+		t.Fatal(err)
+	}
+	wait("the end of the watch", ended)
+	if _, err := d.attachSession(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	post("two")
+	heard, _ = watch("two")
+	wait("the reply after the wake", heard)
 }

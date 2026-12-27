@@ -307,6 +307,8 @@ func (x *ChatMessage) GetTook() int64 {
 // reader hangs up: a ChatLive at once, then whenever its log grows, and as
 // its agent's reply streams, what has streamed of it and is not yet in the
 // log (RevisionLiveChat).
+// An Error ends it as the session closes, sleeps or changes its agent; a
+// reader still there asks again.
 type WatchChat struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`

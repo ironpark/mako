@@ -277,15 +277,7 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
 	})
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.serveAgentCLI(ctx, conn)
-		}
-	}()
+	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentCLI(ctx, conn) })
 	return nil
 }
 

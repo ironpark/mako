@@ -1950,18 +1950,25 @@ func (s *Session) SetColors(c *protocol.TerminalColors) {
 func (s *Session) Snapshot(styled bool) (*protocol.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == protocol.StateExited {
-		if styled {
-			return s.finalStyled, nil
-		}
-		return s.finalPlain, nil
-	}
 	return s.snapshotLocked(styled)
 }
 
-// snapshotLocked renders the active screen with its scrollback, as a
-// client attaching replays it.
+// snapshotLocked is the screen as Snapshot gives it: as the program left
+// it, once it exited.
 func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
+	switch {
+	case s.state != protocol.StateExited:
+		return s.renderLocked(styled)
+	case styled:
+		return s.finalStyled, nil
+	default:
+		return s.finalPlain, nil
+	}
+}
+
+// renderLocked renders the active screen with its scrollback, as a
+// client attaching replays it.
+func (s *Session) renderLocked(styled bool) (*protocol.Snapshot, error) {
 	var text string
 	var err error
 	if styled {
@@ -1989,8 +1996,8 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 // releaseTermLocked keeps the screen as the agent left it, for an exited
 // session to be attached to and read, and releases the terminal.
 func (s *Session) releaseTermLocked() {
-	s.finalPlain, _ = s.snapshotLocked(false)
-	s.finalStyled, _ = s.snapshotLocked(true)
+	s.finalPlain, _ = s.renderLocked(false)
+	s.finalStyled, _ = s.renderLocked(true)
 	s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
 	_ = s.term.Close()
 }
@@ -2083,17 +2090,33 @@ func modesAround(term *gostty.Terminal, text string) string {
 // Subscribe returns a view of the session's live PTY output. Subscribing to
 // an exited session yields a subscription that is already closed.
 func (s *Session) Subscribe() *Subscription {
-	sub := &Subscription{s: s, signal: make(chan struct{}, 1)}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.subscribeLocked()
+}
+
+// SubscribeSnapshot is Subscribe and Snapshot at one point of the output:
+// what the subscription gives comes right after what the snapshot shows,
+// nothing twice and nothing missed.
+func (s *Session) SubscribeSnapshot(styled bool) (*Subscription, *protocol.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, err := s.snapshotLocked(styled)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.subscribeLocked(), snap, nil
+}
+
+func (s *Session) subscribeLocked() *Subscription {
+	sub := &Subscription{s: s, signal: make(chan struct{}, 1)}
 	if s.state == protocol.StateExited {
 		sub.closed = true
-		s.mu.Unlock()
 		return sub
 	}
 	sub.id = s.nextSub
 	s.nextSub++
 	s.subs[sub.id] = sub
-	s.mu.Unlock()
 	return sub
 }
 

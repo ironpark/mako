@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An agent edited in the config file is launched as edited, and the node
@@ -368,5 +370,58 @@ func TestAgentInfoAndSpawnPresetsReportLegacyYoloArgs(t *testing.T) {
 	}
 	if !gotPreset["claude"] || !gotPreset["claude:inherit"] || gotPreset["claude:safe"] {
 		t.Fatalf("spawnablePresets YOLO = %+v, want claude=true inherit=true safe=false", gotPreset)
+	}
+}
+
+// The welcome of a request has the agents as last read, but as the config
+// is now, and anew once that read is old; a node listing always reads them.
+func TestWelcomeHasTheAgentsAsLastRead(t *testing.T) {
+	cfg, on := config.Default(), true
+	cfg.Agents = map[string]agentspec.Agent{"mock": {Command: []string{"mock"}, Enabled: &on, Model: "one"}}
+	d := New(cfg, nil)
+	mock := func(infos []*protocol.AgentInfo) *protocol.AgentInfo {
+		i := slices.IndexFunc(infos, func(a *protocol.AgentInfo) bool { return a.GetName() == "mock" })
+		if i < 0 {
+			t.Fatal("no mock agent")
+		}
+		return infos[i]
+	}
+	seen := func(at time.Time) {
+		d.agentInfoSeen.mu.Lock()
+		defer d.agentInfoSeen.mu.Unlock()
+		d.agentInfoSeen.at = at
+	}
+
+	listed := mock(d.Self().GetAgents())
+	seen(time.Now().Add(time.Hour))
+	if got := mock(d.recentAgentInfo(false)); got != listed {
+		t.Fatal("a welcome read the agents again")
+	}
+	if err := d.updateConfigFile(func(c *config.Config) {
+		a := c.Agents["mock"]
+		a.Model = "two"
+		c.Agents["mock"] = a
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mock(d.recentAgentInfo(false)); got.GetModel() != "two" {
+		t.Fatalf("a welcome after a change of the config has model %q", got.GetModel())
+	}
+	seen(time.Now().Add(-agentInfoFresh))
+	last := mock(d.recentAgentInfo(true))
+	if seen(time.Now().Add(time.Hour)); mock(d.recentAgentInfo(true)) != last {
+		t.Fatal("what a welcome read is not kept")
+	}
+	seen(time.Now().Add(-agentInfoFresh))
+	if mock(d.recentAgentInfo(true)) == last {
+		t.Fatal("a welcome has agents read too long ago")
+	}
+}
+
+func BenchmarkWelcome(b *testing.B) {
+	d := New(config.Default(), nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		d.selfWithAgents(false, d.recentAgentInfo(false))
 	}
 }

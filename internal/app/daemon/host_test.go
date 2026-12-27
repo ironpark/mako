@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // hostFollower is a front-end following a session's host: each state it
@@ -451,12 +451,205 @@ func TestSessionHostReplay(t *testing.T) {
 
 	h.mu.Lock()
 	for range hostRing {
-		h.emitLocked(nil, &protocol.HostEvent{Body: &protocol.HostEvent_Live{Live: &protocol.ChatLive{}}})
+		h.emitLocked(nil, &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{}}})
 	}
 	h.mu.Unlock()
 	_, first, err := h.subscribe(&protocol.SubscribeSession{ClientId: "c", LastSeenSeq: start + 1}, "")
 	if err != nil || first.GetState() == nil {
 		t.Fatalf("behind the ring: %v %v", first, err)
+	}
+}
+
+// A subscriber that falls behind while a reply streams is sent the reply as
+// it stands, not each of its lengths on the way, and a front-end that comes
+// back is still replayed what it missed from before the reply.
+func TestSessionHostSendsAStreamingReplyOnce(t *testing.T) {
+	d := New(&config.Config{NodeID: "n"}, nil)
+	h := &sessionHost{d: d, state: &protocol.HostState{}, subs: map[*hostSub]struct{}{}, clients: map[string]*hostClient{}, known: map[string]*hostKnown{}, stopped: make(chan struct{})}
+	h.mu.Lock()
+	start := h.emitLocked(nil, &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: "go"}}})
+	h.mu.Unlock()
+	sub, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "c"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.pending(sub)
+	const ticks = 1000
+	reply := strings.Repeat("A reply of some sixty bytes more at each tick of the stream. ", ticks)
+	for i := range ticks {
+		h.setLive(&protocol.ChatLive{Blocks: []*protocol.LiveBlock{{Kind: "text", Text: reply[:(i+1)*len(reply)/ticks]}}})
+	}
+	events, again := h.pending(sub)
+	if again != nil || len(events) != 1 || events[0].GetLive().GetBlocks()[0].GetText() != reply {
+		t.Fatalf("sent %d events, state again %v", len(events), again != nil)
+	}
+	if h.ringBytes > 2*len(reply) {
+		t.Fatalf("a reply of %d bytes takes %d in the ring", len(reply), h.ringBytes)
+	}
+	_, first, err := h.subscribe(&protocol.SubscribeSession{ClientId: "back", LastSeenSeq: start}, "")
+	if err != nil || first.GetState() != nil || len(first.GetReplay()) == 0 {
+		t.Fatalf("the front-end back was not replayed: %v", err)
+	}
+}
+
+// However slowly a subscriber takes its events, and wherever a front-end
+// comes back from, each event applies, in order, and the last leaves the
+// state the host has.
+func FuzzSessionHostSubscribers(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 5, 0, 0, 3, 0, 5, 1, 1, 4, 2, 6})
+	f.Add([]byte{3, 3, 0, 6, 0, 3, 7, 0, 3, 5, 6})
+	f.Add([]byte{7, 1, 5, 7, 2, 6, 3, 7, 7, 5})
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		if len(ops) > 64 {
+			return
+		}
+		d := New(&config.Config{NodeID: "n"}, nil)
+		h := &sessionHost{d: d, state: &protocol.HostState{}, subs: map[*hostSub]struct{}{}, clients: map[string]*hostClient{}, known: map[string]*hostKnown{}, stopped: make(chan struct{})}
+		took := func(held *protocol.HostState, state *protocol.HostState, events []*protocol.HostEvent) *protocol.HostState {
+			if state != nil {
+				held = proto.CloneOf(state)
+			}
+			for _, ev := range events {
+				if !protocol.ApplyHostEvent(held, ev) {
+					t.Fatalf("event %d does not apply after %d", ev.GetSeq(), held.GetSeq())
+				}
+			}
+			if now := h.snapshot(); !proto.Equal(held, now) {
+				t.Fatalf("held\n%v\nthe host has\n%v", held, now)
+			}
+			return held
+		}
+		emit := func(ev *protocol.HostEvent) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.emitLocked(nil, ev)
+		}
+		slow, first, err := h.subscribe(&protocol.SubscribeSession{ClientId: "slow"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		arrived, _ := h.pending(slow)
+		held := took(nil, first.GetState(), arrived)
+		var back *protocol.HostState // what a front-end that left holds
+		for i, op := range ops {
+			text := fmt.Sprint(i)
+			switch op % 8 {
+			case 0:
+				h.setLive(&protocol.ChatLive{Blocks: []*protocol.LiveBlock{{Kind: "text", Text: text}}})
+			case 1:
+				if _, err := h.setDraft(&protocol.HostOrigin{ClientId: "c"}, text); err != nil {
+					t.Fatal(err)
+				}
+			case 2:
+				if _, err := h.queuePrompt(&protocol.HostOrigin{ClientId: "c"}, text, nil, false); err != nil {
+					t.Fatal(err)
+				}
+				if i%2 == 0 {
+					if _, err := h.cancelQueued(nil, h.queue[0].item.GetId()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case 3:
+				h.mu.Lock()
+				old := h.state.GetChat()
+				chat := &protocol.Chat{Messages: append(slices.Clone(old.GetMessages()), &protocol.ChatMessage{Text: text})}
+				p := chatPatch(old, chat)
+				h.state.Chat = chat
+				h.emitLocked(nil, &protocol.HostEvent{Body: &protocol.HostEvent_Chat{Chat: p}})
+				h.mu.Unlock()
+			case 4:
+				emit(&protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: text}}})
+			case 5:
+				events, again := h.pending(slow)
+				held = took(held, again.GetState(), events)
+			case 6:
+				sub, first, err := h.subscribe(&protocol.SubscribeSession{ClientId: "back", LastSeenSeq: back.GetSeq()}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				events, again := h.pending(sub) // its own arrival
+				if again != nil {
+					t.Fatal("a subscriber just come is behind")
+				}
+				back = took(back, first.GetState(), append(first.GetReplay(), events...))
+				h.unsubscribe(sub)
+			case 7:
+				for range hostRing {
+					emit(&protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{}}})
+				}
+			}
+		}
+		events, again := h.pending(slow)
+		took(held, again.GetState(), events)
+	})
+}
+
+// Drafts and events go on while host.json is written, a stop waits for the
+// write under way, and what is saved last is the last draft.
+func TestSessionHostDoesNotWaitForTheDisk(t *testing.T) {
+	d := New(&config.Config{NodeID: "n"}, nil)
+	hub, dir := &d.hosts, t.TempDir()
+	if err := hub.load(dir, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	h := &sessionHost{d: d, id: "s", state: &protocol.HostState{}}
+	hub.hosts = map[string]*sessionHost{"s": h}
+	draft := func(text string) {
+		if _, err := h.setDraft(&protocol.HostOrigin{ClientId: "c"}, text); err != nil {
+			t.Error(err)
+		}
+	}
+	writing, disk := make(chan struct{}, 2), make(chan struct{})
+	var written atomic.Int32
+	hub.write = func(path string, data []byte) error {
+		writing <- struct{}{}
+		<-disk
+		defer written.Add(1)
+		return fsutil.Write(path, data)
+	}
+	flush := func(least int32) <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := hub.flush(); err != nil {
+				t.Error(err)
+			}
+			if n := written.Load(); n < least {
+				t.Errorf("flushed after %d writes, want %d", n, least)
+			}
+		}()
+		return done
+	}
+
+	draft("one")
+	first := flush(1)
+	<-writing
+	stop := flush(1) // nothing more is due, but the write is not through
+	typed := make(chan struct{})
+	go func() {
+		defer close(typed)
+		draft("two")
+	}()
+	select {
+	case <-typed:
+	case <-time.After(10 * time.Second):
+		t.Error("a draft waits for the disk")
+	}
+	close(disk)
+	<-typed
+	<-first
+	<-stop
+	<-flush(2)
+
+	var next hostHub
+	if err := next.load(dir, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if got := next.drafts["s"].GetText(); got != "two" {
+		t.Fatalf("the draft saved is %q", got)
+	}
+	if next.epoch() <= hub.next() {
+		t.Fatalf("the next run's seqs start at %d, not after this one's", next.epoch())
 	}
 }
 
@@ -688,11 +881,11 @@ func TestSessionHostRefuses(t *testing.T) {
 	}
 }
 
-// afterLockedCopy is every event the host holds after seq.
+// afterLockedCopy is afterLocked for a caller without the lock.
 func (h *sessionHost) afterLockedCopy(seq uint64) []*protocol.HostEvent {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return slices.Clone(h.ring[sort.Search(len(h.ring), func(i int) bool { return h.ring[i].GetSeq() > seq }):])
+	return h.afterLocked(seq)
 }
 
 // A host held by a request outlives its linger, a session closed takes

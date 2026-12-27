@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -182,6 +184,7 @@ type agentFile struct {
 	adaptiveTitles   bool
 	followUp         string
 	agentMCPMode     string
+	gen              uint64 // counts the times these were set
 }
 
 func (f *agentFile) setFromConfigLocked(c *config.Config) {
@@ -201,6 +204,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.adaptiveTitles = c.AdaptiveTitles
 	f.followUp = c.FollowUp
 	f.agentMCPMode = c.AgentMCPMode
+	f.gen++
 	f.read = true
 }
 
@@ -442,6 +446,7 @@ type followedConfig struct {
 	adaptiveTitles   bool
 	followUp         string
 	agentMCPMode     string
+	gen              uint64 // counts the times these were set
 }
 
 func (d *Daemon) followed() followedConfig {
@@ -450,7 +455,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode, gen: f.gen}
 	reloaded := false
 	autoNameChanged := false
 	if f.path != "" {
@@ -483,7 +488,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions, adaptiveTitles: f.adaptiveTitles, followUp: f.followUp, agentMCPMode: f.agentMCPMode, gen: f.gen}
 							reloaded = true
 							autoNameChanged = f.autoNameSessions != prevAutoName || f.adaptiveTitles != prevAdaptive
 							d.log.Info("configuration reloaded", "path", f.path)
@@ -531,6 +536,71 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 }
 
 func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
+	at, gen := time.Now(), d.followed().gen
+	infos := d.readAgentInfo()
+	d.agentInfoSeen.keep(infos, gen, at)
+	return d.withSyncConflicts(infos, forPeer)
+}
+
+// agentInfoFresh is how old what recentAgentInfo gives may be: as often as
+// watchState reads it anew, and tells the front-ends of a change.
+const agentInfoFresh = time.Second
+
+// recentAgentInfo is agentInfoForCaller as last read under the config as it
+// is now, at most agentInfoFresh ago: for the welcome of every request,
+// most of which do not look at it. Reading it looks for each agent's
+// program on the PATH and reads its settings.
+func (d *Daemon) recentAgentInfo(forPeer bool) []*protocol.AgentInfo {
+	if infos := d.agentInfoSeen.recent(d.followed().gen); infos != nil {
+		return d.withSyncConflicts(infos, forPeer)
+	}
+	return d.agentInfoForCaller(forPeer)
+}
+
+// agentInfoSeen is the agents' info as last read, never changed in place.
+type agentInfoSeen struct {
+	mu    sync.Mutex
+	infos []*protocol.AgentInfo
+	gen   uint64    // the followedConfig's it was read under
+	at    time.Time // when the read began
+}
+
+// keep takes infos, unless a read that began later came first.
+func (a *agentInfoSeen) keep(infos []*protocol.AgentInfo, gen uint64, at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if at.After(a.at) {
+		a.infos, a.gen, a.at = infos, gen, at
+	}
+}
+
+// recent is the info read under config gen lately, nil for none.
+func (a *agentInfoSeen) recent(gen uint64) []*protocol.AgentInfo {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != gen || time.Since(a.at) >= agentInfoFresh {
+		return nil
+	}
+	return a.infos
+}
+
+// withSyncConflicts is infos with the conflicts of the agents' settings
+// synced, which this node's own front-ends alone are told of.
+func (d *Daemon) withSyncConflicts(infos []*protocol.AgentInfo, forPeer bool) []*protocol.AgentInfo {
+	out := slices.Clone(infos)
+	if forPeer {
+		return out
+	}
+	for i, info := range out {
+		if c, ok := d.agentSync.conflictFor(info.GetName()); ok {
+			out[i] = proto.CloneOf(info)
+			out[i].SyncConflict = c.Summary
+		}
+	}
+	return out
+}
+
+func (d *Daemon) readAgentInfo() []*protocol.AgentInfo {
 	configured := d.agents()
 	names := agentspec.Offered(configured)
 	out := make([]*protocol.AgentInfo, len(names))
@@ -560,11 +630,6 @@ func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 			OrchestratorExecutor: cmp.Or(a.Agy.OrchestratorExecutor, nativeExecutor),
 			AllowAgent:           &allowAgent,
 			AllowMetaPrompt:      &allowMetaPrompt,
-		}
-		if !forPeer {
-			if c, ok := d.agentSync.conflictFor(name); ok {
-				info.SyncConflict = c.Summary
-			}
 		}
 		var hasServers, hasPrompter bool
 		if a.IsACP() {

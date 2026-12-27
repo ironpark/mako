@@ -1319,8 +1319,10 @@ state. If its queue is empty, a host stops 10 minutes after its last
 subscriber leaves and its last action ends. It also stops when its session
 closes, and when its daemon stops. Its replay starts again with the next
 host. A host keeps at
-most 2048 events or 4 MiB. In a replay, the host leaves out each event of
-a whole-value body that a later event of the same body replaces.
+most 2048 events or 4 MiB. It leaves out each event of a whole-value body
+that a later event of the same body replaced before it was sent: in a
+replay, and for a subscriber that takes its events more slowly than they
+come.
 
 ### Actions
 
