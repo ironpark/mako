@@ -335,3 +335,17 @@ func TestProgramReportsInOneReadEmitEachStatus(t *testing.T) {
 		t.Fatalf("statuses in one read %v", statuses)
 	}
 }
+
+func TestProgramTellsItsJob(t *testing.T) {
+	s, err := Start(Spec{ID: "prog-job", Agent: "shell", Command: []string{"/bin/sh", "-c", "sleep 10"}, Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.feed([]byte("\x1b]7501;state=working:job=3/8/12\x1b\\"))
+	s.feed([]byte("\x1b]7501;state=working\x1b\\")) // tells nothing new of it
+	p := s.Info().GetJobProgress()
+	if p.GetDone() != 3 || p.GetTotal() != 8 || p.GetLeftMs() != (12*time.Minute).Milliseconds() {
+		t.Fatalf("job progress %+v", p)
+	}
+}

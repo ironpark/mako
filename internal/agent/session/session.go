@@ -816,6 +816,10 @@ const maxJobLeft = 7 * 24 * time.Hour
 func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reportJobProgressLocked(done, total, left, at)
+}
+
+func (s *Session) reportJobProgressLocked(done, total uint32, left time.Duration, at time.Time) {
 	if s.state == protocol.StateExited {
 		return
 	}
@@ -2866,6 +2870,9 @@ func (s *Session) resetProgramStatusLocked() {
 func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
 	if s.state == protocol.StateExited {
 		return
+	}
+	if j := rep.Job; j.Total > 0 && !s.progSuppressAttention { // a replayed one is old
+		s.reportJobProgressLocked(uint32(j.Done), uint32(j.Total), time.Duration(j.Minutes)*time.Minute, now)
 	}
 	s.progTracker.Apply(rep, now)
 	eff, ok := s.progTracker.Effective()

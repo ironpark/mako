@@ -315,3 +315,15 @@ func TestParseRejectsBidiOverrideCharacters(t *testing.T) {
 		t.Fatal("expected Parse to reject U+202E bidi override in title")
 	}
 }
+
+func TestParseJob(t *testing.T) {
+	for val, want := range map[string]Job{
+		"3/8/12": {Done: 3, Total: 8, Minutes: 12}, "8/8/0": {Done: 8, Total: 8},
+		"9/8/0": {}, "0/0/0": {}, "1/2000/0": {}, "1/2/99999": {}, "1/2": {}, "a/2/0": {}, "-1/2/0": {}, "": {},
+	} {
+		rep, err := Parse([]byte("state=working:job=" + val))
+		if err != nil || rep.Job != want {
+			t.Errorf("job=%s: %+v, %v, want %+v", val, rep.Job, err, want)
+		}
+	}
+}

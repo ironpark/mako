@@ -60,6 +60,7 @@ type follower struct {
 	newsAt     time.Time // the last thing new
 	at         turn
 	asked      string // the question told of last
+	marked     string // the message with the progress told of last
 }
 
 type copied struct {
@@ -149,6 +150,12 @@ func (r *runner) take(c copied) {
 	}
 	changed := at != f.at
 	f.at = at
+	if m := markOf(conversation); m.uuid != "" && m.uuid != f.marked {
+		f.marked = m.uuid
+		if at != turnDone || changed { // not that of a turn long over
+			r.job = m.job(now)
+		}
+	}
 	switch {
 	case at == turnWorking:
 		// Again each time, as mako takes a program long silent as at rest.
