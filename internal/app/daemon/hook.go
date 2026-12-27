@@ -461,15 +461,7 @@ func (d *Daemon) listenHooks(ctx context.Context, dir string) {
 	if d.clipTools, err = writeClipTools(dir, d.hookBinary, path); err != nil {
 		d.log.Warn("hooks: no clipboard tools", "err", err)
 	}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.serveHook(ctx, conn)
-		}
-	}()
+	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) { go d.serveHook(ctx, conn) })
 }
 
 // listenUnix listens on the socket name in dir, the private run

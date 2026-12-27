@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -349,7 +350,7 @@ func (d *Daemon) startSessionSSHAgentProxyWithRun(altRunDir, sessionID, fallback
 	if prev := d.sessionSSHAgents.set(sessionID, proxy); prev != nil {
 		prev.close()
 	}
-	go proxy.serve()
+	go proxy.serve(d.log)
 
 	stop := func() {
 		d.sessionSSHAgents.removeIf(sessionID, proxy)
@@ -444,20 +445,15 @@ func (p *sessionSSHAgentProxy) currentMux() *sshAgentStreamMux {
 	return p.activeMux
 }
 
-func (p *sessionSSHAgentProxy) serve() {
-	for {
-		conn, err := p.ln.Accept()
-		if err != nil {
-			return
-		}
+func (p *sessionSSHAgentProxy) serve(log *slog.Logger) {
+	transport.AcceptLoop(p.ctx, p.ln, log, func(conn net.Conn) {
 		select {
 		case p.sem <- struct{}{}:
+			go p.serveConn(conn)
 		default:
 			_ = conn.Close()
-			continue
 		}
-		go p.serveConn(conn)
-	}
+	})
 }
 
 func (p *sessionSSHAgentProxy) serveConn(conn net.Conn) {

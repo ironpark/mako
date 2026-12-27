@@ -487,15 +487,7 @@ func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
 	ln = transport.OwnListener(ln, path)
 	d.projectAgents.socket = path
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.serveAgentMCP(ctx, conn)
-		}
-	}()
+	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentMCP(ctx, conn) })
 	return nil
 }
 

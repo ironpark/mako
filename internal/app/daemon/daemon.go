@@ -663,17 +663,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 // serve takes front-ends' connections on the socket, one request stream
 // to a connection.
 func (d *Daemon) serve(ctx context.Context) {
-	for {
-		conn, err := d.ln.Accept()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return
-			}
-			d.log.Warn("accept failed", "err", err)
-			continue
-		}
+	transport.AcceptLoop(ctx, d.ln, d.log, func(conn net.Conn) {
 		go d.serveRequests(ctx, transport.NewStream(conn), false, "stream")
-	}
+	})
 }
 
 // serveStream handles one request stream: from a front-end on the socket,

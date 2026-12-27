@@ -758,37 +758,31 @@ func (d *Daemon) handleRemoteForwardListen(ctx context.Context, stream *transpor
 		return err
 	}
 
-	go func() {
-		for {
-			conn, aerr := ln.Accept()
-			if aerr != nil {
-				return
-			}
-			acceptID, ok := rf.addPending(conn, func(expiredID string) {
-				rf.dropPending(expiredID)
-			})
-			if !ok {
-				_ = conn.Close()
-				continue
-			}
-			peerAddr := ""
-			if conn.RemoteAddr() != nil {
-				peerAddr = conn.RemoteAddr().String()
-			}
-			if serr := stream.Send(protocol.TypeRemoteForwardEvent, env.GetId(), &protocol.RemoteForwardEvent{
-				ListenerId: rf.id,
-				BoundAddr:  rf.boundAddr,
-				BoundPort:  rf.boundPort,
-				UnixPath:   rf.unixPath,
-				AcceptId:   acceptID,
-				PeerAddr:   peerAddr,
-			}); serr != nil {
-				rf.dropPending(acceptID)
-				_ = stream.Close()
-				return
-			}
+	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) {
+		acceptID, ok := rf.addPending(conn, func(expiredID string) {
+			rf.dropPending(expiredID)
+		})
+		if !ok {
+			_ = conn.Close()
+			return
 		}
-	}()
+		peerAddr := ""
+		if conn.RemoteAddr() != nil {
+			peerAddr = conn.RemoteAddr().String()
+		}
+		if err := stream.Send(protocol.TypeRemoteForwardEvent, env.GetId(), &protocol.RemoteForwardEvent{
+			ListenerId: rf.id,
+			BoundAddr:  rf.boundAddr,
+			BoundPort:  rf.boundPort,
+			UnixPath:   rf.unixPath,
+			AcceptId:   acceptID,
+			PeerAddr:   peerAddr,
+		}); err != nil {
+			// The front-end is gone: closing its stream closes ln.
+			rf.dropPending(acceptID)
+			_ = stream.Close()
+		}
+	})
 
 	drain(ctx, stream, nil)
 	return io.EOF
