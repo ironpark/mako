@@ -266,10 +266,10 @@ func (e *Editor) selectFindMatch(idx int) {
 		gutterW := editorPad + float64(digits)*e.cellW + gutterGap
 		view := ggui.Sz(e.rect.Size.W-gutterW-editorPad, e.rect.Size.H-editorPad)
 		startLine := rpe.LineOf(m[0])
-		startLS, startLE := rpe.LineStart(startLine), rpe.LineEnd(startLine)
+		startLS, startLE := lineSpan(rpe, st.Text, startLine)
 		startCol := e.column(st.Text[startLS:startLE], m[0]-startLS)
 		endLine := rpe.LineOf(m[1])
-		endLS, endLE := rpe.LineStart(endLine), rpe.LineEnd(endLine)
+		endLS, endLE := lineSpan(rpe, st.Text, endLine)
 		endCol := e.column(st.Text[endLS:endLE], m[1]-endLS)
 		e.reveal(startLine, startCol, view)
 		e.reveal(endLine, endCol, view)
@@ -468,6 +468,29 @@ func (e *Editor) ensureRope(s string) *rope.Rope {
 	return e.rope
 }
 
+// lineSpan is the byte range of line i of text without its line break. The
+// rope ends a line at its "\n", so where lines end in CR LF the "\r" before
+// it belongs to the break and not to the line.
+func lineSpan(r *rope.Rope, text string, i int) (start, end int) {
+	start, end = r.LineStart(i), r.LineEnd(i)
+	if end > start && end < len(text) && text[end-1] == '\r' {
+		end--
+	}
+	return start, end
+}
+
+// lineBreak is what ends line i of text, and so what a break put in it is:
+// the last line, which nothing ends, has the break of the one before it.
+func lineBreak(r *rope.Rope, text string, i int) string {
+	if i > 0 && i == r.Lines()-1 {
+		i--
+	}
+	if _, end := lineSpan(r, text, i); end < len(text) && text[end] == '\r' {
+		return "\r\n"
+	}
+	return "\n"
+}
+
 // ropeEditBounds finds non-overlapping common prefix and suffix byte lengths of
 // prev and next aligned to valid UTF-8 rune boundaries.
 func ropeEditBounds(prev, next string) (pre, suf int) {
@@ -570,8 +593,7 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	view := ggui.Sz(r.Size.W-gutterW-editorPad, r.Size.H-editorPad)
 
 	caretLine := rpe.LineOf(st.Caret)
-	caretLineStart := rpe.LineStart(caretLine)
-	caretLineEnd := rpe.LineEnd(caretLine)
+	caretLineStart, caretLineEnd := lineSpan(rpe, text, caretLine)
 	caretCol := e.column(text[caretLineStart:caretLineEnd], st.Caret-caretLineStart)
 	if st.Caret != e.lastCaret || text != e.lastText || e.revealPending {
 		e.reveal(caretLine, caretCol, view)
@@ -609,7 +631,7 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		mi = sort.Search(len(e.findMatches), func(k int) bool { return e.findMatches[k][1] > firstStart })
 	}
 	for i := max(first, 0); i <= last; i++ {
-		start, end := rpe.LineStart(i), rpe.LineEnd(i)
+		start, end := lineSpan(rpe, text, i)
 		line := text[start:end]
 		y := lineY(i)
 		// Passive find matches behind selection and text, even when unfocused.
@@ -938,9 +960,14 @@ func (e *Editor) command(ev ggui.KeyEvent) bool {
 		st := e.input.EditingState()
 		rpe := e.ensureRope(st.Text)
 		lo := min(st.Anchor, st.Caret)
-		start := rpe.LineStart(rpe.LineOf(lo))
-		e.input.Replace("\n" + leadingSpace(st.Text[start:lo]))
+		li := rpe.LineOf(lo)
+		e.input.Replace(lineBreak(rpe, st.Text, li) + leadingSpace(st.Text[rpe.LineStart(li):lo]))
 		return true
+	case ggui.KeyV:
+		if !m.Cmd() || e.readOnly {
+			return false
+		}
+		return e.pasteCRLF()
 	case ggui.KeyTab:
 		if e.readOnly || m.Cmd() || m.Ctrl || m.Alt {
 			return e.readOnly
@@ -973,7 +1000,8 @@ func (e *Editor) toggleComment() {
 	lines := make([]string, 0, last-first+1)
 	commented, indent := true, -1
 	for i := first; i <= last; i++ {
-		line := text[rpe.LineStart(i):rpe.LineEnd(i)]
+		start, end := lineSpan(rpe, text, i)
+		line := text[start:end]
 		lines = append(lines, line)
 		body := strings.TrimLeft(line, " \t")
 		if body == "" {
@@ -989,6 +1017,7 @@ func (e *Editor) toggleComment() {
 	if indent < 0 {
 		return // only blank lines
 	}
+	var b strings.Builder
 	for i, line := range lines {
 		body := strings.TrimLeft(line, " \t")
 		switch {
@@ -999,13 +1028,18 @@ func (e *Editor) toggleComment() {
 			if strings.HasPrefix(rest, " ") && strings.HasSuffix(e.comment, " ") {
 				rest = rest[1:]
 			}
-			lines[i] = line[:at] + rest
+			line = line[:at] + rest
 		default:
-			lines[i] = line[:indent] + e.comment + line[indent:]
+			line = line[:indent] + e.comment + line[indent:]
+		}
+		b.WriteString(line)
+		if i < len(lines)-1 {
+			b.WriteString(lineBreak(rpe, text, first+i))
 		}
 	}
-	from, to := rpe.LineStart(first), rpe.LineEnd(last)
-	joined := strings.Join(lines, "\n")
+	from := rpe.LineStart(first)
+	_, to := lineSpan(rpe, text, last)
+	joined := b.String()
 	e.input.Select(from, to)
 	e.input.Replace(joined)
 	if lo == hi {
@@ -1015,6 +1049,24 @@ func (e *Editor) toggleComment() {
 	} else {
 		e.input.Select(from, from+len(joined))
 	}
+}
+
+// pasteCRLF pastes the clipboard's text where lines end in CR LF, and
+// reports whether they do and there was text: the input pastes every line
+// break as "\n".
+func (e *Editor) pasteCRLF() bool {
+	st := e.input.EditingState()
+	rpe := e.ensureRope(st.Text)
+	br := lineBreak(rpe, st.Text, rpe.LineOf(min(st.Anchor, st.Caret)))
+	if br == "\n" {
+		return false
+	}
+	clip := ggui.CurrentClipboard().Read()
+	if clip == "" {
+		return false
+	}
+	e.input.Replace(strings.NewReplacer("\r\n", br, "\r", br, "\n", br).Replace(clip))
+	return true
 }
 
 func pick[T any](cond bool, a, b T) T {
@@ -1051,15 +1103,17 @@ func (e *Editor) indent(out bool) {
 		last-- // a selection ending at a line's start leaves that line be
 	}
 	if !out && first == last && (lo == hi || lo > rpe.LineStart(first)) {
-		line := text[rpe.LineStart(first):rpe.LineEnd(first)]
-		e.input.Replace(e.indentUnit(text, e.column(line, lo-rpe.LineStart(first))))
+		start, end := lineSpan(rpe, text, first)
+		e.input.Replace(e.indentUnit(text, e.column(text[start:end], lo-start)))
 		return
 	}
 	unit := e.indentUnit(text, 0)
 	var b strings.Builder
-	from, to := rpe.LineStart(first), rpe.LineEnd(last)
+	from := rpe.LineStart(first)
+	_, to := lineSpan(rpe, text, last)
 	for i := first; i <= last; i++ {
-		line := text[rpe.LineStart(i):rpe.LineEnd(i)]
+		start, end := lineSpan(rpe, text, i)
+		line := text[start:end]
 		switch {
 		case !out && line != "":
 			b.WriteString(unit)
@@ -1071,7 +1125,7 @@ func (e *Editor) indent(out bool) {
 		}
 		b.WriteString(line)
 		if i < last {
-			b.WriteByte('\n')
+			b.WriteString(lineBreak(rpe, text, i))
 		}
 	}
 	if b.String() == text[from:to] {
@@ -1089,7 +1143,7 @@ func (e *Editor) moveLines(n int, extend bool) {
 	text := st.Text
 	rpe := e.ensureRope(text)
 	li := rpe.LineOf(st.Caret)
-	liStart, liEnd := rpe.LineStart(li), rpe.LineEnd(li)
+	liStart, liEnd := lineSpan(rpe, text, li)
 	if e.goalCol < 0 {
 		e.goalCol = e.column(text[liStart:liEnd], st.Caret-liStart)
 	}
@@ -1101,7 +1155,7 @@ func (e *Editor) moveLines(n int, extend bool) {
 	case to >= rpe.Lines():
 		at = len(text)
 	default:
-		toStart, toEnd := rpe.LineStart(to), rpe.LineEnd(to)
+		toStart, toEnd := lineSpan(rpe, text, to)
 		line := text[toStart:toEnd]
 		at = toStart + e.offsetAtColumn(line, e.goalCol)
 	}
@@ -1221,7 +1275,7 @@ func (e *Editor) offsetAt(p ggui.Point) int {
 		return len(text)
 	}
 	col := int(math.Round((p.X - e.textX + e.scrollX) / max(e.cellW, 1)))
-	start, end := rpe.LineStart(li), rpe.LineEnd(li)
+	start, end := lineSpan(rpe, text, li)
 	line := text[start:end]
 	return start + e.offsetAtColumn(line, max(col, 0))
 }
@@ -1304,7 +1358,7 @@ func wordAt(s string, at int) (int, int) {
 			return 0
 		case r == ' ' || r == '\t':
 			return 1
-		case r == '\n':
+		case r == '\n' || r == '\r':
 			return 3
 		}
 		return 2
