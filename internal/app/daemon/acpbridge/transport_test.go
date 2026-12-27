@@ -2,7 +2,9 @@ package acpbridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -250,6 +253,63 @@ func TestACPTransportRefusesOneLongMessage(t *testing.T) {
 	if err := tr.WriteMessage(ctx, jsontext.Value(next)); err != nil || string(p.sent) != next {
 		t.Fatalf("the next message: %s, %v", p.sent, err)
 	}
+}
+
+// The SDK reads no message with text that is not valid Unicode. If that is a
+// reply, its request waits forever.
+func TestACPTransportMendsText(t *testing.T) {
+	line := []byte(`{"jsonrpc":"2.0","id":1,"result":{"n":1.50,"text":"cut \ud83d"}}`)
+	want := `{"jsonrpc":"2.0","id":1,"result":{"n":1.50,"text":"cut ` + "\ufffd" + `"}}`
+	p := &acpTestStdioPeer{events: make(chan core.StdioEvent, 1), acks: make(chan uint64, 1), release: make(chan struct{})}
+	close(p.release)
+	p.events <- core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 1, Line: line}
+	stdio := newACPStdioTransport(p, nil, func(ev core.StdioEvent) (bool, error) {
+		if string(ev.Line) != want {
+			t.Errorf("the bridge sees %s", ev.Line)
+		}
+		return true, nil
+	})
+	defer stdio.Close()
+	endpoint := &acpInitializingTransport{detachableTransport: acpTestEndpoint(line)}
+	for _, tr := range []interface {
+		ReadMessage(context.Context) (jsontext.Value, error)
+	}{stdio, endpoint} {
+		if msg, err := tr.ReadMessage(t.Context()); err != nil || string(msg) != want {
+			t.Errorf("%T: %s, %v", tr, msg, err)
+		}
+	}
+}
+
+// acpTestEndpoint is an endpoint that says one thing.
+type acpTestEndpoint jsontext.Value
+
+func (e acpTestEndpoint) ReadMessage(context.Context) (jsontext.Value, error) {
+	return jsontext.Value(e), nil
+}
+func (acpTestEndpoint) WriteMessage(context.Context, jsontext.Value) error { return nil }
+func (acpTestEndpoint) Close() error                                       { return nil }
+func (acpTestEndpoint) Detach() error                                      { return nil }
+
+func FuzzMendMessage(f *testing.F) {
+	for _, s := range []string{`{"a":"\ud83d"}`, `{"a":"\uD83D\uDE00 \ude00"}`, "{\"a\":\"\xff\"}", `{"\ud800":1,"\ud801":2}`, `["\\ud83d"]`, `{"n":1.50e+2} `, `{"a":"\ud8`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, msg []byte) {
+		got := mendMessage(slices.Clone(msg))
+		var was, is any
+		if json.Unmarshal(msg, &was) != nil {
+			if !bytes.Equal(got, msg) {
+				t.Fatalf("%q, which is no JSON, became %q", msg, got)
+			}
+			return
+		}
+		if !got.IsValid(jsontext.AllowDuplicateNames(true)) {
+			t.Fatalf("%q became %q, which the SDK cannot read", msg, got)
+		}
+		if err := json.Unmarshal(got, &is); err != nil || !reflect.DeepEqual(was, is) {
+			t.Fatalf("%q became %q: %v", msg, got, err)
+		}
+	})
 }
 
 func TestACPTransportStdioShutdown(t *testing.T) {

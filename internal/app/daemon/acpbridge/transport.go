@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acphttp"
@@ -56,6 +57,7 @@ func (t *acpInitializingTransport) WriteMessage(ctx context.Context, msg jsontex
 
 func (t *acpInitializingTransport) ReadMessage(ctx context.Context) (jsontext.Value, error) {
 	msg, err := t.detachableTransport.ReadMessage(ctx)
+	msg = mendMessage(msg)
 	if err == nil && t.result.Load() == nil {
 		if id := t.requestID.Load(); id != nil {
 			var reply struct {
@@ -78,6 +80,22 @@ func (t *acpInitializingTransport) retainInitializeResult(agent *router.Agent) e
 	}
 	retainACPInitRaw(agent, *raw)
 	return nil
+}
+
+// mendMessage makes msg readable for the SDK, which leaves out a message with
+// text that is not valid Unicode: a request then waits for its reply forever.
+// An agent in JavaScript that cuts a string in the middle of an emoji writes
+// such text, as half of a surrogate pair. It becomes U+FFFD.
+func mendMessage(msg jsontext.Value) jsontext.Value {
+	if utf8.Valid(msg) && !bytes.Contains(msg, []byte(`\ud`)) && !bytes.Contains(msg, []byte(`\uD`)) {
+		return msg
+	}
+	mended, err := jsontext.AppendFormat(nil, msg,
+		jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true), jsontext.PreserveRawStrings(false))
+	if err != nil {
+		return msg
+	}
+	return mended
 }
 
 type stdioCorePeer interface {
@@ -165,6 +183,7 @@ func (t *acpStdioTransport) ReadMessage(ctx context.Context) (jsontext.Value, er
 				default:
 				}
 			}
+			ev.Line = mendMessage(ev.Line)
 			deliver := true
 			if t.observe != nil {
 				var err error
@@ -600,7 +619,8 @@ func (p *acpDirectProcessTransport) WaitErr() error {
 }
 
 func (p *acpDirectProcessTransport) ReadMessage(ctx context.Context) (jsontext.Value, error) {
-	return p.stdio.ReadMessage(ctx)
+	msg, err := p.stdio.ReadMessage(ctx)
+	return mendMessage(msg), err
 }
 
 func (p *acpDirectProcessTransport) WriteMessage(ctx context.Context, data jsontext.Value) error {
