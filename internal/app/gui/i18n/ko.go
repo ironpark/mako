@@ -2156,6 +2156,7 @@ var catalogKo = gguii18n.Catalog{
 
 		// Claude cloud sessions
 		"Claude cloud":                     "Claude 클라우드",
+		"claude cloud":                     "claude 클라우드",
 		"Cloud":                            "클라우드",
 		"Pick a project folder first.":     "먼저 프로젝트 폴더를 선택하세요.",
 		"Attach pictures and larger files": "이미지와 큰 파일 첨부",

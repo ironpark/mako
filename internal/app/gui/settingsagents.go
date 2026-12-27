@@ -248,7 +248,7 @@ func (pg *agentPage) line(r agentDraft, inline bool) ggui.Widget {
 		d := m.agentRow(id)
 		label := pick(d.IsProfile, d.Profile, d.Agent)
 		if d.IsProfile && isCloudTarget(d.Agent) {
-			label = T("Claude cloud") + " · " + d.Profile
+			label = T("claude cloud") + " · " + d.Profile
 		}
 		name := widget.Text(label).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 		if !d.IsProfile && !draftOffered(d) {

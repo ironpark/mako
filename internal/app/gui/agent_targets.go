@@ -15,7 +15,7 @@ import (
 func targetLabel(target string) string {
 	agent, profile := agentspec.SplitTarget(target)
 	if isCloudTarget(agent) {
-		agent = T("Claude cloud")
+		agent = T("claude cloud")
 	}
 	if profile == "" {
 		return agent
