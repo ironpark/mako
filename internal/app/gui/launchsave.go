@@ -5,12 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"log"
 	"os"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -131,18 +128,13 @@ func (m *model) restoreLaunches() {
 			post(func() { m.saveLaunchesIn(launchRetry) })
 		}
 	}
-	saved, err := readLaunches(path)
+	var saved []savedLaunch
+	body, err := m.launches.writer.load(path, &saved)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		m.launches.last = []byte("[]") // no file says there are none
 	case err != nil:
-		log.Printf("mako: read new sessions: %v", err)
-		aside, err := setAside(path)
-		if err != nil {
-			log.Printf("mako: new sessions are not saved, to leave %s as it is: %v", path, err)
-			return
-		}
-		log.Printf("mako: the unread new sessions are kept in %s", aside)
+		saved = nil // not half of one
+	case body == nil:
+		m.launches.last = []byte("[]") // no file says there are none
 	}
 	m.launches.path = path
 	set := m.spacesNow()
@@ -166,25 +158,6 @@ func (m *model) restoreLaunches() {
 			return 0
 		})
 	}
-}
-
-func readLaunches(path string) ([]savedLaunch, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var saved []savedLaunch
-	if err := json.Unmarshal(raw, &saved); err != nil {
-		return nil, err
-	}
-	return saved, nil
-}
-
-// setAside renames the file at path, which could not be read, so that the
-// next write does not replace it, and gives its new path.
-func setAside(path string) (string, error) {
-	aside := strings.TrimSuffix(path, ".json") + time.Now().Format(".unread-20060102-150405.000000000") + ".json"
-	return aside, os.Rename(path, aside)
 }
 
 // forgetLaunch lets go of new session's tab id, started or closed.

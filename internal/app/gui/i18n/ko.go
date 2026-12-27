@@ -363,7 +363,10 @@ var catalogKo = gguii18n.Catalog{
 		"Saved. Restart makod for the daemon to use it.": "저장했습니다. 적용하려면 makod를 재시작하세요.",
 		"Could not save: %v":                             "저장하지 못했습니다: %v",
 		"Could not read config.json: %v":                 "config.json을 읽을 수 없습니다: %v",
-		"the node needs a name":                          "노드 이름이 필요합니다",
+		"Could not read %s":                              "%s을(를) 읽지 못했습니다",
+		"Could not save %s":                              "%s을(를) 저장하지 못했습니다",
+		"%v. Mako starts without it, and keeps the file as %s before it saves its own.": "%v. 이 파일 없이 시작합니다. 새 파일을 저장하기 전에 기존 파일을 %s(으)로 옮겨 둡니다.",
+		"the node needs a name": "노드 이름이 필요합니다",
 
 		// Settings: daemon
 		"Mode":           "방식",

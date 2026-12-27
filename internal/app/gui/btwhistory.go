@@ -4,9 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +29,8 @@ type sideHistoryFile struct {
 	writer fileWriter
 }
 
-func (sq *sideQuestionState) loadHistory(info *protocol.SessionInfo) {
+// loadHistory reads back, once, what was asked beside the session info is.
+func (sq *sideQuestionState) loadHistory(m *model, info *protocol.SessionInfo) {
 	if sq.history != nil || !isOMPStructuredSession(info) || isOMPRPCSession(info) {
 		return
 	}
@@ -42,19 +41,9 @@ func (sq *sideQuestionState) loadHistory(info *protocol.SessionInfo) {
 		return
 	}
 	sq.history = &sideHistoryFile{path: path, writer: fileWriter{what: "BTW history"}}
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return
-	}
-	if err != nil {
-		log.Printf("mako: read BTW history: %v", err)
-		return
-	}
-	defer f.Close()
 	var history []sideChatEntry
-	// JSON can expand each byte of a question or answer into a six-byte escape.
-	if err := json.NewDecoder(io.LimitReader(f, 2<<20)).Decode(&history); err != nil {
-		log.Printf("mako: decode BTW history: %v", err)
+	if _, err := sq.history.writer.load(path, &history); err != nil {
+		m.tellUnread(&sq.history.writer)
 		return
 	}
 	history = completedBTWHistory(history)

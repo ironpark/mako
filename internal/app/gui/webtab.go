@@ -10,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1143,14 +1142,8 @@ func (m *model) restoreBrowserTabs() {
 	if err != nil {
 		return
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
 	var st persistedBrowserState
-	if err := json.Unmarshal(raw, &st); err != nil || len(st.Tabs) == 0 {
-		return
-	}
+	_, _ = m.web.writer.load(path, &st) // what reads of it is restored; see tellUnread
 	for _, pt := range st.Tabs {
 		clean, ok := webproxy.SanitizeURLForPersistence(pt.URL)
 		if !ok {
