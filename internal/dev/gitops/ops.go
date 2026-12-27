@@ -226,8 +226,8 @@ func reset(ctx context.Context, root, target, mode string) (string, error) {
 	return run(ctx, root, nil, "reset", "--"+mode, target, "--")
 }
 
-// resolveConflict checks out side ("ours" or "theirs") for each validated
-// unmerged path and stages the resolved files.
+// resolveConflict takes side ("ours" or "theirs") of each validated unmerged
+// path and stages it: what that side has of the file, or its deletion.
 func resolveConflict(ctx context.Context, root string, paths []string, side string) (string, error) {
 	switch side {
 	case protocol.GitConflictOurs, protocol.GitConflictTheirs:
@@ -255,33 +255,63 @@ func resolveConflict(ctx context.Context, root string, paths []string, side stri
 		return "", err
 	}
 	relPrefix := strings.TrimSuffix(strings.TrimSpace(string(prefixOut)), "/")
-	unmergedList, err := unmergedFiles(ctx, top)
+	stages, err := unmergedStages(ctx, top)
 	if err != nil {
 		return "", err
 	}
-	unmergedSet := make(map[string]bool, len(unmergedList))
-	for _, p := range unmergedList {
-		unmergedSet[p] = true
-	}
+	stage := pick(side == protocol.GitConflictOurs, stageOurs, stageTheirs)
+	var has, deleted []string
 	for i, clean := range cleanPaths {
-		repoRel := clean
-		if relPrefix != "" {
-			repoRel = path.Join(relPrefix, clean)
-		}
-		if !unmergedSet[repoRel] {
+		s, ok := stages[path.Join(relPrefix, clean)]
+		switch {
+		case !ok:
 			return "", fmt.Errorf("%q is not an unmerged conflicted file", paths[i])
+		case s&stage != 0:
+			has = append(has, clean)
+		default:
+			deleted = append(deleted, clean)
 		}
 	}
-	checkoutArgs := append([]string{"--literal-pathspecs", "checkout", "--" + side, "--"}, cleanPaths...)
-	out, err := run(ctx, root, nil, checkoutArgs...)
-	if err != nil {
-		return out, err
+	var out string
+	if len(has) > 0 {
+		if out, err = run(ctx, root, nil, append([]string{"--literal-pathspecs", "checkout", "--" + side, "--"}, has...)...); err != nil {
+			return out, err
+		}
+		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "add", "--"}, has...)...); err != nil {
+			return out, err
+		}
 	}
-	addArgs := append([]string{"--literal-pathspecs", "add", "--"}, cleanPaths...)
-	if _, err := gitOut(ctx, root, nil, addArgs...); err != nil {
-		return out, err
+	if len(deleted) > 0 {
+		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "rm", "--quiet", "--"}, deleted...)...); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
+}
+
+// The sides of a conflict that have the file, by its stages in the index.
+const (
+	stageOurs   = 1 << 2
+	stageTheirs = 1 << 3
+)
+
+// unmergedStages are the stages, as bits, that the index has of each unmerged
+// file of the work tree at top.
+func unmergedStages(ctx context.Context, top string) (map[string]int, error) {
+	out, err := gitOut(ctx, top, nil, "ls-files", "-u", "-z")
+	if err != nil {
+		return nil, err
+	}
+	stages := map[string]int{}
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		// mode, object and stage, then the path after a tab.
+		info, p, ok := strings.Cut(entry, "\t")
+		if f := strings.Fields(info); ok && len(f) == 3 {
+			n, _ := strconv.Atoi(f[2])
+			stages[p] |= 1 << n
+		}
+	}
+	return stages, nil
 }
 
 // discardFiles throws away the changes of paths: a tracked file goes back

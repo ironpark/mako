@@ -557,3 +557,54 @@ func TestIgnoreRefusesSymlinkedGitignore(t *testing.T) {
 		t.Fatal("Ignore succeeded when .gitignore is a directory")
 	}
 }
+
+// A file one side changed and the other deleted is resolved to either side:
+// to the change, or to there being no file; along with a file both changed.
+func TestResolveConflictWithADeletedSide(t *testing.T) {
+	for _, tc := range []struct {
+		side string
+		want map[string]string // "" for no file
+	}{
+		{protocol.GitConflictOurs, map[string]string{"theirs-deleted.txt": "ours\n", "ours-deleted.txt": "", "both.txt": "ours\n"}},
+		{protocol.GitConflictTheirs, map[string]string{"theirs-deleted.txt": "", "ours-deleted.txt": "theirs\n", "both.txt": "theirs\n"}},
+	} {
+		t.Run(tc.side, func(t *testing.T) {
+			root, git := cliRepo(t)
+			var paths []string
+			for p := range tc.want {
+				paths = append(paths, p)
+				write(t, root, p, "base\n")
+			}
+			git("add", ".")
+			git("commit", "-qm", "base")
+			git("switch", "-qc", "other")
+			git("rm", "-q", "theirs-deleted.txt")
+			write(t, root, "ours-deleted.txt", "theirs\n")
+			write(t, root, "both.txt", "theirs\n")
+			git("commit", "-qam", "theirs")
+			git("switch", "-q", "main")
+			git("rm", "-q", "ours-deleted.txt")
+			write(t, root, "theirs-deleted.txt", "ours\n")
+			write(t, root, "both.txt", "ours\n")
+			git("commit", "-qam", "ours")
+			if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpMergeBranch, Branch: "other"}); err == nil {
+				t.Fatal("no conflict")
+			}
+			if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpResolveConflict, Paths: paths, ConflictSide: tc.side}); err != nil {
+				t.Fatal(err)
+			}
+			if left := git("ls-files", "-u"); left != "" {
+				t.Errorf("left unmerged:\n%s", left)
+			}
+			for p, want := range tc.want {
+				got, err := os.ReadFile(filepath.Join(root, p))
+				if string(got) != want || (want == "") != os.IsNotExist(err) {
+					t.Errorf("%s: %q, %v; want %q", p, got, err, want)
+				}
+			}
+			if diff := git("diff", "--name-only"); diff != "" {
+				t.Errorf("not staged:\n%s", diff)
+			}
+		})
+	}
+}
