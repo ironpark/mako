@@ -321,7 +321,6 @@ func (r *runner) start(task string) {
 		return
 	}
 	r.showSession()
-	r.tell("Cloud session started. [Open it on claude.ai](" + r.st.url() + ").")
 	r.sent()
 }
 
