@@ -63,6 +63,7 @@ func onPath(t testing.TB, programs ...string) {
 		}
 	}
 	t.Setenv("PATH", dir)
+	t.Setenv("MAKO_HOME", dir)
 	t.Setenv("SHELL", filepath.Join(dir, "sh"))
 }
 
