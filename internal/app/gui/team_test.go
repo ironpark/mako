@@ -149,3 +149,52 @@ func TestTeamFillTracksWorkIndependentlyOfContext(t *testing.T) {
 		t.Fatalf("expected 16%% context and half-filled job, got %v: %s", fill, p.Semantics().String())
 	}
 }
+
+// An agent that finished its turn has a full row, read or not, whatever it
+// last told of its job; one that waits on the user or was asked nothing not.
+func TestTeamRowIsFullOnceItsAgentIsDone(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	now := time.Now()
+	part := &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(now)}
+	whole := &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)}
+	for _, tc := range []struct {
+		name     string
+		status   protocol.AgentStatus
+		job      *protocol.JobProgress
+		approval *protocol.Approval
+		want     float64
+	}{
+		{"done, last step told", protocol.AgentDone, whole, nil, 1},
+		{"done, last step not told", protocol.AgentDone, part, nil, 1},
+		{"done, nothing told", protocol.AgentDone, nil, nil, 1},
+		{"done, asks for approval", protocol.AgentDone, nil, &protocol.Approval{Tool: "Bash"}, 0},
+		{"at work", protocol.AgentWorking, part, nil, .25},
+		{"asked nothing", protocol.AgentIdle, nil, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newModel(config.Default(), "")
+			m.sessions.advanceMinute(now)
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+				{Id: "s", Agent: "claude", State: protocol.StateRunning},
+				{Id: "kid", Agent: "codex", ParentSessionId: "s", State: protocol.StateRunning, Status: tc.status, JobProgress: tc.job, Approval: tc.approval},
+			})
+			prev := rowFillPainted
+			defer func() { rowFillPainted = prev }()
+			fill := -1.0
+			rowFillPainted = func(id string, share float64) {
+				if id == "kid" {
+					fill = share
+				}
+			}
+			p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s", m.chatState("s")) }, ggui.Sz(550, 200))
+			defer p.Close()
+			for range 3 {
+				p.Advance(rowFillDuration + 50*time.Millisecond)
+				p.Frame()
+			}
+			if fill != tc.want {
+				t.Fatalf("the row is filled to %v, want %v", fill, tc.want)
+			}
+		})
+	}
+}

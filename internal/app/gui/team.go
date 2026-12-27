@@ -16,7 +16,7 @@ import (
 )
 
 // The team folds above the composer. Each row opens its own side thread.
-// Only job progress fills the row. Context usage is a separate readout.
+// Only job progress fills the row, whole once its agent is done. Context usage is a separate readout.
 
 // teamOf is the agents session id had mako spawn that still run.
 func teamOf(sessions []*protocol.SessionInfo, id string) []*protocol.SessionInfo {
@@ -125,7 +125,7 @@ func teamFace(m *model, parent, id string, usage ggui.Readable[*protocol.Usage])
 			widget.Text(status).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
 		row := widget.Row(agentBadged(m, s, 34, 15, "team:"+parent), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
-		return rowProgress(m, id, widget.Box(row).Pad(5, 10, 5, 5))
+		return rowProgress(m, id, true, widget.Box(row).Pad(5, 10, 5, 5))
 	})
 	face := widget.Box(body).Radius(9).Clip()
 	return surface.Widget(&dockFrame{child: face, working: live, radius: 9})

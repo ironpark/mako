@@ -167,8 +167,10 @@ func jobLeftText(m *model, id string) ggui.Widget {
 	return widget.Text(left).Size(11).Color(skin.Muted).NoWrap()
 }
 
-// rowProgress fills what is behind child, session id's row.
-func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
+// rowProgress fills what is behind child, session id's row. With keepDone the
+// row of an agent that finished its turn is full, looked at or not, and
+// whether or not it told of its last step.
+func rowProgress(m *model, id string, keepDone bool, child ggui.Widget) ggui.Widget {
 	p := signal.Get(ggui.Map(m.Prefs, func(p prefs) rowFillPrefs { return rowFillPrefs{p.AgentProgress, p.AgentProgressColor} }))
 	if !p.On {
 		return child
@@ -180,6 +182,9 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	signal.Get(ggui.Map(m.sessions.Unread, func(unread map[string]bool) bool { return unread[id] }))
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() rowShare {
 		s, _ := m.session(id)
+		if keepDone && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentDone && !waitsOnUser(s) {
+			return rowShare{Of: 1}
+		}
 		now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)
 		share := rowShare{Of: jobShare(s, m.sessions.peekUnread()[id], worked, now)}
 		if jobTimed(s, now) {
