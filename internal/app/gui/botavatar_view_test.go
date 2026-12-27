@@ -207,3 +207,75 @@ func TestDockFrameReleasesSVGWhenIdleAndKeepsStableKeyOnResize(t *testing.T) {
 		t.Fatalf("expected idle dockFrame to release SVG, got svg=%v srcLen=%d", df.ring.svg != nil, len(df.ring.src))
 	}
 }
+
+// Simultaneous avatars for the same session at different sizes (sidebar row,
+// peer thread header, approval card, team capsule) must hold independent SVG
+// offload slots so they do not overwrite each other's offload key every frame.
+func TestSessionAvatarTilesAtDifferentSizesDoNotThrashOffload(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.BotAvatar.Enabled = true
+		return p
+	})
+	sess := &protocol.SessionInfo{
+		Id:     "sess-shared",
+		Agent:  "claude",
+		State:  protocol.StateRunning,
+		Status: protocol.AgentWorking,
+	}
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Row(
+			sessionProfileAvatar(m, sess, false),
+			sessionAvatarTile(m, sess, 26, 8, "thread:host"),
+			sessionAvatarTile(m, sess, 20, 6, "approval:host"),
+			agentBadged(m, sess, 44, 20, "team:host"),
+		).Gap(8)
+	}, ggui.Sz(320, 80))
+	defer p.Close()
+
+	var commits int
+	var lastLayers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		commits++
+		lastLayers = append(lastLayers[:0], l...)
+		return true
+	})
+
+	p.SetFocused(true)
+	p.Step(0)
+	// Let any intro delay (e.g. ribbon begin offsets) settle into steady offload.
+	for range 30 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	if len(lastLayers) == 0 {
+		t.Fatal("expected working session avatars to offload motion layers")
+	}
+	// Count distinct root layers (Parent == 0): each of the 4 tiles must keep
+	// its own offloaded layer tree rather than fighting over one shared slot.
+	roots := 0
+	for _, l := range lastLayers {
+		if l.Parent == 0 {
+			roots++
+		}
+	}
+	if roots < 4 {
+		t.Fatalf("expected 4 distinct offloaded avatar roots, got %d (total layers %d)", roots, len(lastLayers))
+	}
+
+	// Steady-state frames must not re-upload/re-commit motion layers.
+	before := commits
+	for range 20 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	if commits != before {
+		t.Fatalf("offload thrashed across steady frames: commits grew from %d to %d", before, commits)
+	}
+}

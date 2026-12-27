@@ -318,7 +318,7 @@ func pickerList(m *model) ggui.Widget {
 			).Gap(12)
 		}).
 		RowName(func(it fileItem) string { return it.Name }).
-		RowHeight(26).Chevrons(false).
+		RowHeight(26).Height(fileTreeVirtualHeight).Chevrons(false).
 		BindSelected(p.Sel).
 		OnSelect(func(it fileItem) {
 			switch {
@@ -334,7 +334,7 @@ func pickerList(m *model) ggui.Widget {
 		widget.Expanded(columnHead(T("Name"), 0)),
 		widget.Box(columnHead(T("Modified"), 0)).Width(modColumn),
 	).Gap(12)).Pad(6, 18, 6, 14)
-	return widget.Column(head, hline(), widget.Expanded(skin.Scroll(widget.Padding(tree, 4, 0, 4, 6)).Gutter())).Stretch()
+	return widget.Column(head, hline(), widget.Expanded(widget.Padding(tree, 4, 0, 4, 6))).Stretch()
 }
 
 // pickerFooter is New Folder on the left, and Cancel and Choose on the

@@ -316,7 +316,7 @@ func (m *model) showSwitchedSession(id string, res *protocol.SwitchSessionAgentR
 	if state := m.sessions.chatOf(id); state != nil {
 		state.whole = true
 		signal.Set(state.agent, "")
-		signal.Set(state.older, chatPages{})
+		clearOlderPages(state)
 		signal.Set(state.pending, nil)
 		signal.Set(state.live, nil)
 		if state.menu != nil {

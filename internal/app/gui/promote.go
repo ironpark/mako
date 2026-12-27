@@ -237,7 +237,7 @@ func (m *model) applyPromoteWorktreeResult(id, windowID string, res *protocol.Pr
 	}
 	if state := m.sessions.chatOf(id); state != nil {
 		state.whole = true
-		signal.Set(state.older, chatPages{})
+		clearOlderPages(state)
 		signal.Set(state.pending, nil)
 		signal.Set(state.live, nil)
 		if state.loading {

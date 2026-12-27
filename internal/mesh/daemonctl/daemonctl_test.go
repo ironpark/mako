@@ -611,3 +611,79 @@ func TestCleanEnvForDirStripsOrResolvesMakoSSHAgentProxySock(t *testing.T) {
 		t.Fatalf("CleanEnvForDir = %v, want resolved SSH_AUTH_SOCK=%s", cleanedResolved, realSock)
 	}
 }
+
+func TestTailLogAndNoPrefixPinning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "makod.log")
+
+	// Missing file returns (nil, nil).
+	if lines, err := TailLog(path, 10); err != nil || lines != nil {
+		t.Fatalf("missing file: got (%v, %v), want (nil, nil)", lines, err)
+	}
+
+	var buf bytes.Buffer
+	for i := range 2000 {
+		fmt.Fprintf(&buf, "line-%04d %s\r\n", i, strings.Repeat("x", 100))
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err := TailLog(path, 5)
+	if err != nil {
+		t.Fatalf("TailLog: %v", err)
+	}
+	if len(lines) != 5 {
+		t.Fatalf("len(lines) = %d, want 5", len(lines))
+	}
+	if cap(lines) > 8 {
+		t.Fatalf("cap(lines) = %d, backing slice retained discarded lines", cap(lines))
+	}
+	for i, got := range lines {
+		want := fmt.Sprintf("line-%04d %s", 1995+i, strings.Repeat("x", 100))
+		if got != want {
+			t.Fatalf("line[%d] = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func FuzzTailLinesMatchesReference(f *testing.F) {
+	f.Add([]byte(""), 5)
+	f.Add([]byte("\n"), 5)
+	f.Add([]byte("\r\n"), 5)
+	f.Add([]byte("\n\n"), 1)
+	f.Add([]byte("\n\n"), 2)
+	f.Add([]byte("a\r\nb\r\nc\n"), 2)
+	f.Add([]byte("a\r\r\nb\r"), 3)
+	f.Add([]byte("only-one-line"), 1)
+
+	ref := func(raw []byte, maxLines int) []string {
+		if maxLines <= 0 {
+			return nil
+		}
+		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		text = strings.TrimSuffix(text, "\n")
+		if text == "" {
+			return nil
+		}
+		lines := strings.Split(text, "\n")
+		if len(lines) > maxLines {
+			lines = lines[len(lines)-maxLines:]
+		}
+		return lines
+	}
+
+	f.Fuzz(func(t *testing.T, raw []byte, maxLines int) {
+		if maxLines < 0 {
+			maxLines = 0
+		}
+		if maxLines > 50 {
+			maxLines = maxLines%50 + 1
+		}
+		got := tailLines(raw, maxLines)
+		want := ref(raw, maxLines)
+		if !slices.Equal(got, want) {
+			t.Fatalf("tailLines(%q, %d) = %#v, want %#v", raw, maxLines, got, want)
+		}
+	})
+}

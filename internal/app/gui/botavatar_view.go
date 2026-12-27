@@ -230,7 +230,10 @@ func easeGaze(at, target float64) float64 {
 
 // sessionAvatarTile centres the live bot on a transparent square. Shells
 // and sessions with avatars disabled retain their rounded glyph tile.
-func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) ggui.Widget {
+// scope distinguishes simultaneous placements of the same session's avatar
+// (e.g. sidebar row vs. peer thread panel vs. team capsule) so each widget
+// keeps its own SVG offload slot without thrashing on size mismatches.
+func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64, scope string) ggui.Widget {
 	id, agent := s.GetId(), s.GetAgent()
 	fallback := func() ggui.Widget {
 		return widget.Box(widget.Center(surface.Widget(&busyGlyph{
@@ -249,7 +252,7 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) 
 		}
 		_ = signal.Get(unread)
 		return widget.Box(widget.Center(drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{
-			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + id,
+			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + scope + ":" + id,
 		}))).Size(size, size)
 	})
 }
@@ -258,18 +261,18 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) 
 // glyphs in both detailed and compact agent rows.
 func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.Widget {
 	frame := pick(compact, 24.0, 36.0)
-	return sessionAvatarTile(m, s, frame, frame/2)
+	return sessionAvatarTile(m, s, frame, frame/2, "sidebar")
 }
 
 // launchAvatar draws a large interactive pointer-following bot avatar on the
 // New Session greeting screen (or the classic sparkles icon when disabled).
-func launchAvatar(m *model, agent string) ggui.Widget {
+func launchAvatar(m *model, tabID, agent string) ggui.Widget {
 	cfg := signal.Get(m.Prefs).BotAvatar
 	if !cfg.Enabled {
 		return icon("sparkles").Size(34).Color(skin.ExtraMuted)
 	}
 	agent = cmp.Or(agent, "claude")
-	return drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{Size: 76, State: botavatar.StateIdle, FPS: 30, Follow: true, Key: "launch-avatar"})
+	return drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{Size: 76, State: botavatar.StateIdle, FPS: 30, Follow: true, Key: "launch-avatar:" + tabID})
 }
 
 // avatarBlockPanel implements the built-in mako.avatar layout block: a large

@@ -212,7 +212,7 @@ func launchView(m *model, id string) ggui.Widget {
 	l := m.launchOf(id)
 	greeting := widget.Center(widget.Column(
 		ggui.Reactive(func() ggui.Widget {
-			return launchAvatar(m, signal.Get(l.Form).Agent)
+			return launchAvatar(m, id, signal.Get(l.Form).Agent)
 		}),
 		widget.Text(T("What should we work on?")).Size(22).Weight(ggui.WeightMedium),
 		ggui.Reactive(func() ggui.Widget {

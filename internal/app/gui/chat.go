@@ -89,9 +89,13 @@ type chatState struct {
 	// what was on show.
 	whole bool
 	// older are the messages read from before the latest, for a reader who
-	// scrolled back; paging while a read of them is out.
-	older  *ggui.StateValue[chatPages]
-	paging bool
+	// scrolled back; paging while a read of them is out. olderGen advances
+	// whenever older is cleared so stale in-flight reads cannot repopulate it.
+	// followers counts mounted views following this conversation.
+	older     *ggui.StateValue[chatPages]
+	olderGen  uint64
+	paging    bool
+	followers int
 	// seek is a message found by the sidebar's search, to go to.
 	seek *ggui.StateValue[chatSeek]
 	// sent is what the composer sent, oldest first, for ↑ and ↓ to bring
@@ -391,6 +395,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 		return
 	}
 	state.paging = true
+	gen := state.olderGen
 	req := &protocol.ReadChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, Before: span.Before, After: span.After}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
 		return readChat(ctx, c, req)
@@ -399,6 +404,9 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 			return
 		}
 		state.paging = false
+		if gen != state.olderGen {
+			return
+		}
 		older := signal.Peek(state.older)
 		switch {
 		case err != nil:
@@ -414,15 +422,47 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 			older.Truncated = older.Truncated || chat.GetTruncated()
 			signal.Set(state.older, older)
 		default: // more came between than one read holds: start over
-			signal.Set(state.older, chatPages{})
+			clearOlderPages(state)
 		}
 	})
+}
+
+// clearOlderPages drops cached scrollback history and invalidates any
+// in-flight readOlder request.
+func clearOlderPages(state *chatState) {
+	state.olderGen++
+	if cur := signal.Peek(state.older); cur.End > 0 || len(cur.Messages) > 0 || cur.Truncated {
+		signal.Set(state.older, chatPages{})
+	}
+}
+
+// trimInactiveChat releases scrollback history and idle subagent transcripts
+// once no mounted view follows the conversation and no search seek is pending.
+func (m *model) trimInactiveChat(id string, state *chatState) {
+	if state == nil || state.followers > 0 || !m.sessions.isCurrentChat(id, state) {
+		return
+	}
+	if signal.Peek(state.seek) != (chatSeek{}) {
+		return
+	}
+	clearOlderPages(state)
+	if signal.Peek(state.agent) == "" {
+		state.sub, state.subID = nil, ""
+	}
+}
+
+// trimInactiveChats sweeps cached scrollback from conversations with no
+// mounted view.
+func (m *model) trimInactiveChats() {
+	for id, state := range m.sessions.chats {
+		m.trimInactiveChat(id, state)
+	}
 }
 
 // toLatest goes back to the latest messages alone, at the bottom.
 func (m *model) toLatest(state *chatState, scroll *widget.ScrollController) {
 	scroll.ScrollTo(scroll.MaxOffset())
-	signal.Set(state.older, chatPages{})
+	clearOlderPages(state)
 }
 
 // joinChat is older then newer, a result newer begins with put on the call
@@ -706,6 +746,7 @@ func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // follows it, for as long as the view being built shows.
 func followConversation(m *model, id string, state *chatState) {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		state.followers++
 		m.loadChat(id, state)
 		unfollow := m.followChat(id, "", state, func(then func()) { readThen(state, then, func() { m.loadChat(id, state) }) })
 		unhost := m.followHost(id, state)
@@ -716,7 +757,20 @@ func followConversation(m *model, id string, state *chatState) {
 				m.loadChat(id, state)
 			}
 		})
-		return func() { unfollow(); unhost(); stop() }
+		return func() {
+			unfollow()
+			unhost()
+			stop()
+			state.followers--
+			if state.followers == 0 {
+				run := func() { m.trimInactiveChat(id, state) }
+				if m.post != nil {
+					m.post(run)
+				} else if host, ok := ggui.LookupHost(); ok {
+					host.Post(run)
+				}
+			}
+		}
 	})
 }
 
@@ -1146,7 +1200,7 @@ type chatTurnItem struct {
 const (
 	chatGap          = 14
 	chatTurnEstimate = 120
-	chatRetain       = 64
+	chatRetain       = 24
 )
 
 // chatTurnRow draws a turn: the user's on the right, the agent's prose as

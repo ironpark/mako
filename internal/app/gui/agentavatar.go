@@ -201,7 +201,7 @@ func avatarBotChoice(m *model, id int, set func(agentspec.Avatar)) ggui.Widget {
 	line := []ggui.Widget{}
 	for _, d := range botavatar.Builtin {
 		thumb := drawAvatar(botAvatarPrefs{}, agentspec.Avatar{Bot: d.ID, Color: col}, row.Agent,
-			avatarLook{Size: 26, State: botavatar.StateIdle, FPS: 15, Still: true, Key: "avatar-choice"})
+			avatarLook{Size: 26, State: botavatar.StateIdle, FPS: 15, Still: true, Key: fmt.Sprintf("avatar-choice:%d:%s", id, d.ID)})
 		face := widget.Box(widget.Center(thumb)).Size(37, 37).Radius(8)
 		if d.ID == def.ID && shown.Picture == "" {
 			face = face.Fill(skin.Surface3).Border(1.5, skin.Fg)

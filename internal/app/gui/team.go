@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"time"
 
@@ -100,7 +101,7 @@ func teamCapsule(m *model, parent, kid string) ggui.Widget {
 			widget.Row(head...).Gap(8).Align(widget.AlignCenter),
 			widget.Text(statusLabel(s)).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
-		row := widget.Row(agentBadged(m, s, 44, 20), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
+		row := widget.Row(agentBadged(m, s, 44, 20, "team:"+parent), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
 		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share})
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius).Clip()
@@ -114,16 +115,20 @@ func teamCapsule(m *model, parent, kid string) ggui.Widget {
 const capsuleRadius = 24
 
 // agentBadged is session s's avatar on a tile of size rounded by radius,
-// with its program's glyph, claude's or codex's, on a disc over its bottom
-// right corner.
-func agentBadged(m *model, s *protocol.SessionInfo, size, radius float64) ggui.Widget {
-	const disc = 18.0
-	badge := widget.Box(widget.Center(agentGlyph(s.GetAgent(), skin.Fg).Size(11))).
+// with its program's glyph, claude's or codex's, on a disc at its bottom
+// right corner. The badge stays outside the inner bot SVG rect (0.78× of
+// the tile, centered) so ggui's occlusion check does not demote the animated
+// avatar from compositor offload back to CPU rendering.
+func agentBadged(m *model, s *protocol.SessionInfo, size, radius float64, scope string) ggui.Widget {
+	const disc = 16.0
+	box := size + 4
+	tile := min(size, math.Floor((box-disc)/0.89))
+	badge := widget.Box(widget.Center(agentGlyph(s.GetAgent(), skin.Fg).Size(10))).
 		Size(disc, disc).Radius(disc/2).Fill(skin.Surface2).Border(1, skin.BorderAccent)
 	return widget.Box(widget.Stack(
-		widget.Align(sessionAvatarTile(m, s, size, radius)).At(0, 0),
+		widget.Align(sessionAvatarTile(m, s, tile, min(radius, tile/2), scope)).At(0, 0),
 		widget.Align(badge).At(1, 1),
-	).Expand()).Size(size+4, size+4)
+	).Expand()).Size(box, box)
 }
 
 // contextWash is its child over the share of its width from the left filled in

@@ -707,9 +707,37 @@ func (e *Editor) paintCaret(dst *ggui.Canvas, caret ggui.Rect, blink bool) {
 
 // paintLine draws one line from its text's offset start: runs of plain
 // ASCII in one style together, and anything else a cell, or two, of its
-// own, so wide characters and fallback fonts keep to the grid.
+// own, so wide characters and fallback fonts keep to the grid. Runs are
+// clamped to the horizontal viewport [e.textX, e.rect.Origin.X+e.rect.Size.W]
+// so long lines (e.g. minified files) never shape off-screen glyphs.
 func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []StyleSpan, x0, y float64) {
 	font := ggui.DefaultMonoFont()
+	left := e.textX
+	right := e.rect.Origin.X + e.rect.Size.W
+	visitVisibleLineRuns(line, start, spans, x0, left, right, e.cellW, e.tabSize, e.pal.Fg, func(run string, x float64, fg color.Color, ascii bool) {
+		if ascii {
+			dst.DrawTextCells(run, ggui.TextStyle{Font: font, Size: e.fontSize, Color: fg}, ggui.Pt(x, y), e.cellW)
+		} else {
+			dst.DrawTextStyle(run, ggui.TextStyle{Font: font, Size: e.fontSize, Color: fg}, ggui.Pt(x, y))
+		}
+	})
+}
+
+func visitVisibleLineRuns(
+	line string,
+	start int,
+	spans []StyleSpan,
+	x0, left, right, cellW float64,
+	tabSize int,
+	defaultColor color.Color,
+	emit func(run string, x float64, fg color.Color, ascii bool),
+) {
+	if cellW <= 0 || right <= left || len(line) == 0 {
+		return
+	}
+	if tabSize <= 0 {
+		tabSize = 4
+	}
 	si := sort.Search(len(spans), func(i int) bool { return spans[i].End > start })
 	colorAt := func(at int) color.Color {
 		for si < len(spans) && spans[si].End <= at {
@@ -718,7 +746,7 @@ func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []Sty
 		if si < len(spans) && spans[si].Start <= at {
 			return spans[si].Color
 		}
-		return e.pal.Fg
+		return defaultColor
 	}
 	// nextChange is the first offset after at where the colour may change.
 	nextChange := func(at int) int {
@@ -730,17 +758,16 @@ func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []Sty
 		}
 		return math.MaxInt
 	}
-	right := e.rect.Origin.X + e.rect.Size.W
 	col := 0
 	for i := 0; i < len(line); {
-		x := x0 + float64(col)*e.cellW
+		x := x0 + float64(col)*cellW
 		if x > right {
 			return
 		}
 		c := line[i]
 		switch {
 		case c == '\t':
-			col += e.tabSize - col%e.tabSize
+			col += tabSize - col%tabSize
 			i++
 		case c == ' ':
 			col++
@@ -748,11 +775,32 @@ func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []Sty
 		case c < utf8.RuneSelf:
 			fg := colorAt(start + i)
 			stop := min(len(line), nextChange(start+i)-start)
+			maxCols := int(math.Ceil((right-x)/cellW)) + 1
+			scanStop := min(stop, i+maxCols)
 			j := i
-			for j < stop && line[j] < utf8.RuneSelf && line[j] != '\t' {
+			for j < scanStop && line[j] < utf8.RuneSelf && line[j] != '\t' {
 				j++
 			}
-			dst.DrawTextCells(line[i:j], ggui.TextStyle{Font: font, Size: e.fontSize, Color: fg}, ggui.Pt(x, y), e.cellW)
+			runI := i
+			if x < left {
+				skip := int(math.Floor((left - x) / cellW))
+				if skip > 1 {
+					skip--
+					if skip >= j-runI {
+						col += j - i
+						i = j
+						continue
+					}
+					runI += skip
+				}
+			}
+			runX := x0 + float64(col+(runI-i))*cellW
+			if runI < j {
+				emit(line[runI:j], runX, fg, true)
+			}
+			if j == i+maxCols {
+				return
+			}
 			col += j - i
 			i = j
 		default:
@@ -766,9 +814,11 @@ func (e *Editor) paintLine(dst *ggui.Canvas, line string, start int, spans []Sty
 				}
 				j += n2
 			}
-			w := RuneCells(r)
-			dst.DrawTextStyle(line[i:j], ggui.TextStyle{Font: font, Size: e.fontSize, Color: colorAt(start + i)}, ggui.Pt(x, y))
-			col += max(w, 1)
+			w := max(RuneCells(r), 1)
+			if x+float64(w)*cellW >= left-cellW {
+				emit(line[i:j], x, colorAt(start+i), false)
+			}
+			col += w
 			i = j
 		}
 	}

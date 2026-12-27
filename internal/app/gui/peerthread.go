@@ -235,7 +235,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 		// The way out first, then what to do with the agent, then what it
 		// is: a narrow panel cuts its title and its status short, not them.
 		top := widget.Row(
-			sessionAvatarTile(m, s, 26, 8),
+			sessionAvatarTile(m, s, 26, 8, "thread:"+id),
 			widget.Expanded(widget.Text(title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 			activityMenu(m, peerState), closeBtn,
 		).Gap(8).Align(widget.AlignCenter)
@@ -375,7 +375,7 @@ func teamQuestions(m *model, id string) ggui.Widget {
 					return widget.EmptyBox()
 				}
 				head := widget.Row(
-					sessionAvatarTile(m, s, 20, 6),
+					sessionAvatarTile(m, s, 20, 6, "approval:"+id),
 					widget.Text(sessionTitle(s, m.sessions.titles()[kid])).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
 					icon("arrow-right").Size(12).Color(skin.ExtraMuted),
 					muted(widget.Text(T("you")).Size(12.5).NoWrap()),

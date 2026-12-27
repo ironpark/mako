@@ -203,4 +203,45 @@ func TestBackdropOverlayKeepsInput(t *testing.T) {
 	}
 }
 
-func TestBackdropBlendShaderCompiles(t *testing.T) { overlayShader() }
+func TestBackdropBlendShaderCompiles(t *testing.T) {
+	overlayShader()
+	overlayTexShader()
+}
+
+func TestBackdropDirectOverlayDrawsWithSingleOrZeroLayers(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	path := filepath.Join(t.TempDir(), "overlay.png")
+	if err := writeGradient(path, color.RGBA{R: 255, G: 80, B: 40, A: 255}, color.RGBA{R: 40, G: 80, B: 255, A: 255}); err != nil {
+		t.Fatal(err)
+	}
+	for _, fit := range []string{"cover", "contain", "fill", "repeat"} {
+		for _, mode := range []string{"normal", "multiply", "screen", "overlay", "soft-light", "darken", "lighten", "difference"} {
+			signal.Update(m.Prefs, func(p prefs) prefs {
+				p.WindowBackdrop = backdrop{
+					Image:   path,
+					Opacity: 0.45,
+					Fit:     fit,
+					MarginX: 8,
+					MarginY: 6,
+					Overlay: backdropOverlay{Enabled: true, Mode: mode},
+				}.normalized()
+				return p
+			})
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				return backdropped(m, windowBackdrop, widget.EmptyBox().Fill(skin.Surface0), ggui.Const(false))
+			}, ggui.Sz(120, 90))
+			if !p.WaitFor(func() bool {
+				p.Frame()
+				st := loadBackdropTexture(path, false, fit == "repeat", m.post)
+				return signal.Peek(st).done
+			}, 5*time.Second) {
+				p.Close()
+				t.Fatalf("fit=%s mode=%s: backdrop texture did not load", fit, mode)
+			}
+			p.Frame()
+			p.Close()
+		}
+	}
+}
