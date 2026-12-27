@@ -235,6 +235,55 @@ func TestSwipeUpOverThePagesClosesTheSearch(t *testing.T) {
 	}
 }
 
+// A gentle swipe up (< swipeSlop first step) over scrollable pages closes the
+// search without stranding the pages off top, and swiping up over scrolled
+// pages (mid-way or at the foot) also puts the search away.
+func TestGentleSwipeUpReopensInOnePullAndClosesWhenScrolled(t *testing.T) {
+	m, w := searchProbe(t, 9, nil)
+	at := overPages(t, w)
+	gesture(w, at, ggui.Pt(0, 30), ggui.Pt(0, 40))
+	if !signal.Peek(m.chatSearch.open) {
+		t.Fatal("initial pull did not open search")
+	}
+	openAt := overPages(t, w)
+	gesture(w, openAt, ggui.Pt(0, -2), ggui.Pt(0, -20), ggui.Pt(0, -30))
+	if signal.Peek(m.chatSearch.open) {
+		t.Fatal("gentle swipe up did not close search")
+	}
+	if off := m.chrome.menuScroll.Offset(); off != 0 {
+		t.Fatalf("pages left scrolled at %.2f after gentle swipe up", off)
+	}
+	gesture(w, overPages(t, w), ggui.Pt(0, 30), ggui.Pt(0, 40))
+	if !signal.Peek(m.chatSearch.open) {
+		t.Fatal("next pull down did not reopen search after gentle swipe up")
+	}
+
+	// Scroll mid-way and to the foot of the pages: swiping up over the visible
+	// pages still closes the search.
+	maxOff := m.chrome.menuScroll.MaxOffset()
+	if maxOff <= 0 {
+		t.Fatal("pages did not become scrollable")
+	}
+	for _, tc := range []struct {
+		name string
+		off  float64
+	}{
+		{"midway", maxOff / 2},
+		{"bottom", maxOff},
+	} {
+		if !signal.Peek(m.chatSearch.open) {
+			m.chatSearch.show()
+			w.Run(16*time.Millisecond, 40)
+		}
+		m.chrome.menuScroll.JumpTo(tc.off)
+		w.Run(16*time.Millisecond, 5)
+		gesture(w, openAt, ggui.Pt(0, -15), ggui.Pt(0, -30))
+		if signal.Peek(m.chatSearch.open) {
+			t.Fatalf("swipe up at %s (offset %.1f/%.1f) did not close search", tc.name, tc.off, maxOff)
+		}
+	}
+}
+
 // Typing finds the word in every chat, however far back, and Enter goes to
 // the message picked.
 func TestSearchFindsAWordInEveryChat(t *testing.T) {

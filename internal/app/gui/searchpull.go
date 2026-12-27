@@ -37,9 +37,9 @@ type searchPull struct {
 	search          *chatSearch
 	header, page    ggui.Widget
 	field, results  ggui.Widget
-	near            *ggui.StateValue[bool] // the search shows, or is on its way
-	menu            *ggui.Rect             // the sidebar's pages, as last painted
-	menuTop         func() bool            // whether they are scrolled to their top
+	near            *ggui.StateValue[bool]          // the search shows, or is on its way
+	menu            *ggui.Rect                      // the sidebar's pages, as last painted
+	menuScroll      func() *widget.ScrollController // the pages' scroll, nil when short
 	window          *ggui.Window
 	env             ggui.Env
 	at              ggui.Rect
@@ -58,8 +58,8 @@ type searchPull struct {
 	cover   ggui.Motion // 1 while the results are over the page
 }
 
-func newSearchPull(search *chatSearch, header, page ggui.Widget, menu *ggui.Rect, menuTop func() bool) ggui.Widget {
-	p := &searchPull{search: search, header: header, page: page, near: ggui.State(false), menu: menu, menuTop: menuTop}
+func newSearchPull(search *chatSearch, header, page ggui.Widget, menu *ggui.Rect, menuScroll func() *widget.ScrollController) ggui.Widget {
+	p := &searchPull{search: search, header: header, page: page, near: ggui.State(false), menu: menu, menuScroll: menuScroll}
 	// Opened by other means than a pull, the field comes out by itself.
 	signal.Watch(search.open, func(open bool) {
 		if open {
@@ -211,6 +211,9 @@ func (p *searchPull) follow(pos, d ggui.Point, phase ggui.ScrollPhase) bool {
 			return false
 		}
 		p.active, p.coast = true, true
+		if c := p.menuScroll(); c != nil && c.Offset() > 0 && c.Offset() < swipeSlop {
+			c.JumpTo(0)
+		}
 		signal.Set(p.near, true)
 		p.drag = p.place.Value(ggui.FrameTime())
 		d.Y = p.down - math.Copysign(min(math.Abs(p.down), swipeSlop)-1, p.down)
@@ -226,14 +229,17 @@ func (p *searchPull) follow(pos, d ggui.Point, phase ggui.ScrollPhase) bool {
 }
 
 // from reports whether a pull may begin at pos: over the header and the
-// pages at their top, or once the field is out, over it too and the pages
-// while they show.
+// pages at their top, or once the field is out, over it and the visible
+// pages under it at any scroll offset.
 func (p *searchPull) from(pos ggui.Point) bool {
 	open := signal.Peek(p.search.open)
 	if open && pos.Y < p.at.Origin.Y+p.headerH+p.fieldH {
 		return true
 	}
-	return !p.covers(open) && pos.Y < p.menu.Origin.Y+p.menu.Size.H && p.menuTop()
+	if p.covers(open) || pos.Y >= p.menu.Origin.Y+p.menu.Size.H {
+		return false
+	}
+	return open || menuAtTop(p.menuScroll())
 }
 
 // pull moves the field by y, less and less of it past its place.
@@ -274,5 +280,6 @@ func notedRect(child ggui.Widget, at *ggui.Rect) ggui.Widget {
 	return surface.Widget(&markedRow{child: child, note: func(r ggui.Rect) { *at = r }})
 }
 
-// menuAtTop reports whether a scroll is at its top, one gone included.
-func menuAtTop(c *widget.ScrollController) bool { return c == nil || c.Offset() <= 0.5 }
+// menuAtTop reports whether a scroll is at its top (within pre-slop drift),
+// one gone included.
+func menuAtTop(c *widget.ScrollController) bool { return c == nil || c.Offset() < swipeSlop }
