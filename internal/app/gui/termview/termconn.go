@@ -487,9 +487,7 @@ func (t *Conn) feedNextLocked() {
 	t.join = append(t.join[:0], t.next...)
 	t.next = t.next[:0]
 	t.feedOutputLocked(t.join)
-	if !t.held {
-		t.requestPaint() // a screen it finished; one begun shows once ended
-	}
+	t.paintOutputLocked()
 }
 
 // renderHoldLimit is how long a render hold may keep the last screen
@@ -514,6 +512,13 @@ func (t *Conn) holdLocked(held bool, now time.Time) {
 	} else {
 		t.holdTimer.Reset(renderHoldLimit)
 	}
+}
+
+// holdingLocked reports whether a render hold keeps the last screen shown.
+// One past renderHoldLimit does not: the screen shows as it is drawn, until
+// the program ends the hold.
+func (t *Conn) holdingLocked() bool {
+	return t.held && time.Since(t.heldSince) < renderHoldLimit
 }
 
 // Title notifications are independent of paint coalescing: hidden tabs may
@@ -602,18 +607,26 @@ func (t *Conn) placesNow() []viewPlace {
 // few and the views' places for them are known, so that an agent's spinner
 // turning at the foot of a terminal that fills the window, and the line it
 // writes at the top, do not have the window painted whole; else all of the
-// terminal, as requestPaint does.
+// terminal, as requestPaint does. Inside a render hold it asks for nothing,
+// as a paint would show the last screen again: the rows the hold changed
+// are asked for with the output that ends it, or all by holdTimer.
 func (t *Conn) paintOutput() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.paintOutputLocked()
+}
+
+func (t *Conn) paintOutputLocked() {
+	if t.holdingLocked() {
+		return
+	}
 	repaint, places := t.repaint.Load(), t.placesNow()
 	if !reachable(places, repaint) || t.pending.Load() && t.whole.Load() ||
 		slices.ContainsFunc(places, func(at viewPlace) bool { return at.rows.height <= 0 }) {
 		t.requestPaint()
 		return
 	}
-	t.mu.Lock()
 	runs, ok := t.changedRowsLocked()
-	runs = slices.Clone(runs)
-	t.mu.Unlock()
 	if !ok {
 		t.requestPaint()
 		return
@@ -648,10 +661,10 @@ func (t *Conn) paintOutput() {
 
 // changedRowsLocked is the runs of rows of the screen that differ from the
 // copy last painted, and false when that cannot be told by rows or they
-// are half the screen: nothing painted yet, a screen half drawn, images, a
-// scroll, the colours changed. The runs are t's, until the next call.
+// are half the screen: nothing painted yet, images, a scroll, the colours
+// changed. The runs are t's, until the next call.
 func (t *Conn) changedRowsLocked() (runs []rowRun, ok bool) {
-	if t.closed || t.held || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
+	if t.closed || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
 		return nil, false
 	}
 	if t.state.Update(t.vt.Terminal()) != nil {
@@ -854,7 +867,7 @@ func (t *Conn) Frame() (frameSnapshot, error) {
 		return frameSnapshot{}, errors.New("detached")
 	}
 	// Inside a render hold the screen is half drawn: the last one shows.
-	if t.held && t.hasFrame && !t.exited && time.Since(t.heldSince) < renderHoldLimit {
+	if t.holdingLocked() && t.hasFrame && !t.exited {
 		t.feedNextLocked()
 		return t.last, nil
 	}
