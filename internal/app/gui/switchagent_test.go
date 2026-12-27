@@ -8,6 +8,8 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/botavatar"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/gitops"
@@ -35,6 +37,56 @@ func TestParseSwitchCommand(t *testing.T) {
 			t.Errorf("parseSwitchCommand(%q) = (%q, %q, %v), want (%q, %q, %v)",
 				tc.draft, tgt, note, ok, tc.wantTarget, tc.wantNote, tc.wantHit)
 		}
+	}
+}
+
+// The agent menu under a chat shows the avatar picked in Settings, a
+// profile's its agent's while it has none, and follows it as it changes.
+func TestSwitchAgentMenuShowsThePickedAvatar(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	withBot := func(bot string) *config.Config {
+		return &config.Config{NodeID: "n1", Agents: map[string]agentspec.Agent{
+			"claude": {Avatar: agentspec.Avatar{Bot: bot, Color: "#d97757"}, Profiles: []agentspec.Profile{{Name: "opus"}}},
+		}}
+	}
+	egg, _ := botavatar.Lookup("egg")
+	cloud, _ := botavatar.Lookup("cloud")
+	m := newModel(withBot("egg"), "")
+	defer m.shutdown()
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
+		{Id: "n1", Revision: protocol.RevisionAgentHandoff},
+		{Id: "n-old", Revision: protocol.RevisionAgentHandoff - 1},
+	})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning},
+		{Id: "s-old", NodeId: "n-old", Agent: "claude", State: protocol.StateRunning},
+	})
+
+	for _, tc := range []struct{ id, profile string }{{"s1", ""}, {"s1", "opus"}, {"s-old", ""}} {
+		p := ggui.ProbeBuilder(func() ggui.Widget { return agentSwitchMenu(m, tc.id, "claude", tc.profile) }, ggui.Sz(240, 40))
+		shows := func(name string) bool {
+			_, ok := p.Semantics().Find(ggui.RoleImage, name)
+			return ok
+		}
+		m.settings.reconcileAvatars(withBot("egg"))
+		p.Frame()
+		if !shows(egg.Name) {
+			t.Errorf("%s %q: no %s avatar:\n%s", tc.id, tc.profile, egg.Name, p.Semantics())
+		}
+		m.settings.reconcileAvatars(withBot("cloud"))
+		p.Frame()
+		if !shows(cloud.Name) || shows(egg.Name) {
+			t.Errorf("%s %q: the avatar did not follow Settings:\n%s", tc.id, tc.profile, p.Semantics())
+		}
+		signal.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Enabled = false; return p })
+		p.Frame()
+		if shows(cloud.Name) {
+			t.Errorf("%s %q: an avatar while avatars are off", tc.id, tc.profile)
+		}
+		signal.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Enabled = true; return p })
+		p.Close()
 	}
 }
 
