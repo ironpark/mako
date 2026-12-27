@@ -203,6 +203,38 @@ func TestPullStartsAtTheTopOfThePages(t *testing.T) {
 	}
 }
 
+// Two fingers up over the pages, where the search was pulled from, put it
+// away; over what is found, or the agents below, they do not.
+func TestSwipeUpOverThePagesClosesTheSearch(t *testing.T) {
+	up := []ggui.Point{{Y: -15}, {Y: -30}}
+	for _, plugins := range []int{2, 9} {
+		m, w := searchProbe(t, plugins, nil)
+		at := overPages(t, w)
+		gesture(w, at, ggui.Pt(0, 30), ggui.Pt(0, 40))
+		gesture(w, ggui.Pt(150, 700), up...)
+		if !signal.Peek(m.chatSearch.open) {
+			t.Fatal("a scroll over the agents closed the search")
+		}
+		w.Text("word")
+		w.Run(16*time.Millisecond, 40)
+		gesture(w, at.Add(ggui.Pt(0, 60)), up...)
+		if !signal.Peek(m.chatSearch.open) {
+			t.Fatal("a scroll over what is found closed the search")
+		}
+		for range len("word") {
+			w.Key("backspace")
+		}
+		w.Run(16*time.Millisecond, 40)
+		gesture(w, overPages(t, w), up...)
+		if signal.Peek(m.chatSearch.open) {
+			t.Fatalf("with %d plugins the search is still there", plugins)
+		}
+		if got := overPages(t, w); got != at {
+			t.Fatalf("the pages came back at %v, not %v", got, at)
+		}
+	}
+}
+
 // Typing finds the word in every chat, however far back, and Enter goes to
 // the message picked.
 func TestSearchFindsAWordInEveryChat(t *testing.T) {

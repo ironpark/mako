@@ -16,8 +16,8 @@ import (
 // the fingers and the field comes into the room they leave. Let go far
 // enough down, the search opens and takes the keyboard; short of that, the
 // pages go back. They stay under the field, and in use, until something is
-// typed: then what is found takes their place. Two fingers up over the header
-// or the field put it away.
+// typed: then what is found takes their place. Two fingers up over the header,
+// the field or the pages under it put it away.
 //
 // Only a scroll that says where the fingers are on their way is a pull. A
 // wheel's does not, nor does any on Windows or X11, touchpads' included: there
@@ -226,12 +226,14 @@ func (p *searchPull) follow(pos, d ggui.Point, phase ggui.ScrollPhase) bool {
 }
 
 // from reports whether a pull may begin at pos: over the header and the
-// pages at their top, or over the field once it is out.
+// pages at their top, or once the field is out, over it too and the pages
+// while they show.
 func (p *searchPull) from(pos ggui.Point) bool {
-	if signal.Peek(p.search.open) {
-		return pos.Y < p.at.Origin.Y+p.headerH+p.fieldH
+	open := signal.Peek(p.search.open)
+	if open && pos.Y < p.at.Origin.Y+p.headerH+p.fieldH {
+		return true
 	}
-	return pos.Y < p.menu.Origin.Y+p.menu.Size.H && p.menuTop()
+	return !p.covers(open) && pos.Y < p.menu.Origin.Y+p.menu.Size.H && p.menuTop()
 }
 
 // pull moves the field by y, less and less of it past its place.
