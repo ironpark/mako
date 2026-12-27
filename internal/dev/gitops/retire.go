@@ -23,9 +23,9 @@ const (
 	// Mako promotion/worktree creation token.
 	promotionTokenFile = "mako-promotion"
 
-	// retiredWorktreesDir holds worktrees atomically quarantined under
-	// <repo>.worktrees/.mako-retired/<token> during Move-Then-Verify Retire.
-	retiredWorktreesDir = ".mako-retired"
+	// retiredPrefix and a token name the folder beside a worktree's slot that
+	// it is atomically quarantined in during Move-Then-Verify Retire.
+	retiredPrefix = ".mako-retired-"
 )
 
 // PromotionMark identifies a single promotion attempt's Git resources and
@@ -189,7 +189,6 @@ type RetireAllow struct {
 
 // RetireResult reports what Retire inspected and removed.
 type RetireResult struct {
-	RetiredPath   string
 	Removed       bool
 	BranchDeleted bool
 	Files         WorktreeDirtyFiles
@@ -252,10 +251,15 @@ func matchesBootstrapDigest(wt *os.Root, rel, want string) bool {
 	return err == nil && got == want
 }
 
+// statusArgs is the git status that tells all a removal would lose of a work
+// tree but what is in its submodules, which inspectSubmodules looks at.
+var statusArgs = []string{"status", "--porcelain=v2", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=dirty", "-z"}
+
 // InspectWorktree scans wtPath using
 // `git status --porcelain=v2 --untracked-files=all --ignored=matching -z`
 // and returns all modified, untracked, and ignored paths excluding unmodified
-// bootstrap artifacts.
+// bootstrap artifacts. Those of its submodules are among them, and a submodule
+// with commits not pushed is among the modified.
 func InspectWorktree(ctx context.Context, repo, wtPath string, bootstrapFiles map[string]string) (WorktreeDirtyFiles, error) {
 	cfg, err := LoadWorktreeConfig(repo)
 	if err != nil {
@@ -270,7 +274,11 @@ func InspectWorktree(ctx context.Context, repo, wtPath string, bootstrapFiles ma
 // before non-forced `git worktree remove`; files holds all remaining modified,
 // untracked, and ignored paths.
 func inspectWorktreeWithMade(ctx context.Context, repo, wtPath string, cfg WorktreeConfig, bootstrapFiles map[string]string) (made []string, files WorktreeDirtyFiles, err error) {
-	out, err := gitOut(ctx, wtPath, nil, "status", "--porcelain=v2", "--untracked-files=all", "--ignored=matching", "-z")
+	out, err := gitOut(ctx, wtPath, nil, statusArgs...)
+	if err != nil {
+		return nil, WorktreeDirtyFiles{}, err
+	}
+	adminDir, err := worktreeGitDir(ctx, wtPath)
 	if err != nil {
 		return nil, WorktreeDirtyFiles{}, err
 	}
@@ -430,6 +438,10 @@ func inspectWorktreeWithMade(ctx context.Context, repo, wtPath string, cfg Workt
 		}
 	}
 
+	if err := inspectSubmodules(ctx, wtPath, adminDir, &files); err != nil {
+		return nil, WorktreeDirtyFiles{}, fmt.Errorf("inspect submodules: %w", err)
+	}
+
 	slices.Sort(files.Modified)
 	slices.Sort(files.Untracked)
 	slices.Sort(files.Ignored)
@@ -490,15 +502,97 @@ func parsePorcelainV2Dirty(out []byte) (modified, untracked, ignored []string) {
 	return modified, untracked, ignored
 }
 
+// quarantinePath is where Retire moves the worktree at wtPath: beside it, so
+// that the relative paths between it and its repositories still hold.
+func quarantinePath(wtPath, token string) string {
+	return filepath.Join(filepath.Dir(filepath.Clean(wtPath)), retiredPrefix+token)
+}
+
+// RetiredPath is where the worktree of wtPath marked token is while Retire
+// removes it, and stays if that was cut short; "" when it is not there.
+func RetiredPath(wtPath, token string) (string, error) {
+	if wtPath == "" || token == "" {
+		return "", nil
+	}
+	at := quarantinePath(wtPath, token)
+	if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return at, nil
+}
+
+// RecoverRetired puts the worktree of repo marked token back at wtPath if a
+// Retire that was cut short left it in quarantine. It fails if the worktree
+// cannot go back, or git knows what is left there as a worktree no more.
+func RecoverRetired(ctx context.Context, repo, wtPath, token string) error {
+	unlock, err := lockRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	retiredPath, err := RetiredPath(wtPath, token)
+	if err != nil || retiredPath == "" {
+		return err
+	}
+	matched, err := WorktreeMatchesToken(ctx, retiredPath, token)
+	if err == nil && !matched {
+		err = errors.New("it belongs to a different promotion token")
+	}
+	if err != nil {
+		return fmt.Errorf("what is left of worktree %s is at %s, and has to be removed by hand: %w", wtPath, retiredPath, err)
+	}
+	if err := moveBackRetired(ctx, repo, retiredPath, wtPath); err != nil {
+		return fmt.Errorf("worktree %s is at %s and cannot be put back: %w", wtPath, retiredPath, err)
+	}
+	return nil
+}
+
+func moveBackRetired(ctx context.Context, repo, retiredPath, wtPath string) error {
+	if _, err := os.Lstat(wtPath); err == nil {
+		return fmt.Errorf("%s is taken", wtPath)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return moveWorktree(ctx, repo, retiredPath, wtPath)
+}
+
+// FindWorktree is the path of repo's worktree marked token, wherever it was
+// moved; "" if there is none, which it only says having read every mark.
+func FindWorktree(ctx context.Context, repo, token string) (string, error) {
+	if _, err := os.Stat(repo); errors.Is(err, fs.ErrNotExist) {
+		return "", nil // its worktrees went with it
+	}
+	list, _, err := worktreeListing(ctx, repo, 0)
+	if err != nil {
+		return "", err
+	}
+	var unread error
+	for _, e := range list[min(1, len(list)):] {
+		if _, err := os.Stat(e.GetPath()); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		matched, err := WorktreeMatchesToken(ctx, e.GetPath(), token)
+		switch {
+		case matched:
+			return e.GetPath(), nil
+		case err != nil && !errors.Is(err, fs.ErrNotExist): // one git made has no mark
+			unread = errors.Join(unread, fmt.Errorf("read the token of worktree %s: %w", e.GetPath(), err))
+		}
+	}
+	return "", unread
+}
+
 // Retire executes the Move-Then-Verify worktree retirement protocol:
 //
-//  1. Atomically moves target.WorktreePath into
-//     <repo>.worktrees/.mako-retired/<token> via `git worktree move`
-//     (non-destructive: fails before touching files if locked, submodule, or
-//     held open -> closes B2).
+//  1. Atomically moves target.WorktreePath to .mako-retired-<token> beside it
+//     via moveWorktree (non-destructive: fails before touching files if locked
+//     or held open -> closes B2).
 //  2. On the isolated moved path, verifies the admin mako-promotion token (when
 //     target.Token != "") and scans via `git status --porcelain=v2
-//     --untracked-files=all --ignored=matching -z`. Any unapproved modified,
+//     --untracked-files=all --ignored=matching -z`, in its submodules too,
+//     whose commits not pushed count as modified. Any unapproved modified,
 //     untracked, or ignored file (e.g. `.env`) restores the worktree to its
 //     original slot (if empty) and returns *RetireRefusedError (-> closes B1).
 //  3. If allow.Branch is true, while the moved worktree registration still
@@ -508,7 +602,12 @@ func parsePorcelainV2Dirty(out []byte) (modified, untracked, ignored []string) {
 //     retired worktree's HEAD to <baseOID> (-> closes B3, B4).
 //  4. Removes verified bootstrap artifacts (and explicitly approved files if
 //     allow.* is set) inside the isolated path and runs non-forced
-//     `git worktree remove`.
+//     `git worktree remove`. A worktree with submodules is inspected again
+//     instead and removed with --force, without which git refuses.
+//
+// A failure at any step puts the worktree, or what is left of it, back in its
+// original slot, so that it can be looked at and retired again; the error says
+// where it is if it cannot go back.
 func Retire(ctx context.Context, target RetireTarget, allow RetireAllow) (RetireResult, error) {
 	if strings.TrimSpace(target.Repo) == "" || strings.TrimSpace(target.WorktreePath) == "" {
 		return RetireResult{}, errors.New("retire: missing repo or worktree path")
@@ -548,12 +647,7 @@ func retireLocked(ctx context.Context, target RetireTarget, allow RetireAllow) (
 		}
 	}
 
-	// Step 1: Atomic quarantine move to <repo>.worktrees/.mako-retired/<leaf>.
-	parent := filepath.Join(filepath.Dir(repo), filepath.Base(repo)+".worktrees")
-	retiredParent := filepath.Join(parent, retiredWorktreesDir)
-	if err := os.MkdirAll(retiredParent, 0o755); err != nil {
-		return RetireResult{}, fmt.Errorf("prepare retired worktree directory: %w", err)
-	}
+	// Step 1: Atomic quarantine move to .mako-retired-<token> beside it.
 	leaf := target.Token
 	if leaf == "" {
 		tok, err := NewPromotionToken()
@@ -562,39 +656,41 @@ func retireLocked(ctx context.Context, target RetireTarget, allow RetireAllow) (
 		}
 		leaf = tok
 	}
-	retiredPath := filepath.Join(retiredParent, leaf)
-	if _, err := os.Lstat(retiredPath); err == nil {
-		retiredPath = filepath.Join(retiredParent, leaf+"-"+shortID())
+	submodules, err := hasSubmodules(ctx, wtPath)
+	if err != nil {
+		return RetireResult{}, fmt.Errorf("check for submodules: %w", err)
 	}
-
-	if _, err := run(ctx, repo, nil, "worktree", "move", "--", wtPath, retiredPath); err != nil {
-		_ = os.Remove(retiredParent)
+	retiredPath := quarantinePath(wtPath, leaf)
+	if _, err := os.Lstat(retiredPath); err == nil {
+		return RetireResult{}, fmt.Errorf("quarantine move worktree: %s is taken", retiredPath)
+	}
+	if err := moveWorktree(ctx, repo, wtPath, retiredPath); err != nil {
 		return RetireResult{}, fmt.Errorf("quarantine move worktree: %w", err)
 	}
 
-	restoreMoved := func() {
-		if _, err := os.Lstat(wtPath); !errors.Is(err, os.ErrNotExist) {
-			return
-		}
+	// putBack ends a retirement that failed for cause.
+	putBack := func(cause error) error {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		_, _ = run(rctx, repo, nil, "worktree", "move", "--", retiredPath, wtPath)
-		_ = os.Remove(retiredParent)
+		if err := moveBackRetired(rctx, repo, retiredPath, wtPath); err != nil {
+			// Not cause's type: a caller told of a refusal takes the
+			// worktree to be where it was.
+			return fmt.Errorf("%v; what is left of the worktree is at %s, as it could not be put back: %w", cause, retiredPath, err)
+		}
+		return cause
 	}
 
 	// Step 2: Re-verify token and inspect on the isolated moved path.
 	if target.Token != "" {
 		got, err := ReadPromotionToken(ctx, retiredPath)
 		if err != nil {
-			restoreMoved()
-			return RetireResult{}, fmt.Errorf("re-verify quarantined worktree token: %w", err)
+			return RetireResult{}, putBack(fmt.Errorf("re-verify quarantined worktree token: %w", err))
 		}
 		if got != target.Token {
-			restoreMoved()
-			return RetireResult{}, &RetireRefusedError{
+			return RetireResult{}, putBack(&RetireRefusedError{
 				WorktreePath: wtPath,
 				Reason:       fmt.Sprintf("worktree %s ownership token changed concurrently", wtPath),
-			}
+			})
 		}
 	}
 
@@ -604,20 +700,24 @@ func retireLocked(ctx context.Context, target RetireTarget, allow RetireAllow) (
 	}
 	made, files, err := inspectWorktreeWithMade(ctx, repo, retiredPath, cfg, target.BootstrapFiles)
 	if err != nil {
-		restoreMoved()
-		return RetireResult{}, fmt.Errorf("inspect quarantined worktree: %w", err)
+		return RetireResult{}, putBack(fmt.Errorf("inspect quarantined worktree: %w", err))
 	}
 
-	unapprovedModified := len(files.Modified) > 0 && !allow.Modified
-	unapprovedUntracked := len(files.Untracked) > 0 && !allow.Untracked
-	unapprovedIgnored := len(files.Ignored) > 0 && !allow.Ignored
-	if unapprovedModified || unapprovedUntracked || unapprovedIgnored {
-		restoreMoved()
-		return RetireResult{Files: files}, &RetireRefusedError{
+	refusal := func(files WorktreeDirtyFiles) error {
+		unapprovedModified := len(files.Modified) > 0 && !allow.Modified
+		unapprovedUntracked := len(files.Untracked) > 0 && !allow.Untracked
+		unapprovedIgnored := len(files.Ignored) > 0 && !allow.Ignored
+		if !unapprovedModified && !unapprovedUntracked && !unapprovedIgnored {
+			return nil
+		}
+		return &RetireRefusedError{
 			WorktreePath: wtPath,
 			Files:        files,
 			Reason:       formatRetireRefusedReason(wtPath, files, allow),
 		}
+	}
+	if err := refusal(files); err != nil {
+		return RetireResult{Files: files}, putBack(err)
 	}
 
 	// Step 3: While the retired worktree registration still holds the branch,
@@ -626,17 +726,32 @@ func retireLocked(ctx context.Context, target RetireTarget, allow RetireAllow) (
 	branchDeleted := false
 	if allow.Branch && target.Branch != "" {
 		deleted, berr := deleteOwnedBranchWhileHeld(ctx, repo, retiredPath, target.Branch, target.BaseOID, target.Token)
-		if berr != nil {
-			restoreMoved()
-			return RetireResult{RetiredPath: retiredPath, Files: files}, berr
-		}
 		branchDeleted = deleted
+		if berr != nil {
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(berr)
+		}
+	}
+
+	if submodules {
+		// git removes such a worktree only by force, which looks at nothing:
+		// what is there is looked at once more, and need not be cleaned.
+		_, now, err := inspectWorktreeWithMade(ctx, repo, retiredPath, cfg, target.BootstrapFiles)
+		if err == nil {
+			err = refusal(now)
+		}
+		if err == nil {
+			_, err = run(ctx, repo, nil, "worktree", "remove", "--force", "--", retiredPath)
+		}
+		if err != nil {
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("remove quarantined worktree: %w", err))
+		}
+		return RetireResult{Removed: true, BranchDeleted: branchDeleted, Files: files}, nil
 	}
 
 	// Clean verified unmodified bootstrap artifacts inside the quarantined path.
 	if len(made) > 0 {
 		if err := removeMade(retiredPath, made); err != nil {
-			return RetireResult{RetiredPath: retiredPath, BranchDeleted: branchDeleted, Files: files}, fmt.Errorf("remove bootstrap artifacts: %w", err)
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("remove bootstrap artifacts: %w", err))
 		}
 	}
 
@@ -646,28 +761,26 @@ func retireLocked(ctx context.Context, target RetireTarget, allow RetireAllow) (
 	// update only the worktree's private index/tree without locking refs/heads/*.
 	if allow.Modified && len(files.Modified) > 0 {
 		if _, err := run(ctx, retiredPath, nil, "read-tree", "-u", "--reset", "HEAD"); err != nil {
-			return RetireResult{RetiredPath: retiredPath, BranchDeleted: branchDeleted, Files: files}, fmt.Errorf("reset approved modified files: %w", err)
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("reset approved modified files: %w", err))
 		}
 	}
 	if allow.Untracked && len(files.Untracked) > 0 {
 		if err := removeApprovedPaths(retiredPath, files.Untracked); err != nil {
-			return RetireResult{RetiredPath: retiredPath, BranchDeleted: branchDeleted, Files: files}, fmt.Errorf("remove approved untracked files: %w", err)
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("remove approved untracked files: %w", err))
 		}
 	}
 	if allow.Ignored && len(files.Ignored) > 0 {
 		if err := removeApprovedPaths(retiredPath, files.Ignored); err != nil {
-			return RetireResult{RetiredPath: retiredPath, BranchDeleted: branchDeleted, Files: files}, fmt.Errorf("remove approved ignored files: %w", err)
+			return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("remove approved ignored files: %w", err))
 		}
 	}
 
 	// Step 4: Non-forced `git worktree remove` on the retired path.
 	if _, err := run(ctx, repo, nil, "worktree", "remove", "--", retiredPath); err != nil {
-		return RetireResult{RetiredPath: retiredPath, BranchDeleted: branchDeleted, Files: files}, fmt.Errorf("remove quarantined worktree: %w", err)
+		return RetireResult{BranchDeleted: branchDeleted, Files: files}, putBack(fmt.Errorf("remove quarantined worktree: %w", err))
 	}
-	_ = os.Remove(retiredParent)
 
 	return RetireResult{
-		RetiredPath:   retiredPath,
 		Removed:       true,
 		BranchDeleted: branchDeleted,
 		Files:         files,
