@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.ironpark.mako.Mesh
+import dev.ironpark.mako.MeshService
 import dev.ironpark.mako.R
 import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.util.baseName
@@ -361,6 +362,7 @@ internal fun HomeScreen(
                     stringResource(R.string.node_failed), s.message,
                     stringResource(R.string.retry), mesh::start, icon = Icons.Outlined.CloudOff,
                 )
+                Mesh.State.Stopped -> Disconnected()
                 Mesh.State.Running -> when {
                     !loaded && sessions.isEmpty() -> PlaceholderRows(5, stringResource(R.string.reaching_computers))
                     // Computers known but not reached now: say so, not that there are none.
@@ -409,6 +411,17 @@ internal fun HomeScreen(
             tools, onDismiss = { toolsOpen = false },
         )
     }
+}
+
+/** Disconnected says the user stopped this device's node, and connects it again; onBack leaves a screen that needs it. */
+@Composable
+internal fun Disconnected(onBack: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    Message(
+        stringResource(R.string.disconnected), stringResource(R.string.disconnected_body),
+        stringResource(R.string.connect), { MeshService.start(context) }, icon = Icons.Outlined.CloudOff,
+        secondary = if (onBack != null) stringResource(R.string.back) else null, onSecondary = { onBack?.invoke() },
+    )
 }
 
 /** One of a computer's tools home opens from its header: its panels, the accounts' usage, its routines. */

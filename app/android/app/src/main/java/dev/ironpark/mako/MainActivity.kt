@@ -26,7 +26,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Notifications are asked for on home, once a computer is linked, with what they are for.
-        MeshService.start(this)
+        // Disconnected, it stays so until the user connects it again, from home.
+        if (mako.mesh.state.value != Mesh.State.Stopped) MeshService.start(this)
         take(intent)
         setContent {
             val uiOptions by mako.uiPreferences.options.collectAsState()

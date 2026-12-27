@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">Disconnected</string>
+    <string name="disconnected_body">This phone is not connected to your computers, and hears nothing from their agents, until you connect it again.</string>
+    <string name="connect">Connect</string>
+</resources>

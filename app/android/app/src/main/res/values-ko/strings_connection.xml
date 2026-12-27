@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">연결이 끊어져 있습니다</string>
+    <string name="disconnected_body">다시 연결할 때까지 이 휴대폰은 컴퓨터에 연결하지 않으며 에이전트의 소식도 받지 않습니다.</string>
+    <string name="connect">연결</string>
+</resources>
