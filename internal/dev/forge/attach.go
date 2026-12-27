@@ -41,7 +41,7 @@ const (
 var ErrNotPrivate = errors.New("only text files up to 16 KB each (32 KB together) can go with this message, as its repository is not private and others could see the files. Send it without them, and add them on the session's page, which /open opens")
 
 // ErrBranchOff is files that need a branch, which the user has turned off.
-var ErrBranchOff = errors.New("only text files up to 16 KB each (32 KB together) can go with this message, as attaching pictures and larger files is off in Settings, under Claude cloud")
+var ErrBranchOff = errors.New("only text files up to 16 KB each (32 KB together) can go with this message, as attaching pictures and larger files is off in Settings, under claude cloud")
 
 // Attachment is a branch files were put on.
 type Attachment struct {

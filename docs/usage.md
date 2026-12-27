@@ -555,7 +555,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   Try **Multiply** to darken the interface or **Screen** to brighten it.
   The image lets clicks and text selection pass through. **Reset** keeps
   the image and restores its default settings.
-- **Claude cloud.** Pick **Claude cloud** in the New
+- **Claude cloud.** Pick **claude cloud** in the New
   Session **Environment** picker to run the session on Anthropic's machines,
   where it goes on with your computer closed. See
   [Claude cloud sessions](#claude-cloud-sessions).
@@ -647,7 +647,7 @@ repository. mako starts it with `claude --cloud` and sends it messages with
 `claude -p --cloud`, so it needs Claude Code signed in with a claude.ai
 account ([requirements](https://code.claude.com/docs/en/claude-code-on-the-web)).
 It is offered on macOS and Linux where `claude` is installed; turn it off
-in **Settings → Agents → claude**, under **Claude cloud**. Its sessions have
+in **Settings → Agents → claude**, under **claude cloud**. Its sessions have
 claude's icon until you pick another there.
 
 Chat shows the session as it shows a local one: what you send, Claude's
@@ -686,7 +686,7 @@ something there.
   next runs after that. GitHub may keep a copy of a deleted branch's files
   for longer. For another repository, add the files on the session's page. To
   keep files off GitHub altogether, turn off **Attach pictures and larger
-  files** under **Claude cloud** in **Settings → Agents → claude**; text
+  files** under **claude cloud** in **Settings → Agents → claude**; text
   files up to 16 KB each (32 KB together) still go in the message.
 - Closing mako's session, or restarting mako, leaves the cloud session
   running. Opening mako's again goes back to it and never starts another.

@@ -530,7 +530,7 @@ func (pg *agentPage) cloudSection(c agentDraft, mono ggui.TextStyle) []ggui.Widg
 	return []ggui.Widget{
 		widget.Box(widget.Row(
 			avatarButton(m, c.ID, c.Agent, 32, agentGlyph(c.Agent, skin.Muted).Size(18)),
-			widget.Text(T("Claude cloud")).Size(17).Weight(ggui.WeightSemibold).NoWrap(),
+			widget.Text(T("claude cloud")).Size(17).Weight(ggui.WeightSemibold).NoWrap(),
 			widget.Spacer(),
 			agentOffered(m, c.ID, c.Agent),
 		).Gap(8).Align(widget.AlignCenter)).Pad(20, 0, 0, 0),
