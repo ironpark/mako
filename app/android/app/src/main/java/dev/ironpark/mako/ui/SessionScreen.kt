@@ -94,8 +94,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -140,6 +142,7 @@ import dev.ironpark.mako.v2.SubscribeSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -468,9 +471,16 @@ internal fun SessionScreen(
     }
     LaunchedEffect(asked.isEmpty()) { if (asked.isEmpty()) form = false }
     val swipeHint = stringResource(R.string.swipe_tabs)
-    DisposableEffect(term, attached) {
-        if (attached) term.start()
-        onDispose { term.stop() }
+    val started by rememberUpdatedState(session?.startedAt)
+    LaunchedEffect(lifecycle, term, attached) {
+        if (attached) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val run = started
+                term.run()
+                // The session's program ended: it is attached again once it has another.
+                snapshotFlow { started }.first { it != run }
+            }
+        }
     }
     LaunchedEffect(session?.cols, session?.rows) {
         if (session != null) term.follow(session.cols, session.rows)

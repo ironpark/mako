@@ -21,6 +21,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -28,6 +31,7 @@ import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SessionProcess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -70,6 +74,8 @@ internal fun SessionProcessesDialog(
             processes = res.sessionsList.firstOrNull { it.sessionId == session.id }?.processesList
                 ?: res.sessionsList.firstOrNull()?.processesList.orEmpty()
             error = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             error = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
         } finally {
@@ -77,10 +83,13 @@ internal fun SessionProcessesDialog(
         }
     }
 
-    LaunchedEffect(session.nodeId, session.id) {
-        while (true) {
-            refresh()
-            delay(3_000L)
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle, session.nodeId, session.id) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                refresh()
+                delay(3_000L)
+            }
         }
     }
 
