@@ -10,8 +10,18 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func TestEstimateAPICostUSD(t *testing.T) {
-	cost, ok := EstimateAPICostUSD("claude", "claude-sonnet-4-6", 1_000_000, 1_000_000, 100_000)
+// scanUsage is a scan that is not stopped.
+func scanUsage(t testing.TB, s *AnalyticsScanner, now time.Time, period string, roots []AnalyticsRoot, live []LiveSessionUsage) *protocol.UsageAnalytics {
+	t.Helper()
+	a, err := s.Scan(t.Context(), now, period, roots, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestRequestCost(t *testing.T) {
+	cost, ok := requestCostUSD("claude", "claude-sonnet-4-6", tokens{input: 1_000_000, cached: 1_000_000, output: 100_000})
 	if !ok {
 		t.Fatal("expected known pricing for claude-sonnet-4-6")
 	}
@@ -21,12 +31,12 @@ func TestEstimateAPICostUSD(t *testing.T) {
 	}
 
 	// Unknown model still falls back to provider pricing.
-	fallback, ok := EstimateAPICostUSD("codex", "custom-codex-model", 1_000_000, 0, 0)
+	fallback, ok := requestCostUSD("codex", "custom-codex-model", tokens{input: 1_000_000})
 	if !ok || fallback <= 0 {
 		t.Fatalf("expected provider fallback pricing, got (%v, %v)", fallback, ok)
 	}
 
-	if _, ok := EstimateAPICostUSD("unknown", "unknown-model", 100, 0, 10); ok {
+	if _, ok := requestCostUSD("unknown", "unknown-model", tokens{input: 100, output: 10}); ok {
 		t.Fatal("expected unknown pricing for unknown provider and model")
 	}
 }
@@ -94,7 +104,7 @@ func TestAnalyticsScannerDailyWeeklyMonthlyAndCaching(t *testing.T) {
 	}
 
 	scanner := NewAnalyticsScanner()
-	daily := scanner.Scan(now, "daily", roots, live)
+	daily := scanUsage(t, scanner, now, "daily", roots, live)
 	if daily.GetPeriod() != "daily" || len(daily.GetBuckets()) != 14 {
 		t.Fatalf("unexpected daily period/buckets: %q / %d", daily.GetPeriod(), len(daily.GetBuckets()))
 	}
@@ -127,11 +137,11 @@ func TestAnalyticsScannerDailyWeeklyMonthlyAndCaching(t *testing.T) {
 		t.Fatalf("model share sum = %v, want 100", sumShare)
 	}
 
-	weekly := scanner.Scan(now, "weekly", roots, live)
+	weekly := scanUsage(t, scanner, now, "weekly", roots, live)
 	if weekly.GetPeriod() != "weekly" || len(weekly.GetBuckets()) != 12 {
 		t.Fatalf("unexpected weekly buckets: %q / %d", weekly.GetPeriod(), len(weekly.GetBuckets()))
 	}
-	monthly := scanner.Scan(now, "monthly", roots, live)
+	monthly := scanUsage(t, scanner, now, "monthly", roots, live)
 	if monthly.GetPeriod() != "monthly" || len(monthly.GetBuckets()) != 12 {
 		t.Fatalf("unexpected monthly buckets: %q / %d", monthly.GetPeriod(), len(monthly.GetBuckets()))
 	}
@@ -159,13 +169,11 @@ func TestAnalyticsScannerCompactsPerFileEventsAndPrunesDeleted(t *testing.T) {
 
 	scanner := NewAnalyticsScanner()
 	roots := []AnalyticsRoot{{Agent: "agy", RootDir: agyRoot}}
-	got := scanner.Scan(now, "daily", roots, nil)
+	got := scanUsage(t, scanner, now, "daily", roots, nil)
 	if got.GetTotalInput() != 2000 || got.GetTotalCachedInput() != 1000 || got.GetTotalOutput() != 400 {
 		t.Fatalf("totals = (%d, %d, %d), want (2000, 1000, 400)", got.GetTotalInput(), got.GetTotalCachedInput(), got.GetTotalOutput())
 	}
-	scanner.mu.Lock()
-	cachedCount := len(scanner.files[filepath.Clean(agyLog)].events)
-	scanner.mu.Unlock()
+	cachedCount := len(scanner.files[filepath.Clean(agyLog)].count.events())
 	if cachedCount != 1 {
 		t.Fatalf("cached rolled-up events = %d, want 1", cachedCount)
 	}
@@ -174,10 +182,8 @@ func TestAnalyticsScannerCompactsPerFileEventsAndPrunesDeleted(t *testing.T) {
 	if err := os.Remove(agyLog); err != nil {
 		t.Fatal(err)
 	}
-	scanner.Scan(now, "daily", roots, nil)
-	scanner.mu.Lock()
+	scanUsage(t, scanner, now, "daily", roots, nil)
 	remaining := len(scanner.files)
-	scanner.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("remaining cached files after delete = %d, want 0", remaining)
 	}

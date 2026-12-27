@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,8 @@ import (
 // A session's conversation, as its host has it, is its latest messages:
 // a user's message, then what the agent did of it, its text and its tool
 // calls. Each user message starts a turn of the AHP chat, and what
-// follows it are the turn's parts. A turn ends when the next starts, or
+// follows it are the turn's parts, also once the message itself has left
+// the latest: a turn may be longer. A turn ends when the next starts, or
 // when the agent is no longer at work. Parts only grow: text that grows is
 // sent as a delta, a call that ends as its completion. A pending approval
 // is a tool call that waits for a client's confirmation.
@@ -74,10 +76,9 @@ type mirror struct {
 	stopped bool
 
 	conversation string
-	window       []*mTurn          // turns currently in the chat window, oldest first
+	window       []*mTurn          // turns with messages in the chat window, oldest first
 	turnsByID    map[string]*mTurn // by non-empty user message ID
 	orderID      []string          // IDs in turnsByID, oldest first
-	turnsByPos   map[int]*mTurn    // by absolute message index in the current stream
 	msgOffset    int               // cumulative dropped messages for non-whole HostEvent_Chat patches
 	haveOffset   bool
 
@@ -151,6 +152,7 @@ type mTurn struct {
 	id        string
 	msgID     string
 	user      string
+	pos       int // the absolute index of its user message in the current stream, its first part's next
 	synthetic bool
 	parts     []mPart
 }
@@ -170,20 +172,19 @@ func newMirror(b *Bridge, s *protocol.SessionInfo, key sessionKey, uri, chat str
 	}
 	ctx, cancel := context.WithCancel(parentCtx)
 	return &mirror{
-		b:          b,
-		key:        key,
-		id:         s.GetId(),
-		node:       s.GetNodeId(),
-		agent:      s.GetAgent(),
-		uri:        uri,
-		chat:       chat,
-		ctx:        ctx,
-		cancel:     cancel,
-		turnsByID:  map[string]*mTurn{},
-		turnsByPos: map[int]*mTurn{},
-		draftWake:  make(chan struct{}, 1),
-		title:      title(s),
-		lane:       queueLane{wake: make(chan struct{}, 1)},
+		b:         b,
+		key:       key,
+		id:        s.GetId(),
+		node:      s.GetNodeId(),
+		agent:     s.GetAgent(),
+		uri:       uri,
+		chat:      chat,
+		ctx:       ctx,
+		cancel:    cancel,
+		turnsByID: map[string]*mTurn{},
+		draftWake: make(chan struct{}, 1),
+		title:     title(s),
+		lane:      queueLane{wake: make(chan struct{}, 1)},
 	}
 }
 
@@ -329,12 +330,21 @@ type group struct {
 	msgPos int // index of the user message in st.Chat.Messages
 	user   string
 	parts  []*protocol.ChatMessage
+	cut    bool // the user message is no longer in the window
 }
 
-// groups splits msgs into turns, each starting at a user message. What comes
-// before the first user message began before the window, and is left out.
-func groups(msgs []*protocol.ChatMessage) []group {
-	var out []group
+// message is what g's turn starts from.
+func (g group) message() ahptypes.Message {
+	if g.cut {
+		return ahptypes.Message{Text: "Earlier messages are not shown", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindSystemNotification}}
+	}
+	return userMessage(g.user)
+}
+
+// groups splits msgs into turns, each starting at a user message. What
+// comes before the first, rest, is the end of a turn that began before the
+// window.
+func groups(msgs []*protocol.ChatMessage) (rest []*protocol.ChatMessage, out []group) {
 	for i, msg := range msgs {
 		if msg.GetRole() == "user" {
 			out = append(out, group{msgID: msg.GetId(), msgPos: i, user: msg.GetText()})
@@ -342,9 +352,11 @@ func groups(msgs []*protocol.ChatMessage) []group {
 		}
 		if len(out) > 0 {
 			out[len(out)-1].parts = append(out[len(out)-1].parts, msg)
+		} else {
+			rest = append(rest, msg)
 		}
 	}
-	return out
+	return rest, out
 }
 
 // atWork reports whether the session's agent is at a turn.
@@ -471,7 +483,6 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 	conv := chat.GetConversation()
 	if conv != "" && m.conversation != "" && conv != m.conversation {
 		m.window = nil
-		m.turnsByPos = map[int]*mTurn{}
 		m.msgOffset = 0
 		m.haveOffset = false
 	}
@@ -479,7 +490,7 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 		m.conversation = conv
 	}
 
-	gs := groups(chat.GetMessages())
+	rest, gs := groups(chat.GetMessages())
 
 	useOffset := false
 	if ev != nil {
@@ -499,7 +510,16 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 	}
 
 	matched := make([]*mTurn, len(gs))
+	// long is the turn rest is the end of, nil for one not mirrored, and
+	// seen how many of its parts came before rest.
+	var long *mTurn
+	seen := 0
 	if useOffset {
+		for _, t := range m.window {
+			if t.pos < m.msgOffset {
+				long, seen = t, m.msgOffset-t.pos-1
+			}
+		}
 		for i, g := range gs {
 			if g.msgID != "" {
 				if t := m.turnsByID[g.msgID]; t != nil {
@@ -507,8 +527,9 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 					continue
 				}
 			}
-			if t := m.turnsByPos[m.msgOffset+g.msgPos]; t != nil && groupMatchesTurn(t, g) {
-				matched[i] = t
+			at := slices.IndexFunc(m.window, func(t *mTurn) bool { return t.pos == m.msgOffset+g.msgPos })
+			if at >= 0 && groupMatchesTurn(m.window[at], g) {
+				matched[i] = m.window[at]
 			}
 		}
 	} else {
@@ -538,12 +559,27 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 				}
 			}
 		}
+		if len(m.window) > 0 && !slices.ContainsFunc(matched, func(t *mTurn) bool { return t != nil }) {
+			// None of the turns mirrored starts in the window: it begins in
+			// the last of them, or past what was seen of it.
+			long = m.window[len(m.window)-1]
+			seen = alignParts(long.parts, rest)
+		} else if len(m.window) == 0 && len(gs) == 0 && len(rest) > 0 && m.pending == nil {
+			// First seen in the middle of a turn, which is shown from there.
+			long = m.startTurnLocked(group{cut: true})
+		}
 		m.msgOffset = 0
 		m.haveOffset = true
 	}
 
-	newWindow := make([]*mTurn, 0, len(gs))
-	newByPos := make(map[int]*mTurn, len(gs))
+	newWindow := make([]*mTurn, 0, len(gs)+1)
+	if long != nil && len(rest) > 0 {
+		if long == m.active {
+			m.syncPartsLocked(long, seen, rest)
+		}
+		long.pos = m.msgOffset - seen - 1
+		newWindow = append(newWindow, long)
+	}
 	for i, g := range gs {
 		t := matched[i]
 		if t != nil && t.id == "" {
@@ -553,13 +589,40 @@ func (m *mirror) syncChatLocked(chat *protocol.Chat, ev *protocol.HostEvent) {
 			t = m.startTurnLocked(g)
 		}
 		if t == m.active {
-			m.syncPartsLocked(t, g.parts)
+			m.syncPartsLocked(t, 0, g.parts)
 		}
+		t.pos = m.msgOffset + g.msgPos
 		newWindow = append(newWindow, t)
-		newByPos[m.msgOffset+g.msgPos] = t
 	}
 	m.window = newWindow
-	m.turnsByPos = newByPos
+}
+
+// alignParts is how many of a turn's parts come before msgs, the end of
+// the turn in a window that began anew: all of them when none is in msgs.
+func alignParts(parts []mPart, msgs []*protocol.ChatMessage) int {
+	for i, msg := range msgs {
+		if msg.GetRole() != "tool" || msg.GetId() == "" {
+			continue
+		}
+		if at := slices.IndexFunc(parts, func(p mPart) bool { return p.msgID == msg.GetId() }); at >= i {
+			return at - i
+		}
+	}
+	for before := range parts {
+		known := false // a part shown is among those that match
+		n := min(len(parts)-before, len(msgs))
+		for i, p := range parts[before : before+n] {
+			if !partMatches(p, msgs[i]) {
+				known = false
+				break
+			}
+			known = known || p.id != ""
+		}
+		if known {
+			return before
+		}
+	}
+	return len(parts)
 }
 
 // alignWindow finds the longest suffix of window that matches a prefix of gs.
@@ -600,20 +663,20 @@ func groupMatchesTurn(t *mTurn, g group) bool {
 		return false
 	}
 	for i, tp := range t.parts {
-		gm := g.parts[i]
-		switch {
-		case tp.tool:
-			if gm.GetRole() != "tool" || gm.GetTool() != tp.toolName {
-				return false
-			}
-			if tp.msgID != "" && gm.GetId() != tp.msgID {
-				return false
-			}
-		case tp.id != "":
-			if gm.GetRole() != "assistant" || !strings.HasPrefix(gm.GetText(), tp.text) {
-				return false
-			}
+		if !partMatches(tp, g.parts[i]) {
+			return false
 		}
+	}
+	return true
+}
+
+// partMatches reports whether p may be msg as last seen.
+func partMatches(p mPart, msg *protocol.ChatMessage) bool {
+	switch {
+	case p.tool:
+		return msg.GetRole() == "tool" && msg.GetTool() == p.toolName && (p.msgID == "" || msg.GetId() == p.msgID)
+	case p.id != "":
+		return msg.GetRole() == "assistant" && strings.HasPrefix(msg.GetText(), p.text)
 	}
 	return true
 }
@@ -726,7 +789,7 @@ func (m *mirror) startTurnLocked(g group) *mTurn {
 	} else {
 		m.n++
 		t = &mTurn{id: fmt.Sprintf("%s.%d.%d", m.id, time.Now().UnixMilli(), m.n), msgID: g.msgID, user: g.user}
-		if err := m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{TurnId: t.id, StartedAt: now(), Message: userMessage(g.user)}}); err != nil {
+		if err := m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{TurnId: t.id, StartedAt: now(), Message: g.message()}}); err != nil {
 			m.b.log.Debug("ahp: turn not started", "session", m.id, "err", err)
 		}
 		if preempted != nil {
@@ -797,9 +860,11 @@ func (m *mirror) endTurnLocked(t *mTurn) {
 	}
 }
 
-// syncPartsLocked sends what is new of the turn's parts.
-func (m *mirror) syncPartsLocked(t *mTurn, msgs []*protocol.ChatMessage) {
+// syncPartsLocked sends what is new of the turn's parts, msgs being those
+// after the first seen.
+func (m *mirror) syncPartsLocked(t *mTurn, seen int, msgs []*protocol.ChatMessage) {
 	for i, msg := range msgs {
+		i += seen
 		if i >= len(t.parts) {
 			t.parts = append(t.parts, m.newPartLocked(t, i, msg))
 			continue

@@ -150,15 +150,16 @@ func TestReadAllOMPBranchActiveOnlyAndErrors(t *testing.T) {
 		t.Fatalf("expected cycle error, got %v", err)
 	}
 
-	// Missing parent returns error.
+	// An entry whose parent was lost starts the branch, said to be cut.
 	missingParentPath := filepath.Join(dir, "missing-parent.jsonl")
 	missingLines := `{"type":"session","id":"tree"}` + "\n" +
 		`{"type":"message","id":"a","parentId":"ghost","message":{"role":"user","content":"a"}}` + "\n"
 	if err := os.WriteFile(missingParentPath, []byte(missingLines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadAllOMPBranch(info, missingParentPath, ""); err == nil || !strings.Contains(err.Error(), "missing") {
-		t.Fatalf("expected missing parent error, got %v", err)
+	msgs, trunc, err = ReadAllOMPBranch(info, missingParentPath, "")
+	if err != nil || !trunc || len(msgs) != 1 || msgs[0].GetText() != "a" {
+		t.Fatalf("missing parent = %v, trunc=%v, err=%v; want the entry alone, truncated", msgs, trunc, err)
 	}
 }
 
@@ -364,7 +365,7 @@ func FuzzOMPTree(f *testing.F) {
 				t.Fatalf("journal end %d exceeds file size %d", j.end, stat.Size())
 			}
 			for _, target := range []string{j.activeLeaf(), leaf} {
-				branch, err := j.collectBranch(target)
+				branch, _, err := j.collectBranch(target)
 				if err == nil {
 					if len(branch) > len(j.entries) {
 						t.Fatalf("branch length %d exceeds entries %d", len(branch), len(j.entries))

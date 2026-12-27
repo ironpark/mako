@@ -302,8 +302,11 @@ func analyticsModelBreakdown(a *protocol.UsageAnalytics, metric string) ggui.Wid
 	for i, ms := range models[:min(len(models), 8)] {
 		dotColor := pieColors[min(i, len(pieColors)-1)]
 		costStr := fmt.Sprintf("$%.2f", ms.GetApiCostUsd())
-		if ms.GetApiCostUsd() > 0 && ms.GetApiCostUsd() < 0.01 {
-			costStr = fmt.Sprintf("$%.4f", ms.GetApiCostUsd())
+		switch usd := ms.GetApiCostUsd(); {
+		case usd == 0:
+			costStr = "-" // no price is known for the model
+		case usd < 0.01:
+			costStr = fmt.Sprintf("$%.4f", usd)
 		}
 		tokStr := Tf("%s in · %s cached · %s out", tokens(ms.GetInput()), tokens(ms.GetCachedInput()), tokens(ms.GetOutput()))
 		listRows = append(listRows, widget.Row(

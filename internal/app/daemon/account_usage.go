@@ -266,7 +266,7 @@ func (d *Daemon) handleReadUsageAnalytics(ctx context.Context, stream *transport
 				Usage:     u,
 			})
 		}
-		return d.analyticsScanner().Scan(time.Now(), r.GetPeriod(), roots, live), nil
+		return d.analyticsScanner().Scan(ctx, time.Now(), r.GetPeriod(), roots, live)
 	})
 }
 
