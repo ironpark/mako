@@ -109,8 +109,10 @@ type AppServerClient struct {
 	interruptCount int
 	interruptDone  chan struct{}
 
+	queue     *notifQueue // nil when notifications are discarded
 	notifs    chan Notification
 	done      chan struct{}
+	closing   chan struct{} // closed by Close
 	closeOnce sync.Once
 
 	reqHandlerMu sync.RWMutex
@@ -125,8 +127,8 @@ type AppServerClient struct {
 type notificationMode int
 
 const (
-	// liveNotifications queues up to 256 notifications, dropping the oldest,
-	// for a long-lived session that consumes Notifications().
+	// liveNotifications queues them, for a long-lived session that consumes
+	// Notifications().
 	liveNotifications notificationMode = iota
 	// discardNotifications queues none, for one-shot clients that never read
 	// Notifications(), so a burst of them retains nothing.
@@ -135,22 +137,43 @@ const (
 
 // newClient starts the read loop over t; the client owns t from here on.
 func newClient(t transport, mode notificationMode) *AppServerClient {
-	notifBuf := 256
-	if mode == discardNotifications {
-		notifBuf = 0
-	}
 	c := &AppServerClient{
 		t:        t,
 		writeSem: make(chan struct{}, 1),
 		pending:  map[int64]chan rpcResponse{},
-		notifs:   make(chan Notification, notifBuf),
+		notifs:   make(chan Notification),
 		done:     make(chan struct{}),
+		closing:  make(chan struct{}),
+	}
+	if mode == liveNotifications {
+		c.queue = newNotifQueue(notifPreviewLimit, notifQueueLimit)
+		go c.handOutNotifications()
+	} else {
+		close(c.notifs)
 	}
 	go c.readLoop()
 	return c
 }
 
-// Notifications returns the stream of server notifications until the client closes.
+// handOutNotifications passes the queue on to Notifications().
+func (c *AppServerClient) handOutNotifications() {
+	defer close(c.notifs)
+	for {
+		n, ok := c.queue.pop()
+		if !ok {
+			return
+		}
+		select {
+		case c.notifs <- n:
+		case <-c.closing:
+			return
+		}
+	}
+}
+
+// Notifications returns the server's notifications in order. It ends with
+// Close, or after the last of them when the connection drops. Those that only
+// preview an item may be missing when the consumer is far behind.
 func (c *AppServerClient) Notifications() <-chan Notification { return c.notifs }
 
 // Done is closed when the underlying connection terminates.
@@ -169,7 +192,7 @@ func (c *AppServerClient) SetServerRequestHandler(fn func(id json.RawMessage, me
 
 // SetNotificationInterceptor registers an optional lossless handler invoked
 // synchronously in readLoop for every incoming server notification before it
-// enters the bounded UI notification channel. When fn returns true, the
+// enters the queue. When fn returns true, the
 // notification is consumed and not queued to Notifications(). Handlers must be
 // non-blocking so readLoop is never stalled.
 func (c *AppServerClient) SetNotificationInterceptor(fn func(Notification) bool) {
@@ -182,7 +205,13 @@ func (c *AppServerClient) SetNotificationInterceptor(fn func(Notification) bool)
 // RPC calls. For a stdio client it also ends the app-server process.
 func (c *AppServerClient) Close() error {
 	var err error
-	c.closeOnce.Do(func() { err = c.t.close() })
+	c.closeOnce.Do(func() {
+		close(c.closing)
+		if c.queue != nil {
+			c.queue.close()
+		}
+		err = c.t.close()
+	})
 	return err
 }
 
@@ -199,7 +228,9 @@ func (c *AppServerClient) readLoop() {
 			delete(c.pending, id)
 		}
 		c.mu.Unlock()
-		close(c.notifs)
+		if c.queue != nil {
+			c.queue.end()
+		}
 		close(c.done)
 	}()
 
@@ -260,21 +291,8 @@ func (c *AppServerClient) deliverNotification(n Notification) {
 	if hook != nil && hook(n) {
 		return
 	}
-	if cap(c.notifs) == 0 { // discardNotifications
-		return
-	}
-	select {
-	case c.notifs <- n:
-	default:
-		// Never block the read loop on a slow consumer; drop oldest notification.
-		select {
-		case <-c.notifs:
-		default:
-		}
-		select {
-		case c.notifs <- n:
-		default:
-		}
+	if c.queue != nil {
+		c.queue.push(n)
 	}
 }
 
