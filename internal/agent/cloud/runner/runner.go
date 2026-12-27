@@ -54,6 +54,11 @@ type sendResult struct {
 	err  error
 }
 
+type queuedSend struct {
+	uuid string
+	text string
+}
+
 // Run runs the program with args, the folder for its state and then its
 // flags, and returns its exit code.
 func Run(args []string, in, out *os.File) int {
@@ -126,6 +131,20 @@ func Run(args []string, in, out *os.File) int {
 		r.f.timer.Stop()
 		r.copyWG.Wait()
 		r.sendWG.Wait()
+		// Drain any in-flight copy result so a paid response that finished
+		// during shutdown still persists FollowOff.
+		select {
+		case c := <-r.f.copies:
+			if errors.Is(c.err, errCopyCosts) && !r.st.FollowOff {
+				r.st.FollowOff = true
+				_ = r.st.save()
+			}
+		default:
+		}
+		for _, q := range r.pendingSends {
+			r.failed(q.uuid, "Not sent: session closed.")
+		}
+		r.pendingSends = nil
 	}()
 	go r.read()
 	return r.run(strings.TrimSpace(*prompt))
@@ -146,7 +165,8 @@ type runner struct {
 
 	sends        chan sendResult
 	sending      bool
-	pendingSends []string
+	sendingUUID  string
+	pendingSends []queuedSend
 
 	copyWG sync.WaitGroup
 	sendWG sync.WaitGroup
@@ -318,17 +338,29 @@ func (r *runner) submit(text string) {
 		return
 	}
 	if r.sending {
-		r.pendingSends = append(r.pendingSends, text)
+		r.say("%s› %s%s", dim, firstLine(text), reset)
+		uuid := r.wrote(text)
+		r.pendingSends = append(r.pendingSends, queuedSend{uuid: uuid, text: text})
 		return
 	}
-	r.beginSend(text)
-}
-
-func (r *runner) beginSend(text string) {
 	r.say("%s› %s%s", dim, firstLine(text), reset)
 	uuid := r.wrote(text)
+	r.beginSend(uuid, text)
+}
+
+func (r *runner) isQueuedEcho(uuid string) bool {
+	for _, q := range r.pendingSends {
+		if q.uuid == uuid {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *runner) beginSend(uuid, text string) {
 	r.report(osc7501.StateWorking, "")
 	r.sending = true
+	r.sendingUUID = uuid
 	id := r.st.ID
 	r.sendWG.Add(1)
 	go func() {
@@ -343,19 +375,21 @@ func (r *runner) beginSend(text string) {
 
 func (r *runner) finishSend(res sendResult) {
 	r.sending = false
+	r.sendingUUID = ""
 	if res.err != nil {
 		r.failed(res.uuid, "Not sent: "+res.err.Error())
 		if len(r.pendingSends) == 0 {
 			r.rest()
 		}
 	} else {
+		r.f.log.touch(res.uuid, time.Now())
 		r.say("%sSent.%s", dim, reset)
 		r.sent()
 	}
 	if len(r.pendingSends) > 0 {
 		next := r.pendingSends[0]
 		r.pendingSends = r.pendingSends[1:]
-		r.beginSend(next)
+		r.beginSend(next.uuid, next.text)
 	}
 }
 
@@ -377,9 +411,14 @@ func (r *runner) failed(uuid, answer string) {
 	r.tell(answer)
 }
 
-// rest reports the program at rest, unless the cloud still works on an
-// earlier message and replies are still being followed.
+// rest reports the program at rest, unless a prior start was cut short
+// (staying blocked until a new message starts one) or the cloud still works
+// on an earlier message and replies are still being followed.
 func (r *runner) rest() {
+	if r.st.Starting {
+		r.report(osc7501.StateBlocked, osc7501.KindQuestion)
+		return
+	}
 	if r.st.ID == "" || !r.f.log.on() || r.f.off || r.f.at != turnWorking {
 		r.report(osc7501.StateIdle, "")
 	}
@@ -402,7 +441,7 @@ func (r *runner) start(task string) {
 	if !r.noContext {
 		c = collectContext(r.configDir, r.home, r.project)
 	}
-	msg, err := c.buildMessage(task)
+	built, err := c.buildMessage(task)
 	if err != nil {
 		r.say("%s› %s%s", dim, firstLine(task), reset)
 		uuid := r.wrote(task)
@@ -411,11 +450,11 @@ func (r *runner) start(task string) {
 		return
 	}
 	if !r.noContext {
-		if c.files > 0 {
-			r.say("%sSending your CLAUDE.md and memory along: %d files (%s), %d KB.%s", dim, c.files, strings.Join(c.names, ", "), (len(c.text)+1023)>>10, reset)
+		if n := len(built.sentNames); n > 0 {
+			r.say("%sSending your CLAUDE.md and memory along: %d files (%s), %d KB.%s", dim, n, strings.Join(built.sentNames, ", "), (built.sentBytes+1023)>>10, reset)
 		}
-		if n := len(c.omitted); n > 0 {
-			r.say("%s%d memory files did not fit: %s%s", dim, n, strings.Join(c.omitted, ", "), reset)
+		if n := len(built.omitted); n > 0 {
+			r.say("%s%d memory files did not fit: %s%s", dim, n, strings.Join(built.omitted, ", "), reset)
 		}
 	}
 	r.say("%s› %s%s", dim, firstLine(task), reset)
@@ -429,7 +468,12 @@ func (r *runner) start(task string) {
 		r.rest()
 		return
 	}
-	id, err := r.create(msg)
+	id, err := r.create(built.text)
+	if id == "" && r.ctx.Err() != nil {
+		// Interrupted by SIGTERM/SIGHUP before claude finished: keep
+		// Starting=true on disk because the cloud session may have been made.
+		return
+	}
 	r.st.ID, r.st.Starting = id, false
 	if serr := r.st.save(); serr != nil {
 		r.say("%sThis cloud session could not be remembered: %v%s", red, serr, reset)
@@ -478,12 +522,31 @@ func (r *runner) create(msg string) (string, error) {
 	var tail []byte
 	input, asking := r.input, false
 	ctxDone := r.ctx.Done()
+	killTimer := time.NewTimer(time.Hour)
+	killTimer.Stop()
+	defer killTimer.Stop()
+	var killC <-chan time.Time
+	terminate := func() {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+		}
+		if killC == nil {
+			killTimer.Reset(2 * time.Second)
+			killC = killTimer.C
+		}
+	}
 	for output != nil {
 		select {
 		case <-ctxDone:
 			ctxDone = nil
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			_ = cmd.Process.Signal(syscall.SIGHUP)
+			terminate()
+		case <-killC:
+			killC = nil
+			if cmd.Process != nil {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+			_ = tty.Close()
 		case b, ok := <-output:
 			if !ok {
 				output = nil
@@ -500,7 +563,7 @@ func (r *runner) create(msg string) (string, error) {
 		case b, ok := <-input:
 			if !ok {
 				input = nil
-				_ = cmd.Process.Signal(syscall.SIGHUP)
+				terminate()
 				break
 			}
 			_, _ = tty.Write(b)

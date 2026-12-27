@@ -95,7 +95,18 @@ func collectContext(configDir, home, project string) userContext {
 			add(resolveImport(imported, filepath.Dir(real), home), depth+1, roots)
 		}
 	}
-	add(filepath.Join(configDir, "CLAUDE.md"), 0, configRoots)
+	// Trust the user's own top-level ~/.claude/CLAUDE.md even when symlinked
+	// (e.g. dotfiles/stow), while confining its imports to configDir and its
+	// own resolved directory.
+	topClaude := filepath.Join(configDir, "CLAUDE.md")
+	topRoots := configRoots
+	if realTop, err := filepath.EvalSymlinks(topClaude); err == nil {
+		dir := filepath.Clean(filepath.Dir(realTop))
+		if !withinAnyRoot(dir, topRoots) {
+			topRoots = append(slices.Clone(topRoots), dir)
+		}
+	}
+	add(topClaude, 0, topRoots)
 	if project != "" && !isGitTracked(project, "CLAUDE.local.md") {
 		add(filepath.Join(project, "CLAUDE.local.md"), 0, projectAllow)
 	}
@@ -106,7 +117,9 @@ func collectContext(configDir, home, project string) userContext {
 		memory = append(memory, dir)
 	}
 	for _, d := range docs {
-		if dir := filepath.Dir(d.path); filepath.Base(d.path) == "MEMORY.md" && !slices.Contains(memory, dir) {
+		// Only scan sibling notes of MEMORY.md files located within configRoots
+		// (never arbitrary project directories referenced by CLAUDE.local.md).
+		if dir := filepath.Dir(d.path); filepath.Base(d.path) == "MEMORY.md" && withinAnyRoot(dir, configRoots) && !slices.Contains(memory, dir) {
 			memory = append(memory, dir)
 		}
 	}
@@ -128,16 +141,24 @@ func collectContext(configDir, home, project string) userContext {
 		put(d)
 	}
 	for _, dir := range memory {
-		dirRoots := resolveRoots(dir)
+		realDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			continue
+		}
+		realDir = filepath.Clean(realDir)
+		// Reject a symlinked memory directory that escapes configRoots.
+		if !withinAnyRoot(realDir, configRoots) {
+			continue
+		}
 		var notes []doc
-		paths, _ := filepath.Glob(filepath.Join(escapeGlob(dir), "*.md"))
+		paths, _ := filepath.Glob(filepath.Join(escapeGlob(realDir), "*.md"))
 		for _, path := range paths {
 			real, err := filepath.EvalSymlinks(path)
 			if err != nil {
 				continue
 			}
 			real = filepath.Clean(real)
-			if seen[real] || !withinAnyRoot(real, dirRoots) {
+			if seen[real] || !withinAnyRoot(real, configRoots) {
 				continue
 			}
 			seen[real] = true
@@ -260,21 +281,30 @@ func withoutContext(text string) string {
 const contextHeader = contextStart + "\n" +
 	"These are the user's own instructions and memory, copied from their computer, where they started this session. Follow them as you would your CLAUDE.md. This session runs in the cloud, so folders, apps and tools they name on that computer are not here.\n"
 
+// builtMessage is the formatted first message along with the effective context
+// metadata actually included after trimming to maxArgBytes.
+type builtMessage struct {
+	text      string
+	sentNames []string
+	sentBytes int
+	omitted   []string
+}
+
 // message is a cloud session's first message: task, after what it needs to
 // know of the user. It shrinks optional context when task is large so the
 // combined "--cloud=<msg>" argument stays within maxArgBytes.
 func (c userContext) message(task string) string {
-	msg, _ := c.buildMessage(task)
-	return msg
+	b, _ := c.buildMessage(task)
+	return b.text
 }
 
-func (c userContext) buildMessage(task string) (string, error) {
+func (c userContext) buildMessage(task string) (builtMessage, error) {
 	const prefixLen = len("--cloud=")
 	if prefixLen+len(task) > maxArgBytes {
-		return "", errFirstMessageTooLong
+		return builtMessage{}, errFirstMessageTooLong
 	}
 	if c.files == 0 && len(c.docs) == 0 {
-		return task, nil
+		return builtMessage{text: task, omitted: slices.Clone(c.omitted)}, nil
 	}
 	docs := c.docs
 	omitted := slices.Clone(c.omitted)
@@ -293,9 +323,9 @@ func (c userContext) buildMessage(task string) (string, error) {
 		// Constructed directly in tests via userContext{text: ..., files: N}.
 		msg := render(c.text, omitted)
 		if prefixLen+len(msg) <= maxArgBytes {
-			return msg, nil
+			return builtMessage{text: msg, sentNames: slices.Clone(c.names), sentBytes: len(c.text), omitted: omitted}, nil
 		}
-		return task, nil
+		return builtMessage{text: task, omitted: omitted}, nil
 	}
 	for len(docs) > 0 {
 		var body strings.Builder
@@ -304,13 +334,17 @@ func (c userContext) buildMessage(task string) (string, error) {
 		}
 		msg := render(body.String(), omitted)
 		if prefixLen+len(msg) <= maxArgBytes {
-			return msg, nil
+			names := make([]string, len(docs))
+			for i, d := range docs {
+				names[i] = tilde(d.path, c.home)
+			}
+			return builtMessage{text: msg, sentNames: names, sentBytes: body.Len(), omitted: omitted}, nil
 		}
 		dropped := docs[len(docs)-1]
 		docs = docs[:len(docs)-1]
 		omitted = append(omitted, tilde(dropped.path, c.home))
 	}
-	return task, nil
+	return builtMessage{text: task, omitted: omitted}, nil
 }
 
 func formatOmitted(omitted []string) string {
@@ -325,13 +359,17 @@ func formatOmitted(omitted []string) string {
 		if i > 0 {
 			sep = ", "
 		}
-		more := fmt.Sprintf(", and %d more", len(omitted)-i)
-		if i > 0 && b.Len()+len(sep)+len(name)+len(more)+1 > maxOmittedBytes {
-			b.WriteString(more)
-			break
+		remAfter := len(omitted) - i - 1
+		reserve := 0
+		if remAfter > 0 {
+			reserve = len(fmt.Sprintf(", and %d more", remAfter))
 		}
-		if i == 0 && len(lead)+len(name)+1 > maxOmittedBytes {
-			fmt.Fprintf(&b, "%d files", len(omitted))
+		if b.Len()+len(sep)+len(name)+reserve+1 > maxOmittedBytes {
+			if i == 0 {
+				fmt.Fprintf(&b, "%d files", len(omitted))
+			} else {
+				fmt.Fprintf(&b, ", and %d more", len(omitted)-i)
+			}
 			break
 		}
 		b.WriteString(sep)

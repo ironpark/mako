@@ -151,11 +151,26 @@ func (l *chatLog) sent(text string) (string, error) {
 	return uuid, err
 }
 
+// touch refreshes the send timestamp of waiting echo uuid once the cloud
+// accepts the message.
+func (l *chatLog) touch(uuid string, at time.Time) {
+	for i := range l.waiting {
+		if l.waiting[i].uuid == uuid {
+			l.waiting[i].at = at
+			return
+		}
+	}
+}
+
 // answered ends the wait for a copy of the message uuid, as when it was not
-// sent after all.
+// sent after all. The in-memory waiting list is updated only after the disk
+// append succeeds.
 func (l *chatLog) answered(uuid string) error {
+	if err := l.write(map[string]any{"type": settledType, "makoEcho": uuid}); err != nil {
+		return err
+	}
 	l.settle(uuid)
-	return l.write(map[string]any{"type": settledType, "makoEcho": uuid})
+	return nil
 }
 
 // say writes text down as said by the agent.

@@ -154,17 +154,24 @@ func cellsOf(r rune) int {
 
 // escapeLen is how long the escape sequence b starts with is, 0 while it
 // is not whole. A lone ESC followed by another ESC (such as a bracketed paste
-// arriving after a stray Esc) or a control key like Enter/Ctrl-C/Ctrl-D
-// consumes only the stray ESC byte.
+// arriving after a stray Esc), a non-ASCII UTF-8 byte, or a control key like
+// Enter/Ctrl-C/Ctrl-D consumes only the stray ESC byte. An embedded ESC inside
+// an unfinished CSI sequence ends the malformed sequence right before it.
 func escapeLen(b []byte) int {
 	if len(b) == 1 {
 		return 0
+	}
+	if b[1] >= 0x80 {
+		return 1
 	}
 	switch b[1] {
 	case 0x1b, '\r', '\n', 0x03, 0x04:
 		return 1
 	case '[':
 		for i := 2; i < len(b); i++ {
+			if b[i] == 0x1b {
+				return i
+			}
 			if b[i] >= 0x40 && b[i] <= 0x7e {
 				return i + 1
 			}
@@ -173,6 +180,9 @@ func escapeLen(b []byte) int {
 	case 'O':
 		if len(b) < 3 {
 			return 0
+		}
+		if b[2] == 0x1b {
+			return 2
 		}
 		return 3
 	}

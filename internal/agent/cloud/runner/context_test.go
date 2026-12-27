@@ -153,11 +153,11 @@ func TestWithoutContextPreservesTaskContainingClosingTag(t *testing.T) {
 	write(t, filepath.Join(config, "CLAUDE.md"), "doc with </user_context>\n\ninside")
 	c := collectContext(config, home, home)
 	task := "Handle literal </user_context>\n\nin user prompt"
-	msg, err := c.buildMessage(task)
+	built, err := c.buildMessage(task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := withoutContext(msg); got != task {
+	if got := withoutContext(built.text); got != task {
 		t.Fatalf("withoutContext = %q, want %q", got, task)
 	}
 }
@@ -165,22 +165,66 @@ func TestWithoutContextPreservesTaskContainingClosingTag(t *testing.T) {
 func TestBuildMessageFitsLinuxArgMax(t *testing.T) {
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
-	write(t, filepath.Join(config, "CLAUDE.md"), strings.Repeat("a", 40<<10))
 	write(t, filepath.Join(config, "b.md"), strings.Repeat("b", 30<<10))
 	write(t, filepath.Join(config, "CLAUDE.md"), "@b.md\n"+strings.Repeat("a", 40<<10))
 	c := collectContext(config, home, home)
 	task := strings.Repeat("t", 60<<10)
-	msg, err := c.buildMessage(task)
+	built, err := c.buildMessage(task)
 	if err != nil {
 		t.Fatalf("60 KiB task failed: %v", err)
 	}
-	if got := len("--cloud=") + len(msg); got > maxArgBytes {
+	if got := len("--cloud=") + len(built.text); got > maxArgBytes {
 		t.Fatalf("arg length %d exceeds maxArgBytes %d", got, maxArgBytes)
 	}
-	if !strings.HasSuffix(msg, task) {
+	if !strings.HasSuffix(built.text, task) {
 		t.Fatal("task missing from trimmed message")
+	}
+	if len(built.sentNames) != 1 || len(built.omitted) != 1 {
+		t.Fatalf("post-trim metadata wrong: sent=%q omitted=%q", built.sentNames, built.omitted)
 	}
 	if _, err := c.buildMessage(strings.Repeat("x", maxArgBytes)); err == nil {
 		t.Fatal("oversized task alone should fail buildMessage")
+	}
+}
+
+func TestContextSymlinkMemoryAndTopLevelClaudeMD(t *testing.T) {
+	home := t.TempDir()
+	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
+	// Symlinked top-level ~/.claude/CLAUDE.md (dotfiles/stow) should be included.
+	dotfiles := filepath.Join(home, "dotfiles")
+	write(t, filepath.Join(dotfiles, "CLAUDE.md"), "from-dotfiles")
+	if err := os.MkdirAll(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dotfiles, "CLAUDE.md"), filepath.Join(config, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	// Symlinked memory dir escaping configDir must NOT be scanned.
+	outside := filepath.Join(home, "outside-secret")
+	write(t, filepath.Join(outside, "note.md"), "OUTSIDE-SECRET")
+	memParent := filepath.Join(config, "projects", projectSlug(project))
+	if err := os.MkdirAll(memParent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(memParent, "memory")); err != nil {
+		t.Fatal(err)
+	}
+	// @MEMORY.md in project CLAUDE.local.md must NOT sweep unrelated sibling .md files.
+	write(t, filepath.Join(project, "CLAUDE.local.md"), "@MEMORY.md")
+	write(t, filepath.Join(project, "MEMORY.md"), "proj-mem")
+	write(t, filepath.Join(project, "sibling.md"), "UNREQUESTED-SIBLING")
+
+	c := collectContext(config, home, project)
+	if !strings.Contains(c.text, "from-dotfiles") {
+		t.Fatalf("symlinked top-level CLAUDE.md missing:\n%s", c.text)
+	}
+	if strings.Contains(c.text, "OUTSIDE-SECRET") {
+		t.Fatalf("escaped symlinked memory dir leaked:\n%s", c.text)
+	}
+	if strings.Contains(c.text, "UNREQUESTED-SIBLING") {
+		t.Fatalf("project MEMORY.md swept sibling .md:\n%s", c.text)
+	}
+	if note := formatOmitted([]string{strings.Repeat("a", 447), "b"}); len(note) > maxOmittedBytes {
+		t.Fatalf("formatOmitted exceeded maxOmittedBytes: %d > %d", len(note), maxOmittedBytes)
 	}
 }

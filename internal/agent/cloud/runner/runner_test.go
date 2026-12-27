@@ -411,5 +411,75 @@ func TestStartCutShortIsNotRepeated(t *testing.T) {
 	s := open(t, state, "--prompt=Fix it")
 	s.until("cut short")
 	s.until("state=blocked:kind=question")
+	// /open while Starting is true must keep blocked, not drop to idle.
+	s.typed("/open\r")
+	s.until("No cloud session yet.")
+	s.until("state=blocked:kind=question")
 	s.close()
+}
+
+func TestPaidNonStringSessionIDAndUnrelatedCopyPreserved(t *testing.T) {
+	cfg := t.TempDir()
+	unrelated := filepath.Join(cfg, "projects", "elsewhere", "copy1.jsonl")
+	write(t, unrelated, "keep-me")
+	bin := t.TempDir()
+	countFile := filepath.Join(t.TempDir(), "count")
+	script := "#!/bin/sh\nprintf 'x\\n' >> '" + countFile + "'\nprintf 'Run claude --teleport=session_1 from a checkout of acme/app.\\n' >&2\nprintf '{\"total_cost_usd\":0.1,\"session_id\":42}'\nexit 1\n"
+	write(t, filepath.Join(bin, "claude"), script)
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{
+		claude:    filepath.Join(bin, "claude"),
+		configDir: cfg,
+		dir:       filepath.Join(t.TempDir(), "copies"),
+	}
+	res := r.copySession(t.Context(), "session_1", "")
+	if !errors.Is(res.err, errCopyCosts) {
+		t.Fatalf("got err %v, want errCopyCosts", res.err)
+	}
+	if b, _ := os.ReadFile(countFile); strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("paid copy invoked %d times, want 1", strings.Count(string(b), "\n"))
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatalf("unrelated projects/elsewhere/copy1.jsonl was deleted: %v", err)
+	}
+}
+
+func TestStaleCopyDuringAsyncSendDoesNotExpireNewEcho(t *testing.T) {
+	logDir := t.TempDir()
+	log, err := openChatLog(logDir, "conv1", "/w/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid, err := log.sent("Second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	r := &runner{
+		ctx:         t.Context(),
+		out:         devNull,
+		st:          &state{ID: "session_1"},
+		sending:     true,
+		sendingUUID: uuid,
+		f: follower{
+			log:    log,
+			copies: make(chan copied, 1),
+			timer:  time.NewTimer(time.Hour),
+			sentAt: time.Now().Add(-10 * time.Minute),
+			newsAt: time.Now().Add(-10 * time.Minute),
+			at:     turnDone,
+		},
+	}
+	r.f.timer.Stop()
+	oldCopy := records([]byte(userLine("u1", "First") + replyLine("a1", "end_turn", "Done.")))
+	r.take(copied{records: oldCopy})
+	if len(log.waiting) != 1 || r.f.at != turnWorking {
+		t.Fatalf("in-flight echo expired during async send: waiting=%d at=%v", len(log.waiting), r.f.at)
+	}
 }

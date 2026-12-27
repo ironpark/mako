@@ -105,11 +105,9 @@ func (r *runner) copy() {
 	r.copyWG.Add(1)
 	go func() {
 		defer r.copyWG.Done()
-		res := r.copySession(r.ctx, id, repo)
-		select {
-		case r.f.copies <- res:
-		case <-r.ctx.Done():
-		}
+		// r.f.copies is buffered (1) and at most one copy is in flight, so
+		// always deliver the result; shutdown drains it to persist FollowOff.
+		r.f.copies <- r.copySession(r.ctx, id, repo)
 	}()
 }
 
@@ -119,7 +117,7 @@ func (r *runner) take(c copied) {
 	f.copying = false
 	f.repo = c.repo
 	if c.err != nil {
-		if r.ctx.Err() != nil {
+		if r.ctx.Err() != nil && !errors.Is(c.err, errCopyCosts) {
 			return
 		}
 		r.unread(c.err)
@@ -137,14 +135,14 @@ func (r *runner) take(c copied) {
 	if added > 0 {
 		f.newsAt = now
 	}
-	if len(f.log.waiting) > 0 && now.Sub(f.sentAt) > arriveWithin {
-		for _, e := range append([]echo(nil), f.log.waiting...) {
+	for _, e := range append([]echo(nil), f.log.waiting...) {
+		if e.uuid != r.sendingUUID && !r.isQueuedEcho(e.uuid) && now.Sub(e.at) > arriveWithin {
 			_ = f.log.answered(e.uuid)
 		}
 	}
 	at := turnOf(conversation)
 	switch {
-	case len(f.log.waiting) > 0:
+	case r.sending || len(f.log.waiting) > 0:
 		at = turnWorking // its last turn, before what was just sent
 	case at == turnWorking && now.Sub(f.newsAt) > lostAfter:
 		at = turnDone
@@ -190,8 +188,11 @@ func (r *runner) unread(err error) {
 		}
 	}
 	if f.off || (f.failures == failuresTold && f.at == turnWorking) {
-		r.tell("Can't read this session's replies right now, and Claude may still be working: " +
-			strings.TrimRight(err.Error(), ".") + ". Follow it on [claude.ai](" + r.st.url() + ").")
+		lead := "Can't read this session's replies right now: "
+		if f.at == turnWorking {
+			lead = "Can't read this session's replies right now, and Claude may still be working: "
+		}
+		r.tell(lead + strings.TrimRight(err.Error(), ".") + ". Follow it on [claude.ai](" + r.st.url() + ").")
 	}
 	most := restGapMax
 	switch {
@@ -312,9 +313,47 @@ func standIn(ctx context.Context, dir, repo string) (string, error) {
 	return path, nil
 }
 
+// copyProjectDirs returns the candidate Claude projects subdirectories that
+// correspond to working directory dir (both logical and symlink-resolved slugs,
+// plus its basename for test fixtures), avoiding unrelated projects/* dirs.
+func copyProjectDirs(configDir, dir string) []string {
+	projects := filepath.Join(configDir, "projects")
+	candidates := []string{projectSlug(dir)}
+	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
+		if slug := projectSlug(realDir); slug != candidates[0] {
+			candidates = append(candidates, slug)
+		}
+	}
+	if base := filepath.Base(dir); base != "" && base != "." && base != string(filepath.Separator) {
+		candidates = append(candidates, base)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, name := range candidates {
+		p := filepath.Join(projects, name)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func globOrNil(pattern string) []string {
+	matches, _ := filepath.Glob(pattern)
+	return matches
+}
+
 // copyIn makes the copy in dir, with env. It opens it as `claude --teleport`
 // does, for a command that asks nothing of the model.
 func copyIn(ctx context.Context, claude, configDir, dir, id string, env []string) ([]record, error) {
+	projDirs := copyProjectDirs(configDir, dir)
+	projectsGlob := filepath.Join(escapeGlob(configDir), "projects", "*", "*.jsonl")
+	before := map[string]bool{}
+	for _, m := range globOrNil(projectsGlob) {
+		before[m] = true
+	}
+
 	cmd := exec.CommandContext(ctx, claude, "-p", "--teleport="+id, "--output-format=json",
 		"--strict-mcp-config", `--settings={"disableAllHooks":true}`, "/color")
 	cmd.Dir, cmd.Env = dir, env
@@ -323,40 +362,70 @@ func copyIn(ctx context.Context, claude, configDir, dir, id string, env []string
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 
-	var res struct {
-		Session string  `json:"session_id"`
-		Cost    float64 `json:"total_cost_usd"`
+	// Decode total_cost_usd independently of session_id so a malformed
+	// session_id type cannot hide a paid response.
+	var costRes struct {
+		Cost float64 `json:"total_cost_usd"`
 	}
-	parsed := json.Unmarshal(stdout.Bytes(), &res) == nil
+	costParsed := json.Unmarshal(stdout.Bytes(), &costRes) == nil
+	var idRes struct {
+		Session string `json:"session_id"`
+	}
+	idOK := json.Unmarshal(stdout.Bytes(), &idRes) == nil && validSession.MatchString(idRes.Session)
 
-	// Remove any copy file claude wrote before returning (including on cost,
-	// error, or cancellation) so stray copies never accumulate.
-	var logs []string
+	// If the command exited 0 with valid JSON and only hit WaitDelay because a
+	// grandchild held stdout open, treat the run as succeeded.
+	if errors.Is(runErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 && idOK {
+		runErr = nil
+	}
+
+	// Sweep any new .jsonl files created inside this copy directory's own
+	// Claude project folder(s) (covering timeout/cancel/error strays), and
+	// read+remove any newly created <session_id>.jsonl (never deleting files
+	// that existed before this invocation).
 	var log []byte
+	var found bool
 	var readErr error
-	if parsed && validSession.MatchString(res.Session) {
-		logs, _ = filepath.Glob(filepath.Join(escapeGlob(configDir), "projects", "*", res.Session+".jsonl"))
-		for _, path := range logs {
-			if runErr == nil && res.Cost <= 0 && ctx.Err() == nil {
-				if b, rerr := os.ReadFile(path); rerr == nil {
-					log = b
-				} else if readErr == nil {
-					readErr = rerr
-				}
+	wantName := ""
+	if idOK {
+		wantName = idRes.Session + ".jsonl"
+	}
+	removed := map[string]bool{}
+	handleNew := func(path string) {
+		if before[path] || removed[path] {
+			return
+		}
+		removed[path] = true
+		if wantName != "" && filepath.Base(path) == wantName && runErr == nil && (!costParsed || costRes.Cost <= 0) && ctx.Err() == nil {
+			if b, rerr := os.ReadFile(path); rerr == nil {
+				log = b
+				found = true
+			} else if readErr == nil {
+				readErr = rerr
 			}
-			_ = os.Remove(path)
+		}
+		_ = os.Remove(path)
+	}
+	for _, d := range projDirs {
+		for _, path := range globOrNil(filepath.Join(escapeGlob(d), "*.jsonl")) {
+			handleNew(path)
+		}
+	}
+	if wantName != "" {
+		for _, path := range globOrNil(filepath.Join(escapeGlob(configDir), "projects", "*", wantName)) {
+			handleNew(path)
 		}
 	}
 
 	// Check model cost before any missing-session or retryable error so a paid
 	// response always trips errCopyCosts immediately.
-	if parsed && res.Cost > 0 {
+	if costParsed && costRes.Cost > 0 {
 		return nil, errCopyCosts
 	}
 	if ctx.Err() != nil {
 		return nil, errors.New("claude did not answer in time")
 	}
-	if !parsed || !validSession.MatchString(res.Session) {
+	if !idOK {
 		if msg := strings.TrimSpace(textutil.StripANSI(stderr.String())); msg != "" {
 			return nil, errors.New(strings.TrimPrefix(msg, "Error: "))
 		}
@@ -374,7 +443,7 @@ func copyIn(ctx context.Context, claude, configDir, dir, id string, env []string
 	if readErr != nil {
 		return nil, readErr
 	}
-	if len(logs) == 0 {
+	if !found {
 		return nil, errors.New("claude kept no copy of it")
 	}
 	return records(log), nil

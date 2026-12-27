@@ -18,6 +18,8 @@ func TestEditorKeys(t *testing.T) {
 		{"arrows ignored", "a\x1b[A\x1bOBb", "ab", keyNone, ""},
 		{"stray esc before enter", "hi\x1b\r", "hi", keySubmit, ""},
 		{"stray esc before paste", "\x1b" + pasteStart + "one\rtwo" + pasteEnd + "\r", "one\ntwo", keySubmit, ""},
+		{"stray esc before utf8", "\x1b한글\r", "한글", keySubmit, ""},
+		{"unfinished csi before paste", "\x1b[" + pasteStart + "ok" + pasteEnd + "\r", "ok", keySubmit, ""},
 		{"pasted lines", pasteStart + "one\r\n\ttwo\rthree" + pasteEnd + "\r", "one\n\ttwo\nthree", keySubmit, ""},
 		{"control in a paste", pasteStart + "a\x03\x04b" + pasteEnd, "ab", keyNone, ""},
 		{"cancel", "a\x03", "a", keyCancel, ""},
