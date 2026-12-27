@@ -157,7 +157,7 @@ func Probe(ctx context.Context, h config.SSHHost, controlPath string) (ProbeResu
 	if err != nil {
 		return ProbeResult{}, err
 	}
-	args = append(args, "sh -c "+ShellQuote(probeScript(h.RemoteBinary)))
+	args = append(args, RemoteCommand(probeScript(h.RemoteBinary)))
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, SSHBinary, args...)
 	var stdout, stderr bytes.Buffer
@@ -181,7 +181,7 @@ func TestConnection(ctx context.Context, h config.SSHHost) (ProbeResult, error) 
 	if err != nil {
 		return ProbeResult{}, err
 	}
-	args = append(args, "sh -c "+ShellQuote(probeScript(h.RemoteBinary)))
+	args = append(args, RemoteCommand(probeScript(h.RemoteBinary)))
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, SSHBinary, args...)
 	var stdout, stderr bytes.Buffer

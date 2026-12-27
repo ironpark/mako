@@ -386,7 +386,7 @@ func startDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	if err != nil {
 		return nil, err
 	}
-	ensureArgs = append(ensureArgs, "sh -c "+ShellQuote(ensureRemoteMakodScript(makodPath)))
+	ensureArgs = append(ensureArgs, RemoteCommand(ensureRemoteMakodScript(makodPath)))
 	var stdout, stderr bytes.Buffer
 	ensureCmd := exec.CommandContext(ctx, SSHBinary, ensureArgs...)
 	ensureCmd.Stdout = &stdout
@@ -440,7 +440,7 @@ func startStdioDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, re
 	if err != nil {
 		return nil, err
 	}
-	fullArgs := append(fwdArgs, "sh -c "+ShellQuote(stdioBridgeScript(makodPath, remoteSock)))
+	fullArgs := append(fwdArgs, RemoteCommand(stdioBridgeScript(makodPath, remoteSock)))
 
 	tctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(tctx, SSHBinary, fullArgs...)
