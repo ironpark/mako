@@ -131,7 +131,6 @@ import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.HostCancelQueued
 import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
-import dev.ironpark.mako.v2.HostState
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.ScreenDialog
@@ -266,7 +265,7 @@ internal fun SessionScreen(
     // Session host subscription (rev 54): sync shared draft and prompt queue across devices.
     val clientId = remember(mesh) { mesh.clientId() }
     val clientName = remember(mesh) { mesh.clientName() }
-    var hostState by remember(node, id) { mutableStateOf<HostState?>(null) }
+    val host = remember(node, id) { HostedSession() }
     val sendAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     val queueAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     var sendingPrompt by remember(node, id) { mutableStateOf(false) }
@@ -275,7 +274,7 @@ internal fun SessionScreen(
         if (text == drafts[node, id]) return
         lastAdoptedHostDraft = null
         drafts[node, id] = text
-        if (canSessionHost && hostState?.draft?.text == text) {
+        if (canSessionHost && host.draft?.text == text) {
             drafts.reconcile(node, id, text, fromSelf = true)
         }
     }
@@ -283,19 +282,19 @@ internal fun SessionScreen(
         editDraft(appendToDraft(drafts[node, id], text))
     }
     fun submitted(text: String) {
-        val other = hostState?.draft?.takeIf { it.clientId != clientId }?.text
+        val other = host.draft?.takeIf { it.clientId != clientId }?.text
         drafts.submitted(node, id, text, other)
     }
     LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
         if (!canSessionHost || session?.state != "running") {
-            hostState = null
+            host.take(null)
             return@LaunchedEffect
         }
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var backoffMs = 1_000L
             while (isActive) {
                 try {
-                    val lastSeq = hostState?.seq ?: 0L
+                    val lastSeq = host.state?.seq ?: 0L
                     val req = SubscribeSession.newBuilder()
                         .setNodeId(node)
                         .setSessionId(id)
@@ -306,16 +305,13 @@ internal fun SessionScreen(
                         .build()
                     mesh.daemon.subscribeSession(req).collect { frame ->
                         backoffMs = 1_000L
-                        val previous = hostState
+                        val previous = host.state
                         val next = when (frame) {
-                            is HostFrame.Subscribed -> applyHostSubscribed(hostState, frame.value)
-                            is HostFrame.Event -> hostState?.let { applyHostEvent(it, frame.value) }
+                            is HostFrame.Subscribed -> applyHostSubscribed(previous, frame.value)
+                            is HostFrame.Event -> previous?.let { applyHostEvent(it, frame.value) }
                         }
-                        if (next == null) {
-                            hostState = null
-                            throw IllegalStateException("host state diverged")
-                        }
-                        hostState = next
+                        host.take(next)
+                        if (next == null) throw IllegalStateException("host state diverged")
                         // Queue and presence events carry the previous draft unchanged.
                         if (!next.hasDraft() && drafts[node, id].isEmpty() && frame is HostFrame.Subscribed) {
                             drafts.reconcile(node, id, "", fromSelf = false)
@@ -328,16 +324,16 @@ internal fun SessionScreen(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Reconnect silently; WatchChat/Send remain functional fallback.
+                    // Reconnect silently: the conversation is read by itself meanwhile.
+                } finally {
+                    host.unfollowed()
                 }
                 mesh.awaitReconnectOrDelay(node, backoffMs)
                 backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
             }
         }
     }
-    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt, hostState != null, hostState?.draft?.text) {
-        val snap = hostState
-        val hostDraftText = if (snap != null && snap.hasDraft()) snap.draft.text else ""
+    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt, host.known, host.draft?.text) {
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
@@ -347,9 +343,9 @@ internal fun SessionScreen(
                 canSessionHost = canSessionHost,
                 sessionRunning = session?.state == "running",
                 sendingPrompt = sendingPrompt,
-                hasHostSnapshot = snap != null,
+                hasHostSnapshot = host.known,
                 draft = draft,
-                hostDraftText = hostDraftText,
+                hostDraftText = host.draft?.text.orEmpty(),
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = pinned,
                 localDraftDirty = drafts.pending(node, id),
@@ -358,15 +354,13 @@ internal fun SessionScreen(
             return@LaunchedEffect
         }
         delay(350L)
-        val curSnap = hostState
-        val curHostText = if (curSnap != null && curSnap.hasDraft()) curSnap.draft.text else ""
         if (!shouldSyncLocalDraftToHost(
                 canSessionHost = canSessionHost,
                 sessionRunning = session?.state == "running",
                 sendingPrompt = sendingPrompt,
-                hasHostSnapshot = curSnap != null,
+                hasHostSnapshot = host.known,
                 draft = draft,
-                hostDraftText = curHostText,
+                hostDraftText = host.draft?.text.orEmpty(),
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft),
                 localDraftDirty = drafts.pending(node, id),
@@ -919,6 +913,7 @@ internal fun SessionScreen(
                 Box(Modifier.weight(1f)) {
                     if (pageTab == 0 && session != null) ChatView(
                         mesh, session, Modifier.fillMaxSize(),
+                        host = host.takeIf { canSessionHost && session.state == "running" },
                         onQuestion = { r, qs -> request = r; keyed = qs },
                         onAnswer = { if (keyed.isNotEmpty()) form = true else question = true },
                         onFile = onFile,
@@ -1050,7 +1045,7 @@ internal fun SessionScreen(
                         ) { act { mesh.resumeSession(session) } }
                     }
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
-                    val queued = hostState?.queue?.itemsList.orEmpty()
+                    val queued = host.queue
                     suspend fun queuePrompt(text: String) {
                         sendingPrompt = true
                         try {

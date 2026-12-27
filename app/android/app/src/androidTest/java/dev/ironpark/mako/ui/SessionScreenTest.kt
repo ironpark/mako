@@ -19,8 +19,16 @@ import androidx.lifecycle.Lifecycle
 import com.google.protobuf.Timestamp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.envelope
+import dev.ironpark.mako.v2.Chat
+import dev.ironpark.mako.v2.ChatLive
+import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.Envelope
 import dev.ironpark.mako.v2.Exited
+import dev.ironpark.mako.v2.HostChatPatch
+import dev.ironpark.mako.v2.HostEvent
+import dev.ironpark.mako.v2.HostState
+import dev.ironpark.mako.v2.HostSubscribed
+import dev.ironpark.mako.v2.LiveBlock
 import dev.ironpark.mako.v2.SessionActionResult
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SessionProcesses
@@ -189,5 +197,54 @@ class SessionScreenTest {
         assertEquals(before, asks())
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         awaitAsks(before + 1)
+    }
+
+    private fun awaitText(text: String) = compose.waitUntil(10_000) {
+        compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun answer(text: String) = ChatMessage.newBuilder().setRole("assistant").setText(text).build()
+
+    private fun streaming(text: String) = ChatLive.newBuilder().addBlocks(LiveBlock.newBuilder().setKind("text").setText(text)).build()
+
+    private fun asksForTheConversation() = daemon.asked.count { it.hasReadChat() || it.hasWatchChat() }
+
+    @Test fun theConversationIsTheHostsWhereASessionHasOne() {
+        lateinit var tell: (Envelope) -> Unit
+        daemon = FakeDaemon(revision = 90L) { e, send ->
+            if (e.hasSubscribeSession()) {
+                tell = send
+                val chat = Chat.newBuilder().setSupported(true).setConversation("c").addMessages(answer("First answer"))
+                send(envelope {
+                    hostSubscribed = HostSubscribed.newBuilder()
+                        .setState(HostState.newBuilder().setSeq(1).setChat(chat).setLive(streaming("Second"))).build()
+                })
+            }
+        }
+        daemon.refresh(session("running"))
+        show()
+        awaitText("First answer")
+        awaitText("Second")
+        tell(envelope { hostEvent = HostEvent.newBuilder().setSeq(2).setLive(streaming("Second answer")).build() })
+        awaitText("Second answer")
+        tell(envelope {
+            hostEvent = HostEvent.newBuilder().setSeq(3)
+                .setChat(HostChatPatch.newBuilder().setSupported(true).setConversation("c").setKeep(1).addMessages(answer("Second answer, whole"))).build()
+        })
+        tell(envelope { hostEvent = HostEvent.newBuilder().setSeq(4).setLive(ChatLive.getDefaultInstance()).build() })
+        awaitText("Second answer, whole")
+        compose.mainClock.advanceTimeBy(30_000)
+        compose.waitForIdle()
+        assertEquals(0, asksForTheConversation())
+    }
+
+    @Test fun theConversationIsReadWhereItsHostDoesNotAnswer() {
+        daemon = FakeDaemon(revision = 90L)
+        daemon.refresh(session("running"))
+        show()
+        compose.waitUntil(10_000) { daemon.asked.any { it.hasSubscribeSession() } }
+        assertEquals(0, asksForTheConversation())
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.waitUntil(10_000) { daemon.asked.any { it.hasReadChat() } && daemon.asked.any { it.hasWatchChat() } }
     }
 }
