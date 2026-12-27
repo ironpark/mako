@@ -257,7 +257,10 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 				}
 				return ""
 			}
-			return groups[sectionOf[s.GetId()]].Key
+			if g := groups[sectionOf[s.GetId()]]; !g.None {
+				return g.Key
+			}
+			return groups[0].Key // looseFirst: one group, by whichever path of the home folder
 		case agentGroupMachine:
 			return s.GetNodeId()
 		case agentGroupAgent:

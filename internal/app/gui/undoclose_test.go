@@ -339,7 +339,7 @@ func TestUndoCloseLeavesAPluginsPageItsUndo(t *testing.T) {
 func TestUndoCloseBringsBackARemovedFolderBeforeASession(t *testing.T) {
 	m, p, fd := undoCloseRig(t, "s1")
 	killAndWait(t, m, p, "s1")
-	kept := keptProject{fileRoot{Node: "n1", Path: "/w/web"}, "github.com/acme", "github.com/acme/web"}
+	kept := keptProject{fileRoot: fileRoot{Node: "n1", Path: "/w/web"}, Owner: "github.com/acme", Remote: "github.com/acme/web"}
 	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{kept}; return p })
 	m.removeSection(sessionGroup{Project: "/w/web", Roots: []fileRoot{kept.fileRoot}})
 	if len(signal.Peek(m.Prefs).Projects) != 0 {

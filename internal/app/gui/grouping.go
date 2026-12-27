@@ -54,6 +54,9 @@ type keptProject struct {
 	fileRoot
 	Owner  string `json:"owner,omitempty"`
 	Remote string `json:"remote,omitempty"`
+	// Added says the user added it with +, rather than the sidebar for a
+	// session there: this machine's home folder is a project only then.
+	Added bool `json:"added,omitempty"`
 }
 
 // keepProjects remembers the folders the sidebar groups sessions into,
@@ -67,11 +70,14 @@ func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
 	}
 	var changed []keptProject // a copy, made at the first change
 	for _, s := range sessions {
-		r := keptProject{fileRoot{Node: s.GetNodeId(), Path: projectOf(s)}, s.GetOwner(), s.GetRemote()}
+		r := keptProject{fileRoot: fileRoot{Node: s.GetNodeId(), Path: projectOf(s)}, Owner: s.GetOwner(), Remote: s.GetRemote()}
 		if r.Path == "" {
 			continue
 		}
 		i, ok := index[r.fileRoot]
+		if ok {
+			r.Added = pick(changed == nil, projects, changed)[i].Added
+		}
 		if ok && (changed == nil && projects[i] == r || changed != nil && changed[i] == r) {
 			continue
 		}

@@ -231,9 +231,10 @@ func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kep
 		kept = slices.DeleteFunc(slices.Clone(kept), func(r keptProject) bool { return placeKept(defs, r).At >= 0 })
 	}
 	groups, self := groupSessions(rest, nodes, kept), selfNode(nodes)
+	added := homeAdded(self, kept)
 	for i := range groups {
 		groups[i].Key = sectionKey(defs, groups[i].Key)
-		groups[i].None = groups[i].Owner == "" && inNoProject(self, defs, groups[i].NodeID, groups[i].Project, "", groups[i].Remote) &&
+		groups[i].None = !added && groups[i].Owner == "" && inNoProject(self, defs, groups[i].NodeID, groups[i].Project, "", groups[i].Remote) &&
 			!slices.ContainsFunc(groups[i].Sessions, func(s *protocol.SessionInfo) bool { return s.GetRepo() != "" })
 		if !groups[i].None {
 			groups[i].Name = names[groups[i].Key]
@@ -421,9 +422,17 @@ func inNoProject(self string, defs []project, node, dir, repo, remote string) bo
 	return isLocalNode(self, node) && repo == "" && remote == "" && isHome(dir) && !homeInProject(defs, node, dir)
 }
 
+// homeAdded reports whether the user added this machine's home folder to the
+// sidebar, which makes it a project. It is a kept folder like any other then,
+// and not one of the projects defined, whose folders hold those inside them:
+// every folder of the user's that is no repository would be in it.
+func homeAdded(self string, kept []keptProject) bool {
+	return slices.ContainsFunc(kept, func(r keptProject) bool { return r.Added && isLocalNode(self, r.Node) && isHome(r.Path) })
+}
+
 // noProject is the section of the chats on this machine that are in no
 // project. There is none if its home folder is not known, is inside a
-// repository, or is in a project: a chat there is in that.
+// repository, or is in a project or one itself: a chat there is in that.
 func (m *model) noProject(node string) (sessionGroup, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" || !m.onThisMachine(node) {
@@ -431,7 +440,7 @@ func (m *model) noProject(node string) (sessionGroup, bool) {
 	}
 	home = filepath.Clean(home)
 	defs := m.projectsNow()
-	if gitref.Repo(home) != "" || homeInProject(defs, node, home) {
+	if gitref.Repo(home) != "" || homeInProject(defs, node, home) || homeAdded(m.sessions.selfID(), signal.Peek(m.Prefs).Projects) {
 		return sessionGroup{}, false
 	}
 	return sessionGroup{Key: sectionKey(defs, dirKey(node, home)), NodeID: node, Project: home, None: true}, true
@@ -451,7 +460,8 @@ func (m *model) leavesProject(id string) (sessionGroup, bool) {
 // project.
 func (m *model) sessionPlace(s *protocol.SessionInfo) string {
 	defs := m.projectsNow()
-	if inNoProject(m.sessions.selfID(), defs, s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) {
+	self := m.sessions.selfID()
+	if inNoProject(self, defs, s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) && !homeAdded(self, signal.Peek(m.Prefs).Projects) {
 		return T("No project")
 	}
 	return projectName(s.GetProject())

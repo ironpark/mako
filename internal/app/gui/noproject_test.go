@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -373,17 +374,87 @@ func TestChatsInNoProjectHaveNoHeading(t *testing.T) {
 	}
 }
 
-// The home folder added to the sidebar by hand is a project like any other.
+// The home folder added to the sidebar by hand is a project like any other,
+// until it is removed; the folders inside it stay their own, in their spaces.
 func TestHomeFolderAddedIsAProject(t *testing.T) {
 	home := setHome(t)
 	m := noProjectModel(t)
-	s := &protocol.SessionInfo{Id: "a", NodeId: "local", Agent: "claude", Project: home, State: protocol.StateRunning}
-	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
-	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "hub"}}})
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	chat, note, app := in("chat", home), in("note", filepath.Join(home, "notes")), in("app", "/w/app")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{chat, note, app})
+	m.keepProjects(m.sessions.peekList()) // as the sidebar keeps the folders of sessions
+	homeKey, notesKey := sectionID(nil, chat), sectionID(nil, note)
+	signal.Set(m.Spaces, spaceList{
+		Spaces: []space{{ID: "hub"}, {ID: "life", Projects: []string{notesKey}}},
+		Names:  map[string]string{notesKey: "My notes"},
+	})
 	m.setSpace(1)
+	st := newSidebarState(m)
+	listed := func(space int) map[string][]string {
+		out := map[string][]string{}
+		for _, g := range projectsOf(m.spaceSections(st, space)) {
+			ids := []string{}
+			for _, s := range g.Sessions {
+				ids = append(ids, s.GetId())
+			}
+			out[groupName(g)] = ids
+		}
+		return out
+	}
+	if _, ok := m.leavesProject("app"); !ok {
+		t.Fatal("a chat cannot be taken out of its project before")
+	}
+
 	m.keepProjectFolder("local", home, "")
-	tree := projectsOf(m.spaceSections(newSidebarState(m), 1))
-	if len(tree) != 1 || tree[0].Def == nil || len(tree[0].Sessions) != 1 {
-		t.Fatalf("the project tree lists %+v", tree)
+	m.keepProjects(m.sessions.peekList())
+	if got := listed(1); !slices.Equal(got[filepath.Base(home)], []string{"chat"}) {
+		t.Errorf("the space it was added in lists %v", got)
+	} else if _, ok := got["My notes"]; ok {
+		t.Errorf("the folder inside it moved to its space: %v", got)
+	}
+	if got, want := listed(2), map[string][]string{"My notes": {"note"}}; !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the space of the folder inside it lists %v, want %v", got, want)
+	}
+	// The daemon scopes agents by the projects defined, whose folders hold
+	// those inside them.
+	if defs := m.projectsNow(); len(defs) != 0 {
+		t.Errorf("it defined projects: %+v", defs)
+	}
+	if got := m.sessionPlace(chat); got != filepath.Base(home) {
+		t.Errorf("its chat's place is %q", got)
+	}
+	if got := m.chrome.peekScope().Section; got != homeKey {
+		t.Errorf("the scope is %q, want it", got)
+	}
+	if _, ok := m.leavesProject("app"); ok {
+		t.Error("a chat can be taken out into it as into no project")
+	}
+
+	m.forgetProject(fileRoot{Node: "local", Path: home})
+	if got := m.sessionPlace(chat); got != "No project" {
+		t.Errorf("once it is removed, its chat's place is %q", got)
+	}
+}
+
+// Chats in no project are one group, whichever path of the home folder each
+// was recorded with.
+func TestChatsInNoProjectAreOneGroupThroughALink(t *testing.T) {
+	home := setHome(t)
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("HOME", link)
+	t.Setenv("USERPROFILE", link)
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{in("a", link), in("b", home), in("app", "/w/app")})
+	l := m.listAgents(newSidebarState(m), 0, agentView{Group: agentGroupFolder, Sort: agentSortName})
+	if len(l.groups) != 2 || !l.loose(l.groups[0]) || len(l.groups[0].Sessions) != 2 || l.loose(l.groups[1]) {
+		t.Fatalf("grouped as %+v", l.groups)
 	}
 }

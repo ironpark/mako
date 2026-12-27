@@ -118,7 +118,7 @@ func TestKeptProjectsRememberOwners(t *testing.T) {
 	m.keepProjects([]*protocol.SessionInfo{s})
 	s.Owner = "git.ironpark.dev/ironpark"
 	m.keepProjects([]*protocol.SessionInfo{s, s})
-	want := []keptProject{{fileRoot{Node: "n1", Path: "/src/mako"}, "git.ironpark.dev/ironpark", ""}}
+	want := []keptProject{{fileRoot: fileRoot{Node: "n1", Path: "/src/mako"}, Owner: "git.ironpark.dev/ironpark", Remote: ""}}
 	if got := signal.Peek(m.Prefs).Projects; !slices.Equal(got, want) {
 		t.Fatalf("projects %+v, want %+v", got, want)
 	}
@@ -133,7 +133,7 @@ func TestProjectsGroupByOwner(t *testing.T) {
 		{Id: "4", NodeId: "a", Project: "/w/homescale", Owner: "git.ironpark.dev/ironpark"},
 		{Id: "3", NodeId: "a", Project: "/tmp/scratch"},
 	}
-	kept := []keptProject{{fileRoot{Node: "a", Path: "/w/ggui"}, "github.com/ironpark", ""}}
+	kept := []keptProject{{fileRoot: fileRoot{Node: "a", Path: "/w/ggui"}, Owner: "github.com/ironpark", Remote: ""}}
 	groups := groupSessions(sessions, nil, kept)
 	sections := byOwner(groups)
 	var got []string
@@ -166,7 +166,7 @@ func TestClonesOfARepositoryShareASection(t *testing.T) {
 		{Id: "5", NodeId: "mac", Project: "/w/notes"},
 		{Id: "6", NodeId: "studio", Project: "/w/notes"},
 	}
-	kept := []keptProject{{fileRoot{Node: "box", Path: "/srv/ultrasync"}, "github.com/acme", "github.com/acme/ultrasync"}}
+	kept := []keptProject{{fileRoot: fileRoot{Node: "box", Path: "/srv/ultrasync"}, Owner: "github.com/acme", Remote: "github.com/acme/ultrasync"}}
 	groups := groupSessions(sessions, nodes, kept)
 	if len(groups) != 4 {
 		t.Fatalf("%d sections: %+v", len(groups), groups)
