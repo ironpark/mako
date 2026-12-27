@@ -137,6 +137,52 @@ func TestHostUpdatesRefreshScheduleAfterLoad(t *testing.T) {
 	}
 }
 
+// A block goes on loading at its refresh interval through an outage longer than
+// Limits.Failures loads, which neither ends its refreshes nor its plugin.
+func TestRefreshGoesOnAfterFailedLoads(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("p", map[string]string{
+		ManifestName: manifest("p", nil, ""),
+		"main.js": `let loads = 0;
+export default {
+  activate(m) {
+    m.blocks.register("ui", {
+      refresh: 15,
+      async load() {
+        loads++;
+        if (loads > 1 && loads < 6) throw new Error("network down");
+      },
+      render: (s, ui) => ui.text("loads=" + loads),
+    });
+  },
+};`,
+	})
+	w := r.watch("plugin:p/ui")
+	w.until("the first load", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "loads=1") })
+	p, _ := r.m.plugin("p")
+	tick := func(since time.Duration) {
+		t.Helper()
+		if err := p.do(t.Context(), func() error {
+			p.mu.Lock()
+			in := p.inst[instanceKeyOf("ui", "", "")]
+			in.lastLoad = in.lastLoad.Add(-since)
+			p.mu.Unlock()
+			p.tick()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		tick(minRefresh)
+		tick(0) // a load that failed waits its interval too
+	}
+	w.until("the load after the outage", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "loads=6") })
+	if state, why := p.state(); state != protocol.PluginRunning {
+		t.Fatalf("the plugin is %s: %s", state, why)
+	}
+}
+
 func TestFirstRenderCanRequestReload(t *testing.T) {
 	r := newRig(t, testLimits, nil)
 	r.write("initial", map[string]string{ManifestName: manifest("initial", nil, ""), "main.js": `export default {

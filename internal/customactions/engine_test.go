@@ -750,6 +750,7 @@ mako.action("spread-act", { ...baseMeta, title: "Spread Action" });
 const tuple = ["tuple-act", () => "tuple-ok"];
 mako.action(...tuple);
 mako.action("spin", () => { while (true) {} });
+mako.action("join", () => Array.prototype.join.call({ length: 2 ** 53 - 1 }, ""));
 `
 	eng, _, _ := newTestEngineWithConfig(t, dynamicScript, customactions.Config{
 		StepTimeout: 80 * time.Millisecond,
@@ -758,8 +759,8 @@ mako.action("spin", () => { while (true) {} });
 	defer cancel()
 
 	chk, err := eng.Check(ctx, []byte(dynamicScript))
-	if err != nil || chk.GetLoadError() != "" || len(chk.GetActions()) != 4 {
-		t.Fatalf("Check(dynamicScript) = (%+v, %v), want 4 actions", chk, err)
+	if err != nil || chk.GetLoadError() != "" || len(chk.GetActions()) != 5 {
+		t.Fatalf("Check(dynamicScript) = (%+v, %v), want 5 actions", chk, err)
 	}
 
 	for _, tc := range []struct {
@@ -776,15 +777,18 @@ mako.action("spin", () => { while (true) {} });
 		}
 	}
 
-	// Trigger CPU budget timeout -> generation is poisoned and isolated!
-	if _, spinErr := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "spin"}); spinErr == nil {
-		t.Fatal("expected infinite loop action to exceed step budget")
-	}
+	// In a loop of bytecode, or within one built-in.
+	for _, id := range []string{"spin", "join"} {
+		// Trigger CPU budget timeout -> generation is poisoned and isolated!
+		if _, spinErr := eng.Run(ctx, &protocol.RunCustomAction{ActionId: id}); spinErr == nil {
+			t.Fatalf("expected action %s to exceed step budget", id)
+		}
 
-	// Next Run automatically self-heals by reloading a fresh generation!
-	resAfter, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "branch-act"})
-	if err != nil || resAfter.GetValueJson() != `"fast-branch"` {
-		t.Fatalf("expected self-healing reload after step-budget poison, got (%+v, %v)", resAfter, err)
+		// Next Run automatically self-heals by reloading a fresh generation!
+		resAfter, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "branch-act"})
+		if err != nil || resAfter.GetValueJson() != `"fast-branch"` {
+			t.Fatalf("%s: expected self-healing reload after step-budget poison, got (%+v, %v)", id, resAfter, err)
+		}
 	}
 	if !strings.HasSuffix(dynamicScript, "\n") {
 		t.Fatal("unreachable")

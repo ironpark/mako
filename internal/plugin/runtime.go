@@ -12,11 +12,11 @@ import (
 	"strings"
 
 	"github.com/ironpark/qngg"
-	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/sys/jsrt"
 	"github.com/ironpark/mako/internal/sys/qnggcache"
 )
 
@@ -93,10 +93,6 @@ func jsCacheDir(cacheDir string) string {
 	return qnggcache.Dir(filepath.Dir(cacheDir))
 }
 
-func sharedJSCache(dir string) (qngg.Cache, error) {
-	return qnggcache.Get(dir)
-}
-
 // jsRuntime is a plugin's runtime: one version of its code, started. It
 // is used from the plugin's goroutine alone.
 type jsRuntime struct {
@@ -140,8 +136,6 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 		hostDelay()
 	}
 	opts := []qngg.Option{
-		qngg.WithMemoryLimit(lim.Memory),
-		qngg.WithMaxStackSize(lim.Stack),
 		qngg.WithTransform(typescript.Transform),
 		qngg.WithModuleLoader(func(_ context.Context, name string) (string, error) {
 			actualName, code, ok := resolvePluginModule(v.src, name)
@@ -157,21 +151,13 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 			return code, nil
 		}),
 	}
-	if sharedDir := jsCacheDir(cacheDir); sharedDir != "" {
-		cache, cerr := sharedJSCache(sharedDir)
-		if cerr != nil {
-			return nil, fmt.Errorf("JavaScript: %w", cerr)
-		}
-		opts = append(opts, qngg.WithCache(cache))
-	}
 	if jsDisableBuildCache {
 		opts = append(opts, qngg.WithDisableBuildCache())
 	}
 	if jsLeakCheck {
 		opts = append(opts, qngg.WithLeakCheck())
 	}
-	opts = append(opts, aot.WithAOT())
-	rt, err := qngg.New(opts...)
+	rt, err := jsrt.New(jsrt.Config{Memory: lim.Memory, Stack: lim.Stack, CacheDir: jsCacheDir(cacheDir)}, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("JavaScript: %w", err)
 	}

@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/ironpark/qngg"
-	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 
-	"github.com/ironpark/mako/internal/sys/qnggcache"
+	"github.com/ironpark/mako/internal/sys/jsrt"
 )
 
 //go:embed prelude.js
@@ -525,23 +524,12 @@ await (async () => {
 }
 
 func (r *Runner) newRuntime() (*qngg.Runtime, error) {
-	opts := []qngg.Option{
-		qngg.WithMemoryLimit(r.cfg.MemoryLimit),
-		qngg.WithMaxStackSize(r.cfg.StackLimit),
-	}
-	if r.cfg.CacheDir != "" {
-		cache, err := qnggcache.Get(r.cfg.CacheDir)
-		if err != nil {
-			return nil, err
-		}
-		if cache != nil {
-			opts = append(opts, qngg.WithCache(cache))
-		}
-	}
-	if !r.cfg.DisableAOT {
-		opts = append(opts, aot.WithAOT())
-	}
-	return qngg.New(opts...)
+	return jsrt.New(jsrt.Config{
+		Memory:   r.cfg.MemoryLimit,
+		Stack:    r.cfg.StackLimit,
+		CacheDir: r.cfg.CacheDir,
+		NoAOT:    r.cfg.DisableAOT,
+	})
 }
 
 func (r *Runner) resolveWallTimeout(timeoutMs int) time.Duration {

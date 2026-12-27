@@ -211,7 +211,8 @@ use `ctx.window` to open a URL, copy text or navigate.
 
 Declare periodic reads with `refresh: seconds` or `refresh(state, ctx)`
 returning seconds. Zero disables polling. While the block is shown, a positive
-interval is bounded to 15 seconds through 24 hours.
+interval is bounded to 15 seconds through 24 hours. A periodic load that fails
+is tried again at its next time.
 
 Use a static array or `subscribes(state, ctx)` to declare the events the
 current block needs. These declarations are reconciled as its state changes
@@ -243,8 +244,8 @@ WebAssembly plugins in-process via pure-Go Wasmtime (`wasmtime-pure-go`,
   passed, and no raw host sockets are exposed. Every external interaction goes
   through the permission-checked Host API.
 - **Resource & CPU bounds**: linear memory is capped by Wasmtime's store
-  limiter (32 MiB by default), CPU/wall execution time is bounded by an
-  epoch-interruption watchdog matching the plugin budget (2 s CPU / 30 s wall),
+  limiter (64 MiB by default), CPU/wall execution time is bounded by epoch
+  interruption within the plugin budget (5 s CPU / 30 s wall by default),
   and compiled artifacts are cached by SHA-256 checksum under
   `plugin-data/.compiled/<id>/` as `.cwasm` files for fast restarts.
 
@@ -1021,10 +1022,10 @@ request is logged with the plugin's name, host, path and status.
 
 | | |
 |---|---|
-| Memory | 32 MiB of JavaScript heap or WebAssembly linear memory; an out-of-memory error that reaches the daemon stops the plugin |
-| Time | 2 s of JavaScript or WebAssembly CPU time a call (`activate`, `load`, a message, a command, a render); time spent waiting on the Host API does not count, but a call takes 30 s at most |
+| Memory | 64 MiB of JavaScript heap or WebAssembly linear memory; an out-of-memory error that reaches the daemon stops the plugin |
+| Time | 5 s of JavaScript or WebAssembly CPU time a call (`activate`, `load`, a message, a command, a render); time spent waiting on the Host API does not count, but a call takes 30 s at most |
 | Nesting | recursion deep enough to run out of stack stops the plugin |
-| Failures | 3 calls failing in a row, or 3 renders, stop the plugin |
+| Failures | 3 calls failing in a row, or 3 renders, stop the plugin; a periodic load that fails does not count |
 | Idle | with no block shown and nothing run for 5 minutes, the plugin is stopped, its blocks' state kept (256 KiB each) for when it starts again |
 | Storage | 1 MiB; a key 256 bytes, a value 256 KiB, 1 024 keys |
 | Secrets | 32 kept through `secrets`, a value 2 048 bytes (a secret setting's too), names of letters, digits and `._-`, at most 64; 60 calls of `secrets` a minute |

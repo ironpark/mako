@@ -132,6 +132,7 @@ type plugin struct {
 	devDir      string
 	jobs        chan func()
 	recheck     chan struct{} // how the plugin stands as installed may have changed
+	reread      chan struct{} // its folder is to be read again
 	denyClose   atomic.Bool   // PluginDeny requested immediate runtime teardown
 	enableReset atomic.Bool   // PluginEnable requested clearing failErr on fallback
 	installID   atomic.Uint64 // owner generation, advanced on disown
@@ -177,6 +178,7 @@ type plugin struct {
 	rt              pluginRuntime
 	saved           map[string]string // blocks' states while the runtime is down
 	failures        int               // the handlers' calls failed in a row
+	refreshing      bool              // tick is loading blocks again
 	// renderFailures are the renders failed in a row.
 	renderFailures int
 	lastUsed       time.Time
@@ -244,8 +246,8 @@ type instance struct {
 	dirty    bool          // watch notified while loading or pending reload; guarded by plugin.mu
 	lastUsed time.Time     // LRU timestamp; guarded by plugin.mu
 
-	loaded   bool // the actor's: load ran since the runtime started
-	lastLoad time.Time
+	loaded   bool      // the actor's: load ran since the runtime started
+	lastLoad time.Time // when it last ran, or failed; guarded by plugin.mu
 	refresh  time.Duration
 }
 
@@ -313,6 +315,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		m: m, id: id,
 		jobs:       make(chan func(), 32),
 		recheck:    make(chan struct{}, 1),
+		reread:     make(chan struct{}, 1),
 		mailbox:    newPluginMailbox(),
 		done:       make(chan struct{}),
 		exited:     make(chan struct{}),
@@ -357,6 +360,9 @@ func (p *plugin) run(ctx context.Context) {
 		case <-p.recheck:
 			p.restand()
 			continue
+		case <-p.reread:
+			p.reload()
+			continue
 		default:
 		}
 		select {
@@ -364,6 +370,8 @@ func (p *plugin) run(ctx context.Context) {
 			job()
 		case <-p.recheck:
 			p.restand()
+		case <-p.reread:
+			p.reload()
 		case <-p.mailbox.wakeCh:
 			p.drainMailbox()
 		case <-tick.C:
@@ -393,6 +401,15 @@ func (p *plugin) signalRecheck() {
 	}
 }
 
+// signalReread has the actor read the plugin's folder again, before the jobs
+// it has yet to run. However full their queue, a change is not lost.
+func (p *plugin) signalReread() {
+	select {
+	case p.reread <- struct{}{}:
+	default:
+	}
+}
+
 // post queues a job, unless the queue is full or the plugin gone.
 func (p *plugin) post(job func()) bool {
 	select {
@@ -410,25 +427,42 @@ func (p *plugin) post(job func()) bool {
 
 // do runs job on the actor and waits for it, as long as ctx lets it.
 func (p *plugin) do(ctx context.Context, job func() error) error {
-	res := make(chan error, 1)
+	_, err := p.doValue(ctx, func() (struct{}, error) { return struct{}{}, job() })
+	return err
+}
+
+// doValue is do for a job with a result. A job whose caller gave up before
+// it began is not run: the caller was told it failed, and may ask again. One
+// under way runs to its end, its result dropped.
+func (p *plugin) doValue[T any](ctx context.Context, job func() (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	var none T
+	res := make(chan result, 1)
 	select {
 	case p.jobs <- func() {
+		if ctx.Err() != nil {
+			return
+		}
 		previous := p.setPeerOrigin(IsPeerOrigin(ctx))
 		defer p.setPeerOrigin(previous)
-		res <- job()
+		v, err := job()
+		res <- result{v, err}
 	}:
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 	select {
-	case err := <-res:
-		return err
+	case r := <-res:
+		return r.v, r.err
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 }
 

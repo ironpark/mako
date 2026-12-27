@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/dev/codesearch"
 )
@@ -42,10 +43,13 @@ func GrepSandboxed(ctx context.Context, root string, req FSGrepRequest, pool *co
 // foldCase matches repotrust's convention for case-insensitive macOS/Windows filesystems.
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
-// maxFSGlobEntries bounds total filesystem entries visited during a single GlobSandboxed walk.
-var maxFSGlobEntries = 50_000
+// maxFSGlobEntries bounds total filesystem entries visited during a single
+// GlobSandboxed walk: more than the dependencies of a project take up, and a
+// few seconds' work.
+var maxFSGlobEntries = 500_000
 
-// ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root.
+// ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root,
+// less a character that a longer file has across the end of them.
 // It rejects empty paths, absolute paths, NUL bytes, parent traversal, .git
 // paths, symlinks escaping root or targeting .git, and non-regular files
 // (directories, FIFOs, devices, sockets), using a rooted non-blocking open and
@@ -117,19 +121,36 @@ func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 		return "", fmt.Errorf("path %q changed while opening", displayRel)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)))
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
 	if err != nil {
 		return "", sanitizePathError(displayRel, err)
 	}
+	if len(data) > maxBytes {
+		data = trimPartialRune(data[:maxBytes])
+	}
 	return string(data), nil
+}
+
+// trimPartialRune is b without the UTF-8 character it ends in the middle of.
+func trimPartialRune(b []byte) []byte {
+	for i := len(b) - 1; i >= max(0, len(b)-utf8.UTFMax); i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // GlobSandboxed finds regular files inside root matching pattern (supporting *,
 // ?, [...], and recursive ** segments). It never follows symlinks outside root,
 // skips .git unless pattern explicitly starts with .git, prunes unreachable
-// directories, bounds traversal work, and returns sorted slash-separated
-// relative paths capped at MaxFSGlobResults.
-func GlobSandboxed(root, pattern string) ([]string, error) {
+// directories, and returns sorted slash-separated relative paths capped at
+// MaxFSGlobResults. A walk that ctx or maxFSGlobEntries cuts short is an error,
+// for the files it did not come to would read as files that are not there.
+func GlobSandboxed(ctx context.Context, root, pattern string) ([]string, error) {
 	realRoot, err := resolveSandboxRoot(root)
 	if err != nil {
 		return nil, err
@@ -153,8 +174,11 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 			return nil
 		}
 		visited++
-		if maxFSGlobEntries > 0 && visited > maxFSGlobEntries {
-			return fs.SkipAll
+		if visited > maxFSGlobEntries {
+			return fmt.Errorf("glob %q looks through more than %d files and folders; start it from a folder", pattern, maxFSGlobEntries)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		relFS, ok := relWithinRoot(realRoot, fullPath)
 		if !ok || relFS == "." {

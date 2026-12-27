@@ -123,10 +123,9 @@ func (m *Manager) CallToolScoped(ctx context.Context, pluginID, toolID string, a
 	}
 	scopeKey := resolvedScope.ScopeKey
 	ctxJSON := marshalScopeContext(resolvedScope)
-	var out string
-	err = p.do(ctx, func() error {
+	return p.doValue(ctx, func() (string, error) {
 		if err := p.ensure(); err != nil {
-			return err
+			return "", err
 		}
 		// Load global blocks and blocks in the tool's scope before invoking the tool.
 		var unloaded []*instance
@@ -160,13 +159,11 @@ func (m *Manager) CallToolScoped(ctx context.Context, pluginID, toolID string, a
 		for _, in := range unloaded {
 			p.load(in)
 		}
-		res, err := p.invoke("callTool", false, toolID, string(argsJSON), ctxJSON)
+		out, err := p.invoke("callTool", false, toolID, string(argsJSON), ctxJSON)
 		if err != nil {
-			return err
+			return "", err
 		}
-		out = res
 		p.afterCall(scopeKey)
-		return nil
+		return out, nil
 	})
-	return out, err
 }

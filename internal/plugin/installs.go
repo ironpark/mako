@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -177,11 +176,18 @@ func (m *Manager) Disown(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, m.lim.Wall+5*time.Second)
 	defer cancel()
-	err := p.do(ctx, func() error { return p.disown() })
-	if errors.Is(err, errGone) {
+	// Not a job of the caller's to give up: one that waits no longer still
+	// has the plugin disowned once it is free.
+	res := make(chan error, 1)
+	p.enqueueControl(func() { res <- p.disown() })
+	select {
+	case err := <-res:
+		return err
+	case <-p.done:
 		return m.forget(id)
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return err
 }
 
 // disown is Disown on the plugin's actor.

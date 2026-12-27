@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -30,6 +31,27 @@ func TestDocsListTheAPI(t *testing.T) {
 	for _, p := range hostapi.Permissions {
 		if !strings.Contains(doc, "`"+p) {
 			t.Errorf("docs/plugins.md does not list the permission %s", p)
+		}
+	}
+}
+
+// Its limits are those a plugin runs under.
+func TestDocsGiveTheLimits(t *testing.T) {
+	data, err := os.ReadFile("../../docs/plugins.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, l := string(data), DefaultLimits
+	for _, want := range []string{
+		fmt.Sprintf("| Memory | %d MiB ", l.Memory>>20),
+		fmt.Sprintf("limiter (%d MiB by default)", l.Memory>>20),
+		fmt.Sprintf("| Time | %.0f s ", l.CPU.Seconds()),
+		fmt.Sprintf("(%.0f s CPU / %.0f s wall by default)", l.CPU.Seconds(), l.Wall.Seconds()),
+		fmt.Sprintf("a call takes %.0f s at most", l.Wall.Seconds()),
+		fmt.Sprintf("| Failures | %d calls ", l.Failures),
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("docs/plugins.md does not say %q", want)
 		}
 	}
 }

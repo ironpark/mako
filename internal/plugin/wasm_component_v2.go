@@ -164,12 +164,7 @@ func lowerValue(f pr.FieldDescriptor, v pr.Value) (wt.ComponentVal, error) {
 	case pr.DoubleKind:
 		return wt.ComponentVal{Kind: wt.ComponentValKindF64, Float: v.Float()}, nil
 	case pr.BytesKind:
-		bs := v.Bytes()
-		elems := make([]wt.ComponentVal, len(bs))
-		for i, b := range bs {
-			elems[i] = wt.ComponentVal{Kind: wt.ComponentValKindU8, Int: int64(b)}
-		}
-		return wt.ComponentVal{Kind: wt.ComponentValKindList, Elems: elems}, nil
+		return componentBytes(v.Bytes()), nil
 	default:
 		return wt.ComponentVal{}, fmt.Errorf("unsupported field %s", f.Kind())
 	}
@@ -278,13 +273,6 @@ func liftValue(f pr.FieldDescriptor, v wt.ComponentVal, newValue func() pr.Value
 		if k, ok := scalarKinds[f.Kind()]; !ok || k != v.Kind {
 			return pr.Value{}, fmt.Errorf("expected %s, got component kind %d", f.Kind(), v.Kind)
 		}
-		if f.Kind() == pr.BytesKind {
-			for _, item := range v.Elems {
-				if item.Kind != wt.ComponentValKindU8 {
-					return pr.Value{}, fmt.Errorf("expected byte")
-				}
-			}
-		}
 		switch f.Kind() {
 		case pr.StringKind:
 			return pr.ValueOfString(v.Str), nil
@@ -299,11 +287,8 @@ func liftValue(f pr.FieldDescriptor, v wt.ComponentVal, newValue func() pr.Value
 		case pr.DoubleKind:
 			return pr.ValueOfFloat64(v.Float), nil
 		case pr.BytesKind:
-			b := make([]byte, len(v.Elems))
-			for i, e := range v.Elems {
-				b[i] = byte(e.Int)
-			}
-			return pr.ValueOfBytes(b), nil
+			b, err := bytesOfComponent(v)
+			return pr.ValueOfBytes(b), err
 		}
 		return pr.Value{}, fmt.Errorf("unsupported field %s", f.Kind())
 	}

@@ -1498,7 +1498,7 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 - `await mako.git.diff(opts?)` — returns diff text (`{ staged, base, paths, maxBytes }`, default cap 128 KiB).
 - `await mako.git.log(opts?)` — returns commits `[{ hash, shortHash, author, date, subject }]` (`{ limit, base, path }`, default 10, max 100).
 - `await mako.fs.read(path, opts?)` — reads a regular file inside the project root sandbox (default cap 256 KiB; symlinks escaping the repo and special files are blocked).
-- `await mako.fs.glob(pattern)` — lists sorted regular files inside the project root matching a glob including `**` (max 500 results).
+- `await mako.fs.glob(pattern)` — lists sorted regular files inside the project root matching a glob including `**` (max 500 results; throws rather than look through more than 500 000 files and folders).
 - `await mako.fs.grep(patternOrOpts, opts?)` — fast cached code search across the project root powered by `ggrep` (with persistent mmap trigram index; accepts `(pattern, opts?)` or `{ pattern, paths, types, typesNot, globs, fixedStrings, ignoreCase, caseSensitive, wordRegexp, hidden, noIgnore, context, before, after, maxMatches, maxPerFile, filesOnly }`, returns `{ matches, files, count, truncated, cached }`; `.git` and paths outside the project root are blocked).
 - `await mako.session.info()` — returns `{ sessionId, nodeId, agent, profile, model, project, branch }`.
 - `await mako.session.recent(limit?)` — returns recent turns `[{ role, text }]` (default 6, max 30).
@@ -1508,7 +1508,7 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 
 #### Sandbox, Dry-Run, and Trust
 
-Scripts execute in a sandboxed QuickJS runtime (5s CPU budget, 64 MiB heap, 5m
+Scripts execute in a sandboxed QuickJS runtime (10s CPU budget, 128 MiB heap, 5m
 wall timeout for host calls). Plain meta prompts (text and bare argument/built-in
 placeholders only) run in pure Go without QuickJS and need no trust approval.
 Project-scoped meta prompts containing scripts, expressions, control flow, or

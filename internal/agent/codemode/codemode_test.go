@@ -241,16 +241,21 @@ func TestRunnerCPUBudgetInfiniteLoop(t *testing.T) {
 		CPUBudget:          150 * time.Millisecond,
 		DefaultWallTimeout: 5 * time.Second,
 	})
-	res := r.Run(context.Background(), RunRequest{
-		Code:  `while (true) {}`,
-		Specs: sampleSpecs(),
-		Self:  testSelf(),
-	})
-	if res.OK || res.Error == nil {
-		t.Fatal("expected infinite loop to fail")
-	}
-	if res.Error.Kind != ErrCPUBudget {
-		t.Fatalf("Error.Kind = %q, want %q (msg=%q)", res.Error.Kind, ErrCPUBudget, res.Error.Message)
+	for _, code := range []string{
+		`while (true) {}`,
+		`Array.prototype.join.call({length: 2 ** 53 - 1}, "")`, // within one built-in
+	} {
+		res := r.Run(context.Background(), RunRequest{
+			Code:  code,
+			Specs: sampleSpecs(),
+			Self:  testSelf(),
+		})
+		if res.OK || res.Error == nil {
+			t.Fatalf("%s: expected it to fail", code)
+		}
+		if res.Error.Kind != ErrCPUBudget {
+			t.Fatalf("%s: Error.Kind = %q, want %q (msg=%q)", code, res.Error.Kind, ErrCPUBudget, res.Error.Message)
+		}
 	}
 }
 
