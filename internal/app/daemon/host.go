@@ -472,7 +472,7 @@ type sessionHost struct {
 	infoKey     []byte              // what of state.Info an event is sent for
 	ring        []*protocol.HostEvent
 	ringBytes   int
-	floor       uint64 // every event after it is in ring
+	floor       uint64 // every event after it is in ring, but those made moot
 	subs        map[*hostSub]struct{}
 	clients     map[string]*hostClient
 	known       map[string]*hostKnown // by client
@@ -537,6 +537,7 @@ func (h *sessionHost) emitLocked(origin *protocol.HostOrigin, ev *protocol.HostE
 	ev.Seq = h.d.hosts.next()
 	ev.Origin = origin
 	h.state.Seq = ev.Seq
+	h.dropMootLocked(ev)
 	h.ring = append(h.ring, ev)
 	h.ringBytes += proto.Size(ev)
 	for len(h.ring) > 1 && (len(h.ring) > hostRing || h.ringBytes > hostRingBytes) {
@@ -568,26 +569,30 @@ func (h *sessionHost) stateLocked() *protocol.HostState {
 	return &protocol.HostState{Seq: st.Seq, Info: st.Info, Chat: st.Chat, Live: st.Live, Draft: st.Draft, Queue: st.Queue, Clients: st.Clients}
 }
 
-// afterLocked is the events after seq, those that one after them makes
-// moot left out: of info, the streaming reply, the draft, the queue and
-// the clients, each event carries the whole, so the last is enough.
+// dropMootLocked takes out of the ring the event that ev, about to be kept,
+// makes moot: of info, the streaming reply, the draft, the queue and the
+// clients, each event carries the whole, so the last is enough. The ring
+// holds one of each at most, and a reply that streams, each event of it
+// longer than the one before, does not fill it.
+func (h *sessionHost) dropMootLocked(ev *protocol.HostEvent) {
+	kind := wholeKind(ev)
+	if kind == "" {
+		return
+	}
+	for i, old := range slices.Backward(h.ring) {
+		if wholeKind(old) == kind {
+			h.ringBytes -= proto.Size(old)
+			h.ring = slices.Delete(h.ring, i, i+1)
+			return
+		}
+	}
+}
+
+// afterLocked is the events after seq that none after them made moot
+// (dropMootLocked).
 func (h *sessionHost) afterLocked(seq uint64) []*protocol.HostEvent {
 	i := sort.Search(len(h.ring), func(i int) bool { return h.ring[i].GetSeq() > seq })
-	events := h.ring[i:]
-	last := map[string]int{}
-	for j, ev := range events {
-		if k := wholeKind(ev); k != "" {
-			last[k] = j
-		}
-	}
-	out := make([]*protocol.HostEvent, 0, len(events))
-	for j, ev := range events {
-		if k := wholeKind(ev); k != "" && last[k] != j {
-			continue
-		}
-		out = append(out, ev)
-	}
-	return out
+	return slices.Clone(h.ring[i:])
 }
 
 // wholeKind names the kind of an event that carries its part of the
@@ -918,8 +923,7 @@ func (h *sessionHost) pending(sub *hostSub) ([]*protocol.HostEvent, *protocol.Ho
 		sub.cursor = h.state.GetSeq()
 		return nil, &protocol.HostSubscribed{State: h.stateLocked(), Epoch: h.d.hosts.epoch()}
 	}
-	i := sort.Search(len(h.ring), func(i int) bool { return h.ring[i].GetSeq() > sub.cursor })
-	events := slices.Clone(h.ring[i:])
+	events := h.afterLocked(sub.cursor)
 	sub.cursor = h.state.GetSeq()
 	return events, nil
 }
