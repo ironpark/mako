@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -554,6 +556,40 @@ func (s *muxStream) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
+// muxServer is the remote end of the SSH stdio multiplexer.
+type muxServer struct {
+	ctx      context.Context // done once in has ended
+	sockPath string
+
+	writeMu sync.Mutex
+	out     io.Writer
+
+	mu      sync.Mutex
+	streams map[uint32]*muxServerStream
+	wg      sync.WaitGroup
+}
+
+// muxServerStream is a stream from when its OPEN is read, before there is a
+// connection, until either end closes it.
+type muxServerStream struct {
+	srv    *muxServer
+	id     uint32
+	cancel context.CancelFunc // of the dial
+
+	mu     sync.Mutex
+	cond   *sync.Cond // any of the below changed
+	conn   net.Conn   // nil until dialed
+	closed bool
+	window int // what the client takes yet
+
+	// What came for the daemon is held until it takes it, up to the window
+	// the client was given: the client counts bytes, however many frames
+	// they come in.
+	buf    []byte
+	credit int // what the client may send yet
+	eof    bool
+}
+
 // ServeSocketMux runs the remote end of the SSH stdio multiplexer, forwarding
 // each opened logical stream to the Unix domain socket at sockPath. It exits
 // and closes all remote connections immediately when in reaches EOF.
@@ -561,224 +597,224 @@ func ServeSocketMux(in io.Reader, out io.Writer, sockPath string) error {
 	if err := validateRemoteSockPath(sockPath); err != nil {
 		return err
 	}
-	var writeMu sync.Mutex
-	send := func(op uint8, id, arg uint32, payload []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return writeMuxFrame(out, op, id, arg, payload)
-	}
-	writeMu.Lock()
-	_, err := io.WriteString(out, muxBanner)
-	writeMu.Unlock()
-	if err != nil {
+	if _, err := io.WriteString(out, muxBanner); err != nil {
 		return err
 	}
-
-	type srvStream struct {
-		conn    net.Conn
-		mu      sync.Mutex
-		window  int
-		closed  bool
-		notify  chan struct{}
-		writeCh chan []byte // nil payload signals CloseWrite (EOF)
-		unacked int
-	}
-	var (
-		mu      sync.Mutex
-		streams = make(map[uint32]*srvStream)
-		wg      sync.WaitGroup
-	)
-	closeStream := func(id uint32, st *srvStream) {
-		st.mu.Lock()
-		if st.closed {
-			st.mu.Unlock()
-			return
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &muxServer{ctx: ctx, sockPath: sockPath, out: out, streams: make(map[uint32]*muxServerStream)}
+	defer func() {
+		cancel()
+		m.mu.Lock()
+		streams := slices.Collect(maps.Values(m.streams))
+		m.mu.Unlock()
+		for _, st := range streams {
+			st.close()
 		}
-		st.closed = true
-		close(st.writeCh)
-		st.mu.Unlock()
-		signalCh(st.notify)
-		_ = st.conn.Close()
-		mu.Lock()
-		if streams[id] == st {
-			delete(streams, id)
-		}
-		mu.Unlock()
-	}
-	closeAll := func() {
-		mu.Lock()
-		ids := make([]uint32, 0, len(streams))
-		list := make([]*srvStream, 0, len(streams))
-		for id, st := range streams {
-			ids = append(ids, id)
-			list = append(list, st)
-		}
-		clear(streams)
-		mu.Unlock()
-		for i, st := range list {
-			closeStream(ids[i], st)
-		}
-		wg.Wait()
-	}
-	defer closeAll()
+		m.wg.Wait()
+	}()
 
 	br := bufio.NewReaderSize(in, 64*1024)
 	for {
 		op, id, arg, payload, err := readMuxFrame(br)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
 			return err
 		}
+		if op == muxOpOpen {
+			if err := m.open(id); err != nil {
+				return err
+			}
+			continue
+		}
+		m.mu.Lock()
+		st := m.streams[id]
+		m.mu.Unlock()
+		if st == nil {
+			continue // closed here, which the client is yet to hear
+		}
 		switch op {
-		case muxOpOpen:
-			wg.Add(1)
-			go func(streamID uint32) {
-				defer wg.Done()
-				conn, dialErr := net.DialTimeout("unix", sockPath, 5*time.Second)
-				if dialErr != nil {
-					msg := []byte(dialErr.Error())
-					if len(msg) > muxMaxPayload {
-						msg = msg[:muxMaxPayload]
-					}
-					_ = send(muxOpErr, streamID, uint32(len(msg)), msg)
-					return
-				}
-				st := &srvStream{
-					conn:    conn,
-					window:  muxInitWindow,
-					notify:  make(chan struct{}, 1),
-					writeCh: make(chan []byte, 32),
-				}
-				mu.Lock()
-				streams[streamID] = st
-				mu.Unlock()
-				if err := send(muxOpOpenOK, streamID, 0, nil); err != nil {
-					closeStream(streamID, st)
-					return
-				}
-				wg.Go(func() {
-					for chunk := range st.writeCh {
-						if chunk == nil {
-							if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-								_ = cw.CloseWrite()
-							}
-							continue
-						}
-						if _, werr := conn.Write(chunk); werr != nil {
-							closeStream(streamID, st)
-							_ = send(muxOpClose, streamID, 0, nil)
-							return
-						}
-						st.mu.Lock()
-						st.unacked += len(chunk)
-						ack := 0
-						if st.unacked >= muxWindowStep && !st.closed {
-							ack = st.unacked
-							st.unacked = 0
-						}
-						st.mu.Unlock()
-						if ack > 0 {
-							_ = send(muxOpWindow, streamID, uint32(ack), nil)
-						}
-					}
-				})
-				buf := make([]byte, muxMaxPayload)
-				for {
-					st.mu.Lock()
-					for st.window <= 0 && !st.closed {
-						st.mu.Unlock()
-						<-st.notify
-						st.mu.Lock()
-					}
-					if st.closed {
-						st.mu.Unlock()
-						return
-					}
-					maxRead := min(len(buf), st.window)
-					st.mu.Unlock()
-
-					n, rerr := conn.Read(buf[:maxRead])
-					if n > 0 {
-						st.mu.Lock()
-						st.window -= n
-						closed := st.closed
-						st.mu.Unlock()
-						if closed {
-							return
-						}
-						if err := send(muxOpData, streamID, uint32(n), buf[:n]); err != nil {
-							return
-						}
-					}
-					if rerr != nil {
-						st.mu.Lock()
-						closed := st.closed
-						st.mu.Unlock()
-						if !closed {
-							_ = send(muxOpEOF, streamID, 0, nil)
-						}
-						return
-					}
-				}
-			}(id)
-
 		case muxOpData:
-			mu.Lock()
-			st := streams[id]
-			mu.Unlock()
-			if st == nil {
-				continue
+			if !st.push(payload) {
+				st.close()
+				_ = m.send(muxOpClose, id, 0, nil)
 			}
-			st.mu.Lock()
-			if !st.closed {
-				select {
-				case st.writeCh <- payload:
-					st.mu.Unlock()
-				default:
-					st.mu.Unlock()
-					closeStream(id, st)
-					_ = send(muxOpClose, id, 0, nil)
-				}
-			} else {
-				st.mu.Unlock()
-			}
-
 		case muxOpWindow:
-			mu.Lock()
-			st := streams[id]
-			mu.Unlock()
-			if st == nil {
-				continue
-			}
-			st.mu.Lock()
-			st.window += int(arg)
-			st.mu.Unlock()
-			signalCh(st.notify)
-
+			st.set(func() { st.window += int(arg) })
 		case muxOpEOF:
-			mu.Lock()
-			st := streams[id]
-			mu.Unlock()
-			if st != nil {
-				st.mu.Lock()
-				if !st.closed {
-					select {
-					case st.writeCh <- nil:
-					default:
-					}
-				}
-				st.mu.Unlock()
-			}
-
+			st.set(func() { st.eof = true })
 		case muxOpClose:
-			mu.Lock()
-			st := streams[id]
-			mu.Unlock()
-			if st != nil {
-				closeStream(id, st)
+			st.close()
+		}
+	}
+}
+
+func (m *muxServer) send(op uint8, id, arg uint32, payload []byte) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return writeMuxFrame(m.out, op, id, arg, payload)
+}
+
+// open has the stream id be, for a CLOSE right behind it to find, and starts
+// it.
+func (m *muxServer) open(id uint32) error {
+	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
+	st := &muxServerStream{srv: m, id: id, cancel: cancel, window: muxInitWindow, credit: muxInitWindow}
+	st.cond = sync.NewCond(&st.mu)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.streams[id] != nil {
+		cancel()
+		return fmt.Errorf("%w: stream %d opened twice", errMuxProto, id)
+	}
+	m.streams[id] = st
+	m.wg.Go(func() { st.run(ctx) })
+	return nil
+}
+
+// run connects the stream to the daemon, then carries what each sends.
+func (st *muxServerStream) run(ctx context.Context) {
+	defer st.cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", st.srv.sockPath)
+	if err != nil {
+		if st.close() {
+			msg := []byte(err.Error())
+			msg = msg[:min(len(msg), muxMaxPayload)]
+			_ = st.srv.send(muxOpErr, st.id, uint32(len(msg)), msg)
+		}
+		return
+	}
+	st.mu.Lock()
+	st.conn = conn
+	closed := st.closed
+	st.mu.Unlock()
+	if closed { // while it dialed: close had no connection to close
+		_ = conn.Close()
+		return
+	}
+	if err := st.srv.send(muxOpOpenOK, st.id, 0, nil); err != nil {
+		st.close()
+		return
+	}
+	st.srv.wg.Go(func() { st.toDaemon(conn) })
+	st.fromDaemon(conn)
+}
+
+// set changes the stream's state and wakes what waits for it to.
+func (st *muxServerStream) set(change func()) {
+	st.mu.Lock()
+	change()
+	st.mu.Unlock()
+	st.cond.Broadcast()
+}
+
+// close ends the stream, and reports whether it had not ended already.
+func (st *muxServerStream) close() bool {
+	st.mu.Lock()
+	if st.closed {
+		st.mu.Unlock()
+		return false
+	}
+	st.closed = true
+	st.buf = nil
+	conn := st.conn
+	st.mu.Unlock()
+	st.cond.Broadcast()
+	st.cancel()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	st.srv.mu.Lock()
+	delete(st.srv.streams, st.id)
+	st.srv.mu.Unlock()
+	return true
+}
+
+// push holds data for the daemon, and reports whether the client had the
+// credit to send it.
+func (st *muxServerStream) push(data []byte) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(data) > st.credit {
+		return false
+	}
+	if st.closed || st.eof {
+		return true
+	}
+	st.credit -= len(data)
+	st.buf = append(st.buf, data...)
+	st.cond.Broadcast()
+	return true
+}
+
+// toDaemon writes what the client sent, crediting it as the daemon takes it.
+func (st *muxServerStream) toDaemon(conn net.Conn) {
+	var chunk []byte
+	unacked := 0
+	for {
+		st.mu.Lock()
+		for len(st.buf) == 0 && !st.eof && !st.closed {
+			st.cond.Wait()
+		}
+		if st.closed {
+			st.mu.Unlock()
+			return
+		}
+		// The two buffers change places: this one is written while the
+		// other fills.
+		chunk, st.buf = st.buf, chunk[:0]
+		st.mu.Unlock()
+		if len(chunk) == 0 { // the end, all before it written
+			if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+				_ = cw.CloseWrite()
 			}
+			return
+		}
+		for piece := range slices.Chunk(chunk, muxMaxPayload) {
+			if _, err := conn.Write(piece); err != nil {
+				if st.close() {
+					_ = st.srv.send(muxOpClose, st.id, 0, nil)
+				}
+				return
+			}
+			if unacked += len(piece); unacked >= muxWindowStep {
+				st.set(func() { st.credit += unacked })
+				_ = st.srv.send(muxOpWindow, st.id, uint32(unacked), nil)
+				unacked = 0
+			}
+		}
+	}
+}
+
+// fromDaemon sends the client what the daemon writes, as it takes it.
+func (st *muxServerStream) fromDaemon(conn net.Conn) {
+	buf := make([]byte, muxMaxPayload)
+	for {
+		st.mu.Lock()
+		for st.window <= 0 && !st.closed {
+			st.cond.Wait()
+		}
+		closed, n := st.closed, min(len(buf), st.window)
+		st.mu.Unlock()
+		if closed {
+			return
+		}
+		n, err := conn.Read(buf[:n])
+		if n > 0 {
+			st.set(func() { st.window -= n })
+			if err := st.srv.send(muxOpData, st.id, uint32(n), buf[:n]); err != nil {
+				return
+			}
+		}
+		if err != nil {
+			st.mu.Lock()
+			closed := st.closed
+			st.mu.Unlock()
+			if !closed {
+				_ = st.srv.send(muxOpEOF, st.id, 0, nil)
+			}
+			return
 		}
 	}
 }
