@@ -1121,3 +1121,40 @@ func TestAnUndoneRemovalStaysAsUndoneAtTheDaemon(t *testing.T) {
 		})
 	}
 }
+
+// A file tab another window closes takes its document with it, as closing it
+// here does, unless that would lose edits: those wait for the file to be
+// opened again.
+func TestSyncForgetsClosedFiles(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	wa.showTab("s1")
+
+	clean, edited := docTabID("a", "/p/clean"), docTabID("a", "/p/edited")
+	for _, path := range []string{"/p/clean", "/p/edited"} {
+		wa.ensureDoc(fileItem{Node: "a", Path: path, Name: baseName(path)}, fileRoot{Node: "a", Path: "/p"})
+	}
+	bgKey := layoutKey(allSpaceID, projectContext("bg"))
+	wa.ws.layouts[bgKey] = &layoutNode{ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{clean, edited}, Active: clean}}
+	pa.Frame()
+	wa.saveWorkspace()
+	wa.updateDoc(edited, func(d *docInfo) { d.Dirty = true })
+
+	db.pull(da)
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{
+			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+			bgKey:                     {ID: 1, Group: &tabGroup{ID: 1}},
+		},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	if _, ok := wa.doc(clean); ok || wa.layout.docModel(clean) != nil {
+		t.Error("the closed file's document is still held")
+	}
+	if _, ok := wa.doc(edited); !ok || wa.layout.docModel(edited) == nil {
+		t.Error("the closed file's unsaved edits were dropped")
+	}
+}
