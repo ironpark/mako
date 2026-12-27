@@ -120,6 +120,19 @@ func ImageOfAnim(anim *imganim.Animation) Image {
 	}
 }
 
+// largeImageTexture is the side past which an image gets its own unmanaged GPU
+// texture rather than being packed into ggfx's shared managed atlas (matching
+// termview.largeTexture), preventing large chat/doc pictures from pinning
+// 4096x4096 atlas pages.
+const largeImageTexture = 512
+
+func newTextureFromImage(img image.Image) *ggfx.Image {
+	if b := img.Bounds(); b.Dx() > largeImageTexture || b.Dy() > largeImageTexture {
+		return ggfx.NewImageFromImageWithOptions(img, &ggfx.NewImageFromImageOptions{Unmanaged: true})
+	}
+	return ggfx.NewImageFromImage(img)
+}
+
 // ImageOf is a read file as a page's picture: img as it decoded, or else
 // the SVG drawn, sized as its view box; none for neither. Drawing an SVG
 // is slow, so it is done where the file is read; this, which makes a
@@ -127,7 +140,7 @@ func ImageOfAnim(anim *imganim.Animation) Image {
 func ImageOf(img image.Image, drawn *svgdraw.Picture) Image {
 	if img != nil {
 		b := img.Bounds()
-		return Image{Img: ggfx.NewImageFromImage(img), Size: ggui.Sz(float64(b.Dx()), float64(b.Dy()))}
+		return Image{Img: newTextureFromImage(img), Size: ggui.Sz(float64(b.Dx()), float64(b.Dy()))}
 	}
 	if drawn == nil {
 		return Image{}
@@ -135,7 +148,7 @@ func ImageOf(img image.Image, drawn *svgdraw.Picture) Image {
 	if drawn.Doc != nil {
 		return Image{SVG: drawn.Doc, Size: drawn.Size, Labels: drawn.Labels, Origin: drawn.Origin}
 	}
-	return Image{Img: ggfx.NewImageFromImage(drawn.Pixels), Size: drawn.Size, Labels: drawn.Labels, Origin: drawn.Origin}
+	return Image{Img: newTextureFromImage(drawn.Pixels), Size: drawn.Size, Labels: drawn.Labels, Origin: drawn.Origin}
 }
 
 // RenderMedia renders v (static image, animated SVG, or animated GIF/WebP) at

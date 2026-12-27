@@ -190,7 +190,11 @@ func loadBackdropTexture(path string, soft, tile bool, post func(func())) *ggui.
 			}
 			b := px.Bounds()
 			if b.Dx() > 0 && b.Dy() > 0 {
-				res.tex = ggfx.NewImageFromImage(px)
+				if b.Dx() > 512 || b.Dy() > 512 {
+					res.tex = ggfx.NewImageFromImageWithOptions(px, &ggfx.NewImageFromImageOptions{Unmanaged: true})
+				} else {
+					res.tex = ggfx.NewImageFromImage(px)
+				}
 				res.size = ggui.Sz(float64(b.Dx()), float64(b.Dy()))
 			}
 		}

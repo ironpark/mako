@@ -129,7 +129,7 @@ type blockCacheKey struct {
 // blockCacheCap bounds the idle entries m.plugins.blockCache keeps. Entries a
 // live view has pinned are never evicted, so the cache holds at most this
 // many entries plus the ones on screen.
-const blockCacheCap = 64
+const blockCacheCap = 16
 
 // cachedBlockState is what a (block, scope, instance) keeps across remounts
 // and scope switches: its last feed and its own form. Each entry owns a
@@ -234,9 +234,15 @@ func (m *model) releaseCachedBlock(c *cachedBlockState) {
 		return
 	}
 	c.pins--
-	if c.pins == 0 && c.dropped && m.plugins.blockCache[c.key] == c {
-		delete(m.plugins.blockCache, c.key)
-		m.closeUnownedBlockForm(c.form)
+	if c.pins == 0 {
+		if c.dropped && m.plugins.blockCache[c.key] == c {
+			delete(m.plugins.blockCache, c.key)
+			m.closeUnownedBlockForm(c.form)
+			return
+		}
+		if c.form != nil {
+			c.form.ReleaseTransient()
+		}
 	}
 }
 

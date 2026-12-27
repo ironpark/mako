@@ -211,7 +211,13 @@ func sectionDrop(m *model, w ggui.Widget, g sessionGroup) ggui.Widget {
 	return widget.DropZone(marked, func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
 		m.endDrag()
-		m.moveSession(d.Value.ID, g)
+		target := g
+		if groups := m.sections(); len(groups) > 0 {
+			if idx := slices.IndexFunc(groups, func(o sessionGroup) bool { return o.Key == g.Key }); idx >= 0 {
+				target = groups[idx]
+			}
+		}
+		m.moveSession(d.Value.ID, target)
 	}).Accept(func(d tabDrag) bool { return d.ID != "" }).OnHover(signal.Setter(over))
 }
 
@@ -233,20 +239,29 @@ func ownerGlyph(host string) string {
 	return "lang-git"
 }
 
-// kindBadges counts a folded group's sessions by kind, a badge for each
-// with the kind's icon: shells first, then agents as they first appear. The
-// new sessions launches count as what they are to start.
-func kindBadges(sessions []*protocol.SessionInfo, launches []launchTarget) ggui.Widget {
-	var kinds []string
-	count := map[string]int{}
+type kindCount struct {
+	kind  string
+	count int
+}
+
+// countKinds tallies sessions and pending launches by normalized agent kind:
+// shells first, then agents in order of first appearance.
+func countKinds(sessions []*protocol.SessionInfo, launches []launchTarget) []kindCount {
+	if len(sessions) == 0 && len(launches) == 0 {
+		return nil
+	}
+	var out []kindCount
 	add := func(k string) {
 		if agentIcon(k) == agentIcon("shell") {
 			k = "shell"
 		}
-		if count[k] == 0 {
-			kinds = append(kinds, k)
+		for i := range out {
+			if out[i].kind == k {
+				out[i].count++
+				return
+			}
 		}
-		count[k]++
+		out = append(out, kindCount{kind: k, count: 1})
 	}
 	for _, s := range sessions {
 		add(s.GetAgent())
@@ -254,15 +269,29 @@ func kindBadges(sessions []*protocol.SessionInfo, launches []launchTarget) ggui.
 	for _, l := range launches {
 		add(l.Agent)
 	}
-	slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Compare(pick(a == "shell", 0, 1), pick(b == "shell", 0, 1)) })
-	badges := make([]ggui.Widget, len(kinds))
-	for i, k := range kinds {
+	slices.SortStableFunc(out, func(a, b kindCount) int {
+		return cmp.Compare(pick(a.kind == "shell", 0, 1), pick(b.kind == "shell", 0, 1))
+	})
+	return out
+}
+
+// renderKindBadges draws a compact badge row for each normalized agent kind.
+func renderKindBadges(counts []kindCount) ggui.Widget {
+	badges := make([]ggui.Widget, len(counts))
+	for i, c := range counts {
 		badges[i] = widget.Box(widget.Row(
-			agentGlyph(k, skin.Muted).Size(11),
-			widget.Text(fmt.Sprint(count[k])).Size(11).Color(skin.Muted).NoWrap(),
+			agentGlyph(c.kind, skin.Muted).Size(11),
+			widget.Text(fmt.Sprint(c.count)).Size(11).Color(skin.Muted).NoWrap(),
 		).Gap(2).Align(widget.AlignCenter)).Pad(1, 4).Radius(4).Fill(skin.Surface2)
 	}
 	return widget.Row(badges...).Gap(2).Align(widget.AlignCenter)
+}
+
+// kindBadges counts a folded group's sessions by kind, a badge for each
+// with the kind's icon: shells first, then agents as they first appear. The
+// new sessions launches count as what they are to start.
+func kindBadges(sessions []*protocol.SessionInfo, launches []launchTarget) ggui.Widget {
+	return renderKindBadges(countKinds(sessions, launches))
 }
 
 // subfolder is where dir is inside root, or "" for root itself.

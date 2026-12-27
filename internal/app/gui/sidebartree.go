@@ -460,70 +460,93 @@ func projectMachines(groups []sessionGroup, nodes []*protocol.Node, selected str
 	return out
 }
 
-// projectsPanel is the sidebar's project list in space i: the machine filter
-// heading when several machines are known (or a filter is active), over the
-// scrollable project tree.
-func projectsPanel(m *model, st sidebarState, i int) ggui.Widget {
-	head := ggui.Reactive(func() ggui.Widget {
-		return projectMachineBar(m, projectsOf(m.spaceSections(st, i)), m.sessions.nodes(), signal.Get(st.projectMachine))
-	})
-	tree := skin.Scroll(widget.Padding(projectTree(m, st, i), 6, 0, 10, 8)).Gutter().Key(projectTreeScrollKey{i})
-	return widget.Column(head, widget.Expanded(tree)).Stretch()
+type projectMachineEntry struct {
+	id    string
+	name  string
+	os    string
+	count int
 }
 
-// projectMachineBar is the heading above the project tree when more than one
-// machine is available or a machine filter is active.
-func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Node, machine string) ggui.Widget {
+type projectMachineBarState struct {
+	machine string
+	total   int
+	shown   int
+	entries []projectMachineEntry
+}
+
+func (a projectMachineBarState) equal(b projectMachineBarState) bool {
+	return a.machine == b.machine && a.total == b.total && a.shown == b.shown && slices.Equal(a.entries, b.entries)
+}
+
+func buildProjectMachineBarState(allGroups []sessionGroup, nodes []*protocol.Node, machine string) projectMachineBarState {
 	machines := projectMachines(allGroups, nodes, machine)
 	if len(machines) <= 1 && machine == "" {
+		return projectMachineBarState{}
+	}
+	entries := make([]projectMachineEntry, len(machines))
+	for i, id := range machines {
+		n, _ := nodeIn(nodes, id)
+		entries[i] = projectMachineEntry{
+			id:    id,
+			name:  nodeName(nodes, id),
+			os:    n.GetOs(),
+			count: len(filterGroupsByMachine(allGroups, id)),
+		}
+	}
+	return projectMachineBarState{
+		machine: machine,
+		total:   len(allGroups),
+		shown:   len(filterGroupsByMachine(allGroups, machine)),
+		entries: entries,
+	}
+}
+
+func renderProjectMachineBar(m *model, s projectMachineBarState) ggui.Widget {
+	if len(s.entries) <= 1 && s.machine == "" {
 		return widget.EmptyBox().Height(4)
 	}
-	shownCount := len(filterGroupsByMachine(allGroups, machine))
-	items := make([]ui.MenuEntry, 0, len(machines)+2)
+	items := make([]ui.MenuEntry, 0, len(s.entries)+2)
 	items = append(items,
 		ui.MenuItem(T("All machines"), func(ggui.UI) { m.setProjectMachine("") }).
 			Leading(icon("monitor").Size(13)).
-			Checked(machine == "").
-			Shortcut(fmt.Sprint(len(allGroups))),
+			Checked(s.machine == "").
+			Shortcut(fmt.Sprint(s.total)),
 		ui.MenuSeparator(),
 	)
-	for _, id := range machines {
-		nodeID := id
-		n, _ := nodeIn(nodes, nodeID)
-		count := len(filterGroupsByMachine(allGroups, nodeID))
-		items = append(items, ui.MenuItem(nodeName(nodes, nodeID), func(ggui.UI) { m.setProjectMachine(nodeID) }).
-			Leading(icon(osIcon(n.GetOs())).Size(13)).
-			Checked(machine == nodeID).
-			Shortcut(fmt.Sprint(count)))
-	}
 	glyph, label := "monitor", T("All machines")
 	glyphColor, textColor := color.Color(skin.Muted), color.Color(skin.Muted)
-	if machine != "" {
-		n, _ := nodeIn(nodes, machine)
-		glyph, label = osIcon(n.GetOs()), nodeName(nodes, machine)
-		glyphColor, textColor = skin.AccentBright, skin.Fg
+	for _, e := range s.entries {
+		nodeID := e.id
+		items = append(items, ui.MenuItem(e.name, func(ggui.UI) { m.setProjectMachine(nodeID) }).
+			Leading(icon(osIcon(e.os)).Size(13)).
+			Checked(s.machine == nodeID).
+			Shortcut(fmt.Sprint(e.count)))
+		if s.machine == nodeID {
+			glyph, label = osIcon(e.os), e.name
+			glyphColor, textColor = skin.AccentBright, skin.Fg
+		}
 	}
 	labelText := widget.Text(label).Size(12).Color(textColor).NoWrap().Ellipsis()
-	if machine != "" {
+	if s.machine != "" {
 		labelText.Weight(ggui.WeightMedium)
 	}
 	face := widget.Box(widget.Row(
 		icon(glyph).Size(12.5).Color(glyphColor),
 		widget.Box(labelText).MaxWidth(120),
-		icon("chevron-down").Size(10).Color(pick[color.Color](machine != "", skin.Muted, skin.ExtraMuted)),
+		icon("chevron-down").Size(10).Color(pick[color.Color](s.machine != "", skin.Muted, skin.ExtraMuted)),
 	).Gap(4).Align(widget.AlignCenter)).Pad(0, 6).Height(24)
-	if machine != "" {
+	if s.machine != "" {
 		face = face.Fill(skin.Surface2).Radius(6)
 	}
 	menu := iconMenu(ui.MenuWith(face, items...).Name(T("Filter projects by machine")), 0)
-	count := widget.Box(widget.Text(fmt.Sprint(shownCount)).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2)
+	count := widget.Box(widget.Text(fmt.Sprint(s.shown)).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2)
 	row := []ggui.Widget{
 		widget.Text(T("Projects")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
 		widget.Spacer(),
 		menu,
 	}
-	if machine != "" {
+	if s.machine != "" {
 		row = append(row, ui.Tooltip(
 			ui.ButtonWith(icon("x").Size(12).Color(skin.Muted), func(ggui.UI) { m.setProjectMachine("") }).
 				Ghost().Pad(4).Radius(6).Name(T("Show all machines")),
@@ -533,62 +556,439 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 	return widget.Box(widget.Row(row...).Gap(4).Align(widget.AlignCenter)).Pad(8, 8, 2, 16)
 }
 
+// projectsPanel is the sidebar's project list in space i: the machine filter
+// heading when several machines are known (or a filter is active), over the
+// scrollable project tree.
+func projectsPanel(m *model, st sidebarState, i int) ggui.Widget {
+	headState := ggui.Derived(func(read ggui.Read) projectMachineBarState {
+		return buildProjectMachineBarState(projectsOf(m.spaceSections(st, i)), m.sessions.nodes(), read.Get(st.projectMachine))
+	}).WithEqual(projectMachineBarState.equal)
+	head := ggui.View(headState, func(s projectMachineBarState) ggui.Widget {
+		return renderProjectMachineBar(m, s)
+	})
+	tree := skin.Scroll(widget.Padding(projectTree(m, st, i), 6, 0, 10, 8)).Gutter().Key(projectTreeScrollKey{i})
+	return widget.Column(head, widget.Expanded(tree)).Stretch()
+}
+
+type spaceProjectData struct {
+	allGroups []sessionGroup
+	groups    []sessionGroup
+	byKey     map[string]sessionGroup
+	nodes     []*protocol.Node
+	machine   string
+	launches  map[string][]launchTarget
+}
+
+type projectRowLive struct {
+	working bool
+	badges  []kindCount
+}
+
+func (a projectRowLive) equal(b projectRowLive) bool {
+	return a.working == b.working && slices.Equal(a.badges, b.badges)
+}
+
+type folderRowLive struct {
+	working bool
+	count   int
+}
+
+func (d spaceProjectData) projectLive(key string) projectRowLive {
+	g, ok := d.byKey[key]
+	if !ok {
+		return projectRowLive{}
+	}
+	return projectRowLive{
+		working: working(g.Sessions),
+		badges:  countKinds(g.Sessions, d.launches[key]),
+	}
+}
+
+func (d spaceProjectData) folderLive(sectionKey, root string) folderRowLive {
+	g, ok := d.byKey[sectionKey]
+	if !ok || g.Def == nil {
+		return folderRowLive{}
+	}
+	j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == root })
+	if j < 0 {
+		return folderRowLive{}
+	}
+	var in []*protocol.SessionInfo
+	for _, s := range g.Sessions {
+		if at, ok := g.RootOf[s.GetId()]; ok && at == j {
+			in = append(in, s)
+		}
+	}
+	return folderRowLive{
+		working: working(in),
+		count:   len(in) + launchesIn(d.launches[sectionKey], g.Def.Roots[j]),
+	}
+}
+
+type projectTreeEmpty uint8
+
+const (
+	projectTreeHasRows projectTreeEmpty = iota
+	projectTreeNoProjects
+	projectTreeNoMachineProjects
+)
+
+type folderRowSpec struct {
+	rootIdx  int
+	rootKey  string
+	label    string
+	selected bool
+	pinned   bool
+	last     bool
+}
+
+type projectRowSpec struct {
+	key            string
+	name           string
+	groupName      string
+	look           projectLook
+	pinned         bool
+	selected       bool
+	inScopeSection bool
+	multiRoot      bool
+	folders        []folderRowSpec
+}
+
+func (a projectRowSpec) equal(b projectRowSpec) bool {
+	return a.key == b.key &&
+		a.name == b.name &&
+		a.groupName == b.groupName &&
+		a.look == b.look &&
+		a.pinned == b.pinned &&
+		a.selected == b.selected &&
+		a.inScopeSection == b.inScopeSection &&
+		a.multiRoot == b.multiRoot &&
+		slices.Equal(a.folders, b.folders)
+}
+
+type pinnedFolderSpec struct {
+	sectionKey string
+	rootIdx    int
+	rootKey    string
+	name       string
+	parent     string
+	selected   bool
+}
+
+type pinnedEntrySpec struct {
+	isFolder bool
+	project  projectRowSpec
+	folder   pinnedFolderSpec
+}
+
+func (a pinnedEntrySpec) equal(b pinnedEntrySpec) bool {
+	if a.isFolder != b.isFolder {
+		return false
+	}
+	if a.isFolder {
+		return a.folder == b.folder
+	}
+	return a.project.equal(b.project)
+}
+
+type ownerSectionSpec struct {
+	owner    string
+	projects []projectRowSpec
+}
+
+func (a ownerSectionSpec) equal(b ownerSectionSpec) bool {
+	return a.owner == b.owner && slices.EqualFunc(a.projects, b.projects, projectRowSpec.equal)
+}
+
+type projectTreePlan struct {
+	empty         projectTreeEmpty
+	inNamedSpace  bool
+	machineName   string
+	scope         scopeKey
+	spaceColor    color.NRGBA
+	hasSpaceColor bool
+	machine       string
+	pinned        []pinnedEntrySpec
+	sections      []ownerSectionSpec
+}
+
+func (a projectTreePlan) equal(b projectTreePlan) bool {
+	return a.empty == b.empty &&
+		a.inNamedSpace == b.inNamedSpace &&
+		a.machineName == b.machineName &&
+		a.scope == b.scope &&
+		a.spaceColor == b.spaceColor &&
+		a.hasSpaceColor == b.hasSpaceColor &&
+		a.machine == b.machine &&
+		slices.EqualFunc(a.pinned, b.pinned, pinnedEntrySpec.equal) &&
+		slices.EqualFunc(a.sections, b.sections, ownerSectionSpec.equal)
+}
+
+func buildProjectRowSpec(g sessionGroup, name string, look projectLook, scope scopeKey, pins []scopeKey, machine string) projectRowSpec {
+	key := scopeKey{Section: g.Key}
+	spec := projectRowSpec{
+		key:            g.Key,
+		name:           name,
+		groupName:      groupName(g),
+		look:           look,
+		pinned:         slices.Contains(pins, key),
+		selected:       scope == key,
+		inScopeSection: scope.Section == g.Key,
+		multiRoot:      g.multiRoot(),
+	}
+	if !spec.multiRoot {
+		return spec
+	}
+	var matching []int
+	for j, r := range g.Def.Roots {
+		if rootHasMachine(g, j, r, machine) {
+			matching = append(matching, j)
+		}
+	}
+	if len(matching) == 0 {
+		for j := range g.Def.Roots {
+			matching = append(matching, j)
+		}
+	}
+	var shown []int
+	for _, j := range matching {
+		if spec.pinned || !slices.Contains(pins, scopeKey{Section: g.Key, Root: rootKey(g.Def.Roots[j])}) {
+			shown = append(shown, j)
+		}
+	}
+	spec.folders = make([]folderRowSpec, len(shown))
+	for n, j := range shown {
+		r := g.Def.Roots[j]
+		rk := rootKey(r)
+		fk := scopeKey{Section: g.Key, Root: rk}
+		spec.folders[n] = folderRowSpec{
+			rootIdx:  j,
+			rootKey:  rk,
+			label:    r.label(),
+			selected: scope == fk,
+			pinned:   slices.Contains(pins, fk),
+			last:     n == len(shown)-1,
+		}
+	}
+	return spec
+}
+
+func buildProjectTreePlan(m *model, st sidebarState, i int, d spaceProjectData) projectTreePlan {
+	p := m.spaces()
+	_, hasSpace := p.spaceOf(i)
+	if len(d.allGroups) == 0 {
+		return projectTreePlan{empty: projectTreeNoProjects, inNamedSpace: hasSpace}
+	}
+	if len(d.groups) == 0 {
+		return projectTreePlan{empty: projectTreeNoMachineProjects, machineName: nodeName(d.nodes, d.machine)}
+	}
+	scope := m.scopeIn(i)
+	pins := signal.Get(st.pinnedProjects)
+	looks := p.Looks
+	labels := projectLabels(d.groups, d.nodes)
+	nameOf := func(g sessionGroup) string { return cmp.Or(g.Name, labels[g.Key], groupName(g)) }
+
+	var spColor color.NRGBA
+	var hasColor bool
+	if sp, ok := p.spaceOf(i); ok {
+		if c := sp.color(); c != nil {
+			spColor = color.NRGBAModel.Convert(c).(color.NRGBA)
+			hasColor = true
+		}
+	}
+
+	plan := projectTreePlan{
+		empty:         projectTreeHasRows,
+		scope:         scope,
+		spaceColor:    spColor,
+		hasSpaceColor: hasColor,
+		machine:       d.machine,
+	}
+
+	for _, k := range pins {
+		idx := slices.IndexFunc(d.groups, func(g sessionGroup) bool { return g.Key == k.Section })
+		if idx < 0 {
+			continue
+		}
+		g := d.groups[idx]
+		if k.Root == "" {
+			plan.pinned = append(plan.pinned, pinnedEntrySpec{
+				project: buildProjectRowSpec(g, nameOf(g), lookOf(looks, g.Key), scope, pins, d.machine),
+			})
+			continue
+		}
+		if slices.Contains(pins, scopeKey{Section: g.Key}) {
+			continue
+		}
+		j := -1
+		if g.Def != nil {
+			j = slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root })
+		}
+		if j < 0 || !rootHasMachine(g, j, g.Def.Roots[j], d.machine) {
+			continue
+		}
+		r := g.Def.Roots[j]
+		plan.pinned = append(plan.pinned, pinnedEntrySpec{
+			isFolder: true,
+			folder: pinnedFolderSpec{
+				sectionKey: g.Key,
+				rootIdx:    j,
+				rootKey:    k.Root,
+				name:       r.label(),
+				parent:     nameOf(g),
+				selected:   scope == k,
+			},
+		})
+	}
+
+	sections := byOwner(d.groups)
+	if sections == nil {
+		sections = []ownerSection{{Groups: d.groups}}
+	}
+	for _, o := range sections {
+		var under []projectRowSpec
+		for _, g := range o.Groups {
+			if !slices.Contains(pins, scopeKey{Section: g.Key}) {
+				under = append(under, buildProjectRowSpec(g, nameOf(g), lookOf(looks, g.Key), scope, pins, d.machine))
+			}
+		}
+		if len(under) > 0 {
+			plan.sections = append(plan.sections, ownerSectionSpec{owner: o.Owner, projects: under})
+		}
+	}
+	return plan
+}
+
 // projectTree is the sidebar's projects in space i: those pinned, then
 // every other one under its owner. A project pinned shows at the top as
 // it would below, its folders under it; a folder pinned shows there on
 // its own, and neither shows again below.
 func projectTree(m *model, st sidebarState, i int) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
+	spaceData := ggui.Derived(func(read ggui.Read) spaceProjectData {
 		allGroups := projectsOf(m.spaceSections(st, i))
 		nodes := m.sessions.nodes()
-		machine := signal.Get(st.projectMachine)
+		machine := read.Get(st.projectMachine)
 		groups := filterGroupsByMachine(allGroups, machine)
-		scope := m.scopeIn(i)
-		pins := signal.Get(st.pinnedProjects)
-		looks := m.spaces().Looks
-		if len(allGroups) == 0 {
+		byKey := make(map[string]sessionGroup, len(groups))
+		for _, g := range groups {
+			byKey[g.Key] = g
+		}
+		launches := m.launchTargets(m.spaces().spaceID(i), m.ws.layoutKey, allGroups)
+		return spaceProjectData{
+			allGroups: allGroups,
+			groups:    groups,
+			byKey:     byKey,
+			nodes:     nodes,
+			machine:   machine,
+			launches:  launches,
+		}
+	})
+	plan := ggui.Derived(func(read ggui.Read) projectTreePlan {
+		return buildProjectTreePlan(m, st, i, read.Get(spaceData))
+	}).WithEqual(projectTreePlan.equal)
+
+	return ggui.View(plan, func(p projectTreePlan) ggui.Widget {
+		switch p.empty {
+		case projectTreeNoProjects:
 			empty := T("No projects yet. Add a folder with +.")
-			if _, ok := m.spaces().spaceOf(i); ok {
+			if p.inNamedSpace {
 				empty = T("No projects in this space. Add a folder with +, or move a project here from its menu.")
 			}
 			return widget.Box(muted(widget.Text(empty).Size(12))).Pad(8)
-		}
-		if len(groups) == 0 {
+		case projectTreeNoMachineProjects:
 			return widget.Box(widget.Column(
-				muted(widget.Text(Tf("No projects on %s.", nodeName(nodes, machine))).Size(12)),
+				muted(widget.Text(Tf("No projects on %s.", p.machineName)).Size(12)),
 				widget.HugY(widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func(ggui.UI) { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left()),
 			).Gap(6)).Pad(8)
 		}
-		labels := projectLabels(groups, nodes)
 		var spColor color.Color
-		if sp, ok := m.spaces().spaceOf(i); ok {
-			spColor = sp.color()
+		if p.hasSpaceColor {
+			spColor = p.spaceColor
 		}
-		tree := treeRows{m: m, space: i, scope: scope, pins: pins, looks: looks, labels: labels, spaceColor: spColor, machine: machine,
-			launches: m.launchTargets(m.spaces().spaceID(i), m.ws.layoutKey, allGroups)}
+		tree := treeRows{m: m, space: i, scope: p.scope, spaceColor: spColor, machine: p.machine, liveData: spaceData}
 		var rows []ggui.Widget
-		if pinned := tree.pinnedRows(groups); len(pinned) > 0 {
+		if len(p.pinned) > 0 {
+			pinned := make([]ggui.Widget, 0, len(p.pinned))
+			for _, item := range p.pinned {
+				if item.isFolder {
+					pinned = append(pinned, tree.pinnedFolderFromSpec(item.folder))
+				} else {
+					pinned = append(pinned, tree.projectFromSpec(item.project)...)
+				}
+			}
 			rows = append(rows, widget.Column(append([]ggui.Widget{treeHeading(icon("pin").Size(13), T("Pinned"), nil)}, pinned...)...).Gap(1).Stretch(),
 				widget.Box(hline()).Pad(6, 0, 8, 0))
 		}
-		sections := byOwner(groups)
-		if sections == nil {
-			sections = []ownerSection{{Groups: groups}}
-		}
-		for _, o := range sections {
-			var under []ggui.Widget
-			for _, g := range o.Groups {
-				if !tree.pinned(scopeKey{Section: g.Key}) {
-					under = append(under, tree.project(g)...)
-				}
+		for _, sec := range p.sections {
+			if sec.owner != "" {
+				rows = append(rows, ownerHeadingLive(m, sec.owner, spaceData))
 			}
-			if o.Owner != "" && len(under) > 0 {
-				rows = append(rows, ownerHeading(m, o))
+			for _, proj := range sec.projects {
+				rows = append(rows, tree.projectFromSpec(proj)...)
 			}
-			rows = append(rows, under...)
 		}
 		return widget.Column(rows...).Gap(1).Stretch()
 	})
+}
+
+func projectLiveSuffix(spaceData *ggui.DerivedValue[spaceProjectData], key string) ggui.Widget {
+	live := ggui.Derived(func(read ggui.Read) projectRowLive {
+		return read.Get(spaceData).projectLive(key)
+	}).WithEqual(projectRowLive.equal)
+	return ggui.View(live, func(s projectRowLive) ggui.Widget {
+		if !s.working && len(s.badges) == 0 {
+			return widget.EmptyBox()
+		}
+		var parts []ggui.Widget
+		if s.working {
+			parts = append(parts, workingDot())
+		}
+		if len(s.badges) > 0 {
+			parts = append(parts, renderKindBadges(s.badges))
+		}
+		return widget.Box(widget.Row(parts...).Gap(6).Align(widget.AlignCenter)).Pad(0, 0, 0, 6)
+	})
+}
+
+func folderLiveSuffix(spaceData *ggui.DerivedValue[spaceProjectData], sectionKey, root string, gap float64) ggui.Widget {
+	live := ggui.Derived(func(read ggui.Read) folderRowLive {
+		return read.Get(spaceData).folderLive(sectionKey, root)
+	})
+	return ggui.View(live, func(s folderRowLive) ggui.Widget {
+		var parts []ggui.Widget
+		if s.working {
+			parts = append(parts, workingDot())
+		}
+		parts = append(parts, widget.Text(fmt.Sprint(s.count)).Size(12).Color(skin.ExtraMuted).NoWrap())
+		return widget.Box(widget.Row(parts...).Gap(gap).Align(widget.AlignCenter)).Pad(0, 0, 0, gap)
+	})
+}
+
+func ownerHeadingLive(m *model, owner string, spaceData *ggui.DerivedValue[spaceProjectData]) ggui.Widget {
+	name, host := ownerName(owner)
+	var end ggui.Widget
+	if host != "" {
+		end = widget.Text(host).Size(11.5).Color(skin.ExtraMuted).NoWrap()
+	}
+	head := treeHeading(icon(ownerGlyph(host)).Size(14), name, end)
+	return ui.ContextMenuFunc(head, func() []ui.MenuEntry {
+		d := signal.Peek(spaceData)
+		var o ownerSection
+		for _, sec := range byOwner(d.groups) {
+			if sec.Owner == owner {
+				o = sec
+				break
+			}
+		}
+		if len(o.Groups) == 0 {
+			o = ownerSection{Owner: owner}
+		}
+		items, spaces := ownerMenu(m, o, name), ownerSpaceItems(m, o, name)
+		if len(items) == 0 {
+			spaces = spaces[1:] // no separator over the first
+		}
+		return append(items, spaces...)
+	}).Name(Tf("%s actions", name))
 }
 
 // treeRows draws the rows of the sidebar's projects.
@@ -596,16 +996,141 @@ type treeRows struct {
 	m          *model
 	space      int
 	scope      scopeKey
-	pins       []scopeKey
-	looks      map[string]projectLook
 	labels     map[string]string
 	spaceColor color.Color
 	machine    string
-	launches   map[string][]launchTarget // the new sessions, by project
+	liveData   *ggui.DerivedValue[spaceProjectData]
 }
 
-// pinned reports whether k is pinned.
-func (t treeRows) pinned(k scopeKey) bool { return slices.Contains(t.pins, k) }
+func (t treeRows) lookupGroup(key string) (sessionGroup, bool) {
+	if t.liveData == nil {
+		return sessionGroup{}, false
+	}
+	g, ok := signal.Peek(t.liveData).byKey[key]
+	return g, ok
+}
+
+func (t treeRows) projectFromSpec(spec projectRowSpec) []ggui.Widget {
+	m := t.m
+	key := scopeKey{Section: spec.key}
+	hover := ggui.State(false)
+	titleText := widget.Expanded(widget.HugY(widget.Align(widget.Text(spec.name).Size(14).
+		Weight(pick(spec.inScopeSection, ggui.WeightSemibold, ggui.WeightMedium)).
+		Color(pick[color.Color](spec.inScopeSection, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()))
+	btn := ui.ButtonWith(widget.Row(titleText, projectLiveSuffix(t.liveData, spec.key)).Gap(0).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
+		Ghost().Pad(6, 8, 6, 4).Radius(7).Name(spec.name)
+	cells := []ggui.Widget{
+		lookButton(m, spec.key, spec.name, spec.look),
+		widget.Expanded(btn),
+		pinButton(m, key, spec.name, hover),
+	}
+	if !spec.multiRoot {
+		cells = append(cells, newSessionButton(spec.name, hover, func() {
+			if g, ok := t.lookupGroup(spec.key); ok {
+				m.openNew(m.groupLocation(g))
+			}
+		}))
+	}
+	row := widget.Row(cells...).Gap(0).Align(widget.AlignCenter)
+	var w ggui.Widget = t.selectedRow(row, spec.selected)
+	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry {
+		if g, ok := t.lookupGroup(spec.key); ok {
+			return projectRowMenu(m, g, spec.name, key)
+		}
+		return nil
+	}).Name(Tf("%s actions", spec.name))
+	stub := sessionGroup{Key: spec.key, Name: spec.groupName}
+	w = projectDragged(m, sectionDrop(m, w, stub), stub)
+	rows := []ggui.Widget{widget.Pointer(w).OnHover(signal.Setter(hover))}
+	if !spec.multiRoot {
+		return rows
+	}
+	for _, f := range spec.folders {
+		rows = append(rows, t.folderFromSpec(spec.key, f))
+	}
+	return rows
+}
+
+func (t treeRows) folderFromSpec(sectionKey string, f folderRowSpec) ggui.Widget {
+	m := t.m
+	key := scopeKey{Section: sectionKey, Root: f.rootKey}
+	hover := ggui.State(false)
+	lead := widget.Expanded(widget.Row(
+		hashMark(14),
+		widget.Expanded(widget.HugY(widget.Align(widget.Text(f.label).Size(13.5).Color(pick[color.Color](f.selected, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left())),
+	).Gap(6).Align(widget.AlignCenter))
+	btn := ui.ButtonWith(widget.Row(lead, folderLiveSuffix(t.liveData, sectionKey, f.rootKey, 6)).Gap(0).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
+		Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + f.label)
+	lookupRoot := func() (sessionGroup, int, projectRoot, bool) {
+		g, ok := t.lookupGroup(sectionKey)
+		if !ok || g.Def == nil {
+			return sessionGroup{}, -1, projectRoot{}, false
+		}
+		j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == f.rootKey })
+		if j < 0 {
+			return sessionGroup{}, -1, projectRoot{}, false
+		}
+		return g, j, g.Def.Roots[j], true
+	}
+	row := t.selectedRow(widget.Row(
+		widget.Expanded(btn),
+		pinButton(m, key, "#"+f.label, hover),
+		newSessionButton("#"+f.label, hover, func() {
+			if g, _, r, ok := lookupRoot(); ok {
+				m.openNewInRoot(g, r)
+			}
+		}),
+	).Align(widget.AlignCenter), f.selected)
+	var w ggui.Widget = surface.Widget(&treeBranch{child: row, last: f.last})
+	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry {
+		if g, j, r, ok := lookupRoot(); ok {
+			return folderRowMenu(m, g, j, r)
+		}
+		return nil
+	}).Name(Tf("%s actions", "#"+f.label))
+	return widget.Pointer(w).OnHover(signal.Setter(hover))
+}
+
+func (t treeRows) pinnedFolderFromSpec(f pinnedFolderSpec) ggui.Widget {
+	m := t.m
+	k := scopeKey{Section: f.sectionKey, Root: f.rootKey}
+	hover := ggui.State(false)
+	label := f.parent + " / " + f.name
+	lead := widget.Expanded(widget.Row(
+		hashMark(16),
+		widget.Text(f.name).Size(14).Color(pick[color.Color](f.selected, skin.Fg, skin.Muted)).NoWrap(),
+		widget.Expanded(widget.HugY(widget.Align(widget.Text(f.parent).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()).Left())),
+	).Gap(8).Align(widget.AlignCenter))
+	btn := ui.ButtonWith(widget.Row(lead, folderLiveSuffix(t.liveData, f.sectionKey, f.rootKey, 8)).Gap(0).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(k) }).
+		Ghost().Pad(6, 8).Radius(7).Name(label)
+	lookupRoot := func() (sessionGroup, int, projectRoot, bool) {
+		g, ok := t.lookupGroup(f.sectionKey)
+		if !ok || g.Def == nil {
+			return sessionGroup{}, -1, projectRoot{}, false
+		}
+		j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == f.rootKey })
+		if j < 0 {
+			return sessionGroup{}, -1, projectRoot{}, false
+		}
+		return g, j, g.Def.Roots[j], true
+	}
+	var w ggui.Widget = t.selectedRow(widget.Row(
+		widget.Expanded(btn),
+		pinButton(m, k, label, ggui.Const(true)),
+		newSessionButton(label, hover, func() {
+			if g, _, r, ok := lookupRoot(); ok {
+				m.openNewInRoot(g, r)
+			}
+		}),
+	).Align(widget.AlignCenter), f.selected)
+	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry {
+		if g, j, r, ok := lookupRoot(); ok {
+			return folderRowMenu(m, g, j, r)
+		}
+		return nil
+	}).Name(Tf("%s actions", label))
+	return widget.Pointer(w).OnHover(signal.Setter(hover))
+}
 
 // name is how section g is named in the tree.
 func (t treeRows) name(g sessionGroup) string { return cmp.Or(g.Name, t.labels[g.Key], groupName(g)) }
@@ -617,184 +1142,6 @@ func treeHeading(lead ggui.Widget, name string, end ggui.Widget) ggui.Widget {
 		row = append(row, end)
 	}
 	return widget.Box(widget.Row(row...).Gap(8).Align(widget.AlignCenter)).Pad(6, 8, 6, 8)
-}
-
-// ownerHeading names the owner of the projects under it: the name, and
-// quietly the service it is on. Its menu takes the owner's folders off the
-// sidebar, or puts them in a space.
-func ownerHeading(m *model, o ownerSection) ggui.Widget {
-	name, host := ownerName(o.Owner)
-	var end ggui.Widget
-	if host != "" {
-		end = widget.Text(host).Size(11.5).Color(skin.ExtraMuted).NoWrap()
-	}
-	head := treeHeading(icon(ownerGlyph(host)).Size(14), name, end)
-	return ui.ContextMenuFunc(head, func() []ui.MenuEntry {
-		items, spaces := ownerMenu(m, o, name), ownerSpaceItems(m, o, name)
-		if len(items) == 0 {
-			spaces = spaces[1:] // no separator over the first
-		}
-		return append(items, spaces...)
-	}).Name(Tf("%s actions", name))
-}
-
-// project is section g's row, and under it, for a project of several
-// folders, a row for each.
-func (t treeRows) project(g sessionGroup) []ggui.Widget {
-	m := t.m
-	name := t.name(g)
-	key := scopeKey{Section: g.Key}
-	look := lookOf(t.looks, g.Key)
-	hover := ggui.State(false)
-	title := []ggui.Widget{widget.Expanded(widget.HugY(widget.Align(widget.Text(name).Size(14).
-		Weight(pick(t.scope.Section == g.Key, ggui.WeightSemibold, ggui.WeightMedium)).
-		Color(pick[color.Color](t.scope.Section == g.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()))}
-	if working(g.Sessions) {
-		title = append(title, workingDot())
-	}
-	if launches := t.launches[g.Key]; len(g.Sessions)+len(launches) > 0 {
-		title = append(title, kindBadges(g.Sessions, launches))
-	}
-	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
-		Ghost().Pad(6, 8, 6, 4).Radius(7).Name(name)
-	cells := []ggui.Widget{
-		lookButton(m, g.Key, name, look),
-		widget.Expanded(btn),
-		pinButton(m, key, name, hover),
-	}
-	if !g.multiRoot() {
-		cells = append(cells, newSessionButton(name, hover, func() { m.openNew(m.groupLocation(g)) }))
-	}
-	row := widget.Row(cells...).Gap(0).Align(widget.AlignCenter)
-	var w ggui.Widget = t.selectedRow(row, t.scope == key)
-	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry { return projectRowMenu(m, g, name, key) }).Name(Tf("%s actions", name))
-	// A session dropped on the row moves there; a project dropped on it
-	// merges there.
-	w = projectDragged(m, sectionDrop(m, w, g), g)
-	rows := []ggui.Widget{widget.Pointer(w).OnHover(signal.Setter(hover))}
-	if !g.multiRoot() {
-		return rows
-	}
-	// A folder pinned shows with the pins, unless the project is pinned
-	// too and shows there whole.
-	var matching []int
-	for j, r := range g.Def.Roots {
-		if rootHasMachine(g, j, r, t.machine) {
-			matching = append(matching, j)
-		}
-	}
-	if len(matching) == 0 {
-		for j := range g.Def.Roots {
-			matching = append(matching, j)
-		}
-	}
-	whole := t.pinned(key)
-	var shown []int
-	for _, j := range matching {
-		if whole || !t.pinned(scopeKey{Section: g.Key, Root: rootKey(g.Def.Roots[j])}) {
-			shown = append(shown, j)
-		}
-	}
-	for n, j := range shown {
-		rows = append(rows, t.folder(g, j, g.Def.Roots[j], n == len(shown)-1))
-	}
-	return rows
-}
-
-// folder is the row of root j of project section g, hanging from the
-// project's on a dotted line, the last's ending there.
-func (t treeRows) folder(g sessionGroup, j int, r projectRoot, last bool) ggui.Widget {
-	m := t.m
-	key := scopeKey{Section: g.Key, Root: rootKey(r)}
-	var in []*protocol.SessionInfo
-	for _, s := range g.Sessions {
-		if at, ok := g.RootOf[s.GetId()]; ok && at == j {
-			in = append(in, s)
-		}
-	}
-	label := r.label()
-	hover := ggui.State(false)
-	selected := t.scope == key
-	title := []ggui.Widget{
-		hashMark(14),
-		widget.Expanded(widget.HugY(widget.Align(widget.Text(label).Size(13.5).Color(pick[color.Color](selected, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left())),
-	}
-	if working(in) {
-		title = append(title, workingDot())
-	}
-	title = append(title, widget.Text(fmt.Sprint(len(in)+launchesIn(t.launches[g.Key], r))).Size(12).Color(skin.ExtraMuted).NoWrap())
-	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
-		Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + label)
-	row := t.selectedRow(widget.Row(
-		widget.Expanded(btn),
-		pinButton(m, key, "#"+label, hover),
-		newSessionButton("#"+label, hover, func() { m.openNewInRoot(g, r) }),
-	).Align(widget.AlignCenter), selected)
-	var w ggui.Widget = surface.Widget(&treeBranch{child: row, last: last})
-	w = ui.ContextMenuFunc(w, func() []ui.MenuEntry {
-		return folderRowMenu(m, g, j, r)
-	}).Name(Tf("%s actions", "#"+label))
-	return widget.Pointer(w).OnHover(signal.Setter(hover))
-}
-
-// pinnedRows are the projects and folders pinned, in the order pinned, of
-// those in groups: a project as the tree shows it, its folders under it,
-// and a folder on its own, unless its project is pinned and shows it.
-func (t treeRows) pinnedRows(groups []sessionGroup) []ggui.Widget {
-	m := t.m
-	var rows []ggui.Widget
-	for _, k := range t.pins {
-		i := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == k.Section })
-		if i < 0 {
-			continue
-		}
-		g := groups[i]
-		if k.Root == "" {
-			rows = append(rows, t.project(g)...)
-			continue
-		}
-		if t.pinned(scopeKey{Section: g.Key}) {
-			continue
-		}
-		j := -1
-		if g.Def != nil {
-			j = slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root })
-		}
-		if j < 0 || !rootHasMachine(g, j, g.Def.Roots[j], t.machine) {
-			continue
-		}
-		var sessions []*protocol.SessionInfo
-		for _, s := range g.Sessions {
-			if at, ok := g.RootOf[s.GetId()]; ok && at == j {
-				sessions = append(sessions, s)
-			}
-		}
-		r := g.Def.Roots[j]
-		name, parent := r.label(), t.name(g)
-		hover := ggui.State(false)
-		row := []ggui.Widget{
-			hashMark(16),
-			widget.Text(name).Size(14).Color(pick[color.Color](t.scope == k, skin.Fg, skin.Muted)).NoWrap(),
-			widget.Expanded(widget.HugY(widget.Align(widget.Text(parent).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()).Left())),
-		}
-		if working(sessions) {
-			row = append(row, workingDot())
-		}
-		row = append(row, widget.Text(fmt.Sprint(len(sessions)+launchesIn(t.launches[g.Key], r))).Size(12).Color(skin.ExtraMuted).NoWrap())
-		label := parent + " / " + name
-		btn := ui.ButtonWith(widget.Row(row...).Gap(8).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(k) }).
-			Ghost().Pad(6, 8).Radius(7).Name(label)
-		var w ggui.Widget = t.selectedRow(widget.Row(
-			widget.Expanded(btn),
-			pinButton(m, k, label, ggui.Const(true)),
-			newSessionButton(label, hover, func() { m.openNewInRoot(g, r) }),
-		).Align(widget.AlignCenter), t.scope == k)
-		w = ui.ContextMenuFunc(w, func() []ui.MenuEntry {
-			return folderRowMenu(m, g, j, r)
-		}).Name(Tf("%s actions", label))
-		rows = append(rows, widget.Pointer(w).OnHover(signal.Setter(hover)))
-	}
-	return rows
 }
 
 // selectedRow marks a row of the tree as the scope picked and scrolls it into

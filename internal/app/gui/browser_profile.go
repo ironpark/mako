@@ -17,7 +17,12 @@ import (
 // browserProfileRefreshInterval prevents re-reading the external browser
 // database repeatedly when opening several tabs in quick succession, while
 // still picking up newly completed logins automatically on later tab opens.
-const browserProfileRefreshInterval = 60 * time.Second
+// browserProfileCacheTTL drops the in-memory cookie snapshot once idle so
+// thousands of synced cookie strings do not stay pinned in Go heap indefinitely.
+const (
+	browserProfileRefreshInterval = 60 * time.Second
+	browserProfileCacheTTL        = 2 * time.Minute
+)
 
 func browserProfileConfigKey(cfg guiprefs.BrowserProfileConfig) string {
 	cfg = cfg.Normalized()
@@ -86,9 +91,27 @@ func (wm *webManager) cachedProfileCookies(cfg guiprefs.BrowserProfileConfig) (c
 	if wm.syncedKey != key {
 		return nil, false
 	}
+	if !wm.syncedAt.IsZero() && now.Sub(wm.syncedAt) >= browserProfileCacheTTL {
+		wm.syncedCookies = nil
+		return nil, false
+	}
 	cookies = slices.Clone(wm.syncedCookies)
 	fresh = !wm.syncedAt.IsZero() && now.Sub(wm.syncedAt) < browserProfileRefreshInterval
 	return cookies, fresh
+}
+
+// expireStaleProfileCookies releases the cached cookie slice once it ages past
+// browserProfileCacheTTL so idle windows do not retain full browser cookie jars.
+func (wm *webManager) expireStaleProfileCookies() {
+	if wm == nil {
+		return
+	}
+	now := wm.clock()
+	wm.profileMu.Lock()
+	if len(wm.syncedCookies) > 0 && !wm.syncedAt.IsZero() && now.Sub(wm.syncedAt) >= browserProfileCacheTTL {
+		wm.syncedCookies = nil
+	}
+	wm.profileMu.Unlock()
 }
 
 func (wm *webManager) invalidateBrowserProfileCache() {
@@ -272,7 +295,7 @@ func (m *model) syncBrowserProfileCookies(userInitiated bool) {
 		if !stale {
 			m.web.syncedKey = key
 			m.web.syncedAt = now
-			m.web.syncedCookies = slices.Clone(gguiCookies)
+			m.web.syncedCookies = gguiCookies
 		}
 		m.web.profileMu.Unlock()
 		if stale {

@@ -186,8 +186,8 @@ func (c *cornered) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // found while it does, not read again, and goes once nothing shows it.
 // Each is kept no larger than it shows (shrinkImage).
 const (
-	imageCacheBytes = 128 << 20
-	imageCacheCount = 256
+	imageCacheBytes = 32 << 20
+	imageCacheCount = 96
 )
 
 // imageCache is the images read for Chat and pages, by node and path or by
@@ -352,7 +352,7 @@ func (c *imageCache) trim(keep *cachedImage) {
 		e.el, e.img = nil, nil
 		c.bytes -= e.bytes
 	}
-	if len(c.keys) > 2*imageCacheCount {
+	if len(c.keys) > imageCacheCount {
 		for key, e := range c.keys {
 			if e.el == nil && e.weak.Value() == nil {
 				delete(c.keys, key)

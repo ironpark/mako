@@ -547,3 +547,53 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		t.Fatalf("explicit tab select after unscope: scope = %+v, want zero", got)
 	}
 }
+
+// Session activity updates (title, status, working) must not tear down the
+// project tree rows or wipe hover state; per-row badges still update live.
+func TestProjectTreePreservesRowStateAcrossSessionTicks(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	sidebarPreview(m)
+	st := newSidebarState(m)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(projectTree(m, st, 0)) }, ggui.Sz(280, 1200))
+	defer p.Close()
+	p.Frame()
+
+	btn, ok := p.Semantics().Find(ggui.RoleButton, "acp-go")
+	if !ok {
+		t.Fatalf("acp-go row missing:\n%s", p.Semantics().String())
+	}
+	p.Move(btn.Rect.Center())
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("New session in %s", "acp-go")); !ok {
+		t.Fatalf("expected hover + button before session update:\n%s", p.Semantics().String())
+	}
+
+	// Mutate session title and working status: structural plan is unchanged,
+	// so the hovered row must keep its local hover state intact.
+	next := make([]*protocol.SessionInfo, 0, len(signal.Peek(m.sessions.Sessions)))
+	for _, s := range signal.Peek(m.sessions.Sessions) {
+		cp := &protocol.SessionInfo{
+			Id:      s.GetId(),
+			Agent:   s.GetAgent(),
+			NodeId:  s.GetNodeId(),
+			Project: s.GetProject(),
+			Remote:  s.GetRemote(),
+			Owner:   s.GetOwner(),
+			State:   s.GetState(),
+			Status:  s.GetStatus(),
+			Title:   s.GetTitle() + " (tick)",
+		}
+		if cp.Project == "/w/acp-go" {
+			cp.Status = protocol.AgentWorking
+		}
+		next = append(next, cp)
+	}
+	signal.Set(m.sessions.Sessions, next)
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleButton, Tf("New session in %s", "acp-go")); !ok {
+		t.Fatalf("hover + button was lost after session tick (projectTree rebuilt):\n%s", p.Semantics().String())
+	}
+}

@@ -2307,11 +2307,27 @@ func (f *blockForm) Close() {
 	}
 }
 
+// ReleaseTransient drops per-render enter-motion tracking maps once no mounted
+// view displays this form, while preserving persistent user inputs and view
+// state (fields, locals, graph/canvas/timeline/dag state).
+func (f *blockForm) ReleaseTransient() {
+	if f == nil {
+		return
+	}
+	f.drawn = nil
+	f.seen = nil
+	f.seenBefore = nil
+	f.appearing = nil
+}
+
 // Field returns the reactive state for node id, syncing to given when changed.
 func (f *blockForm) Field(id, given string) *ggui.StateValue[string] { return f.field(id, given) }
 
 // field is the value of node id, which the tree gives as given.
 func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
+	if f.drawn == nil {
+		f.drawn = map[string]bool{}
+	}
 	f.drawn[id] = true
 	st, ok := f.fields[id]
 	if !ok {

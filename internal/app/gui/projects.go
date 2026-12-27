@@ -242,6 +242,9 @@ func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kep
 	}
 	groups = append(groups, own...)
 	sort.SliceStable(groups, func(a, b int) bool { return groupName(groups[a]) < groupName(groups[b]) })
+	for i := range groups {
+		groups[i].Owners = groupOwners(groups[i])
+	}
 	return groups
 }
 
@@ -536,22 +539,65 @@ func (g sessionGroup) rootOf(s *protocol.SessionInfo) *projectRoot {
 	return nil
 }
 
+// emptyOwners is a non-nil empty slice reused for ownerless groups so
+// groupOwners hits the g.Owners != nil fast path without allocating.
+var emptyOwners = []string{}
+
 // groupOwners are the owners of a section's repositories: its own, its
 // sessions' and its roots'.
 func groupOwners(g sessionGroup) []string {
 	if g.Owners != nil {
 		return g.Owners
 	}
-	owners := []string{g.Owner}
+	// Fast path: collect up to one distinct owner without heap allocation.
+	first := g.Owner
+	multiple := false
+	check := func(o string) {
+		if o == "" || o == first {
+			return
+		}
+		if first == "" {
+			first = o
+			return
+		}
+		multiple = true
+	}
 	for _, s := range g.Sessions {
-		owners = append(owners, s.GetOwner())
+		check(s.GetOwner())
+		if multiple {
+			break
+		}
+	}
+	if !multiple && g.Def != nil {
+		for _, r := range g.Def.Roots {
+			check(r.Owner)
+			if multiple {
+				break
+			}
+		}
+	}
+	if !multiple {
+		if first == "" {
+			return emptyOwners
+		}
+		return []string{first}
+	}
+	owners := make([]string, 0, 2+len(g.Sessions))
+	if g.Owner != "" {
+		owners = append(owners, g.Owner)
+	}
+	for _, s := range g.Sessions {
+		if o := s.GetOwner(); o != "" {
+			owners = append(owners, o)
+		}
 	}
 	if g.Def != nil {
 		for _, r := range g.Def.Roots {
-			owners = append(owners, r.Owner)
+			if r.Owner != "" {
+				owners = append(owners, r.Owner)
+			}
 		}
 	}
-	owners = slices.DeleteFunc(owners, func(o string) bool { return o == "" })
 	slices.Sort(owners)
 	return slices.Compact(owners)
 }

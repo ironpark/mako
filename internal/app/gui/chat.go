@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -92,10 +93,12 @@ type chatState struct {
 	// scrolled back; paging while a read of them is out. olderGen advances
 	// whenever older is cleared so stale in-flight reads cannot repopulate it.
 	// followers counts mounted views following this conversation.
-	older     *ggui.StateValue[chatPages]
-	olderGen  uint64
-	paging    bool
-	followers int
+	older         *ggui.StateValue[chatPages]
+	olderGen      uint64
+	paging        bool
+	followers     int
+	inactiveSince time.Time
+	lastUsed      uint64
 	// seek is a message found by the sidebar's search, to go to.
 	seek *ggui.StateValue[chatSeek]
 	// sent is what the composer sent, oldest first, for ↑ and ↓ to bring
@@ -462,6 +465,30 @@ func clearOlderPages(state *chatState) {
 	}
 }
 
+// inactiveChatCacheCap and inactiveChatTTL bound how many unmounted chats
+// retain their server-fetched transcript (state.result) in memory. User-owned
+// draft text, attachments, tool-fold flags and marks are never evicted here.
+const (
+	inactiveChatCacheCap = 4
+	inactiveChatTTL      = 3 * time.Minute
+)
+
+var chatUseClock atomic.Uint64
+
+func chatClockNow() time.Time { return time.Now() }
+
+var chatNow = chatClockNow
+
+func clearChatTranscript(state *chatState) {
+	if cur := signal.Peek(state.result); cur.Chat != nil || cur.Loaded || cur.Err != "" {
+		signal.Set(state.result, chatResult{})
+	}
+	if len(signal.Peek(state.live)) > 0 {
+		signal.Set(state.live, nil)
+	}
+	state.inactiveSince = time.Time{}
+}
+
 // trimInactiveChat releases scrollback history and idle subagent transcripts
 // once no mounted view follows the conversation and no search seek is pending.
 func (m *model) trimInactiveChat(id string, state *chatState) {
@@ -478,10 +505,41 @@ func (m *model) trimInactiveChat(id string, state *chatState) {
 }
 
 // trimInactiveChats sweeps cached scrollback from conversations with no
-// mounted view.
+// mounted view, and evicts stale/excess server transcripts (state.result)
+// beyond inactiveChatCacheCap or inactiveChatTTL while keeping user drafts.
 func (m *model) trimInactiveChats() {
+	now := chatNow()
+	type warmEntry struct {
+		state *chatState
+		used  uint64
+	}
+	var warm []warmEntry
 	for id, state := range m.sessions.chats {
 		m.trimInactiveChat(id, state)
+		if state == nil || state.followers > 0 || state.loading || !m.sessions.isCurrentChat(id, state) {
+			continue
+		}
+		if signal.Peek(state.seek) != (chatSeek{}) || len(signal.Peek(state.pending)) > 0 {
+			continue
+		}
+		if signal.Peek(state.result).Chat == nil {
+			continue
+		}
+		if state.inactiveSince.IsZero() {
+			state.inactiveSince = now
+		}
+		if now.Sub(state.inactiveSince) >= inactiveChatTTL {
+			clearChatTranscript(state)
+			continue
+		}
+		warm = append(warm, warmEntry{state: state, used: state.lastUsed})
+	}
+	if len(warm) <= inactiveChatCacheCap {
+		return
+	}
+	slices.SortFunc(warm, func(a, b warmEntry) int { return cmp.Compare(a.used, b.used) })
+	for _, w := range warm[:len(warm)-inactiveChatCacheCap] {
+		clearChatTranscript(w.state)
 	}
 }
 
@@ -773,6 +831,8 @@ func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func followConversation(m *model, id string, state *chatState) {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		state.followers++
+		state.inactiveSince = time.Time{}
+		state.lastUsed = chatUseClock.Add(1)
 		m.loadChat(id, state)
 		unfollow := m.followChat(id, "", state, func(then func()) { readThen(state, then, func() { m.loadChat(id, state) }) })
 		unhost := m.followHost(id, state)
@@ -789,6 +849,8 @@ func followConversation(m *model, id string, state *chatState) {
 			stop()
 			state.followers--
 			if state.followers == 0 {
+				state.inactiveSince = chatNow()
+				state.lastUsed = chatUseClock.Add(1)
 				run := func() { m.trimInactiveChat(id, state) }
 				if m.post != nil {
 					m.post(run)
@@ -1278,7 +1340,7 @@ func (t chatTurnItem) text() string {
 const (
 	chatGap          = 14
 	chatTurnEstimate = 120
-	chatRetain       = 24
+	chatRetain       = 12
 )
 
 // chatTurnRow draws a turn: the user's on the right, the agent's prose as

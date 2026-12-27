@@ -535,3 +535,67 @@ func TestInactiveChatReleasesOlderPagesOnUnmount(t *testing.T) {
 		t.Fatal("unmounting last view did not release idle subagent state")
 	}
 }
+
+// Inactive chat transcripts (state.result) are bounded by inactiveChatCacheCap
+// and inactiveChatTTL while preserving user drafts and active mounted chats.
+func TestTrimInactiveChatsBoundsAndExpiresTranscripts(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	prevNow := chatNow
+	chatNow = func() time.Time { return now }
+	t.Cleanup(func() { chatNow = prevNow })
+
+	m := newModel(config.Default(), "")
+	populate := func(id string, active bool) *chatState {
+		st := m.chatState(id)
+		signal.Set(st.result, chatResult{
+			Loaded: true,
+			Chat:   &protocol.Chat{Supported: true, Conversation: id, Messages: []*protocol.ChatMessage{{Role: "assistant", Text: "hello " + id}}},
+		})
+		signal.Set(st.draft, "draft-"+id)
+		st.lastUsed = chatUseClock.Add(1)
+		if active {
+			st.followers = 1
+		} else {
+			st.inactiveSince = now
+		}
+		return st
+	}
+
+	active := populate("active", true)
+	var idle []*chatState
+	for i := range inactiveChatCacheCap + 3 {
+		idle = append(idle, populate(fmt.Sprintf("idle-%d", i), false))
+	}
+
+	m.trimInactiveChats()
+
+	// Active chat and the newest inactiveChatCacheCap idle chats stay warm.
+	if signal.Peek(active.result).Chat == nil {
+		t.Fatal("active chat transcript was evicted")
+	}
+	for i := range 3 {
+		if got := signal.Peek(idle[i].result); got.Chat != nil || got.Loaded {
+			t.Fatalf("oldest idle chat %d was not evicted: %+v", i, got)
+		}
+		if got := signal.Peek(idle[i].draft); got != fmt.Sprintf("draft-idle-%d", i) {
+			t.Fatalf("evicting transcript lost draft: got %q", got)
+		}
+	}
+	for i := 3; i < len(idle); i++ {
+		if signal.Peek(idle[i].result).Chat == nil {
+			t.Fatalf("recent idle chat %d was evicted prematurely", i)
+		}
+	}
+
+	// Advancing past inactiveChatTTL evicts the remaining idle transcripts too.
+	now = now.Add(inactiveChatTTL)
+	m.trimInactiveChats()
+	for i := 3; i < len(idle); i++ {
+		if got := signal.Peek(idle[i].result); got.Chat != nil || got.Loaded {
+			t.Fatalf("expired idle chat %d was not evicted after TTL: %+v", i, got)
+		}
+	}
+	if signal.Peek(active.result).Chat == nil {
+		t.Fatal("active chat transcript was evicted after TTL")
+	}
+}

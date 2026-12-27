@@ -16,6 +16,11 @@ import (
 // pollInterval is how often the mesh's nodes and sessions are refreshed.
 const pollInterval = 2 * time.Second
 
+// pollWatchGap is the minimum interval between daemon-watch-triggered polls
+// so bursts of agent status/output changes coalesce into one trailing poll
+// instead of fetching ListSessions back to back.
+const pollWatchGap = 300 * time.Millisecond
+
 // connState describes the link to the daemon the GUI talks through.
 type connState struct {
 	OK   bool
@@ -44,6 +49,7 @@ type daemonLink struct {
 	unlinked bool
 	wakeCh   chan struct{}
 	kick     chan struct{} // polls now rather than at the next tick
+	soon     chan struct{} // polls after at least pollWatchGap since the last poll
 	// watching is set while the daemon tells the GUI of changes, which
 	// then polls seldom.
 	watching atomic.Bool
@@ -77,6 +83,7 @@ func newDaemonLink(addr, daemon string) *daemonLink {
 		addr:   addr,
 		daemon: daemon,
 		kick:   make(chan struct{}, 1),
+		soon:   make(chan struct{}, 1),
 		wakeCh: make(chan struct{}),
 	}
 	l.stale()
@@ -290,6 +297,19 @@ func (l *daemonLink) pollNow() {
 	}
 }
 
+// pollSoon schedules a watch-triggered poll, coalesced so bursts of daemon
+// change notifications run at most once per pollWatchGap.
+func (l *daemonLink) pollSoon() {
+	if l.soon == nil {
+		l.pollNow()
+		return
+	}
+	select {
+	case l.soon <- struct{}{}:
+	default:
+	}
+}
+
 // The workers ---------------------------------------------------------------
 
 // start begins polling the daemon. post delivers work to the UI goroutine.
@@ -297,25 +317,71 @@ func (m *model) start(ctx context.Context, post func(func())) {
 	m.post = post
 	m.applyDaemonMode()
 	m.loadExtensions()
-	go func() {
-		for {
-			m.poll(ctx)
-			every := pollInterval
-			if m.link.watching.Load() {
-				every = watchedPollInterval
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-m.link.kick:
-			case <-time.After(every):
-			}
+	go runPollLoop(ctx, m.link.kick, m.link.soon, func() time.Duration {
+		if m.link.watching.Load() {
+			return watchedPollInterval
 		}
-	}()
+		return pollInterval
+	}, pollWatchGap, func() { m.poll(ctx) })
 	go m.watch(ctx)
 	go m.watchClientActions(ctx)
 	go m.watchActionPrompts(ctx)
 	go m.watchOpenTargets(ctx)
+}
+
+// runPollLoop runs poll immediately, then waits for the next periodic tick,
+// an urgent kick (immediate), or a watch-triggered soon signal (leading-edge
+// immediate when quiet, trailing-edge coalesced to at least minGap after the
+// previous poll finishes).
+func runPollLoop(ctx context.Context, kick, soon <-chan struct{}, every func() time.Duration, minGap time.Duration, poll func()) {
+	for {
+		// Drain signals queued prior to starting this poll so they are
+		// satisfied by this run; signals arriving during poll remain queued.
+		select {
+		case <-kick:
+		default:
+		}
+		if soon != nil {
+			select {
+			case <-soon:
+			default:
+			}
+		}
+		poll()
+		lastDone := time.Now()
+		timer := time.NewTimer(every())
+		var gapTimer *time.Timer
+		var gapCh <-chan time.Time
+		soonCh := soon
+	waitNext:
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if gapTimer != nil {
+				gapTimer.Stop()
+			}
+			return
+		case <-kick:
+			timer.Stop()
+			if gapTimer != nil {
+				gapTimer.Stop()
+			}
+		case <-timer.C:
+			if gapTimer != nil {
+				gapTimer.Stop()
+			}
+		case <-gapCh:
+			timer.Stop()
+		case <-soonCh:
+			if rem := minGap - time.Since(lastDone); rem > 0 {
+				soonCh = nil
+				gapTimer = time.NewTimer(rem)
+				gapCh = gapTimer.C
+				goto waitNext
+			}
+			timer.Stop()
+		}
+	}
 }
 
 // watchedPollInterval is how often the GUI polls while its daemon tells
@@ -363,7 +429,7 @@ func (m *model) watch(ctx context.Context) {
 						m.link.configStale.Store(true)
 					}
 					m.link.watching.Store(true)
-					m.link.pollNow()
+					m.link.pollSoon()
 				})
 				m.link.endWatch.Store(nil)
 				rewatched := wctx.Err() != nil && ctx.Err() == nil
@@ -622,6 +688,7 @@ func (m *model) poll(ctx context.Context) {
 		m.attachVisible()
 		m.sleepIdle(time.Now())
 		m.trimInactiveChats()
+		m.web.expireStaleProfileCookies()
 		m.syncTitles()
 		if ws != nil && m.link.generation() == gen {
 			m.takeWorkspace(ws) // not of a daemon the window has left

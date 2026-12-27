@@ -108,3 +108,40 @@ func TestBrowserProfileSyncShareWithAgentAndClear(t *testing.T) {
 		t.Fatalf("in-memory cookie cache not cleared: %+v", got)
 	}
 }
+
+func TestBrowserProfileCookieCacheExpiresWhenIdle(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(func() { m.shutdown() })
+
+	now := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	m.web.now = func() time.Time { return now }
+	cfg := guiprefs.BrowserProfileConfig{
+		Browser:    "zen",
+		Profile:    "Profiles/work",
+		Domains:    []string{"github.com"},
+		SyncOnOpen: true,
+	}
+	key := browserProfileConfigKey(cfg)
+	m.web.profileMu.Lock()
+	m.web.syncedKey = key
+	m.web.syncedAt = now
+	m.web.syncedCookies = toGGUICookies([]browserprofile.Cookie{{Name: "sid", Value: "v", Domain: ".github.com"}})
+	m.web.profileMu.Unlock()
+
+	if got, fresh := m.web.cachedProfileCookies(cfg); len(got) != 1 || !fresh {
+		t.Fatalf("before TTL: got=%d fresh=%v, want 1, true", len(got), fresh)
+	}
+
+	now = now.Add(browserProfileCacheTTL)
+	m.web.expireStaleProfileCookies()
+	m.web.profileMu.Lock()
+	remaining := len(m.web.syncedCookies)
+	m.web.profileMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("stale syncedCookies not released after TTL: len=%d", remaining)
+	}
+	if got, fresh := m.web.cachedProfileCookies(cfg); len(got) != 0 || fresh {
+		t.Fatalf("after TTL: got=%d fresh=%v, want 0, false", len(got), fresh)
+	}
+}

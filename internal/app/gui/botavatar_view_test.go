@@ -376,3 +376,78 @@ func TestSessionAvatarTilesAtDifferentSizesDoNotThrashOffload(t *testing.T) {
 		t.Fatalf("offload thrashed across steady frames: commits grew from %d to %d", before, commits)
 	}
 }
+
+func TestDockEdgeSpriteCacheReusesAcrossFramesAndToggles(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	// Use an uncommon dock dimension so prior tests do not pre-warm this key.
+	const w, h = 1337, 173
+	working := ggui.State(true)
+	df1 := &dockFrame{child: widget.EmptyBox().Size(w, h), working: working, radius: dockRadius}
+	p1 := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, surface.Widget(df1))
+	}, ggui.Sz(w+40, h+40))
+	defer p1.Close()
+
+	var layers1 []ggui.MotionLayer
+	p1.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers1 = append(layers1[:0], l...)
+		return true
+	})
+
+	dockEdgeSprites.mu.Lock()
+	rastersBefore := dockEdgeSprites.rasters
+	dockEdgeSprites.mu.Unlock()
+
+	p1.SetFocused(true)
+	p1.Step(0)
+
+	dockEdgeSprites.mu.Lock()
+	rastersAfterFirst := dockEdgeSprites.rasters
+	dockEdgeSprites.mu.Unlock()
+	if rastersAfterFirst <= rastersBefore {
+		t.Fatalf("expected initial rasterization, got %d -> %d", rastersBefore, rastersAfterFirst)
+	}
+
+	// Idle then working again must reuse cached sprites without re-rasterizing.
+	signal.Set(working, false)
+	now = now.Add(16 * time.Millisecond)
+	p1.Step(16 * time.Millisecond)
+	signal.Set(working, true)
+	now = now.Add(16 * time.Millisecond)
+	p1.Step(16 * time.Millisecond)
+
+	// A second dockFrame with identical geometry shares the same SpriteIDs with
+	// distinct per-instance LayerIDs and zero extra rasterizations.
+	df2 := &dockFrame{child: widget.EmptyBox().Size(w, h), working: ggui.State(true), radius: dockRadius}
+	p2 := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, surface.Widget(df2))
+	}, ggui.Sz(w+40, h+40))
+	defer p2.Close()
+	var layers2 []ggui.MotionLayer
+	p2.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers2 = append(layers2[:0], l...)
+		return true
+	})
+	p2.SetFocused(true)
+	p2.Step(0)
+
+	dockEdgeSprites.mu.Lock()
+	rastersFinal := dockEdgeSprites.rasters
+	dockEdgeSprites.mu.Unlock()
+	if rastersFinal != rastersAfterFirst {
+		t.Fatalf("cache missed across toggle/second dockFrame: rasters %d -> %d", rastersAfterFirst, rastersFinal)
+	}
+	if len(layers1) != len(layers2) || len(layers2) == 0 {
+		t.Fatalf("layer counts mismatch: %d vs %d", len(layers1), len(layers2))
+	}
+	for i := range layers1 {
+		if layers1[i].Content.SpriteID != layers2[i].Content.SpriteID {
+			t.Fatalf("piece %d did not share SpriteID: %d vs %d", i, layers1[i].Content.SpriteID, layers2[i].Content.SpriteID)
+		}
+		if layers1[i].ID == layers2[i].ID {
+			t.Fatalf("piece %d collided LayerID across instances: %d", i, layers1[i].ID)
+		}
+	}
+}

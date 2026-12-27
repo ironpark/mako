@@ -645,7 +645,11 @@ func (m *model) openPreviewIn(sw *spaceWindowState, it fileItem) {
 		case d.Drawn != nil:
 			p.Media = mdview.ImageOf(nil, d.Drawn)
 		case d.Img != nil:
-			p.Img = ggfx.NewImageFromImage(d.Img)
+			if b := d.Img.Bounds(); b.Dx() > 512 || b.Dy() > 512 {
+				p.Img = ggfx.NewImageFromImageWithOptions(d.Img, &ggfx.NewImageFromImageOptions{Unmanaged: true})
+			} else {
+				p.Img = ggfx.NewImageFromImage(d.Img)
+			}
 		}
 		signal.Set(pv, p)
 	})

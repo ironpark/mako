@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -349,7 +350,177 @@ type dockEdgePiece struct {
 	sprite        *image.RGBA
 }
 
-const dockBreathPeriod = 2600 * time.Millisecond
+const (
+	dockBreathPeriod    = 2600 * time.Millisecond
+	dockEdgeCacheCap    = 16
+	dockEdgeCPUBytesCap = 4 << 20
+)
+
+type dockEdgeCachedPiece struct {
+	spriteID      uint64
+	spriteVersion uint64
+	frame         image.Rectangle
+	sprite        *image.RGBA
+	bytes         int
+}
+
+type dockEdgeCacheEntry struct {
+	key    dockEdgeKey
+	pieces []dockEdgeCachedPiece
+	used   uint64
+}
+
+// dockEdgeSpriteCache shares rasterized corner sprites (and their GPU
+// SpriteIDs) across dockFrames of matching geometry and accent colors so
+// tab switches, team rows, and working/idle toggles do not repeatedly
+// rasterize identical Retina RGBA buffers.
+type dockEdgeSpriteCache struct {
+	mu       sync.Mutex
+	entries  map[dockEdgeKey]*dockEdgeCacheEntry
+	clock    uint64
+	cpuBytes int
+	rasters  uint64
+}
+
+var dockEdgeSprites dockEdgeSpriteCache
+
+func dockEdgeRects(key dockEdgeKey, scale float64) []image.Rectangle {
+	wF, hF := float64(key.wPx), float64(key.hPx)
+	// Along linearGradient(0,0 -> 1,1) with stops at 0.3 and 0.7, pixels are
+	// non-zero only near the top-left (t < 0.3) and bottom-right (t > 0.7).
+	// Splitting wide boxes into two corner pieces skips the empty middle and
+	// keeps each sprite compact even on 5K displays.
+	pad := int(math.Ceil(scale)) + 2
+	tlW := min(key.wPx, int(math.Ceil(0.3*(wF+hF*hF/wF)))+pad)
+	tlH := min(key.hPx, int(math.Ceil(0.3*(hF+wF*wF/hF)))+pad)
+	if tlW*2 < key.wPx {
+		return []image.Rectangle{
+			image.Rect(0, 0, tlW, tlH),
+			image.Rect(key.wPx-tlW, key.hPx-tlH, key.wPx, key.hPx),
+		}
+	}
+	return []image.Rectangle{image.Rect(0, 0, key.wPx, key.hPx)}
+}
+
+func (c *dockEdgeSpriteCache) getOrCreate(key dockEdgeKey, scale float64) *dockEdgeCacheEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clock++
+	if e := c.entries[key]; e != nil {
+		e.used = c.clock
+		return e
+	}
+	if c.entries == nil {
+		c.entries = map[dockEdgeKey]*dockEdgeCacheEntry{}
+	}
+	rects := dockEdgeRects(key, scale)
+	pieces := make([]dockEdgeCachedPiece, len(rects))
+	for i, rect := range rects {
+		pieces[i] = dockEdgeCachedPiece{
+			spriteID:      ggui.NextNativeLoopID(),
+			spriteVersion: 1,
+			frame:         rect,
+		}
+	}
+	e := &dockEdgeCacheEntry{key: key, pieces: pieces, used: c.clock}
+	c.entries[key] = e
+	for len(c.entries) > dockEdgeCacheCap {
+		var victimKey dockEdgeKey
+		var victim *dockEdgeCacheEntry
+		for k, cand := range c.entries {
+			if k == key {
+				continue
+			}
+			if victim == nil || cand.used < victim.used {
+				victimKey, victim = k, cand
+			}
+		}
+		if victim == nil {
+			break
+		}
+		for i := range victim.pieces {
+			c.cpuBytes -= victim.pieces[i].bytes
+			victim.pieces[i].sprite = nil
+			victim.pieces[i].bytes = 0
+		}
+		delete(c.entries, victimKey)
+	}
+	return e
+}
+
+func (c *dockEdgeSpriteCache) ensureSprite(e *dockEdgeCacheEntry, idx int, scale, exp float64) *image.RGBA {
+	c.mu.Lock()
+	if sp := e.pieces[idx].sprite; sp != nil {
+		c.clock++
+		e.used = c.clock
+		c.mu.Unlock()
+		return sp
+	}
+	frame := e.pieces[idx].frame
+	key := e.key
+	c.mu.Unlock()
+
+	img := rasterizeDockEdgePiece(key.wPx, key.hPx, float64(key.rPx), scale, exp, key.a, key.b, frame)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rasters++
+	if sp := e.pieces[idx].sprite; sp != nil {
+		return sp
+	}
+	n := len(img.Pix)
+	e.pieces[idx].sprite = img
+	e.pieces[idx].bytes = n
+	c.cpuBytes += n
+	c.clock++
+	e.used = c.clock
+	c.trimCPULocked(e)
+	return img
+}
+
+func (c *dockEdgeSpriteCache) releaseCPU(e *dockEdgeCacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range e.pieces {
+		if e.pieces[i].sprite != nil {
+			c.cpuBytes -= e.pieces[i].bytes
+			e.pieces[i].sprite = nil
+			e.pieces[i].bytes = 0
+		}
+	}
+}
+
+func (c *dockEdgeSpriteCache) trimCPULocked(keep *dockEdgeCacheEntry) {
+	for c.cpuBytes > dockEdgeCPUBytesCap {
+		var victim *dockEdgeCacheEntry
+		for _, cand := range c.entries {
+			if cand == keep {
+				continue
+			}
+			hasCPU := false
+			for i := range cand.pieces {
+				if cand.pieces[i].sprite != nil {
+					hasCPU = true
+					break
+				}
+			}
+			if !hasCPU {
+				continue
+			}
+			if victim == nil || cand.used < victim.used {
+				victim = cand
+			}
+		}
+		if victim == nil {
+			return
+		}
+		for i := range victim.pieces {
+			c.cpuBytes -= victim.pieces[i].bytes
+			victim.pieces[i].sprite = nil
+			victim.pieces[i].bytes = 0
+		}
+	}
+}
 
 func (f *dockFrame) releaseEdge() {
 	f.edgeKey = dockEdgeKey{}
@@ -410,16 +581,9 @@ func (f *dockFrame) paintOffloaded(dst *ggui.Canvas, r ggui.Rect) bool {
 		b:        f.accentB,
 	}
 	resident := dst.SupportsResidentOffloadSprites()
-	if key != f.edgeKey || len(f.pieces) == 0 {
-		f.rebuildEdge(key, scale, exp)
-	} else {
-		// Re-rasterize on demand if the GPU evicted a previously released sprite.
-		for i := range f.pieces {
-			p := &f.pieces[i]
-			if p.sprite == nil && (!resident || !dst.HasOffloadSprite(p.spriteID, p.spriteVersion)) {
-				p.sprite = rasterizeDockEdgePiece(wPx, hPx, float64(rPx), scale, exp, f.accentA, f.accentB, p.frame)
-			}
-		}
+	entry := dockEdgeSprites.getOrCreate(key, scale)
+	if key != f.edgeKey || len(f.pieces) != len(entry.pieces) {
+		f.bindEdge(key, entry)
 	}
 	if len(f.pieces) == 0 {
 		return false
@@ -434,10 +598,12 @@ func (f *dockFrame) paintOffloaded(dst *ggui.Canvas, r ggui.Rect) bool {
 	hasCPU := false
 	for i := range f.pieces {
 		p := &f.pieces[i]
-		sp := p.sprite
-		if sp != nil {
-			hasCPU = true
+		var sp *image.RGBA
+		if !resident || !dst.HasOffloadSprite(p.spriteID, p.spriteVersion) {
+			sp = dockEdgeSprites.ensureSprite(entry, i, scale, exp)
+			hasCPU = sp != nil || hasCPU
 		}
+		p.sprite = sp
 		layers[i] = ggui.MotionLayer{
 			ID:    p.layerID,
 			Frame: p.frame,
@@ -465,6 +631,7 @@ func (f *dockFrame) paintOffloaded(dst *ggui.Canvas, r ggui.Rect) bool {
 	if resident && hasCPU {
 		pieces := f.pieces
 		spec.OnUploaded = func() {
+			dockEdgeSprites.releaseCPU(entry)
 			for i := range pieces {
 				pieces[i].sprite = nil
 			}
@@ -473,46 +640,22 @@ func (f *dockFrame) paintOffloaded(dst *ggui.Canvas, r ggui.Rect) bool {
 	return dst.Offload(r, spec)
 }
 
-func (f *dockFrame) rebuildEdge(key dockEdgeKey, scale, exp float64) {
-	wF, hF := float64(key.wPx), float64(key.hPx)
-	// Along linearGradient(0,0 -> 1,1) with stops at 0.3 and 0.7, pixels are
-	// non-zero only near the top-left (t < 0.3) and bottom-right (t > 0.7).
-	// Splitting wide boxes into two corner pieces skips the empty middle and
-	// keeps each sprite compact even on 5K displays.
-	pad := int(math.Ceil(scale)) + 2
-	tlW := min(key.wPx, int(math.Ceil(0.3*(wF+hF*hF/wF)))+pad)
-	tlH := min(key.hPx, int(math.Ceil(0.3*(hF+wF*wF/hF)))+pad)
-	var rects []image.Rectangle
-	if tlW*2 < key.wPx {
-		rects = []image.Rectangle{
-			image.Rect(0, 0, tlW, tlH),
-			image.Rect(key.wPx-tlW, key.hPx-tlH, key.wPx, key.hPx),
-		}
-	} else {
-		rects = []image.Rectangle{image.Rect(0, 0, key.wPx, key.hPx)}
-	}
+func (f *dockFrame) bindEdge(key dockEdgeKey, entry *dockEdgeCacheEntry) {
 	old := f.pieces
-	pieces := make([]dockEdgePiece, len(rects))
-	for i, rect := range rects {
-		var layerID, spriteID, spriteVer uint64
+	pieces := make([]dockEdgePiece, len(entry.pieces))
+	for i, ref := range entry.pieces {
+		var layerID uint64
 		if i < len(old) {
 			layerID = old[i].layerID
-			spriteID = old[i].spriteID
-			spriteVer = old[i].spriteVersion + 1
 		}
 		if layerID == 0 {
 			layerID = ggui.NextNativeLoopID()
 		}
-		if spriteID == 0 {
-			spriteID = ggui.NextNativeLoopID()
-			spriteVer = 1
-		}
 		pieces[i] = dockEdgePiece{
 			layerID:       layerID,
-			spriteID:      spriteID,
-			spriteVersion: spriteVer,
-			frame:         rect,
-			sprite:        rasterizeDockEdgePiece(key.wPx, key.hPx, float64(key.rPx), scale, exp, key.a, key.b, rect),
+			spriteID:      ref.spriteID,
+			spriteVersion: ref.spriteVersion,
+			frame:         ref.frame,
 		}
 	}
 	f.edgeKey = key

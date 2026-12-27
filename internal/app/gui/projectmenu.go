@@ -1079,7 +1079,11 @@ func projectDragged(m *model, head ggui.Widget, g sessionGroup) ggui.Widget {
 		}
 		groups := m.sections()
 		if i := slices.IndexFunc(groups, func(o sessionGroup) bool { return o.Key == d.Value.Key }); i >= 0 {
-			m.confirmMerge(groups[i], g)
+			target := g
+			if j := slices.IndexFunc(groups, func(o sessionGroup) bool { return o.Key == g.Key }); j >= 0 {
+				target = groups[j]
+			}
+			m.confirmMerge(groups[i], target)
 		}
 	}).OnHover(func(on bool) {
 		if !on {

@@ -1937,13 +1937,16 @@ func spaceWindowSidebarGrip(sw *spaceWindowState) ggui.Widget {
 }
 
 func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
-	head := ggui.Reactive(func() ggui.Widget {
+	headState := ggui.Derived(func(read ggui.Read) projectMachineBarState {
 		set := m.spaces()
 		idx, _, ok := spaceIndexInSet(set, sw.spaceID)
 		if !ok {
-			return widget.EmptyBox().Height(4)
+			return projectMachineBarState{}
 		}
-		return projectMachineBar(m, projectsOf(m.spaceSections(st, idx)), m.sessions.nodes(), signal.Get(st.projectMachine))
+		return buildProjectMachineBarState(projectsOf(m.spaceSections(st, idx)), m.sessions.nodes(), read.Get(st.projectMachine))
+	}).WithEqual(projectMachineBarState.equal)
+	head := ggui.View(headState, func(s projectMachineBarState) ggui.Widget {
+		return renderProjectMachineBar(m, s)
 	})
 	tree := skin.Scroll(widget.Padding(spaceWindowProjectTree(m, st, sw), 6, 8, 10, 8))
 	return widget.Column(head, widget.Expanded(tree)).Stretch()

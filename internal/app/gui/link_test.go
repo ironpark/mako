@@ -341,3 +341,81 @@ func TestRetargetingTheLinkClosesItsStreams(t *testing.T) {
 		t.Fatal("the tunnel outlived the link's hang-up")
 	}
 }
+
+// Watch-triggered soon signals run immediately when quiet, coalesce bursts
+// within minGap into one trailing poll, and still allow urgent kicks through.
+func TestRunPollLoopCoalescesWatchSignalsAndPreservesUrgentKick(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	kick := make(chan struct{}, 1)
+	soon := make(chan struct{}, 1)
+	polled := make(chan time.Time, 16)
+	const minGap = 80 * time.Millisecond
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runPollLoop(ctx, kick, soon, func() time.Duration { return time.Hour }, minGap, func() {
+			polled <- time.Now()
+		})
+	}()
+
+	waitPoll := func(within time.Duration) time.Time {
+		t.Helper()
+		select {
+		case at := <-polled:
+			return at
+		case <-time.After(within):
+			t.Fatalf("expected poll within %v", within)
+			return time.Time{}
+		}
+	}
+
+	// 1. Initial poll runs immediately.
+	t0 := waitPoll(time.Second)
+
+	// 2. Burst of watch notifications within minGap coalesces into ONE trailing poll.
+	for range 10 {
+		select {
+		case soon <- struct{}{}:
+		default:
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	t1 := waitPoll(time.Second)
+	if gap := t1.Sub(t0); gap < minGap-15*time.Millisecond {
+		t.Fatalf("burst was not coalesced: gap=%v, want >= %v", gap, minGap)
+	}
+	// No second trailing poll should follow after the coalesced one.
+	select {
+	case extra := <-polled:
+		t.Fatalf("unexpected extra poll after coalesced burst (+%v)", extra.Sub(t1))
+	case <-time.After(minGap + 30*time.Millisecond):
+	}
+
+	// 3. After quiet (>= minGap), a watch signal runs immediately.
+	start := time.Now()
+	soon <- struct{}{}
+	t2 := waitPoll(time.Second)
+	if latency := t2.Sub(start); latency >= minGap {
+		t.Fatalf("quiet watch signal was delayed by %v, want immediate", latency)
+	}
+
+	// 4. Urgent kick bypasses minGap even when a soon cooldown is pending.
+	soon <- struct{}{}
+	time.Sleep(5 * time.Millisecond)
+	urgentAt := time.Now()
+	kick <- struct{}{}
+	t3 := waitPoll(time.Second)
+	if latency := t3.Sub(urgentAt); latency >= minGap/2 {
+		t.Fatalf("urgent kick waited %v during watch cooldown", latency)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("poll loop did not exit on cancel")
+	}
+}
