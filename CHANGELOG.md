@@ -2,6 +2,31 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.35.0] — 2026-12-28
+
+### Claude cloud and agent teams
+
+- Start `claude cloud` sessions from a new session or directly from agents (`#333`), attach files to cloud sessions (`#337`), and display cloud session progress in the sidebar row (`#336`, `#339`).
+- Stack spawned agent threads into a collapsible **Team** group below the main agent with live progress updates (`#338`), and fill agent rows with job progress and remaining time (`#310`, `#312`).
+- Agents check whether another agent has already claimed a pull request before taking it (`#318`).
+
+### Workspace, files, and chat
+
+- Preview PDFs directly in file tabs (`#334`), and keep separate file tabs for each folder of a merged project.
+- Preserve unstarted new sessions across restarts (`#326`), drag and group new sessions in the sidebar alongside agents (`#304`, `#317`), and display slash commands together with their output as one row.
+- Show picked agent avatars in the agent menu under a chat (`#335`), bring the right details panel, image viewer, and scoped dialogs to secondary Space windows, and let plugins ship icons for their own blocks (`#309`).
+- Set default app icons for desktop and Android.
+
+### Performance and memory
+
+- Lowered `mako-gui` memory retention and allocation churn: coalesced daemon watch polls, isolated sidebar project tree and per-row agent updates, shared cached offloaded dock borders, bounded unmounted chat transcripts, plugin block caches, SVG flipbooks, and GPU image caches, allocated large preview and backdrop textures unmanaged, and expired idle browser profile cookie caches.
+- Improved responsiveness across incremental syntax highlighting, streamed Markdown replies, bulk git discards/stats, remote SSH file reads (`#330`), and Android conversation updates.
+
+### Reliability and dependencies
+
+- Hardened daemon, plugin, git, SSH, p2p, ACP, Codex, and Android error handling, UTF-8/emoji boundary safety, workspace and settings durability, and secret redaction in diagnostics.
+- Updated `ggui` to v0.37.1, `ggfx` to v0.18.0, and `ggui` CLI to v0.26.1.
+
 ## [v0.34.0] — 2026-12-26
 
 ### Search and navigation
@@ -282,7 +307,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.35.0...HEAD
+[v0.35.0]: https://github.com/ironpark/mako/releases/tag/v0.35.0
 [v0.34.0]: https://github.com/ironpark/mako/releases/tag/v0.34.0
 [v0.33.0]: https://github.com/ironpark/mako/releases/tag/v0.33.0
 [v0.32.3]: https://github.com/ironpark/mako/releases/tag/v0.32.3
