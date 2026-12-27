@@ -29,7 +29,7 @@ Mako의 에이전트 추상화는 `internal/agent/agent.go`에 정의되어 있�
 
 ## 2. 등록 에이전트별 Capability 매트릭스
 
-`internal/agent/registry/registry.go`에 등록된 드라이버 중 로컬에서 실행되는 7개의 인터페이스 구현 현황입니다. 나머지 하나인 `claude-cloud`(`internal/agent/cloud`)는 Claude Code 클라우드 세션을 시작하고 메시지를 전달하는 `mako-cloud` 프로그램을 실행하며, `Prompter`(`--prompt=`), `Servers`(전달할 수 없으므로 아무 일도 하지 않음), `Unwatched`만 구현합니다. `Unwatched` 드라이버에는 Mako 도구가 없으므로 작업과 메시지를 안내 문구 없이 원문 그대로 전달합니다.
+`internal/agent/registry/registry.go`에 등록된 드라이버 중 로컬에서 실행되는 7개의 인터페이스 구현 현황입니다. 나머지 하나인 `claude-cloud`(`internal/agent/cloud`)는 Claude Code 클라우드 세션을 시작하고 메시지를 전달하는 `mako-cloud` 프로그램을 실행합니다. 이 프로그램은 `claude --teleport`로 대화를 복사해 `~/.mako/cloud-logs`에 Claude Code 로그 형식으로 기록하고, 드라이버는 `claude`의 디코더로 이를 읽습니다. `Launcher`(`--session-id` Pin + Resume), `Prompter`(`--prompt=`), `Logs`, `Servers`(전달할 수 없으므로 아무 일도 하지 않음), `Unwatched`를 구현합니다. `Unwatched` 드라이버에는 Mako 도구가 없으므로 작업과 메시지를 안내 문구 없이 원문 그대로 전달합니다.
 
 | Capability / 통합 메커니즘 | `claude` | `codex` | `agy` | `pi` | `omp` | `omo` | `opencode` |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

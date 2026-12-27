@@ -5,7 +5,10 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/osc7501"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -87,5 +90,22 @@ func TestCloudSessionTakesNoFiles(t *testing.T) {
 	}
 	if signal.Peek(l.Err) == "" || signal.Peek(l.Starting) {
 		t.Errorf("started with a file it can't read: %q", signal.Peek(l.Err))
+	}
+}
+
+// A cloud session is a chat, but for a question only its terminal can take.
+func TestCloudSessionShowsAsChat(t *testing.T) {
+	m, _, _ := cloudModel(t, true)
+	info := &protocol.SessionInfo{Id: "s1", NodeId: "studio", Agent: agentcli.CloudAgent, State: protocol.StateRunning, Caps: registry.Caps(agentcli.CloudAgent)}
+	show := func(state, kind string) bool {
+		s := proto.CloneOf(info)
+		s.ProgramStatus = &protocol.ProgramStatus{State: state, Kind: kind}
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		return signal.Untrack(func() bool { return m.chatOn("s1") })
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
+	m.setChatMode("s1", true)
+	if !show(osc7501.StateWorking, "") || show(osc7501.StateBlocked, osc7501.KindPermission) || !show(osc7501.StateBlocked, osc7501.KindQuestion) || !show(osc7501.StateDone, "") {
+		t.Error("chat and terminal shown at the wrong times")
 	}
 }

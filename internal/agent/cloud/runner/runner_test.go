@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
 func TestCreatedID(t *testing.T) {
@@ -58,10 +61,10 @@ func TestStateThatCannotBeReadIsNoFreshStart(t *testing.T) {
 	}
 }
 
-// fakeClaude asks to upload the repository, as claude may, and records what
-// it was given.
+// fakeClaude asks to upload the repository, as claude may, records what it
+// was given, and copies the cloud session $FAKE_LOG.cloud holds.
 const fakeClaude = `#!/bin/sh
-case "$1" in
+case "$1 $2" in
 --cloud=*)
   printf 'start\n' >> "$FAKE_LOG"
   printf '%s' "${1#--cloud=}" > "$FAKE_LOG.first"
@@ -70,9 +73,14 @@ case "$1" in
   [ "$answer" = yes ] || exit 0
   printf 'Created cloud session: T\r\nView: https://claude.ai/code/session_1?m=0\r\n'
   ;;
--p)
+"-p --cloud="*)
   printf 'send %s %s\n' "$2" "$(cat)" >> "$FAKE_LOG"
   printf '{"ok":true}'
+  ;;
+"-p --teleport="*)
+  mkdir -p "$HOME/.claude/projects/copies"
+  cp "$FAKE_LOG.cloud" "$HOME/.claude/projects/copies/copy1.jsonl" || exit 1
+  printf '{"session_id":"copy1","total_cost_usd":%s}' "${FAKE_COST:-0}"
   ;;
 esac
 `
@@ -142,9 +150,11 @@ func (s *screen) close() {
 	}
 }
 
-func TestOneMakoSessionIsOneCloudSession(t *testing.T) {
-	home, bin, state := t.TempDir(), t.TempDir(), t.TempDir()
-	log := filepath.Join(t.TempDir(), "log")
+// fake installs fakeClaude and returns the home folder and its log.
+func fake(t *testing.T) (home, log string) {
+	t.Helper()
+	home, bin := t.TempDir(), t.TempDir()
+	log = filepath.Join(t.TempDir(), "log")
 	write(t, filepath.Join(bin, "claude"), fakeClaude)
 	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
 		t.Fatal(err)
@@ -155,7 +165,14 @@ func TestOneMakoSessionIsOneCloudSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("FAKE_LOG", log)
 	t.Setenv("AGENT_MAKO_SESSION", "mako1")
-	const idle = "\x1b]7501;state=idle\x1b\\"
+	return home, log
+}
+
+const idle, done = "\x1b]7501;state=idle\x1b\\", "\x1b]7501;state=done\x1b\\"
+
+func TestOneMakoSessionIsOneCloudSession(t *testing.T) {
+	_, log := fake(t)
+	state := t.TempDir()
 
 	// Turned down, nothing was started, and it can be asked again.
 	s := open(t, state, "--prompt=Fix it")
@@ -188,6 +205,52 @@ func TestOneMakoSessionIsOneCloudSession(t *testing.T) {
 	if want := "start\nstart\nsend --cloud=session_1 And\nthis\n"; string(got) != want {
 		t.Errorf("claude ran for %q, want %q", got, want)
 	}
+}
+
+// The chat has what was sent, once, and the replies, and mako is told when
+// the turn ends.
+func TestRepliesReachTheChat(t *testing.T) {
+	home, log := fake(t)
+	write(t, log+".cloud", userLine("u1", contextStart+"\nBe brief.\n"+contextEnd+"\n\nFix it")+replyLine("a1", "end_turn", "Fixed."))
+	s := open(t, t.TempDir(), "--session-id=conv1", "--prompt=Fix it")
+	s.until("state=blocked:kind=permission")
+	s.typed("yes\r")
+	s.until("https://claude.ai/code/session_1")
+	s.until("state=working")
+	s.until(done)
+	s.close()
+	if got, want := said(t, home, "conv1"), []string{"user: Fix it", "assistant: Working in the cloud. You can also follow it on [claude.ai](https://claude.ai/code/session_1).", "assistant: Fixed."}; !slices.Equal(got, want) {
+		t.Errorf("the chat has %q, want %q", got, want)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", "*.jsonl")); len(left) > 0 {
+		t.Errorf("left copies behind: %q", left)
+	}
+}
+
+// A copy that costs is the last one made.
+func TestCopiesThatCostStop(t *testing.T) {
+	home, log := fake(t)
+	t.Setenv("FAKE_COST", "0.2")
+	write(t, log+".cloud", replyLine("a1", "end_turn", "Fixed."))
+	state := t.TempDir()
+	write(t, filepath.Join(state, "mako1.json"), `{"id":"session_1"}`)
+	s := open(t, state, "--session-id=conv1")
+	s.until(idle)
+	s.until(idle) // again, on giving up
+	s.close()
+	if got := said(t, home, "conv1"); len(got) != 1 || !strings.Contains(got[0], "without using the model") {
+		t.Errorf("the chat has %q", got)
+	}
+}
+
+// said is what the log of conversation id says, as the chat would show it.
+func said(t *testing.T, home, id string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(agentcli.CloudLogs), id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spoken(records(b))
 }
 
 func TestStartCutShortIsNotRepeated(t *testing.T) {

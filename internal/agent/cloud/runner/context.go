@@ -107,6 +107,20 @@ func collectContext(configDir, home, project string) userContext {
 	return out
 }
 
+const contextStart, contextEnd = "<user_context>", "</user_context>"
+
+// withoutContext is a first message's task alone.
+func withoutContext(text string) string {
+	if !strings.HasPrefix(text, contextStart) {
+		return text
+	}
+	// The last end, as the files may name it.
+	if i := strings.LastIndex(text, contextEnd+"\n\n"); i >= 0 {
+		return text[i+len(contextEnd)+2:]
+	}
+	return text
+}
+
 // message is a cloud session's first message: task, after what it needs to
 // know of the user.
 func (c userContext) message(task string) string {
@@ -114,13 +128,13 @@ func (c userContext) message(task string) string {
 		return task
 	}
 	var b strings.Builder
-	b.WriteString("<user_context>\n")
+	b.WriteString(contextStart + "\n")
 	b.WriteString("These are the user's own instructions and memory, copied from their computer, where they started this session. Follow them as you would your CLAUDE.md. This session runs in the cloud, so folders, apps and tools they name on that computer are not here.\n")
 	b.WriteString(c.text)
 	if len(c.omitted) > 0 {
 		fmt.Fprintf(&b, "Left out, as they did not fit (ask the user if you need one): %s\n", strings.Join(c.omitted, ", "))
 	}
-	b.WriteString("</user_context>\n\n")
+	b.WriteString(contextEnd + "\n\n")
 	b.WriteString(task)
 	return b.String()
 }

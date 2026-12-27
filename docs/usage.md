@@ -620,7 +620,7 @@ logs read. Any other program runs as a plain terminal session.
 | OmO (own edition) | `omo` | ✓, with OmO's agent tools | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
 | OpenCode, OmO on it | `opencode` | ✓, as mako's plugin writes it down | a plugin mako writes, in `OPENCODE_CONFIG_CONTENT` | — | the same variable | `--session` | learned from its plugin |
 | An ACP agent | any, with `"protocol": "acp"`: a command over stdio, or an `acp.endpoint` | ✓, with subagents, from mako's own transcript | ACP session updates | ✓ | `session/new` and resume, as far as its MCP transports go | `session/resume` (v1: `session/resume` or `session/load`, as it advertises) | set by mako |
-| Claude Code cloud | `mako-cloud`, which mako installs and which runs `claude` | — (on claude.ai) | OSC 7501, for sending messages; not the work in the cloud | in its terminal | — | the same cloud session | set by Claude |
+| Claude Code cloud | `mako-cloud`, which mako installs and which runs `claude` | ✓, from copies of the cloud session | OSC 7501, from the copies | — | — | the same cloud session | set by mako (`--session-id`) |
 | Shell, anything else | `$SHELL`, any | — | — | — | — | — | — |
 
 Status is the session's dot: working, waiting for you, done, or error. Every
@@ -643,13 +643,23 @@ account ([requirements](https://code.claude.com/docs/en/claude-code-on-the-web))
 It is offered on macOS and Linux where `claude` is installed; turn it off
 like any agent, in **Settings → Agents**.
 
+Chat shows the session as it shows a local one: what you send, Claude's
+replies and the tools it uses. The terminal shows only while Claude Code asks
+something there.
+
 - The first message starts the session. Claude Code may first ask, in the
   session's terminal, whether to trust the folder or upload the repository.
 - What you type after that, and what other agents send with `send_message`,
   goes to the same session. `/open` opens its page.
-- Its replies are on that page, not in mako: Claude Code has no way to read
-  them from here. To go on with the conversation on this computer, run the
-  `claude --teleport` command the terminal shows.
+- Replies come a few seconds after Claude writes them, a message at a time.
+  mako copies the conversation with `claude --teleport`, every 3 to 30 seconds
+  while the cloud works and every 30 seconds to 10 minutes while it doesn't,
+  and keeps it in `~/.mako/cloud-logs`. A copy takes no tokens. Claude Code
+  documents `--teleport` for a person, not for a program like this, so a
+  version of it may end this; Chat says so then, and the page still works.
+- When Claude asks a question with options, answer it on the page.
+- To go on with the conversation on this computer, run the `claude --teleport`
+  command the terminal shows.
 - It sees what is pushed, not your uncommitted files.
 - Closing mako's session, or restarting mako, leaves the cloud session
   running. Opening mako's again goes back to it and never starts another.

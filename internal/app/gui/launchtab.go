@@ -492,7 +492,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	cloudNote := ggui.If(ggui.Map(onNode, func(on bool) bool { return !on }), func() ggui.Widget {
-		return widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along; replies are on claude.ai.")).Size(12))).Pad(0, 6)
+		return widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.")).Size(12))).Pad(0, 6)
 	})
 	errLine := reveal(hasErr, func() ggui.Widget {
 		return widget.Box(widget.TextOf(l.Err).Size(12).Color(skin.DotDown)).Pad(0, 6)

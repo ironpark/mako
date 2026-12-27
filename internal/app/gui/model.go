@@ -835,7 +835,7 @@ func (m *model) startSessionFrom(o origin, f newSession, files outgoing) {
 		m.sessions.noteLastAgent(f.Agent)
 		m.opened(o, info)
 		m.noteSkippedHooks(info)
-		if isOMPStructuredSession(info) || (agent != "shell" && !isCloudTarget(agent) && req.GetPrompt() != "") {
+		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
 			m.setChatMode(info.GetId(), true)
 		}
 		m.showStarted(o, info)

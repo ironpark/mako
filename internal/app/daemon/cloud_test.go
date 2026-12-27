@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -57,13 +58,23 @@ func TestCloudNeedsClaude(t *testing.T) {
 }
 
 // An agent spawns a cloud session and messages it as any other, but the
-// session, which has none of Mako's tools, gets the bare text of both.
+// session, which has none of Mako's tools, gets the bare text of both. What
+// it answers is read from the log its program keeps.
 func TestAgentUsesACloudSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("MAKO_HOME", t.TempDir())
 	claudeCmd, claudeRoot := fakeAgent(t, "claude")
 	got := filepath.Join(t.TempDir(), "got")
 	program := filepath.Join(t.TempDir(), agentcli.CloudProgram)
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + got + "'\nprintf '\\033]7501;state=idle\\033\\\\'\nexec cat >> '" + got + "'\n"
+	script := `#!/bin/sh
+printf '%s\n' "$@" > '` + got + `'
+while [ "$1" != ` + agentcli.CloudSessionFlag + ` ]; do shift; done
+mkdir -p "$HOME/` + agentcli.CloudLogs + `"
+printf '{"type":"assistant","uuid":"a1","sessionId":"%s","cwd":"%s","timestamp":"2026-01-02T03:04:05Z","message":{"role":"assistant","content":[{"type":"text","text":"Parser fixed."}]}}\n' "$2" "$PWD" > "$HOME/` + agentcli.CloudLogs + `/$2.jsonl"
+printf '\033]7501;state=idle\033\\'
+exec cat >> '` + got + `'
+`
 	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -112,5 +123,13 @@ func TestAgentUsesACloudSession(t *testing.T) {
 	}
 	if strings.Contains(text, "[Mako") || strings.Contains(text, "send_message") {
 		t.Errorf("told of tools it does not have: %q", text)
+	}
+	var read []byte
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline) && !strings.Contains(string(read), "Parser fixed."); time.Sleep(100 * time.Millisecond) {
+		all := callProjectTool[map[string]json.RawMessage](t, client, "read_agent", map[string]any{"session_id": child.ID})
+		read, _ = json.Marshal(all)
+	}
+	if !strings.Contains(string(read), "Parser fixed.") {
+		t.Errorf("read_agent gave %s", read)
 	}
 }

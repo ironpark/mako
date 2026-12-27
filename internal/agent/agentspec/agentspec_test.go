@@ -53,7 +53,8 @@ func TestABuiltinNeedsNoCommandOfItsOwn(t *testing.T) {
 	}
 }
 
-// onPath puts programs that do nothing on a PATH of their own.
+// onPath puts programs that do nothing on a PATH of their own, with none of
+// the ones mako installs.
 func onPath(t testing.TB, programs ...string) {
 	dir := t.TempDir()
 	for _, p := range programs {

@@ -29,6 +29,10 @@ const (
 	// CloudNoContextFlag has it leave out the user's own instructions and
 	// memory, which the first message otherwise carries.
 	CloudNoContextFlag = "--no-context"
+	// CloudSessionFlag gives it the ID mako knows the conversation by, which
+	// names its log in CloudLogs, a folder in the user's home.
+	CloudSessionFlag = "--session-id"
+	CloudLogs        = ".mako/cloud-logs"
 )
 
 // Decisions of an AnswerApproval.

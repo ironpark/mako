@@ -30,8 +30,9 @@ receive these tools.
 An agent can also spawn a Claude Code cloud session, as the agent
 `claude-cloud` ([usage](usage.md#claude-code-cloud-sessions)). It has none of
 these tools: it gets the task and what `send_message` sends it as plain text,
-and cannot report back, so the task should ask for its result as a pushed
-branch or pull request. `spawn_agent` says so in its `hint`.
+and does not report back. `watch_agent` tells when its turn ends and
+`read_agent` reads its replies; changes come as a pushed branch or pull
+request, which the task should ask for. `spawn_agent` says so in its `hint`.
 
 The MCP client may prefix tool names with the server name. The server's
 initialization instructions identify your session and its parent. They name the
