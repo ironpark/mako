@@ -126,10 +126,13 @@ func runMain() int {
 		}
 		defer dirLock.Release()
 
-		crashGuard, _ := crashdump.Install(crashdump.Options{
+		crashGuard, err := crashdump.Install(crashdump.Options{
 			Component: "makod",
 			Version:   config.Version,
 		})
+		if err != nil {
+			log.Warn("a crash would leave no dump", "err", err)
+		}
 		crashGuard.OnCrash(dirLock.Release)
 		defer crashGuard.Close()
 		defer crashGuard.Recover()

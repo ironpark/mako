@@ -213,7 +213,7 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 		return nil, err
 	}
 
-	makoRoot, makoRootErr := openConfinedDirRoot(makoDir)
+	makoRoot, makoRootErr := openMakoRoot(makoDir)
 	if makoRootErr == nil {
 		defer makoRoot.Close()
 	}
@@ -257,6 +257,9 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 	if configNote != "" {
 		notes = append(notes, configNote)
 	}
+	if makoRootErr != nil && !errors.Is(makoRootErr, os.ErrNotExist) {
+		notes = append(notes, red.RedactString(fmt.Sprintf("omitted the logs: cannot open MAKO_HOME: %v", makoRootErr)))
+	}
 
 	var entries []pendingEntry
 	entries = append(entries,
@@ -295,7 +298,10 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 
 	// 6. Redacted $MAKO_HOME/crashes/* (already sorted newest-first by crashdump.List,
 	// so if archive budget fills up, the oldest crash dumps are truncated/omitted first!).
-	crashes, _ := crashdump.List(makoDir, red)
+	crashes, crashErr := crashdump.List(makoDir, red)
+	if crashErr != nil {
+		notes = append(notes, red.RedactString(fmt.Sprintf("omitted the crash dumps: %v", crashErr)))
+	}
 	for _, cs := range crashes {
 		data, _, rerr := crashdump.ReadRedacted(makoDir, cs.ID, red, crashdump.DefaultReadMaxBytes)
 		if rerr != nil || len(data) == 0 {
