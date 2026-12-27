@@ -188,7 +188,7 @@ func TestStdioOfflineCoalesce(t *testing.T) {
 		h := stdioFixture(t, waitForFile+"cat big; touch finished")
 		const prefix = `{"jsonrpc":"2.0","method":"state","data":"`
 		const suffix = `"}`
-		line := prefix + strings.Repeat("x", acpLineLimit-len(prefix)-len(suffix)) + suffix
+		line := prefix + strings.Repeat("x", acpMergeLimit-len(prefix)-len(suffix)) + suffix
 		stdioOK(t, os.WriteFile(filepath.Join(h.cfg.Dir, "big"), []byte(strings.Repeat(line+"\n", 3)), 0600))
 		stdioOK(t, os.WriteFile(filepath.Join(h.cfg.Dir, "go"), nil, 0600))
 		stdioWait(t, h, func() bool { return h.used() == acpQueueLimit && h.head == 2 })
@@ -381,7 +381,7 @@ func TestStdioCoalesceBoundaries(t *testing.T) {
 		seq := uint64(i + 1)
 		q.append(recvRecord{first: seq, seq: seq, line: []byte(line)})
 	}
-	large := []byte(`{"data":"` + strings.Repeat("a", acpLineLimit-11) + `"}`)
+	large := []byte(`{"data":"` + strings.Repeat("a", acpMergeLimit-11) + `"}`)
 	q.append(recvRecord{first: 17, seq: 17, line: large})
 	q.compact()
 	var seqs []uint64

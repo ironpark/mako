@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -91,15 +92,20 @@ func (s *StdioClient) readEvents() {
 // Events returns checkpoint, replay, live RPC, orphan, and exit events in wire order.
 func (s *StdioClient) Events() <-chan StdioEvent { return s.events }
 
-// SendRPC writes a single JSON-RPC message to the child.
+// SendRPC writes a single JSON-RPC message to the child. One longer than the
+// core takes is refused with corewire.ErrRPCTooLong before any of it is sent.
 func (c *Client) SendRPC(line []byte) error {
 	p, err := corewire.EncodeRPCSend(line)
 	if err != nil {
 		return err
 	}
+	if !c.hello.LongMessages && len(p) > corewire.MaxFramePayload {
+		return fmt.Errorf("%w: %d bytes exceeds the %d this session's mako-core takes; restart the session to lift it",
+			corewire.ErrRPCTooLong, len(p), corewire.MaxFramePayload)
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return corewire.WriteFrame(c.conn, corewire.FrameRPCSend, 0, p)
+	return corewire.WriteMessage(c.conn, corewire.FrameRPCSend, p)
 }
 
 // SendAck acknowledges receipt through seq and releases host buffer space.

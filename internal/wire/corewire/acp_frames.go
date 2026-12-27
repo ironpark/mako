@@ -33,22 +33,30 @@ type OrphanRPCResultPayload struct {
 
 const rpcSeqBytes = 8
 
-// EncodeRPCSend returns a FrameRPCSend payload backed by line, stripping trailing CR/LF.
+// MaxRPCLine caps one JSON-RPC message. The rest of MaxMessage is for what
+// the core wraps it in.
+const MaxRPCLine = MaxMessage - 64<<10
+
+// ErrRPCTooLong is why a JSON-RPC message was not sent: the peer takes none as
+// long. The connection is fine and nothing was written to it.
+var ErrRPCTooLong = errors.New("corewire: RPC message too long")
+
+// EncodeRPCSend returns a FrameRPCSend message backed by line, stripping trailing CR/LF.
 func EncodeRPCSend(line []byte) ([]byte, error) {
-	return rpcLine(line, MaxFramePayload)
+	return rpcLine(line, MaxRPCLine)
 }
 
 // DecodeRPCSend returns the single NDJSON record as a slice of payload.
 func DecodeRPCSend(payload []byte) ([]byte, error) {
-	if len(payload) > MaxFramePayload {
+	if len(payload) > MaxRPCLine {
 		return nil, errors.New("corewire: oversized RPC_SEND payload")
 	}
-	return rpcLine(payload, MaxFramePayload)
+	return rpcLine(payload, MaxRPCLine)
 }
 
 // EncodeRPCRecv prefixes the normalized NDJSON record with its big-endian sequence.
 func EncodeRPCRecv(seq uint64, line []byte) ([]byte, error) {
-	line, err := rpcLine(line, MaxFramePayload-rpcSeqBytes)
+	line, err := rpcLine(line, MaxRPCLine)
 	if err != nil {
 		return nil, err
 	}
@@ -57,14 +65,14 @@ func EncodeRPCRecv(seq uint64, line []byte) ([]byte, error) {
 
 // DecodeRPCRecv returns the sequence and a single NDJSON record backed by payload.
 func DecodeRPCRecv(payload []byte) (uint64, []byte, error) {
-	if len(payload) > MaxFramePayload {
+	if len(payload) > MaxRPCLine+rpcSeqBytes {
 		return 0, nil, errors.New("corewire: oversized RPC_RECV payload")
 	}
 	seq, line, err := DecodeSeqDataPayload(payload)
 	if err != nil {
 		return 0, nil, err
 	}
-	line, err = rpcLine(line, MaxFramePayload-rpcSeqBytes)
+	line, err = rpcLine(line, MaxRPCLine)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -74,7 +82,7 @@ func DecodeRPCRecv(payload []byte) (uint64, []byte, error) {
 func rpcLine(line []byte, limit int) ([]byte, error) {
 	line = bytes.TrimRight(line, "\r\n")
 	if len(line) > limit {
-		return nil, fmt.Errorf("corewire: RPC line length %d exceeds %d bytes", len(line), limit)
+		return nil, fmt.Errorf("%w: %d bytes exceeds %d", ErrRPCTooLong, len(line), limit)
 	}
 	object := bytes.TrimLeft(line, " \t")
 	if len(object) == 0 || object[0] != '{' || bytes.ContainsAny(line, "\r\n") || !utf8.Valid(line) || !json.Valid(object) {

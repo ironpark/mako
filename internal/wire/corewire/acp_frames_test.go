@@ -2,7 +2,10 @@ package corewire
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"reflect"
 	"testing"
@@ -75,19 +78,19 @@ func TestRPCLineMalformed(t *testing.T) {
 
 func TestRPCFrameSizeLimits(t *testing.T) {
 	// Spaces after the object are valid JSON and count toward the wire size.
-	line := append([]byte("{}"), bytes.Repeat([]byte(" "), MaxFramePayload-1)...)
-	send, err := EncodeRPCSend(line[:MaxFramePayload])
-	if err != nil || len(send) != MaxFramePayload {
+	line := append([]byte("{}"), bytes.Repeat([]byte(" "), MaxRPCLine-1)...)
+	send, err := EncodeRPCSend(line[:MaxRPCLine])
+	if err != nil || len(send) != MaxRPCLine {
 		t.Fatalf("EncodeRPCSend at limit: len=%d err=%v", len(send), err)
 	}
 	if _, err := DecodeRPCSend(send); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EncodeRPCSend(line); err == nil {
-		t.Error("EncodeRPCSend accepted oversized line")
+	if _, err := EncodeRPCSend(line); !errors.Is(err, ErrRPCTooLong) {
+		t.Errorf("EncodeRPCSend of an oversized line: %v", err)
 	}
 	// A delimiter can be dropped before encoding, but counts in an incoming frame.
-	line[MaxFramePayload] = '\n'
+	line[MaxRPCLine] = '\n'
 	if _, err := EncodeRPCSend(line); err != nil {
 		t.Fatal(err)
 	}
@@ -95,9 +98,10 @@ func TestRPCFrameSizeLimits(t *testing.T) {
 		t.Error("DecodeRPCSend accepted oversized payload")
 	}
 
-	const maxRecvLine = MaxFramePayload - 8
+	line[MaxRPCLine] = ' '
+	const maxRecvLine = MaxRPCLine
 	recv, err := EncodeRPCRecv(math.MaxUint64, line[:maxRecvLine])
-	if err != nil || len(recv) != MaxFramePayload {
+	if err != nil || len(recv) != MaxRPCLine+8 {
 		t.Fatalf("EncodeRPCRecv at limit: len=%d err=%v", len(recv), err)
 	}
 	if seq, got, err := DecodeRPCRecv(recv); err != nil || seq != math.MaxUint64 || len(got) != maxRecvLine {
@@ -191,4 +195,65 @@ func TestACPJSONFramesMalformed(t *testing.T) {
 	if err := WriteJSONFrame(&b, FrameOrphanRPCResult, OrphanRPCResultPayload{Result: json.RawMessage("[")}); err == nil {
 		t.Error("wrote malformed orphan result JSON")
 	}
+}
+
+func TestMessageInSeveralFrames(t *testing.T) {
+	for _, n := range []int{0, 1, MaxFramePayload, MaxFramePayload + 1, 2 * MaxFramePayload, MaxMessage} {
+		payload := bytes.Repeat([]byte("0123456789"), n/10+1)[:n]
+		var wire bytes.Buffer
+		if err := WriteMessage(&wire, FrameRPCSend, payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteFrame(&wire, FrameSignal, 0, []byte("next")); err != nil {
+			t.Fatal(err)
+		}
+		f, err := ReadFrame(&wire)
+		if err != nil || f.Type != FrameRPCSend || f.Flags != 0 || !bytes.Equal(f.Payload, payload) {
+			t.Fatalf("%d bytes: type %x flags %x len %d, %v", n, f.Type, f.Flags, len(f.Payload), err)
+		}
+		if f, err = ReadFrame(&wire); err != nil || string(f.Payload) != "next" {
+			t.Fatalf("%d bytes: frame after it: %q, %v", n, f.Payload, err)
+		}
+	}
+	if err := WriteMessage(io.Discard, FrameRPCSend, make([]byte, MaxMessage+1)); err == nil {
+		t.Error("wrote a message over the limit")
+	}
+}
+
+func FuzzReadFrame(f *testing.F) {
+	frame := func(typ FrameType, flags uint8, payload string) string {
+		var b bytes.Buffer
+		_ = WriteFrame(&b, typ, flags, []byte(payload))
+		return b.String()
+	}
+	f.Add([]byte(frame(FrameRPCSend, FlagMore, "a") + frame(FrameRPCSend, FlagMore, "") + frame(FrameRPCSend, 0, "b")))
+	f.Add([]byte(frame(FrameRPCSend, FlagMore, "a") + frame(FrameSignal, 0, "b")))
+	f.Add([]byte(frame(FrameWrite, FlagWriteAck, "12345678") + frame(FrameRPCRecv, FlagMore, "a")))
+	f.Fuzz(func(t *testing.T, wire []byte) {
+		r := bytes.NewReader(wire)
+		for {
+			at := len(wire) - r.Len()
+			got, err := ReadFrame(r)
+			if err != nil {
+				if errors.Is(err, io.EOF) && at != len(wire) {
+					t.Fatalf("a message cut short at %d of %d reads as a clean end", at, len(wire))
+				}
+				return
+			}
+			// What was read is the payloads of the frames it took, in order.
+			var want []byte
+			for more := true; more; {
+				n := int(binary.BigEndian.Uint32(wire[at:]))
+				if FrameType(wire[at+4]) != got.Type {
+					t.Fatalf("frame %x inside message %x", wire[at+4], got.Type)
+				}
+				more = wire[at+5]&FlagMore != 0
+				want = append(want, wire[at+FrameHeaderSize:at+FrameHeaderSize+n]...)
+				at += FrameHeaderSize + n
+			}
+			if !bytes.Equal(got.Payload, want) || at != len(wire)-r.Len() || got.Flags&FlagMore != 0 {
+				t.Fatalf("payload %q flags %x, want %q", got.Payload, got.Flags, want)
+			}
+		}
+	})
 }

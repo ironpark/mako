@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -117,14 +118,21 @@ type acpTestStdioPeer struct {
 	acks    chan uint64
 	release chan struct{}
 	sent    []byte
+	limit   int // the longest message taken, when not 0
 	calls   []string
 	p       corewire.ACPCheckpointPayload
 	err     error
 }
 
 func (p *acpTestStdioPeer) Events() <-chan core.StdioEvent { return p.events }
-func (p *acpTestStdioPeer) SendRPC(b []byte) error         { p.sent = append([]byte(nil), b...); return nil }
-func (p *acpTestStdioPeer) SendAck(seq uint64) error       { p.acks <- seq; <-p.release; return nil }
+func (p *acpTestStdioPeer) SendRPC(b []byte) error {
+	if p.limit > 0 && len(b) > p.limit {
+		return fmt.Errorf("%w: %d bytes", corewire.ErrRPCTooLong, len(b))
+	}
+	p.sent = append([]byte(nil), b...)
+	return nil
+}
+func (p *acpTestStdioPeer) SendAck(seq uint64) error { p.acks <- seq; <-p.release; return nil }
 func (p *acpTestStdioPeer) SendACPCheckpoint(cp corewire.ACPCheckpointPayload) error {
 	p.p = cp
 	p.calls = append(p.calls, "checkpoint")
@@ -209,6 +217,38 @@ func TestACPTransportAsyncACK(t *testing.T) {
 	}
 	if p.p.Seq != 97 || !reflect.DeepEqual(p.calls, []string{"checkpoint", "detach"}) {
 		t.Fatalf("final snapshot %+v, calls %v", p.p, p.calls)
+	}
+}
+
+// A message too long for the core fails alone: the SDK ends the connection on
+// any error of WriteMessage.
+func TestACPTransportRefusesOneLongMessage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := &acpTestStdioPeer{events: make(chan core.StdioEvent, 1), limit: 200}
+	tr := newACPStdioTransport(p, nil, nil)
+	defer tr.Close()
+	long := strings.Repeat("a", 200)
+
+	if err := tr.WriteMessage(ctx, jsontext.Value(`{"jsonrpc":"2.0","id":"p-1","method":"session/prompt","params":"`+long+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := tr.ReadMessage(ctx)
+	if err != nil || !strings.HasPrefix(string(msg), `{"jsonrpc":"2.0","id":"p-1","error":{"code":-32603,"message":"corewire: RPC message too long`) {
+		t.Fatalf("the caller of the request gets %s, %v", msg, err)
+	}
+	if p.sent != nil {
+		t.Fatalf("the agent gets %s", p.sent)
+	}
+	if err := tr.WriteMessage(ctx, jsontext.Value(`{"jsonrpc":"2.0","id":4,"result":"`+long+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(p.sent), `{"jsonrpc":"2.0","id":4,"error":{"code":-32603`) {
+		t.Fatalf("the agent's request is answered with %s", p.sent)
+	}
+	const next = `{"jsonrpc":"2.0","id":5,"method":"session/prompt"}`
+	if err := tr.WriteMessage(ctx, jsontext.Value(next)); err != nil || string(p.sent) != next {
+		t.Fatalf("the next message: %s, %v", p.sent, err)
 	}
 }
 
