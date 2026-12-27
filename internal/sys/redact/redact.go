@@ -918,6 +918,10 @@ func IsSensitiveKey(key string) bool {
 	if sensitiveLeafWords[last] {
 		return true
 	}
+	// DB_PASS is a password; pass alone is a verdict of a test.
+	if len(words) >= 2 && last == "pass" {
+		return true
+	}
 	// Any compound identifier containing "secret", "password", "passwd", or
 	// "passphrase" as a distinct word (e.g. AWS_SECRET_ACCESS_KEY, DB_PASSWORD_1)
 	// that did not match a non-sensitive metadata suffix above is sensitive.

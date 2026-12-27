@@ -377,9 +377,13 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	if len(parentInbox) != 1 || parentInbox[0].ID != sentToParent.ID || parentInbox[0].From != child.ID() {
 		t.Fatalf("unexpected parent inbox: %+v", parentInbox)
 	}
-	if prompt := a.agentPrompt(parentInbox); !strings.Contains(prompt, "Remote Worker") || !strings.Contains(prompt, "on spawn-b") {
-		t.Fatalf("parent prompt did not identify child name & node: %q", prompt)
+	if prompt := a.agentPrompt(parentInbox); !strings.Contains(prompt, "on spawn-b") {
+		t.Fatalf("parent prompt did not identify child node: %q", prompt)
 	}
+	// The child's name comes with its node's state.
+	waitFor(t, "parent prompt to name the child", func() bool {
+		return strings.Contains(a.agentPrompt(parentInbox), "Remote Worker")
+	})
 
 	// Wait for gossip so parent activity tracking, ReadProjectAgents, and watch_agent observe live state.
 	child.SetStatus(protocol.AgentWorking)

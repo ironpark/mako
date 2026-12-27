@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codemode"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -488,7 +489,7 @@ func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
 	ln = transport.OwnListener(ln, path)
 	d.projectAgents.socket = path
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
-	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentMCP(ctx, conn) })
+	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentMCP(ctx, conn) })
 	return nil
 }
 

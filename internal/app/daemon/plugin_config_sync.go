@@ -101,18 +101,26 @@ func applyWhenWanted(ctx context.Context, wake <-chan struct{}, apply func(conte
 }
 
 // load reads the state kept in dir, for the node nodeID. Whether the clock
-// times its stamps is the state's to say (syncstate.AnchoredPluginConfig).
-func (p *pluginConfigSync) load(dir, nodeID string) {
-	p.mu.Lock()
-	p.dir = dir
-	p.wake = make(chan struct{}, 1)
-	p.path = filepath.Join(dir, "plugin-config-sync.pb")
+// times its stamps is the state's to say (syncstate.AnchoredPluginConfig). A
+// file that cannot be read is an error, and a damaged one is moved aside, to
+// the path returned (loadKept).
+func (p *pluginConfigSync) load(dir, nodeID string) (aside string, err error) {
+	path := filepath.Join(dir, "plugin-config-sync.pb")
 	st := &protocol.PluginConfigSyncState{}
-	if data, err := os.ReadFile(p.path); err == nil {
-		if proto.Unmarshal(data, st) != nil {
-			st = &protocol.PluginConfigSyncState{}
+	aside, err = loadKept(path, func(data []byte) error {
+		kept := &protocol.PluginConfigSyncState{}
+		if err := proto.Unmarshal(data, kept); err != nil {
+			return err
 		}
+		st = kept
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
+	p.mu.Lock()
+	p.dir, p.path = dir, path
+	p.wake = make(chan struct{}, 1)
 	now := physNow()
 	p.state, p.clock = st, nil
 	p.ensureLocked(nodeID, now)
@@ -124,6 +132,7 @@ func (p *pluginConfigSync) load(dir, nodeID string) {
 	if changed {
 		p.save()
 	}
+	return aside, nil
 }
 
 // ensureLocked makes sure there is a state, and a clock for node that

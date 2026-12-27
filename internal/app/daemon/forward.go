@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -758,7 +759,7 @@ func (d *Daemon) handleRemoteForwardListen(ctx context.Context, stream *transpor
 		return err
 	}
 
-	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) {
+	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) {
 		acceptID, ok := rf.addPending(conn, func(expiredID string) {
 			rf.dropPending(expiredID)
 		})

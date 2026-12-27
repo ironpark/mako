@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -446,7 +447,7 @@ func (p *sessionSSHAgentProxy) currentMux() *sshAgentStreamMux {
 }
 
 func (p *sessionSSHAgentProxy) serve(log *slog.Logger) {
-	transport.AcceptLoop(p.ctx, p.ln, log, func(conn net.Conn) {
+	accept.Loop(p.ctx, p.ln, log, func(conn net.Conn) {
 		select {
 		case p.sem <- struct{}{}:
 			go p.serveConn(conn)

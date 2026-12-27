@@ -1,4 +1,4 @@
-package transport
+package accept
 
 import (
 	"bytes"
@@ -34,12 +34,12 @@ func (l *failingListener) Addr() net.Addr { return &net.UnixAddr{Name: "test.soc
 
 // A listener outlives accepts that fail for a while, neither spinning nor
 // filling the log meanwhile.
-func TestAcceptLoopOutlivesFailures(t *testing.T) {
+func TestLoopOutlivesFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
 		var conns int
 		start := time.Now()
-		AcceptLoop(t.Context(), &failingListener{fails: 100}, slog.New(slog.NewTextHandler(&out, nil)), func(net.Conn) { conns++ })
+		Loop(t.Context(), &failingListener{fails: 100}, slog.New(slog.NewTextHandler(&out, nil)), func(net.Conn) { conns++ })
 		if conns != 1 {
 			t.Fatalf("%d connections taken after the failures, want 1", conns)
 		}
@@ -54,11 +54,11 @@ func TestAcceptLoopOutlivesFailures(t *testing.T) {
 }
 
 // A loop waiting out a failure ends with ctx.
-func TestAcceptLoopEndsWithContext(t *testing.T) {
+func TestLoopEndsWithContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		AcceptLoop(ctx, &failingListener{fails: 1 << 30}, slog.New(slog.DiscardHandler), func(net.Conn) {})
+		Loop(ctx, &failingListener{fails: 1 << 30}, slog.New(slog.DiscardHandler), func(net.Conn) {})
 		if ctx.Err() == nil {
 			t.Fatal("the loop ended before ctx did")
 		}

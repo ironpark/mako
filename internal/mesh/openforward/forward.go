@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -565,15 +567,11 @@ func listenLoopbackPreferPort(listenFn func(network, addr string) (net.Listener,
 
 func (f *Forwarder) serveListener(ln net.Listener, tun *activeTunnel) {
 	defer f.wg.Done()
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
+	accept.Loop(tun.ctx, ln, slog.Default(), func(conn net.Conn) {
 		if tun.activeConns.Add(1) > int64(f.maxConnsPerTunnel) {
 			tun.activeConns.Add(-1)
 			_ = conn.Close()
-			continue
+			return
 		}
 		tun.touch()
 		f.wg.Add(1)
@@ -597,7 +595,7 @@ func (f *Forwarder) serveListener(ln net.Listener, tun *activeTunnel) {
 			defer stopClose()
 			_ = transport.Splice(tun.ctx, conn, far)
 		}()
-	}
+	})
 }
 
 func (f *Forwarder) reapIdle(tun *activeTunnel) {

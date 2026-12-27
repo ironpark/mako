@@ -3,11 +3,13 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"runtime"
@@ -18,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent/procscope"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
@@ -179,15 +182,7 @@ func (h *stdioHost) serve() error {
 	go h.pumpInput()
 	go h.pumpRPC()
 	go h.watchExit()
-	go func() {
-		for {
-			conn, err := h.ln.Accept()
-			if err != nil {
-				return
-			}
-			go h.connection(conn)
-		}
-	}()
+	go accept.Loop(context.Background(), h.ln, slog.Default(), func(conn net.Conn) { go h.connection(conn) })
 	req := <-h.shutdownCh
 	h.mu.Lock()
 	h.closing = true

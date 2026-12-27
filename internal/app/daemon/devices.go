@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/mesh/device"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -685,7 +686,7 @@ func (d *Daemon) handleDeviceListen(ctx context.Context, stream *transport.Strea
 	l := &devListener{claimID: req.GetClaimId(), ln: ln, conns: make(chan net.Conn, 16), done: make(chan struct{})}
 	d.claims.listen(l)
 	defer d.claims.unlisten(l)
-	go transport.AcceptLoop(ctx, ln, d.log, l.queue)
+	go accept.Loop(ctx, ln, d.log, l.queue)
 	if err := stream.Send(protocol.TypeTunneled, env.GetId(), &protocol.Tunneled{Addr: ln.Addr().String()}); err != nil {
 		return err
 	}
@@ -1039,7 +1040,7 @@ func (d *Daemon) lend(ctx context.Context, l *lease) {
 	// Accept if the daemon shuts down with the lease still held.
 	stop := context.AfterFunc(d.ctx, func() { l.ln.Close() })
 	defer stop()
-	transport.AcceptLoop(ctx, l.ln, d.log, func(conn net.Conn) {
+	accept.Loop(ctx, l.ln, d.log, func(conn net.Conn) {
 		go func() {
 			if err := l.lent.Serve(ctx, conn); err != nil && !isClosed(err) {
 				d.log.Debug("device connection ended", "device", l.claim.GetSerial(), "err", err)

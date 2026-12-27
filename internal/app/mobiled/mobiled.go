@@ -28,6 +28,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -276,15 +277,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 func (d *Daemon) serve(ctx context.Context) {
 	var streamWG sync.WaitGroup
 	defer streamWG.Wait()
-	for {
-		conn, err := d.ln.Accept()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return
-			}
-			d.log.Warn("accept failed", "err", err)
-			continue
-		}
+	accept.Loop(ctx, d.ln, d.log, func(conn net.Conn) {
 		streamWG.Go(func() {
 			stream := transport.NewStream(conn)
 			transport.CloseWith(stream, ctx)
@@ -293,7 +286,7 @@ func (d *Daemon) serve(ctx context.Context) {
 				d.log.Debug("stream ended", "err", err)
 			}
 		})
-	}
+	})
 }
 
 func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, fromPeer bool) error {

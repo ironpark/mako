@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -248,11 +250,7 @@ func (l *adbLent) forward(conn io.Writer, spec string) error {
 // serveForward opens each connection made to a forward's port to the
 // device's service, as the adb server does.
 func (l *adbLent) serveForward(f *adbForward) {
-	for {
-		c, err := f.ln.Accept()
-		if err != nil {
-			return
-		}
+	accept.Loop(l.ctx, f.ln, slog.Default(), func(c net.Conn) {
 		l.mu.Lock()
 		remote := f.remote
 		l.mu.Unlock()
@@ -264,7 +262,7 @@ func (l *adbLent) serveForward(f *adbForward) {
 			}
 			_ = transport.Splice(l.ctx, c, up)
 		}()
-	}
+	})
 }
 
 // openService opens a service of the device: its transport, then the
