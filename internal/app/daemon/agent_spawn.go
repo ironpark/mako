@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/sys/repotrust"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -452,6 +453,9 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if in.Agent == "" {
 		in.Agent = info.GetAgent()
 	}
+	if in.Agent == agentcli.CloudAgent && d.sandboxed(peer.id) {
+		return agentSummary{}, errors.New("a sandboxed session cannot spawn a cloud session")
+	}
 	configured, ok := agentspec.Lookup(in.Agent, d.agents())
 	if !ok || !configured.Launchable() {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
@@ -483,7 +487,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if err := ctx.Err(); err != nil {
 		return agentSummary{}, err
 	}
-	prompt := projectTaskPrompt(peer.id, in.Prompt)
+	prompt := spawnTask(in.Agent, peer.id, "", in.Prompt)
 	openReq := &protocol.OpenSession{Agent: in.Agent, Profile: in.Profile, Project: projectDir, Worktree: worktree}
 	if !protocolPrompt {
 		openReq.Args = prompter.PromptArgs(prompt)
@@ -509,7 +513,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	}
 	info = child.Info()
 	summary := summarizeAgent(info, peer.id, d.takesMessages(info))
-	summary.Hint = "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends)."
+	summary.Hint = spawnHint(in.Agent, "Spawned asynchronously. Continue other work or end your turn—Mako will push its reply automatically (or use non-blocking watch_agent to get a note when its turn ends).")
 	if f := info.GetWorktree().GetSkippedHooks(); f != "" {
 		summary.Hint += " Its worktree's setup_cmd from " + f + " did not run, because the user has not trusted that file. Tell the user: they can review and trust it with `" + repotrust.AllowCommand("", f) + "`. You cannot trust it for them."
 	}
@@ -565,7 +569,7 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 
 	summary := d.remoteSummary(childInfo)
 	summary.ParentID = peer.id
-	summary.Hint = fmt.Sprintf("Spawned asynchronously on %s. Continue other work or end your turn—Mako will push its reply automatically via cross-node messaging (or use non-blocking watch_agent to get a note when its turn ends).", summary.Node)
+	summary.Hint = spawnHint(agentName, fmt.Sprintf("Spawned asynchronously on %s. Continue other work or end your turn—Mako will push its reply automatically via cross-node messaging (or use non-blocking watch_agent to get a note when its turn ends).", summary.Node))
 	return summary, nil
 }
 

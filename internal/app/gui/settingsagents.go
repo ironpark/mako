@@ -92,7 +92,7 @@ func (pg *agentPage) view() ggui.Widget {
 		return b.String()
 	})
 	return ggui.Remount(shape, func(ggui.Build, string) ggui.Widget {
-		groups := agentDraftGroups(signal.Peek(m.settings.AgentDraft))
+		groups, _ := withoutCloud(agentDraftGroups(signal.Peek(m.settings.AgentDraft)))
 		list := func(inline bool) ggui.Widget {
 			ready := []ggui.Widget{pg.item(everyAgentOpen, inline, T("Every agent"), []ggui.Widget{
 				widget.Box(widget.Center(icon("layers").Size(15).Color(skin.Muted))).Width(20),
@@ -246,7 +246,11 @@ func (pg *agentPage) line(r agentDraft, inline bool) ggui.Widget {
 	}
 	text := ggui.Reactive(func() ggui.Widget {
 		d := m.agentRow(id)
-		name := widget.Text(pick(d.IsProfile, d.Profile, d.Agent)).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
+		label := pick(d.IsProfile, d.Profile, d.Agent)
+		if d.IsProfile && isCloudTarget(d.Agent) {
+			label = T("Claude cloud") + " · " + d.Profile
+		}
+		name := widget.Text(label).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 		if !d.IsProfile && !draftOffered(d) {
 			name = name.Color(skin.Muted)
 		}
@@ -359,16 +363,15 @@ func (pg *agentPage) agentCard(a agentDraft) ggui.Widget {
 			pg.claudeFold(a, a.Agent),
 			pg.accessFold(a, a.Agent),
 			pg.flagsFold(a, a.Agent, mono),
-			pg.fold(a.ID, a.Agent, "network", T("Connection"), func() string { return connectionSummary(m.agentRow(a.ID)) }, func() ggui.Widget {
-				return ruled(
-					commandSection(m, a.ID, a.Agent, mono, !builtin),
-					acpProtocolSection(m, a.ID, a.Agent, mono),
-				)
-			}),
+			pg.connectionFold(a, mono, !builtin),
 		),
-		footnote(T("Changes apply to the next session.")),
 	)
-	return section("", parts...)
+	if a.Agent == claudeAgent {
+		if _, cloud := withoutCloud(agentDraftGroups(signal.Peek(m.settings.AgentDraft))); cloud != nil {
+			parts = append(parts, pg.cloudSection(cloud.agent, mono)...)
+		}
+	}
+	return section("", append(parts, footnote(T("Changes apply to the next session.")))...)
 }
 
 // profileCard is a profile's settings: its name and description, which of
@@ -380,8 +383,13 @@ func (pg *agentPage) profileCard(p agentDraft) ggui.Widget {
 	nameField := ui.TextField(agentField(m, id, func(d *agentDraft) *string { return &d.Profile })).
 		Style(mono).Name(Tf("%s profile name", p.Agent))
 	remove := func(ggui.UI) {
-		if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return !r.IsProfile && r.Agent == p.Agent }); i >= 0 {
-			signal.Set(pg.open, signal.Peek(m.settings.AgentDraft)[i].ID)
+		rows := signal.Peek(m.settings.AgentDraft)
+		owner := p.Agent
+		if isCloudTarget(owner) && slices.ContainsFunc(rows, func(r agentDraft) bool { return !r.IsProfile && r.Agent == claudeAgent }) {
+			owner = claudeAgent
+		}
+		if i := slices.IndexFunc(rows, func(r agentDraft) bool { return !r.IsProfile && r.Agent == owner }); i >= 0 {
+			signal.Set(pg.open, rows[i].ID)
 		}
 		m.removeAgentRow(id)
 	}
@@ -501,6 +509,37 @@ func (pg *agentPage) flagsFold(r agentDraft, target string, mono ggui.TextStyle)
 		}
 		return cmp.Or(strings.Join(parts, " · "), pick(r.IsProfile, Tf("As %s", r.Agent), T("None")))
 	}, func() ggui.Widget { return flagsSection(m, r.ID, target, mono, r.IsProfile) })
+}
+
+// connectionFold is how Mako reaches the agent's sessions.
+func (pg *agentPage) connectionFold(a agentDraft, mono ggui.TextStyle, custom bool) ggui.Widget {
+	m := pg.m
+	return pg.fold(a.ID, a.Agent, "network", T("Connection"), func() string { return connectionSummary(m.agentRow(a.ID)) }, func() ggui.Widget {
+		return ruled(
+			commandSection(m, a.ID, a.Agent, mono, custom),
+			acpProtocolSection(m, a.ID, a.Agent, mono),
+		)
+	})
+}
+
+// cloudSection is the settings of Claude Code's cloud sessions, c, on
+// claude's page under a title of their own: to the user they are claude
+// somewhere else, not another agent.
+func (pg *agentPage) cloudSection(c agentDraft, mono ggui.TextStyle) []ggui.Widget {
+	m := pg.m
+	return []ggui.Widget{
+		widget.Box(widget.Row(
+			avatarButton(m, c.ID, c.Agent, 32, agentGlyph(c.Agent, skin.Muted).Size(18)),
+			widget.Text(T("Claude cloud")).Size(17).Weight(ggui.WeightSemibold).NoWrap(),
+			widget.Spacer(),
+			agentOffered(m, c.ID, c.Agent),
+		).Gap(8).Align(widget.AlignCenter)).Pad(20, 0, 0, 0),
+		card(
+			pg.accessFold(c, c.Agent),
+			pg.flagsFold(c, c.Agent, mono),
+			pg.connectionFold(c, mono, false),
+		),
+	}
 }
 
 // connectionSummary is how Mako reaches d's sessions.
@@ -694,6 +733,27 @@ func agentDraftGroups(rows []agentDraft) []agentEntry {
 		i = j
 	}
 	return out
+}
+
+// withoutCloud is groups with Claude Code's cloud sessions, returned as cloud,
+// under claude: their settings are on its page, and their profiles, if any,
+// after its own. With no claude they stay an agent of their own.
+func withoutCloud(groups []agentEntry) (rest []agentEntry, cloud *agentEntry) {
+	at := slices.IndexFunc(groups, func(g agentEntry) bool { return isCloudTarget(g.agent.Agent) })
+	if at < 0 || !slices.ContainsFunc(groups, func(g agentEntry) bool { return g.agent.Agent == claudeAgent }) {
+		return groups, nil
+	}
+	cloud = &groups[at]
+	for i, g := range groups {
+		if i == at {
+			continue
+		}
+		if g.agent.Agent == claudeAgent {
+			g.profiles = slices.Concat(g.profiles, cloud.profiles)
+		}
+		rest = append(rest, g)
+	}
+	return rest, cloud
 }
 
 // draftOffered is whether new sessions can start the agent d. Until the user

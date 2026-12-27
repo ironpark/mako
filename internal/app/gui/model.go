@@ -700,6 +700,11 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
+	if isCloudTarget(f.Agent) && len(f.Attached) > 0 {
+		signal.Set(l.Starting, false)
+		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
+		return
+	}
 	start := func(files outgoing) {
 		if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
 			m.startRace(id, f, files)
@@ -831,10 +836,12 @@ func (m *model) startSessionFrom(o origin, f newSession, files outgoing) {
 		m.sessions.noteLastAgent(f.Agent)
 		m.opened(o, info)
 		m.noteSkippedHooks(info)
+		// Shown first: a mode set for a tab in no layout yet is forgotten
+		// when the session brings its project's tabs up.
+		m.showStarted(o, info)
 		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
 			m.setChatMode(info.GetId(), true)
 		}
-		m.showStarted(o, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
 		}

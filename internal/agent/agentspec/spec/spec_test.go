@@ -30,7 +30,8 @@ func TestABuiltinNeedsNoCommandOfItsOwn(t *testing.T) {
 	}
 }
 
-// onPath puts programs that do nothing on a PATH of their own.
+// onPath puts programs that do nothing on a PATH of their own, with none of
+// the ones mako installs.
 func onPath(t testing.TB, programs ...string) {
 	dir := t.TempDir()
 	for _, p := range programs {
@@ -39,6 +40,7 @@ func onPath(t testing.TB, programs ...string) {
 		}
 	}
 	t.Setenv("PATH", dir)
+	t.Setenv("MAKO_HOME", dir)
 	t.Setenv("SHELL", filepath.Join(dir, "sh"))
 }
 

@@ -500,7 +500,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		}
 		origin.ParentFloor = launchgate.JoinFloors(origin.ParentFloor, pmode)
 		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
-			prompt = projectTaskPrompt(parent, prompt)
+			prompt = spawnTask(req.GetAgent(), parent, "", prompt)
 		} else if prompt != "" {
 			prompt = fmt.Sprintf("[Mako project task: parent session %s.]\n\n%s", parent, prompt)
 		}
@@ -668,10 +668,6 @@ func (d *Daemon) initialPromptReady(s *session.Session, now time.Time) bool {
 		return now.Sub(lastOut) >= initialPromptPasteQuiet
 	}
 	return now.Sub(lastOut) >= initialPromptQuiet
-}
-
-func projectTaskPrompt(parent, prompt string) string {
-	return projectTaskPromptFromNode(parent, "", prompt)
 }
 
 func projectTaskPromptFromNode(parent, parentNodeName, prompt string) string {

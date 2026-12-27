@@ -32,6 +32,11 @@ type Launcher interface {
 // Prompter gives a newly launched interactive agent its initial task.
 type Prompter interface{ PromptArgs(text string) []string }
 
+// Unwatched is an agent whose work happens where mako can't follow it, as
+// in the cloud: it has none of Mako's tools, so it is not asked to report
+// to the agent that spawned it, which gets SpawnHint instead.
+type Unwatched interface{ SpawnHint() string }
+
 // DirTaker is an agent that works in folders besides its own: DirArgs are
 // the arguments that give it dirs, none when this one takes none.
 type DirTaker interface{ DirArgs(dirs []string) []string }

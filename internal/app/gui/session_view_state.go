@@ -920,7 +920,7 @@ func (s *sessionViewState) deleteLaunch(id string) { delete(s.launches, id) }
 
 // noteLastAgent remembers agent as the last launched agent if it is not a shell.
 func (s *sessionViewState) noteLastAgent(agent string) {
-	if !isShellTarget(agent) {
+	if !isShellTarget(agent) && !isCloudTarget(agent) {
 		s.lastAgent = agent
 	}
 }

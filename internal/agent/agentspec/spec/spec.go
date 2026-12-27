@@ -719,13 +719,21 @@ func (a Agent) ProfileNames() []string {
 // Builtin holds the default command line for each known terminal agent.
 // Kept in sync with internal/agent/registry.All() (enforced by tests in internal/agent/registry).
 var Builtin = map[string][]string{
-	"claude":   {"claude"},
-	"codex":    {"codex"},
-	"agy":      {"agy"},
-	"pi":       {"pi"},
-	"omp":      {"omp"},
-	"omo":      {"omo"},
-	"opencode": {"opencode"},
+	"claude":       {"claude"},
+	"codex":        {"codex"},
+	"agy":          {"agy"},
+	"pi":           {"pi"},
+	"omp":          {"omp"},
+	"omo":          {"omo"},
+	"opencode":     {"opencode"},
+	"claude-cloud": {"mako-cloud"},
+}
+
+// builtinNeeds is the program a built-in agent runs in turn, for one whose
+// own program is mako's and always there: without it the agent is not
+// offered.
+var builtinNeeds = map[string]string{
+	"claude-cloud": "claude",
 }
 
 // BuiltinYoloFlags holds the known standalone YOLO CLI flags for each built-in
@@ -848,6 +856,9 @@ func On(name string, agents map[string]Agent) bool {
 		return false
 	case a.Enabled != nil:
 		return *a.Enabled
+	}
+	if needs := builtinNeeds[name]; needs != "" && !installed(needs) {
+		return false
 	}
 	return a.Installed()
 }

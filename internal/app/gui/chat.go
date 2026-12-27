@@ -22,6 +22,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
@@ -256,11 +257,22 @@ func (m *model) chatOn(id string) bool {
 		if sessionChatOnly(s) {
 			return true
 		}
+		if asksInTerminal(s) {
+			return false
+		}
 	}
 	if chat, ok := m.sessions.chatMode(id); ok {
 		return chat
 	}
 	return isSessionTab(id) && signal.Get(m.openChat)
+}
+
+// asksInTerminal reports whether a cloud session, before it starts, waits for
+// an answer the chat can't give: whether to trust the folder or upload the
+// repository. The terminal shows until it has one.
+func asksInTerminal(s *protocol.SessionInfo) bool {
+	p := s.GetProgramStatus()
+	return isCloudTarget(s.GetAgent()) && p.GetState() == osc7501.StateBlocked && p.GetKind() == osc7501.KindPermission
 }
 
 func (m *model) loadChat(id string, state *chatState) {

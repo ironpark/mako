@@ -540,7 +540,7 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		return nil, err
 	}
 
-	taskPrompt := projectTaskPromptFromNode(parentID, d.nodeName(parentNodeID), promptText)
+	taskPrompt := spawnTask(agentName, parentID, d.nodeName(parentNodeID), promptText)
 	openReq := &protocol.OpenSession{
 		Agent:   agentName,
 		Profile: profileName,

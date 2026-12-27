@@ -14,7 +14,9 @@ import (
 func TestBuiltinsAreForAgentsWithMCP(t *testing.T) {
 	var want []string
 	for _, d := range registry.All() {
-		if _, ok := d.(agent.Servers); ok {
+		// An unwatched agent leaves the servers out: they can't reach it.
+		_, unwatched := d.(agent.Unwatched)
+		if _, ok := d.(agent.Servers); ok && !unwatched {
 			want = append(want, d.Info().Name)
 		}
 	}

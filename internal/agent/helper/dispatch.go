@@ -3,13 +3,15 @@
 // bridges, and agent CLI tools).
 //
 // This package keeps a minimal TCB: it depends only on stdlib, internal/sys/*,
-// internal/agent/agentspec/spec, and internal/wire/agentcli.
+// internal/agent/agentspec/spec, and internal/wire/agentcli; and, for the
+// cloud sessions' program, internal/agent/cloud/runner, held to the same.
 package helper
 
 import (
 	"fmt"
 	"os"
 
+	"github.com/ironpark/mako/internal/agent/cloud/runner"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
@@ -48,6 +50,8 @@ func Dispatch(args []string) bool {
 		os.Exit(RunAgentProject(rest, os.Stdin, os.Stdout, os.Stderr))
 	case agentcli.ArgAgentOpen:
 		os.Exit(RunAgentOpen(rest, os.Stdin, os.Stdout, os.Stderr))
+	case agentcli.ArgCloud:
+		os.Exit(runner.Run(rest, os.Stdin, os.Stdout))
 	case agentcli.ArgHook:
 		RunHook(rest, os.Stdin, os.Stdout)
 		return true
