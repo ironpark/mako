@@ -76,7 +76,8 @@ END
 			if _, err := RunSSH(t.Context(), h, "", "cd /\nno-such-tool 'a\nb'"); err == nil || len(err.Error()) > 80 {
 				t.Errorf("a missing tool: %v", err)
 			}
-			big := bytes.Repeat([]byte("x'\n"), 20_000)
+			// Linux takes at most 128 KiB as one argument, and escaped this is 104 KB.
+			big := bytes.Repeat([]byte("x'\n"), 4_000)
 			if out, err := RunSSH(context.Background(), h, "", "printf %s "+ShellQuote(string(big))); err != nil || !bytes.Equal(out, big) {
 				t.Errorf("a long script printed %d bytes, %v; want %d", len(out), err, len(big))
 			}
