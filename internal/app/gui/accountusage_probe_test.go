@@ -276,6 +276,7 @@ func TestUsageAnalyticsTabRendersChartsAndBreakdown(t *testing.T) {
 		Models: []*protocol.UsageModelShare{
 			{Provider: "claude", Model: "claude-sonnet-4-6", Input: 900_000, CachedInput: 600_000, Output: 200_000, ApiCostUsd: 5.88, SharePct: 75.6},
 			{Provider: "codex", Model: "gpt-5.3-codex", Input: 300_000, CachedInput: 200_000, Output: 50_000, ApiCostUsd: 1.71, SharePct: 24.4},
+			{Provider: "claude", Model: "claude-unpriced", Input: 10},
 		},
 	}
 
@@ -305,6 +306,13 @@ func TestUsageAnalyticsTabRendersChartsAndBreakdown(t *testing.T) {
 		return hasModel && hasCost
 	}, 3*time.Second) {
 		t.Fatalf("analytics tab did not render model & cost:\n%s", p.Semantics().String())
+	}
+	// A model no price is known for shows none, not that it was free.
+	if _, ok := semNode(p, "-"); !ok {
+		t.Fatalf("no mark for a model without a price:\n%s", p.Semantics().String())
+	}
+	if _, ok := semNode(p, "$0.00"); ok {
+		t.Fatal("a model without a price shown as free")
 	}
 
 	// Switch period to Weekly and verify ReadUsageAnalytics is requested with period="weekly".

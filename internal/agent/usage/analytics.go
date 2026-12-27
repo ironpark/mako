@@ -28,16 +28,30 @@ type LiveSessionUsage struct {
 }
 
 // tokens are what a request, or several added up, took and gave.
-type tokens struct{ input, cached, output int64 }
+type tokens struct {
+	input            int64 // neither read from a cache nor written to one
+	write5m, write1h int64 // written to a cache kept 5 minutes, or an hour
+	cached           int64 // read from a cache
+	output           int64
+}
+
+// fresh is the input not read from a cache.
+func (t tokens) fresh() int64 { return t.input + t.write5m + t.write1h }
+
+// prompt is all of the input.
+func (t tokens) prompt() int64 { return t.fresh() + t.cached }
 
 func (t *tokens) add(o tokens) {
 	t.input += o.input
+	t.write5m += o.write5m
+	t.write1h += o.write1h
 	t.cached += o.cached
 	t.output += o.output
 }
 
 // usageEvent is what a log says was used at a time: by one request, when
-// it has the provider's ID, or by a slot's requests rolled up.
+// it has the provider's ID, or by a slot's requests rolled up. Its cost is
+// 0 when no price is known.
 type usageEvent struct {
 	id       requestID
 	ts       time.Time
@@ -111,23 +125,19 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 		}
 		prov := cmp.Or(strings.TrimSpace(ev.provider), "unknown")
 		model := cmp.Or(strings.TrimSpace(ev.model), prov)
-		cost := ev.costUSD
-		if cost <= 0 {
-			cost, _ = EstimateAPICostUSD(prov, model, ev.tokens.input, ev.tokens.cached, ev.tokens.output)
-		}
 
 		total.add(ev.tokens)
-		totalCost += cost
+		totalCost += ev.costUSD
 
 		pt := bucketProviders[bi][prov]
 		if pt == nil {
 			pt = &protocol.UsageProviderTokens{Provider: prov}
 			bucketProviders[bi][prov] = pt
 		}
-		pt.Input += ev.tokens.input
+		pt.Input += ev.tokens.fresh()
 		pt.CachedInput += ev.tokens.cached
 		pt.Output += ev.tokens.output
-		pt.ApiCostUsd += cost
+		pt.ApiCostUsd += ev.costUSD
 
 		mk := modelKey{prov, model}
 		ms := modelAgg[mk]
@@ -135,10 +145,10 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 			ms = &protocol.UsageModelShare{Provider: prov, Model: model}
 			modelAgg[mk] = ms
 		}
-		ms.Input += ev.tokens.input
+		ms.Input += ev.tokens.fresh()
 		ms.CachedInput += ev.tokens.cached
 		ms.Output += ev.tokens.output
-		ms.ApiCostUsd += cost
+		ms.ApiCostUsd += ev.costUSD
 	}
 
 	scannedPaths := map[string]bool{}
@@ -183,6 +193,7 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 		}
 	}
 	for _, ev := range requests {
+		ev.costUSD, _ = requestCostUSD(ev.provider, ev.model, ev.tokens)
 		addEvent(ev)
 	}
 
@@ -207,13 +218,17 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 		if ts.IsZero() {
 			ts = now
 		}
-		addEvent(usageEvent{
+		ev := usageEvent{
 			ts:       ts,
 			provider: ls.Agent,
 			model:    cmp.Or(ls.Usage.GetModel(), ls.Agent),
 			tokens:   tokens{input: ls.Usage.GetInput(), cached: ls.Usage.GetCachedInput(), output: ls.Usage.GetOutput()},
 			costUSD:  ls.Usage.GetCostUsd(),
-		})
+		}
+		if ev.costUSD <= 0 {
+			ev.costUSD, _ = sessionCostUSD(ev.provider, ev.model, ev.tokens)
+		}
+		addEvent(ev)
 	}
 
 	for i, pm := range bucketProviders {
@@ -227,7 +242,7 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 		buckets[i].Providers = provs
 	}
 
-	totalTokens := total.input + total.cached + total.output
+	totalTokens := total.prompt() + total.output
 	models := make([]*protocol.UsageModelShare, 0, len(modelAgg))
 	for _, ms := range modelAgg {
 		mTokens := ms.Input + ms.CachedInput + ms.Output
@@ -252,7 +267,7 @@ func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period strin
 		Period:           period,
 		Buckets:          buckets,
 		Models:           models,
-		TotalInput:       total.input,
+		TotalInput:       total.fresh(),
 		TotalCachedInput: total.cached,
 		TotalOutput:      total.output,
 		TotalApiCostUsd:  totalCost,

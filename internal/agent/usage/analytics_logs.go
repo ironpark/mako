@@ -76,6 +76,8 @@ func requestIDOf(id string) requestID {
 // none at all, so the most any says is what the request used.
 func (ev *usageEvent) merge(o usageEvent) {
 	ev.tokens.input = max(ev.tokens.input, o.tokens.input)
+	ev.tokens.write5m = max(ev.tokens.write5m, o.tokens.write5m)
+	ev.tokens.write1h = max(ev.tokens.write1h, o.tokens.write1h)
 	ev.tokens.cached = max(ev.tokens.cached, o.tokens.cached)
 	ev.tokens.output = max(ev.tokens.output, o.tokens.output)
 }
@@ -188,6 +190,7 @@ func (r *eventRollup) add(ts time.Time, provider, model string, t tokens) {
 	if t == (tokens{}) {
 		return
 	}
+	cost, _ := requestCostUSD(provider, model, t)
 	slotTime := ts.UTC().Truncate(15 * time.Minute)
 	key := rollupKey{slot: slotTime.Unix(), provider: provider, model: model}
 	if r.index == nil {
@@ -195,10 +198,11 @@ func (r *eventRollup) add(ts time.Time, provider, model string, t tokens) {
 	}
 	if idx, ok := r.index[key]; ok {
 		r.list[idx].tokens.add(t)
+		r.list[idx].costUSD += cost
 		return
 	}
 	r.index[key] = len(r.list)
-	r.list = append(r.list, usageEvent{ts: slotTime, provider: provider, model: model, tokens: t})
+	r.list = append(r.list, usageEvent{ts: slotTime, provider: provider, model: model, tokens: t, costUSD: cost})
 }
 
 // claudeCounter counts the requests of a Claude log. One is written in
@@ -225,8 +229,11 @@ func (c *claudeCounter) line(line []byte, mod time.Time) {
 			Usage *struct {
 				Input         int64 `json:"input_tokens"`
 				CacheCreation int64 `json:"cache_creation_input_tokens"`
-				CacheRead     int64 `json:"cache_read_input_tokens"`
-				Output        int64 `json:"output_tokens"`
+				Creation      struct {
+					Hour int64 `json:"ephemeral_1h_input_tokens"`
+				} `json:"cache_creation"`
+				CacheRead int64 `json:"cache_read_input_tokens"`
+				Output    int64 `json:"output_tokens"`
 			} `json:"usage"`
 		} `json:"message"`
 	}
@@ -234,7 +241,8 @@ func (c *claudeCounter) line(line []byte, mod time.Time) {
 		return
 	}
 	u := r.Message.Usage
-	t := tokens{input: u.Input + u.CacheCreation, cached: u.CacheRead, output: u.Output}
+	hour := min(u.Creation.Hour, u.CacheCreation)
+	t := tokens{input: u.Input, write5m: u.CacheCreation - hour, write1h: hour, cached: u.CacheRead, output: u.Output}
 	if t == (tokens{}) {
 		return
 	}

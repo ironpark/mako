@@ -20,8 +20,8 @@ func scanUsage(t testing.TB, s *AnalyticsScanner, now time.Time, period string, 
 	return a
 }
 
-func TestEstimateAPICostUSD(t *testing.T) {
-	cost, ok := EstimateAPICostUSD("claude", "claude-sonnet-4-6", 1_000_000, 1_000_000, 100_000)
+func TestRequestCost(t *testing.T) {
+	cost, ok := requestCostUSD("claude", "claude-sonnet-4-6", tokens{input: 1_000_000, cached: 1_000_000, output: 100_000})
 	if !ok {
 		t.Fatal("expected known pricing for claude-sonnet-4-6")
 	}
@@ -31,12 +31,12 @@ func TestEstimateAPICostUSD(t *testing.T) {
 	}
 
 	// Unknown model still falls back to provider pricing.
-	fallback, ok := EstimateAPICostUSD("codex", "custom-codex-model", 1_000_000, 0, 0)
+	fallback, ok := requestCostUSD("codex", "custom-codex-model", tokens{input: 1_000_000})
 	if !ok || fallback <= 0 {
 		t.Fatalf("expected provider fallback pricing, got (%v, %v)", fallback, ok)
 	}
 
-	if _, ok := EstimateAPICostUSD("unknown", "unknown-model", 100, 0, 10); ok {
+	if _, ok := requestCostUSD("unknown", "unknown-model", tokens{input: 100, output: 10}); ok {
 		t.Fatal("expected unknown pricing for unknown provider and model")
 	}
 }
