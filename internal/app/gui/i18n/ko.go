@@ -2155,10 +2155,15 @@ var catalogKo = gguii18n.Catalog{
 		"%s auto memory":        "%s 자동 메모리",
 
 		// Claude cloud sessions
-		"Claude cloud": "Claude 클라우드",
-		"Cloud":        "클라우드",
-		"Files can't be attached to a cloud session.":                                         "클라우드 세션에는 파일을 첨부할 수 없습니다.",
-		"Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.": "푸시된 브랜치의 복제본에서 작업합니다. CLAUDE.md와 메모리가 함께 전송됩니다.",
+		"Claude cloud":                     "Claude 클라우드",
+		"Cloud":                            "클라우드",
+		"Pick a project folder first.":     "먼저 프로젝트 폴더를 선택하세요.",
+		"Attach pictures and larger files": "이미지와 큰 파일 첨부",
+		"They go on a temporary branch of the project's GitHub repository, which mako deletes after a day. Only private repositories are used, never public ones.": "프로젝트 GitHub 저장소의 임시 브랜치에 올라가며, mako가 하루 뒤에 삭제합니다. 비공개 저장소만 사용하고 공개 저장소는 절대 사용하지 않습니다.",
+		"Attaching the files…":           "파일을 첨부하는 중…",
+		"Could not attach the files: %s": "파일을 첨부하지 못했습니다: %s",
+		"Attached pictures and larger files go on a temporary branch of the private repository, for a day.": "첨부한 이미지와 큰 파일은 비공개 저장소의 임시 브랜치에 하루 동안 올라갑니다.",
+		"Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.":               "푸시된 브랜치의 복제본에서 작업합니다. CLAUDE.md와 메모리가 함께 전송됩니다.",
 
 		// Remote SSH hosts
 		"Local":                            "로컬",

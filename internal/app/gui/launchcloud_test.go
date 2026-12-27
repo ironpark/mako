@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // cloudModel is a window on a node that offers claude and codex, and Claude
@@ -83,15 +86,90 @@ func TestCloudIsOfferedWhereTheNodeHasIt(t *testing.T) {
 	}
 }
 
-func TestCloudSessionTakesNoFiles(t *testing.T) {
-	m, l, _ := cloudModel(t, true)
+// attachModel is a window whose daemon attaches files as answer says.
+func attachModel(t *testing.T, answer func(*protocol.ForgeRun) (string, error)) (*model, <-chan *protocol.OpenSession) {
+	t.Helper()
+	return fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeForgeRun {
+			return false
+		}
+		req, _ := protocol.Body[*protocol.ForgeRun](env)
+		if note, err := answer(req); err != nil {
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: err.Error()})
+		} else {
+			_ = s.Send(protocol.TypeGitResult, env.GetId(), &protocol.GitResult{Output: note})
+		}
+		return true
+	})
+}
+
+func TestCloudSessionStartsWithItsFiles(t *testing.T) {
+	refuse := true
+	project := t.TempDir()
+	m, opened := attachModel(t, func(r *protocol.ForgeRun) (string, error) {
+		if r.GetOp() != protocol.ForgeOpAttach || r.GetRoot() != project || !slices.Equal(r.GetPaths(), []string{"/tmp/a.png"}) {
+			t.Errorf("asked %v", r)
+		}
+		if refuse {
+			return "", errors.New("not private")
+		}
+		return "Fetch it so.", nil
+	})
+	l := m.openNew("local", project)
+	id := m.layout.peekActiveTab()
 	l.setCloud(agentcli.CloudAgent, "")
 	l.attach([]string{"/tmp/a.png"})
-	for _, id := range m.sessions.launchIDs() {
-		m.submitLaunch(id)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return launchView(m, id) }, ggui.Sz(900, 600))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	m.submitLaunch(id)
+	probeUntil(t, p, "why it does not start", func() bool { return strings.Contains(signal.Peek(l.Err), "not private") })
+	if signal.Peek(l.Starting) || len(signal.Peek(l.Form).Attached) != 1 || len(opened) != 0 {
+		t.Fatal("not left to be started again with its file")
 	}
-	if signal.Peek(l.Err) == "" || signal.Peek(l.Starting) {
-		t.Errorf("started with a file it can't read: %q", signal.Peek(l.Err))
+	refuse = false
+	m.submitLaunch(id)
+	if got := nextOpen(t, p, opened).GetPrompt(); got != "/tmp/a.png\n\nFetch it so." {
+		t.Errorf("started with %q", got)
+	}
+}
+
+func TestMessageToACloudSessionTakesItsFiles(t *testing.T) {
+	refuse := true
+	m, _ := attachModel(t, func(*protocol.ForgeRun) (string, error) {
+		if refuse {
+			return "", errors.New("not private")
+		}
+		return "Fetch it so.", nil
+	})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: agentcli.CloudAgent, Project: t.TempDir()}})
+	sent := make(chan string, 1)
+	m.hostDial = func(context.Context) (hostActor, error) {
+		return hostActorFunc(func(_ context.Context, a *protocol.SessionAction) (*protocol.SessionActionResult, error) {
+			if prompt := a.GetSendPrompt(); prompt != nil {
+				sent <- prompt.GetText()
+			}
+			return &protocol.SessionActionResult{Seq: 1}, nil
+		}), nil
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Text("") }, ggui.Sz(100, 100))
+	defer p.Close()
+	m.post = p.Post
+	state := m.chatState("s")
+	m.setComposerDraft("s", "look")
+	m.attachTo("s", []string{"/tmp/a.png"})
+
+	m.sendComposer("s")
+	probeUntil(t, p, "why it is not sent", func() bool { return strings.Contains(state.host.sendNote, "not private") })
+	if len(sent) != 0 || m.composerDraft("s") != "look" || !slices.Equal(signal.Peek(state.attached), []string{"/tmp/a.png"}) || state.sendingMarks {
+		t.Fatalf("left %q with %q", m.composerDraft("s"), signal.Peek(state.attached))
+	}
+	refuse = false
+	m.sendComposer("s")
+	if got := nextSent(t, p, sent); got != "look /tmp/a.png\n\nFetch it so." {
+		t.Errorf("sent %q", got)
 	}
 }
 
@@ -129,6 +207,31 @@ func TestCloudSettingsAreClaudes(t *testing.T) {
 		if _, ok := p.Semantics().Find(ggui.RoleButton, name); !ok {
 			t.Errorf("no %q:\n%s", name, p.Semantics())
 		}
+	}
+}
+
+// With attaching turned off in Settings, a cloud session is asked to take no
+// more than text, whichever way it is sent a file.
+func TestAttachingToTheCloudCanBeTurnedOff(t *testing.T) {
+	ops := make(chan string, 2)
+	m, _ := attachModel(t, func(r *protocol.ForgeRun) (string, error) {
+		ops <- r.GetOp()
+		return "", nil
+	})
+	signal.Set(m.settings.AgentDraft, []agentDraft{{ID: 1, Agent: claudeAgent}, {ID: 2, Agent: agentcli.CloudAgent}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentSettings(m)) }, ggui.Sz(1100, 1400))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+	press(t, p, ggui.RoleButton, Tf("%s settings", claudeAgent))
+	for _, want := range []string{protocol.ForgeOpAttach, protocol.ForgeOpAttachText} {
+		done := false
+		m.attachForCloud("local", "/w/app", outgoing{files: []string{"/tmp/a.png"}}, func(outgoing, error) { done = true })
+		probeUntil(t, p, "an answer", func() bool { return done })
+		if got := <-ops; got != want {
+			t.Errorf("asked %q, want %q", got, want)
+		}
+		press(t, p, ggui.RoleSwitch, T("Attach pictures and larger files"))
 	}
 }
 

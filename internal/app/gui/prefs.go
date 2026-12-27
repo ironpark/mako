@@ -55,6 +55,7 @@ func defaultPrefs() prefs {
 		ChatMaxWidth:    defaultChatMaxWidth,
 		ToolActivity:    activityBalanced,
 		ToolImages:      true,
+		CloudFiles:      true,
 		UsageOverlay:    true,
 		UsageCorner:     "top-right",
 		UsageDisplay:    "used",

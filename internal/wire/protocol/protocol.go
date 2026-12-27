@@ -752,6 +752,8 @@ const (
 	ForgeOpCreateIssue   = "issue_create"   // opens an issue with Title, Body, Labels, Assignees
 	ForgeOpPRDraft       = "pr_draft"       // toggles pull request Number between draft (Draft=true) and ready for review (Draft=false)
 	ForgeOpPREdit        = "pr_edit"        // updates pull request Number's Title, Body, and/or Labels
+	ForgeOpAttach        = "attach"         // makes Paths, files of the node, readable to an agent on a clone; replies with what to tell it
+	ForgeOpAttachText    = "attach_text"    // is attach for little text files only, which goes on no branch
 )
 
 // How a pr_merge or stack_merge merges.

@@ -62,6 +62,8 @@ type Daemon struct {
 	cfgSnap atomic.Pointer[config.Config]
 	log     *slog.Logger
 	dir     string // the configuration directory; Run sets config.Dir() when empty
+	// attachments are the branches files are attached on.
+	attachments attachmentStore
 
 	loggedCommands loggedCommands // the commands agents' logs name
 	live           liveHub        // the replies streaming, by session
@@ -667,6 +669,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.watchState(ctx) })
 	wg.Go(func() { d.runRoutines(ctx) })
 	wg.Go(func() { d.autoRestoreSessions(ctx) })
+	wg.Go(func() { d.expireAttachments(ctx) })
 	var ahpWG sync.WaitGroup
 	if cfg.AHP.Listen != "" {
 		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })

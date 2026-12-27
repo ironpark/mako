@@ -920,6 +920,9 @@ func (d *Daemon) handleGitHubRun(ctx context.Context, stream *transport.Stream, 
 
 func (d *Daemon) forgeRunLocal(ctx context.Context, r *protocol.ForgeRun) (*protocol.GitResult, error) {
 	return inRepoWithin(ctx, r.GetRoot(), opTimeout(r.GetOp()), func(ctx context.Context) (*protocol.GitResult, error) {
+		if op := r.GetOp(); op == protocol.ForgeOpAttach || op == protocol.ForgeOpAttachText {
+			return d.attachFilesLocal(ctx, r, op == protocol.ForgeOpAttach)
+		}
 		out, err := forge.Run(ctx, r)
 		res := &protocol.GitResult{Output: out}
 		if err == nil && r.GetOp() == protocol.ForgeOpDiff && r.GetMax() > 0 {

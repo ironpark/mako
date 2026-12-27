@@ -700,12 +700,23 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
-	if isCloudTarget(f.Agent) && len(f.Attached) > 0 {
-		signal.Set(l.Starting, false)
-		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
-		return
-	}
 	start := func(files outgoing) {
+		if isCloudTarget(f.Agent) && len(files.files) > 0 {
+			signal.Set(l.Err, "")
+			signal.Set(l.Starting, true)
+			m.attachForCloud(f.NodeID, f.Project, files, func(files outgoing, err error) {
+				if m.sessions.peekLaunch(id) != l {
+					return // closed meanwhile
+				}
+				if err != nil {
+					signal.Set(l.Starting, false)
+					signal.Set(l.Err, Tf("Could not attach the files: %s", nodeErr(err)))
+					return
+				}
+				m.startSession(id, f, files)
+			})
+			return
+		}
 		if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
 			m.startRace(id, f, files)
 			return
