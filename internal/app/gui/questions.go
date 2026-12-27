@@ -82,9 +82,6 @@ func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 		dialog, _ := m.session(id)
 		open := ggui.State(request != "" && dialog.GetDialog() == nil)
 		disabled := ggui.Derived(func(read ggui.Read) bool { return !slices.Contains(m.sessions.attached(), id) })
-		// The composer's bar opens the terminal; the terminal's own heading
-		// goes back.
-		state.inTerminal = func() { signal.Set(open, true) }
 		return ggui.View(open, func(show bool) ggui.Widget {
 			if !show || m.sessions.connOf(id) == nil {
 				if docked {

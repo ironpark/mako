@@ -7,8 +7,7 @@ import gguii18n "github.com/ironpark/ggui/i18n"
 var catalogKo = gguii18n.Catalog{
 	Lang: "ko",
 	Messages: map[string]string{
-		"Type in the terminal": "터미널에 입력",
-		"Back to message":      "메시지 입력으로 돌아가기",
+		"Back to message": "메시지 입력으로 돌아가기",
 		"Click below to select options or type your answer.": "아래 화면을 클릭하여 선택지를 고르거나 답변을 입력하세요.",
 		"The agent asks":           "에이전트의 질문",
 		"The agent's questions":    "에이전트의 질문들",
@@ -2472,7 +2471,6 @@ var catalogKo = gguii18n.Catalog{
 
 		// Side chat panel (/side)
 		"Side chat":             "사이드 채팅",
-		"Open side chat":        "사이드 채팅 열기",
 		"Clear side chat":       "사이드 채팅 지우기",
 		"Close side chat":       "사이드 채팅 닫기",
 		"Close":                 "닫기",
@@ -2483,10 +2481,9 @@ var catalogKo = gguii18n.Catalog{
 		"Off-topic · not added to main history":        "별도 질문 · 메인 대화 기록에 추가되지 않음",
 		"Quick off-topic questions":                    "간단한 별도 질문",
 		"Ask about files, symbols, or ideas without interrupting or polluting the main session. Bring any useful answer into the main composer with one click.": "메인 세션을 방해하거나 기록을 오염시키지 않고 파일, 심볼, 아이디어를 빠르게 물어보세요. 유용한 답변은 클릭 한 번으로 메인 입력창에 넣을 수 있습니다.",
-		"Ask a side question…": "사이드 질문을 입력하세요…",
-		"Open side chat panel (/side or /btw) without interrupting the turn": "현재 턴을 중단하지 않고 사이드 채팅 패널(/side 또는 /btw) 열기",
-		"Open side chat panel for quick off-topic questions":                 "간단한 별도 질문을 위한 사이드 채팅 패널 열기",
-		"OMP (read-only)": "OMP (읽기 전용)",
+		"Ask a side question…":                               "사이드 질문을 입력하세요…",
+		"Open side chat panel for quick off-topic questions": "간단한 별도 질문을 위한 사이드 채팅 패널 열기",
+		"OMP (read-only)":                                    "OMP (읽기 전용)",
 
 		// Mid-session agent switching (context handoff)
 		"Switch agent":               "에이전트 전환",

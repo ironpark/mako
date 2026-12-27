@@ -71,16 +71,6 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	if signal.Get(state.draft) != "keep this draft" {
 		t.Fatal("draft lost")
 	}
-	p.Tap(T("Type in the terminal"))
-	p.Frame()
-	if _, ok := p.Find(T("Back to message")); !ok {
-		t.Fatal("manual question input did not open")
-	}
-	p.Tap(T("Back to message"))
-	p.Frame()
-	if _, ok := p.Find(T("Message")); !ok {
-		t.Fatal("manual close did not restore composer")
-	}
 }
 
 // The form asks each question in turn and gives back the options picked,

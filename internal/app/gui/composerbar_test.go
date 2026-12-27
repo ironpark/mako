@@ -135,7 +135,6 @@ func TestComposerBarSeparateModelEffortAndModeMenus(t *testing.T) {
 		},
 	}})
 	state := m.chatState("s")
-	state.inTerminal = func() {}
 	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
@@ -175,9 +174,11 @@ func TestComposerBarSeparateModelEffortAndModeMenus(t *testing.T) {
 	if _, ok := sem.Find(ggui.RoleButton, "Fast mode"); ok {
 		t.Fatalf("unexpected Fast mode button on Claude composer:\n%s", sem.String())
 	}
-	termBtn, ok := sem.Find(ggui.RoleButton, "Type in the terminal")
-	if !ok {
-		t.Fatalf("missing Type in the terminal button:\n%s", sem.String())
+	if _, ok := sem.Find(ggui.RoleButton, "Type in the terminal"); ok {
+		t.Fatalf("unexpected Type in the terminal button in composer bar:\n%s", sem.String())
+	}
+	if _, ok := sem.Find(ggui.RoleButton, "Open side chat"); ok {
+		t.Fatalf("unexpected Open side chat button in composer bar:\n%s", sem.String())
 	}
 	sendBtn, ok := sem.Find(ggui.RoleButton, "Send")
 	if !ok {
@@ -193,7 +194,6 @@ func TestComposerBarSeparateModelEffortAndModeMenus(t *testing.T) {
 		{"Model", modelBtn.Rect.Origin.X},
 		{"Effort", effortBtn.Rect.Origin.X},
 		{"Permission mode", modeBtn.Rect.Origin.X},
-		{"Type in the terminal", termBtn.Rect.Origin.X},
 		{"Send", sendBtn.Rect.Origin.X},
 	}
 	for i := 1; i < len(order); i++ {
@@ -571,7 +571,6 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 		signal.Set(m.sessions.Attached, []string{"s"})
 		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 		state := m.chatState("s")
-		state.inTerminal = func() {}
 		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
@@ -598,13 +597,13 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 		if !ok || fastBtn.Disabled {
 			t.Fatalf("expected enabled Fast mode button on Codex session, ok=%v disabled=%v:\n%s", ok, fastBtn.Disabled, sem.String())
 		}
-		termBtn, ok := sem.Find(ggui.RoleButton, "Type in the terminal")
+		sendBtn, ok := sem.Find(ggui.RoleButton, "Send")
 		if !ok {
-			t.Fatalf("missing terminal button:\n%s", sem.String())
+			t.Fatalf("missing Send button:\n%s", sem.String())
 		}
-		if fastBtn.Rect.Origin.X <= modeText.Rect.Origin.X || fastBtn.Rect.Origin.X >= termBtn.Rect.Origin.X {
-			t.Fatalf("Fast mode button x=%.1f should sit between Full access (x=%.1f) and terminal (x=%.1f)",
-				fastBtn.Rect.Origin.X, modeText.Rect.Origin.X, termBtn.Rect.Origin.X)
+		if fastBtn.Rect.Origin.X <= modeText.Rect.Origin.X || fastBtn.Rect.Origin.X >= sendBtn.Rect.Origin.X {
+			t.Fatalf("Fast mode button x=%.1f should sit between Full access (x=%.1f) and Send (x=%.1f)",
+				fastBtn.Rect.Origin.X, modeText.Rect.Origin.X, sendBtn.Rect.Origin.X)
 		}
 
 		// Click OFF -> sends ConfigureAgent{FastMode: true} and updates session immediately.
@@ -696,7 +695,6 @@ func TestComposerBarVisualRendering(t *testing.T) {
 		signal.Set(m.sessions.Attached, []string{"s"})
 		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
 		state := m.chatState("s")
-		state.inTerminal = func() {}
 		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat:   &protocol.Chat{Supported: true, Usage: usage},
@@ -1265,7 +1263,6 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 		},
 	}})
 	state := m.chatState("s")
-	state.inTerminal = func() {}
 	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
@@ -1295,11 +1292,6 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 			p.Close()
 			t.Fatalf("width %.0f: missing Send button:\n%s", width, sem.String())
 		}
-		termBtn, ok := sem.Find(ggui.RoleButton, "Type in the terminal")
-		if !ok {
-			p.Close()
-			t.Fatalf("width %.0f: missing Type in the terminal button:\n%s", width, sem.String())
-		}
 		if sendBtn.Rect.Size.W < 24 || sendBtn.Rect.Size.H < 24 {
 			p.Close()
 			t.Fatalf("width %.0f: Send button collapsed to %v", width, sendBtn.Rect.Size)
@@ -1307,10 +1299,6 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 		if sendBtn.Rect.Origin.X+sendBtn.Rect.Size.W > width {
 			p.Close()
 			t.Fatalf("width %.0f: Send button overflowed right edge: %v", width, sendBtn.Rect)
-		}
-		if termBtn.Rect.Origin.X+termBtn.Rect.Size.W > sendBtn.Rect.Origin.X+0.5 {
-			p.Close()
-			t.Fatalf("width %.0f: terminal button %v overlapped Send button %v", width, termBtn.Rect, sendBtn.Rect)
 		}
 		attachBtn, ok := sem.Find(ggui.RoleButton, "Attach files")
 		if !ok || attachBtn.Rect.Origin.X < 0 {
@@ -1353,7 +1341,6 @@ func TestComposerBarCodexControls(t *testing.T) {
 	signal.Set(m.sessions.Attached, []string{"s-codex"})
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 	state := m.chatState("s-codex")
-	state.inTerminal = func() {}
 	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{

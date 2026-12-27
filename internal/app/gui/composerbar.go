@@ -260,15 +260,6 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	if !compact {
 		row = append(row, contextChip(usage), ghostAcceptChip(m, id, state, input, disabled))
 	}
-	row = append(row, sideQuestionButton(m, id, state, disabled))
-	if state.inTerminal != nil {
-		// The agent's terminal, here, for what only it takes: a dialog no
-		// card shows, a key the agent asks for.
-		row = append(row, ggui.If(ggui.Map(now, func(r running) bool { return !r.ompRPC }), func() ggui.Widget {
-			return ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), signal.Action(state.inTerminal)).
-				Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal"))
-		}))
-	}
 	row = append(row, m.ompSteerButton(id, state, disabled), steerBtn, button)
 	return composerParts{attach: attach, controls: widget.HugX(leftScroll), actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
 }

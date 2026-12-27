@@ -81,10 +81,7 @@ type chatState struct {
 	dropOver *ggui.StateValue[bool]
 	activity *ggui.StateValue[string]          // temporary display level for this conversation
 	tools    *ggui.StateValue[map[string]bool] // open tool rows, by message key
-	// inTerminal opens the session's terminal in place of the composer, to
-	// type into what the agent shows there; nil where Chat has none to open.
-	inTerminal func()
-	loading    bool
+	loading  bool
 	// whole asks the next read for the whole chat, a patch having missed
 	// what was on show.
 	whole bool

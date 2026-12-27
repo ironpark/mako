@@ -79,12 +79,12 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	// 1. Clicking /side opens the side chat panel without changing the main draft.
-	btn, ok := p.Semantics().Find(ggui.RoleButton, T("Open side chat"))
-	if !ok {
-		t.Fatalf("missing /side button in composer bar:\n%s", p.Semantics().String())
+	// 1. Composer bar omits the redundant /side button; opening side chat via
+	// action/command slides the panel open without changing the main draft.
+	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Open side chat")); ok {
+		t.Fatalf("unexpected /side button in composer bar:\n%s", p.Semantics().String())
 	}
-	p.Click(btn.Rect.Center())
+	m.openSideQuestion("s1")
 	partlyOpen := false
 	for range 6 {
 		p.Advance(drawerDuration / 4)

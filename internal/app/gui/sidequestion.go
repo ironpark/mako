@@ -16,7 +16,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -515,63 +514,6 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 		signal.Set(state.draft, existing+"\n\n"+answer)
 	}
 	state.composerFocus.Focus()
-}
-
-// sideQuestionButton is the composer bar chip that toggles the /side side chat
-// panel without disturbing the main composer's draft.
-func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		info, _ := sessionIn(m.sessions.list(), id)
-		command := sideChatCommand(info)
-		capable, reason := canAskSideQuestion(m.sessions.conn(), m.sessions.nodes(), info, m.sessions.agents())
-		if !capable {
-			if reason == "" {
-				return widget.EmptyBox()
-			}
-			if info == nil || (!hasCap(info, protocol.CapSideQuestion) && !hasCap(info, protocol.CapChat)) {
-				return widget.EmptyBox()
-			}
-			return ui.Tooltip(
-				widget.Box(widget.Row(
-					icon("sparkles").Size(14).Color(skin.ExtraMuted),
-					widget.Text(command).Size(12).Color(skin.ExtraMuted).NoWrap(),
-				).Gap(4).Align(widget.AlignCenter)).Pad(4, 6),
-				reason,
-			)
-		}
-		open := signal.Get(state.side.open)
-		count := len(signal.Get(state.side.entries))
-		if isOMPRPCSession(info) && state.side.btw != nil {
-			count = len(signal.Get(state.side.btw.topics))
-		}
-		glyphColor := skin.Muted
-		if open {
-			glyphColor = skin.AccentBright
-		}
-		label := command
-		if count > 0 && !open {
-			label += " · " + itoa(count)
-		}
-		chip := widget.Row(
-			icon("sparkles").Size(14).Color(glyphColor),
-			widget.Text(label).Size(12).Weight(ggui.WeightMedium).Color(glyphColor).NoWrap(),
-		).Gap(4).Align(widget.AlignCenter)
-		var btn ggui.Widget = ui.ButtonWith(chip, func(turn ggui.UI) {
-			if turn.Peek(state.side.open) {
-				m.dismissSideQuestion(id)
-				return
-			}
-			m.openSideQuestion(id)
-		}).Ghost().Pad(4, 6).Radius(8).Name(T("Open side chat")).BindDisabled(disabled)
-		if open {
-			btn = uikit.Washed(btn, skin.AccentBright, 8)
-		}
-		tip := T("Open side chat panel (/side or /btw) without interrupting the turn")
-		if chord := m.shortcutChord("side_question"); chord != "" {
-			tip += " (" + chordLabel(chord) + ")"
-		}
-		return ui.Tooltip(btn, tip)
-	})
 }
 
 func itoa(n int) string {

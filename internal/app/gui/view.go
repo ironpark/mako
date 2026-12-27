@@ -211,7 +211,6 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	})
 	header := titlebar(m, widget.Box(widget.Row(
 		titlebarGap(room, 10),
-		icon("messages-square").Size(17),
 		widget.Expanded(widget.HugY(widget.Align(spaceSwitcher(m)).Left())),
 		waitingPill(m),
 		addProjectMenu(m),

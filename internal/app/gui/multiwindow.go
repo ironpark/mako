@@ -1859,7 +1859,6 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 			parts = append(parts, widget.Shrinkable(ui.OverflowTooltip(widget.Text(set.spaceName(idx)).Size(14).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())))
 			return widget.Box(widget.Row(
-				icon("messages-square").Size(17),
 				widget.Expanded(widget.Row(parts...).Gap(6).Align(widget.AlignCenter)),
 				addProjectMenuFor(m, sw.spaceID),
 			).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 12).BindHeight(m.headerHeightVal())
