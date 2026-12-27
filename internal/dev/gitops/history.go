@@ -63,8 +63,8 @@ func run(ctx context.Context, root string, stdin []byte, args ...string) (string
 // gitErr is a failed git's error, saying what it printed.
 func gitErr(err error, printed string) error {
 	switch printed = strings.TrimSpace(printed); {
-	case err == nil:
-		return nil
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+		return nil // done, though what a hook left running holds its output open
 	case errors.Is(err, exec.ErrNotFound):
 		return errors.New("git is not installed on this node")
 	case printed != "":
@@ -141,17 +141,31 @@ func IsDestructiveGitCommand(args []string) bool {
 	return false
 }
 
-// gitCommand is git run in root. Remotes are never asked for a password,
-// nor an editor opened: there is no terminal to type in.
-func gitCommand(ctx context.Context, root string, stdin []byte, args []string) *exec.Cmd {
-	if obs, ok := ctx.Value(gitObserverKey{}).(GitCommandObserver); ok && obs != nil {
-		obs(root, slices.Clone(args))
-	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+// gitPipeDelay is how long a git that ended is waited on for what it
+// started and left holding its output open.
+const gitPipeDelay = 2 * time.Second
+
+// gitProcess is git with args, as every git of this package is started.
+// Remotes are never asked for a password, nor an editor opened: there is no
+// terminal to type in. ctx ending ends git and what it started, as gitGroup
+// does.
+func gitProcess(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	gitGroup(cmd)
+	cmd.WaitDelay = gitPipeDelay
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
 	if os.Getenv("GIT_SSH_COMMAND") == "" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	}
+	return cmd
+}
+
+// gitCommand is git run in root.
+func gitCommand(ctx context.Context, root string, stdin []byte, args []string) *exec.Cmd {
+	if obs, ok := ctx.Value(gitObserverKey{}).(GitCommandObserver); ok && obs != nil {
+		obs(root, slices.Clone(args))
+	}
+	cmd := gitProcess(ctx, append([]string{"-C", root}, args...)...)
 	if isRemoteGitCommand(args) {
 		cmd.Env = appendHTTPSAuthEnv(cmd.Env, repoHTTPSOrigins(root, args), nil)
 	}

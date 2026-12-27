@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -148,11 +147,7 @@ func CloneWithOptions(ctx context.Context, rawURL, destDir string, opts CloneOpt
 		return CloneResult{}, err
 	}
 
-	cmd := exec.CommandContext(ctx, "git", "clone", "--", rawURL, destDir)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
-	if os.Getenv("GIT_SSH_COMMAND") == "" {
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-	}
+	cmd := gitProcess(ctx, "clone", "--", rawURL, destDir)
 	if origin := HTTPSOrigin(rawURL); origin != "" {
 		cmd.Env = appendHTTPSAuthEnv(cmd.Env, []string{origin}, opts.Credential)
 	}

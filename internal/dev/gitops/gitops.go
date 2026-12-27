@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -188,7 +187,7 @@ const mostCounts = 4096
 // fallback, which knows no upstream, nor the objects; but not for a git
 // that ran out of time, as go-git would take longer still.
 func status(ctx context.Context, wt *git.Worktree, root string) (git.Status, tracking, map[string]string, error) {
-	out, err := safeexec.Output(exec.CommandContext(ctx, "git", "-C", root, "--no-optional-locks",
+	out, err := safeexec.Output(gitProcess(ctx, "-C", root, "--no-optional-locks",
 		"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"))
 	if err != nil && ctx.Err() != nil {
 		return nil, tracking{}, nil, ctx.Err()
