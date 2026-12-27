@@ -796,12 +796,12 @@ autofix = { type = "boolean", label = "Auto-fix", default = false, scope = "proj
 
 	// Peer-synced project:alpha override must live-reload & re-render folderAlpha
 	// without reloading folderBeta.
-	if !r.m.ApplySyncedSettings("sync-reload", []SyncedSettingUpdate{{
+	if changed, err := r.m.ApplySyncedSettings("sync-reload", []SyncedSettingUpdate{{
 		ScopeKey: "project:alpha",
 		Key:      "autofix",
 		Value:    []byte("true"),
-	}}) {
-		t.Fatal("ApplySyncedSettings returned false, want true")
+	}}); !changed || err != nil {
+		t.Fatalf("ApplySyncedSettings = %v, %v, want a change", changed, err)
 	}
 	wAlpha.until("alpha reloaded after synced project setting", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return hasText(n, "alpha|flag=true|loads=2")

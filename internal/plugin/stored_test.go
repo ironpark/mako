@@ -245,8 +245,8 @@ func TestSyncedSettingsWaitForAFileThatReads(t *testing.T) {
 		t.Errorf("the listing's error is %q", info.GetError())
 	}
 	theirs, _ := json.Marshal("theirs")
-	if r.m.ApplySyncedSettings("sec", []SyncedSettingUpdate{{Key: "label", Value: theirs}}) {
-		t.Error("applied to settings that were not read")
+	if changed, err := r.m.ApplySyncedSettings("sec", []SyncedSettingUpdate{{Key: "label", Value: theirs}}); changed || err == nil {
+		t.Errorf("applied to settings that were not read: %v, %v", changed, err)
 	}
 	if got := readFile(t, path); got != broken {
 		t.Fatalf("settings.json was written: %s", got)

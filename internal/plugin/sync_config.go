@@ -116,14 +116,14 @@ type SyncedSettingUpdate struct {
 // ApplySyncedSettings applies peer-synced non-secret settings to a loaded
 // plugin. Any key not declared in the plugin's manifest or declared as a secret
 // is strictly ignored.
-func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUpdate) bool {
+func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUpdate) (bool, error) {
 	p, ok := m.plugin(pluginID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	v := p.current()
 	if v == nil || len(v.man.Settings) == 0 {
-		return false
+		return false, nil
 	}
 	decls := make(map[string]SettingDecl, len(v.man.Settings))
 	for _, d := range v.man.Settings {
@@ -133,7 +133,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 		decls[d.Key] = d
 	}
 	if len(decls) == 0 {
-		return false
+		return false, nil
 	}
 
 	changed := false
@@ -142,8 +142,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 	p.stores.settings.mu.Lock()
 	if err := p.stores.settings.loadLocked(); err != nil {
 		p.stores.settings.mu.Unlock()
-		m.cfg.Log.Warn("synced plugin settings not applied", "plugin", pluginID, "err", err)
-		return false
+		return false, err
 	}
 	values, scoped := p.stores.settings.editLocked()
 	for _, u := range updates {
@@ -208,21 +207,20 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 	}
 	if changed {
 		if err := p.stores.settings.saveLocked(values, scoped); err != nil {
-			m.cfg.Log.Warn("synced plugin settings not saved", "plugin", pluginID, "err", err)
 			p.stores.settings.mu.Unlock()
-			return false
+			return false, err
 		}
 	}
 	p.stores.settings.mu.Unlock()
 
 	if !changed {
-		return false
+		return false, nil
 	}
 	p.status(func() {})
 	for _, u := range changes {
 		p.settingChanged(u.ScopeKey, u.Key)
 	}
-	return true
+	return true, nil
 }
 
 // LoadedPluginIDs returns the IDs of plugins currently loaded with a parsed manifest.

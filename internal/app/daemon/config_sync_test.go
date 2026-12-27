@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,7 +19,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -202,6 +205,148 @@ label = "API Token"
 	if err := a.dispatch(ctx, nil, env, false); err == nil || !strings.Contains(err.Error(), "mutually trusted peer") {
 		t.Fatalf("non-peer sync call: got %v, want peer-only refusal", err)
 	}
+}
+
+// What a peer's state asks for is applied when the daemon starts, and again
+// while the registry it comes from does not answer, until it does.
+func TestPluginConfigSyncInstallsOnceTheRegistryAnswers(t *testing.T) {
+	testRegistries, pluginApplyRetry = true, time.Millisecond
+	t.Cleanup(func() { testRegistries, pluginApplyRetry = false, 15*time.Second })
+
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	data, pkg, err := pack.Build(map[string][]byte{
+		"plugin.toml": []byte("id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\n"),
+		"main.js":     []byte(`export default { activate() {} }`),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	var up atomic.Bool
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	sum := sha256.Sum256(data)
+	index, err := (&pluginregistry.Index{
+		Format: pluginregistry.Format, Name: "test",
+		Plugins: []*pluginregistry.Entry{{
+			ID: "hello", Publisher: "test", Key: pack.PublicKey(priv),
+			Versions: []*pluginregistry.Version{{
+				Version: "1.0.0", API: pkg.Manifest.API, URL: srv.URL + "/hello.makoplugin",
+				SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+			}},
+		}},
+	}).Marshal(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("/reg/mako-registry.json", func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1); !up.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(index)
+	})
+	mux.HandleFunc("/hello.makoplugin", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) })
+	regURL := srv.URL + "/reg/mako-registry.json"
+
+	// The state as merged from a peer, by a daemon stopped before it applied it.
+	now := time.Now().UnixMilli()
+	stamp := func() *protocol.HLC { return &protocol.HLC{WallTime: now, NodeId: "peer"} }
+	state, err := proto.Marshal(&protocol.PluginConfigSyncState{
+		Registries: map[string]*protocol.ElementMeta{regURL: {AddedAt: stamp()}},
+		Installs: map[string]*protocol.PluginInstallSyncEntry{
+			"hello": {Installed: true, Registry: regURL, Key: pack.PublicKey(priv), Version: "1.0.0", Clock: stamp()},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := meshDaemonPrepared(t, "a", nil, func(d *Daemon) {
+		if err := os.WriteFile(filepath.Join(d.dir, "plugin-config-sync.pb"), state, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	waitFor(t, "the registry asked again and again", func() bool { return asked.Load() >= 10 })
+	if _, had := d.store.Installed("hello"); had {
+		t.Fatal("installed from a registry that does not answer")
+	}
+	up.Store(true)
+	d.pluginConfigSync.applyWanted() // should it have given up meanwhile
+	waitFor(t, "hello installed", func() bool { _, had := d.store.Installed("hello"); return had })
+
+	// An update wanted and not applied before the daemon stopped is not
+	// taken for this node's going back to the version it has.
+	p := &d.pluginConfigSync
+	p.mu.Lock()
+	p.base = pluginLocalBaseline{}
+	p.state.Installs["hello"].Version = "1.1.0"
+	p.mu.Unlock()
+	d.captureLocalPluginConfig()
+	if st, _ := p.snapshot(); st.GetInstalls()["hello"].GetVersion() != "1.1.0" {
+		t.Errorf("the version wanted became %s", st.GetInstalls()["hello"].GetVersion())
+	}
+}
+
+// An apply that fails is run again later and later, a bounded number of
+// times, and at once when what is wanted changes.
+func TestApplyWhenWantedBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		var runs []time.Duration
+		var offline atomic.Bool
+		wake := make(chan struct{}, 1)
+		want := func() { start = time.Now(); runs = nil; wake <- struct{}{} }
+		go applyWhenWanted(ctx, wake, func(context.Context) error {
+			runs = append(runs, time.Since(start))
+			if offline.Load() {
+				return errors.New("offline")
+			}
+			return nil
+		})
+		synctest.Wait()
+		if len(runs) != 0 {
+			t.Fatal("applied before it was wanted")
+		}
+
+		want()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 1 {
+			t.Fatalf("an apply that went well was run %d times", len(runs))
+		}
+
+		offline.Store(true)
+		want()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 1+pluginApplyRetries {
+			t.Fatalf("run %d times", len(runs))
+		}
+		for i := 1; i < len(runs); i++ {
+			if gap := runs[i] - runs[i-1]; gap != min(pluginApplyRetry<<(i-1), pluginApplyRetryMax) {
+				t.Errorf("run %d came %s after the one before", i, gap)
+			}
+		}
+
+		// Changed in the middle of the waiting, it starts anew.
+		want()
+		time.Sleep(10 * pluginApplyRetry) // four runs: at 0, 1, 3 and 7
+		synctest.Wait()
+		if len(runs) != 4 {
+			t.Fatalf("run %d times before the change", len(runs))
+		}
+		want()
+		synctest.Wait()
+		offline.Store(false)
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 2 || runs[0] != 0 || runs[1] != pluginApplyRetry {
+			t.Fatalf("after the change it was run at %v", runs)
+		}
+	})
 }
 
 func writeConfigJSON(t *testing.T, path string, cfg *config.Config) {

@@ -594,6 +594,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startCustomActions(ctx)
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
+	d.pluginConfigSync.applyWanted()
+	d.configSyncWG.Go(func() { applyWhenWanted(ctx, d.pluginConfigSync.wake, d.applyPluginConfigSync) })
 	defer func() {
 		cancel()
 		d.closeCustomActions()
