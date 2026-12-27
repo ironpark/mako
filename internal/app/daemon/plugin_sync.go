@@ -113,17 +113,14 @@ func (d *Daemon) isMutuallyTrustedPeer(ctx context.Context) bool {
 	return ok && p.Trusts && p.TrustedBy
 }
 
-// nodeOfPeer returns the ID of the node whose IVNP peer ID is peerID.
+// nodeOfPeer returns the ID of the node the linked peer peerID goes by, ""
+// for none.
 func (d *Daemon) nodeOfPeer(peerID string) string {
-	if peerID == "" || d.peers == nil {
+	if peerID == "" || d.p2p == nil {
 		return ""
 	}
-	for _, n := range d.peers.list() {
-		if n.GetPeerId() == peerID {
-			return n.GetId()
-		}
-	}
-	return ""
+	p, _ := d.p2p.Peer(peerID)
+	return p.Node
 }
 
 func (d *Daemon) handleSyncPluginDB(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {

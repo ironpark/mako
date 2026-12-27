@@ -406,11 +406,13 @@ type Cert struct {
 	Expires int64  `json:"expires"`
 }
 
-// certLife is how long a certificate holds, and certRenew how long before
-// its end a host signs a new one.
+// certLife is how long a certificate holds, certRenew how long before its
+// end a host signs a new one, and certSkew how far ahead of this host's
+// clock the signer's may run.
 const (
 	certLife  = 30 * 24 * time.Hour
 	certRenew = 7 * 24 * time.Hour
+	certSkew  = 24 * time.Hour
 )
 
 func certData(id PeerID, expires int64) []byte {
@@ -428,13 +430,19 @@ func SignCert(signer ssh.Signer, id PeerID) (*Cert, error) {
 }
 
 // Verify returns the owner who vouches for id, if the certificate is
-// theirs, for id, and still holds.
+// theirs, for id, and still holds. One good for longer than a host signs
+// them for is refused: whoever could use the owner's key for a moment would
+// otherwise be let in for good.
 func (c *Cert) Verify(id PeerID) (ssh.PublicKey, error) {
 	if c == nil {
 		return nil, errors.New("p2p: no certificate")
 	}
-	if time.Now().Unix() > c.Expires {
+	now := time.Now()
+	if now.Unix() > c.Expires {
 		return nil, errors.New("p2p: the certificate has expired")
+	}
+	if c.Expires > now.Add(certLife+certSkew).Unix() {
+		return nil, errors.New("p2p: the certificate holds for longer than one may")
 	}
 	owner, err := ssh.ParsePublicKey(c.Owner)
 	if err != nil {

@@ -821,6 +821,13 @@ Code. It is off by default. See [AHP endpoint](ahp.md) and
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
 
+**A machine shown with "(different key)".** Mako keeps which key each machine
+had in `known_nodes.json`. A machine that comes with another key is shown
+apart, under its own ID, and gets nothing sent to the one you know. If you
+set the machine up anew, let its new key in, or join it again with a new
+pairing code, and it takes its old place. If you did not, some other host
+goes by its name: do not let it in.
+
 **Automatic session naming (`auto_name_sessions`).** Set
 `"auto_name_sessions": true` in `config.json` (or pass `mako run -auto-name`
 for a single session) to opt in to automatic session naming. When enabled and a

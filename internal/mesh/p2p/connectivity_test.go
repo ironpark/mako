@@ -1594,7 +1594,7 @@ func TestClosePeerSessionAtomicDetachmentAndRetireSuperseded(t *testing.T) {
 	h.ctrlMu.Lock()
 	h.ctrlPeers[remoteID] = sess1
 	h.ctrlMu.Unlock()
-	if !h.registerInbound(remoteID, sIn) || !h.registerStateConn(remoteID, sess1, false, st1A) || !h.registerStateConn(remoteID, sess2, false, st2A) {
+	if !h.registerStream(h.inbound, remoteID, sIn) || !h.registerStateConn(remoteID, sess1, false, st1A) || !h.registerStateConn(remoteID, sess2, false, st2A) {
 		t.Fatal("failed to register test streams")
 	}
 

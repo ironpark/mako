@@ -327,7 +327,8 @@ requests of the rest itself, and a link of the chain that lets go cuts off
 the rest. Each daemon sends the peers it lets in, in its state's `peers`,
 how it reaches each node it knows: `hops`, 1 for a node that lets it in, and
 `via`, the peer it goes through. A peer that cannot reach a node in fewer
-hops itself routes through it, ignoring routes that go through itself. A
+hops itself routes through it, ignoring routes that go through itself and
+those the sender [may not carry](#access). A
 request goes through at most 8 daemons: each counts them in its `hello`'s
 `hops` to the next, and passes on none past that, so a stale route cannot
 send one round. Other nodes fail with "has not let this node in". Each
@@ -2068,6 +2069,35 @@ The certificate holds for 30 days and is signed again a week before it
 ends. A daemon lets in a peer whose certificate holds and whose owner's key
 is in its `authorized_keys`, and a peer vouched for by its own owner: the
 machines one SSH key vouches for let each other in without a word.
+
+**Which peer is which node.** A node ID is a name a node made up and tells
+everyone, so any host may claim it; only the peer ID is proven. A daemon
+keeps the peer each node ID stands for in `known_nodes.json` (`0600`, in its
+configuration directory), as SSH keeps `known_hosts`. An ID is held from the
+first time a peer claims it as the two introduce themselves, and passes to
+another peer only on better grounds than it is held on. These are, best
+first: the daemon lets the peer in; its user chose the peer (joined it by its
+pairing code, asked it to let this node in, or named it by its peer ID in
+`peers`); a peer so approved answers for it, sending it `trusted` in its
+state's `peers` (revision 103; from an older build, which passes on what
+others set, it counts for nothing); it was the first. Of two let in, the one linked has the ID.
+A pairing code, which names the very peer, also passes the ID from one the
+user chose before that is no longer linked. That a peer says it lets this
+daemon in is no ground.
+
+A peer that claims an ID another holds is asked nothing and its state is not
+taken. It is listed, and asks to be let in, under its peer ID, its name
+followed by "(different key)", which is told to no other node. So is the name
+of any peer not approved that has the name of one that is, or this node's. A
+node set up anew with a new key shows so until it is let in or joined by its
+new pairing code. An empty ID, the daemon's own, an SSH host's (`ssh:`) and
+one that ends in `.b32.i2p` are refused to every peer.
+
+What a peer tells of other nodes, and what discovery finds, never moves an ID
+that is held, unless an approved peer answers for the node and no better
+ground holds it. A daemon routes requests through a peer it approved to any
+node, and through another peer only to nodes that it first heard of from
+that peer and that no better ground holds.
 
 **Lines in `authorized_keys`.** Lines that do not parse are skipped, as are
 keys bound to a command (`command=`, `restrict`), which a mako link cannot

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -81,6 +83,29 @@ func (a *accessRequests) drop(node string) bool {
 	return ok
 }
 
+// dropPeer forgets the peer's request, whatever node it was made as.
+func (a *accessRequests) dropPeer(id p2p.PeerID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.waiting, func(_ string, r accessRequest) bool { return r.peer.ID == id })
+}
+
+// refile keeps the peer's request by the ID and name it goes by now.
+func (a *accessRequests) refile(p p2p.Peer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, r := range a.waiting {
+		if r.peer.ID != p.ID || id == p.Record() && r.peer.Name == p.Name {
+			continue
+		}
+		r.peer, r.req = p, proto.CloneOf(r.req)
+		r.req.Node.Id, r.req.Node.Name = p.Record(), p.Name
+		delete(a.waiting, id)
+		a.waiting[p.Record()] = r
+		return
+	}
+}
+
 // list is the requests waiting, oldest first.
 func (a *accessRequests) list() []*protocol.AccessRequest {
 	a.mu.Lock()
@@ -142,7 +167,7 @@ func (p *pairing) use(token string) bool {
 // answer, and tells the watching ones. A peer asking with the token of
 // this node's pairing code is let in at once.
 func (d *Daemon) takeAccessRequest(from p2p.Peer, note, token string) {
-	if from.Trusts || from.Node == "" || from.Node == d.config().NodeID {
+	if from.Trusts || from.Record() == "" {
 		return
 	}
 	if token != "" && d.pairing.use(token) {
@@ -151,15 +176,15 @@ func (d *Daemon) takeAccessRequest(from p2p.Peer, note, token string) {
 			return
 		}
 		d.log.Info("a node that read the pairing code is let in", "node", from.Name, "key", fingerprint(from.Key))
-		d.access.drop(from.Node)
+		d.access.dropPeer(from.ID)
 		d.p2p.Reconsider()
 		d.changes.fireAccess()
 		return
 	}
 	note = agent.OneLine(note, maxNote)
-	node, ok := d.peers.get(from.Node)
-	if !ok {
-		node = &protocol.Node{Id: from.Node, Name: from.Name, PeerId: from.ID.String()}
+	node, ok := d.peers.get(from.Record())
+	if !ok || node.GetPeerId() != from.ID.String() {
+		node = &protocol.Node{Id: from.Record(), Name: from.Name, PeerId: from.ID.String()}
 	}
 	d.access.put(accessRequest{peer: from, req: &protocol.AccessRequest{
 		Node:  node,
@@ -352,7 +377,7 @@ func (d *Daemon) join(ctx context.Context, link, note string) (string, error) {
 	defer cancel()
 	peer, err := d.p2p.RequestAccess(ctx, code.ID, code.Addrs, note, code.Token)
 	if err != nil {
-		return "", fmt.Errorf("could not reach %s: %w", code.Name, err)
+		return "", fmt.Errorf("could not join %s: %w", code.Name, err)
 	}
 	if code.ID != "" {
 		keep := code.ID
@@ -490,6 +515,9 @@ func (d *Daemon) keepAddr(addr string) {
 		updated, _ := upsertPeerSpec(c.Peers, addr)
 		c.Peers = updated
 	})
+	if d.p2p != nil {
+		d.p2p.SetConfigured(d.config().Peers)
+	}
 	if d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)
 	}

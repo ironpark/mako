@@ -52,6 +52,8 @@ type ctrlSession struct {
 	pendingFinalBusy int
 	pendingFinalDone chan struct{}
 	accessWait       map[uint64]chan struct{}
+	introducing      bool // an introduction of this host's is under way
+	introduceAgain   bool // what it says changed meanwhile: another follows
 
 	stateMu      sync.Mutex
 	pendingState *stateEnvelope
@@ -217,6 +219,30 @@ func (s *ctrlSession) registerTrustWaiter(seq uint64) chan trustWaitResult {
 	s.trustWaiters[seq] = ch
 	s.mu.Unlock()
 	return ch
+}
+
+// beginIntroduction reports whether an introduction may start now. Only one
+// is under way at a time, as the peer hangs up on a host that starts more
+// than it finishes; one asked for meanwhile follows it.
+func (s *ctrlSession) beginIntroduction() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.introducing {
+		s.introduceAgain = true
+		return false
+	}
+	s.introducing = true
+	return true
+}
+
+// endIntroduction ends the introduction under way, and reports whether
+// another is to follow, which is then under way.
+func (s *ctrlSession) endIntroduction() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.introducing = s.introduceAgain
+	s.introduceAgain = false
+	return s.introducing
 }
 
 func (s *ctrlSession) unregisterTrustWaiter(seq uint64) {
@@ -488,10 +514,10 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 			h.liveControl(h.hostCtx(), sess.remote)
 		}
 		h.ctrlMu.Lock()
-		cur, inboundSet, stateList := h.detachPeerSessionLocked(sess.remote, sess)
+		cur, streams, stateList := h.detachPeerSessionLocked(sess.remote, sess)
 		h.ctrlMu.Unlock()
 		if cur != nil {
-			for s := range inboundSet {
+			for _, s := range streams {
 				_ = s.Reset()
 			}
 			for _, c := range stateList {

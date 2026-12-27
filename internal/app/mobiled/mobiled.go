@@ -25,6 +25,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -58,9 +60,11 @@ type Daemon struct {
 	keyPrint     string
 	ownerPrint   string
 	peers        *peerTable
+	known        *knownnodes.Book // which peer is which node
 	remote       peerReports
 	changes      notifier
 	stateSenders stateSenders
+	stateEncoder *meshstate.Encoder
 	approvals    approvalTracker
 	access       accessRequests
 	pairing      pairing
@@ -92,9 +96,12 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log = slog.Default()
 	}
 	snap := cloneConfig(cfg)
+	known := knownnodes.New(log)
 	d := &Daemon{
+		known:             known,
 		log:               log,
-		peers:             newPeerTable(),
+		peers:             newPeerTable(known),
+		stateEncoder:      meshstate.NewEncoder(log),
 		linking:           map[string]*linkTry{},
 		staticPeers:       map[string]*staticSpec{},
 		ctx:               context.Background(),
@@ -489,12 +496,14 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
-	s, err := d.p2p.Open(ctx, to.GetPeerId(), to.GetMultiaddrs())
+	s, err := d.p2p.OpenNode(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs())
 	if errors.Is(err, p2p.ErrNotTrusted) {
 		if to != node {
 			return nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
 		}
 		return nil, fmt.Errorf("%s has not let this node in; ask it to", node.GetName())
+	} else if errors.Is(err, p2p.ErrNotNode) {
+		return nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
 	} else if err != nil {
 		return nil, err
 	}
