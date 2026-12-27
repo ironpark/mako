@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -70,24 +71,56 @@ func TestAPaintThatDoesNotComeIsAskedOfTheWindow(t *testing.T) {
 // Output that ends one screen and begins the next is fed up to the end of
 // the first, so a paint shows it whole; what follows is fed once painted.
 func TestAScreenFinishedIsPaintedBeforeTheNextBegins(t *testing.T) {
-	link := newFakeLink()
-	conn, err := New("s1", link, 20, 4, func() {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	defer close(link.in)
-	link.output(t, "\x1b[?2026h\x1b[Hfirst\x1b[?2026l\x1b[?2026h\x1b[Hsecond")
-	waitFor(t, func() bool { conn.mu.Lock(); defer conn.mu.Unlock(); return len(conn.next) > 0 })
-	if got := screenText(conn); !strings.HasPrefix(got, "first") {
-		t.Fatalf("the screen to paint is %q, want the finished one", got)
-	}
-	if _, err := conn.Frame(); err != nil {
-		t.Fatal(err)
-	}
-	if got := screenText(conn); !strings.HasPrefix(got, "second") {
-		t.Fatalf("once painted, the screen is %q, want what followed fed", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		link := newFakeLink()
+		conn, err := New("s1", link, 20, 4, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		defer close(link.in)
+		link.output(t, "\x1b[?2026h\x1b[Hfirst\x1b[?2026l\x1b[?2026h\x1b[Hsecond")
+		synctest.Wait()
+		if got := screenText(conn); !strings.HasPrefix(got, "first") {
+			t.Fatalf("the screen to paint is %q, want the finished one", got)
+		}
+		if _, err := conn.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if got := screenText(conn); !strings.HasPrefix(got, "second") {
+			t.Fatalf("once painted, the screen is %q, want what followed fed", got)
+		}
+	})
+}
+
+// What follows a finished screen is taken in though nothing paints the
+// terminal, its tab hidden say: the title and the state of the work, which
+// the sidebar and the tabs show, would stay as they were until it is shown.
+func TestATerminalNotPaintedTakesInWhatFollowsAScreen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		link := newFakeLink()
+		var titles atomic.Int32
+		conn, err := New("s1", link, 20, 4, func() {}, func() { titles.Add(1) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		defer close(link.in)
+		link.output(t, "\x1b]0;working\x07\x1b]9;4;3\x07")
+		synctest.Wait()
+		if title, _ := conn.WindowTitle(); title != "working" || !conn.busy() {
+			t.Fatalf("title %q, busy %v; want working, and busy", title, conn.busy())
+		}
+		link.output(t, "\x1b[?2026h\x1b[Hdone\x1b[?2026l\x1b]0;ready\x07\x1b]9;4;0\x07")
+		time.Sleep(paintOverdue)
+		synctest.Wait()
+		if title, _ := conn.WindowTitle(); title != "ready" || conn.busy() {
+			t.Fatalf("title %q, busy %v once the screen's paint is overdue; want ready, and not busy", title, conn.busy())
+		}
+		if n := titles.Load(); n != 2 {
+			t.Fatalf("told of %d titles, want 2", n)
+		}
+	})
 }
 
 // A piece that ends a screen it begins is fed whole: nothing waits.

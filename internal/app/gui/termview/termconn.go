@@ -63,9 +63,11 @@ type Conn struct {
 	holdTimer *time.Timer
 	last      frameSnapshot
 	// next is output held back from the terminal: the start of the
-	// program's next screen, behind one it just finished; see feedOutput.
-	next []byte
-	join []byte // next and the output after it, fed together
+	// program's next screen, behind one it just finished; see
+	// feedOutputLocked. nextTimer feeds it where no paint comes to.
+	next      []byte
+	nextTimer *time.Timer
+	join      []byte // next and the output after it, fed together
 	// unpainted lets go of cells and clusters once no view painted the
 	// terminal for shownFor (see frame).
 	unpainted *time.Timer
@@ -411,8 +413,10 @@ func (t *Conn) fedLocked() {
 // when it is painted, and the last screen stays up until the program
 // stops, then jumps. So output is fed through the end of the last hold it
 // ends, the parser saying where (FeedThroughHoldEnd), and what follows
-// waits, in next, for the screen to be painted or for more output,
-// whichever comes first.
+// waits, in next, for the screen to be painted, for more output or for
+// paintOverdue to pass, whichever comes first. A paint may never come, the
+// terminal's tab or its window being hidden, and what waits may be more
+// than a screen: the title, or that the work is done.
 
 // holdEnd is how a hold ends, looked for only to tell whether another
 // may end further on; the parser says where one does.
@@ -437,12 +441,29 @@ func (t *Conn) feedOutputLocked(p []byte) {
 			break
 		}
 	}
-	t.next = append(t.next, p...)
+	if len(p) > 0 {
+		t.next = append(t.next, p...)
+		if t.nextTimer == nil {
+			t.nextTimer = time.AfterFunc(paintOverdue, t.feedOverdue)
+		} else {
+			t.nextTimer.Reset(paintOverdue)
+		}
+	}
 	t.fedLocked()
 }
 
+// feedOverdue feeds what feedOutputLocked held back for a paint that did
+// not come.
+func (t *Conn) feedOverdue() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed {
+		t.feedNextLocked()
+	}
+}
+
 // feedNextLocked feeds what feedOutputLocked held back, once the screen
-// before it is painted.
+// before it is painted, or its paint overdue.
 func (t *Conn) feedNextLocked() {
 	if len(t.next) == 0 {
 		return
@@ -1649,6 +1670,9 @@ func (t *Conn) Close() {
 	}
 	if t.holdTimer != nil {
 		t.holdTimer.Stop()
+	}
+	if t.nextTimer != nil {
+		t.nextTimer.Stop()
 	}
 	if t.unpainted != nil {
 		t.unpainted.Stop()
