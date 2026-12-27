@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 )
 
@@ -245,6 +246,14 @@ func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
 		SetColor(HueBlue, p.hue(4)).
 		SetColor(HueMagenta, p.hue(5)).
 		SetColor(HueCyan, p.hue(6))
+	if !p.Dark {
+		// A row lit by the pointer lets the fill it has while selected show
+		// through, as in a dark theme: ggui's light one is opaque, and hides
+		// the selection of a row just clicked until the pointer leaves it.
+		t = ui.ButtonGhost.Patch(t, func(_ *uitheme.Theme, s *ui.ButtonStyle) {
+			s.Hover = uitheme.Fade(p.SidebarSelected, .5)
+		})
+	}
 	return t.Set(Key, p)
 }
 
