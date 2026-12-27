@@ -58,6 +58,14 @@ func writePNG(path string, img image.Image) error {
 	return png.Encode(f, img)
 }
 
+// newPreviewModel is the model of a preview, which runs over the user's own
+// folder: it neither shows the new sessions kept there nor adds its own.
+func newPreviewModel(cfg *config.Config, addr string) *model {
+	m := newModel(cfg, addr)
+	m.launches.name = ""
+	return m
+}
+
 // Preview renders the window against a live daemon into PNGs in dir,
 // without showing it, for reviewing layout: the workspace with a session
 // attached, the dialogs, the settings pages, and the light theme. It is a
@@ -207,7 +215,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 				ggui.SetDefaultFont(base)
 			}
-			m = newModel(cfg, addr)
+			m = newPreviewModel(cfg, addr)
 			saved := signal.Peek(m.Prefs)
 			agentsRoot := fileRoot{Node: "preview", Path: "/workspace/mako"}
 			if agentsOnly {

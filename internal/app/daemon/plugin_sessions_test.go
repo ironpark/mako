@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -396,6 +398,8 @@ func TestPluginLifecycleTransportLost(t *testing.T) {
 	}
 	m := plugin.New(plugin.Config{})
 	d := pluginChildDaemon(t, m)
+	logs := &lockedBuffer{}
+	d.log = slog.New(slog.NewTextHandler(logs, nil))
 	rec, activeRun := seedTestRecordWithRun(t, d, sessionstore.Record{
 		ID:  id,
 		Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
@@ -413,6 +417,9 @@ func TestPluginLifecycleTransportLost(t *testing.T) {
 	}
 	if !s.TransportLost() {
 		t.Fatal("expected transport loss without an exit frame")
+	}
+	if got := logs.String(); !strings.Contains(got, `msg="session transport lost" id=`+id) {
+		t.Errorf("the loss is not logged: %s", got)
 	}
 	if rp, ok := d.storeSessions().RunPersist(id); !ok || rp.Phase != sessionstore.PhaseLive {
 		t.Fatal("transport loss removed the live journal phase")

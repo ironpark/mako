@@ -22,6 +22,8 @@ type fileWriter struct {
 	writing bool
 	next    *pendingWrite
 	wg      sync.WaitGroup // writes still reaching disk
+	// wrote, when set, is told on that goroutine how each write went.
+	wrote func(error)
 }
 
 // pendingWrite is a file to write.
@@ -50,8 +52,12 @@ func (w *fileWriter) write(path string, body []byte) {
 				return
 			}
 			w.mu.Unlock()
-			if err := writeWindowFile(p.path, p.body); err != nil {
+			err := writeWindowFile(p.path, p.body)
+			if err != nil {
 				log.Printf("mako: save %s: %v", w.what, err)
+			}
+			if w.wrote != nil {
+				w.wrote(err)
 			}
 		}
 	})

@@ -551,6 +551,7 @@ func (m *model) workspaceChanged() {
 // saveWorkspace writes the workspace down and gives the daemon the edit it
 // is. UI goroutine.
 func (m *model) saveWorkspace() {
+	m.saveLaunches() // whose tabs may have moved
 	m.writeWorkspace()
 	m.giveEdit()
 }

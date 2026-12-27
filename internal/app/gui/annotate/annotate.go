@@ -17,7 +17,8 @@ import (
 	"github.com/ironpark/ggui"
 )
 
-// Kind says what an Item is, and so what its Points mean.
+// Kind says what an Item is, and so what its Points mean. Files keep it by
+// its number, so a new one goes last.
 type Kind uint8
 
 const (
@@ -41,7 +42,8 @@ type Item struct {
 	Text   string // of a Text or a Comment
 }
 
-// Weight is how heavy a line, or how large a text, is.
+// Weight is how heavy a line, or how large a text, is. Files keep it as they
+// do a Kind.
 type Weight uint8
 
 const (
@@ -306,6 +308,27 @@ func (s state) with(it Item) state {
 	*s.used = n + 1
 	s.items = append(s.items, it)
 	return s
+}
+
+// HistoryOf is the history of items drawn before, as a file kept them, with
+// nothing to undo. Those without the points their kind needs are left out.
+func HistoryOf(items []Item) *History {
+	h := &History{}
+	var kept []Item
+	for _, it := range items {
+		need := 1
+		if it.Kind == Arrow || it.Kind == Rect || it.Kind == Ellipse {
+			need = 2
+		}
+		if it.Kind > Text || len(it.Points) < need {
+			continue
+		}
+		h.last++
+		it.ID = h.last
+		kept = append(kept, it)
+	}
+	h.steps = []state{{items: kept}}
+	return h
 }
 
 func (h *History) now() History {

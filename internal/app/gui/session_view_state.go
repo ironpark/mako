@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -887,6 +888,15 @@ func (s *sessionViewState) nextLaunch(f newSession) (string, *launchState) {
 	l := s.launchOf(id)
 	signal.Set(l.Form, f)
 	return id, l
+}
+
+// launchIDs are the tabs of the new sessions, in the order they were opened.
+func (s *sessionViewState) launchIDs() []string {
+	seq := func(id string) int {
+		n, _ := strconv.Atoi(strings.TrimPrefix(id, launchPrefix))
+		return n
+	}
+	return slices.SortedFunc(maps.Keys(s.launches), func(a, b string) int { return cmp.Compare(seq(a), seq(b)) })
 }
 
 // deleteLaunch removes launch state for tab id.
