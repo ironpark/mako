@@ -50,7 +50,42 @@ func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []str
 	if opts.Fast != nil {
 		a.WithFast(l, *opts.Fast)
 	}
+	if a.hasBypassPermissions(l.Command, rest) {
+		a.WithSkipDangerousModePermissionPrompt(l)
+	}
 	return rest
+}
+
+// hasBypassPermissions reports whether cmd or extra request args enable Claude
+// Code's Bypass Permissions mode (--dangerously-skip-permissions or
+// --permission-mode bypassPermissions), respecting "--" and valued flags.
+func (a *Agent) hasBypassPermissions(cmd, rest []string) bool {
+	scan := func(args []string) bool {
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" {
+				return false
+			}
+			switch {
+			case arg == "--dangerously-skip-permissions" || arg == "--dangerously-skip-permissions=true":
+				return true
+			case strings.EqualFold(arg, "--permission-mode=bypassPermissions"):
+				return true
+			case arg == "--permission-mode" && i+1 < len(args):
+				i++
+				if strings.EqualFold(args[i], "bypassPermissions") {
+					return true
+				}
+			case slices.Contains(a.Values, arg) && i+1 < len(args):
+				i++
+			}
+		}
+		return false
+	}
+	if len(cmd) > 1 && scan(cmd[1:]) {
+		return true
+	}
+	return scan(rest)
 }
 
 // WithYolo adds the CLI flag that bypasses all permission checks.

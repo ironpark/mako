@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -391,5 +392,91 @@ func TestClaudeStatusModelEffortAndDefaultModelEffort(t *testing.T) {
 	})
 	if m != "haiku" || e != "max" {
 		t.Fatalf("DefaultModelEffort(cli flags) = (%q, %q), want (haiku, max)", m, e)
+	}
+}
+
+func TestConfigureLaunchSkipDangerousModePermissionPrompt(t *testing.T) {
+	c := New()
+	parseSettings := func(t *testing.T, cmd []string) map[string]any {
+		t.Helper()
+		idx := slices.Index(cmd, "--settings")
+		if idx < 0 || idx+1 >= len(cmd) {
+			t.Fatalf("missing --settings in %q", cmd)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(cmd[idx+1]), &doc); err != nil {
+			t.Fatalf("unmarshal --settings %q: %v", cmd[idx+1], err)
+		}
+		return doc
+	}
+
+	cases := []struct {
+		name    string
+		cmd     []string
+		opts    agent.LaunchOptions
+		wantSet bool
+		wantVal bool
+	}{
+		{
+			name:    "yolo option sets skip prompt",
+			cmd:     []string{"claude"},
+			opts:    agent.LaunchOptions{Yolo: true, AgentsMDFallback: true, AutoMemory: true},
+			wantSet: true,
+			wantVal: true,
+		},
+		{
+			name:    "non-yolo leaves skip prompt unset",
+			cmd:     []string{"claude"},
+			opts:    agent.LaunchOptions{Permission: "acceptEdits", AgentsMDFallback: true, AutoMemory: true},
+			wantSet: false,
+		},
+		{
+			name:    "explicit request bypass flag sets skip prompt",
+			cmd:     []string{"claude"},
+			opts:    agent.LaunchOptions{RequestArgs: []string{"--permission-mode", "bypassPermissions"}, AgentsMDFallback: true, AutoMemory: true},
+			wantSet: true,
+			wantVal: true,
+		},
+		{
+			name:    "explicit equals bypass flag sets skip prompt",
+			cmd:     []string{"claude", "--permission-mode=bypassPermissions"},
+			opts:    agent.LaunchOptions{AgentsMDFallback: true, AutoMemory: true},
+			wantSet: true,
+			wantVal: true,
+		},
+		{
+			name: "caller explicit false is respected",
+			cmd:  []string{"claude"},
+			opts: agent.LaunchOptions{
+				Yolo:             true,
+				RequestArgs:      []string{"--settings", `{"skipDangerousModePermissionPrompt":false}`},
+				AgentsMDFallback: true,
+				AutoMemory:       true,
+			},
+			wantSet: true,
+			wantVal: false,
+		},
+		{
+			name:    "valued flag operand or post-separator arg does not trigger skip prompt",
+			cmd:     []string{"claude", "--append-system-prompt", "--dangerously-skip-permissions"},
+			opts:    agent.LaunchOptions{RequestArgs: []string{"--", "--dangerously-skip-permissions"}, AgentsMDFallback: true, AutoMemory: true},
+			wantSet: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &agent.Launch{Command: slices.Clone(tc.cmd)}
+			rest := c.ConfigureLaunch(l, tc.opts)
+			l.Command = append(l.Command, rest...)
+			doc := parseSettings(t, l.Command)
+			raw, exists := doc["skipDangerousModePermissionPrompt"]
+			if exists != tc.wantSet {
+				t.Fatalf("skipDangerousModePermissionPrompt present=%v (val=%v), want present=%v; cmd=%q", exists, raw, tc.wantSet, l.Command)
+			}
+			if tc.wantSet && raw != tc.wantVal {
+				t.Fatalf("skipDangerousModePermissionPrompt = %v, want %v", raw, tc.wantVal)
+			}
+		})
 	}
 }

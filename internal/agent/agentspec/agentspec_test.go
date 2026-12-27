@@ -232,7 +232,8 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	const claudeDefaultSettings = `{"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
-	if got := strings.Join(l.Command[1:], " "); got != `--dangerously-skip-permissions --settings `+claudeDefaultSettings+` do work` {
+	const claudeYoloSettings = `{"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}},"skipDangerousModePermissionPrompt":true}`
+	if got := strings.Join(l.Command[1:], " "); got != `--dangerously-skip-permissions --settings `+claudeYoloSettings+` do work` {
 		t.Fatalf("claude inherit = %q", got)
 	}
 
@@ -250,7 +251,7 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(l.Command[1:], " "); got != `--model sonnet --effort low --dangerously-skip-permissions --settings `+claudeDefaultSettings+` hi` {
+	if got := strings.Join(l.Command[1:], " "); got != `--model sonnet --effort low --dangerously-skip-permissions --settings `+claudeYoloSettings+` hi` {
 		t.Fatalf("claude override = %q", got)
 	}
 
@@ -320,7 +321,7 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 		t.Fatalf("unexpected EffectiveYolo for legacy claude config")
 	}
 	l, err = Resolve("claude", "inherit", nil, nil, legacy)
-	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--dangerously-skip-permissions", "--settings", claudeDefaultSettings}) {
+	if err != nil || !slices.Equal(l.Command[1:], []string{"--verbose", "--dangerously-skip-permissions", "--settings", claudeYoloSettings}) {
 		t.Fatalf("legacy claude inherit = %q, %v", l.Command, err)
 	}
 	l, err = Resolve("claude", "safe", nil, nil, legacy)
@@ -390,6 +391,7 @@ func TestResolveAgentDefaultsAndPermissionModes(t *testing.T) {
 	}
 
 	const noCommitSig = ` --settings {"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}}}`
+	const yoloSettings = ` --settings {"attribution":{"commit":"","pr":""},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md-or-agents-md"}}},"skipDangerousModePermissionPrompt":true}`
 	cases := []struct {
 		agent, profile string
 		wantArgs       string
@@ -400,7 +402,7 @@ func TestResolveAgentDefaultsAndPermissionModes(t *testing.T) {
 		{"claude", "manual", "--model claude-sonnet-4-6 --effort medium --permission-mode default" + noCommitSig},
 		{"claude", "auto", "--model claude-sonnet-4-6 --effort medium --permission-mode auto" + noCommitSig},
 		{"claude", "dontask", "--model claude-sonnet-4-6 --effort medium --permission-mode dontAsk" + noCommitSig},
-		{"claude", "yolo", "--model claude-sonnet-4-6 --effort medium --dangerously-skip-permissions" + noCommitSig},
+		{"claude", "yolo", "--model claude-sonnet-4-6 --effort medium --dangerously-skip-permissions" + yoloSettings},
 		{"claude", "normal", "--model claude-sonnet-4-6 --effort medium" + noCommitSig},
 		{"codex", "", `--model gpt-5.4 -c model_reasoning_effort="high" -a on-request -s read-only`},
 		{"codex", "edit", `--model gpt-5.4 -c model_reasoning_effort="high" -a on-request -s workspace-write`},

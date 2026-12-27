@@ -165,6 +165,18 @@ func (a *Agent) WithAutoMemory(l *agent.Launch, enabled bool) {
 	})
 }
 
+// WithSkipDangerousModePermissionPrompt suppresses Claude Code's interactive
+// Bypass Permissions confirmation dialog via --settings when Mako launches or
+// resumes Claude in YOLO / bypassPermissions mode, unless the launch's
+// --settings already specifies skipDangerousModePermissionPrompt explicitly.
+func (a *Agent) WithSkipDangerousModePermissionPrompt(l *agent.Launch) {
+	a.mergeSettings(l, func(doc map[string]any) {
+		if _, exists := doc["skipDangerousModePermissionPrompt"]; !exists {
+			doc["skipDangerousModePermissionPrompt"] = true
+		}
+	})
+}
+
 // WithFast configures Claude Code's fast mode via --settings.
 func (a *Agent) WithFast(l *agent.Launch, enabled bool) {
 	a.mergeSettings(l, func(doc map[string]any) {
