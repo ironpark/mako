@@ -144,41 +144,24 @@ func ReadFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome str
 		limit = maxRemoteRead
 	}
 
-	// First stat the file to get size and mtime.
-	statScript := fmt.Sprintf(`_p=%s
+	// Stat the file first: were it to change before its bytes are read, a
+	// write by this time is refused, rather than let through.
+	statScript := fmt.Sprintf(`set -e
+%s
+_p=%s
 %s
 if [ ! -f "$_p" ]; then echo "file not found: $_p" >&2; exit 1; fi
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "$_p" <<'PY'
-import os, sys
-st = os.stat(sys.argv[1])
-print(f"{st.st_size}\t{int(st.st_mtime)}\t{st.st_mode & 0o777}\t{os.path.realpath(sys.argv[1])}")
-PY
-else
-  _sz="$(wc -c < "$_p" | tr -d ' ')"
-  printf '%%s\t0\t0\t%%s\n' "$_sz" "$_p"
-fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-
+_stat "$_p"
+%s`, sshremote.StatFunc, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), sshremote.StatLine)
 	statOut, err := sshremote.RunSSH(ctx, h, controlPath, statScript)
 	if err != nil {
 		return nil, err
 	}
-	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 4)
-	if len(parts) < 2 {
-		return nil, fmt.Errorf("failed to stat remote file %q", target)
+	st, err := sshremote.ParseStat(string(statOut))
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", target, err)
 	}
-	size, _ := strconv.ParseInt(parts[0], 10, 64)
-	mtime, _ := strconv.ParseInt(parts[1], 10, 64)
-	var fileMode uint64
-	resolvedPath := target
-	if len(parts) == 4 {
-		fileMode, _ = strconv.ParseUint(parts[2], 10, 32)
-		if parts[3] != "" {
-			resolvedPath = parts[3]
-		}
-	} else if len(parts) == 3 && parts[2] != "" {
-		resolvedPath = parts[2]
-	}
+	size, resolvedPath := st.Size, st.Path
 
 	offset := req.GetOffset()
 	if req.GetRaw() && offset < 0 {
@@ -224,14 +207,7 @@ head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath
 		return nil, err
 	}
 
-	res := &protocol.File{
-		Path: resolvedPath,
-		Size: size,
-		Mode: uint32(fileMode) & 0o777,
-	}
-	if mtime > 0 {
-		res.ModTime = timestamppb.New(time.Unix(mtime, 0))
-	}
+	res := remoteFile(st)
 	if req.GetRaw() || req.GetImage() {
 		res.Data = data
 		res.Truncated = offset+int64(len(data)) < size
@@ -260,53 +236,30 @@ func isBinaryData(data []byte) bool {
 	return len(sample) > 0 && !utf8.Valid(sample)
 }
 
-// WriteFile writes or appends bytes to a file on the remote SSH host.
+// remoteFile is a file as the remote host tells of it.
+func remoteFile(st sshremote.FileStat) *protocol.File {
+	return &protocol.File{Path: st.Path, Size: st.Size, Mode: st.Mode, ModTime: protocol.Time(st.ModTime)}
+}
+
+// WriteFile replaces a file on the remote SSH host, or adds a later piece of
+// an upload to it, as the daemon of this node does its own: see PutFile.
 func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.WriteFile) (*protocol.File, error) {
 	target, err := sshremote.ValidateRemoteFileOpPath(req.GetPath())
 	if err != nil {
 		return nil, err
 	}
-	var script string
-	if req.GetOffset() > 0 {
-		// Append chunk at offset for chunked uploads.
-		script = fmt.Sprintf(`set -e
-_p=%s
-cat >> "$_p"
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	} else if perm := req.GetMode() & 0o777; perm != 0 {
-		script = fmt.Sprintf(`set -e
-_p=%s
-mkdir -p -- "$(dirname -- "$_p")"
-_tmp="$_p.mako.tmp.$$"
-trap 'rm -f -- "$_tmp"' EXIT
-(umask 077 && cat > "$_tmp")
-chmod %o "$_tmp"
-mv -f -- "$_tmp" "$_p"
-trap - EXIT
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), perm)
-	} else {
-		// With Mode == 0, preserve an existing file's permissions in place and
-		// let newly created files inherit the remote shell's default umask.
-		script = fmt.Sprintf(`set -e
-_p=%s
-mkdir -p -- "$(dirname -- "$_p")"
-cat > "$_p"
-_sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	}
-	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
+	st, err := sshremote.PutFile(ctx, h, controlPath, sshremote.Put{
+		Path:    target,
+		Data:    bytes.NewReader(req.GetData()),
+		Size:    int64(len(req.GetData())),
+		Offset:  max(req.GetOffset(), 0),
+		Mode:    req.GetMode() & 0o777,
+		ModTime: protocol.TimeOf(req.GetModTime()),
+	})
 	if err != nil {
 		return nil, err
 	}
-	size, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	return &protocol.File{
-		Path:    target,
-		Size:    size,
-		ModTime: timestamppb.Now(),
-		Mode:    req.GetMode() & 0o777,
-	}, nil
+	return remoteFile(st), nil
 }
 
 // FileOp performs create, mkdir, rename, delete, or copy on the remote SSH host.
@@ -417,23 +370,18 @@ func StageFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	} else {
 		remotePath = sshremote.ExpandRemotePath(remotePath, remoteHome)
 	}
-	var script string
-	if req.GetOffset() > 0 {
-		script = fmt.Sprintf(`_p=%s; %s; cat >> "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, sshremote.ShellQuote(remotePath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-	} else {
-		script = fmt.Sprintf(`_p=%s; %s; _d="$(dirname -- "$_p")"; mkdir -p -- "$_d" && chmod 700 "$_d" && cat > "$_p" && chmod 600 "$_p" && printf '%%s\t%%s\n' "$(wc -c < "$_p" | tr -d ' ')" "$_p"`, sshremote.ShellQuote(remotePath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
-	}
-	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
+	st, err := sshremote.PutFile(ctx, h, controlPath, sshremote.Put{
+		Path:       remotePath,
+		Data:       bytes.NewReader(req.GetData()),
+		Size:       int64(len(req.GetData())),
+		Offset:     max(req.GetOffset(), 0),
+		Mode:       0o600,
+		PrivateDir: true,
+	})
 	if err != nil {
 		return nil, err
 	}
-	line := strings.TrimRight(string(out), "\r\n")
-	sizeStr, resolvedPath, hasTab := strings.Cut(line, "\t")
-	size, _ := strconv.ParseInt(strings.TrimSpace(sizeStr), 10, 64)
-	if hasTab && resolvedPath != "" {
-		remotePath = resolvedPath
-	}
-	return &protocol.Staged{Path: remotePath, Size: size}, nil
+	return &protocol.Staged{Path: st.Path, Size: st.Size}, nil
 }
 
 // Search lists project files or searches text inside root on the remote SSH host.
