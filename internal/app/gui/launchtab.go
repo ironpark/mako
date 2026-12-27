@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -25,12 +26,19 @@ func isShellTarget(target string) bool {
 	return agent == "shell"
 }
 
+// isCloudTarget reports whether target is Claude Code's cloud sessions, which
+// a new session picks as where it runs, not as its agent.
+func isCloudTarget(target string) bool {
+	agent, _ := agentspec.SplitTarget(target)
+	return agent == agentcli.CloudAgent
+}
+
 // sessionAgentTargets removes plain shell targets from the choices offered
 // when creating a new agent session.
 func sessionAgentTargets(targets []string) []string {
 	out := make([]string, 0, len(targets))
 	for _, t := range targets {
-		if !isShellTarget(t) {
+		if !isShellTarget(t) && !isCloudTarget(t) {
 			out = append(out, t)
 		}
 	}
@@ -106,6 +114,20 @@ func (l *launchState) setAgent(target string) {
 		l.Models.reset()
 		signal.Set(l.Form, f)
 	}
+}
+
+// setCloud has the session run in the cloud, as the agent target, or, for
+// "", back on its node as local. What works in the node's folder or with
+// other agents there goes.
+func (l *launchState) setCloud(target, local string) {
+	if target == "" {
+		if isCloudTarget(signal.Peek(l.Form).Agent) {
+			l.setAgent(local)
+		}
+		return
+	}
+	l.setAgent(target)
+	signal.Update(l.Form, func(f newSession) newSession { f.Worktree, f.Team = false, ""; return f })
 }
 
 // attach adds the files at paths on this machine to what the first prompt
@@ -289,8 +311,14 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return target
 	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
 	targets := ggui.Derived(func(read ggui.Read) []string {
-		return sessionAgentTargets(nodeTargets(read.Get(m.sessions.Nodes), read.Get(where).NodeID, read.Get(m.sessions.Agents)))
+		w := read.Get(where)
+		out := sessionAgentTargets(nodeTargets(read.Get(m.sessions.Nodes), w.NodeID, read.Get(m.sessions.Agents)))
+		if isCloudTarget(w.Agent) {
+			out = append(out, w.Agent) // picked in nodeMenu, shown here while it is
+		}
+		return out
 	}).WithEqual(slices.Equal)
+	onNode := ggui.Map(where, func(w launchWhere) bool { return !isCloudTarget(w.Agent) })
 	// The agents picked to compare with, followed apart from the prompt.
 	picked := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).RaceTargets }).WithEqual(slices.Equal)
 	comparing := ggui.Map(picked, func(t []string) bool { return len(t) > 0 })
@@ -427,11 +455,13 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}).Ghost().Pad(4, 8).Radius(8).Name(T("Session name")),
 			T("Give this session a custom name before starting it."))
 	})
-	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
-		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
-			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
-	}), func(turn ggui.UI) { turn.Set(worktree, !turn.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
-		T("A worktree of the folder's repository, beside it, on a new branch: agents in one repository then keep out of each other's files."))
+	gitToggle := ggui.If(onNode, func() ggui.Widget {
+		return ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
+			return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
+				widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
+		}), func(turn ggui.UI) { turn.Set(worktree, !turn.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
+			T("A worktree of the folder's repository, beside it, on a new branch: agents in one repository then keep out of each other's files."))
+	})
 	location := widget.Wrap(folderMenu(m, l, where), nodeMenu(m, l, where)).Gap(4).RunGap(4).Align(widget.AlignCenter)
 	top := widget.Row(widget.Expanded(location), nameToggle, gitToggle).Gap(4).Align(widget.AlignCenter)
 	nameRow := ggui.If(showName, func() ggui.Widget {
@@ -461,6 +491,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		).Gap(6).Align(widget.AlignCenter)).Pad(0, 4)
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
+	cloudNote := ggui.If(ggui.Map(onNode, func(on bool) bool { return !on }), func() ggui.Widget {
+		return widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along; replies are on claude.ai.")).Size(12))).Pad(0, 6)
+	})
 	errLine := reveal(hasErr, func() ggui.Widget {
 		return widget.Box(widget.TextOf(l.Err).Size(12).Color(skin.DotDown)).Pad(0, 6)
 	})
@@ -484,8 +517,8 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(2, 6)
 	})
 	options := widget.Wrap(agents, models, efforts, orchRoles, skills, yolo,
-		launchCompareMenu(m, l, where, targets, picked),
-		launchTeamMenu(m, l, where, comparing),
+		ggui.If(onNode, func() ggui.Widget { return launchCompareMenu(m, l, where, targets, picked) }),
+		ggui.If(onNode, func() ggui.Widget { return launchTeamMenu(m, l, where, comparing) }),
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)
 	content := widget.Column(
 		top,
@@ -493,6 +526,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		field,
 		nameRow,
 		branchRow,
+		cloudNote,
 		quotaWarn,
 		widget.Row(widget.Expanded(options),
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
@@ -540,7 +574,11 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 	ids := reachableNodeIDs(m)
 	return ggui.Reactive(func() ggui.Widget {
 		ids, f, nodes, sshHosts := signal.Get(ids), signal.Get(where), m.sessions.nodes(), signal.Get(m.settings.SSHHosts)
-		selectNode := func(id string) { m.setLaunchNode(l, id) }
+		selectNode := func(id string) {
+			l.setCloud("", m.defaultSessionAgent(id))
+			m.setLaunchNode(l, id)
+		}
+		inCloud := isCloudTarget(f.Agent)
 
 		items := make([]ui.MenuEntry, 0, len(ids)+len(sshHosts)+3)
 		shown := map[string]bool{}
@@ -553,7 +591,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 			} else if n, ok := nodeIn(nodes, nodeID); ok && n.GetSource() == "ssh" {
 				label = Tf("%s (SSH)", label)
 			}
-			items = append(items, ui.MenuItem(checked(label, nodeID == f.NodeID), func(ggui.UI) { selectNode(nodeID) }))
+			items = append(items, ui.MenuItem(checked(label, nodeID == f.NodeID && !inCloud), func(ggui.UI) { selectNode(nodeID) }))
 		}
 		// Also list offline or disabled SSH hosts so users can connect them right from the environment picker.
 		for _, h := range sshHosts {
@@ -576,6 +614,10 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 					m.relink(n)
 				}
 			}))
+		}
+		if slices.Contains(nodeTargets(nodes, f.NodeID, signal.Get(m.sessions.Agents)), agentcli.CloudAgent) {
+			items = append(items, ui.MenuItem(checked(T("Claude Code cloud"), inCloud), func(ggui.UI) { l.setCloud(agentcli.CloudAgent, "") }).
+				Leading(icon("cloud").Size(14).Color(skin.Muted)))
 		}
 		if len(items) > 0 {
 			items = append(items, ui.MenuSeparator())
@@ -607,6 +649,9 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 		} else if curLabel == "" {
 			glyph = "laptop"
 			curLabel = T("Local")
+		}
+		if inCloud {
+			glyph, curLabel = "cloud", T("Cloud")
 		}
 		return dropMenu(glyph, curLabel, false, 260, T("Environment"), items...)
 	})

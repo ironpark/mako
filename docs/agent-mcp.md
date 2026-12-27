@@ -27,6 +27,12 @@ receive these tools.
 | `stop_agent` | `session_id` | Terminates and removes a session you spawned directly (locally or on another node of this project), including a child whose process has already exited. |
 | `report_progress` | `done`, `total`, `minutes_left` (optional) | Tells how far your own job is, in steps or as a percentage with `total` 100, and how long the rest is expected to take. Your row in the desktop window's agent list fills to `done`/`total`, creeps on between reports and counts down the time left while you work (without an estimate, by the pace so far; waiting on the user counts for neither), and once full stays so until the user looks at you; a full one clears when you start another turn, while one not full is hidden between turns and shows again until you report anew; any progress clears when your conversation changes or the session ends (revision 99; `minutes_left` in revision 101). |
 
+An agent can also spawn a Claude Code cloud session, as the agent
+`claude-cloud` ([usage](usage.md#claude-code-cloud-sessions)). It has none of
+these tools: it gets the task and what `send_message` sends it as plain text,
+and cannot report back, so the task should ask for its result as a pushed
+branch or pull request. `spawn_agent` says so in its `hint`.
+
 The MCP client may prefix tool names with the server name. The server's
 initialization instructions identify your session and its parent. They name the
 space it is in, shortened if very long, only when that space keeps the session or

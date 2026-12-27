@@ -13,9 +13,22 @@ const (
 	ArgAgentOpen          = "agent-open"
 	ArgHook               = "hook"
 	ArgClip               = "clip"
+	ArgCloud              = "cloud"
 	ArgStatusLine         = "statusline"
 	ArgSSHBridge          = "ssh-bridge"
 	ArgSSHBridgeCheck     = "--ssh-bridge-check"
+)
+
+// The program of Claude Code's cloud sessions (internal/agent/cloud), which
+// ArgCloud runs, and its flags.
+const (
+	CloudAgent   = "claude-cloud" // the agent, as a launch target names it
+	CloudProgram = "mako-cloud"
+	// CloudPromptFlag gives it the session's first message.
+	CloudPromptFlag = "--prompt"
+	// CloudNoContextFlag has it leave out the user's own instructions and
+	// memory, which the first message otherwise carries.
+	CloudNoContextFlag = "--no-context"
 )
 
 // Decisions of an AnswerApproval.

@@ -2144,6 +2144,12 @@ var catalogKo = gguii18n.Catalog{
 		"Auto memory":           "자동 메모리",
 		"%s auto memory":        "%s 자동 메모리",
 
+		// Claude Code cloud sessions
+		"Claude Code cloud": "Claude Code 클라우드",
+		"Cloud":             "클라우드",
+		"Files can't be attached to a cloud session.":                                                                   "클라우드 세션에는 파일을 첨부할 수 없습니다.",
+		"Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along; replies are on claude.ai.": "푸시된 브랜치의 복제본에서 작업합니다. CLAUDE.md와 메모리가 함께 전송되며, 답변은 claude.ai에서 볼 수 있습니다.",
+
 		// Remote SSH hosts
 		"Local":                            "로컬",
 		"%s (Local)":                       "%s (로컬)",

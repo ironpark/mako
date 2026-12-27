@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/claude"
+	"github.com/ironpark/mako/internal/agent/cloud"
 	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agent/opencode"
 	"github.com/ironpark/mako/internal/agent/pi"
@@ -20,6 +21,7 @@ var all = []agent.Driver{
 	pi.NewOMP(),
 	pi.NewOMO(),
 	opencode.New(),
+	cloud.New(),
 }
 
 // Entry is a driver with what it says of itself, read once.

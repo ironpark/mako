@@ -98,7 +98,7 @@ func (d *Daemon) deliverPending(peer *agentPeer) (again time.Duration, changed <
 		return deliveryPoll, changed
 	}
 	if s, ok := d.readyForMessages(peer); ok {
-		text := d.agentPrompt(batch)
+		text := d.messagePrompt(s.Agent(), batch)
 		if err := s.Prompt(text); err != nil {
 			d.log.Warn("agent messages: not typed", "session", peer.id, "err", err)
 			return deliveryPoll, changed

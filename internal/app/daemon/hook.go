@@ -461,6 +461,9 @@ func (d *Daemon) listenHooks(ctx context.Context, dir string) {
 	if d.clipTools, err = writeClipTools(dir, d.hookBinary, path); err != nil {
 		d.log.Warn("hooks: no clipboard tools", "err", err)
 	}
+	if err := writeCloudTool(d.dir, d.hookBinary); err != nil {
+		d.log.Warn("hooks: no program for cloud sessions", "err", err)
+	}
 	go func() {
 		for {
 			conn, err := ln.Accept()
