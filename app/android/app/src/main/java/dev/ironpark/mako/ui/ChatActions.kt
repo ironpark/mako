@@ -96,6 +96,10 @@ internal const val FOLD_RUN = 3
 
 internal fun ChatMessage.isTool(): Boolean = tool.isNotEmpty() || role == "tool"
 
+/** Whether the message shows as Markdown, as what the agent says does. */
+internal fun ChatMessage.isMarkdown(): Boolean =
+    !isTool() && role != "user" && role != "handoff" && role != "thinking" && text.isNotBlank()
+
 /**
  * ChatTurn is one row of the feed: a message, or a run of tool calls in a
  * row. A long run folds to a line, all but the last, which is the agent's

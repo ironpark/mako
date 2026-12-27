@@ -14,15 +14,18 @@ import dev.ironpark.mako.v2.Attach
 import dev.ironpark.mako.v2.Input
 import dev.ironpark.mako.v2.Resize
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -61,80 +64,70 @@ class TermSession(
     private val _status = MutableStateFlow<Status>(Status.Connecting)
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    private val _size = MutableStateFlow(TermSize(80, 24))
+    /** The terminal's size, which the session's screen and another window's resize set. */
+    val size: StateFlow<TermSize> = _size.asStateFlow()
+
     /** The terminal, made after the flows its callbacks touch, and again at the session's size by each snapshot. */
-    var emulator: TerminalEmulator = TerminalEmulator(this, 80, 24, 0, 0, TRANSCRIPT, Client)
+    var emulator: TerminalEmulator = TerminalEmulator(this, _size.value.cols, _size.value.rows, 0, 0, TRANSCRIPT, Client)
         private set
 
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
     private val streamLock = Any()
     @Volatile private var stream: Stream? = null
-    @Volatile private var stopped = false
-    private var job: Job? = null
 
-    fun start() {
-        synchronized(streamLock) {
-            if (job != null) return
-            stopped = false
-        }
+    /**
+     * Attaches to the session, again when the stream breaks, and returns
+     * once its program has ended. Cancelled, it lets the session go.
+     */
+    suspend fun run(): Unit = withContext(Dispatchers.IO) {
         _status.value = Status.Connecting
-        job = scope.launch(Dispatchers.IO) {
-            launch { pump() }
-            var backoffMs = 500L
-            while (isActive && !stopped) {
-                try {
-                    attach(onConnected = { backoffMs = 500L })
-                    return@launch // exited
-                } catch (e: IOException) {
-                    if (!isActive || stopped) return@launch
-                    Log.d("mako", "attach $sessionId: ${e.message}")
-                    _status.value = Status.Failed(e.message ?: e.toString())
-                }
-                awaitReconnect(backoffMs)
-                backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
-                if (isActive && !stopped) {
-                    _status.value = Status.Connecting
-                }
+        val typing = launch { pump() }
+        var backoffMs = 500L
+        while (true) {
+            try {
+                attach(onConnected = { backoffMs = 500L })
+                break
+            } catch (e: IOException) {
+                ensureActive()
+                Log.d("mako", "attach $sessionId: ${e.message}")
+                _status.value = Status.Failed(e.message ?: e.toString())
             }
+            awaitReconnect(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
+            _status.value = Status.Connecting
         }
-    }
-
-    fun stop() {
-        val toClose: Stream?
-        synchronized(streamLock) {
-            stopped = true
-            job?.cancel()
-            job = null
-            toClose = stream
-            stream = null
-        }
-        toClose?.close()
+        typing.cancel()
     }
 
     /** Attaches, and reads the session's output until it ends. */
-    private fun attach(onConnected: () -> Unit = {}) {
+    private suspend fun attach(onConnected: () -> Unit) = coroutineScope {
         val s = daemon.open()
-        synchronized(streamLock) {
-            if (stopped) {
+        // A read waits for the stream, not for the coroutine: closing the one ends it with the other.
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
                 s.close()
-                return
             }
-            stream = s
         }
         try {
+            ensureActive()
+            synchronized(streamLock) { stream = s }
             s.send(envelope {
                 attach = Attach.newBuilder().setSessionId(sessionId).setNodeId(nodeId).setReplay(true).build()
             })
-            while (!stopped) {
+            while (true) {
                 val env = s.recv()
+                ensureActive()
                 when {
                     env.hasSnapshot() -> {
                         onConnected()
                         val snap = env.snapshot
+                        val size = TermSize(snap.cols.coerceAtLeast(1), snap.rows.coerceAtLeast(1))
                         synchronized(lock) {
-                            emulator = TerminalEmulator(
-                                this, snap.cols.coerceAtLeast(1), snap.rows.coerceAtLeast(1),
-                                0, 0, TRANSCRIPT, Client,
-                            )
+                            emulator = TerminalEmulator(this@TermSession, size.cols, size.rows, 0, 0, TRANSCRIPT, Client)
+                            _size.value = size
                         }
                         _status.value = Status.Live
                         changed()
@@ -148,12 +141,12 @@ class TermSession(
                     }
                     env.hasExited() -> {
                         _status.value = Status.Exited(env.exited.exitCode)
-                        return
+                        break
                     }
                 }
             }
         } finally {
-            s.close()
+            closer.cancel()
             synchronized(streamLock) {
                 if (stream === s) stream = null
             }
@@ -252,6 +245,7 @@ class TermSession(
         synchronized(lock) {
             if (emulator.mColumns == cols && emulator.mRows == rows) return
             emulator.resize(cols, rows, 0, 0)
+            _size.value = TermSize(cols, rows)
         }
         changed()
     }
@@ -321,3 +315,6 @@ fun controlChar(c: Char): Char? = when (val l = c.lowercaseChar()) {
     '?', '8' -> '\u007f'
     else -> null
 }
+
+/** A terminal's size, in cells. */
+data class TermSize(val cols: Int, val rows: Int)

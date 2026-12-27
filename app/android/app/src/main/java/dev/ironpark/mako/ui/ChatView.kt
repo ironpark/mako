@@ -156,6 +156,8 @@ import dev.ironpark.mako.workspace.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -190,14 +192,17 @@ private fun ChatUnavailable(name: String, offline: Boolean, failure: String?, re
     )
 }
 
+/** How long a session's host may take to tell its conversation before it is read without it, in milliseconds. */
+private const val HOST_WITHIN = 2_000L
+
 /**
- * ChatView is a session's conversation, as its agent's log has it: streamed
- * live over WatchChat where supported and patched incrementally with ReadChat;
- * scrolling to the top reads further back. Above it, how much of the context
- * window and of the account's limits it has spent.
+ * ChatView is a session's conversation, as its agent's log has it: as [host]
+ * tells it, else streamed live over WatchChat where supported and patched
+ * incrementally with ReadChat; scrolling to the top reads further back. Above
+ * it, how much of the context window and of the account's limits it has spent.
  */
 @Composable
-fun ChatView(
+internal fun ChatView(
     mesh: Mesh, session: SessionInfo, modifier: Modifier = Modifier,
     agent: String = "", onQuestion: (String, List<Question>) -> Unit = { _, _ -> }, onAnswer: () -> Unit = {},
     onFile: (ChatLink.File) -> Unit = {},
@@ -208,6 +213,7 @@ fun ChatView(
     canRewindTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Boolean)? = null,
     onRewindUserTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
+    host: HostedSession? = null,
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
     var agentsExpanded by rememberSaveable(session.id, agent) { mutableStateOf(false) }
@@ -220,11 +226,25 @@ fun ChatView(
     var start by remember(session.id, agent) { mutableLongStateOf(0L) } // of what has been read, the earliest
     var error by remember(session.id, agent) { mutableStateOf<String?>(null) }
     var paging by remember(session.id, agent) { mutableStateOf(false) }
-    var liveBlocks by remember(session.id, agent) { mutableStateOf<List<LiveBlock>>(emptyList()) }
+    var watched by remember(session.id, agent) { mutableStateOf<List<LiveBlock>>(emptyList()) }
+    var hosted by remember(session.id, agent) { mutableStateOf<List<LiveBlock>>(emptyList()) }
     var watchConnected by remember(session.id, agent) { mutableStateOf(false) }
     val readMutex = remember(session.id, agent) { Mutex() }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current
+    // The session's host tells the whole of its conversation. It is read and
+    // watched here only without one, or while the host does not answer.
+    var unhosted by remember(session.id, agent) { mutableStateOf(false) }
+    val direct = host == null || unhosted
+    LaunchedEffect(lifecycle, host) {
+        if (host == null) return@LaunchedEffect
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow { host.conversation != null }.collectLatest { told ->
+                if (!told) delay(HOST_WITHIN)
+                unhosted = !told
+            }
+        }
+    }
 
     // Observe node revisions so WatchChat and model catalog capabilities react as nodes connect.
     val nodes by mesh.nodes.collectAsState()
@@ -272,6 +292,19 @@ fun ChatView(
         null
     }
 
+    /** Shows the conversation as it is now, its messages read before they show. */
+    suspend fun show(merged: Chat) {
+        MarkdownCache.load(merged.messagesList.filter { it.isMarkdown() }.map { it.text })
+        val previous = chat
+        // Do not silently skip records when the latest window moves forward.
+        if (older.isNotEmpty() && previous != null && merged.start > previous.start) {
+            older = emptyList()
+            olderTruncated = false
+        }
+        chat = merged
+        if (older.isEmpty()) start = merged.start
+    }
+
     suspend fun read() = readMutex.withLock {
         val previous = chat
         val seen = previous?.digest ?: 0L
@@ -283,29 +316,38 @@ fun ChatView(
         } else {
             applyChatPatch(previous, reply)
         }
-        // Do not silently skip records when the latest window moves forward.
-        if (older.isNotEmpty() && previous != null && merged.start > previous.start) {
-            older = emptyList()
-            olderTruncated = false
-        }
-        chat = merged
-        if (older.isEmpty()) start = merged.start
+        show(merged)
     }
 
     // Read immediately on lifecycle resume and state/status/approval changes.
     val computer = nodes.firstOrNull { it.id == session.nodeId }
     val offline = computer?.sessionOffline() == true
-    LaunchedEffect(lifecycle, session.id, agent, session.state, session.status, session.approval.id, computer?.hasSessionRoute()) {
+    LaunchedEffect(lifecycle, session.id, agent, direct, session.state, session.status, session.approval.id, computer?.hasSessionRoute()) {
+        if (!direct) return@LaunchedEffect
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             read()
         }
     }
 
+    // Follow the host: a state of it is whole, its messages and what streams after them.
+    LaunchedEffect(lifecycle, host) {
+        if (host == null) return@LaunchedEffect
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow { host.conversation }.filterNotNull().collect { told ->
+                readMutex.withLock {
+                    if (told.chat !== chat) show(told.chat)
+                    hosted = told.live
+                    error = null
+                }
+            }
+        }
+    }
+
     // Stream live reply blocks and log growth notifications while running on capable nodes.
-    LaunchedEffect(lifecycle, session.nodeId, session.id, agent, session.state, canWatch) {
-        if (session.state != "running" || !canWatch) {
+    LaunchedEffect(lifecycle, session.nodeId, session.id, agent, direct, session.state, canWatch) {
+        if (!direct || session.state != "running" || !canWatch) {
             watchConnected = false
-            liveBlocks = emptyList()
+            watched = emptyList()
             return@LaunchedEffect
         }
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -338,14 +380,14 @@ fun ChatView(
                                         } finally {
                                             waitingLoggedReads = (waitingLoggedReads - 1).coerceAtLeast(0)
                                             if (waitingLoggedReads == 0) {
-                                                liveBlocks = heldLiveBlocks
+                                                watched = heldLiveBlocks
                                             }
                                         }
                                     }
                                 } else if (waitingLoggedReads > 0) {
                                     heldLiveBlocks = live.blocksList
                                 } else {
-                                    liveBlocks = live.blocksList
+                                    watched = live.blocksList
                                 }
                             }
                         }
@@ -355,7 +397,7 @@ fun ChatView(
                         // Transient stream failure; reconnect with backoff while safety poll covers updates.
                     } finally {
                         watchConnected = false
-                        liveBlocks = emptyList()
+                        watched = emptyList()
                     }
                     hadDisconnect = true
                     mesh.awaitReconnectOrDelay(session.nodeId, backoffMs)
@@ -363,14 +405,14 @@ fun ChatView(
                 }
             } finally {
                 watchConnected = false
-                liveBlocks = emptyList()
+                watched = emptyList()
             }
         }
     }
 
     // Light safety poll while WatchChat is connected (15s), or 3s fallback when disconnected/unsupported.
-    LaunchedEffect(lifecycle, session.id, agent, session.state, watchConnected) {
-        if (session.state != "running") return@LaunchedEffect
+    LaunchedEffect(lifecycle, session.id, agent, direct, session.state, watchConnected) {
+        if (!direct || session.state != "running") return@LaunchedEffect
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val intervalMs = if (watchConnected) 15_000L else 3_000L
             while (true) {
@@ -392,7 +434,7 @@ fun ChatView(
     }
     LaunchedEffect(messages) { messagesChanged(messages) }
 
-    val activeLiveBlocks = if (session.state == "running") liveBlocks else emptyList()
+    val activeLiveBlocks = if (session.state != "running") emptyList() else if (direct) watched else hosted
     val promptSuggestion = remember(activeLiveBlocks) { extractPromptSuggestion(activeLiveBlocks) }
     LaunchedEffect(promptSuggestion, agent) {
         if (agent.isEmpty()) onSuggestion(promptSuggestion)
@@ -464,6 +506,7 @@ fun ChatView(
             try {
                 val offset = start
                 val read = fetch(before = offset, seen = 0L, patch = false) ?: return@launch
+                MarkdownCache.load(read.messagesList.filter { it.isMarkdown() }.map { it.text })
                 if (offset != start) return@launch
                 val joined = joinMessages(read.messagesList, older)
                 val grew = joined.size > older.size

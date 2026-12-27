@@ -67,6 +67,7 @@ fun TerminalPane(
     onShown: (Int) -> Unit = {}, onReset: () -> Unit = {}, onTap: () -> Unit = {},
 ) {
     val frame by term.frame.collectAsState()
+    val grid by term.size.collectAsState()
     val density = LocalDensity.current
     val context = LocalContext.current
     val font = remember(context) { terminalTypeface(context) }
@@ -77,7 +78,7 @@ fun TerminalPane(
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
-        val columns = synchronized(term.lock) { term.emulator.mColumns }
+        val columns = grid.cols
         val fit = remember(columns, width, density, font) { fitTextSize(width, columns, with(density) { 7.dp.toPx() }, font) }
         val base = if (textSp > 0) with(density) { textSp.sp.toPx() } else fit.toFloat()
         val size = (base * zoom).roundToInt().coerceIn(4, 96)
