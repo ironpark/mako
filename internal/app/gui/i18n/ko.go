@@ -2929,6 +2929,10 @@ var catalogKo = gguii18n.Catalog{
 		"Plan":                                 "계획",
 		"Open its session":                     "세션 열기",
 		"Needs you %d":                         "내 차례 %d",
+		"Main agent":                           "메인 에이전트",
+		"Expand team":                          "팀 펼치기",
+		"Collapse team":                        "팀 접기",
+		"Context %d%% · %s":                    "컨텍스트 %d%% · %s",
 		"Open its thread":                      "스레드 열기",
 		"%d in the background":                 "백그라운드 %d",
 		"Sonar":                                "소나",
@@ -2958,7 +2962,6 @@ var catalogKo = gguii18n.Catalog{
 		"Message %s…":          "%s에게 메시지…",
 		"Message to the agent": "에이전트에게 보낼 메시지",
 		"Share with %s":        "%s에 공유",
-		"%d%% · %s":            "%d%% · %s",
 		"Shown in the file manager rather than run directly.": "바로 실행하지 않고 파일 관리자에서 보여줍니다.",
 		// Diagnostics & crash recovery
 		"Diagnostics":                           "진단",
