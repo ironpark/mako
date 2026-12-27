@@ -1,9 +1,91 @@
 package bridgehost
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os/exec"
+	"sync"
 	"time"
 )
+
+const (
+	// runStopGrace is how long a command RunTree asks to end has to do so.
+	runStopGrace = 2 * time.Second
+	// runOutputGrace is how long the output of a command that has exited is
+	// still read, while something it left running holds it open.
+	runOutputGrace = 250 * time.Millisecond
+)
+
+// RunTree runs cmd as the root of a Tree until it exits, its output going to
+// stdout and stderr, both of which it is done with once it returns. cmd must
+// not have been started, nor have its own Stdout or Stderr.
+//
+// When ctx ends first, the tree is asked to end, where the system has a way
+// to, and what is left of it runStopGrace later is killed; the error is
+// ctx's. A command that exits by itself is not waited on for what it left
+// running: should that hold the output open past runOutputGrace, it is killed.
+func RunTree(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	errPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_ = outPipe.Close()
+		return err
+	}
+	// What has left the tree may hold cmd's input too; Reap closes it then.
+	cmd.WaitDelay = runOutputGrace
+	tree, err := StartTree(cmd)
+	if err != nil {
+		return err
+	}
+	defer tree.Close()
+
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		var wg sync.WaitGroup
+		wg.Go(func() { _, _ = io.Copy(stdout, outPipe) })
+		wg.Go(func() { _, _ = io.Copy(stderr, errPipe) })
+		wg.Wait()
+	}()
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		tree.WaitLeaderExit()
+	}()
+
+	var stopped error
+	select {
+	case <-exited:
+		select {
+		case <-read:
+		case <-time.After(runOutputGrace):
+			tree.Kill(nil, 0)
+		}
+	case <-ctx.Done():
+		stopped = ctx.Err()
+		tree.Kill(exited, runStopGrace)
+		<-exited
+		// cmd may have ended as asked, and what it started not.
+		tree.Kill(nil, 0)
+	}
+	// Reap closes the pipes, which ends the reads of what no kill reached.
+	err = tree.Reap(cmd)
+	<-read
+	if stopped != nil {
+		return stopped
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil // cmd itself succeeded
+	}
+	return err
+}
 
 // StartTree starts cmd (through safeexec.Start) as the root of a Tree.
 // cmd must not have been started.

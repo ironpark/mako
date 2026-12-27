@@ -2,7 +2,10 @@ package bridgehost
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -138,4 +141,44 @@ func TestTreePreReapSweepAndZeroPostReapSignals(t *testing.T) {
 	if got := tree.PIDSignalsSent(); got != signalsAtReap {
 		t.Fatalf("post-reap PIDSignalsSent = %d, want %d (no signals after Reap)", got, signalsAtReap)
 	}
+}
+
+// lineWriter gives the first line written to it.
+type lineWriter struct {
+	buf  strings.Builder
+	line chan string
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf.Write(p)
+	if line, _, ok := strings.Cut(w.buf.String(), "\n"); ok && w.line != nil {
+		w.line <- line
+		w.line = nil
+	}
+	return len(p), nil
+}
+
+func TestRunTreeStoppedEndsGrandchildren(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTreeHelperProcess$")
+	cmd.Env = append(os.Environ(), treeHelperEnv+"=parent")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	line := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- RunTree(ctx, cmd, &lineWriter{line: line}, io.Discard) }()
+	var grandchild int
+	select {
+	case l := <-line:
+		var err error
+		if grandchild, err = strconv.Atoi(strings.TrimSpace(l)); err != nil {
+			t.Fatalf("grandchild pid %q: %v", l, err)
+		}
+	case err := <-done:
+		t.Fatalf("RunTree = %v before it was stopped", err)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunTree = %v, want the cancellation", err)
+	}
+	waitGone(t, grandchild)
 }

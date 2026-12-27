@@ -15,9 +15,9 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -405,7 +405,7 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 		defer cancel()
 	}
 
-	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workDir
 	cmd.Env = agent.BuildChildEnv(os.Environ(), cl.Env())
 	if prep.Stdin != "" {
@@ -413,10 +413,7 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 	}
 	stdout := &limitedBuffer{limit: maxOneShotOutputBytes}
 	stderr := &limitedBuffer{limit: maxOneShotOutputBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-
-	if err := safeexec.Run(cmd); err != nil {
+	if err := bridgehost.RunTree(runCtx, cmd, stdout, stderr); err != nil {
 		if runCtx.Err() != nil {
 			return nil, runCtx.Err()
 		}

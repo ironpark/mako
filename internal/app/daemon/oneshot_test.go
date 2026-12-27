@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -411,4 +412,93 @@ exec sleep 30
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// oneShotScript is a daemon whose claude is script, and the request that
+// runs it in a folder of its own, which the script runs in.
+func oneShotScript(t *testing.T, script string) (*Daemon, *protocol.RunAgentPrompt) {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := meshDaemonWith(t, "oneshot-tree", func(cfg *config.Config) {
+		on := true
+		cfg.Agents = map[string]agentspec.Agent{"claude": {Command: []string{bin}, Enabled: &on}}
+	})
+	return d, &protocol.RunAgentPrompt{Agent: "claude", Project: t.TempDir(), Prompt: "go"}
+}
+
+// awaitPID is the process ID the file at path comes to hold.
+func awaitPID(t *testing.T, path string) int {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(path); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSuffix(string(b), "\n")); err == nil && strings.HasSuffix(string(b), "\n") {
+				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+				return pid
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no process ID in %s", path)
+		}
+	}
+}
+
+// awaitGone waits for the process pid to end.
+func awaitGone(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d outlived the run", pid)
+		}
+	}
+}
+
+// A run is over when its agent is, whatever the agent left holding its
+// output.
+func TestRunAgentPromptDoesNotWaitForWhatTheAgentLeft(t *testing.T) {
+	d, req := oneShotScript(t, "cat >/dev/null\nsleep 60 &\necho $! >left\nprintf done\n")
+	start := time.Now()
+	res, err := d.runAgentPrompt(t.Context(), req)
+	took := time.Since(start)
+	left := awaitPID(t, filepath.Join(req.GetProject(), "left"))
+	if err != nil || res.GetOutput() != "done" {
+		t.Fatalf("result = %q, %v; want what the agent wrote", res.GetOutput(), err)
+	}
+	if took > 30*time.Second {
+		t.Fatalf("the run took %v: it waited for the process left", took)
+	}
+	awaitGone(t, left)
+}
+
+// A run stopped asks its agent to end, and ends what the agent started with
+// it, even what does not end when asked.
+func TestRunAgentPromptStoppedEndsTheWholeTree(t *testing.T) {
+	d, req := oneShotScript(t, `cat >/dev/null
+trap 'echo >asked; exit 0' TERM
+sh -c 'trap "" TERM; echo $$ >child; while :; do sleep 60; done' &
+while :; do wait; done
+`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		_, err := d.runAgentPrompt(ctx, req)
+		errc <- err
+	}()
+	child := awaitPID(t, filepath.Join(req.GetProject(), "child"))
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want the cancellation", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	if _, err := os.Stat(filepath.Join(req.GetProject(), "asked")); err != nil {
+		t.Errorf("the agent was not asked to end: %v", err)
+	}
+	awaitGone(t, child)
 }
