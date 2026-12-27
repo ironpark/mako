@@ -19,9 +19,9 @@ require (
 	github.com/ironpark/acp-go v0.10.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.17.1
+	github.com/ironpark/ggfx v0.18.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.36.3
+	github.com/ironpark/ggui v0.37.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/homun v0.16.1
@@ -68,7 +68,7 @@ require (
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
-	github.com/gogpu/naga v0.22.8 // indirect
+	github.com/gogpu/naga v0.22.12 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
