@@ -300,8 +300,9 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 
 // launchRow is a new session's tab as agentRow has an agent: what it is, the
 // shortcut that goes to it, and, in a detailed row, the folder picked. rowKey
-// is its identity in the list.
-func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key string, compact bool, show func(id string)) ggui.Widget {
+// is its identity in the list, and buttons how many the agents' rows beside it
+// keep room for at their end, for the shortcuts to line up.
+func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key string, compact bool, buttons int, show func(id string)) ggui.Widget {
 	title := widget.Text(T("New session")).Size(pick(compact, 13.0, 13.5)).NoWrap().Ellipsis()
 	if !compact {
 		title.Weight(ggui.WeightMedium)
@@ -320,12 +321,12 @@ func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key strin
 	hover := ggui.State(false)
 	end := ggui.If(hover, func() ggui.Widget {
 		return ui.ButtonWith(icon("x").Size(13), func(ggui.UI) { m.closeLaunch(id) }).Ghost().Pad(3).Radius(4).Name(T("Close New session"))
-	}).Else(func() ggui.Widget { return widget.EmptyBox().Size(19, 19) })
+	}).Else(func() ggui.Widget { return widget.EmptyBox().Size(rowButtonSize, rowButtonSize) })
 	frame := pick(compact, 24.0, 36.0) // as sessionProfileAvatar's
 	content := widget.Row(
 		widget.Box(widget.Center(icon("plus").Size(14).Color(skin.Muted))).Size(frame, frame),
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
-		end,
+		rowEnd(end, buttons),
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
 	var w ggui.Widget = ui.ButtonWith(content, func(ggui.UI) { show(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(T("New session")).Key(rowKey)
 	if selected {
