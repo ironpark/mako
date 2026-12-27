@@ -11,7 +11,9 @@ const (
 	acpQueueLimit        = 8 << 20
 	acpCoalesceThreshold = 4 << 20
 	acpCoalesceBatch     = 256 << 10
-	acpLineLimit         = corewire.MaxFramePayload - 8
+	acpLineLimit         = corewire.MaxRPCLine
+	// Merged deltas stay within a frame, which every controller takes.
+	acpMergeLimit = corewire.MaxFramePayload - 8
 )
 
 // Records are immutable once handed to a controller, including their sequence.
@@ -133,7 +135,7 @@ func (q *recvQueue) compact() {
 			q.bytes += r.size()
 			continue
 		}
-		if group != nil && (r.boundary || last.seq+1 != r.first || group.key != d.key || len(group.key)+len(text)-1+len(d.escaped) > acpLineLimit) {
+		if group != nil && (r.boundary || last.seq+1 != r.first || group.key != d.key || len(group.key)+len(text)-1+len(d.escaped) > acpMergeLimit) {
 			flush()
 		}
 		if group == nil {

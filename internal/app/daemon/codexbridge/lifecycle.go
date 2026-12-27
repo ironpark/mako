@@ -449,8 +449,8 @@ func ReadBootSnapshot(ctx context.Context, client *appserver.AppServerClient, en
 	snap.Model = cmp.Or(split.Model, cfgRes.Config.Model, defaultModel)
 	snap.Effort = cmp.Or(split.Effort, cfgRes.Config.ModelReasoningEffort, defaultEffort)
 	snap.Approval = cmp.Or(split.ApprovalPolicy, ParseApproval(cfgRes.Config.ApprovalPolicy))
-	snap.Sandbox = cmp.Or(normalizeCodexSandboxString(split.Sandbox), normalizeCodexSandboxString(cfgRes.Config.SandboxMode))
-	snap.PermMode = PermissionMode(snap.Approval, snap.Sandbox, "")
+	snap.Sandbox = cmp.Or(appserver.SandboxModeOf(split.Sandbox), appserver.SandboxModeOf(cfgRes.Config.SandboxMode))
+	snap.PermMode = appserver.PermissionMode(snap.Approval, snap.Sandbox, "")
 
 	if snap.Model != "" {
 		snap.Usage.Model = snap.Model
@@ -1008,7 +1008,7 @@ func (m *Manager) Reattach(
 		readOK       bool
 	)
 	if threadID != "" {
-		readRes, readErr := client.ThreadRead(bootCtx, threadID, true)
+		readRes, readErr := client.ThreadRead(bootCtx, threadID, false)
 		if readErr == nil {
 			if readRes.Thread.Ephemeral || readRes.Thread.IsSubagent() {
 				threadID = ""
@@ -1032,12 +1032,6 @@ func (m *Manager) Reattach(
 				}
 				if readRes.Thread.Goal != nil {
 					initGoal = appserver.MapThreadGoal(readRes.Thread.Goal, threadID, true, true, time.Now())
-				}
-				for _, turn := range slices.Backward(readRes.Thread.Turns) {
-					if turn.ID != "" && (turn.Status == "" || turn.Status == "inProgress") {
-						activeTurnID = turn.ID
-						break
-					}
 				}
 			}
 		}
@@ -1066,6 +1060,9 @@ func (m *Manager) Reattach(
 			if res.Thread.Goal != nil {
 				initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 			}
+		}
+		if threadStatus.Type == "active" {
+			activeTurnID, _ = client.ActiveTurn(bootCtx, threadID)
 		}
 	}
 
@@ -1161,6 +1158,9 @@ func (m *Manager) Reattach(
 	if threadID != "" && !bound && threadPath != "" {
 		m.maybeBindThread(s, bridge, 1)
 	}
+	// Settings the last daemon could not deliver, or that must be put again,
+	// apply before the thread's next turn, whoever starts it.
+	bridge.flushPendingSettings(s, 1)
 	return bridge, nil
 }
 
@@ -1297,19 +1297,12 @@ func (m *Manager) executeAbort(s *session.Session, b *Bridge, grace time.Duratio
 	}
 	if turnID == "" && tid != "" && client != nil {
 		lctx, lcancel := context.WithTimeout(b.ctx, lookupTimeout)
-		if res, err := client.ThreadRead(lctx, tid, true); err == nil {
-			for _, t := range slices.Backward(res.Thread.Turns) {
-
-				if t.ID != "" && (t.Status == "" || t.Status == "inProgress") {
-					turnID = t.ID
-					b.mu.Lock()
-					if b.turnActive && b.activeTurnID == "" {
-						b.activeTurnID = turnID
-					}
-					b.mu.Unlock()
-					break
-				}
+		if turnID, _ = client.ActiveTurn(lctx, tid); turnID != "" {
+			b.mu.Lock()
+			if b.turnActive && b.activeTurnID == "" {
+				b.activeTurnID = turnID
 			}
+			b.mu.Unlock()
 		}
 		lcancel()
 	}

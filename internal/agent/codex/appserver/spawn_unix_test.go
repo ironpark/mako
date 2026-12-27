@@ -143,8 +143,8 @@ func TestSpawnStdioServesAndCloseReapsDespiteStderrHolders(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0].ID != "gpt-x" {
 		t.Fatalf("models = %+v, %v", models, err)
 	}
-	if n := len(c.notifs); n != 0 {
-		t.Fatalf("one-shot client retained %d notifications", n)
+	if c.queue != nil {
+		t.Fatal("one-shot client queues notifications")
 	}
 
 	// The grandchild holds the server's stderr for 30s; Close must not wait

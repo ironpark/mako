@@ -73,6 +73,9 @@ type Writer struct {
 	mu   sync.Mutex
 	path string
 	f    *os.File
+	// torn is a file that ends inside a record: the daemon or the machine
+	// stopped, or the disk filled up, as it was written.
+	torn bool
 }
 
 // OpenWriter opens or creates the ACP transcript file at path and writes a
@@ -81,13 +84,24 @@ func OpenWriter(path, convID, acpSessionID, cwd, agentName, protoVersion string)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	w := &Writer{path: path, f: f}
 	fi, err := f.Stat()
-	if err == nil && fi.Size() == 0 {
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if size := fi.Size(); size > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, size-1); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		w.torn = last[0] != '\n'
+	} else {
 		if err := w.Append(Record{
 			MakoACP:      recordVersion,
 			Type:         "header",
@@ -113,7 +127,8 @@ func (w *Writer) Path() string {
 	return w.path
 }
 
-// Append writes rec as a single newline-terminated JSON record.
+// Append writes rec as a single newline-terminated JSON record, on a line of
+// its own whatever the file ends in.
 func (w *Writer) Append(rec Record) error {
 	if w == nil {
 		return nil
@@ -131,7 +146,13 @@ func (w *Writer) Append(rec Record) error {
 	if w.f == nil {
 		return os.ErrClosed
 	}
-	_, err = w.f.Write(data)
+	if w.torn {
+		data = append([]byte{'\n'}, data...)
+	}
+	n, err := w.f.Write(data)
+	if n > 0 {
+		w.torn = n < len(data)
+	}
 	return err
 }
 

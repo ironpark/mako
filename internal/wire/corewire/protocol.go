@@ -17,6 +17,10 @@ const (
 	// MaxFramePayload caps individual frame payloads at 4 MiB.
 	MaxFramePayload = 4 << 20
 
+	// MaxMessage caps a message sent in several frames (WriteMessage). An
+	// ACP prompt is the longest: its attachments, in base64.
+	MaxMessage = 32 << 20
+
 	// MaxCheckpointVTBytes caps terminal checkpoint payloads at 512 KiB.
 	MaxCheckpointVTBytes = 512 << 10
 )
@@ -56,7 +60,13 @@ const (
 	FlagWriteAck uint8 = 0x01
 )
 
-// Frame holds a decoded binary frame.
+// FlagMore marks a frame whose payload goes on in the next frame, of the same
+// type. Only a peer that said LongMessages in its AuthPayload or HelloPayload
+// takes one: a core outlives the daemon that started it, so either side can be
+// the older.
+const FlagMore uint8 = 0x80
+
+// Frame holds a decoded binary frame, or a message put together from several.
 type Frame struct {
 	Type    FrameType
 	Flags   uint8
@@ -92,8 +102,49 @@ func WriteJSONFrame(w io.Writer, typ FrameType, v any) error {
 	return WriteFrame(w, typ, 0, b)
 }
 
-// ReadFrame reads a single 8-byte-framed message from r.
+// WriteMessage writes payload in as many frames as it takes. Nothing else may
+// be written to w until it returns.
+func WriteMessage(w io.Writer, typ FrameType, payload []byte) error {
+	if len(payload) > MaxMessage {
+		return fmt.Errorf("corewire: message 0x%02x of %d bytes exceeds %d", uint8(typ), len(payload), MaxMessage)
+	}
+	for len(payload) > MaxFramePayload {
+		if err := WriteFrame(w, typ, FlagMore, payload[:MaxFramePayload]); err != nil {
+			return err
+		}
+		payload = payload[MaxFramePayload:]
+	}
+	return WriteFrame(w, typ, 0, payload)
+}
+
+// ReadFrame reads a frame from r, and the rest of its message when it goes on
+// in others.
 func ReadFrame(r io.Reader) (Frame, error) {
+	f, err := readFrame(r)
+	for err == nil && f.Flags&FlagMore != 0 {
+		var next Frame
+		if next, err = readFrame(r); err != nil {
+			break
+		}
+		if next.Type != f.Type {
+			return Frame{}, fmt.Errorf("corewire: frame 0x%02x inside message 0x%02x", uint8(next.Type), uint8(f.Type))
+		}
+		if len(f.Payload)+len(next.Payload) > MaxMessage {
+			return Frame{}, fmt.Errorf("corewire: incoming message 0x%02x exceeds %d bytes", uint8(f.Type), MaxMessage)
+		}
+		f.Payload = append(f.Payload, next.Payload...)
+		f.Flags = f.Flags&^FlagMore | next.Flags&FlagMore
+	}
+	if errors.Is(err, io.EOF) && f.Flags&FlagMore != 0 {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return Frame{}, err
+	}
+	return f, nil
+}
+
+func readFrame(r io.Reader) (Frame, error) {
 	var hdr [FrameHeaderSize]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return Frame{}, err
@@ -105,6 +156,9 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	payload := make([]byte, n)
 	if n > 0 {
 		if _, err := io.ReadFull(r, payload); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
 			return Frame{}, err
 		}
 	}
@@ -130,6 +184,7 @@ type AuthPayload struct {
 	SessionID    string `json:"session_id"`
 	RunID        string `json:"run_id"`
 	DaemonPID    int    `json:"daemon_pid"`
+	LongMessages bool   `json:"long_messages,omitempty"` // takes FlagMore
 }
 
 // HelloPayload is sent on FrameHello (core -> makod).
@@ -154,6 +209,7 @@ type HelloPayload struct {
 	CheckpointTitle string       `json:"checkpoint_title,omitempty"`
 	TrackedModes    TrackedModes `json:"tracked_modes"`
 	WriteAck        bool         `json:"write_ack,omitempty"`
+	LongMessages    bool         `json:"long_messages,omitempty"` // takes FlagMore
 }
 
 // AttachPayload is sent on FrameAttach (makod -> core).

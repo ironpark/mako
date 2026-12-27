@@ -218,10 +218,7 @@ func (usage) Count(line []byte, total *protocol.Usage) {
 }
 
 // turnContext reads what a turn ran with: its model, at its effort, and
-// what it may do unasked, said as Claude Code's permission modes, which
-// the GUI names: plan mode; no sandbox and no asking, full access; edits
-// in the workspace; reading alone, a mode of Codex's own; else asking
-// first.
+// what it may do unasked (appserver.PermissionMode).
 func turnContext(line []byte, total *protocol.Usage) {
 	var r struct {
 		Type    string `json:"type"`
@@ -254,16 +251,7 @@ func turnContext(line []byte, total *protocol.Usage) {
 	if p.ServiceTier != "" {
 		total.FastMode = new(appserver.IsFastServiceTier(p.ServiceTier))
 	}
-	switch {
-	case p.Mode.Mode == "plan":
-		total.PermissionMode = "plan"
-	case p.Sandbox.Type == "danger-full-access" && p.Approval == "never":
-		total.PermissionMode = "bypassPermissions"
-	case p.Sandbox.Type == "workspace-write":
-		total.PermissionMode = "acceptEdits"
-	case p.Sandbox.Type == "read-only":
-		total.PermissionMode = "readOnly" // Codex's own, which nothing of Claude's is
-	case p.Sandbox.Type != "":
-		total.PermissionMode = "default"
+	if mode := appserver.PermissionMode(p.Approval, p.Sandbox.Type, p.Mode.Mode); mode != "" {
+		total.PermissionMode = mode
 	}
 }

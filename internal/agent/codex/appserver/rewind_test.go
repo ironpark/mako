@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,8 @@ type rewindScript struct {
 
 	beforeForkEmpty  bool // thread/fork with beforeTurnId returns no thread id
 	hangUpBeforeFork bool // the connection drops on thread/fork with beforeTurnId
-	anonymousTurns   bool // thread/read returns turns without ids
+	anonymousTurns   bool // the turns have no ids
+	noTurnsList      bool // a Codex from before thread/turns/list
 }
 
 // rewindServer plays a rewindScript and records the calls it saw.
@@ -46,6 +48,17 @@ func rpcError(id json.RawMessage, code int) map[string]any {
 	return map[string]any{"id": id, "error": map[string]any{"code": code, "message": fmt.Sprintf("code %d", code)}}
 }
 
+func (s *rewindServer) turnList() []map[string]any {
+	turns := make([]map[string]any, s.turns)
+	for i := range turns {
+		turns[i] = map[string]any{"id": fmt.Sprintf("t%d", i)}
+		if s.anonymousTurns {
+			turns[i] = map[string]any{"id": ""}
+		}
+	}
+	return turns
+}
+
 func (s *rewindServer) handle(req peerRequest) any {
 	switch req.Method {
 	case "initialize":
@@ -61,16 +74,32 @@ func (s *rewindServer) handle(req peerRequest) any {
 		var p ThreadReadParams
 		_ = json.Unmarshal(req.Params, &p)
 		s.record(fmt.Sprintf("read %s turns=%v", p.ThreadID, p.IncludeTurns))
-		turns := make([]map[string]any, s.turns)
-		for i := range turns {
-			turns[i] = map[string]any{"id": fmt.Sprintf("t%d", i)}
-			if s.anonymousTurns {
-				turns[i] = map[string]any{"id": ""}
-			}
+		thread := map[string]any{"id": p.ThreadID, "historyMode": s.historyMode}
+		if p.IncludeTurns {
+			thread["turns"] = s.turnList()
 		}
-		return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{
-			"id": p.ThreadID, "historyMode": s.historyMode, "turns": turns,
-		}}}
+		return map[string]any{"id": req.ID, "result": map[string]any{"thread": thread}}
+	case "thread/turns/list":
+		if s.noTurnsList {
+			return rpcError(req.ID, -32601)
+		}
+		var p threadTurnsListParams
+		_ = json.Unmarshal(req.Params, &p)
+		if p.SortDirection != "asc" || p.ItemsView != "notLoaded" {
+			return rpcError(req.ID, -32602)
+		}
+		// Two to a page, whatever the limit.
+		from, _ := strconv.Atoi(p.Cursor)
+		if from == 0 {
+			s.record("turns " + p.ThreadID)
+		}
+		turns := s.turnList()
+		to := min(from+2, len(turns))
+		result := map[string]any{"data": turns[from:to], "nextCursor": nil}
+		if to < len(turns) {
+			result["nextCursor"] = strconv.Itoa(to)
+		}
+		return map[string]any{"id": req.ID, "result": result}
 	case "thread/fork":
 		var p ThreadForkParams
 		_ = json.Unmarshal(req.Params, &p)
@@ -122,7 +151,7 @@ func TestRewindThreadStateMachine(t *testing.T) {
 			server: rewindScript{historyMode: "paginated", turns: 3},
 			ua:     "codex-cli/0.150.0",
 			index:  1,
-			calls:  []string{"read th turns=true", "fork@t1"},
+			calls:  []string{"read th turns=false", "turns th", "fork@t1"},
 			want:   RewindThreadResult{ThreadID: "before-fork", Path: "/before.jsonl"},
 		},
 		{
@@ -130,15 +159,22 @@ func TestRewindThreadStateMachine(t *testing.T) {
 			server: rewindScript{historyMode: "legacy", turns: 3},
 			ua:     "codex-cli/0.156.0",
 			index:  2,
-			calls:  []string{"read th turns=true", "fork@t2"},
+			calls:  []string{"read th turns=false", "turns th", "fork@t2"},
 			want:   RewindThreadResult{ThreadID: "before-fork", Path: "/before.jsonl"},
+		},
+		{
+			name:   "a Codex that lists no turns gives them with the thread",
+			server: rewindScript{historyMode: "legacy", turns: 3, noTurnsList: true, legacyForkID: "legacy-fork", rollbackID: "rolled"},
+			index:  1,
+			calls:  []string{"read th turns=false", "read th turns=true", "fork", "rollback legacy-fork 2"},
+			want:   RewindThreadResult{ThreadID: "rolled", Path: "/legacy.jsonl"},
 		},
 		{
 			name:    "one-shot takes the server version from initialize",
 			server:  rewindScript{userAgent: "codex-cli/0.160.0", historyMode: "legacy", turns: 3},
 			oneShot: true,
 			index:   1,
-			calls:   []string{"initialize", "initialized", "read th turns=true", "fork@t1"},
+			calls:   []string{"initialize", "initialized", "read th turns=false", "turns th", "fork@t1"},
 			want:    RewindThreadResult{ThreadID: "before-fork", Path: "/before.jsonl"},
 		},
 		{
@@ -147,63 +183,63 @@ func TestRewindThreadStateMachine(t *testing.T) {
 			oneShot: true,
 			ua:      "codex-cli/0.150.0",
 			index:   1,
-			calls:   []string{"initialize", "initialized", "read th turns=true", "fork", "rollback legacy-fork 2"},
+			calls:   []string{"initialize", "initialized", "read th turns=false", "turns th", "fork", "rollback legacy-fork 2"},
 			want:    RewindThreadResult{ThreadID: "rolled", Path: "/legacy.jsonl"},
 		},
 		{
 			name:   "rejected beforeTurnId falls back to fork and rollback",
 			server: rewindScript{historyMode: "paginated", turns: 4, beforeTurnErr: -32600, legacyForkID: "legacy-fork", rollbackID: "rolled"},
 			index:  1,
-			calls:  []string{"read th turns=true", "fork@t1", "fork", "rollback legacy-fork 3"},
+			calls:  []string{"read th turns=false", "turns th", "fork@t1", "fork", "rollback legacy-fork 3"},
 			want:   RewindThreadResult{ThreadID: "rolled", Path: "/legacy.jsonl"},
 		},
 		{
 			name:    "other beforeTurnId errors are final",
 			server:  rewindScript{historyMode: "paginated", turns: 3, beforeTurnErr: -32000},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork@t1"},
+			calls:   []string{"read th turns=false", "turns th", "fork@t1"},
 			wantErr: "codex rewind: thread/fork: codex app-server rpc error -32000: code -32000",
 		},
 		{
 			name:   "legacy fork and rollback keep the fork's id when rollback omits it",
 			server: rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork"},
 			index:  1,
-			calls:  []string{"read th turns=true", "fork", "rollback legacy-fork 2"},
+			calls:  []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2"},
 			want:   RewindThreadResult{ThreadID: "legacy-fork", Path: "/legacy.jsonl"},
 		},
 		{
 			name:   "missing rollback retries with beforeTurnId",
 			server: rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601},
 			index:  1,
-			calls:  []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			calls:  []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2", "fork@t1"},
 			want:   RewindThreadResult{ThreadID: "before-fork", Path: "/before.jsonl"},
 		},
 		{
 			name:    "missing rollback with a failing retry reports both",
 			server:  rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, beforeTurnErr: -32600},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			calls:   []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2", "fork@t1"},
 			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601; retry thread/fork with beforeTurnId: codex app-server rpc error -32600: code -32600",
 		},
 		{
 			name:    "missing rollback with a retry returning no thread id",
 			server:  rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, beforeForkEmpty: true},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			calls:   []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2", "fork@t1"},
 			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601; retry thread/fork with beforeTurnId: returned empty thread id",
 		},
 		{
 			name:          "a drop during the retry leaves the fork uncertain",
 			server:        rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, hangUpBeforeFork: true},
 			index:         1,
-			calls:         []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			calls:         []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2", "fork@t1"},
 			wantUncertain: true,
 		},
 		{
 			name:    "beforeTurnId fork without a thread id",
 			server:  rewindScript{historyMode: "paginated", turns: 3, beforeForkEmpty: true},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork@t1"},
+			calls:   []string{"read th turns=false", "turns th", "fork@t1"},
 			wantErr: "codex rewind: thread/fork returned empty thread id",
 		},
 		{
@@ -211,28 +247,28 @@ func TestRewindThreadStateMachine(t *testing.T) {
 			server: rewindScript{historyMode: "paginated", turns: 3, anonymousTurns: true, legacyForkID: "legacy-fork", rollbackID: "rolled", rollbackPath: "/rolled.jsonl"},
 			ua:     "codex-cli/0.160.0",
 			index:  1,
-			calls:  []string{"read th turns=true", "fork", "rollback legacy-fork 2"},
+			calls:  []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2"},
 			want:   RewindThreadResult{ThreadID: "rolled", Path: "/rolled.jsonl"},
 		},
 		{
 			name:    "turns without ids do not retry a missing rollback",
 			server:  rewindScript{historyMode: "legacy", turns: 3, anonymousTurns: true, legacyForkID: "legacy-fork", rollbackErr: -32601},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2"},
+			calls:   []string{"read th turns=false", "turns th", "fork", "rollback legacy-fork 2"},
 			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601",
 		},
 		{
 			name:    "turn index past the end",
 			server:  rewindScript{historyMode: "legacy", turns: 1},
 			index:   1,
-			calls:   []string{"read th turns=true"},
+			calls:   []string{"read th turns=false", "turns th"},
 			wantErr: "codex rewind: turn index 1 out of range (1 turns)",
 		},
 		{
 			name:    "fork without a thread id",
 			server:  rewindScript{historyMode: "legacy", turns: 2},
 			index:   1,
-			calls:   []string{"read th turns=true", "fork"},
+			calls:   []string{"read th turns=false", "turns th", "fork"},
 			wantErr: "codex rewind: thread/fork returned empty thread id",
 		},
 	}

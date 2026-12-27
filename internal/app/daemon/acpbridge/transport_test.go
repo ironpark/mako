@@ -2,9 +2,12 @@ package acpbridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,14 +121,21 @@ type acpTestStdioPeer struct {
 	acks    chan uint64
 	release chan struct{}
 	sent    []byte
+	limit   int // the longest message taken, when not 0
 	calls   []string
 	p       corewire.ACPCheckpointPayload
 	err     error
 }
 
 func (p *acpTestStdioPeer) Events() <-chan core.StdioEvent { return p.events }
-func (p *acpTestStdioPeer) SendRPC(b []byte) error         { p.sent = append([]byte(nil), b...); return nil }
-func (p *acpTestStdioPeer) SendAck(seq uint64) error       { p.acks <- seq; <-p.release; return nil }
+func (p *acpTestStdioPeer) SendRPC(b []byte) error {
+	if p.limit > 0 && len(b) > p.limit {
+		return fmt.Errorf("%w: %d bytes", corewire.ErrRPCTooLong, len(b))
+	}
+	p.sent = append([]byte(nil), b...)
+	return nil
+}
+func (p *acpTestStdioPeer) SendAck(seq uint64) error { p.acks <- seq; <-p.release; return nil }
 func (p *acpTestStdioPeer) SendACPCheckpoint(cp corewire.ACPCheckpointPayload) error {
 	p.p = cp
 	p.calls = append(p.calls, "checkpoint")
@@ -210,6 +221,95 @@ func TestACPTransportAsyncACK(t *testing.T) {
 	if p.p.Seq != 97 || !reflect.DeepEqual(p.calls, []string{"checkpoint", "detach"}) {
 		t.Fatalf("final snapshot %+v, calls %v", p.p, p.calls)
 	}
+}
+
+// A message too long for the core fails alone: the SDK ends the connection on
+// any error of WriteMessage.
+func TestACPTransportRefusesOneLongMessage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := &acpTestStdioPeer{events: make(chan core.StdioEvent, 1), limit: 200}
+	tr := newACPStdioTransport(p, nil, nil)
+	defer tr.Close()
+	long := strings.Repeat("a", 200)
+
+	if err := tr.WriteMessage(ctx, jsontext.Value(`{"jsonrpc":"2.0","id":"p-1","method":"session/prompt","params":"`+long+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := tr.ReadMessage(ctx)
+	if err != nil || !strings.HasPrefix(string(msg), `{"jsonrpc":"2.0","id":"p-1","error":{"code":-32603,"message":"corewire: RPC message too long`) {
+		t.Fatalf("the caller of the request gets %s, %v", msg, err)
+	}
+	if p.sent != nil {
+		t.Fatalf("the agent gets %s", p.sent)
+	}
+	if err := tr.WriteMessage(ctx, jsontext.Value(`{"jsonrpc":"2.0","id":4,"result":"`+long+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(p.sent), `{"jsonrpc":"2.0","id":4,"error":{"code":-32603`) {
+		t.Fatalf("the agent's request is answered with %s", p.sent)
+	}
+	const next = `{"jsonrpc":"2.0","id":5,"method":"session/prompt"}`
+	if err := tr.WriteMessage(ctx, jsontext.Value(next)); err != nil || string(p.sent) != next {
+		t.Fatalf("the next message: %s, %v", p.sent, err)
+	}
+}
+
+// The SDK reads no message with text that is not valid Unicode. If that is a
+// reply, its request waits forever.
+func TestACPTransportMendsText(t *testing.T) {
+	line := []byte(`{"jsonrpc":"2.0","id":1,"result":{"n":1.50,"text":"cut \ud83d"}}`)
+	want := `{"jsonrpc":"2.0","id":1,"result":{"n":1.50,"text":"cut ` + "\ufffd" + `"}}`
+	p := &acpTestStdioPeer{events: make(chan core.StdioEvent, 1), acks: make(chan uint64, 1), release: make(chan struct{})}
+	close(p.release)
+	p.events <- core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 1, Line: line}
+	stdio := newACPStdioTransport(p, nil, func(ev core.StdioEvent) (bool, error) {
+		if string(ev.Line) != want {
+			t.Errorf("the bridge sees %s", ev.Line)
+		}
+		return true, nil
+	})
+	defer stdio.Close()
+	endpoint := &acpInitializingTransport{detachableTransport: acpTestEndpoint(line)}
+	for _, tr := range []interface {
+		ReadMessage(context.Context) (jsontext.Value, error)
+	}{stdio, endpoint} {
+		if msg, err := tr.ReadMessage(t.Context()); err != nil || string(msg) != want {
+			t.Errorf("%T: %s, %v", tr, msg, err)
+		}
+	}
+}
+
+// acpTestEndpoint is an endpoint that says one thing.
+type acpTestEndpoint jsontext.Value
+
+func (e acpTestEndpoint) ReadMessage(context.Context) (jsontext.Value, error) {
+	return jsontext.Value(e), nil
+}
+func (acpTestEndpoint) WriteMessage(context.Context, jsontext.Value) error { return nil }
+func (acpTestEndpoint) Close() error                                       { return nil }
+func (acpTestEndpoint) Detach() error                                      { return nil }
+
+func FuzzMendMessage(f *testing.F) {
+	for _, s := range []string{`{"a":"\ud83d"}`, `{"a":"\uD83D\uDE00 \ude00"}`, "{\"a\":\"\xff\"}", `{"\ud800":1,"\ud801":2}`, `["\\ud83d"]`, `{"n":1.50e+2} `, `{"a":"\ud8`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, msg []byte) {
+		got := mendMessage(slices.Clone(msg))
+		var was, is any
+		if json.Unmarshal(msg, &was) != nil {
+			if !bytes.Equal(got, msg) {
+				t.Fatalf("%q, which is no JSON, became %q", msg, got)
+			}
+			return
+		}
+		if !got.IsValid(jsontext.AllowDuplicateNames(true)) {
+			t.Fatalf("%q became %q, which the SDK cannot read", msg, got)
+		}
+		if err := json.Unmarshal(got, &is); err != nil || !reflect.DeepEqual(was, is) {
+			t.Fatalf("%q became %q: %v", msg, got, err)
+		}
+	})
 }
 
 func TestACPTransportStdioShutdown(t *testing.T) {

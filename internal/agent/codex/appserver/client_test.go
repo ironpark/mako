@@ -322,7 +322,7 @@ func TestClientFailsPendingCallsWhenConnectionDrops(t *testing.T) {
 			t.Fatalf("err = %v, want ErrResponseUncertain", err)
 		}
 		await(t, c.Done())
-		// Notifications closes before Done, so this ends at once.
+		// Notifications ends with the connection.
 		for n := range c.Notifications() {
 			t.Fatalf("unexpected notification %+v", n)
 		}
@@ -443,7 +443,7 @@ func TestClientOneShotRetainsNoNotifications(t *testing.T) {
 		}
 		var req peerRequest
 		_ = json.Unmarshal(sc.Bytes(), &req)
-		// Far more than a live client's 256-slot queue holds.
+		// A burst that nobody reads.
 		for i := range 1000 {
 			b, _ := json.Marshal(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"delta": strings.Repeat("x", i)}})
 			_, _ = serverW.Write(append(b, '\n'))
@@ -454,8 +454,8 @@ func TestClientOneShotRetainsNoNotifications(t *testing.T) {
 	if res := await(t, goCall(t.Context(), c, "model/list")); res.err != nil || res.echo != "done" {
 		t.Fatalf("call = %+v", res)
 	}
-	if n := len(c.notifs); n != 0 {
-		t.Fatalf("one-shot client retained %d notifications", n)
+	if c.queue != nil {
+		t.Fatal("one-shot client queues notifications")
 	}
 }
 

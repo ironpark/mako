@@ -1,7 +1,6 @@
 package acpbridge
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -656,7 +655,7 @@ func (m *Manager) RewindSession(
 	if err != nil {
 		return "", "", "", false, err
 	}
-	if copyErr := copyACPTranscriptBody(srcPath, snapSize, w); copyErr != nil {
+	if copyErr := b.copyTranscriptBody(srcPath, snapSize, w); copyErr != nil {
 		_ = w.Close()
 		_ = os.Remove(dstPath)
 		return "", "", "", false, fmt.Errorf("acp fork: copy transcript: %w", copyErr)
@@ -668,38 +667,38 @@ func (m *Manager) RewindSession(
 	return convID, dstPath, forkedACPID, false, nil
 }
 
-func copyACPTranscriptBody(srcPath string, limit int64, dst *acp.Writer) error {
+// copyTranscriptBody copies the records of a transcript but for its header. A
+// line that is none, as a write cut short leaves, is left out as it is of the
+// chat.
+func (b *Bridge) copyTranscriptBody(srcPath string, limit int64, dst *acp.Writer) error {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	var r io.Reader = f
-	if limit >= 0 {
-		r = io.LimitReader(f, limit)
-	}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	lineNum := 0
-	for sc.Scan() {
-		lineNum++
-		raw := bytes.TrimSpace(sc.Bytes())
-		if len(raw) == 0 {
-			continue
+	reader := agent.BorrowReader(io.LimitReader(f, limit))
+	var long []byte
+	defer func() { agent.GiveBack(reader, long) }()
+	for lineNum := 1; ; lineNum++ {
+		line, readErr := agent.ReadRecord(reader, &long)
+		_, tooLong := agent.SkippedRecord(readErr)
+		if readErr != nil && readErr != io.EOF && !tooLong {
+			return readErr
 		}
 		var rec acp.Record
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			return fmt.Errorf("line %d: malformed transcript record: %w", lineNum, err)
+		switch line = bytes.TrimSpace(line); {
+		case tooLong:
+			b.runtime().Logger().Warn("acp fork: transcript record left out", "path", srcPath, "line", lineNum, "err", readErr)
+		case len(line) == 0:
+		case json.Unmarshal(line, &rec) != nil || rec.Type == "":
+			b.runtime().Logger().Warn("acp fork: unreadable transcript line left out", "path", srcPath, "line", lineNum)
+		case rec.Type != "header":
+			if err := dst.Append(rec); err != nil {
+				return err
+			}
 		}
-		if rec.Type == "header" {
-			continue
-		}
-		if rec.Type == "" {
-			return fmt.Errorf("line %d: transcript record missing type", lineNum)
-		}
-		if err := dst.Append(rec); err != nil {
-			return err
+		if readErr == io.EOF {
+			return nil
 		}
 	}
-	return sc.Err()
 }

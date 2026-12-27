@@ -612,7 +612,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 	})
 }
 
-func TestObserveStdioSurfacesMalformedSessionUpdateAndSkipsUnknownTag(t *testing.T) {
+func TestObserveStdioSkipsUpdatesItCannotRead(t *testing.T) {
 	makoHome := t.TempDir()
 	proj := t.TempDir()
 	mgr := newTestManager(t, ManagerConfig{
@@ -640,24 +640,25 @@ func TestObserveStdioSurfacesMalformedSessionUpdateAndSkipsUnknownTag(t *testing
 	})
 	t.Cleanup(func() { _ = b.Close() })
 
-	// 1. Unknown vendor sessionUpdate tag decodes to SessionUpdateUnknown (ok=false, err=nil).
-	deliver, err := b.observeStdio(core.StdioEvent{
-		Type: corewire.FrameRPCRecv,
-		Seq:  1,
-		Line: []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"_vendor_telemetry_ping","foo":"bar"}}}`),
-	})
-	if err != nil || deliver {
-		t.Fatalf("unknown vendor tag observeStdio = (deliver=%v, err=%v), want (false, nil)", deliver, err)
+	// An error would end the connection, and the session with it.
+	for i, update := range []string{
+		`{"sessionUpdate":"_vendor_telemetry_ping","foo":"bar"}`,
+		`{"sessionUpdate":"agent_message_chunk","content":"invalid-string-instead-of-block"}`,
+		`{"sessionUpdate":"usage_update","used":1.5,"size":10}`,
+	} {
+		seq := uint64(i + 1)
+		deliver, err := b.observeStdio(core.StdioEvent{
+			Type: corewire.FrameRPCRecv,
+			Seq:  seq,
+			Line: []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":` + update + `}}`),
+		})
+		if err != nil || deliver || b.applied != seq {
+			t.Errorf("%s: deliver=%v err=%v applied=%d, want it passed over", update, deliver, err, b.applied)
+		}
 	}
-
-	// 2. Malformed known sessionUpdate payload must surface a decode error rather than hiding protocol drift.
-	_, err = b.observeStdio(core.StdioEvent{
-		Type: corewire.FrameRPCRecv,
-		Seq:  2,
-		Line: []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":"invalid-string-instead-of-block"}}}`),
-	})
-	if err == nil {
-		t.Fatal("expected observeStdio to return error on malformed session/update payload")
+	// What is not JSON-RPC at all is left to the SDK, which logs it.
+	if deliver, err := b.observeStdio(core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 9, Line: []byte(`npm WARN deprecated`)}); err != nil || !deliver {
+		t.Errorf("a stray line: deliver=%v err=%v", deliver, err)
 	}
 }
 

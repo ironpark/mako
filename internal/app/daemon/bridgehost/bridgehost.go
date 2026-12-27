@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -427,16 +428,12 @@ func TruncateUTF8Tail(s string, maxBytes int) string {
 // LastNonEmptyLine returns the final non-blank trimmed line of s (capped at
 // 240 UTF-8 bytes with a trailing ellipsis), or "".
 func LastNonEmptyLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	for _, line := range slices.Backward(lines) {
-		if l := strings.TrimSpace(line); l != "" {
-			if len(l) > 240 {
-				return TruncateUTF8(l, 240) + "…"
-			}
-			return l
-		}
+	s = strings.TrimRightFunc(s, unicode.IsSpace)
+	l := strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+	if len(l) > 240 {
+		return TruncateUTF8(l, 240) + "…"
 	}
-	return ""
+	return l
 }
 
 // ErrDeliveryTransient marks a pre-write delivery rejection that is transient

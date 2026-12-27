@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acphttp"
@@ -56,6 +57,7 @@ func (t *acpInitializingTransport) WriteMessage(ctx context.Context, msg jsontex
 
 func (t *acpInitializingTransport) ReadMessage(ctx context.Context) (jsontext.Value, error) {
 	msg, err := t.detachableTransport.ReadMessage(ctx)
+	msg = mendMessage(msg)
 	if err == nil && t.result.Load() == nil {
 		if id := t.requestID.Load(); id != nil {
 			var reply struct {
@@ -80,6 +82,22 @@ func (t *acpInitializingTransport) retainInitializeResult(agent *router.Agent) e
 	return nil
 }
 
+// mendMessage makes msg readable for the SDK, which leaves out a message with
+// text that is not valid Unicode: a request then waits for its reply forever.
+// An agent in JavaScript that cuts a string in the middle of an emoji writes
+// such text, as half of a surrogate pair. It becomes U+FFFD.
+func mendMessage(msg jsontext.Value) jsontext.Value {
+	if utf8.Valid(msg) && !bytes.Contains(msg, []byte(`\ud`)) && !bytes.Contains(msg, []byte(`\uD`)) {
+		return msg
+	}
+	mended, err := jsontext.AppendFormat(nil, msg,
+		jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true), jsontext.PreserveRawStrings(false))
+	if err != nil {
+		return msg
+	}
+	return mended
+}
+
 type stdioCorePeer interface {
 	Events() <-chan core.StdioEvent
 	SendRPC([]byte) error
@@ -98,6 +116,7 @@ type acpStdioTransport struct {
 	// events and may skip an RPC already reflected in a restored checkpoint.
 	observe func(core.StdioEvent) (deliver bool, err error)
 
+	refused   chan jsontext.Value // answers to requests too long to send
 	received  atomic.Uint64
 	wakeAck   chan struct{}
 	ackFailed chan struct{}
@@ -110,7 +129,7 @@ type acpStdioTransport struct {
 
 func newACPStdioTransport(peer stdioCorePeer, checkpoint func() (corewire.ACPCheckpointPayload, error), observe func(core.StdioEvent) (bool, error)) *acpStdioTransport {
 	t := &acpStdioTransport{peer: peer, checkpoint: checkpoint, observe: observe,
-		wakeAck: make(chan struct{}, 1), ackFailed: make(chan struct{}), stop: make(chan struct{}), stopped: make(chan struct{})}
+		refused: make(chan jsontext.Value), wakeAck: make(chan struct{}, 1), ackFailed: make(chan struct{}), stop: make(chan struct{}), stopped: make(chan struct{})}
 	go t.sendAcks()
 	return t
 }
@@ -148,6 +167,8 @@ func (t *acpStdioTransport) ReadMessage(ctx context.Context) (jsontext.Value, er
 			return nil, io.EOF
 		case <-t.ackFailed:
 			return nil, t.ackErr
+		case msg := <-t.refused:
+			return msg, nil
 		case ev, ok := <-t.peer.Events():
 			if !ok {
 				return nil, io.EOF
@@ -162,6 +183,7 @@ func (t *acpStdioTransport) ReadMessage(ctx context.Context) (jsontext.Value, er
 				default:
 				}
 			}
+			ev.Line = mendMessage(ev.Line)
 			deliver := true
 			if t.observe != nil {
 				var err error
@@ -191,8 +213,51 @@ func (t *acpStdioTransport) WriteMessage(ctx context.Context, data jsontext.Valu
 	case <-t.ackFailed:
 		return t.ackErr
 	default:
-		return t.peer.SendRPC(data)
 	}
+	err := t.peer.SendRPC(data)
+	if errors.Is(err, corewire.ErrRPCTooLong) {
+		return t.refuse(data, err)
+	}
+	return err
+}
+
+// refuse settles a message too long to send. The SDK takes an error from
+// WriteMessage for a broken transport and ends the session, so the message
+// alone fails: a request is answered here, and a response is sent as an error.
+func (t *acpStdioTransport) refuse(data jsontext.Value, cause error) error {
+	var msg struct {
+		Method string         `json:"method"`
+		ID     jsontext.Value `json:"id"`
+	}
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return err
+	}
+	if len(msg.ID) == 0 {
+		return nil
+	}
+	type rpcError struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	reply, err := json.Marshal(struct {
+		JSONRPC string         `json:"jsonrpc"`
+		ID      jsontext.Value `json:"id"`
+		Error   rpcError       `json:"error"`
+	}{"2.0", msg.ID, rpcError{-32603, cause.Error()}})
+	if err != nil {
+		return err
+	}
+	if msg.Method == "" {
+		return t.peer.SendRPC(reply)
+	}
+	// The reader may itself be waiting for the writer.
+	go func() {
+		select {
+		case t.refused <- reply:
+		case <-t.stop:
+		}
+	}()
+	return nil
 }
 
 func (t *acpStdioTransport) Detach() error {
@@ -554,7 +619,8 @@ func (p *acpDirectProcessTransport) WaitErr() error {
 }
 
 func (p *acpDirectProcessTransport) ReadMessage(ctx context.Context) (jsontext.Value, error) {
-	return p.stdio.ReadMessage(ctx)
+	msg, err := p.stdio.ReadMessage(ctx)
+	return mendMessage(msg), err
 }
 
 func (p *acpDirectProcessTransport) WriteMessage(ctx context.Context, data jsontext.Value) error {
