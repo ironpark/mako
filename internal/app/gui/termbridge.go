@@ -38,12 +38,18 @@ func termStyleOf(p prefs, font *ggui.Font) termview.Style {
 	}
 }
 
-func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap *streamTap, wake func(), titleChanged func()) (*termConn, error) {
+func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap *streamTap, wake func(), titleChanged func(), copied func(text string)) (*termConn, error) {
 	var tapIf termview.StreamTap
 	if tap != nil {
 		tapIf = tap
 	}
-	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged)
+	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged, copied)
+}
+
+// clipboardWriter puts text a session's program copies on the clipboard,
+// from the UI thread, which post hands work to.
+func clipboardWriter(post func(func())) func(text string) {
+	return func(text string) { post(func() { ggui.CurrentClipboard().Write(text) }) }
 }
 
 func newTerminalView(conn *termConn, style func() termview.Style, autoFocus bool) *terminalView {

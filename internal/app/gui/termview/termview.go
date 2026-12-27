@@ -347,10 +347,6 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		t.autoFocus = false
 		dst.RequestFocus(t)
 	}
-	// What the program copied, as claude does a selection made in it.
-	if text, ok := t.conn.takeCopied(); ok {
-		ggui.CurrentClipboard().Write(text)
-	}
 
 	// The terminal's font, or else the default mono font; ggui resolves its
 	// italic face (from WithItalic or the platform's italic mono) when TextStyle.Italic is set, and falls back

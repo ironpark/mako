@@ -63,9 +63,11 @@ type Conn struct {
 	holdTimer *time.Timer
 	last      frameSnapshot
 	// next is output held back from the terminal: the start of the
-	// program's next screen, behind one it just finished; see feedOutput.
-	next []byte
-	join []byte // next and the output after it, fed together
+	// program's next screen, behind one it just finished; see
+	// feedOutputLocked. nextTimer feeds it where no paint comes to.
+	next      []byte
+	nextTimer *time.Timer
+	join      []byte // next and the output after it, fed together
 	// unpainted lets go of cells and clusters once no view painted the
 	// terminal for shownFor (see frame).
 	unpainted *time.Timer
@@ -132,7 +134,9 @@ type Conn struct {
 	sizer *View
 
 	progress activity.Progress // what the program says of its work
-	copied   *string           // what the program last put on the clipboard, until the view takes it
+	// copied takes text the program puts on the clipboard, nil for nowhere.
+	// It is set before read runs, and posts UI work without acquiring mu.
+	copied func(text string)
 
 	// unread is the bytes of mouse reports, the wheel's and the pointer's
 	// moves, sent since the program last printed; wheelAt is when the
@@ -150,25 +154,37 @@ type Conn struct {
 
 // Dial attaches to a session and starts reading its stream.
 // goos is the system of the session's node, "" for one not known.
-// tap, if not nil, records what it receives.
-func Dial(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap StreamTap, wake func(), titleChanged func()) (*Conn, error) {
+// tap, if not nil, records what it receives. copied takes what the program
+// puts on the clipboard, as it does so, whether or not a view shows the
+// terminal.
+func Dial(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap StreamTap, wake func(), titleChanged func(), copied func(text string)) (*Conn, error) {
 	att, err := c.AttachStream(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: info.GetNodeId(), Replay: true})
 	if err != nil {
 		return nil, err
 	}
-	t, err := New(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
+	t, err := open(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
 	if err != nil {
 		_ = att.Close()
 		return nil, err
 	}
-	t.mu.Lock()
-	t.nodeOS, t.tap = goos, tap
-	t.mu.Unlock()
+	t.nodeOS, t.tap, t.copied = goos, tap, copied
+	go t.read()
 	return t, nil
 }
 
 // New starts reading an attached link into a fresh terminal.
 func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*Conn, error) {
+	t, err := open(id, link, cols, rows, wake, titleChanged...)
+	if err != nil {
+		return nil, err
+	}
+	go t.read()
+	return t, nil
+}
+
+// open is a fresh terminal on an attached link, which read is yet to
+// follow.
+func open(id string, link SessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*Conn, error) {
 	cols, rows = max(cols, 2), max(rows, 2)
 	vt, err := gostty.New(cols, rows,
 		gostty.WithTerminalOptions(gostty.WithScrollbackMaxLines(10000)),
@@ -197,18 +213,20 @@ func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChang
 		t.titleChanged = titleChanged[0]
 	}
 	// A program that selects text itself, as claude does with the mouse,
-	// copies it with OSC 52. The request is served on the UI thread, where
-	// the clipboard is; one asking to read the clipboard is refused.
+	// copies it with OSC 52, as the daemon does what an agent's hook copies.
+	// It is handed over at once, not when the terminal is next painted: the
+	// tab may be hidden, and by the time it is shown the clipboard may hold
+	// what the user copied since. One asking to read the clipboard is
+	// refused.
 	vt.Stream().OnClipboardWriteRequest(func(req *gostty.ClipboardRequest) {
-		if text, ok := clipboardText(req); ok {
-			t.copied = &text // under mu, which feeding holds
+		if text, ok := clipboardText(req); ok && t.copied != nil {
+			t.copied(text)
 		}
 		req.Allow(false)
 	})
 	t.mu.Lock()
 	t.applyOptionsLocked(defaultTermOptions())
 	t.mu.Unlock()
-	go t.read()
 	return t, nil
 }
 
@@ -411,8 +429,10 @@ func (t *Conn) fedLocked() {
 // when it is painted, and the last screen stays up until the program
 // stops, then jumps. So output is fed through the end of the last hold it
 // ends, the parser saying where (FeedThroughHoldEnd), and what follows
-// waits, in next, for the screen to be painted or for more output,
-// whichever comes first.
+// waits, in next, for the screen to be painted, for more output or for
+// paintOverdue to pass, whichever comes first. A paint may never come, the
+// terminal's tab or its window being hidden, and what waits may be more
+// than a screen: the title, or that the work is done.
 
 // holdEnd is how a hold ends, looked for only to tell whether another
 // may end further on; the parser says where one does.
@@ -437,12 +457,29 @@ func (t *Conn) feedOutputLocked(p []byte) {
 			break
 		}
 	}
-	t.next = append(t.next, p...)
+	if len(p) > 0 {
+		t.next = append(t.next, p...)
+		if t.nextTimer == nil {
+			t.nextTimer = time.AfterFunc(paintOverdue, t.feedOverdue)
+		} else {
+			t.nextTimer.Reset(paintOverdue)
+		}
+	}
 	t.fedLocked()
 }
 
+// feedOverdue feeds what feedOutputLocked held back for a paint that did
+// not come.
+func (t *Conn) feedOverdue() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed {
+		t.feedNextLocked()
+	}
+}
+
 // feedNextLocked feeds what feedOutputLocked held back, once the screen
-// before it is painted.
+// before it is painted, or its paint overdue.
 func (t *Conn) feedNextLocked() {
 	if len(t.next) == 0 {
 		return
@@ -450,9 +487,7 @@ func (t *Conn) feedNextLocked() {
 	t.join = append(t.join[:0], t.next...)
 	t.next = t.next[:0]
 	t.feedOutputLocked(t.join)
-	if !t.held {
-		t.requestPaint() // a screen it finished; one begun shows once ended
-	}
+	t.paintOutputLocked()
 }
 
 // renderHoldLimit is how long a render hold may keep the last screen
@@ -477,6 +512,13 @@ func (t *Conn) holdLocked(held bool, now time.Time) {
 	} else {
 		t.holdTimer.Reset(renderHoldLimit)
 	}
+}
+
+// holdingLocked reports whether a render hold keeps the last screen shown.
+// One past renderHoldLimit does not: the screen shows as it is drawn, until
+// the program ends the hold.
+func (t *Conn) holdingLocked() bool {
+	return t.held && time.Since(t.heldSince) < renderHoldLimit
 }
 
 // Title notifications are independent of paint coalescing: hidden tabs may
@@ -565,18 +607,26 @@ func (t *Conn) placesNow() []viewPlace {
 // few and the views' places for them are known, so that an agent's spinner
 // turning at the foot of a terminal that fills the window, and the line it
 // writes at the top, do not have the window painted whole; else all of the
-// terminal, as requestPaint does.
+// terminal, as requestPaint does. Inside a render hold it asks for nothing,
+// as a paint would show the last screen again: the rows the hold changed
+// are asked for with the output that ends it, or all by holdTimer.
 func (t *Conn) paintOutput() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.paintOutputLocked()
+}
+
+func (t *Conn) paintOutputLocked() {
+	if t.holdingLocked() {
+		return
+	}
 	repaint, places := t.repaint.Load(), t.placesNow()
 	if !reachable(places, repaint) || t.pending.Load() && t.whole.Load() ||
 		slices.ContainsFunc(places, func(at viewPlace) bool { return at.rows.height <= 0 }) {
 		t.requestPaint()
 		return
 	}
-	t.mu.Lock()
 	runs, ok := t.changedRowsLocked()
-	runs = slices.Clone(runs)
-	t.mu.Unlock()
 	if !ok {
 		t.requestPaint()
 		return
@@ -611,10 +661,10 @@ func (t *Conn) paintOutput() {
 
 // changedRowsLocked is the runs of rows of the screen that differ from the
 // copy last painted, and false when that cannot be told by rows or they
-// are half the screen: nothing painted yet, a screen half drawn, images, a
-// scroll, the colours changed. The runs are t's, until the next call.
+// are half the screen: nothing painted yet, images, a scroll, the colours
+// changed. The runs are t's, until the next call.
 func (t *Conn) changedRowsLocked() (runs []rowRun, ok bool) {
-	if t.closed || t.held || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
+	if t.closed || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
 		return nil, false
 	}
 	if t.state.Update(t.vt.Terminal()) != nil {
@@ -817,7 +867,7 @@ func (t *Conn) Frame() (frameSnapshot, error) {
 		return frameSnapshot{}, errors.New("detached")
 	}
 	// Inside a render hold the screen is half drawn: the last one shows.
-	if t.held && t.hasFrame && !t.exited && time.Since(t.heldSince) < renderHoldLimit {
+	if t.holdingLocked() && t.hasFrame && !t.exited {
 		t.feedNextLocked()
 		return t.last, nil
 	}
@@ -1578,19 +1628,6 @@ func clipboardText(req *gostty.ClipboardRequest) (string, bool) {
 	return "", false
 }
 
-// takeCopied hands over what the program put on the clipboard since the
-// last call.
-func (t *Conn) takeCopied() (string, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.copied == nil {
-		return "", false
-	}
-	text := *t.copied
-	t.copied = nil
-	return text, true
-}
-
 // busy reports whether the program says it is at work.
 func (t *Conn) busy() bool {
 	busy, _ := t.BusyState()
@@ -1649,6 +1686,9 @@ func (t *Conn) Close() {
 	}
 	if t.holdTimer != nil {
 		t.holdTimer.Stop()
+	}
+	if t.nextTimer != nil {
+		t.nextTimer.Stop()
 	}
 	if t.unpainted != nil {
 		t.unpainted.Stop()
