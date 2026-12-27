@@ -80,7 +80,7 @@ func TestTeamRowsStackAndFold(t *testing.T) {
 		p.Teams = []agentTeam{{Name: "crew", Members: []teamMember{{Name: "Builder", Agent: "claude"}}}}
 		return p
 	})
-	sessions := []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}}
+	sessions := []*protocol.SessionInfo{{Id: "s", Name: "Coordinator", Agent: "claude", State: protocol.StateRunning}}
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		sessions = append(sessions, &protocol.SessionInfo{Id: name, Agent: "codex", Name: "agent " + name, State: protocol.StateRunning, ParentSessionId: "s"})
 	}
@@ -92,6 +92,10 @@ func TestTeamRowsStackAndFold(t *testing.T) {
 	b, okB := p.Semantics().Find(ggui.RoleButton, "agent b")
 	if !okA || !okB {
 		t.Fatalf("no rows:\n%s", p.Semantics().String())
+	}
+	main, ok := p.Semantics().Find(ggui.RoleText, "Coordinator")
+	if !ok || main.Rect.Origin.Y+main.Rect.Size.H >= a.Rect.Origin.Y {
+		t.Fatalf("main agent must appear above the team: %s", p.Semantics().String())
 	}
 	if a.Rect.Origin.Y+a.Rect.Size.H > b.Rect.Origin.Y || a.Rect.Origin.X != b.Rect.Origin.X || a.Rect.Size.W < 500 {
 		t.Fatalf("rows at %v and %v, want stacked full-width rows", a.Rect, b.Rect)
@@ -107,6 +111,9 @@ func TestTeamRowsStackAndFold(t *testing.T) {
 		}
 		p.Click(toggle.Rect.Center())
 		p.Frame()
+		if _, visible := p.Semantics().Find(ggui.RoleText, "Coordinator"); !visible {
+			t.Fatalf("main agent missing after %s", label)
+		}
 		if _, shown := p.Semantics().Find(ggui.RoleButton, "agent a"); shown != (label == T("Expand team")) {
 			t.Fatalf("wrong visibility after %s: %s", label, p.Semantics().String())
 		}

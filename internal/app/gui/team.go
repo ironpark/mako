@@ -58,14 +58,16 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 			head := widget.Row(ui.Tooltip(toggle, label), widget.Spacer(), sonarButton(m, id, state),
 				teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
 			).Gap(8).Align(widget.AlignCenter)
-			parts := []ggui.Widget{head}
+			mainUsage := ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() })
+			parts := []ggui.Widget{head, teamFace(m, id, id, mainUsage)}
 			if !folded {
 				rows := make([]ggui.Widget, len(ids))
 				for i, kid := range ids {
 					rows[i] = teamRow(m, id, kid)
 				}
 				list := widget.Column(rows...).Gap(2).Stretch()
-				parts = append(parts, widget.Box(widget.HugY(skin.Scroll(list))).MaxHeight(154))
+				divider := widget.Column(hline(), hline()).Gap(2).Stretch()
+				parts = append(parts, widget.Box(divider).Pad(2, 6), widget.Box(widget.HugY(skin.Scroll(list))).MaxHeight(154))
 			}
 			return widget.Box(widget.Column(parts...).Gap(3).Stretch()).Pad(4).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(13).Clip()
 		})
@@ -78,15 +80,24 @@ func teamRow(m *model, parent, kid string) ggui.Widget {
 		m.loadUsage(kid, usage)
 		return m.every(10*time.Second, func() { m.loadUsage(kid, usage) })
 	})
+	face := teamFace(m, parent, kid, usage.usage)
+	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
+	button := ui.ButtonWith(face, func(ggui.UI) { m.openThread(parent, kid) }).
+		Ghost().Pad(0).Radius(9).Name(label)
+	return ui.Tooltip(button, T("Open its thread"))
+}
+
+// The main agent already owns this chat. Only its children open side threads.
+func teamFace(m *model, parent, id string, usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 	live := ggui.Derived(func(read ggui.Read) bool {
-		s, _ := m.session(kid)
+		s, _ := m.session(id)
 		return s.GetState() == protocol.StateRunning && (s.GetStatus() == protocol.AgentWorking || s.GetStatus() == protocol.AgentCompacting)
 	})
 	body := ggui.Reactive(func() ggui.Widget {
-		s, _ := m.session(kid)
-		u := signal.Get(usage.usage)
+		s, _ := m.session(id)
+		u := signal.Get(usage)
 		head := []ggui.Widget{
-			widget.Shrinkable(widget.Text(sessionTitle(s, m.sessions.titles()[kid])).Size(12.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
+			widget.Shrinkable(widget.Text(sessionTitle(s, m.sessions.titles()[id])).Size(12.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 			widget.Spacer(),
 		}
 
@@ -100,9 +111,12 @@ func teamRow(m *model, parent, kid string) ggui.Widget {
 				Pad(0, 6).Radius(5).Border(1, skin.DotWaiting.Alpha(.45)))
 		}
 		status := statusLabel(s)
+		if id == parent {
+			status = T("Main agent") + " · " + status
+		}
 		if signal.Get(ggui.Map(m.Prefs, func(p prefs) bool { return p.AgentProgress })) {
 			m.sessions.minute()
-			if left := jobLeft(s, m.sessions.jobWorked(kid), ggui.ClockTime()); left != "" {
+			if left := jobLeft(s, m.sessions.jobWorked(id), ggui.ClockTime()); left != "" {
 				status += " · " + left
 			}
 		}
@@ -111,13 +125,10 @@ func teamRow(m *model, parent, kid string) ggui.Widget {
 			widget.Text(status).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
 		row := widget.Row(agentBadged(m, s, 34, 15, "team:"+parent), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
-		return rowProgress(m, kid, widget.Box(row).Pad(5, 10, 5, 5))
+		return rowProgress(m, id, widget.Box(row).Pad(5, 10, 5, 5))
 	})
 	face := widget.Box(body).Radius(9).Clip()
-	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
-	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: 9}), func(ggui.UI) { m.openThread(parent, kid) }).
-		Ghost().Pad(0).Radius(9).Name(label)
-	return ui.Tooltip(button, T("Open its thread"))
+	return surface.Widget(&dockFrame{child: face, working: live, radius: 9})
 }
 
 // agentBadged is session s's avatar on a tile of size rounded by radius,

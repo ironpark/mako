@@ -2929,6 +2929,7 @@ var catalogKo = gguii18n.Catalog{
 		"Plan":                                 "계획",
 		"Open its session":                     "세션 열기",
 		"Needs you %d":                         "내 차례 %d",
+		"Main agent":                           "메인 에이전트",
 		"Expand team":                          "팀 펼치기",
 		"Collapse team":                        "팀 접기",
 		"Context %d%% · %s":                    "컨텍스트 %d%% · %s",
