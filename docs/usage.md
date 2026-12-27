@@ -501,8 +501,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   conversations of all your sessions, in every space. The number beside a chat
   is how many of its messages have it; the latest 50 can be listed. Click a
   message, or pick one with the arrows and press Enter, to go to it in its
-  chat. Escape, Cancel or a swipe up over the field or the header above it
-  puts the search away. In a terminal Ctrl+Shift+K stays the program's. It is
+  chat. Escape, Cancel or a swipe up over the header, the field or the
+  pages under it puts the search away. In a terminal Ctrl+Shift+K stays the program's. It is
   in the main window only. Change the key in **Settings ▸ Shortcuts**.
 - **Move between spaces with the wheel.** On macOS, hold ⌘ and turn the mouse
   wheel, or scroll with two fingers, anywhere in the main window: down or
