@@ -565,7 +565,7 @@ func (d *metaPromptCodeHighlighter) colors(text string, pal skin.Palette) ([]sty
 	d.mu.Unlock()
 
 	p := &d.painted
-	if p.rev != rev || p.src != src || p.pal != pal.Name || p.out == nil {
+	if p.rev != rev || p.src != src || p.pal != pal.Name || p.out == nil || text == src && p.text != src {
 		p.out = colorLayers(layers, pal)
 		p.src, p.text, p.pal, p.rev = src, src, pal.Name, rev
 	}

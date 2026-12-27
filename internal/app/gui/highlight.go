@@ -418,7 +418,9 @@ func (d *docSyntax) colors(text string, pal skin.Palette) []styleSpan {
 	src, layers := d.src, d.layers
 	d.mu.Unlock()
 	p := &d.painted
-	if p.src != src || p.pal != pal.Name || p.out == nil {
+	// Text that is back to the one parsed takes its colours whole again,
+	// not what moving them there and back left of them.
+	if p.src != src || p.pal != pal.Name || p.out == nil || text == src && p.text != src {
 		p.out = colorLayers(layers, pal)
 		p.src, p.text, p.pal = src, src, pal.Name
 	}
@@ -542,19 +544,26 @@ func pointAt(s string, i int) syntax.Point {
 	return syntax.Point{Row: row, Column: col}
 }
 
-// shiftSpans moves spans along with an edit: those after it by its
-// length, those across it cut to its start, those inside it dropped.
+// shiftSpans moves spans along with an edit: what is after it moves by its
+// length and what it replaced is dropped. A span with text on both sides of
+// it, as a comment typed into, takes in what was put there.
 func shiftSpans(spans []styleSpan, e syntax.InputEdit) []styleSpan {
 	delta := e.NewEndByte - e.OldEndByte
 	out := make([]styleSpan, 0, len(spans))
 	for _, s := range spans {
+		before, after := s.Start < e.StartByte, s.End > e.OldEndByte
 		switch {
 		case s.End <= e.StartByte:
 		case s.Start >= e.OldEndByte:
 			s.Start += delta
 			s.End += delta
-		case s.Start < e.StartByte:
+		case before && after:
+			s.End += delta
+		case before:
 			s.End = e.StartByte
+		case after:
+			s.Start = e.NewEndByte
+			s.End += delta
 		default:
 			continue
 		}

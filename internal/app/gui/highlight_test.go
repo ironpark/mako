@@ -275,3 +275,105 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 		t.Fatal("unexpected doc state")
 	}
 }
+
+// awaitIdle waits until d has nothing left to parse.
+func awaitIdle(t *testing.T, d *docSyntax) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		d.mu.Lock()
+		running := d.running
+		d.mu.Unlock()
+		if !running {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still parsing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestTypingInAStringKeepsItsColour(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	l, _ := h.languageFor("/p/main.go", "")
+	d := &docSyntax{h: h, lang: l, wake: func() {}}
+	text := "package x\n\nvar s = \"a long string literal\"\n"
+	d.colors(text, skin.Dark)
+	awaitIdle(t, d)
+	str := captureColor("string", skin.Dark)
+	if c := colorAt(d.colors(text, skin.Dark), text, "literal"); c != str {
+		t.Fatalf("the string is coloured %v", c)
+	}
+
+	// The worker waits for the runtime, so what shows is the colours moved.
+	h.rtMu.Lock()
+	h.mu.Lock()
+	h.loaded = map[string]*loadedLanguage{}
+	h.mu.Unlock()
+	typed := strings.Replace(text, "long", "very long", 1)
+	spans := d.colors(typed, skin.Dark)
+	for _, sub := range []string{"a very", "very", "literal"} {
+		if c := colorAt(spans, typed, sub); c != str {
+			t.Errorf("typed into, %q of the string is coloured %v", sub, c)
+		}
+	}
+	// Cut out and put back before any of it is parsed, it has its colours.
+	d.colors(strings.Replace(text, "a long string literal", "", 1), skin.Dark)
+	back := d.colors(text, skin.Dark)
+	h.rtMu.Unlock()
+	if c := colorAt(back, text, "literal"); c != str {
+		t.Errorf("undone, the string is coloured %v", c)
+	}
+	awaitIdle(t, d)
+	if c := colorAt(d.colors(text, skin.Dark), text, "literal"); c != str {
+		t.Errorf("undone and parsed, the string is coloured %v", c)
+	}
+}
+
+// Moved with an edit, every byte outside it keeps its colour, and the spans
+// stay in order and apart.
+func FuzzShiftSpans(f *testing.F) {
+	f.Add("aabbb  cc", "aabb  cc")
+	f.Add("aaaa", "aaxaa")
+	f.Add("aabbcc", "aaxxcc")
+	f.Add("a한한b", "a한글한b")
+	f.Fuzz(func(t *testing.T, a, b string) {
+		// Each run of a letter is a span, coloured by it.
+		var spans []styleSpan
+		for i := 0; i < len(a); i++ {
+			if a[i] == ' ' {
+				continue
+			}
+			if n := len(spans); n > 0 && spans[n-1].End == i && a[i-1] == a[i] {
+				spans[n-1].End++
+				continue
+			}
+			spans = append(spans, styleSpan{Start: i, End: i + 1, Color: color.Gray{Y: a[i]}})
+		}
+		e := editBetween(a, b)
+		got := make([]color.Color, len(b))
+		at := 0
+		for _, s := range shiftSpans(spans, e) {
+			if s.Start < at || s.End <= s.Start || s.End > len(b) {
+				t.Fatalf("%q to %q: a span %d..%d after %d", a, b, s.Start, s.End, at)
+			}
+			for at = s.Start; at < s.End; at++ {
+				got[at] = s.Color
+			}
+		}
+		for i := range len(b) {
+			if i >= e.StartByte && i < e.NewEndByte {
+				continue
+			}
+			var want color.Color
+			if b[i] != ' ' {
+				want = color.Gray{Y: b[i]}
+			}
+			if got[i] != want {
+				t.Fatalf("%q to %q: byte %d is %v, want %v", a, b, i, got[i], want)
+			}
+		}
+	})
+}
