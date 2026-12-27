@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -272,7 +273,7 @@ func TestACPTipForkStaleConversationAndCopyFailure(t *testing.T) {
 	waitForChatReply(t, d, fork1.GetId(), "Hello from ACP v2: first turn")
 	_ = d.closeSession(fork1.GetId())
 
-	// Add second turn (N>1) and verify copyACPTranscriptBody failure propagates cleanly.
+	// Add second turn (N>1) and verify that a missing transcript fails the fork cleanly.
 	if err := d.sendToSession(t.Context(), s, "second turn", []byte{'\r'}); err != nil {
 		t.Fatalf("send turn 2: %v", err)
 	}
@@ -299,20 +300,34 @@ func TestACPTipForkStaleConversationAndCopyFailure(t *testing.T) {
 		t.Fatalf("expected fork_tip missing expected_conversation_id rejection, got %v", err)
 	}
 
-	// Malformed transcript JSONL line must fail copyACPTranscriptBody instead of silently skipping.
-	badSrc := filepath.Join(dir, "malformed.acp.jsonl")
-	if err := os.WriteFile(badSrc, []byte("{not-json}\n"), 0o600); err != nil {
+	// A line cut short, as the daemon leaves when it stops while it writes, and
+	// a record of any length do not keep the conversation from being forked.
+	long := strings.Repeat("long ", 1<<20)
+	damaged := filepath.Join(dir, "damaged.acp.jsonl")
+	body := `{"mako_acp":1,"type":"header","id":"x"}` + "\n" +
+		`{"type":"user","id":"u1","text":"before"}` + "\n" +
+		`{"type":"assistant","id":"a1","te{"type":"user","id":"u2","text":"joined"}` + "\n" +
+		`{"type":"assistant","id":"a2","text":"` + long + `"}` + "\n"
+	if err := os.WriteFile(damaged, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b.SetTranscriptPath(badSrc)
-	_, err = d.rewindSession(t.Context(), &protocol.RewindSession{
+	b.SetTranscriptPath(damaged)
+	fork2, err := d.rewindSession(t.Context(), &protocol.RewindSession{
 		SessionId:              s.ID(),
 		ForkTip:                true,
 		ExpectedConversationId: s.Info().GetConversationId(),
 	})
 	b.SetTranscriptPath(origSrc)
-	if err == nil || !strings.Contains(err.Error(), "copy transcript") || !strings.Contains(err.Error(), "malformed") {
-		t.Fatalf("expected copy transcript malformed error, got %v", err)
+	if err != nil {
+		t.Fatalf("fork of a damaged transcript: %v", err)
+	}
+	defer func() { _ = d.closeSession(fork2.GetId()) }()
+	copied, err := os.ReadFile(d.acpBridge(fork2.GetId()).TranscriptPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(copied, []byte(`"before"`)) || !bytes.Contains(copied, []byte(long)) || bytes.Contains(copied, []byte("joined")) {
+		t.Fatalf("copied transcript of %d bytes: %.300s", len(copied), copied)
 	}
 }
 

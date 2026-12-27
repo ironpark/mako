@@ -1,7 +1,9 @@
 package acp
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -101,6 +103,71 @@ func TestWriterAndTranscriptDecode(t *testing.T) {
 	subs := scan.Read(path, msgs)
 	if len(subs) != 1 || subs[0].GetId() != "sub-1" || !subs[0].GetRunning() || subs[0].GetToolCalls() != 2 {
 		t.Fatalf("unexpected subagents: %+v", subs)
+	}
+}
+
+// The daemon may stop at any byte of a record it writes. Only that record is
+// lost: neither what is before it nor what the next daemon writes.
+func TestWriterGoesOnAfterATornRecord(t *testing.T) {
+	open := func(path string) *Writer {
+		w, err := OpenWriter(path, "conv", "native", "/work", "copilot", "v2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	path := LogPath(t.TempDir(), "conv")
+	w := open(path)
+	size := func() int {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int(fi.Size())
+	}
+	for _, text := range []string{"one", "two"} {
+		if err := w.Append(Record{Type: "user", ID: text, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := bytes.LastIndexByte(whole[:len(whole)-1], '\n') + 1
+	for cut := second; cut <= len(whole); cut++ {
+		if err := os.WriteFile(path, whole[:cut], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w := open(path)
+		if size() != cut {
+			t.Fatalf("cut at %d: opening left %d bytes", cut, size())
+		}
+		for _, text := range []string{"three", "four"} {
+			if err := w.Append(Record{Type: "user", ID: text, Text: text}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = w.Close()
+		want := []string{"one", "two", "three", "four"}
+		if cut < len(whole)-1 { // all but the newline is a record still
+			want = []string{"one", "three", "four"}
+		}
+		lines, err := osReadLines(t, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		dec := Default().NewDecoder()
+		for _, line := range lines {
+			for _, m := range dec.Line(line) {
+				got = append(got, m.GetText())
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("cut at %d of %d: read back %q, want %q", cut, len(whole), got, want)
+		}
 	}
 }
 
