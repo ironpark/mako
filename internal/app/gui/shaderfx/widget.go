@@ -49,6 +49,7 @@ type shaderView struct {
 
 	epoch      time.Time
 	lastTime   time.Time
+	held       bool // the last frame's motion was paused
 	frameIndex uint32
 	repaired   bool
 	// prevFrame retains the previous frame's rendered output ONLY while an
@@ -122,6 +123,13 @@ func (s *shaderView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(s.child, r)
 		return
 	}
+	// Endless motion rests where the window rests its own, as unfocused. What
+	// a pass keeps of the frame before would then stay as it was, half faded,
+	// so none is kept.
+	held := wantsAnim && ggui.DecorativePaused()
+	if held {
+		wantsPrev = false
+	}
 	if !wantsPrev {
 		s.releasePrev()
 	}
@@ -134,25 +142,32 @@ func (s *shaderView) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 
 	// Read ggui.Now() only when a pass genuinely animates (time-animated with
-	// motion allowed, or a cursor effect still within its declared duration);
-	// otherwise read FrameTime() so static shaders consume zero idle frames.
+	// motion allowed and not held, or a cursor effect still within its declared
+	// duration); otherwise read FrameTime() so static shaders consume zero idle frames.
 	now := ggui.FrameTime()
 	cursorAnim := wantsCursor && !reduced && csnap.AnimatingFor(now, maxCursorDur+60*time.Millisecond)
-	if (wantsAnim && !reduced) || cursorAnim {
+	if (wantsAnim && !reduced && !held) || cursorAnim {
 		now = ggui.Now()
 	}
 	if s.epoch.IsZero() {
 		s.epoch = now
 	}
+	// The time since a held frame is not the shader's: moving the epoch past
+	// it goes on from where the motion stopped, and keeps a cursor's age.
+	if s.held {
+		s.epoch = s.epoch.Add(now.Sub(s.lastTime))
+	}
 	elapsed := float32(max(now.Sub(s.epoch).Seconds(), 0))
 	dt := float32(0)
-	if !s.lastTime.IsZero() {
+	if !s.lastTime.IsZero() && !s.held {
 		if d := now.Sub(s.lastTime).Seconds(); d > 0 && d < 1 {
 			dt = float32(d)
 		}
 	}
-	s.lastTime = now
-	s.frameIndex++
+	s.lastTime, s.held = now, held
+	if !held {
+		s.frameIndex++
+	}
 
 	dst.Draws(r, 0)
 
