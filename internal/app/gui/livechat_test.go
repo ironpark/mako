@@ -2,6 +2,7 @@ package gui
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -166,5 +167,41 @@ func TestLiveActivitySplittingAndCard(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the dock is missing %q:\n%s", want, page)
 		}
+	}
+}
+
+// Views of one chat, as in two windows, follow its conversation once, and
+// one of them let go leaves what streams showing in the other.
+func TestViewsOfAChatShareItsStream(t *testing.T) {
+	var watches atomic.Int32
+	m, run := answeredModel(t, func(a asked) {
+		if a.GetWatchChat() != nil {
+			watches.Add(1)
+			a.reply(protocol.TypeChatLive, &protocol.ChatLive{Blocks: []*protocol.LiveBlock{
+				{Kind: "text", Text: "half a reply"}, {Kind: protocol.LiveKindSuggestion, Text: "run the tests"},
+			}})
+		}
+	})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning}})
+	state := m.chatState("s")
+	read := func(func()) {}
+	first := m.followChat("s", "", state, read)
+	second := m.followChat("s", "", state, read)
+	shows := func() bool {
+		return len(signal.Peek(state.live)) == 1 && signal.Peek(state.suggestion) == "run the tests" && state.follow.on
+	}
+	run("the reply streaming", shows)
+
+	first()
+	first() // let go once, however often it is called
+	if !shows() {
+		t.Fatal("a view let go took the reply streaming from the one still showing")
+	}
+	if n := watches.Load(); n != 1 {
+		t.Fatalf("the conversation is watched %d times, want once", n)
+	}
+	second()
+	if len(signal.Peek(state.live)) != 0 || signal.Peek(state.suggestion) != "" || state.follow.on {
+		t.Fatal("the last view let go left the reply streaming")
 	}
 }

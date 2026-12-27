@@ -471,7 +471,7 @@ func TestChatsInNoProjectAreOneGroupThroughALink(t *testing.T) {
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sLink, sReal, app})
 	m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentSort = agentGroupFolder, agentSortName })
 	l := m.listAgents(newSidebarState(m), 0, agentView{Group: agentGroupFolder, Sort: agentSortName})
-	if len(l.groups) != 2 || !l.loose(l.groups[0]) || len(l.groups[0].Sessions) != 2 || l.loose(l.groups[1]) {
+	if len(l.groups) != 2 || !l.loose(l.groups[0]) || len(l.groups[0].IDs) != 2 || l.loose(l.groups[1]) {
 		t.Fatalf("grouped as %+v", l.groups)
 	}
 

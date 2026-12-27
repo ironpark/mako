@@ -1,10 +1,19 @@
 package gui
 
 import (
+	"fmt"
+	"maps"
+	"math/rand/v2"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -16,10 +25,7 @@ func listed(l agentList) [][]string {
 	var out [][]string
 	for _, g := range l.groups {
 		ids := []string{pick(g.Pinned, "pinned", g.Key)}
-		for _, s := range g.Sessions {
-			ids = append(ids, s.GetId())
-		}
-		out = append(out, ids)
+		out = append(out, append(ids, g.IDs...))
 	}
 	return out
 }
@@ -160,5 +166,257 @@ func TestAgentMetaDropsIDThenMachineWhenNarrow(t *testing.T) {
 			}
 		}
 		p.Close()
+	}
+}
+
+// agentsProbe is the main window's agents list of m, alone.
+func agentsProbe(m *model) *ggui.Probe {
+	return ggui.ProbeBuilder(func() ggui.Widget { return m.themed(agentsPanel(m, newSidebarState(m), 0)) }, ggui.Sz(340, 900))
+}
+
+// Each row of the agents list follows its own agent, and the list what moves
+// its rows. Whatever changes, in whatever order, the list on show looks as one
+// built anew would.
+func TestAgentRowsShowWhatAListBuiltAnewWould(t *testing.T) {
+	useEnglish(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	for seed := range uint64(6) {
+		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 14))
+			m := newShortcutsTestModel(t)
+			signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "en"; return p })
+			signal.Set(m.sessions.Minute, now)
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Name: "here", Revision: protocol.Revision}})
+			signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "n1", Name: "here", Source: "self"}, {Id: "n2", Name: "there"}})
+			spawned := 0
+			spawn := func() *protocol.SessionInfo {
+				spawned++
+				return &protocol.SessionInfo{Id: fmt.Sprintf("s%07d", spawned), NodeId: "n1", Agent: "claude", Project: "/w/a", State: protocol.StateRunning}
+			}
+			var first []*protocol.SessionInfo
+			for range 6 {
+				first = append(first, spawn())
+			}
+			signal.Set(m.sessions.Sessions, first)
+			of := func(words ...string) string { return words[r.IntN(len(words))] }
+			edit := func(fn func(s *protocol.SessionInfo)) {
+				next := slices.Clone(signal.Peek(m.sessions.Sessions))
+				if len(next) == 0 {
+					return
+				}
+				i := r.IntN(len(next))
+				next[i] = proto.CloneOf(next[i])
+				fn(next[i])
+				signal.Set(m.sessions.Sessions, next)
+			}
+			someone := func() string {
+				if list := signal.Peek(m.sessions.Sessions); len(list) > 0 {
+					return list[r.IntN(len(list))].GetId()
+				}
+				return ""
+			}
+			changes := map[string]func(){
+				"status": func() {
+					edit(func(s *protocol.SessionInfo) {
+						s.Status = of("", protocol.AgentIdle, protocol.AgentWorking, protocol.AgentWaiting, protocol.AgentDone, protocol.AgentError)
+					})
+				},
+				"name":   func() { edit(func(s *protocol.SessionInfo) { s.Name = of("", "ant", "bee", "cow") }) },
+				"branch": func() { edit(func(s *protocol.SessionInfo) { s.Branch = of("", "main", "fix") }) },
+				"agent":  func() { edit(func(s *protocol.SessionInfo) { s.Agent = of("claude", "codex", "shell") }) },
+				"folder": func() { edit(func(s *protocol.SessionInfo) { s.Project = of("/w/a", "/w/b", "/w/c") }) },
+				"node":   func() { edit(func(s *protocol.SessionInfo) { s.NodeId = of("n1", "n2") }) },
+				"ended": func() {
+					edit(func(s *protocol.SessionInfo) { s.State = of(protocol.StateRunning, protocol.StateExited) })
+				},
+				"approval": func() {
+					edit(func(s *protocol.SessionInfo) {
+						s.Approval = pick(r.IntN(2) == 0, nil, &protocol.Approval{Id: "a", Tool: "Bash"})
+					})
+				},
+				"tasks": func() {
+					edit(func(s *protocol.SessionInfo) {
+						s.Tasks = pick(r.IntN(2) == 0, nil, []*protocol.BackgroundTask{{Id: "t", Command: "make", Running: true}})
+					})
+				},
+				"job": func() {
+					edit(func(s *protocol.SessionInfo) {
+						s.JobProgress = &protocol.JobProgress{Done: 1, Total: uint32(1 + r.IntN(4)), At: protocol.Time(now), LeftMs: int64(r.IntN(3)) * 600_000}
+					})
+				},
+				"opened": func() {
+					signal.Set(m.sessions.Sessions, append(slices.Clone(signal.Peek(m.sessions.Sessions)), spawn()))
+				},
+				"gone": func() {
+					id := someone()
+					signal.Set(m.sessions.Sessions, slices.DeleteFunc(slices.Clone(signal.Peek(m.sessions.Sessions)), func(s *protocol.SessionInfo) bool { return s.GetId() == id }))
+				},
+				"title": func() {
+					titles := maps.Clone(signal.Peek(m.sessions.Titles))
+					titles[someone()] = of("reading", "writing")
+					signal.Set(m.sessions.Titles, titles)
+				},
+				"printed": func() {
+					printed := maps.Clone(signal.Peek(m.sessions.Printed))
+					printed[someone()] = now.Add(-time.Duration(r.IntN(9)) * time.Minute)
+					signal.Set(m.sessions.Printed, printed)
+				},
+				"unread": func() {
+					unread := maps.Clone(signal.Peek(m.sessions.Unread))
+					id := someone()
+					unread[id] = !unread[id]
+					m.sessions.setUnread(unread)
+				},
+				"pin": func() { m.togglePin(someone()) },
+				"node name": func() {
+					signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "n1", Name: "here", Source: "self"}, {Id: "n2", Name: of("there", "yonder"), Os: of("", "linux")}})
+				},
+				"this machine": func() {
+					signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: of("n1", "n2"), Revision: protocol.Revision}})
+				},
+				"shown": func() { m.selectSession(someone()) },
+				"view": func() {
+					m.setAgentView(func(p *prefs) {
+						p.AgentGroup, p.AgentSort = agentGroups[r.IntN(len(agentGroups))], agentSorts[r.IntN(len(agentSorts))]
+						p.AgentCompact = r.IntN(2) == 0
+						p.AgentFilter = agentFilters[r.IntN(len(agentFilters))]
+					})
+				},
+				"order": func() { m.arrangeAgents([]string{someone()}) },
+				"scope": func() { m.setScope(scopeKey{Section: of("", dirKey("n1", "/w/a"), dirKey("n1", "/w/b"))}) },
+				"rename": func() {
+					if id := someone(); r.IntN(2) == 0 && id != "" {
+						m.askRenameIn("", id)
+					} else {
+						signal.Set(m.overlays.Renaming, renameAsk{})
+					}
+				},
+			}
+			names := slices.Sorted(maps.Keys(changes))
+			p := agentsProbe(m)
+			defer p.Close()
+			p.Frame()
+			var done []string
+			for range 60 {
+				name := names[r.IntN(len(names))]
+				done = append(done, name)
+				changes[name]()
+				p.Settle(time.Second)
+				anew := agentsProbe(m)
+				anew.Settle(time.Second)
+				got, want := paintedBy(p), paintedBy(anew)
+				anew.Close()
+				for i := range max(len(got), len(want)) {
+					if i >= len(got) || i >= len(want) || got[i] != want[i] {
+						from := max(i-3, 0)
+						t.Fatalf("after %q the list paints\n%s\nand one built anew\n%s", done,
+							strings.Join(got[min(from, len(got)):min(i+3, len(got))], "\n"), strings.Join(want[min(from, len(want)):min(i+3, len(want))], "\n"))
+					}
+				}
+			}
+		})
+	}
+}
+
+// paintedBy is what p paints: every widget, where, with its text and colors.
+func paintedBy(p *ggui.Probe) []string {
+	var painted []string
+	p.OnInspect(func(f *inspect.Frame) {
+		painted = nil
+		f.DescribeAll()
+		for i, n := range f.Nodes {
+			if n.Name == "Component" {
+				continue // which tells how often it was rebuilt
+			}
+			painted = append(painted, fmt.Sprintf("%s %q %.1f %v", n.Name, n.Label, n.Rect, f.Source.Fields(i)))
+		}
+	})
+	p.Frame()
+	p.OnInspect(func(*inspect.Frame) {})
+	return painted
+}
+
+// The list is built anew for what its headings and drops go by, a session's
+// folder and repository, and not for what its row follows.
+func TestAgentListChangesWithWhereItsAgentsAre(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	st := newSidebarState(m)
+	at := func(edit func(*protocol.SessionInfo)) agentList {
+		s := &protocol.SessionInfo{Id: "a", NodeId: "n1", Agent: "claude", Project: "/w/a", Repo: "/w/a", State: protocol.StateRunning}
+		edit(s)
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
+		return signal.Untrack(func() agentList { return m.listAgents(st, 0, agentView{Group: agentGroupNone}) })
+	}
+	before := at(func(*protocol.SessionInfo) {})
+	for name, c := range map[string]struct {
+		edit func(*protocol.SessionInfo)
+		same bool
+	}{
+		"status":  {func(s *protocol.SessionInfo) { s.Status = protocol.AgentWorking }, true},
+		"name":    {func(s *protocol.SessionInfo) { s.Name = "ant" }, true},
+		"branch":  {func(s *protocol.SessionInfo) { s.Branch = "fix" }, true},
+		"machine": {func(s *protocol.SessionInfo) { s.NodeId = "n2" }, false},
+		"folder":  {func(s *protocol.SessionInfo) { s.Project = "/w/b" }, false},
+		"clone":   {func(s *protocol.SessionInfo) { s.Repo = "/w" }, false},
+		"owner":   {func(s *protocol.SessionInfo) { s.Owner = "github.com/ant" }, false},
+		"remote":  {func(s *protocol.SessionInfo) { s.Remote = "github.com/ant/a" }, false},
+	} {
+		if got := before.sameRows(at(c.edit)); got != c.same {
+			t.Errorf("with another %s the list is the same: %v, want %v", name, got, c.same)
+		}
+	}
+}
+
+// An agent's status is one row's to show: what a change of it costs grows
+// little with how many agents are listed.
+func TestAStatusRebuildsOneAgentRow(t *testing.T) {
+	cost := func(n int) float64 {
+		m := newShortcutsTestModel(t)
+		working := slices.Repeat([]*protocol.SessionInfo{nil}, n)
+		for i := range working {
+			working[i] = &protocol.SessionInfo{Id: fmt.Sprintf("s%07d", i), NodeId: "n1", Agent: "claude", Project: fmt.Sprintf("/w/p%d", i%5), State: protocol.StateRunning, Status: protocol.AgentWorking}
+		}
+		idle := slices.Clone(working)
+		idle[0] = proto.CloneOf(working[0])
+		idle[0].Status = protocol.AgentIdle
+		signal.Set(m.sessions.Sessions, working)
+		p := agentsProbe(m)
+		defer p.Close()
+		p.Frame()
+		i := 0
+		return testing.AllocsPerRun(10, func() {
+			i++
+			signal.Set(m.sessions.Sessions, pick(i%2 == 0, working, idle))
+			p.Frame()
+		})
+	}
+	if few, many := cost(20), cost(200); many > 4*few {
+		t.Fatalf("a status change allocates %.0f times with 20 agents listed and %.0f with 200", few, many)
+	}
+}
+
+func BenchmarkAgentStatusChange(b *testing.B) {
+	for _, n := range []int{10, 50, 200, 500} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			b.Setenv("MAKO_HOME", b.TempDir())
+			m := newModel(config.Default(), "")
+			working := make([]*protocol.SessionInfo, n)
+			for i := range working {
+				working[i] = &protocol.SessionInfo{Id: fmt.Sprintf("s%07d", i), NodeId: "n1", Agent: "claude", Project: fmt.Sprintf("/w/p%d", i%20), State: protocol.StateRunning, Status: protocol.AgentWorking}
+			}
+			idle := slices.Clone(working)
+			idle[0] = proto.CloneOf(working[0])
+			idle[0].Status = protocol.AgentIdle
+			signal.Set(m.sessions.Sessions, working)
+			p := agentsProbe(m)
+			defer p.Close()
+			p.Frame()
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				signal.Set(m.sessions.Sessions, pick(i%2 == 0, idle, working))
+				p.Frame()
+			}
+		})
 	}
 }

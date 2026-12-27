@@ -33,7 +33,8 @@ type sessionViewState struct {
 	Conn     *ggui.StateValue[connState]
 	Nodes    *ggui.StateValue[[]*protocol.Node]
 	Sessions *ggui.StateValue[[]*protocol.SessionInfo]
-	Agents   *ggui.StateValue[[]string] // what this node can launch, as agent:profile targets
+	byID     *ggui.DerivedValue[map[string]*protocol.SessionInfo] // Sessions by ID; see follow
+	Agents   *ggui.StateValue[[]string]                           // what this node can launch, as agent:profile targets
 
 	// Attachment, in-place resume, titles, unread attention, notices, and times.
 	Attached *ggui.StateValue[[]string]        // tabs whose terminal is connected
@@ -112,11 +113,19 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 	if cfg != nil {
 		targets = agentspec.Targets(cfg.Agents)
 	}
+	sessions := ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal)
 	return &sessionViewState{
-		Moves:           ggui.State(map[string]*folderMove{}).WithEqual(func(a, b map[string]*folderMove) bool { return false }),
-		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
-		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
-		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
+		Moves:    ggui.State(map[string]*folderMove{}).WithEqual(func(a, b map[string]*folderMove) bool { return false }),
+		Conn:     ggui.State(connState{}).WithEqual(deepEqual),
+		Nodes:    ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
+		Sessions: sessions,
+		byID: ggui.Map(sessions, func(list []*protocol.SessionInfo) map[string]*protocol.SessionInfo {
+			known := make(map[string]*protocol.SessionInfo, len(list))
+			for _, info := range list {
+				known[info.GetId()] = info
+			}
+			return known
+		}).WithEqual(maps.Equal),
 		killing:         map[string]*killing{},
 		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
 		Agents:          ggui.State(targets).WithEqual(slices.Equal),
@@ -266,6 +275,13 @@ func (s *sessionViewState) find(id string) (*protocol.SessionInfo, bool) {
 		}
 	}
 	return &protocol.SessionInfo{}, false
+}
+
+// follow is session id as the listing has it, nil while it has none, for a
+// view of one session among many: it changes with that session alone.
+func (s *sessionViewState) follow(id string) ggui.Readable[*protocol.SessionInfo] {
+	return ggui.Map(s.byID, func(known map[string]*protocol.SessionInfo) *protocol.SessionInfo { return known[id] }).
+		WithEqual(protocol.Same[*protocol.SessionInfo])
 }
 
 // isLive reports whether session id is known and has not exited.

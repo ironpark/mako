@@ -244,15 +244,21 @@ func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64, 
 	if agent == "" || agent == "shell" {
 		return fallback()
 	}
-	unread := ggui.Map(m.sessions.Unread, func(u map[string]bool) bool { return u[id] })
+	// A terminal here says it is at work by no signal, so it is asked again
+	// as any session or title changes, and the avatar redrawn if it differs.
+	state := ggui.Derived(func(ggui.Read) botavatar.State {
+		m.sessions.list()
+		m.sessions.titles()
+		m.sessions.unread()
+		return m.sessionAvatarState(s)
+	})
 	return ggui.Reactive(func() ggui.Widget {
 		cfg := signal.Get(m.botAvatar)
 		if !cfg.Enabled {
 			return fallback()
 		}
-		_ = signal.Get(unread)
 		return widget.Box(widget.Center(drawAvatar(cfg, m.avatarOf(agent), agent, avatarLook{
-			Size: size * .78, State: m.sessionAvatarState(s), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + scope + ":" + id,
+			Size: size * .78, State: signal.Get(state), Seed: botavatar.HashString(id), FPS: 15, Key: "sess-avatar:" + scope + ":" + id,
 		}))).Size(size, size)
 	})
 }

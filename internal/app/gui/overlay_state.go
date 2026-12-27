@@ -296,13 +296,11 @@ func (o *overlayState) inboxReplyState(sessionID string) *ggui.StateValue[string
 	return st
 }
 
+// clearInboxReply empties the session's reply field, whose card stays bound
+// to it: a reply refused goes back there.
 func (o *overlayState) clearInboxReply(sessionID string) {
-	if o.inboxReply == nil {
-		return
-	}
 	if st, ok := o.inboxReply[sessionID]; ok {
 		signal.Set(st, "")
-		delete(o.inboxReply, sessionID)
 	}
 }
 

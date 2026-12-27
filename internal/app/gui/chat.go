@@ -322,6 +322,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 				signal.Set(state.result, chatResult{Chat: shown.Chat, Loaded: true})
 			}
 			settlePending(state) // one that waited too long goes
+			m.joinOlder(id, state)
 			return
 		}
 		if err == nil {
@@ -346,12 +347,21 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 			signal.Set(m.usageState(id).usage, chat.GetUsage())
 		}
 		settlePending(state)
-		// The latest moved on past the older pages: what came between
-		// joins them.
-		if older := signal.Peek(state.older); older.End > 0 && chat.GetStart() > older.End {
-			m.readOlder(id, state, transcript.Span{After: older.End, Before: chat.GetStart()})
+		if err == nil {
+			m.joinOlder(id, state)
 		}
 	})
+}
+
+// joinOlder reads what came between the older pages and the latest, which
+// may move on past them while either is read, so that they meet: after
+// each read of either that lands, and of a chat unchanged since, for a
+// read of the older that failed or was out meanwhile.
+func (m *model) joinOlder(id string, state *chatState) {
+	start := signal.Peek(state.result).Chat.GetStart()
+	if older := signal.Peek(state.older); older.End > 0 && start > older.End {
+		m.readOlder(id, state, transcript.Span{After: older.End, Before: start})
+	}
 }
 
 // patched is chat, a reply that may patch shown, made whole: the messages
@@ -404,9 +414,11 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 		if gen != state.olderGen {
 			return
 		}
+		if err != nil {
+			return
+		}
 		older := signal.Peek(state.older)
 		switch {
-		case err != nil:
 		case span.After == 0: // a page before the rest
 			if older.End == 0 {
 				older.End = span.Before
@@ -421,6 +433,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 		default: // more came between than one read holds: start over
 			clearOlderPages(state)
 		}
+		m.joinOlder(id, state)
 	})
 }
 

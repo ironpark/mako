@@ -159,8 +159,7 @@ func jobLeftText(m *model, id string) ggui.Widget {
 		return nil
 	}
 	m.sessions.minute()
-	signal.Get(m.sessions.Sessions) // a report moves the end at once
-	s, _ := m.session(id)
+	s := signal.Get(m.sessions.follow(id)) // a report moves the end at once
 	left := jobLeft(s, m.sessions.jobWorked(id), ggui.ClockTime())
 	if left == "" {
 		return nil
@@ -177,7 +176,8 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	// Subscribe to minute ticks so finished and stale fills expire in Space
 	// windows too, where rows do not read the minute clock for age labels.
 	m.sessions.minute()
-	m.sessions.isUnread(id) // and to the user looking at the agent, which clears a full one
+	// And to the user looking at the agent, which clears a full one.
+	signal.Get(ggui.Map(m.sessions.Unread, func(unread map[string]bool) bool { return unread[id] }))
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() rowShare {
 		s, _ := m.session(id)
 		now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)

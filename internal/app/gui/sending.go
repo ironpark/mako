@@ -138,6 +138,11 @@ func settlePending(state *chatState) {
 	}
 }
 
+// dropPending takes text off the messages sent, which it was not.
+func dropPending(state *chatState, text string) {
+	signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == text }))
+}
+
 // pendingTurns are the turns of the messages sent and not yet logged, at
 // the foot of the feed.
 func pendingTurns(pending []pendingMessage) []chatTurnItem {
@@ -152,18 +157,32 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 	return out
 }
 
-// submit gives session id text as its composer does, pasted and then
-// Enter, through the session's node, which waits between the two: a
-// program that tells a paste by the burst it arrives in, as Codex does on
-// Windows, where its console marks no paste's end, takes an Enter right
-// behind it as a line of the paste and does not submit. Sent through the
-// terminal's own stream, a gap kept here could close on the way. Should
-// the node not take it, it goes through the terminal as before. To a node
-// that hosts the session, it goes as the host's action, taken once, and
-// empties the draft there too: tried again until the host answers, and
-// through the terminal only from a host that does not know the action.
-func (m *model) submitWithMode(id string, conn *termConn, draft string, msg sentMessage, mode protocol.SubmitMode) error {
-	text := msg.text
+// delivery is a message on its way to a session, and what comes of it, one
+// of sent, uncertain and refused, on the UI goroutine.
+type delivery struct {
+	text string
+	mode protocol.SubmitMode
+	// clearDraft empties the draft of the session's host with it, as the
+	// composer's message, which was that draft, does.
+	clearDraft bool
+	sent       func(hosted bool)
+	// uncertain is for one that may have been taken, whatever the error
+	// says: sent again, it could be typed twice.
+	uncertain func(error)
+	refused   func(error)
+}
+
+// deliver gives session id d's text, pasted and then Enter, through the
+// session's node, which waits between the two: a program that tells a
+// paste by the burst it arrives in, as Codex does on Windows, where its
+// console marks no paste's end, takes an Enter right behind it as a line
+// of the paste and does not submit. Sent through the terminal's own
+// stream, a gap kept here could close on the way. Should the node not take
+// it, it goes through the terminal as before. To a node that hosts the
+// session, it goes as the host's action, taken once: tried again until the
+// host answers, and through the terminal only from a host that does not
+// know the action. An error returned is a message that did not go at all.
+func (m *model) deliver(id string, conn *termConn, d delivery) error {
 	s, ok := m.session(id)
 	rpc := isOMPRPCSession(s)
 	if rpc && signal.Peek(m.chatState(id).ompSteering) {
@@ -173,37 +192,40 @@ func (m *model) submitWithMode(id string, conn *termConn, draft string, msg sent
 	if conn != nil {
 		enter = conn.Enter()
 	}
+	plain := d.mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED
 	if !ok || !m.link.isLinked() {
-		if conn == nil || rpc || mode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+		if conn == nil || rpc || !plain {
 			return errors.New("session is not connected")
 		}
-		return conn.SendText(text)
+		return conn.SendText(d.text)
 	}
 	if len(enter) == 0 {
 		enter = []byte{'\r'}
 	}
 	nodeID := m.remoteID(s.GetNodeId())
 	var hosted *protocol.SessionAction
-	if m.hostable(id) && (mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || m.canQueueSteerPeek(id)) {
-		state := m.chatState(id)
-		m.sendingPrompt(state, text)
+	if m.hostable(id) && (plain || m.canQueueSteerPeek(id)) {
+		if d.clearDraft {
+			m.sendingPrompt(m.chatState(id), d.text)
+		}
 		var hostKeys []byte
-		if mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+		if plain {
 			hostKeys = enter
 		}
 		hosted = &protocol.SessionAction{
 			NodeId: nodeID, SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
 			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{
-				Text:       text,
+				Text:       d.text,
 				Keys:       hostKeys,
-				ClearDraft: true,
-				SubmitMode: mode,
+				ClearDraft: d.clearDraft,
+				SubmitMode: d.mode,
 			}},
 		}
 	}
 	dial := m.hostDialer()
 	prev, done := submitAfter(id)
-	signal.Async(func() (struct{}, error) {
+	// lost says the node may have taken it, its answer lost on the way.
+	send := func() (lost bool, err error) {
 		// One message at a time, in the order sent.
 		defer submitDone(id, done)
 		<-prev
@@ -211,51 +233,82 @@ func (m *model) submitWithMode(id string, conn *termConn, draft string, msg sent
 		defer cancel()
 		if hosted != nil {
 			_, err := sendHostAction(ctx, dial, hosted)
-			return struct{}{}, err
+			return false, err
 		}
 		c, err := m.link.client(ctx)
 		if err != nil {
-			return struct{}{}, err
+			return false, err
 		}
-		req := &protocol.Send{NodeId: nodeID, SessionId: id, Text: text, SubmitMode: mode}
-		if mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+		req := &protocol.Send{NodeId: nodeID, SessionId: id, Text: d.text, SubmitMode: d.mode}
+		if plain {
 			req.Keys = enter
 		}
 		_, err = c.Send(ctx, req)
-		return struct{}{}, err
-	}, func(_ struct{}, err error) {
+		_, answered := errors.AsType[*protocol.CodedError](err)
+		return err != nil && !answered && !client.Unreachable(err), err
+	}
+	finish := func(lost bool, err error) {
 		switch {
 		case err == nil:
-			if hosted != nil {
-				state := m.chatState(id)
-				state.host.setSendNote("")
-				if draft != "" && draft != text && state.host.host.GetClientId() != hostClient.id &&
-					state.host.host.GetText() == draft && m.composerDraft(id) == "" && !state.host.flying {
-					m.commitDraft(id, state, "")
-				}
-			}
+			d.sent(hosted != nil)
 		case protocol.HasCode(err, protocol.CodeDeliveryUncertain):
 			// Uncertain delivery after provider write: never fall back to PTY
 			// or restore the prompt as unsent (risks duplicate submission).
-			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
-		case mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
+			d.uncertain(err)
+		case plain && !rpc && !lost && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
-				m.promptRefused(id, msg, err)
+				d.refused(err)
 				return
 			}
-			if ferr := conn.SendText(text); ferr != nil {
-				m.promptRefused(id, msg, ferr)
+			if ferr := conn.SendText(d.text); ferr != nil {
+				d.refused(ferr)
 			}
 		case protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) ||
-			(hosted == nil && mode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !client.Unreachable(err)):
-			m.promptRefused(id, msg, err)
+			(hosted == nil && !plain && !client.Unreachable(err)):
+			d.refused(err)
 		default:
 			// Lost on the way, after the host may have taken it: not sent
 			// again by another way, which could type it twice.
-			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
+			d.uncertain(err)
 		}
-	})
+	}
+	if post := m.post; post != nil {
+		// Whatever becomes of the view it was sent from, as an inbox card,
+		// which goes as its session is answered.
+		go func() {
+			lost, err := send()
+			post(func() { finish(lost, err) })
+		}()
+		return nil
+	}
+	signal.Async(send, finish)
 	return nil
+}
+
+// submitWithMode delivers the composer's message msg, made of draft, to
+// session id, and empties the draft its host keeps.
+func (m *model) submitWithMode(id string, conn *termConn, draft string, msg sentMessage, mode protocol.SubmitMode) error {
+	state := m.chatState(id)
+	return m.deliver(id, conn, delivery{
+		text: msg.text, mode: mode, clearDraft: true,
+		sent: func(hosted bool) {
+			if !hosted {
+				return
+			}
+			state.host.setSendNote("")
+			if draft != "" && draft != msg.text && state.host.host.GetClientId() != hostClient.id &&
+				state.host.host.GetText() == draft && m.composerDraft(id) == "" && !state.host.flying {
+				m.commitDraft(id, state, "")
+			}
+		},
+		uncertain: func(err error) { state.host.setSendNote(deliveryUncertain(err)) },
+		refused:   func(err error) { m.promptRefused(id, msg, err) },
+	})
+}
+
+// deliveryUncertain says a message may not have been sent, and why.
+func deliveryUncertain(err error) string {
+	return Tf("The message may not have been sent: %s", err.Error())
 }
 
 // sentMessage is a message as it was sent, and what it was made of: the
@@ -272,7 +325,7 @@ type sentMessage struct {
 func (m *model) promptRefused(id string, msg sentMessage, err error) {
 	state := m.chatState(id)
 	state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
-	signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == msg.text }))
+	dropPending(state, msg.text)
 	if !state.host.flying {
 		state.host.hostText = state.host.host.GetText()
 		if state.host.host != nil {

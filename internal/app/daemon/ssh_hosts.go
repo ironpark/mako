@@ -1408,24 +1408,6 @@ func (d *Daemon) hasLiveSessionsOn(nodeID string) bool {
 	return false
 }
 
-func sshHostFromProto(spec *protocol.SSHHostSpec) config.SSHHost {
-	if spec == nil {
-		return config.SSHHost{}
-	}
-	return config.SSHHost{
-		ID:           spec.GetId(),
-		Name:         spec.GetName(),
-		Host:         spec.GetHost(),
-		Port:         int(spec.GetPort()),
-		User:         spec.GetUser(),
-		IdentityFile: spec.GetIdentityFile(),
-		ProxyJump:    spec.GetProxyJump(),
-		DefaultDir:   spec.GetDefaultDir(),
-		Mode:         spec.GetMode(),
-		RemoteBinary: spec.GetRemoteBinary(),
-	}
-}
-
 func (d *Daemon) handleTestSSHHost(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if fromPeer {
 		return errors.New("SSH host test is local-only")
@@ -1434,7 +1416,7 @@ func (d *Daemon) handleTestSSHHost(ctx context.Context, stream *transport.Stream
 	if err != nil {
 		return err
 	}
-	res, err := sshremote.TestConnection(ctx, sshHostFromProto(req.GetHost()))
+	res, err := sshremote.TestConnection(ctx, sshremote.HostOf(req.GetHost()))
 	if err != nil {
 		return err
 	}
@@ -1458,7 +1440,7 @@ func (d *Daemon) handleInstallSSHHost(ctx context.Context, stream *transport.Str
 	if err != nil {
 		return err
 	}
-	res, err := sshremote.InstallMakod(ctx, sshHostFromProto(req.GetHost()), sshremote.InstallOptions{
+	res, err := sshremote.InstallMakod(ctx, sshremote.HostOf(req.GetHost()), sshremote.InstallOptions{
 		DestPath: req.GetRemoteDest(),
 		OnProgress: func(step string) {
 			_ = stream.Send(protocol.TypeSSHHostInstallEvent, env.GetId(), &protocol.SSHHostInstallEvent{Step: step})

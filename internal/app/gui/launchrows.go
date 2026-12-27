@@ -117,7 +117,7 @@ func (m *model) groupedRows(l agentList, launches []string) [][]string {
 	}
 	var rows [][]string
 	for i, g := range l.groups {
-		rows = append(rows, placeRows(sessionIDs(g.Sessions), in[i], order))
+		rows = append(rows, placeRows(g.IDs, in[i], order))
 	}
 	if own := in[len(l.groups)]; len(own) > 0 {
 		rows = append(rows, placeRows(nil, own, order))
@@ -222,7 +222,7 @@ func (m *model) launchGroup(l agentList, id string) int {
 	}
 	section := m.launchSection(l.sections, launch)
 	at := slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && g.Key == section })
-	if at < 0 || len(l.groups[at].Sessions) < l.shown() && !signal.Get(launch.Placed) {
+	if at < 0 || len(l.groups[at].IDs) < l.shown() && !signal.Get(launch.Placed) {
 		return none
 	}
 	return at

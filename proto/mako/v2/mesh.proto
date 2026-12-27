@@ -352,6 +352,10 @@ message SSHHostSpec {
   string default_dir = 8;
   string mode = 9;
   string remote_binary = 10;
+  // extra_args are flags for ssh, used as given (revision 102). As with
+  // -o ProxyCommand, they may run a command on the daemon's machine, which
+  // whoever reaches its own socket can do anyway.
+  repeated string extra_args = 11;
 }
 
 // TestSSHHost probes an SSH host from the daemon without leaving a persistent

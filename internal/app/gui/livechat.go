@@ -25,10 +25,13 @@ import (
 // subagent's conversation too.
 
 // chatFollow is what a chat keeps of following its conversation, on the UI
-// goroutine. Once the log grows, what the node says next is held until
+// goroutine. The chat's views share it: the first to show follows the
+// conversation, and the last to go stops. Once the log grows, what the node says next is held until
 // the read of the log lands, so a block leaves the stream as the logged
 // one shows.
 type chatFollow struct {
+	views   int
+	stop    func()
 	on      bool // the node is followed now
 	waiting int  // reads out of a log that grew
 	held    []*protocol.LiveBlock
@@ -37,15 +40,48 @@ type chatFollow struct {
 
 // followChat follows the conversation of session id, or of its subagent
 // agent, into state, read again by read, which calls then once the read
-// lands, until the function it returns is called, on the UI goroutine;
-// nothing for a node too old to be followed.
+// lands, until the function it returns is called, on the UI goroutine:
+// views of one chat share the follow, and what it shows goes with the last.
 func (m *model) followChat(id, agent string, state *chatState, read func(then func())) func() {
+	f := &state.follow
+	f.views++
+	if f.views == 1 {
+		f.stop = m.startChatFollow(id, agent, state, read)
+	}
+	let := false
+	return func() {
+		if let {
+			return
+		}
+		let = true
+		if f.views--; f.views > 0 {
+			return
+		}
+		f.stop()
+		*f = chatFollow{}
+		signal.Set(state.live, nil)
+		signal.Set(state.suggestion, "")
+		signal.Set(state.dismissedSuggestion, "")
+	}
+}
+
+// chatWatch is the request to follow a conversation of session id, nil
+// while it cannot be: the session not listed yet, or its node too old.
+func (m *model) chatWatch(id, agent string) *protocol.WatchChat {
 	info, ok := m.session(id)
+	if !ok || !m.nodeHas(id, protocol.RevisionLiveChat) {
+		return nil
+	}
+	return &protocol.WatchChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, Agent: agent}
+}
+
+// startChatFollow follows a conversation until the function it returns is
+// called: as soon as it can be, and again each time the stream breaks.
+func (m *model) startChatFollow(id, agent string, state *chatState, read func(then func())) func() {
 	post := m.post // as the goroutine below finds it, read here
-	if !ok || post == nil || !m.nodeHas(id, protocol.RevisionLiveChat) {
+	if post == nil {
 		return func() {}
 	}
-	req := &protocol.WatchChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, Agent: agent}
 	ctx, cancel := context.WithCancel(context.Background())
 	live := func(fn func()) {
 		post(func() {
@@ -56,25 +92,21 @@ func (m *model) followChat(id, agent string, state *chatState, read func(then fu
 	}
 	go func() {
 		for ctx.Err() == nil {
-			if c, err := m.link.client(ctx); err == nil {
-				_ = c.WatchChat(ctx, req, func(l *protocol.ChatLive) {
-					live(func() { state.follow.on = true; tookLive(state, l, read) })
-				})
+			if req, _ := uiValue(ctx, post, func() *protocol.WatchChat { return m.chatWatch(id, agent) }); req != nil {
+				if c, err := m.link.client(ctx); err == nil {
+					_ = c.WatchChat(ctx, req, func(l *protocol.ChatLive) {
+						live(func() { state.follow.on = true; tookLive(state, l, read) })
+					})
+				}
+				live(func() { state.follow.on = false })
 			}
-			live(func() { state.follow.on = false })
 			select {
 			case <-ctx.Done():
-			case <-time.After(2 * time.Second): // the stream broke: again
+			case <-time.After(2 * time.Second): // the stream broke, or the chat cannot be followed yet: again
 			}
 		}
 	}()
-	return func() {
-		cancel()
-		state.follow = chatFollow{}
-		signal.Set(state.live, nil)
-		signal.Set(state.suggestion, "")
-		signal.Set(state.dismissedSuggestion, "")
-	}
+	return cancel
 }
 
 // readThen reads state by read, and calls then once a read lands that went

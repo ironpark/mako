@@ -586,7 +586,9 @@ func (m *model) giveEdit() {
 				m.ws.old = nil
 				m.takeWorkspace(ws)
 				m.writeWorkspace()
+				return
 			}
+			askAgain(&m.link.wsStale, true, err)
 		})
 		return
 	}
@@ -612,10 +614,12 @@ func (m *model) giveEdit() {
 		m.ws.giving = false
 		if err != nil {
 			// Given again with the next, as an edit of what the daemon
-			// last had; and so written down, should the window close
-			// first.
+			// last had, or if it was lost on the way, once the next poll
+			// has the daemon's workspace; and so written down, should the
+			// window close first.
 			m.ws.base = prev
 			m.writeWorkspace()
+			askAgain(&m.link.wsStale, true, err)
 			return
 		}
 		m.takeWorkspace(ws)
