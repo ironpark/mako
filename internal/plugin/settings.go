@@ -31,6 +31,11 @@ const (
 )
 
 type settingsStore struct {
+	// secrets is held by one move or change of a secret between the file
+	// and the vault at a time. Those wait for the keychain, which mu, taken
+	// after it, is never held for.
+	secrets sync.Mutex
+
 	mu     sync.Mutex
 	path   string
 	vault  *vault
@@ -144,14 +149,14 @@ func (s *settingsStore) valueScoped(d SettingDecl, scopeKey string) (any, bool, 
 // the vault, once. One that does not move stays where it was, and is
 // tried again on the next read.
 func (s *settingsStore) migrate(d SettingDecl) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
+	if _, ok, err := s.legacy(d.Key); !ok || err != nil {
 		return err
 	}
-	v, ok := s.values[d.Key].(string)
-	if !ok {
-		return nil
+	s.secrets.Lock()
+	defer s.secrets.Unlock()
+	v, ok, err := s.legacy(d.Key) // unless it moved while this waited
+	if !ok || err != nil {
+		return err
 	}
 	if err := checkSecret(d.Key, v); err != nil {
 		return err
@@ -159,26 +164,31 @@ func (s *settingsStore) migrate(d SettingDecl) error {
 	if err := s.vault.set(vaultSetting+d.Key, v); err != nil {
 		return err
 	}
-	return s.dropLocked(d.Key)
+	return s.drop(d.Key)
 }
 
 // setSecret writes d's global value in the vault, "" unsetting it, and
 // drops the one an older mako kept in settings.json, which would be moved
 // over it.
 func (s *settingsStore) setSecret(d SettingDecl, text string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
+	s.secrets.Lock()
+	defer s.secrets.Unlock()
+	if _, _, err := s.legacy(d.Key); err != nil {
 		return err
 	}
 	if err := s.vault.put(vaultSetting+d.Key, text); err != nil {
 		return err
 	}
-	return s.dropLocked(d.Key)
+	return s.drop(d.Key)
 }
 
-// dropLocked unsets key's global value in settings.json, if it has one.
-func (s *settingsStore) dropLocked(key string) error {
+// drop unsets key's global value in settings.json, if it has one.
+func (s *settingsStore) drop(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
 	if _, ok := s.values[key]; !ok {
 		return nil
 	}
@@ -203,16 +213,16 @@ func (s *settingsStore) migrateAll(m *Manifest) error {
 	return first
 }
 
-// legacy says settings.json still holds a value of key's, as an older
-// mako kept a secret.
-func (s *settingsStore) legacy(key string) (bool, error) {
+// legacy is the value of key's settings.json still holds, as an older mako
+// kept a secret.
+func (s *settingsStore) legacy(key string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
-		return false, err
+		return "", false, err
 	}
-	_, ok := s.values[key].(string)
-	return ok, nil
+	v, ok := s.values[key].(string)
+	return v, ok, nil
 }
 
 // fits says v, as read from the file, is a value of d's type, and of its
@@ -360,7 +370,7 @@ func (s *settingsStore) forFront(d SettingDecl) (*protocol.PluginSetting, error)
 	if d.Type == SettingSecret {
 		set, err := s.vault.has(vaultSetting + d.Key)
 		if err == nil && !set {
-			set, err = s.legacy(d.Key)
+			_, set, err = s.legacy(d.Key)
 		}
 		if err != nil {
 			return out, err

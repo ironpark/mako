@@ -68,6 +68,12 @@ type vault struct {
 	index   string            // secrets-index.json
 	file    string            // secrets.json
 
+	// op is held by one use of the keychain at a time, and by each change
+	// of what the vault holds. The keychain may wait for the user, who may
+	// take their time: nothing that only asks what is kept waits for op,
+	// and mu, taken after it, is never held for the keychain.
+	op sync.Mutex
+
 	mu     sync.Mutex
 	loaded bool
 	names  map[string]bool   // what the keychain holds, as the index says
@@ -97,6 +103,8 @@ func newVault(m *Manager, id string) *vault {
 
 // reset forgets what was read, for a vault whose files were removed.
 func (v *vault) reset() {
+	v.op.Lock()
+	defer v.op.Unlock()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.loaded, v.names, v.values, v.inFile = false, nil, nil, nil
@@ -118,6 +126,16 @@ func readStored(path string, into any) error {
 		return fmt.Errorf("read %s: %w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// locked runs fn under mu on what the vault holds, once that is read.
+func (v *vault) locked(fn func() error) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.loadLocked(); err != nil {
+		return err
+	}
+	return fn()
 }
 
 // loadLocked reads the file, and with a keychain the index, once both can
@@ -212,17 +230,15 @@ func (v *vault) dropFromFileLocked(name string) error {
 // from before. A secret that does not move stays in the file, and is read
 // from there.
 func (v *vault) migrate() error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
+	v.op.Lock()
+	defer v.op.Unlock()
+	var left map[string]string
+	if err := v.locked(func() error { left = v.inFile; return nil }); err != nil || v.kc == nil {
 		return err
 	}
-	if v.kc == nil {
-		return nil
-	}
 	var first error
-	for _, name := range slices.Sorted(maps.Keys(v.inFile)) {
-		if err := v.setLocked(name, v.inFile[name]); err != nil && first == nil {
+	for _, name := range slices.Sorted(maps.Keys(left)) {
+		if err := v.write(name, left[name]); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -230,13 +246,9 @@ func (v *vault) migrate() error {
 }
 
 // has says the vault holds name, without reading its value.
-func (v *vault) has(name string) (bool, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
-		return false, err
-	}
-	return v.hasLocked(name), nil
+func (v *vault) has(name string) (held bool, err error) {
+	err = v.locked(func() error { held = v.hasLocked(name); return nil })
+	return held, err
 }
 
 func (v *vault) hasLocked(name string) bool {
@@ -246,30 +258,37 @@ func (v *vault) hasLocked(name string) bool {
 
 // get reads name's value.
 func (v *vault) get(name string) (string, bool, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
-		return "", false, err
+	if val, held, known, err := v.peek(name); known || err != nil {
+		return val, held, err
 	}
-	if val, ok := v.inFile[name]; ok {
-		return val, true, nil
-	}
-	if !v.names[name] {
-		return "", false, nil
-	}
-	if val, ok := v.values[name]; ok {
-		return val, true, nil
+	v.op.Lock()
+	defer v.op.Unlock()
+	// It may have been read, written or removed while this waited.
+	if val, held, known, err := v.peek(name); known || err != nil {
+		return val, held, err
 	}
 	val, err := v.kc.Get(v.service, name)
 	if errors.Is(err, keychain.ErrNotFound) {
 		// Removed from the keychain by hand: the index follows.
-		return "", false, v.unindexLocked(name)
+		return "", false, v.locked(func() error { return v.unindexLocked(name) })
 	}
 	if err != nil {
 		return "", false, err
 	}
-	v.values[name] = val
-	return val, true, nil
+	return val, true, v.locked(func() error { v.values[name] = val; return nil })
+}
+
+// peek is get without the keychain, which alone knows the value when it is
+// not known.
+func (v *vault) peek(name string) (val string, held, known bool, err error) {
+	err = v.locked(func() error {
+		if val, held = v.inFile[name]; !held {
+			val, held = v.values[name]
+		}
+		known = held || !v.names[name]
+		return nil
+	})
+	return val, held, known, err
 }
 
 func (v *vault) unindexLocked(name string) error {
@@ -281,61 +300,68 @@ func (v *vault) unindexLocked(name string) error {
 
 // set writes name's value.
 func (v *vault) set(name, value string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
-		return err
-	}
-	return v.setLocked(name, value)
+	v.op.Lock()
+	defer v.op.Unlock()
+	return v.write(name, value)
 }
 
-func (v *vault) setLocked(name, value string) error {
+// write is set, for one who holds op.
+func (v *vault) write(name, value string) error {
 	if v.kc == nil {
-		next := maps.Clone(v.inFile)
-		next[name] = value
-		return v.saveFileLocked(next)
+		return v.locked(func() error {
+			next := maps.Clone(v.inFile)
+			next[name] = value
+			return v.saveFileLocked(next)
+		})
 	}
 	// The index names it first, so that a secret the keychain holds is
 	// never one a removal would not know of.
-	had := v.names[name]
-	if !had {
+	var had bool
+	if err := v.locked(func() error {
+		delete(v.values, name)
+		if had = v.names[name]; had {
+			return nil
+		}
 		names := maps.Clone(v.names)
 		names[name] = true
-		if err := v.saveIndexLocked(names); err != nil {
-			return err
-		}
+		return v.saveIndexLocked(names)
+	}); err != nil {
+		return err
 	}
-	delete(v.values, name)
 	if err := v.kc.Set(v.service, name, value); err != nil {
 		if !had {
-			_ = v.unindexLocked(name)
+			_ = v.locked(func() error { return v.unindexLocked(name) })
 		}
 		return err
 	}
-	v.values[name] = value
-	// The file's, from before, would be read in its place.
-	return v.dropFromFileLocked(name)
+	return v.locked(func() error {
+		v.values[name] = value
+		// The file's, from before, would be read in its place.
+		return v.dropFromFileLocked(name)
+	})
 }
 
 // del removes name, reporting whether there was one.
 func (v *vault) del(name string) (bool, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
+	v.op.Lock()
+	defer v.op.Unlock()
+	var held, indexed bool
+	if err := v.locked(func() error { held, indexed = v.hasLocked(name), v.names[name]; return nil }); err != nil || !held {
 		return false, err
 	}
-	if !v.hasLocked(name) {
-		return false, nil
-	}
-	if v.names[name] {
+	if indexed {
 		if err := v.kc.Delete(v.service, name); err != nil && !errors.Is(err, keychain.ErrNotFound) {
 			return false, err
 		}
-		if err := v.unindexLocked(name); err != nil {
-			return false, err
-		}
 	}
-	if err := v.dropFromFileLocked(name); err != nil {
+	if err := v.locked(func() error {
+		if indexed {
+			if err := v.unindexLocked(name); err != nil {
+				return err
+			}
+		}
+		return v.dropFromFileLocked(name)
+	}); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -351,28 +377,25 @@ func (v *vault) put(name, value string) error {
 }
 
 // list is the names of a kind, without its prefix, sorted.
-func (v *vault) list(prefix string) ([]string, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.loadLocked(); err != nil {
-		return nil, err
-	}
-	var out []string
-	add := func(n string) {
-		if rest, ok := strings.CutPrefix(n, prefix); ok {
-			out = append(out, rest)
+func (v *vault) list(prefix string) (out []string, err error) {
+	err = v.locked(func() error {
+		add := func(n string) {
+			if rest, ok := strings.CutPrefix(n, prefix); ok {
+				out = append(out, rest)
+			}
 		}
-	}
-	for n := range v.names {
-		add(n)
-	}
-	for n := range v.inFile {
-		if !v.names[n] {
+		for n := range v.names {
 			add(n)
 		}
-	}
+		for n := range v.inFile {
+			if !v.names[n] {
+				add(n)
+			}
+		}
+		return nil
+	})
 	slices.Sort(out)
-	return out, nil
+	return out, err
 }
 
 // purge removes every secret of the plugin's from the keychain, as the
@@ -380,9 +403,8 @@ func (v *vault) list(prefix string) ([]string, error) {
 // first error, having tried every secret the index names; without the
 // index it cannot tell which they are, and says so.
 func (v *vault) purge() error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.loaded = false
+	v.op.Lock()
+	defer v.op.Unlock()
 	names, err := v.readIndex()
 	if err != nil {
 		return err

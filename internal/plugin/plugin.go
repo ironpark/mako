@@ -608,8 +608,30 @@ func (p *plugin) state() (string, string) {
 	return p.stateLocked(g, st)
 }
 
-// info is the plugin as a listing shows it.
+// info is the plugin as a listing shows it. What it keeps is asked of its
+// stores without p.mu, which its events need.
 func (p *plugin) info() *protocol.PluginInfo {
+	out, man := p.standing()
+	if man == nil {
+		return out
+	}
+	for _, s := range man.Settings {
+		set, err := p.stores.settings.forFront(s)
+		if err != nil && out.Error == "" {
+			out.Error = protocol.Printable("its settings were not read: " + err.Error())
+		}
+		out.Settings = append(out.Settings, set)
+	}
+	out.StorageUsed = int64(p.stores.kv.used())
+	out.StorageQuota = int64(p.m.lim.Storage)
+	out.DbUsed = p.stores.db.used()
+	out.DbQuota = int64(p.m.lim.DBQuota)
+	return out
+}
+
+// standing is info but for what the plugin keeps, and the manifest it is
+// of, nil for a plugin that has none.
+func (p *plugin) standing() (*protocol.PluginInfo, *Manifest) {
 	g, st := p.m.grant.get(p.id), p.installStatus()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -630,7 +652,7 @@ func (p *plugin) info() *protocol.PluginInfo {
 	// Both may quote what the plugin's package or its code wrote.
 	out.Error, out.Blocked = protocol.Printable(out.Error), protocol.Printable(out.Blocked)
 	if p.v == nil {
-		return out
+		return out, nil
 	}
 	man := p.v.man
 	out.Version, out.Publisher = man.Version, man.Publisher
@@ -663,21 +685,10 @@ func (p *plugin) info() *protocol.PluginInfo {
 	for _, tl := range man.Tools {
 		out.Tools = append(out.Tools, &protocol.PluginTool{Id: tl.ID, Description: tl.Description, Scope: tl.Scope})
 	}
-	for _, s := range man.Settings {
-		set, err := p.stores.settings.forFront(s)
-		if err != nil && out.Error == "" {
-			out.Error = protocol.Printable("its settings were not read: " + err.Error())
-		}
-		out.Settings = append(out.Settings, set)
-	}
 	if len(p.logs) > 0 {
 		out.Logs = append([]*protocol.PluginLog(nil), p.logs...)
 	}
-	out.StorageUsed = int64(p.stores.kv.used())
-	out.StorageQuota = int64(p.m.lim.Storage)
-	out.DbUsed = p.stores.db.used()
-	out.DbQuota = int64(p.m.lim.DBQuota)
-	return out
+	return out, man
 }
 
 // list is the grants in the manifest's order.
