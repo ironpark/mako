@@ -531,16 +531,33 @@ func (t *trust) begin(p PeerID, sess *ctrlSession) {
 	st.started = true
 	t.mu.Unlock()
 	if start {
-		go t.introduce(p, sess, st)
+		t.introduce(p, sess, st)
 	}
 }
 
-// introduce runs one trust exchange with p over sess.
+// introduce starts a trust exchange with p over sess, or, with one under way
+// there, has another follow it. However many are asked for meanwhile, one
+// follows, which says all that changed.
 func (t *trust) introduce(p PeerID, sess *ctrlSession, st *trustState) {
 	if sess == nil {
 		t.settle(p, nil, st, 0, errGone)
 		return
 	}
+	if !sess.beginIntroduction() {
+		return
+	}
+	go func() {
+		for {
+			t.exchange(p, sess, st)
+			if !sess.endIntroduction() {
+				return
+			}
+		}
+	}()
+}
+
+// exchange runs one trust exchange with p over sess.
+func (t *trust) exchange(p PeerID, sess *ctrlSession, st *trustState) {
 	t.mu.Lock()
 	self := t.self
 	t.mu.Unlock()
@@ -751,7 +768,7 @@ func (t *trust) reconsider() {
 			changed(info)
 		}
 		if still && s.sess != nil {
-			go t.introduce(s.p, s.sess, s.st)
+			t.introduce(s.p, s.sess, s.st)
 		}
 	}
 	for _, c := range carried {
@@ -960,7 +977,7 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 		}
 	}
 	if reintro && activeSess != nil {
-		go t.introduce(p, activeSess, st)
+		t.introduce(p, activeSess, st)
 	}
 	if changed != nil {
 		changed(info)
