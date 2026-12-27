@@ -1141,20 +1141,27 @@ func TestProbeProcessGroupKillOnTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cache := agent.NewProbeCache()
-	res := cache.ProbeCommand(t.Context(), "pgid-timeout", agent.ProbeRequest{Program: wrapper}, nil, 250*time.Millisecond, func(out agent.ProbeOutput) agent.ProbeResult {
-		if out.StartOrTimeout() {
-			return agent.ProbeResult{Status: agent.SupportedUnknown, Detail: out.Err.Error()}
+	// The wrapper has to start its grandchild within the timeout, which a busy
+	// machine may need a longer one for.
+	var rawPID []byte
+	for timeout := 250 * time.Millisecond; ; timeout *= 2 {
+		cache := agent.NewProbeCache()
+		res := cache.ProbeCommand(t.Context(), "pgid-timeout", agent.ProbeRequest{Program: wrapper}, nil, timeout, func(out agent.ProbeOutput) agent.ProbeResult {
+			if out.StartOrTimeout() {
+				return agent.ProbeResult{Status: agent.SupportedUnknown, Detail: out.Err.Error()}
+			}
+			return agent.ProbeResult{Status: agent.SupportedTrue}
+		})
+		if res.Status != agent.SupportedUnknown || res.Cached {
+			t.Fatalf("timed-out wrapper = %+v, want SupportedUnknown uncached", res)
 		}
-		return agent.ProbeResult{Status: agent.SupportedTrue}
-	})
-	if res.Status != agent.SupportedUnknown || res.Cached {
-		t.Fatalf("timed-out wrapper = %+v, want SupportedUnknown uncached", res)
-	}
-
-	rawPID, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("expected grandchild pidfile to be written before timeout: %v", err)
+		var err error
+		if rawPID, err = os.ReadFile(pidFile); err == nil && len(rawPID) > 0 {
+			break
+		}
+		if timeout > 10*time.Second {
+			t.Fatalf("no grandchild was started within %v: %v", timeout, err)
+		}
 	}
 	grandchildPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	if err != nil || grandchildPID <= 0 {

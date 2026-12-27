@@ -561,10 +561,12 @@ func TestRequestEnvLifecycleAndForkIsolation(t *testing.T) {
 		t.Setenv("MAKO_HOME", dir)
 
 		envDumpDir := t.TempDir()
-		// Wrapper script records MAKO_SESSION + MY_BRANCH_SECRET into a per-session file.
+		// Wrapper script records MAKO_SESSION + MY_BRANCH_SECRET into a per-session
+		// file, which takes its name once written: an empty one says there is no secret.
 		bin := filepath.Join(t.TempDir(), "dump-agent")
 		script := "#!/bin/sh\n" +
-			"printf '%s' \"$MY_BRANCH_SECRET\" > \"" + envDumpDir + "/$MAKO_SESSION\"\n" +
+			"dump=\"" + envDumpDir + "/$MAKO_SESSION\"\n" +
+			"printf '%s' \"$MY_BRANCH_SECRET\" > \"$dump.new\" && mv \"$dump.new\" \"$dump\"\n" +
 			"exec cat\n"
 		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
