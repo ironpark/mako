@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1277,5 +1278,60 @@ func TestSyncRestoresClosedFileInSpaceWindow(t *testing.T) {
 	pa.Frame()
 	if _, ok := wa.doc(fileID); !ok || wa.layout.docModel(fileID) == nil {
 		t.Fatal("restored Space-window file tab did not reload its document")
+	}
+}
+
+// An edit lost on its way to a daemon that is otherwise well is given again
+// after the next poll, with no other edit made: a daemon watched tells of
+// its own changes alone.
+func TestALostEditIsGivenAgainAtTheNextPoll(t *testing.T) {
+	var mu sync.Mutex
+	d, lost := newFakeDaemon("local", true), 0
+	m, run := answeredModel(t, func(a asked) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch a.Type() {
+		case protocol.TypeWorkspace:
+			if lost == 0 {
+				lost++
+				a.hangUp()
+				return
+			}
+			d.give(a.GetWorkspace_(), func(ws *protocol.Workspace, _ error) { a.reply(protocol.TypeWorkspace, ws) })
+		case protocol.TypeGetWorkspace:
+			a.reply(protocol.TypeWorkspace, d.get())
+		case protocol.TypeListNodes:
+			a.reply(protocol.TypeNodes, &protocol.Nodes{})
+		case protocol.TypeListSess:
+			a.reply(protocol.TypeSessions, &protocol.Sessions{})
+		default:
+			a.reply(protocol.TypeError, &protocol.Error{Message: "not asked of this daemon"})
+		}
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
+	defer p.Close()
+	p.Setup(func() { setupWorkspace(m) })
+	p.Frame()
+	m.takeWorkspace(d.get())
+	m.link.watching.Store(true)
+	m.link.wsStale.Store(false)
+
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
+		l.Spaces = append(l.Spaces, space{ID: "x", Name: "X"})
+		return l
+	})
+	p.Frame() // which has it given once changes pause
+	is := func(cond func() bool) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return cond()
+	}
+	run("the edit's loss", func() bool { return is(func() bool { return lost == 1 }) && !m.ws.giving })
+	go m.poll(t.Context())
+	run("the edit, given again", func() bool { return is(func() bool { return len(d.given) > 0 }) && !m.ws.giving })
+	mu.Lock()
+	defer mu.Unlock()
+	if view := string(shared.View(d.st)); !strings.Contains(view, `"X"`) {
+		t.Fatalf("the daemon has %s, without the space added", view)
 	}
 }
