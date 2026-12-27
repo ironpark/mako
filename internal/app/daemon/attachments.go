@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,10 +36,10 @@ type keptAttachment struct {
 }
 
 // update changes what is kept in dir as change says.
-func (s *attachmentStore) update(dir string, change func([]keptAttachment) []keptAttachment) error {
+func (s *attachmentStore) update(dir string, log *slog.Logger, change func([]keptAttachment) []keptAttachment) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	kept, err := readAttachments(dir)
+	kept, err := readAttachments(dir, log)
 	if err != nil {
 		return err
 	}
@@ -48,22 +50,33 @@ func (s *attachmentStore) update(dir string, change func([]keptAttachment) []kep
 	return fsutil.WriteMode(filepath.Join(dir, attachmentsFile), b, 0o600)
 }
 
-func (s *attachmentStore) all(dir string) ([]keptAttachment, error) {
+func (s *attachmentStore) all(dir string, log *slog.Logger) ([]keptAttachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return readAttachments(dir)
+	return readAttachments(dir, log)
 }
 
-func readAttachments(dir string) ([]keptAttachment, error) {
-	b, err := os.ReadFile(filepath.Join(dir, attachmentsFile))
+func readAttachments(dir string, log *slog.Logger) ([]keptAttachment, error) {
+	path := filepath.Join(dir, attachmentsFile)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	var kept []keptAttachment
-	return kept, json.Unmarshal(b, &kept)
+	if err := json.Unmarshal(b, &kept); err != nil {
+		backup := filepath.Join(dir, fmt.Sprintf("attachments.unread-%d.json", time.Now().UnixNano()))
+		if rerr := os.Rename(path, backup); rerr != nil {
+			return nil, fmt.Errorf("parse %s: %w (backup rename failed: %v)", path, err, rerr)
+		}
+		if log != nil {
+			log.Warn("moved unreadable attachments store aside", "path", path, "backup", backup, "err", err)
+		}
+		return nil, nil
+	}
+	return kept, nil
 }
 
 // attachFilesLocal makes files of this node readable to an agent on a clone of a
@@ -75,7 +88,7 @@ func (d *Daemon) attachFilesLocal(ctx context.Context, r *protocol.ForgeRun, onB
 		return &protocol.GitResult{Output: note}, err
 	}
 	note, err := forge.Attach(ctx, r.GetRoot(), r.GetPaths(), func(a forge.Attachment) error {
-		return d.attachments.update(d.dir, func(kept []keptAttachment) []keptAttachment {
+		return d.attachments.update(d.dir, d.log, func(kept []keptAttachment) []keptAttachment {
 			return append(kept, keptAttachment{a, time.Now()})
 		})
 	})
@@ -97,18 +110,24 @@ func (d *Daemon) expireAttachments(ctx context.Context) {
 }
 
 func (d *Daemon) detachOld(ctx context.Context, now time.Time, detach func(context.Context, forge.Attachment) error) {
-	kept, err := d.attachments.all(d.dir)
+	kept, err := d.attachments.all(d.dir, d.log)
 	if err != nil {
 		d.log.Warn("could not read which files are attached", "err", err)
 		return
 	}
 	var gone []forge.Attachment
 	for _, a := range kept {
+		if ctx.Err() != nil {
+			break
+		}
 		age := now.Sub(a.At)
 		if age < forge.AttachedFor {
 			continue
 		}
 		if err := detach(ctx, a.Attachment); err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			d.log.Warn("could not take attached files away", "repo", a.Repo, "branch", a.Branch, "err", err)
 			if age < attachmentsGiveUp {
 				continue
@@ -119,7 +138,7 @@ func (d *Daemon) detachOld(ctx context.Context, now time.Time, detach func(conte
 	if len(gone) == 0 {
 		return
 	}
-	if err := d.attachments.update(d.dir, func(kept []keptAttachment) []keptAttachment {
+	if err := d.attachments.update(d.dir, d.log, func(kept []keptAttachment) []keptAttachment {
 		return slices.DeleteFunc(kept, func(a keptAttachment) bool { return slices.Contains(gone, a.Attachment) })
 	}); err != nil {
 		d.log.Warn("could not note attached files taken away", "err", err)

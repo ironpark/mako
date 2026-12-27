@@ -552,10 +552,14 @@ func inRepoWithin[T any](ctx context.Context, root string, timeout time.Duration
 }
 
 // opTimeout is how long a git or forge operation op is given: a stack's
-// moves, one after another, longer than one.
+// moves, one after another, or a multi-megabyte attachment upload over a
+// slower uplink, take longer than one ordinary call.
 func opTimeout(op string) time.Duration {
-	if op == protocol.GitOpRestack || op == protocol.ForgeOpMergeStack {
+	switch op {
+	case protocol.GitOpRestack, protocol.ForgeOpMergeStack:
 		return gitops.StackTimeout
+	case protocol.ForgeOpAttach:
+		return 5 * time.Minute
 	}
 	return gitTimeout
 }

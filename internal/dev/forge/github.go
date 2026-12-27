@@ -143,6 +143,17 @@ func (g *github) rest(ctx context.Context, method, path string, body, v any) err
 	return json.Unmarshal(out, v)
 }
 
+// restUpload is rest without hostClient's 30s total timeout, bounded by ctx
+// instead, for multi-megabyte blob uploads over slower uplinks.
+func (g *github) restUpload(ctx context.Context, method, path string, body, v any) error {
+	client := &http.Client{Transport: hostClient.Transport}
+	out, _, err := githubResponseWith(ctx, client, method, githubAPI+path, "", body)
+	if err != nil || v == nil || len(out) == 0 {
+		return err
+	}
+	return json.Unmarshal(out, v)
+}
+
 // githubPageSize is the most items GitHub gives a page.
 const githubPageSize = 100
 
@@ -198,6 +209,10 @@ func githubCall(ctx context.Context, method, u, accept string, body any) ([]byte
 
 // githubResponse is githubCall, returning the reply's header too.
 func githubResponse(ctx context.Context, method, u, accept string, body any) ([]byte, http.Header, error) {
+	return githubResponseWith(ctx, hostClient, method, u, accept, body)
+}
+
+func githubResponseWith(ctx context.Context, client *http.Client, method, u, accept string, body any) ([]byte, http.Header, error) {
 	tok, err := githubToken(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -221,7 +236,7 @@ func githubResponse(ctx context.Context, method, u, accept string, body any) ([]
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
-	resp, err := hostClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -674,16 +674,20 @@ something there.
 - To go on with the conversation on this computer, run the `claude --teleport`
   command the terminal shows.
 - It sees what is pushed, not your uncommitted files.
-- Files you attach go along. Text files up to 16 KB go in the message.
-  Pictures and larger files, up to 25 MB together, go on a branch of their
-  own, `mako-attachments/…`, in the folder's repository on GitHub, with the
+- Files you attach go along (up to 20 files and 25 MB together). Plain text
+  files up to 16 KB each (32 KB together) go in the message. Pictures, files
+  with terminal control codes, and larger or overflow files go on a branch of
+  their own, `mako-attachments/…`, in the folder's repository on `github.com`
+  (plain `github.com` remote URLs, not custom SSH host aliases), with the
   login mako uses there, and Claude fetches it. Only a private repository is
-  used; everyone who can read it can see the files. mako deletes the branch
-  after a day, or when it next runs after that. GitHub may keep a copy of a
-  deleted branch's files for longer. For another repository, add
-  the files on the session's page. To keep files off GitHub altogether, turn
-  off **Attach pictures and larger files** under **Claude cloud** in
-  **Settings → Agents → claude**; text files still go in the message.
+  used (checked at upload time); everyone who can read it—or CI integrations
+  that build pushed branches, or anyone if the repository is later made
+  public—can see the files. mako deletes the branch after a day, or when it
+  next runs after that. GitHub may keep a copy of a deleted branch's files
+  for longer. For another repository, add the files on the session's page. To
+  keep files off GitHub altogether, turn off **Attach pictures and larger
+  files** under **Claude cloud** in **Settings → Agents → claude**; text
+  files up to 16 KB each (32 KB together) still go in the message.
 - Closing mako's session, or restarting mako, leaves the cloud session
   running. Opening mako's again goes back to it and never starts another.
 

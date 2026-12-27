@@ -702,6 +702,11 @@ func (m *model) submitLaunch(id string) {
 	f := signal.Peek(l.Form)
 	start := func(files outgoing) {
 		if isCloudTarget(f.Agent) && len(files.files) > 0 {
+			if len("--cloud=")+len(strings.TrimSpace(f.Prompt)) > cloudFirstArgMax-(2<<10) {
+				signal.Set(l.Starting, false)
+				signal.Set(l.Err, T("The first message with its attached text is too long for a cloud session."))
+				return
+			}
 			signal.Set(l.Err, "")
 			signal.Set(l.Starting, true)
 			m.attachForCloud(f.NodeID, f.Project, files, func(files outgoing, err error) {
@@ -711,6 +716,11 @@ func (m *model) submitLaunch(id string) {
 				if err != nil {
 					signal.Set(l.Starting, false)
 					signal.Set(l.Err, Tf("Could not attach the files: %s", nodeErr(err)))
+					return
+				}
+				if len("--cloud=")+len(f.firstPrompt(files)) > cloudFirstArgMax {
+					signal.Set(l.Starting, false)
+					signal.Set(l.Err, T("The first message with its attached text is too long for a cloud session."))
 					return
 				}
 				m.startSession(id, f, files)

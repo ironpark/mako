@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // attachAPI is GitHub with one repository, me/app, and what was asked of it.
@@ -177,4 +178,37 @@ func FuzzPlainName(f *testing.F) {
 			t.Errorf("%q: %q", s, got)
 		}
 	})
+}
+
+func TestAttachControlCodesGoOnBranchAndBackticksLinear(t *testing.T) {
+	if isText([]byte("colored \x1b[31mlog\x1b[0m")) {
+		t.Fatal("ANSI escape sequence should not be treated as inlineable plain text")
+	}
+	if !isText([]byte("line1\r\n\tline2\n")) {
+		t.Fatal("ordinary tab/CR/LF text should be inlineable")
+	}
+	note := inline(attached{name: "ticks.md", data: []byte(strings.Repeat("`", maxInlineFile))})
+	wantFence := strings.Repeat("`", maxInlineFile+1)
+	if !strings.Contains(note, wantFence) {
+		t.Fatalf("inline did not fence %d backticks cleanly", maxInlineFile)
+	}
+}
+
+func TestAttachBlobUploadIgnoresShortHostClientTimeout(t *testing.T) {
+	root := attachRepo(t)
+	api := &attachAPI{repo: privateRepo}
+	useGitHub(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/git/blobs") {
+			time.Sleep(60 * time.Millisecond)
+		}
+		return api.RoundTrip(r)
+	}))
+	origTimeout := hostClient.Timeout
+	hostClient.Timeout = 20 * time.Millisecond
+	t.Cleanup(func() { hostClient.Timeout = origTimeout })
+
+	pic := attachedFile(t, "pic.png", picture)
+	if _, err := Attach(t.Context(), root, []string{pic}, func(Attachment) error { return nil }); err != nil {
+		t.Fatalf("blob upload failed under short hostClient.Timeout: %v", err)
+	}
 }

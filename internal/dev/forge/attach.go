@@ -38,10 +38,10 @@ const (
 )
 
 // ErrNotPrivate is files that would be put where others can see them.
-var ErrNotPrivate = errors.New("only text files up to 16 KB can go with this message, as its repository is not private and others could see the files. Send it without them, and add them on the session's page, which /open opens")
+var ErrNotPrivate = errors.New("only text files up to 16 KB each (32 KB together) can go with this message, as its repository is not private and others could see the files. Send it without them, and add them on the session's page, which /open opens")
 
 // ErrBranchOff is files that need a branch, which the user has turned off.
-var ErrBranchOff = errors.New("only text files up to 16 KB can go with this message, as attaching pictures and larger files is off in Settings, under Claude cloud")
+var ErrBranchOff = errors.New("only text files up to 16 KB each (32 KB together) can go with this message, as attaching pictures and larger files is off in Settings, under Claude cloud")
 
 // Attachment is a branch files were put on.
 type Attachment struct {
@@ -130,15 +130,35 @@ func readRegular(path string, most int64) ([]byte, error) {
 	return data, err
 }
 
-func isText(b []byte) bool { return utf8.Valid(b) && !strings.ContainsRune(string(b), 0) }
+// isText reports whether b is safe to inline in a chat/terminal message:
+// valid UTF-8 with no ASCII control characters other than tab, LF, and CR
+// (so ANSI escapes or bracketed-paste markers go on a branch intact).
+func isText(b []byte) bool {
+	if !utf8.Valid(b) {
+		return false
+	}
+	for _, c := range b {
+		if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
 
 // inline is f as a part of a message, fenced by more backticks than it has
 // in a row.
 func inline(f attached) string {
-	fence := "```"
-	for strings.Contains(string(f.data), fence) {
-		fence += "`"
+	maxRun, run := 0, 0
+	for _, b := range f.data {
+		if b == '`' {
+			if run++; run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
 	}
+	fence := strings.Repeat("`", max(3, maxRun+1))
 	return fmt.Sprintf("“%s” says:\n%s\n%s\n%s", f.name, fence, strings.TrimSuffix(string(f.data), "\n"), fence)
 }
 
@@ -173,7 +193,7 @@ func putOnBranch(ctx context.Context, root string, files []attached, keep func(A
 	entries := make([]entry, len(files))
 	names := make([]string, len(files))
 	for i, f := range files {
-		if err := g.rest(ctx, http.MethodPost, g.path("/git/blobs"),
+		if err := g.restUpload(ctx, http.MethodPost, g.path("/git/blobs"),
 			map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(f.data)}, &made); err != nil {
 			return "", err
 		}
