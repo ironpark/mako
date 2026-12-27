@@ -18,8 +18,10 @@ type Host interface {
 	// Image is the picture dest names, read once and kept; nil when the
 	// host cannot read it, which the page shows as its link.
 	Image(dest string) *ggui.StateValue[Image]
-	// Code is the nth code block's text, highlighted in lang ("" for none),
-	// selectable and not wrapping. The page puts it in its box.
+	// Code is the text of code block n, highlighted in lang ("" for none),
+	// selectable and not wrapping. The page puts it in its box. n tells the
+	// page's blocks apart from one drawing to the next: their order in a page
+	// built whole, their place in a Stream.
 	Code(n int, src, lang string) ggui.Widget
 	// Diagram is the picture a code block in a diagram's language, as
 	// mermaid, draws, read once and kept; nil for a language the host

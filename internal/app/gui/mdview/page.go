@@ -91,6 +91,9 @@ func (doubleTildeStrikethrough) Extend(m goldmark.Markdown) {
 // mdBodySize is the page's text size; headings scale from it.
 const mdBodySize = 14
 
+// columnGap is the room between the blocks of a Column.
+const columnGap = 10
+
 // mdRenderer turns one file's syntax tree into widgets.
 type mdRenderer struct {
 	host     Host
@@ -113,7 +116,7 @@ func Page(h Host, src string) ggui.Widget {
 // Column is Markdown's blocks alone, to set in a column of their own: a
 // message, or text written somewhere other than a file, as on GitHub.
 func Column(h Host, src string) ggui.Widget {
-	return widget.Column(render(h, src)...).Gap(10).Stretch()
+	return widget.Column(render(h, src)...).Gap(columnGap).Stretch()
 }
 
 // render is src's blocks, parsed and laid out.
@@ -124,11 +127,15 @@ func render(h Host, src string) []ggui.Widget {
 
 // blocks renders the block children of n.
 func (r *mdRenderer) blocks(n ast.Node) []ggui.Widget {
+	return r.blockList(children(n))
+}
+
+func children(n ast.Node) []ast.Node {
 	var nodes []ast.Node
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		nodes = append(nodes, c)
 	}
-	return r.blockList(nodes)
+	return nodes
 }
 
 func (r *mdRenderer) block(n ast.Node) ggui.Widget {

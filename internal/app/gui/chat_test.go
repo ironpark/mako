@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
@@ -468,7 +469,7 @@ func TestMessageActionsBelowHoveredTurn(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			msg := &protocol.ChatMessage{Role: role, Text: "copy me please"}
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				turn := chatTurn(nil, "s", nil, msg, nil, nil)
+				turn := chatTurn(nil, "s", nil, msg, nil, mdview.Column(mdview.Base{}, msg.Text))
 				return widget.Scroll(widget.Column(turn, widget.Text("next turn")).Stretch())
 			}, ggui.Sz(400, 200))
 			defer p.Close()

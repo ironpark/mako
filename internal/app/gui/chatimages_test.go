@@ -86,7 +86,7 @@ func TestChatEmbedsMarkdownImagesFromSessionNode(t *testing.T) {
 	host := sessionPageHostFor(m, info.Id, info, "conversation.md")
 	absolute := filepath.ToSlash(file)
 	msg := &protocol.ChatMessage{Role: "assistant", Text: "### Preview\n\n![Preview](<" + absolute + ">)\n"}
-	p := ggui.NewProbe(chatTurn(m, info.Id, info, msg, nil, nil), ggui.Sz(900, 500))
+	p := ggui.NewProbe(chatTurn(m, info.Id, info, msg, nil, mdview.Column(host, msg.Text)), ggui.Sz(900, 500))
 	defer p.Close()
 	p.Frame()
 	img := host.Image("preview%20image.png")
