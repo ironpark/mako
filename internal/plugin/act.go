@@ -117,22 +117,20 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		sc.Locale = normalizeLocale(a.GetLocale())
 		ctxJSON := marshalScopeContext(sc)
 		peerOrigin := IsPeerOrigin(ctx)
-		var done *protocol.PluginDone
-		err := p.do(ctx, func() error {
+		return p.doValue(ctx, func() (*protocol.PluginDone, error) {
 			if err := p.ensure(); err != nil {
-				return err
+				return nil, err
 			}
 			prevPeer := p.setPeerOrigin(peerOrigin)
 			defer p.setPeerOrigin(prevPeer)
 			_, err := p.invoke("command", true, a.GetCommand(), ctxJSON, a.GetValue())
-			done = p.drainEffects()
+			done := p.drainEffects()
 			p.afterCall(scopeKey)
-			return err
+			if err != nil {
+				return nil, err
+			}
+			return done, nil
 		})
-		if err != nil {
-			return nil, err
-		}
-		return done, nil
 	case protocol.PluginSet:
 		if v == nil {
 			return nil, errors.New("the plugin's manifest has not been read")

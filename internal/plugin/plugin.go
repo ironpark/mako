@@ -410,25 +410,42 @@ func (p *plugin) post(job func()) bool {
 
 // do runs job on the actor and waits for it, as long as ctx lets it.
 func (p *plugin) do(ctx context.Context, job func() error) error {
-	res := make(chan error, 1)
+	_, err := p.doValue(ctx, func() (struct{}, error) { return struct{}{}, job() })
+	return err
+}
+
+// doValue is do for a job with a result. A job whose caller gave up before
+// it began is not run: the caller was told it failed, and may ask again. One
+// under way runs to its end, its result dropped.
+func (p *plugin) doValue[T any](ctx context.Context, job func() (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	var none T
+	res := make(chan result, 1)
 	select {
 	case p.jobs <- func() {
+		if ctx.Err() != nil {
+			return
+		}
 		previous := p.setPeerOrigin(IsPeerOrigin(ctx))
 		defer p.setPeerOrigin(previous)
-		res <- job()
+		v, err := job()
+		res <- result{v, err}
 	}:
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 	select {
-	case err := <-res:
-		return err
+	case r := <-res:
+		return r.v, r.err
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 }
 
