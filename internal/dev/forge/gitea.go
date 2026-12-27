@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -56,24 +57,37 @@ func (g *gitea) ops() []string {
 var hostClient = &http.Client{Timeout: 30 * time.Second, Transport: newETagTransport(http.DefaultTransport, 256)}
 
 // How long a host's credentials are kept, and what it is: a host that is
-// no Forgejo or Gitea, as one reached over SSH alone, is asked again less
-// often.
+// no Forgejo or Gitea is asked again less often. One that did not answer may
+// be either, so what it is is not kept; but as each try of a host that drops
+// what it is sent, as one reached over SSH alone may, takes flavorWait, it is
+// left alone for silentTTL after one.
 const (
 	tokenTTL  = 10 * time.Minute
 	flavorTTL = 10 * time.Minute
 	notTTL    = time.Hour
+	silentTTL = 30 * time.Second
+)
+
+// How long a lookup may take, whoever still waits for it: git's helpers may
+// ask the user to unlock a keychain.
+const (
+	tokenWait  = 30 * time.Second
+	flavorWait = 5 * time.Second
+	viewerWait = 5 * time.Second
 )
 
 const maxKeptEntries = 64
 
 type kept struct {
 	value string
+	err   error
 	until time.Time
 }
 
 type keptCall struct {
-	done  chan struct{}
+	done  chan struct{} // closed when value and err are set
 	value string
+	err   error
 }
 
 // keptMap keeps values by key until they expire, releasing its mutex during
@@ -100,74 +114,74 @@ var (
 	giteaViewers = newKeptMap(maxKeptEntries)
 )
 
-// get is the value kept by key, or what get gives, kept as long as ttl
-// says of it.
-func (k *keptMap) get(key string, get func() string, ttl func(string) time.Duration) string {
-	now := time.Now()
+// lookup finds a value and says how long to keep it, not at all for 0. An
+// error is no value: it says that none could be found out, not that there is
+// none, and is kept as itself.
+type lookup func(ctx context.Context) (value string, keep time.Duration, err error)
+
+// get is the value kept by key, or what look finds within wait. A lookup is
+// everyone's who asks for the key meanwhile, so it runs on when the one who
+// began it is gone; each waits for it as long as their own ctx lasts.
+func (k *keptMap) get(ctx context.Context, key string, wait time.Duration, look lookup) (string, error) {
 	k.mu.Lock()
-	if v, ok := k.m[key]; ok && now.Before(v.until) {
+	if v, ok := k.m[key]; ok && time.Now().Before(v.until) {
 		k.mu.Unlock()
-		return v.value
+		return v.value, v.err
 	}
-	if c, ok := k.inflight[key]; ok {
-		k.mu.Unlock()
-		<-c.done
-		return c.value
+	c, ok := k.inflight[key]
+	if !ok {
+		c = &keptCall{done: make(chan struct{})}
+		if k.inflight == nil {
+			k.inflight = map[string]*keptCall{}
+		}
+		k.inflight[key] = c
+		go func() {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
+			defer cancel()
+			var keep time.Duration
+			c.value, keep, c.err = look(lctx)
+			k.mu.Lock()
+			k.put(key, kept{value: c.value, err: c.err}, keep)
+			delete(k.inflight, key)
+			k.mu.Unlock()
+			close(c.done)
+		}()
 	}
-	c := &keptCall{done: make(chan struct{})}
-	if k.inflight == nil {
-		k.inflight = map[string]*keptCall{}
-	}
-	k.inflight[key] = c
 	k.mu.Unlock()
 
-	defer func() {
-		k.mu.Lock()
-		delete(k.inflight, key)
-		k.mu.Unlock()
-		close(c.done)
-	}()
+	select {
+	case <-c.done:
+		return c.value, c.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
 
-	v := get()
-	d := ttl(v)
-	c.value = v
-
-	k.mu.Lock()
-	if d > 0 {
-		if k.m == nil {
-			k.m = map[string]kept{}
-		}
-		now := time.Now()
-		if k.maxSize > 0 && len(k.m) >= k.maxSize {
-			if _, exists := k.m[key]; !exists {
-				for ek, ev := range k.m {
-					if !now.Before(ev.until) {
-						delete(k.m, ek)
-					}
-				}
-				if len(k.m) >= k.maxSize {
-					var oldestKey string
-					var oldestUntil time.Time
-					first := true
-					for ek, ev := range k.m {
-						if first || ev.until.Before(oldestUntil) {
-							oldestKey = ek
-							oldestUntil = ev.until
-							first = false
-						}
-					}
-					if !first {
-						delete(k.m, oldestKey)
-					}
-				}
+// put keeps v by key for d, in place of what expires first when the map is
+// full, or drops what is kept by key when d is 0. k.mu is held.
+func (k *keptMap) put(key string, v kept, d time.Duration) {
+	delete(k.m, key)
+	if d <= 0 {
+		return
+	}
+	if k.m == nil {
+		k.m = map[string]kept{}
+	}
+	now := time.Now()
+	if k.maxSize > 0 && len(k.m) >= k.maxSize {
+		maps.DeleteFunc(k.m, func(_ string, old kept) bool { return !now.Before(old.until) })
+	}
+	if k.maxSize > 0 && len(k.m) >= k.maxSize {
+		var first string
+		for ek, old := range k.m {
+			if first == "" || old.until.Before(k.m[first].until) {
+				first = ek
 			}
 		}
-		k.m[key] = kept{value: v, until: now.Add(d)}
-	} else {
-		delete(k.m, key)
+		delete(k.m, first)
 	}
-	k.mu.Unlock()
-	return v
+	v.until = now.Add(d)
+	k.m[key] = v
 }
 
 func viewerCacheKey(host, tok string) string {
@@ -183,74 +197,97 @@ type version struct {
 	Version string `json:"version"`
 }
 
-// giteaAt is what host serves, forgejo or gitea, "" for neither.
-func giteaAt(ctx context.Context, host string) string {
-	return flavors.get(host, func() string {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		var v, fj version
-		if err := getJSON(ctx, "https://"+host+"/api/v1/version", "", &v); err != nil || v.Version == "" {
-			return ""
+// giteaAt is what host serves, forgejo or gitea, "" for neither. Only an
+// answer of the host's says that; without one, it is an error.
+func giteaAt(ctx context.Context, host string) (string, error) {
+	return flavors.get(ctx, host, flavorWait, func(ctx context.Context) (string, time.Duration, error) {
+		var v version
+		if status, err := getVersion(ctx, "https://"+host+"/api/v1/version", &v); err != nil {
+			var keep time.Duration
+			if ctx.Err() != nil {
+				keep = silentTTL
+			}
+			return "", keep, fmt.Errorf("cannot tell what forge %s is: %w", host, err)
+		} else if status >= 300 || v.Version == "" {
+			return "", notTTL, nil
 		}
-		if getJSON(ctx, "https://"+host+"/api/forgejo/v1/version", "", &fj) == nil && fj.Version != "" {
-			return "forgejo"
+		var fj version
+		if _, err := getVersion(ctx, "https://"+host+"/api/forgejo/v1/version", &fj); err != nil {
+			return "", 0, fmt.Errorf("cannot tell what forge %s is: %w", host, err)
 		}
-		return "gitea"
-	}, func(f string) time.Duration {
-		if f == "" {
-			return notTTL
+		if fj.Version != "" {
+			return "forgejo", flavorTTL, nil
 		}
-		return flavorTTL
+		return "gitea", flavorTTL, nil
 	})
 }
 
-// token is the password git keeps for host, which for a forge is a token,
-// "" for none. git asks no one: a credential it does not have is none.
-func token(ctx context.Context, host string) string {
-	if cred, ok := gitops.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
-		return cred.Password
+// getVersion reads the version endpoint u into v, which stays empty when what
+// answers there is not one, and returns the status answered. A server that
+// says it cannot answer now has not answered.
+func getVersion(ctx context.Context, u string, v *version) (int, error) {
+	body, status, err := callStatus(ctx, http.MethodGet, u, "", nil)
+	switch {
+	case status == 0, status >= 500, status == http.StatusTooManyRequests, status == http.StatusRequestTimeout:
+		return status, err
+	case err == nil:
+		_ = json.Unmarshal(body, v)
 	}
-	return tokens.get(host, func() string {
+	return status, nil
+}
+
+// token is the password git keeps for host, which for a forge is a token,
+// "" for none. git asks no one: a credential it does not have is none. It is
+// an error when git could not be asked, as it is not known then whether there
+// is one.
+func token(ctx context.Context, host string) (string, error) {
+	if cred, ok := gitops.GetHTTPSCredential("https://" + host); ok && cred.Password != "" {
+		return cred.Password, nil
+	}
+	return tokens.get(ctx, host, tokenWait, func(ctx context.Context) (string, time.Duration, error) {
 		cmd := exec.CommandContext(ctx, "git", "credential", "fill")
 		cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=")
+		cmd.WaitDelay = time.Second // a helper outlives git with its output open
 		out, err := safeexec.Output(cmd)
 		if err != nil {
-			return ""
+			exit, exited := errors.AsType[*exec.ExitError](err)
+			if ctx.Err() == nil && (exited && exit.Exited() || errors.Is(err, exec.ErrNotFound)) {
+				return "", noLoginTTL, nil // git has none, or there is no git to keep one
+			}
+			return "", 0, fmt.Errorf("cannot ask git for %s's credentials: %w", host, cmp.Or(ctx.Err(), err))
 		}
 		for line := range strings.Lines(string(out)) {
-			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "password="); ok {
-				return p
+			if p, ok := strings.CutPrefix(strings.TrimSpace(line), "password="); ok && p != "" {
+				return p, tokenTTL, nil
 			}
 		}
-		return ""
-	}, func(string) time.Duration { return tokenTTL })
+		return "", noLoginTTL, nil
+	})
 }
 
 // viewer returns the authenticated Forgejo/Gitea account login for g.host when
 // a token is configured, or "" when unauthenticated or unknown.
 func (g *gitea) viewer(ctx context.Context) string {
-	tok := token(ctx, g.host)
-	if tok == "" {
+	tok, err := token(ctx, g.host)
+	if err != nil || tok == "" {
 		return ""
 	}
-	return giteaViewers.get(viewerCacheKey(g.host, tok), func() string {
-		vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+	login, _ := giteaViewers.get(ctx, viewerCacheKey(g.host, tok), viewerWait, func(ctx context.Context) (string, time.Duration, error) {
 		var u struct {
 			Login    string `json:"login"`
 			Username string `json:"username"`
 		}
-		if err := getJSON(vctx, "https://"+g.host+"/api/v1/user", tok, &u); err != nil {
-			return ""
+		if err := getJSON(ctx, "https://"+g.host+"/api/v1/user", tok, &u); err != nil {
+			return "", 0, err
 		}
-		return cmp.Or(strings.TrimSpace(u.Login), strings.TrimSpace(u.Username))
-	}, func(v string) time.Duration {
-		if v == "" {
-			return 0
+		login := cmp.Or(strings.TrimSpace(u.Login), strings.TrimSpace(u.Username))
+		if login == "" {
+			return "", 0, nil
 		}
-		return tokenTTL
+		return login, tokenTTL, nil
 	})
+	return login
 }
 
 // getJSON reads a JSON document into v.
@@ -321,7 +358,11 @@ func (g *gitea) api(ctx context.Context, method, path string, body, v any) error
 }
 
 func (g *gitea) apiWithHeaders(ctx context.Context, method, path string, body, v any) (http.Header, error) {
-	out, _, hdr, err := callResponse(ctx, method, g.apiURL(path), token(ctx, g.host), body)
+	tok, err := token(ctx, g.host)
+	if err != nil {
+		return nil, err
+	}
+	out, _, hdr, err := callResponse(ctx, method, g.apiURL(path), tok, body)
 	if err != nil || v == nil {
 		return hdr, err
 	}
@@ -782,7 +823,11 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		if h := r.GetHeads(); len(h) == 1 {
 			body["head_commit_id"] = h[0] // refused if the head has moved since
 		}
-		_, status, err := callStatus(ctx, http.MethodPost, g.apiURL(fmt.Sprintf("/pulls/%d/merge", n)), token(ctx, g.host), body)
+		tok, err := token(ctx, g.host)
+		if err != nil {
+			return "", err
+		}
+		_, status, err := callStatus(ctx, http.MethodPost, g.apiURL(fmt.Sprintf("/pulls/%d/merge", n)), tok, body)
 		if err == nil && status == http.StatusCreated {
 			// Put on the merge queue, not merged yet.
 			return mergeQueued, nil
@@ -1297,6 +1342,10 @@ func (g *gitea) checkout(ctx context.Context, root string, n int64) (string, err
 }
 
 func (g *gitea) diff(ctx context.Context, _ string, n int64) (string, error) {
-	out, err := call(ctx, http.MethodGet, g.apiURL(fmt.Sprintf("/pulls/%d.diff", n)), token(ctx, g.host), nil)
+	tok, err := token(ctx, g.host)
+	if err != nil {
+		return "", err
+	}
+	out, err := call(ctx, http.MethodGet, g.apiURL(fmt.Sprintf("/pulls/%d.diff", n)), tok, nil)
 	return string(out), err
 }

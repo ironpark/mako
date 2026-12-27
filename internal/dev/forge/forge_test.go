@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -270,13 +271,13 @@ func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx] = km.get("shared", func() string {
+			results[idx], _ = km.get(t.Context(), "shared", time.Minute, func(context.Context) (string, time.Duration, error) {
 				if sameCalls.Add(1) == 1 {
 					close(started)
 				}
 				<-gate
-				return "coalesced"
-			}, func(string) time.Duration { return time.Minute })
+				return "coalesced", time.Minute, nil
+			})
 		}(i)
 	}
 	<-started
@@ -284,9 +285,10 @@ func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
 	// 2. While "shared" is in flight, a lookup for a DIFFERENT key must NOT block.
 	otherDone := make(chan string, 1)
 	go func() {
-		otherDone <- km.get("other", func() string {
-			return "fast"
-		}, func(string) time.Duration { return time.Minute })
+		v, _ := km.get(t.Context(), "other", time.Minute, func(context.Context) (string, time.Duration, error) {
+			return "fast", time.Minute, nil
+		})
+		otherDone <- v
 	}()
 	select {
 	case v := <-otherDone:
@@ -311,8 +313,8 @@ func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
 	// 3. Capacity is bounded to maxSize and evicts oldest-expiring entries.
 	for i := range 10 {
 		k := fmt.Sprintf("k-%d", i)
-		km.get(k, func() string { return k }, func(string) time.Duration {
-			return time.Duration(i+1) * time.Minute
+		km.get(t.Context(), k, time.Minute, func(context.Context) (string, time.Duration, error) {
+			return k, time.Duration(i+1) * time.Minute, nil
 		})
 	}
 	km.mu.Lock()
@@ -323,11 +325,8 @@ func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
 	}
 
 	// 4. Zero-TTL failures are not retained in the map.
-	km.get("transient-fail", func() string { return "" }, func(v string) time.Duration {
-		if v == "" {
-			return 0
-		}
-		return time.Minute
+	km.get(t.Context(), "transient-fail", time.Minute, func(context.Context) (string, time.Duration, error) {
+		return "", 0, nil
 	})
 	km.mu.Lock()
 	_, exists := km.m["transient-fail"]
