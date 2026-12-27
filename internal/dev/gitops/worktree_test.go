@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -187,7 +188,7 @@ func TestDiscardHunkUndoesOnlyThatHunk(t *testing.T) {
 	if len(hunks) != 2 {
 		t.Fatalf("hunks %+v", d.GetLines())
 	}
-	if err := DiscardHunk(root, "f.txt", hunks[1]); err != nil {
+	if err := DiscardHunk(t.Context(), root, "f.txt", hunks[1]); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(root, "f.txt"))
@@ -198,10 +199,87 @@ func TestDiscardHunkUndoesOnlyThatHunk(t *testing.T) {
 	}
 	// The first hunk, read before, no longer matches where it says.
 	write(t, root, "f.txt", "other\n")
-	if err := DiscardHunk(root, "f.txt", hunks[0]); err == nil {
+	if err := DiscardHunk(t.Context(), root, "f.txt", hunks[0]); err == nil {
 		t.Fatal("discarded a hunk the file no longer has")
 	}
-	if err := DiscardHunk(root, "../f.txt", hunks[0]); err == nil {
+	if err := DiscardHunk(t.Context(), root, "../f.txt", hunks[0]); err == nil {
 		t.Fatal("left the work tree")
+	}
+}
+
+// A hunk the diff was cut in is not the change it is of: with every line
+// removed and only some of those added, undoing it would leave the rest of
+// the new lines after the old. It is refused, and the file left alone.
+func TestDiscardHunkRefusesAHunkCutShort(t *testing.T) {
+	root, run := cliRepo(t)
+	numbered := func(word string) string {
+		var b strings.Builder
+		for i := range MaxDiffLines - 1000 {
+			fmt.Fprintf(&b, "%s %d\n", word, i)
+		}
+		return b.String()
+	}
+	write(t, root, "f.txt", numbered("old"))
+	run("add", "-A")
+	run("commit", "-q", "-m", "first")
+	write(t, root, "f.txt", numbered("new"))
+	d, err := Diff(root, "f.txt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.GetTruncated() {
+		t.Fatal("the diff is whole")
+	}
+	if err := DiscardHunk(t.Context(), root, "f.txt", d.GetLines()[1:]); err == nil {
+		t.Error("discarded part of a hunk")
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "f.txt")); string(got) != numbered("new") {
+		t.Errorf("the file was written: %d lines", strings.Count(string(got), "\n"))
+	}
+}
+
+// A renamed file's hunk is undone against the path HEAD has it at, down to
+// the line break its last line lacks, and the file keeps its new name.
+func TestDiscardHunkOfARenamedFile(t *testing.T) {
+	root, run := cliRepo(t)
+	old := strings.Repeat("the same line\n", 20) + "last"
+	write(t, root, "before.txt", old)
+	run("add", "-A")
+	run("commit", "-q", "-m", "first")
+	run("mv", "before.txt", "after.txt")
+	write(t, root, "after.txt", old+"\nmore\n")
+	st, err := Status(t.Context(), root)
+	if err != nil || len(st.GetFiles()) != 1 || st.GetFiles()[0].GetFrom() != "before.txt" {
+		t.Fatalf("status %v, %v", st, err)
+	}
+	d, err := Diff(root, "after.txt", "before.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DiscardHunk(t.Context(), root, "after.txt", d.GetLines()[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "after.txt")); string(got) != old {
+		t.Fatalf("after discard: %q", got)
+	}
+}
+
+// A file HEAD has too large to diff has no hunks, as one too large on the
+// disk has none: read as empty there, undoing its one hunk would empty it.
+func TestAFileTooLargeInHEADHasNoHunks(t *testing.T) {
+	root, run := cliRepo(t)
+	write(t, root, "big.txt", strings.Repeat("a line\n", maxCounted/7+1))
+	run("add", "-A")
+	run("commit", "-q", "-m", "first")
+	write(t, root, "big.txt", "small\n")
+	d, err := Diff(root, "big.txt", "")
+	if err != nil || !d.GetBinary() || len(d.GetLines()) != 0 {
+		t.Fatalf("diff binary=%v with %d lines, %v", d.GetBinary(), len(d.GetLines()), err)
+	}
+	if err := DiscardHunk(t.Context(), root, "big.txt", []*protocol.DiffLine{{Op: "+", New: 1, Text: "small"}}); err == nil {
+		t.Error("discarded a hunk of it")
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "big.txt")); string(got) != "small\n" {
+		t.Errorf("the file was written: %q", got)
 	}
 }

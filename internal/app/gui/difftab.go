@@ -576,7 +576,8 @@ func diffTabView(m *model, id string) ggui.Widget {
 			actions := []ggui.Widget{
 				iconButton("send-horizontal", T("Ask an agent about this hunk"), func() { signal.Set(sel, lineSel{start + 1, start + len(lines)}) }),
 			}
-			if dt.workTree() && (dt.File.GetStatus() == protocol.GitModified || dt.File.GetStatus() == protocol.GitRenamed) {
+			whole := !dt.Diff.GetTruncated() || start+1+len(lines) < len(dt.Diff.GetLines()) // not the one the diff was cut in
+			if whole && dt.workTree() && (dt.File.GetStatus() == protocol.GitModified || dt.File.GetStatus() == protocol.GitRenamed) {
 				actions = append(actions, iconButton("undo-2", T("Discard this hunk"), func() { m.askDiscardHunk(id, lines) }))
 			}
 			return widget.Row(actions...).Gap(2)

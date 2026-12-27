@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -226,8 +227,8 @@ func reset(ctx context.Context, root, target, mode string) (string, error) {
 	return run(ctx, root, nil, "reset", "--"+mode, target, "--")
 }
 
-// resolveConflict checks out side ("ours" or "theirs") for each validated
-// unmerged path and stages the resolved files.
+// resolveConflict takes side ("ours" or "theirs") of each validated unmerged
+// path and stages it: what that side has of the file, or its deletion.
 func resolveConflict(ctx context.Context, root string, paths []string, side string) (string, error) {
 	switch side {
 	case protocol.GitConflictOurs, protocol.GitConflictTheirs:
@@ -255,33 +256,63 @@ func resolveConflict(ctx context.Context, root string, paths []string, side stri
 		return "", err
 	}
 	relPrefix := strings.TrimSuffix(strings.TrimSpace(string(prefixOut)), "/")
-	unmergedList, err := unmergedFiles(ctx, top)
+	stages, err := unmergedStages(ctx, top)
 	if err != nil {
 		return "", err
 	}
-	unmergedSet := make(map[string]bool, len(unmergedList))
-	for _, p := range unmergedList {
-		unmergedSet[p] = true
-	}
+	stage := pick(side == protocol.GitConflictOurs, stageOurs, stageTheirs)
+	var has, deleted []string
 	for i, clean := range cleanPaths {
-		repoRel := clean
-		if relPrefix != "" {
-			repoRel = path.Join(relPrefix, clean)
-		}
-		if !unmergedSet[repoRel] {
+		s, ok := stages[path.Join(relPrefix, clean)]
+		switch {
+		case !ok:
 			return "", fmt.Errorf("%q is not an unmerged conflicted file", paths[i])
+		case s&stage != 0:
+			has = append(has, clean)
+		default:
+			deleted = append(deleted, clean)
 		}
 	}
-	checkoutArgs := append([]string{"--literal-pathspecs", "checkout", "--" + side, "--"}, cleanPaths...)
-	out, err := run(ctx, root, nil, checkoutArgs...)
-	if err != nil {
-		return out, err
+	var out string
+	if len(has) > 0 {
+		if out, err = run(ctx, root, nil, append([]string{"--literal-pathspecs", "checkout", "--" + side, "--"}, has...)...); err != nil {
+			return out, err
+		}
+		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "add", "--"}, has...)...); err != nil {
+			return out, err
+		}
 	}
-	addArgs := append([]string{"--literal-pathspecs", "add", "--"}, cleanPaths...)
-	if _, err := gitOut(ctx, root, nil, addArgs...); err != nil {
-		return out, err
+	if len(deleted) > 0 {
+		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "rm", "--quiet", "--"}, deleted...)...); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
+}
+
+// The sides of a conflict that have the file, by its stages in the index.
+const (
+	stageOurs   = 1 << 2
+	stageTheirs = 1 << 3
+)
+
+// unmergedStages are the stages, as bits, that the index has of each unmerged
+// file of the work tree at top.
+func unmergedStages(ctx context.Context, top string) (map[string]int, error) {
+	out, err := gitOut(ctx, top, nil, "ls-files", "-u", "-z")
+	if err != nil {
+		return nil, err
+	}
+	stages := map[string]int{}
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		// mode, object and stage, then the path after a tab.
+		info, p, ok := strings.Cut(entry, "\t")
+		if f := strings.Fields(info); ok && len(f) == 3 {
+			n, _ := strconv.Atoi(f[2])
+			stages[p] |= 1 << n
+		}
+	}
+	return stages, nil
 }
 
 // discardFiles throws away the changes of paths: a tracked file goes back
@@ -306,37 +337,71 @@ func discardFiles(ctx context.Context, root string, paths []string) error {
 	if err != nil {
 		return err
 	}
+	inHead := map[string]bool{}
+	if hasHead {
+		if inHead, err = headPaths(ctx, root, cleanPaths); err != nil {
+			return cmp.Or(ctx.Err(), err)
+		}
+	}
 	var tracked, untracked []string
-	if !hasHead {
-		untracked = append(untracked, cleanPaths...)
-	} else {
-		for _, p := range cleanPaths {
-			out, err := gitOut(ctx, root, nil, "--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", p)
-			if err != nil {
-				return cmp.Or(ctx.Err(), err)
-			}
-			if len(bytes.TrimSpace(out)) > 0 {
-				tracked = append(tracked, p)
-			} else {
-				untracked = append(untracked, p)
-			}
+	for _, p := range cleanPaths {
+		if inHead[p] {
+			tracked = append(tracked, p)
+		} else {
+			untracked = append(untracked, p)
 		}
 	}
 	if len(tracked) > 0 {
-		if _, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"}, tracked...)...); err != nil {
+		if _, err := gitOut(ctx, root, pathspecs(tracked), "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree",
+			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return cmp.Or(ctx.Err(), err)
 		}
 	}
-	for _, p := range untracked {
+	if len(untracked) > 0 {
 		// New to the index, or never added: out of both.
-		if _, err := gitOut(ctx, root, nil, "--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", p); err != nil {
+		if _, err := gitOut(ctx, root, pathspecs(untracked), "--literal-pathspecs", "rm", "--cached", "-r", "--quiet", "--ignore-unmatch",
+			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return cmp.Or(ctx.Err(), err)
 		}
-		if err := rootDir.RemoveAll(filepath.FromSlash(p)); err != nil {
-			return err
+		for _, p := range untracked {
+			if err := rootDir.RemoveAll(filepath.FromSlash(p)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// pathspecs are paths as git reads them with --pathspec-file-nul.
+func pathspecs(paths []string) []byte { return []byte(strings.Join(paths, "\x00")) }
+
+// maxPathArgs is about how many bytes of paths one git is given as arguments:
+// a command line holds 32 KB on Windows.
+const maxPathArgs = 24 << 10
+
+// headPaths are those of paths HEAD has, a file or a folder. git takes the
+// paths to list only as arguments, so they are asked for some at a time.
+func headPaths(ctx context.Context, root string, paths []string) (map[string]bool, error) {
+	in := map[string]bool{}
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && (n == 0 || size+len(paths[n]) < maxPathArgs) {
+			size += len(paths[n]) + 1
+			n++
+		}
+		out, err := gitOut(ctx, root, nil, append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--"}, paths[:n]...)...)
+		if err != nil {
+			return nil, err
+		}
+		for f := range strings.SplitSeq(string(out), "\x00") {
+			// And the folders it is in.
+			for ; f != "" && f != "." && !in[f]; f = path.Dir(f) {
+				in[f] = true
+			}
+		}
+		paths = paths[n:]
+	}
+	return in, nil
 }
 
 func hasDotGitSegment(p string) bool {
@@ -672,7 +737,7 @@ func stashes(ctx context.Context, root string) []*protocol.GitStash {
 			continue
 		}
 		at, _ := strconv.ParseInt(f[1], 10, 64)
-		list = append(list, &protocol.GitStash{Index: i, Message: f[2], Time: protocol.Time(time.Unix(at, 0))})
+		list = append(list, &protocol.GitStash{Index: i, Message: gitref.ValidText(f[2]), Time: protocol.Time(time.Unix(at, 0))})
 	}
 	return list
 }

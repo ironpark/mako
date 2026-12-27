@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -157,12 +158,13 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 				}
 				return sshdirect.GitDiff(ctx, host, ctrl, home, r)
 			}
+			p, from := gitref.DiskPath(r.GetPath()), gitref.DiskPath(r.GetFrom())
 			return inRepo(ctx, r.GetRoot(), func(ctx context.Context) (*protocol.Diff, error) {
 				if r.GetPull() > 0 {
 					return forge.PullDiff(ctx, r.GetRoot(), r.GetPull(), r.GetCommit(), r.GetPath())
 				}
 				if r.GetCommit() != "" {
-					return gitops.CommitDiff(ctx, r.GetRoot(), r.GetCommit(), r.GetPath(), r.GetFrom())
+					return gitops.CommitDiff(ctx, r.GetRoot(), r.GetCommit(), p, from)
 				}
 				if r.GetCheckpoint() != "" || r.GetSessionId() != "" {
 					entry, ok, disabled, err := d.resolveTurnCheckpoint(ctx, r.GetRoot(), r.GetSessionId(), r.GetCheckpoint())
@@ -181,7 +183,12 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 							return nil, err
 						}
 					}
-					return gitops.CheckpointDiff(ctx, r.GetRoot(), entry.Commit, toCP, r.GetPath(), r.GetFrom())
+					diff, err := gitops.CheckpointDiff(ctx, r.GetRoot(), entry.Commit, toCP, p, from)
+					if err != nil {
+						return nil, err
+					}
+					diff.Path = r.GetPath()
+					return diff, nil
 				}
 				if r.GetBase() != "" {
 					base := strings.TrimSpace(r.GetBase())
@@ -198,9 +205,9 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 						}
 						base = res.CompareRef
 					}
-					return gitops.BaseDiff(ctx, r.GetRoot(), base, r.GetPath(), r.GetFrom())
+					return gitops.BaseDiff(ctx, r.GetRoot(), base, p, from)
 				}
-				return gitops.Diff(r.GetRoot(), r.GetPath(), r.GetFrom())
+				return gitops.Diff(r.GetRoot(), p, from)
 			})
 		})
 }

@@ -323,3 +323,37 @@ func TestCommitRefusesUnmergedIndex(t *testing.T) {
 		}
 	}
 }
+
+// A repository whose git shows signatures in its log reads as any other.
+func TestLogAndShowWithShownSignatures(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("no ssh-keygen to sign with")
+	}
+	t.Setenv("SSH_AUTH_SOCK", "")
+	root, git := cliRepo(t)
+	key := filepath.Join(t.TempDir(), "key")
+	if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	}
+	git("config", "gpg.format", "ssh")
+	git("config", "user.signingkey", key)
+	git("config", "log.showSignature", "true")
+	write(t, root, "a.txt", "one\n")
+	git("add", ".")
+	git("commit", "-q", "-S", "-m", "signed")
+	want := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	h, err := Log(t.Context(), root, 10, "")
+	if err != nil || len(h.GetCommits()) != 1 || h.GetCommits()[0].GetHash() != want || h.GetCommits()[0].GetSubject() != "signed" {
+		t.Fatalf("log %v, %v; want %s", h.GetCommits(), err, want)
+	}
+	info, err := Show(t.Context(), root, want)
+	if err != nil || info.GetCommit().GetHash() != want || len(info.GetFiles()) != 1 {
+		t.Fatalf("show %v, %v", info, err)
+	}
+	subject, _, err := gitOutLimited(t.Context(), root, 1024, "show", "-s", "--format=%s", "HEAD")
+	if err != nil || strings.TrimSpace(string(subject)) != "signed" {
+		t.Fatalf("a draft reads %q, %v", subject, err)
+	}
+}

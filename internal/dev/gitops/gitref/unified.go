@@ -19,7 +19,7 @@ func ParseUnifiedDiff(text string) []*protocol.Diff {
 	var cur *protocol.Diff
 	var oldN, newN int64
 	inHunk := false
-	for line := range strings.Lines(text) {
+	for line := range strings.Lines(ValidText(text)) {
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if cur == nil && len(out) == 0 && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@")) {
 			cur = &protocol.Diff{} // diff -u's, with no diff --git line

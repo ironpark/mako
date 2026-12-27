@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -102,9 +101,9 @@ func ApproveHTTPSCredential(ctx context.Context, rawURL, username, password stri
 	httpsCredsMu.Unlock()
 
 	input := fmt.Sprintf("protocol=%s\nhost=%s\nusername=%s\npassword=%s\n\n", scheme, host, user, pass)
-	cmd := exec.CommandContext(ctx, "git", "credential", "approve")
+	cmd := gitProcess(ctx, "credential", "approve")
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	cmd.Env = append(cmd.Env, "GIT_ASKPASS=", "SSH_ASKPASS=")
 	out, runErr := safeexec.CombinedOutput(cmd)
 	if runErr != nil {
 		return gitErr(runErr, string(out))

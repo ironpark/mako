@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -596,7 +595,7 @@ func headCommitFiles(ctx context.Context, root, scopeSubdir string) ([]string, e
 func gitOutLimited(ctx context.Context, dir string, maxBytes int, args ...string) ([]byte, bool, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "git", append([]string{"-C", dir, "--no-optional-locks"}, args...)...)
+	cmd := gitProcess(runCtx, append([]string{"-C", dir, "--no-optional-locks"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

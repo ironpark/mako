@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggrep/regexp"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -695,16 +696,21 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 	if err == nil {
 		if rootHandle, rerr := os.OpenRoot(top); rerr == nil {
 			defer rootHandle.Close()
+			// A list of its own beside Status's, which has other files too.
+			list := strings.Join([]string{top, "untracked", pathPrefix}, "\x00")
+			known := counts.recall(list, 0)
+			defer func() { counts.keep(list, known) }()
 			var dropped map[int]bool
 			for p := range strings.SplitSeq(string(untracked), "\x00") {
 				if p == "" {
 					continue
 				}
-				cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
-				if !ok {
-					continue
-				}
-				if idx, dup := byPath[p]; dup {
+				wire := gitref.WirePath(p)
+				if idx, dup := byPath[wire]; dup {
+					cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
+					if !ok {
+						continue
+					}
 					if files[idx].GetStatus() == protocol.GitDeleted {
 						// Path existed at merge-base, was removed from the index,
 						// and recreated untracked on disk: reconcile against mb.
@@ -715,7 +721,7 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 							}
 							dropped[idx] = true
 						} else {
-							f := &protocol.GitFile{Path: p, Status: protocol.GitModified}
+							f := &protocol.GitFile{Path: wire, Status: protocol.GitModified}
 							if !eligible || Binary(old) || Binary(cur) {
 								f.Binary = true
 							} else {
@@ -727,13 +733,14 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 					}
 					continue
 				}
-				if !eligible {
+				added, ok := countUntracked(rootHandle, p, known)
+				if !ok {
 					// Keep oversized/binary/non-regular untracked files consistent
 					// with search eligibility so Branch status and search agree.
 					continue
 				}
-				f := &protocol.GitFile{Path: p, Status: protocol.GitAdded, Added: int64(lineCount(cur))}
-				byPath[p] = len(files)
+				f := &protocol.GitFile{Path: wire, Status: protocol.GitAdded, Added: int64(added)}
+				byPath[wire] = len(files)
 				files = append(files, f)
 			}
 			if len(dropped) > 0 {
@@ -749,6 +756,26 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 	}
 	slices.SortFunc(files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return &protocol.GitChanges{Root: top, Branch: Branch(top), Files: files}, nil
+}
+
+// countUntracked is the lines of an untracked file, or false for one that is
+// gone or not eligible: read only when it is not as known last had it.
+func countUntracked(r *os.Root, p string, known countRead) (int, bool) {
+	info, err := r.Lstat(filepath.FromSlash(p))
+	if err != nil {
+		return 0, false
+	}
+	key := countKey{path: p, cur: true, size: info.Size(), mod: info.ModTime().UnixNano()}
+	c, ok := known.get(key)
+	if !ok {
+		text, eligible, ok := readEligibleUntrackedInRoot(r, p)
+		if !ok {
+			return 0, false
+		}
+		c = counted{added: lineCount(text), binary: !eligible}
+		known.put(key, c)
+	}
+	return c.added, !c.binary
 }
 
 // readEligibleUntrackedInRoot applies the shared untracked eligibility policy
@@ -784,7 +811,8 @@ func readEligibleUntrackedInRoot(r *os.Root, p string) (content string, eligible
 	return string(b), true, true
 }
 
-// BaseDiff is one file's changes since the work tree left base.
+// BaseDiff is one file's changes since the work tree left base, its paths as
+// the disk has them.
 func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, error) {
 	if err := cmp.Or(inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
@@ -799,7 +827,7 @@ func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, 
 	}
 	old := blob(ctx, top, mb, cmp.Or(from, p))
 	cur, _ := diskContent(top, p)
-	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeBranch}
+	out := &protocol.Diff{Path: gitref.WirePath(p), DiffScope: protocol.DiffScopeBranch}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil
@@ -808,10 +836,11 @@ func BaseDiff(ctx context.Context, root, base, p, from string) (*protocol.Diff, 
 	return out, nil
 }
 
-// DiscardHunk undoes one hunk of a file's changes against HEAD: the lines
-// the hunk added or changed go back to what HEAD has. The file must still
-// read as the hunk says it does there, or nothing is written.
-func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
+// DiscardHunk undoes one hunk of a file's changes against HEAD, as Diff gives
+// it: the lines the hunk added or changed go back to what HEAD has. The file's
+// changes are read again, and must still have the hunk whole, or nothing is
+// written: what is written is never put together from the lines given.
+func DiscardHunk(ctx context.Context, root, p string, hunk []*protocol.DiffLine) error {
 	if err := inWorkTree(p); err != nil || p == "" {
 		return cmp.Or(err, errors.New("an empty path"))
 	}
@@ -821,22 +850,6 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 		filepath.IsAbs(rel) || strings.HasPrefix(filepath.Clean(rel), "..") ||
 		hasDotGitSegment(clean) || hasDotGitSegment(filepath.ToSlash(filepath.Clean(rel))) {
 		return fmt.Errorf("%q is not a file in the work tree", p)
-	}
-	var cur, old []string
-	start := 0
-	for _, l := range hunk {
-		switch l.GetOp() {
-		case " ", "+":
-			if start == 0 {
-				start = int(l.GetNew())
-			}
-			cur = append(cur, l.GetText())
-			if l.GetOp() == " " {
-				old = append(old, l.GetText())
-			}
-		case "-":
-			old = append(old, l.GetText())
-		}
 	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -867,37 +880,16 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 	if err != nil {
 		return err
 	}
-	text := string(data)
-	trailing := strings.HasSuffix(text, "\n")
-	lines := splitLines(text)
-	if text == "" {
-		lines = nil
+	old, err := headBefore(ctx, root, clean)
+	if err != nil {
+		return err
 	}
-	if start == 0 {
-		// A hunk that only removed lines keeps none here: they go back
-		// after the line before them.
-		for _, l := range hunk {
-			if l.GetOp() == "-" && l.GetOld() > 0 {
-				start = int(l.GetOld())
-				break
-			}
-		}
-		// Lines removed from the end, or the whole file, go back at the end.
-		start = min(start, len(lines)+1)
+	if Binary(old) || Binary(data) {
+		return fmt.Errorf("%q is a binary file, with no hunk to discard", p)
 	}
-	at := start - 1
-	if at < 0 || at+len(cur) > len(lines) {
+	out, ok := gitref.RevertHunk(old, string(data), hunk)
+	if !ok {
 		return errors.New("the file changed since its diff was read")
-	}
-	for i, l := range cur {
-		if lines[at+i] != l {
-			return errors.New("the file changed since its diff was read")
-		}
-	}
-	next := append(append(append([]string{}, lines[:at]...), old...), lines[at+len(cur):]...)
-	out := strings.Join(next, "\n")
-	if trailing || (len(next) > 0 && len(lines) == 0) {
-		out += "\n"
 	}
 	return sandbox.WriteConfinedLeaf(parent, base, []byte(out), atRoot, sandbox.ConfinedWriteOptions{
 		FilePerm:     info.Mode().Perm(),
@@ -905,4 +897,28 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 		DenyGit:      true,
 		TempPrefix:   ".mako-discard-",
 	})
+}
+
+// headBefore is what HEAD has of the file now at p, under the path it had
+// there when it was renamed since; "" for a new file.
+func headBefore(ctx context.Context, root, p string) (string, error) {
+	repo, err := openRepo(root, false)
+	if err != nil {
+		return "", err
+	}
+	tree := headTree(repo)
+	old, ok := headContent(tree, p)
+	if ok || tree == nil {
+		return old, nil
+	}
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "status", "--porcelain=v2", "-z")
+	if err != nil {
+		return "", err
+	}
+	st, _, _ := parsePorcelain(out)
+	if fs := st[p]; fs != nil {
+		f, _ := change(p, fs)
+		old, _ = headContent(tree, f.GetFrom())
+	}
+	return old, nil
 }

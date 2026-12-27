@@ -533,8 +533,8 @@ func ParseDiffSearchStreamCtx(ctx context.Context, r io.Reader, query string, op
 							}
 							curFileMatches++
 							out.Matches = append(out.Matches, &protocol.GitDiffSearchMatch{
-								Path:       strings.ToValidUTF8(curPath, "\uFFFD"),
-								From:       strings.ToValidUTF8(curFrom, "\uFFFD"),
+								Path:       WirePath(curPath),
+								From:       WirePath(curFrom),
 								Status:     curStatus,
 								Op:         op,
 								OldLine:    ol,
@@ -754,7 +754,7 @@ func SearchUntrackedReaderCtx(ctx context.Context, filePath, query string, r io.
 		lineNo      int64
 		fileMatches int
 		fileMatched bool
-		cleanPath   = strings.ToValidUTF8(filePath, "\uFFFD")
+		wirePath    = WirePath(filePath)
 	)
 	s := string(data)
 	for len(s) > 0 {
@@ -796,7 +796,7 @@ func SearchUntrackedReaderCtx(ctx context.Context, filePath, query string, r io.
 		fileMatches++
 		// Untracked file diff has 1 hunk header before line 1, so displayed line index is lineNo + 1.
 		out.Matches = append(out.Matches, &protocol.GitDiffSearchMatch{
-			Path:       cleanPath,
+			Path:       wirePath,
 			Status:     protocol.GitAdded,
 			Op:         "+",
 			NewLine:    lineNo,

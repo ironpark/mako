@@ -257,7 +257,7 @@ func markOversizedTrackedMatches(ctx context.Context, top, oldRev, newRev string
 		}
 		p := m.GetPath()
 		if _, ok := seen[p]; !ok {
-			seen[p] = pathPair{path: p, from: m.GetFrom()}
+			seen[p] = pathPair{path: gitref.DiskPath(p), from: gitref.DiskPath(m.GetFrom())}
 			order = append(order, p)
 		}
 	}
@@ -269,7 +269,7 @@ func markOversizedTrackedMatches(ctx context.Context, top, oldRev, newRev string
 		if r, err := os.OpenRoot(top); err == nil {
 			defer r.Close()
 			for _, p := range order {
-				name := filepath.FromSlash(strings.TrimPrefix(path.Clean(p), "./"))
+				name := filepath.FromSlash(strings.TrimPrefix(path.Clean(seen[p].path), "./"))
 				if name == "" || name == "." || !filepath.IsLocal(name) {
 					continue
 				}
