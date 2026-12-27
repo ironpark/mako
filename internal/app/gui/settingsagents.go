@@ -248,7 +248,7 @@ func (pg *agentPage) line(r agentDraft, inline bool) ggui.Widget {
 		d := m.agentRow(id)
 		label := pick(d.IsProfile, d.Profile, d.Agent)
 		if d.IsProfile && isCloudTarget(d.Agent) {
-			label = T("Claude cloud") + " · " + d.Profile
+			label = T("claude cloud") + " · " + d.Profile
 		}
 		name := widget.Text(label).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 		if !d.IsProfile && !draftOffered(d) {
@@ -530,7 +530,7 @@ func (pg *agentPage) cloudSection(c agentDraft, mono ggui.TextStyle) []ggui.Widg
 	return []ggui.Widget{
 		widget.Box(widget.Row(
 			avatarButton(m, c.ID, c.Agent, 32, agentGlyph(c.Agent, skin.Muted).Size(18)),
-			widget.Text(T("Claude cloud")).Size(17).Weight(ggui.WeightSemibold).NoWrap(),
+			widget.Text(T("claude cloud")).Size(17).Weight(ggui.WeightSemibold).NoWrap(),
 			widget.Spacer(),
 			agentOffered(m, c.ID, c.Agent),
 		).Gap(8).Align(widget.AlignCenter)).Pad(20, 0, 0, 0),
