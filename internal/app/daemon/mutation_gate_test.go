@@ -44,7 +44,7 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 			invariant: "I1 (CaptureShutdown must skip PhaseStarting/stopped runs)",
 			relFile:   "internal/app/daemon/sessionstore/sinks.go",
 			target: `			r := s.runs[snap.SessionID]
-			if r == nil || r.persist.Phase != PhaseLive {
+			if r == nil || !r.reportsToRecord(r.persist.Phase) {
 				continue
 			}`,
 			mutated:    `			_ = s.runs[snap.SessionID]`,

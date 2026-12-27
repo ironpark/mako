@@ -1383,12 +1383,15 @@ func mergeProfiles(
 	}
 
 	// Detect target collision: renaming From -> To when theirs already has a
-	// distinct To (that was not itself renamed away on the page).
+	// distinct To. One renamed away on the page is none, nor is one the page
+	// deleted to free its name, unless it was edited on disk since.
 	for to, from := range fromByTo {
-		if _, theirsHasTo := theirsByName[to]; theirsHasTo {
-			if _, toWasRenamedAway := toByFrom[to]; !toWasRenamedAway {
-				return nil, nil, &ProfileRenameConflictError{Agent: agentName, From: from, To: to}
-			}
+		tp, theirsHasTo := theirsByName[to]
+		if _, toWasRenamedAway := toByFrom[to]; !theirsHasTo || toWasRenamedAway {
+			continue
+		}
+		if bp, wasInBase := baseByName[to]; !wasInBase || !SameProfile(agentName, tp, bp) {
+			return nil, nil, &ProfileRenameConflictError{Agent: agentName, From: from, To: to}
 		}
 	}
 
@@ -1404,6 +1407,8 @@ func mergeProfiles(
 		if to, ok := toByFrom[origName]; ok {
 			targetName = to
 			isRenamed = true
+		} else if _, reused := fromByTo[origName]; reused {
+			continue // deleted on page; its name is another's now
 		}
 
 		bp, inB := baseByName[origName]
@@ -1457,8 +1462,8 @@ func mergeProfiles(
 			isRenamed = true
 		}
 		bp, inB := baseByName[origName]
-		if !inB {
-			// Newly added on page.
+		if _, movedAway := toByFrom[op.Name]; !inB || (movedAway && !isRenamed) {
+			// Newly added on page, perhaps under a name another was renamed from.
 			cp := cloneProfileSpec(op)
 			sanitizeStandaloneProfileSandbox(agentName, &cp, true, sbPolicy, rep)
 			out = append(out, cp)

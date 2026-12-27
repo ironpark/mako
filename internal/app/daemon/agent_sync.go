@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,10 +40,29 @@ import (
 
 const maxSyncedFileBytes = 512 << 10
 
+// configApplyTries is how often applying synced agents and servers starts
+// over because config.json was saved meanwhile.
+const configApplyTries = 3
+
+// errConfigMoved says config.json is not as the last capture had it.
+var errConfigMoved = errors.New("config.json changed since it was captured")
+
 var errAgentSyncPeer = errors.New("agent config sync is only accepted from a mutually trusted peer")
 
+// agentLocalBaseline is what this node had when it was last captured, or
+// had synced state applied to it: what differs from it now is an edit made
+// here since.
 type agentLocalBaseline struct {
-	ready       bool
+	ready bool
+	agentSnapshot
+}
+
+// agentSnapshot is what this node has of all that syncs, by its key there.
+// A skill override or meta prompt that is on disk but cannot be read, or is
+// too large to sync, is in it as the baseline has it: neither edited nor
+// deleted, as far as anyone can tell.
+type agentSnapshot struct {
+	configSum   [sha256.Size]byte // of the config.json agents and servers are from
 	agents      map[string][]byte
 	servers     map[string][]byte
 	skills      map[string][]byte
@@ -60,6 +80,7 @@ type agentConfigSync struct {
 	digest    []byte
 	clock     *crdt.Clock
 	base      agentLocalBaseline
+	unread    map[string]bool // the files logged as unreadable, under applyMu
 	conflicts map[string]syncstate.AgentSyncConflict
 }
 
@@ -107,23 +128,33 @@ func (a *agentConfigSync) clearConflictLocked(name string) bool {
 	return true
 }
 
-func (a *agentConfigSync) load(dir, nodeID string) {
-	a.mu.Lock()
-	a.dir = dir
-	a.path = filepath.Join(dir, "agent-sync.pb")
+// load reads the state kept in dir, for the node nodeID. A file that cannot
+// be read is an error, and a damaged one is moved aside, to the path
+// returned (loadKept).
+func (a *agentConfigSync) load(dir, nodeID string) (aside string, err error) {
+	path := filepath.Join(dir, "agent-sync.pb")
 	st := &protocol.AgentSyncState{}
 	changed := false
-	if data, err := os.ReadFile(a.path); err == nil {
-		if proto.Unmarshal(data, st) != nil {
-			st = &protocol.AgentSyncState{}
-		} else if len(st.ProtoReflect().GetUnknown()) > 0 {
+	aside, err = loadKept(path, func(data []byte) error {
+		kept := &protocol.AgentSyncState{}
+		if err := proto.Unmarshal(data, kept); err != nil {
+			return err
+		}
+		st = kept
+		if len(st.ProtoReflect().GetUnknown()) > 0 {
 			// Purge unknown fields (e.g. legacy tag-4 v1 templates from
 			// revisions 47–78) so they are removed from disk and cannot skew
 			// DigestAgentConfig.
 			st.ProtoReflect().SetUnknown(nil)
 			changed = true
 		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
+	a.mu.Lock()
+	a.dir, a.path = dir, path
 	now := physNow()
 	a.state, a.clock = st, nil
 	a.ensureLocked(nodeID, now)
@@ -133,8 +164,9 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 	a.digest = syncstate.DigestAgentConfig(st)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		err = a.save()
 	}
+	return aside, err
 }
 
 // ensureLocked makes sure there is a state, and a clock for node that
@@ -161,7 +193,9 @@ func (a *agentConfigSync) settleLocked(now int64) bool {
 	return true
 }
 
-func (a *agentConfigSync) save() {
+// save writes the state down. One that could not be is held all the same,
+// and goes with the next change.
+func (a *agentConfigSync) save() error {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
 	a.mu.Lock()
@@ -172,16 +206,16 @@ func (a *agentConfigSync) save() {
 	}
 	a.mu.Unlock()
 	if path == "" || snap == nil {
-		return
+		return nil
 	}
 	data, err := proto.Marshal(snap)
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
+		return err
 	}
-	_ = fsutil.Write(path, data)
+	return fsutil.Write(path, data)
 }
 
 func (a *agentConfigSync) snapshot() (*protocol.AgentSyncState, []byte) {
@@ -201,8 +235,9 @@ func (a *agentConfigSync) currentDigest() []byte {
 
 // merge merges a peer's state into this node's, for the node node, and
 // reports whether it changed; the clock times its stamps from then on, as
-// pluginConfigSync.merge does.
-func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool) {
+// pluginConfigSync.merge does. An error is the merged state's not being
+// written down; it is held all the same.
+func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool, err error) {
 	a.mu.Lock()
 	now := physNow()
 	a.ensureLocked(node, now)
@@ -214,9 +249,22 @@ func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (m
 	merged = proto.CloneOf(a.state)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		err = a.save()
 	}
-	return merged, changed
+	return merged, changed, err
+}
+
+// mergeAgentConfig merges a peer's agent config into this node's, applies
+// what changed, and returns the state held after.
+func (d *Daemon) mergeAgentConfig(remote *protocol.AgentSyncState) *protocol.AgentSyncState {
+	merged, changed, err := d.agentSync.merge(d.config().NodeID, remote)
+	if err != nil {
+		d.log.Warn("synced agent config not saved", "err", err)
+	}
+	if changed {
+		d.applyAgentConfigSync()
+	}
+	return merged
 }
 
 func (d *Daemon) syncsAgents() bool {
@@ -264,11 +312,60 @@ func (d *Daemon) agentSyncDigest() []byte {
 	return d.agentSync.currentDigest()
 }
 
-func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agent, agentsMap, serversMap, skillsMap, metaPromptsMap map[string][]byte) {
-	f := d.followedSnapshot()
-	curAgents = f.agents
+// readCurrentAgentSnapshot is what this node has now, and its agents as they
+// are configured. The caller holds d.agentSync.applyMu.
+func (d *Daemon) readCurrentAgentSnapshot() (map[string]agentspec.Agent, agentSnapshot) {
+	f := &d.agentFile
+	f.mu.Lock()
+	if !f.read {
+		f.setFromConfigLocked(d.config())
+	}
+	curAgents, servers := cloneAgentsMap(f.agents), cloneContextServers(f.servers)
+	snap := agentSnapshot{configSum: f.sum}
+	f.mu.Unlock()
+	snap.agents, snap.servers = syncedConfig(curAgents, servers)
+
+	a := &d.agentSync
+	a.mu.Lock()
+	baseSkills, basePrompts := maps.Clone(a.base.skills), maps.Clone(a.base.metaPrompts)
+	a.mu.Unlock()
+	snap.skills = map[string][]byte{}
+	if sdir := d.skillsDir(); sdir != "" {
+		for _, sk := range skills.Builtin() {
+			for _, f := range sk.Files {
+				key := sk.Name
+				if f.Path != "SKILL.md" {
+					key = sk.Name + "/" + f.Path
+				}
+				d.snapshotFile(snap.skills, baseSkills, key, filepath.Join(sdir, sk.Name, filepath.FromSlash(f.Path)))
+			}
+		}
+	}
+	snap.metaPrompts = map[string][]byte{}
+	if mdir := d.metaPromptsDir(); mdir != "" {
+		// Those known are looked for by name too: a folder that cannot be
+		// listed says nothing of what is in it.
+		names := maps.Clone(basePrompts)
+		if names == nil {
+			names = map[string][]byte{}
+		}
+		entries, _ := os.ReadDir(mdir)
+		for _, e := range entries {
+			if !e.IsDir() && syncstate.ValidMetaPromptFilename(e.Name()) {
+				names[e.Name()] = nil
+			}
+		}
+		for name := range names {
+			d.snapshotFile(snap.metaPrompts, basePrompts, name, filepath.Join(mdir, name))
+		}
+	}
+	return curAgents, snap
+}
+
+// syncedConfig is what syncs of the agents and MCP servers configured.
+func syncedConfig(agents map[string]agentspec.Agent, servers map[string]mcp.Server) (agentsMap, serversMap map[string][]byte) {
 	agentsMap = map[string][]byte{}
-	for name, ag := range f.agents {
+	for name, ag := range agents {
 		if name == "" || name == agentspec.ShellName || !agentspec.ValidName(name) {
 			continue
 		}
@@ -277,7 +374,7 @@ func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agen
 		}
 	}
 	serversMap = map[string][]byte{}
-	for id, srv := range f.servers {
+	for id, srv := range servers {
 		if id == "" {
 			continue
 		}
@@ -285,41 +382,48 @@ func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agen
 			serversMap[id] = b
 		}
 	}
-	skillsMap = map[string][]byte{}
-	if sdir := d.skillsDir(); sdir != "" {
-		for _, sk := range skills.Builtin() {
-			for _, f := range sk.Files {
-				p := filepath.Join(sdir, sk.Name, filepath.FromSlash(f.Path))
-				if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() <= maxSyncedFileBytes {
-					if data, err := os.ReadFile(p); err == nil {
-						key := sk.Name
-						if f.Path != "SKILL.md" {
-							key = sk.Name + "/" + f.Path
-						}
-						skillsMap[key] = data
-					}
-				}
-			}
-		}
+	return agentsMap, serversMap
+}
+
+// snapshotFile puts the file at path into snap under key: nothing for one
+// that is not there, and what base has for one that cannot be read, which is
+// logged once until it can.
+func (d *Daemon) snapshotFile(snap, base map[string][]byte, key, path string) {
+	a := &d.agentSync
+	data, err := readBoundedRegularFile(path, maxSyncedFileBytes)
+	if err == nil {
+		delete(a.unread, path)
+		snap[key] = data
+		return
 	}
-	metaPromptsMap = map[string][]byte{}
-	if mdir := d.metaPromptsDir(); mdir != "" {
-		if entries, err := os.ReadDir(mdir); err == nil {
-			for _, e := range entries {
-				name := e.Name()
-				if e.IsDir() || !syncstate.ValidMetaPromptFilename(name) {
-					continue
-				}
-				p := filepath.Join(mdir, name)
-				if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() <= maxSyncedFileBytes {
-					if data, err := os.ReadFile(p); err == nil {
-						metaPromptsMap[name] = data
-					}
-				}
-			}
-		}
+	prev, had := base[key]
+	if errors.Is(err, fs.ErrNotExist) && (!had || fileGone(path)) {
+		delete(a.unread, path)
+		return
 	}
-	return curAgents, agentsMap, serversMap, skillsMap, metaPromptsMap
+	if !a.unread[path] {
+		if a.unread == nil {
+			a.unread = map[string]bool{}
+		}
+		a.unread[path] = true
+		d.log.Warn("a file cannot be synced; it is left as it is, here and on other nodes", "path", path, "err", err)
+	}
+	if had {
+		snap[key] = prev
+	}
+}
+
+// fileGone reports whether nothing is at path, rather than what only cannot
+// be reached: a link, or a folder that is one, into a volume not mounted.
+func fileGone(path string) bool {
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	dir := filepath.Dir(path)
+	if _, err := os.Stat(dir); err == nil || dir == path {
+		return true
+	}
+	return fileGone(dir)
 }
 
 // captureLocalAgentConfig diffs local agent definitions, MCP servers, skill
@@ -335,7 +439,7 @@ func (d *Daemon) captureLocalAgentConfig() bool {
 // captureLocalAgentConfigLocked runs captureLocalAgentConfig while the caller
 // already holds d.agentSync.applyMu.
 func (d *Daemon) captureLocalAgentConfigLocked() bool {
-	curAgents, agentsSnap, serversSnap, skillsSnap, metaPromptsSnap := d.readCurrentAgentSnapshot()
+	curAgents, snap := d.readCurrentAgentSnapshot()
 
 	a := &d.agentSync
 	a.mu.Lock()
@@ -349,7 +453,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	// registers on cold start and during local edits, and clear conflicts once
 	// resolved locally).
 	conflictsChanged := false
-	for name, val := range agentsSnap {
+	for name, val := range snap.agents {
 		localAgent := curAgents[name]
 		cur := st.GetAgents()[name]
 		_, isBuiltin := agentspec.Builtin[name]
@@ -433,7 +537,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	}
 	if a.base.ready {
 		for name := range a.base.agents {
-			if _, still := agentsSnap[name]; !still {
+			if _, still := snap.agents[name]; !still {
 				_, wasConflicted := a.conflicts[name]
 				// Rule E: local removal resolves any active conflict immediately.
 				conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
@@ -482,20 +586,18 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 			}
 		}
 	}
-	syncBytesMap(&st.ContextServers, serversSnap, a.base.servers)
-	syncBytesMap(&st.Skills, skillsSnap, a.base.skills)
-	syncBytesMap(&st.MetaPrompts, metaPromptsSnap, a.base.metaPrompts)
+	syncBytesMap(&st.ContextServers, snap.servers, a.base.servers)
+	syncBytesMap(&st.Skills, snap.skills, a.base.skills)
+	syncBytesMap(&st.MetaPrompts, snap.metaPrompts, a.base.metaPrompts)
 
-	a.base.ready = true
-	a.base.agents = cloneBytesMap(agentsSnap)
-	a.base.servers = cloneBytesMap(serversSnap)
-	a.base.skills = cloneBytesMap(skillsSnap)
-	a.base.metaPrompts = cloneBytesMap(metaPromptsSnap)
+	a.base = agentLocalBaseline{ready: true, agentSnapshot: snap}
 
 	changed := a.settleLocked(now)
 	a.mu.Unlock()
 	if changed {
-		a.save()
+		if err := a.save(); err != nil {
+			d.log.Warn("agent config sync state not saved", "err", err)
+		}
 	}
 	if conflictsChanged {
 		d.changes.fire(true, false)
@@ -507,29 +609,42 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 // preserving local env), skill overrides, and user meta prompts to match the
 // merged CRDT state.
 func (d *Daemon) applyAgentConfigSync() {
+	for range configApplyTries {
+		// Read before applyMu, which what a reload sets off takes.
+		_ = d.followed()
+		if err := d.tryApplyAgentConfigSync(); err == nil {
+			return
+		} else if !errors.Is(err, errConfigMoved) {
+			d.log.Warn("synced agent config not applied", "err", err)
+			return
+		}
+	}
+	d.log.Warn("synced agent config not applied", "err", errConfigMoved)
+}
+
+// tryApplyAgentConfigSync is applyAgentConfigSync once. Its error is of the
+// agents and servers alone: the files are applied whatever became of those.
+func (d *Daemon) tryApplyAgentConfigSync() error {
 	a := &d.agentSync
 	a.applyMu.Lock()
 	if !d.syncsAgentsSnapshot() {
 		a.applyMu.Unlock()
-		return
+		return nil
 	}
 
+	// What was saved here since the state was last captured, as while a peer
+	// was asked for its own, is newer than what came of that: it goes into
+	// the state first, not under it.
+	captured := d.captureLocalAgentConfigLocked()
 	st, _ := a.snapshot()
 	if syncstate.EmptyAgentConfig(st) {
 		a.applyMu.Unlock()
-		return
+		return nil
 	}
 
 	configChanged, conflictsChanged, err := d.applySyncedAgentsAndServersDetailed(st.GetAgents(), st.GetContextServers())
-	if err != nil {
-		d.log.Warn("synced agent config not applied", "err", err)
-	}
 	skillsChanged := d.applySyncedSkills(st.GetSkills())
 	metaPromptsChanged := d.applySyncedMetaPrompts(st.GetMetaPrompts())
-
-	// Refresh baseline only for keys reconciled from st so concurrent unrelated
-	// local writes are never swallowed as already-captured.
-	d.refreshAgentLocalBaselineLocked(st)
 	a.applyMu.Unlock()
 
 	if skillsChanged && d.ctx.Err() == nil {
@@ -539,40 +654,15 @@ func (d *Daemon) applyAgentConfigSync() {
 		d.syncProjectAgents()
 		d.changes.fireConfig()
 		d.pokeStatus()
-	} else if conflictsChanged {
-		d.changes.fire(true, false)
-	}
-}
-
-func (d *Daemon) refreshAgentLocalBaselineLocked(st *protocol.AgentSyncState) {
-	_, agentsSnap, serversSnap, skillsSnap, metaPromptsSnap := d.readCurrentAgentSnapshot()
-	a := &d.agentSync
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.base.ready {
-		a.base.ready = true
-		a.base.agents = cloneBytesMap(agentsSnap)
-		a.base.servers = cloneBytesMap(serversSnap)
-		a.base.skills = cloneBytesMap(skillsSnap)
-		a.base.metaPrompts = cloneBytesMap(metaPromptsSnap)
-		return
-	}
-	updateMap := func(dst *map[string][]byte, regs map[string]*protocol.BytesReg, snap map[string][]byte) {
-		if *dst == nil {
-			*dst = map[string][]byte{}
+	} else {
+		if conflictsChanged {
+			d.changes.fire(true, false)
 		}
-		for k := range regs {
-			if v, ok := snap[k]; ok {
-				(*dst)[k] = bytes.Clone(v)
-			} else {
-				delete(*dst, k)
-			}
+		if captured {
+			d.pokeStatus()
 		}
 	}
-	updateMap(&a.base.agents, st.GetAgents(), agentsSnap)
-	updateMap(&a.base.servers, st.GetContextServers(), serversSnap)
-	updateMap(&a.base.skills, st.GetSkills(), skillsSnap)
-	updateMap(&a.base.metaPrompts, st.GetMetaPrompts(), metaPromptsSnap)
+	return err
 }
 
 func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*protocol.BytesReg) (bool, error) {
@@ -604,6 +694,14 @@ func (d *Daemon) applySyncedAgentsAndServersDetailed(agentRegs, serverRegs map[s
 			var raw map[string]json.RawMessage
 			if err := json.Unmarshal(body, &raw); err != nil {
 				return false, false, err
+			}
+			a := &d.agentSync
+			a.mu.Lock()
+			moved := a.base.ready && a.base.configSum != sha256.Sum256(body)
+			a.mu.Unlock()
+			if moved {
+				f.hasStat = false // read again, whatever its time and size say
+				return false, false, errConfigMoved
 			}
 			cur := d.config()
 			cfg = config.Default()
@@ -780,7 +878,56 @@ func (d *Daemon) applySyncedAgentsAndServersDetailed(agentRegs, serverRegs map[s
 		f.setFromConfigLocked(cfg)
 	}
 	d.syncConfigFromAgentFileLocked(f)
+	a := &d.agentSync
+	a.mu.Lock()
+	a.base.configSum = f.sum
+	a.base.agents, a.base.servers = syncedConfig(f.agents, f.servers)
+	a.mu.Unlock()
 	return true, conflictsChanged, nil
+}
+
+// applySyncedFile brings the file at path, key in base, to what reg has, and
+// reports whether it changed it. One that is not as base has it was edited
+// or deleted here since the capture, or cannot be read: it is left alone,
+// and the next capture says which.
+func (d *Daemon) applySyncedFile(base map[string][]byte, key, path string, reg *protocol.BytesReg) (bool, error) {
+	a := &d.agentSync
+	a.mu.Lock()
+	prev, had := base[key]
+	a.mu.Unlock()
+	existing, err := readBoundedRegularFile(path, maxSyncedFileBytes)
+	switch {
+	case err == nil && (!had || !bytes.Equal(existing, prev)):
+		return false, nil
+	case err != nil && (had || !fileGone(path)):
+		return false, nil
+	}
+	there := err == nil
+	if reg.GetDeleted() {
+		if !there {
+			return false, nil
+		}
+		if err := os.Remove(path); err != nil {
+			return false, err
+		}
+		a.mu.Lock()
+		delete(base, key)
+		a.mu.Unlock()
+		return true, nil
+	}
+	if there && bytes.Equal(existing, reg.GetValue()) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	if err := fsutil.Write(path, reg.GetValue()); err != nil {
+		return false, err
+	}
+	a.mu.Lock()
+	base[key] = bytes.Clone(reg.GetValue())
+	a.mu.Unlock()
+	return true, nil
 }
 
 func (d *Daemon) applySyncedSkills(skillRegs map[string]*protocol.BytesReg) bool {
@@ -791,6 +938,7 @@ func (d *Daemon) applySyncedSkills(skillRegs map[string]*protocol.BytesReg) bool
 	if sdir == "" {
 		return false
 	}
+	base := d.agentSync.base.skills
 	changed := false
 	for key, reg := range skillRegs {
 		if !syncstate.ValidSkillKey(key) {
@@ -804,34 +952,22 @@ func (d *Daemon) applySyncedSkills(skillRegs map[string]*protocol.BytesReg) bool
 			continue
 		}
 		dst := filepath.Join(sdir, name, filepath.FromSlash(relPath))
-		if reg.GetDeleted() {
-			if _, err := os.Stat(dst); err == nil {
-				if os.Remove(dst) == nil {
-					for cur := filepath.Dir(dst); cur != sdir && strings.HasPrefix(cur, sdir+string(filepath.Separator)); cur = filepath.Dir(cur) {
-						if os.Remove(cur) != nil {
-							break
-						}
-					}
-					changed = true
+		if !reg.GetDeleted() && (len(reg.GetValue()) == 0 || len(reg.GetValue()) > maxSyncedFileBytes) {
+			continue
+		}
+		did, err := d.applySyncedFile(base, key, dst, reg)
+		if err != nil {
+			d.log.Warn("synced skill not applied", "skill", key, "err", err)
+			continue
+		}
+		if did && reg.GetDeleted() {
+			for cur := filepath.Dir(dst); cur != sdir && strings.HasPrefix(cur, sdir+string(filepath.Separator)); cur = filepath.Dir(cur) {
+				if os.Remove(cur) != nil {
+					break
 				}
 			}
-			continue
 		}
-		if len(reg.GetValue()) == 0 || len(reg.GetValue()) > maxSyncedFileBytes {
-			continue
-		}
-		if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, reg.GetValue()) {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			d.log.Warn("synced skill mkdir failed", "skill", name, "err", err)
-			continue
-		}
-		if err := fsutil.Write(dst, reg.GetValue()); err != nil {
-			d.log.Warn("synced skill write failed", "skill", name, "err", err)
-			continue
-		}
-		changed = true
+		changed = changed || did
 	}
 	return changed
 }
@@ -844,44 +980,33 @@ func (d *Daemon) applySyncedMetaPrompts(mpRegs map[string]*protocol.BytesReg) bo
 	if mdir == "" {
 		return false
 	}
+	base := d.agentSync.base.metaPrompts
 	changed := false
 	for file, reg := range mpRegs {
 		if !syncstate.ValidMetaPromptFilename(file) {
 			continue
 		}
 		dst := filepath.Join(mdir, file)
-		if reg.GetDeleted() {
-			if _, err := os.Stat(dst); err == nil {
-				if os.Remove(dst) == nil {
-					changed = true
-				}
+		if !reg.GetDeleted() {
+			val := reg.GetValue()
+			if len(val) > maxSyncedFileBytes || len(val) > maxMetaPromptBytes {
+				continue
 			}
+			name := strings.TrimSuffix(file, ".md")
+			if !metaprompt.ValidName(name) {
+				continue
+			}
+			if err := metaprompt.Validate(name, val); err != nil {
+				d.log.Warn("synced meta prompt rejected: invalid meta prompt content", "file", file, "err", err)
+				continue
+			}
+		}
+		did, err := d.applySyncedFile(base, file, dst, reg)
+		if err != nil {
+			d.log.Warn("synced meta prompt not applied", "file", file, "err", err)
 			continue
 		}
-		val := reg.GetValue()
-		if len(val) > maxSyncedFileBytes || len(val) > maxMetaPromptBytes {
-			continue
-		}
-		name := strings.TrimSuffix(file, ".md")
-		if !metaprompt.ValidName(name) {
-			continue
-		}
-		if err := metaprompt.Validate(name, val); err != nil {
-			d.log.Warn("synced meta prompt rejected: invalid meta prompt content", "file", file, "err", err)
-			continue
-		}
-		if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, val) {
-			continue
-		}
-		if err := os.MkdirAll(mdir, 0o755); err != nil {
-			d.log.Warn("synced meta prompts mkdir failed", "err", err)
-			continue
-		}
-		if err := fsutil.Write(dst, val); err != nil {
-			d.log.Warn("synced meta prompt write failed", "file", file, "err", err)
-			continue
-		}
-		changed = true
+		changed = changed || did
 	}
 	return changed
 }
@@ -1003,9 +1128,7 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 	if !supportsMetaPrompts {
 		remoteState = stripMetaPrompts(remoteState)
 	}
-	if _, changed := d.agentSync.merge(d.config().NodeID, remoteState); changed {
-		d.applyAgentConfigSync()
-	}
+	d.mergeAgentConfig(remoteState)
 	return true
 }
 
@@ -1023,10 +1146,7 @@ func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.St
 	if !supportsMetaPrompts {
 		incoming = stripMetaPrompts(incoming)
 	}
-	merged, changed := d.agentSync.merge(d.config().NodeID, incoming)
-	if changed {
-		d.applyAgentConfigSync()
-	}
+	merged := d.mergeAgentConfig(incoming)
 	if !supportsMetaPrompts {
 		merged = stripMetaPrompts(merged)
 	}

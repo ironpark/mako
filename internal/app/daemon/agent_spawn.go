@@ -561,7 +561,7 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 	}
 	running := childInfo.GetState() == protocol.StateRunning && childInfo.GetStatus() != protocol.AgentDone && childInfo.GetStatus() != protocol.AgentIdle && childInfo.GetStatus() != protocol.AgentError
 	caller.ReportSubagent("", childInfo.GetId(), running, time.Now().UnixNano())
-	go d.followRemoteProjectAgent(caller, childInfo.GetId(), scope)
+	d.followRemoteChild(caller, childInfo, scope)
 
 	summary := d.remoteSummary(childInfo)
 	summary.ParentID = peer.id

@@ -661,7 +661,13 @@ type Run struct {
 	sessionID string
 	persist   RunPersist
 
-	// Isolated staging slots written only while persist.Phase == PhaseStarting.
+	// restarting is a restart in place under way: the run is PhaseStarting
+	// again, but its Record is committed. It is written holding Store.commitMu
+	// too.
+	restarting bool
+
+	// Isolated staging slots written only before the Record is committed
+	// (see stagesReportsLocked).
 	stagedGen      uint64
 	stagedConv     *Conversation
 	stagedHint     HintSlot
@@ -672,6 +678,19 @@ type Run struct {
 	exec                 *Exec
 	endedOnTransportLoss bool
 	sess                 *session.Session
+}
+
+// stagesReportsLocked reports whether what the run's agent reports is staged
+// for CommitRun, there being no Record of this run yet.
+func (r *Run) stagesReportsLocked() bool {
+	return r.persist.Phase == PhaseStarting && !r.restarting
+}
+
+// reportsToRecord reports whether, in phase, what the run's agent reports
+// goes into its Record: once CommitRun wrote one, and so during a restart in
+// place too. The caller holds Store.mu or Store.commitMu.
+func (r *Run) reportsToRecord(phase RunPhase) bool {
+	return phase == PhaseLive || (phase == PhaseStarting && r.restarting)
 }
 
 // SessionID returns the session ID this Run belongs to.

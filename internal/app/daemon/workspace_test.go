@@ -72,7 +72,7 @@ func TestADeltaIsStampedAndKept(t *testing.T) {
 	w.load(dir, "me")
 	delta := newSpace("s", "Work")
 	delta.Spaces["s"].Name.Clock = &protocol.HLC{WallTime: 1 << 60, NodeId: "window"}
-	if !w.edit(delta) {
+	if changed, err := w.edit(delta); err != nil || !changed {
 		t.Fatal("no change")
 	}
 	got := w.get(true)
@@ -80,7 +80,7 @@ func TestADeltaIsStampedAndKept(t *testing.T) {
 	if clock.GetNodeId() != "me" || clock.GetWallTime() != 0 || clock.GetLogical() == 0 {
 		t.Errorf("stamped %v: not the unanchored daemon's", clock)
 	}
-	if w.edit(&protocol.WorkspaceState{}) {
+	if changed, err := w.edit(&protocol.WorkspaceState{}); err != nil || changed {
 		t.Error("an empty delta changed the state")
 	}
 	var again workspaces
@@ -95,6 +95,104 @@ func TestADeltaIsStampedAndKept(t *testing.T) {
 	}
 }
 
+// A workspace that is there but cannot be read is no empty one: loading it
+// fails, and the file is left as it is.
+func TestAWorkspaceThatCannotBeReadIsNotTakenForEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workspace.pb")
+	if err := os.Mkdir(path, 0o700); err != nil { // reading it fails, whoever runs the test
+		t.Fatal(err)
+	}
+	var w workspaces
+	if aside, err := w.load(dir, "me"); err == nil || aside != "" {
+		t.Fatalf("load = %q, %v; want an error", aside, err)
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		t.Fatalf("the file was not left as it was: %v %v", fi, err)
+	}
+}
+
+// A damaged workspace, or one from before the CRDT whose document is no
+// workspace, is moved aside whole, and an empty one takes its place.
+func TestADamagedWorkspaceIsMovedAside(t *testing.T) {
+	badDoc, err := proto.Marshal(&protocol.Workspace{Doc: []byte("not a workspace")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, damaged := range map[string][]byte{"damaged": {0xff, 0xff, 0xff}, "bad document": badDoc} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "workspace.pb"), damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var w workspaces
+			aside, err := w.load(dir, "me")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := w.edit(newSpace("s", "Work")); err != nil || !changed {
+				t.Fatalf("edit = %v, %v", changed, err)
+			}
+			if got, err := os.ReadFile(aside); err != nil || !bytes.Equal(got, damaged) {
+				t.Fatalf("kept aside at %q: %x, %v; want %x", aside, got, err, damaged)
+			}
+			var again workspaces
+			if aside, err := again.load(dir, "me"); err != nil || aside != "" {
+				t.Fatalf("the next load = %q, %v", aside, err)
+			}
+			if got := spaceNames(again.get(true).GetState()); !slices.Equal(got, []string{"Work"}) {
+				t.Fatalf("spaces %v", got)
+			}
+		})
+	}
+}
+
+// An edit, and a peer's workspace, that cannot be written down fail and
+// change nothing, rather than hold until the next start; given again once
+// writing works, they are kept.
+func TestAWorkspaceChangeNotWrittenFails(t *testing.T) {
+	dir := t.TempDir()
+	var w, peer workspaces
+	if _, err := w.load(dir, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.load(t.TempDir(), "peer"); err != nil {
+		t.Fatal(err)
+	}
+	peer.edit(newSpace("p", "Peer's"))
+	path := filepath.Join(dir, "workspace.pb")
+	if err := os.Mkdir(path, 0o700); err != nil { // nothing can be written in its place
+		t.Fatal(err)
+	}
+	before := w.get(true)
+	if changed, err := w.edit(newSpace("s", "Work")); err == nil || changed {
+		t.Errorf("edit = %v, %v; want an error", changed, err)
+	}
+	if changed, err := w.merge(peer.get(true)); err == nil || changed {
+		t.Errorf("merge = %v, %v; want an error", changed, err)
+	}
+	if !proto.Equal(w.get(true), before) {
+		t.Error("a change not written is held")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := w.edit(newSpace("s", "Work")); err != nil || !changed {
+		t.Errorf("edit again = %v, %v", changed, err)
+	}
+	if changed, err := w.merge(peer.get(true)); err != nil || !changed {
+		t.Errorf("merge again = %v, %v", changed, err)
+	}
+	var again workspaces
+	if _, err := again.load(dir, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(slices.Values(spaceNames(again.get(true).GetState()))); !slices.Equal(got, []string{"Peer's", "Work"}) {
+		t.Fatalf("spaces kept %v", got)
+	}
+}
+
 // The workspace a window kept before it was a CRDT, which it gives the
 // daemon once, is taken in whole: what only it had joins what the state
 // had, and nothing of either is lost.
@@ -102,10 +200,10 @@ func TestAWindowsOldWorkspaceIsTakenIn(t *testing.T) {
 	dir := t.TempDir()
 	var w workspaces
 	w.load(dir, "me")
-	if !w.edit(newSpace("mine", "Mine")) {
+	if changed, err := w.edit(newSpace("mine", "Mine")); err != nil || !changed {
 		t.Fatal("no change")
 	}
-	if !w.takeLegacy(legacyDoc(time.Now().UnixNano(), "me", "a", "b")) {
+	if changed, err := w.takeLegacy(legacyDoc(time.Now().UnixNano(), "me", "a", "b")); err != nil || !changed {
 		t.Fatal("the window's workspace was not taken in")
 	}
 	if got := slices.Sorted(slices.Values(spaceNames(w.get(true).GetState()))); !slices.Equal(got, []string{"Mine", "a", "b"}) {
@@ -114,7 +212,7 @@ func TestAWindowsOldWorkspaceIsTakenIn(t *testing.T) {
 	if !w.clock.Anchored() {
 		t.Error("a timed workspace left the clock counting")
 	}
-	if w.takeLegacy([]byte("not a workspace")) {
+	if changed, err := w.takeLegacy([]byte("not a workspace")); err != nil || changed {
 		t.Error("what is no workspace changed the state")
 	}
 	var again workspaces
@@ -163,7 +261,7 @@ func TestAPeersWorkspaceIsMergedWithCare(t *testing.T) {
 		"near": {Id: "near", CreatedAt: near, Name: &protocol.StringReg{Value: "Near", Clock: near}},
 		"far":  {Id: "far", CreatedAt: far},
 	}}
-	if !w.merge(&protocol.Workspace{State: peer}) {
+	if changed, err := w.merge(&protocol.Workspace{State: peer}); err != nil || !changed {
 		t.Fatal("nothing merged")
 	}
 	if got := spaceNames(w.get(true).GetState()); !slices.Equal(got, []string{"Near"}) {
@@ -175,13 +273,13 @@ func TestAPeersWorkspaceIsMergedWithCare(t *testing.T) {
 	if !w.clock.Anchored() {
 		t.Error("not anchored after a peer's state")
 	}
-	if w.merge(&protocol.Workspace{Doc: legacyDoc(time.Now().UnixNano(), "old", "x"), Version: 1}) {
+	if changed, err := w.merge(&protocol.Workspace{Doc: legacyDoc(time.Now().UnixNano(), "old", "x"), Version: 1}); err != nil || changed {
 		t.Error("an old peer's document was merged into a state")
 	}
 
 	var empty workspaces
 	empty.load(t.TempDir(), "me")
-	if !empty.merge(&protocol.Workspace{Doc: legacyDoc(time.Now().UnixNano(), "old", "x"), Version: 1}) {
+	if changed, err := empty.merge(&protocol.Workspace{Doc: legacyDoc(time.Now().UnixNano(), "old", "x"), Version: 1}); err != nil || !changed {
 		t.Fatal("an old peer's document was not taken into an empty state")
 	}
 	if got := spaceNames(empty.get(true).GetState()); !slices.Equal(got, []string{"x"}) {
