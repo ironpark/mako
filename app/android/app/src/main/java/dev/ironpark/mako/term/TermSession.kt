@@ -61,8 +61,12 @@ class TermSession(
     private val _status = MutableStateFlow<Status>(Status.Connecting)
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    private val _size = MutableStateFlow(TermSize(80, 24))
+    /** The terminal's size, which the session's screen and another window's resize set. */
+    val size: StateFlow<TermSize> = _size.asStateFlow()
+
     /** The terminal, made after the flows its callbacks touch, and again at the session's size by each snapshot. */
-    var emulator: TerminalEmulator = TerminalEmulator(this, 80, 24, 0, 0, TRANSCRIPT, Client)
+    var emulator: TerminalEmulator = TerminalEmulator(this, _size.value.cols, _size.value.rows, 0, 0, TRANSCRIPT, Client)
         private set
 
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
@@ -130,11 +134,10 @@ class TermSession(
                     env.hasSnapshot() -> {
                         onConnected()
                         val snap = env.snapshot
+                        val size = TermSize(snap.cols.coerceAtLeast(1), snap.rows.coerceAtLeast(1))
                         synchronized(lock) {
-                            emulator = TerminalEmulator(
-                                this, snap.cols.coerceAtLeast(1), snap.rows.coerceAtLeast(1),
-                                0, 0, TRANSCRIPT, Client,
-                            )
+                            emulator = TerminalEmulator(this, size.cols, size.rows, 0, 0, TRANSCRIPT, Client)
+                            _size.value = size
                         }
                         _status.value = Status.Live
                         changed()
@@ -252,6 +255,7 @@ class TermSession(
         synchronized(lock) {
             if (emulator.mColumns == cols && emulator.mRows == rows) return
             emulator.resize(cols, rows, 0, 0)
+            _size.value = TermSize(cols, rows)
         }
         changed()
     }
@@ -321,3 +325,6 @@ fun controlChar(c: Char): Char? = when (val l = c.lowercaseChar()) {
     '?', '8' -> '\u007f'
     else -> null
 }
+
+/** A terminal's size, in cells. */
+data class TermSize(val cols: Int, val rows: Int)
