@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
@@ -767,7 +768,8 @@ func agyUserStatusLine() string {
 }
 
 // RunClip runs a wrapped clipboard tool (pbcopy, xclip, xsel, wl-copy) and
-// forwards copied text to hooks.sock.
+// forwards copied text to hooks.sock. The machine's own tool gets all that is
+// copied; what is more than a hook may send, or not text, goes to it alone.
 func RunClip(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
 		return 2
@@ -775,7 +777,7 @@ func RunClip(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	socket, self, toolArgs := args[0], args[1], args[2:]
 	tool := filepath.Base(self)
 	realTool := lookPathBut(tool, filepath.Dir(self))
-	text, copying := ClipInput(tool, toolArgs, stdin)
+	src, copying := ClipInput(tool, toolArgs, stdin)
 	if !copying {
 		if realTool == "" {
 			fmt.Fprintf(stderr, "%s: command not found\n", tool)
@@ -783,13 +785,21 @@ func RunClip(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return runClipExec(realTool, toolArgs, stdin, stdout, stderr)
 	}
-	code := 0
+	var text clipText
+	code := 1
 	if realTool != "" {
-		code = runClipExec(realTool, toolArgs, bytes.NewReader(text), stdout, io.Discard)
+		in := stdin
+		if src == stdin {
+			in = io.TeeReader(stdin, &text)
+		}
+		// No pipe for its errors: one that serves the clipboard from the
+		// background, as xclip does, would hold it open.
+		code = runClipExec(realTool, toolArgs, in, stdout, nil)
 	}
+	// What the tool did not read, for one that failed or is not there.
+	_, _ = io.Copy(&text, io.LimitReader(src, hookLimit+1))
 	session := os.Getenv("MAKO_SESSION")
-	if session != "" {
-		input, _ := json.Marshal(string(text))
+	if input, ok := text.input(); ok && session != "" {
 		if conn, err := dialClipAndSend(socket, agentcli.HookMessage{
 			Session: session,
 			Token:   agentcli.ReadHookToken(socket, session),
@@ -801,7 +811,39 @@ func RunClip(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
+	if realTool == "" {
+		fmt.Fprintf(stderr, "%s: nothing copied: no %s on this machine, and Mako did not take it (it takes text of up to %d KiB)\n", tool, tool, hookLimit>>10)
+	}
 	return code
+}
+
+// clipText is the text of a copy, as far as a hook may send it.
+type clipText struct {
+	buf  bytes.Buffer
+	over bool // it is more
+}
+
+// Write takes all of p, whatever it keeps of it.
+func (t *clipText) Write(p []byte) (int, error) {
+	if t.over = t.over || t.buf.Len()+len(p) > hookLimit; !t.over {
+		t.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+// input is the text as a hook message's input; false for what is no text, or
+// too much of it.
+func (t *clipText) input() (json.RawMessage, bool) {
+	if t.over || !utf8.Valid(t.buf.Bytes()) {
+		return nil, false
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(t.buf.String()); err != nil || b.Len() > hookLimit {
+		return nil, false
+	}
+	return bytes.TrimRight(b.Bytes(), "\n"), true
 }
 
 func dialClipAndSend(socket string, msg agentcli.HookMessage) (net.Conn, error) {
@@ -813,7 +855,9 @@ func dialClipAndSend(socket string, msg agentcli.HookMessage) (net.Conn, error) 
 		msg.Token = tok
 	}
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	if err := json.NewEncoder(conn).Encode(msg); err != nil {
+	enc := json.NewEncoder(conn)
+	enc.SetEscapeHTML(false) // which would take the input past what a hook may send
+	if err := enc.Encode(msg); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -847,49 +891,72 @@ func lookPathBut(tool, skip string) string {
 	return ""
 }
 
-// ClipInput parses a clipboard tool's arguments and stdin to determine the text
-// being copied to the clipboard, if any.
-func ClipInput(tool string, args []string, stdin io.Reader) (text []byte, copying bool) {
-	read := func(files []string) ([]byte, bool) {
-		if len(files) == 0 {
-			b, err := io.ReadAll(io.LimitReader(stdin, hookLimit))
-			return b, err == nil
-		}
-		var out []byte
-		for _, f := range files {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				return nil, false
-			}
-			out = append(out, b...)
-		}
-		return out, true
-	}
+// ClipInput parses a clipboard tool's arguments to determine the text being
+// copied to the clipboard, if any: stdin itself, or what the arguments name.
+// A copy of a type that is no text is none.
+func ClipInput(tool string, args []string, stdin io.Reader) (text io.Reader, copying bool) {
 	switch tool {
 	case "pbcopy":
-		return read(nil)
+		return stdin, true
 	case "wl-copy":
 		var words []string
+		mime := ""
 		for i := 0; i < len(args); i++ {
-			switch a := args[i]; {
-			case a == "--":
+			a := args[i]
+			// The value of an option that takes one: what is left of its own
+			// word, or the next.
+			value := func(rest string) string {
+				if rest == "" && i+1 < len(args) {
+					i++
+					return args[i]
+				}
+				return rest
+			}
+			if a == "--" {
 				words = append(words, args[i+1:]...)
-				i = len(args)
-			case a == "-c" || a == "--clear" || a == "-p" || a == "--primary":
-				return nil, false
-			case a == "-t" || a == "--type" || a == "-s" || a == "--seat":
-				i++
-			case strings.HasPrefix(a, "-"):
-			default:
+				break
+			}
+			if name, val, hasVal := strings.Cut(a, "="); strings.HasPrefix(a, "--") {
+				switch name {
+				case "--clear", "--primary":
+					return nil, false
+				case "--type", "--seat":
+					if !hasVal {
+						val = value("")
+					}
+					if name == "--type" {
+						mime = val
+					}
+				}
+				continue
+			}
+			if !strings.HasPrefix(a, "-") || a == "-" {
 				words = append(words, a)
+				continue
+			}
+		letters:
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'c', 'p':
+					return nil, false
+				case 't':
+					mime = value(a[j+1:])
+					break letters
+				case 's':
+					value(a[j+1:])
+					break letters
+				}
 			}
 		}
-		if len(words) > 0 {
-			return []byte(strings.Join(words, " ")), true
+		if !textType(mime) {
+			return nil, false
 		}
-		return read(nil)
+		if len(words) > 0 {
+			return strings.NewReader(strings.Join(words, " ")), true
+		}
+		return stdin, true
 	case "xclip":
-		clipboard, out := false, false
+		clipboard, out, target := false, false, ""
 		var files []string
 		for i := 0; i < len(args); i++ {
 			a := strings.TrimLeft(args[i], "-")
@@ -903,14 +970,22 @@ func ClipInput(tool string, args []string, stdin io.Reader) (text []byte, copyin
 				}
 			case a == "o" || a == "out" || a == "output":
 				out = true
-			case a == "t" || a == "target" || a == "d" || a == "display" || a == "l" || a == "loops":
+			case a == "t" || a == "target":
+				if i+1 < len(args) {
+					i++
+					target = args[i]
+				}
+			case a == "d" || a == "display" || a == "l" || a == "loops":
 				i++
 			}
 		}
-		if !clipboard || out {
+		if !clipboard || out || !textType(target) {
 			return nil, false
 		}
-		return read(files)
+		if len(files) == 0 {
+			return stdin, true
+		}
+		return readClipFiles(files)
 	case "xsel":
 		clipboard, in, other := false, false, false
 		for _, a := range args {
@@ -930,9 +1005,33 @@ func ClipInput(tool string, args []string, stdin io.Reader) (text []byte, copyin
 		if !clipboard || other || !in && !piped(stdin) {
 			return nil, false
 		}
-		return read(nil)
+		return stdin, true
 	}
 	return nil, false
+}
+
+// textType says t, the type of a copy, is one of text: "" for the tool's own
+// choice, text/plain and its like, or a target of X's, as UTF8_STRING.
+func textType(t string) bool {
+	return !strings.Contains(t, "/") || strings.HasPrefix(strings.ToLower(t), "text/")
+}
+
+// readClipFiles is what files hold, one after another, and no more of it than
+// shows that it is more than a hook may send.
+func readClipFiles(files []string) (io.Reader, bool) {
+	var b bytes.Buffer
+	for _, name := range files {
+		f, err := os.Open(name)
+		if err != nil {
+			return nil, false
+		}
+		_, err = io.Copy(&b, io.LimitReader(f, int64(hookLimit+1-b.Len())))
+		_ = f.Close()
+		if err != nil {
+			return nil, false
+		}
+	}
+	return &b, true
 }
 
 func piped(r io.Reader) bool {

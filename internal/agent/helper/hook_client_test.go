@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -252,11 +253,157 @@ func TestWhatAClipboardToolCopies(t *testing.T) {
 		{"wl-copy", []string{"-t", "text/plain", "some", "words"}, "some words"},
 		{"wl-copy", []string{"--clear"}, ""},
 		{"wl-copy", []string{"--primary"}, ""},
+		{"wl-copy", []string{"-np"}, ""},
+		{"wl-copy", []string{"-nt", "text/plain;charset=utf-8"}, "in"},
+		{"wl-copy", []string{"--seat", "s", "--", "-t"}, "-t"},
+		// What is no text is the machine's own tool's alone.
+		{"wl-copy", []string{"-t", "image/png"}, ""},
+		{"wl-copy", []string{"-timage/png"}, ""},
+		{"wl-copy", []string{"-nt", "image/png"}, ""},
+		{"wl-copy", []string{"--type", "image/png"}, ""},
+		{"wl-copy", []string{"--type=image/png"}, ""},
+		{"xclip", []string{"-selection", "clipboard", "-t", "image/png"}, ""},
+		{"xclip", []string{"-sel", "c", "-target", "image/png", "a.png"}, ""},
+		{"xclip", []string{"-sel", "c", "-t", "UTF8_STRING"}, "in"},
 	} {
 		text, copying := ClipInput(c.tool, c.args, strings.NewReader("in"))
-		if got := map[bool]string{true: string(text)}[copying]; got != c.want {
+		got := ""
+		if copying {
+			b, err := io.ReadAll(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = string(b)
+		}
+		if got != c.want {
 			t.Errorf("%s %v: %q, want %q", c.tool, c.args, got, c.want)
 		}
+	}
+}
+
+// fakeClip is a folder of clipboard tools of the machine's own, none of them
+// real, and what a session's socket is sent: tool keeps what it is given in
+// the file kept, or, for script, does what that says.
+func fakeClip(t *testing.T, tool, script string) (args []string, kept string, sent func() []string) {
+	t.Helper()
+	runDir := shortSockDir(t)
+	native := t.TempDir()
+	kept = filepath.Join(native, "kept")
+	if script == "" {
+		script = "/bin/cat > '" + kept + "'"
+	}
+	if tool != "" {
+		if err := os.WriteFile(filepath.Join(native, tool), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", native) // no real clipboard tool is in reach
+	t.Setenv("MAKO_SESSION", "s")
+	writeTestHookToken(t, runDir, "s", "tok")
+	sock := filepath.Join(runDir, agentcli.HooksSock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var msg agentcli.HookMessage
+			var text string
+			line, _ := io.ReadAll(io.LimitReader(conn, hookLimit+4096)) // as the daemon reads it
+			if len(line) == 0 {
+				_ = conn.Close()
+				return
+			}
+			if err := json.Unmarshal(line, &msg); err != nil {
+				text = "unreadable: " + err.Error()
+			} else if err := json.Unmarshal(msg.Input, &text); err != nil {
+				text = "no text: " + err.Error()
+			}
+			got = append(got, text)
+			_ = conn.Close()
+		}
+	}()
+	// A connection that sends nothing ends it, after those before it.
+	stop := sync.OnceFunc(func() {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			_ = conn.Close()
+		} else {
+			t.Error(err)
+			_ = ln.Close()
+		}
+		<-done
+		_ = ln.Close()
+	})
+	t.Cleanup(stop)
+	return []string{sock, filepath.Join(runDir, "clip", cmp.Or(tool, "pbcopy"))}, kept, func() []string { stop(); return got }
+}
+
+// The machine's own tool gets a copy whole, however large, and Mako one it
+// can take whole, or none.
+func TestClipCopiesWholeOrNotAtAll(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   string
+		sent bool
+	}{
+		{"small", "hello, 세계 <&>", true},
+		{"at the limit", strings.Repeat("a", hookLimit-3), true},
+		{"markup near the limit", strings.Repeat("<", hookLimit-3), true},
+		{"over the limit", strings.Repeat("a", hookLimit) + "b", false},
+		{"far over the limit", strings.Repeat("a", 3*hookLimit), false},
+		{"over the limit once escaped", strings.Repeat("\n", hookLimit-3), false},
+		{"no text", "\x89PNG\r\n\x1a\n\x00\xff", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, kept, sent := fakeClip(t, "pbcopy", "")
+			var stderr bytes.Buffer
+			if code := RunClip(args, strings.NewReader(c.in), io.Discard, &stderr); code != 0 || stderr.Len() > 0 {
+				t.Errorf("exit %d: %s", code, stderr.String())
+			}
+			if b, err := os.ReadFile(kept); err != nil || string(b) != c.in {
+				t.Errorf("the machine's own tool got %d bytes of %d, %v", len(b), len(c.in), err)
+			}
+			switch got := sent(); {
+			case !c.sent && len(got) > 0:
+				t.Errorf("Mako was sent %d bytes, want nothing", len(got[0]))
+			case c.sent && (len(got) != 1 || got[0] != c.in):
+				t.Errorf("Mako was sent %d copies, want the one", len(got))
+			}
+		})
+	}
+}
+
+// With no tool of its own, or one that fails, a copy Mako takes is made; one
+// it does not take fails.
+func TestClipWithoutAToolThatWorks(t *testing.T) {
+	big := strings.Repeat("a", hookLimit+1)
+	for _, c := range []struct {
+		name, tool, script, in string
+		want                   int
+		says                   bool
+	}{
+		{"none", "", "", "text", 0, false},
+		{"none, over the limit", "", "", big, 1, true},
+		{"failing unread", "pbcopy", "exit 3", strings.Repeat("text", 1<<16), 0, false},
+		{"failing unread, over the limit", "pbcopy", "exit 3", big, 3, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, _, sent := fakeClip(t, c.tool, c.script)
+			var stderr bytes.Buffer
+			if code := RunClip(args, strings.NewReader(c.in), io.Discard, &stderr); code != c.want || c.says != (stderr.Len() > 0) {
+				t.Errorf("exit %d, want %d; stderr %q", code, c.want, stderr.String())
+			}
+			if got := sent(); c.want == 0 && (len(got) != 1 || got[0] != c.in) || c.want != 0 && len(got) > 0 {
+				t.Errorf("Mako was sent %d copies", len(got))
+			}
+		})
 	}
 }
 
