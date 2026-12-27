@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggrep/regexp"
 )
@@ -118,6 +119,20 @@ func TestShellCommandsFindWhatTheShellRuns(t *testing.T) {
 		{`(echo M1)`, false},
 		{`{ echo M1; }`, false},
 		{"echo M1\necho \"unclosed", false},
+		{"sh <<'E'\necho M1\nE", false},
+		{"bash -s x <<E\necho M1\nE", false},
+		{`bash <<<'echo M1; echo M2'`, false},
+		{"cat <<'E' | sh\necho M1\nE", false},
+		{`echo 'echo M1' | sh`, false},
+		{`echo "echo M1; echo M2" | cat | /bin/sh -`, false},
+		{`{ echo 'echo M1'; echo 'echo M2'; } | { sh; }`, false},
+		{`printf 'echo %s\n' M1 M2 | sh`, false},
+		{`printf '%s\n' 'echo M1' | env X=1 bash -s`, false},
+		{`printf 'echo\x20M1' | sh`, false},
+		{`trap 'echo M1' EXIT`, false},
+		{`find . -maxdepth 0 -exec echo M1 {} \; -exec echo M2 {} +`, false},
+		{`/bin/echo M1`, true},
+		{`env /bin/echo M1`, false},
 	}
 	marker := regexp.MustCompile(`M[0-9]+`)
 	ran := 0
@@ -131,7 +146,8 @@ func TestShellCommandsFindWhatTheShellRuns(t *testing.T) {
 			cmd.Dir = t.TempDir()
 			cmd.Env = []string{"HOME=" + cmd.Dir, "PATH=/usr/bin:/bin"}
 			out, _ := cmd.Output()
-			cmds, simple := shellCommands(c.line)
+			cmds, bare, simple := shellCommands(c.line)
+			cmds = append(cmds, bare...)
 			if simple != c.simple {
 				t.Errorf("%q: simple = %v, want %v", c.line, simple, c.simple)
 			}
@@ -215,7 +231,7 @@ func TestShellWrapperAndNestedBypasses(t *testing.T) {
 		`timeout --unknown-opt VAL 5 git push`,
 		`bash --unknown-opt /dev/null -c "git push"`,
 	} {
-		cmds, simple := shellCommands(line)
+		cmds, _, simple := shellCommands(line)
 		if simple {
 			t.Errorf("%q: simple = true, want false (cmds=%q)", line, cmds)
 		}
@@ -236,7 +252,7 @@ func TestShellWrapperAndNestedBypasses(t *testing.T) {
 		`env -S "sh -c 'git status; rm -rf ~'"`,
 		`env --unknown-opt VAL sh -c "git status; rm -rf ~"`,
 	} {
-		cmds, simple := shellCommands(line)
+		cmds, _, simple := shellCommands(line)
 		if simple {
 			t.Errorf("%q: simple = true, want false (cmds=%q)", line, cmds)
 		}
@@ -271,7 +287,7 @@ func TestShellWrapperAndNestedBypasses(t *testing.T) {
 		`command git status`,
 		`builtin eval "git status"`,
 	} {
-		cmds, simple := shellCommands(line)
+		cmds, _, simple := shellCommands(line)
 		if simple {
 			t.Errorf("%q: simple = true, want false (cmds=%q)", line, cmds)
 		}
@@ -286,5 +302,102 @@ func TestShellWrapperAndNestedBypasses(t *testing.T) {
 	// Plain commands with quoted shell-like arguments are not false-positived.
 	if d := EvaluateRules(denyPush, bash("claude", `echo 'sh -c "git push"'`)); d.Matched {
 		t.Errorf("deny git push* falsely matched quoted echo argument: %+v", d)
+	}
+}
+
+// A deny pattern reads a command by its name, whatever path, runner or
+// shell's input the line gives it by.
+func TestDenyReadsACommandByItsName(t *testing.T) {
+	deny := []Rule{rule("rm", ActionDeny, "Bash", "rm -rf*")}
+	allow := []Rule{rule("all", ActionAllow, "Bash", "*")}
+	for _, line := range []string{
+		`/bin/rm -rf x`,
+		`../../bin/rm -rf x`,
+		`"/bin/rm" -rf "x"`,
+		`cd /tmp && /bin/rm   -rf x`,
+	} {
+		expect(t, deny, bash("claude", line), ActionDeny)
+	}
+	for _, line := range []string{
+		`sudo /bin/rm -rf x`,
+		`/usr/bin/sudo -n /bin/rm -rf x`,
+		`command /bin/rm -rf x`,
+		`env A=1 /bin/rm -rf x`,
+		`bash -c '/bin/rm -rf x'`,
+		"bash <<'E'\nrm -rf x\nE",
+		"bash <<-E\n\tcd y\n\t/bin/rm -rf x\n\tE",
+		"sudo sh -s -- a <<E\nrm -rf x\nE",
+		`zsh <<<"rm -rf x"`,
+		`echo 'rm -rf x' | sh`,
+		`echo -n rm -rf x | sudo bash`,
+		`echo 'rm -rf x' | bash /dev/stdin`,
+		`echo 'cd y\nrm -rf x' | zsh`,
+		`echo 'rm -rf x' | tee log | sh > out 2>&1`,
+		`echo 'rm -rf x' |& (cd y; sh)`,
+		`printf 'rm %s\n' '-rf x' | sh`,
+		`echo "echo 'rm -rf x' | sh" | bash`,
+		"cat <<E | bash\nrm -rf x\nE",
+		`setsid rm -rf x`,
+		`setsid --wait rm -rf x`,
+		`caffeinate rm -rf x`,
+		`caffeinate -i -t 60 rm -rf x`,
+		`noglob rm -rf x`,
+		`find . -name y -exec rm -rf {} +`,
+		`find . -type d -execdir /bin/rm -rf {} \;`,
+		`sudo find . -ok sh -c 'rm -rf "$1"' _ {} ';'`,
+		`find . -exec true \; -exec rm -rf {} \;`,
+		`trap 'rm -rf x' EXIT`,
+		`trap -- 'cd y; rm -rf x' INT TERM`,
+	} {
+		expect(t, deny, bash("claude", line), ActionDeny)
+		expect(t, allow, bash("claude", line), "") // no pattern vouches for what it runs
+	}
+	// What is only text, or read by no shell, runs nothing.
+	for _, line := range []string{
+		`echo 'rm -rf x'`,
+		`echo 'rm -rf x' | cat`,
+		`echo 'rm -rf x' | sh script.sh`,
+		`echo 'rm -rf x' | bash -c 'cat > notes'`,
+		`echo 'rm -rf x' > notes; sh build.sh`,
+		`sh | echo 'rm -rf x'`,
+		"git commit -F - <<E\nrm -rf x\nE",
+		"sh build.sh <<E\nrm -rf x\nE",
+		`grep -r 'rm -rf x' /bin/rm`,
+		`find . -name 'rm -rf x'`,
+		`trap - EXIT`,
+		`/bin/rmdir -rf x`,
+	} {
+		expect(t, deny, bash("claude", line), "")
+	}
+}
+
+// An allow pattern reads a command as the line names it: one of the same
+// name elsewhere is not the one it vouches for.
+func TestAllowDoesNotReadACommandByItsBareName(t *testing.T) {
+	ls := []Rule{rule("ls", ActionAllow, "Bash", "ls*"), rule("rm", ActionDeny, "Bash", "rm -rf*")}
+	expect(t, ls, bash("claude", "ls -l"), ActionAllow)
+	for _, line := range []string{"./ls", "/tmp/ls -l", "ls && ./ls", "command ls", "echo ls | sh", "sh <<<ls", "find . -exec ls {} +", "setsid ls", "trap ls EXIT"} {
+		expect(t, ls, bash("claude", line), "")
+	}
+	// One allowed by its path stays so.
+	expect(t, []Rule{rule("bin", ActionAllow, "Bash", "/bin/ls*")}, bash("claude", "/bin/ls -l"), ActionAllow)
+	expect(t, []Rule{rule("find", ActionAllow, "Bash", "find *")}, bash("claude", "find . -name x"), ActionAllow)
+}
+
+// A long line is read in time that grows with it, not with its square.
+func TestLongPipelinesAreReadOnce(t *testing.T) {
+	line := strings.Repeat("echo 'echo a | sh' | sh | ", 4000) + "sh"
+	done := make(chan []string, 1)
+	go func() {
+		cmds, _, _ := shellCommands(line)
+		done <- cmds
+	}()
+	select {
+	case cmds := <-done:
+		if !slices.Contains(cmds, "a") {
+			t.Fatalf("the script in the script was not read: %q", cmds)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the line took over 30s to read")
 	}
 }

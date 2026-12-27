@@ -154,8 +154,14 @@ func wrapCommandOnce(s *homun.Source, inner string) string {
 // including full paths and quoted/escaped command names.
 func wrapNestedShellOnce(s *homun.Source, inner string) string {
 	quoted := shellQuote(inner)
-	kind := s.Draw(gen.IntRange(0, 9))
+	kind := s.Draw(gen.IntRange(0, 12))
 	switch kind {
+	case 10:
+		return "bash <<<" + quoted
+	case 11:
+		return `printf '%s\n' ` + quoted + " | /bin/sh -s"
+	case 12:
+		return "trap " + quoted + " EXIT"
 	case 0:
 		return "sh -c " + quoted
 	case 1:
@@ -355,7 +361,7 @@ func TestPolicyShellSecurityPropertiesHomun(t *testing.T) {
 		switch scenario {
 		case 0: // Simple plain compound commands: allowed when all commands match, denied when any deny rule matches.
 			line := t.Draw("simple_line", simpleCompoundGen())
-			cmds, simple := shellCommands(line)
+			cmds, _, simple := shellCommands(line)
 			if !simple || len(cmds) == 0 {
 				t.Fatalf("simple command %q returned cmds=%q simple=%v, want simple=true and non-empty cmds", line, cmds, simple)
 			}
@@ -387,7 +393,7 @@ func TestPolicyShellSecurityPropertiesHomun(t *testing.T) {
 			if reverse {
 				line = c2 + sep + c1
 			}
-			cmds, simple := shellCommands(line)
+			cmds, _, simple := shellCommands(line)
 			if !simple {
 				t.Fatalf("plain compound %q returned simple=false (cmds=%q)", line, cmds)
 			}
@@ -399,7 +405,7 @@ func TestPolicyShellSecurityPropertiesHomun(t *testing.T) {
 
 		case 2: // Fail-closed allow on any non-simple construct (including wrappers, nested shells, comments, syntax errors).
 			nc := t.Draw("non_simple", nonSimpleCaseGen())
-			cmds, simple := shellCommands(nc.line)
+			cmds, _, simple := shellCommands(nc.line)
 			if simple {
 				t.Fatalf("non-simple line %q returned simple=true (cmds=%q)", nc.line, cmds)
 			}
@@ -412,7 +418,7 @@ func TestPolicyShellSecurityPropertiesHomun(t *testing.T) {
 
 		case 3: // Fail-closed deny on embedded payloads + deny always overrides allow.
 			ec := t.Draw("embedded_deny", embeddedDenyCaseGen())
-			cmds, simple := shellCommands(ec.line)
+			cmds, _, simple := shellCommands(ec.line)
 			if !ec.expectPlain && simple {
 				t.Fatalf("indirect/non-plain embedded line %q returned simple=true (cmds=%q)", ec.line, cmds)
 			}
@@ -529,8 +535,8 @@ func TestPolicyShellAdversarialTargetHomun(t *testing.T) {
 	homun.Check(t, func(t *homun.T) {
 		in := t.Draw("adversarial", adversarialShellGen())
 
-		cmds1, simple1 := shellCommands(in.line)
-		cmds2, simple2 := shellCommands(in.line)
+		cmds1, _, simple1 := shellCommands(in.line)
+		cmds2, _, simple2 := shellCommands(in.line)
 
 		if simple1 != simple2 || !slices.Equal(cmds1, cmds2) {
 			t.Fatalf("non-deterministic shellCommands for %q: (%v, %q) vs (%v, %q)",
@@ -637,8 +643,8 @@ func policyShellUntrustedProp(t *homun.T) {
 	call := bash("claude", line)
 
 	// 1. No panics and deterministic parsing + evaluation.
-	cmds1, simple1 := shellCommands(line)
-	cmds2, simple2 := shellCommands(line)
+	cmds1, _, simple1 := shellCommands(line)
+	cmds2, _, simple2 := shellCommands(line)
 	if simple1 != simple2 || !slices.Equal(cmds1, cmds2) {
 		t.Fatalf("non-deterministic shellCommands for %q", line)
 	}

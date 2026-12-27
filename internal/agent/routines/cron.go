@@ -125,6 +125,10 @@ func (s Schedule) dayMatches(t time.Time) bool {
 
 // Next returns the earliest time strictly after `after` (rounded up to the
 // next minute) that matches s, or the zero time if none exists within 4 years.
+//
+// A cron schedule is read on the clock of after's location, as Matches reads
+// it: a time that daylight saving time skips does not come that day, and one
+// it repeats comes twice.
 func (s Schedule) Next(after time.Time) time.Time {
 	t := after.Truncate(time.Minute).Add(time.Minute)
 	if s.interval > 0 {
@@ -140,25 +144,37 @@ func (s Schedule) Next(after time.Time) time.Time {
 	}
 	limit := t.Add(4 * 366 * 24 * time.Hour)
 	for t.Before(limit) {
-		if !s.month[int(t.Month())] {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
-			continue
+		// The minutes left of the month, day or hour that does not match,
+		// t's own among them: at least one, so t always moves on.
+		var left int
+		dayLeft := 24*60 - (t.Hour()*60 + t.Minute())
+		switch {
+		case !s.month[int(t.Month())]:
+			lastDay := time.Date(t.Year(), t.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+			left = (lastDay-t.Day())*24*60 + dayLeft
+		case !s.dayMatches(t):
+			left = dayLeft
+		case !s.hour[t.Hour()]:
+			left = 60 - t.Minute()
+		case !s.minute[t.Minute()]:
+			left = 1
+		default:
+			return t
 		}
-		if !s.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
-			continue
-		}
-		if !s.hour[t.Hour()] {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
-			continue
-		}
-		if !s.minute[t.Minute()] {
-			t = t.Add(time.Minute)
-			continue
-		}
-		return t
+		t = skipMinutes(t, left)
 	}
 	return time.Time{}
+}
+
+// skipMinutes is t with its clock n minutes on, or the first minute after
+// the clock is next set forward or back, when that comes sooner: what the
+// clock shows from there on is not told by what it showed before.
+func skipMinutes(t time.Time, n int) time.Time {
+	next := t.Add(time.Duration(n) * time.Minute)
+	if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(next) {
+		return change.Add(time.Minute - 1).Truncate(time.Minute)
+	}
+	return next
 }
 
 func parseField(expr string, minVal, maxVal int, dst []bool) error {
