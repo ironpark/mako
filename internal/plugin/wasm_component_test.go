@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -111,5 +112,25 @@ func TestWasmCallStopsWhenItsEpochWasMissed(t *testing.T) {
 	engine.IncrementEpoch() // another call is stopped, and this one looks
 	if err := spin(1 << 33); err == nil {
 		t.Fatal("the call ran on after its context was done")
+	}
+}
+
+func TestComponentBytes(t *testing.T) {
+	for _, want := range [][]byte{nil, {0, 1, 0x7f, 0x80, 0xff}, bytes.Repeat([]byte{0xa5}, 64<<10)} {
+		v := componentBytes(want)
+		got, err := bytesOfComponent(v)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%d bytes came back as %d, %v", len(want), len(got), err)
+		}
+	}
+	v := componentBytes([]byte{1, 2})
+	v.Elems[1].Kind = wt.ComponentValKindS8
+	if _, err := bytesOfComponent(v); err == nil {
+		t.Fatal("read a list of other than bytes")
+	}
+	// A data file read may bring 2 MiB: its list is made once, not grown.
+	b := make([]byte, 64<<10)
+	if n := testing.AllocsPerRun(10, func() { componentBytes(b) }); n > 5 { // other tests' goroutines count too
+		t.Fatalf("made a list in %v allocations, want 1", n)
 	}
 }

@@ -206,12 +206,26 @@ func (w *wasmComponentRuntime) export(name string) *wasmtime.ComponentFunc {
 	return w.inst.GetFunc(w.store, fn)
 }
 
+// componentBytes is b as a list<u8>, an element of which takes a whole
+// ComponentVal: wasmtime has no value for bytes.
 func componentBytes(b []byte) wasmtime.ComponentVal {
-	v := wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindList}
-	for _, x := range b {
-		v.Elems = append(v.Elems, wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindU8, Int: int64(x)})
+	elems := make([]wasmtime.ComponentVal, len(b))
+	for i, x := range b {
+		elems[i] = wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindU8, Int: int64(x)}
 	}
-	return v
+	return wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindList, Elems: elems}
+}
+
+// bytesOfComponent is the list<u8> v as bytes.
+func bytesOfComponent(v wasmtime.ComponentVal) ([]byte, error) {
+	b := make([]byte, len(v.Elems))
+	for i, e := range v.Elems {
+		if e.Kind != wasmtime.ComponentValKindU8 {
+			return nil, errors.New("expected byte")
+		}
+		b[i] = byte(e.Int)
+	}
+	return b, nil
 }
 
 func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args ...any) (_ string, err error) {
@@ -350,9 +364,9 @@ func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args .
 		return "", errors.New("missing component result payload")
 	}
 	if method == "save" {
-		var b []byte
-		for _, v := range r.Payload.Elems {
-			b = append(b, byte(v.Int))
+		b, err := bytesOfComponent(*r.Payload)
+		if err != nil {
+			return "", err
 		}
 		return base64.StdEncoding.EncodeToString(b), nil
 	}
