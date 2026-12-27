@@ -2,6 +2,7 @@ package openforward
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -144,6 +145,33 @@ func TestForwarderSamePortFallbackAndIdleExpiry(t *testing.T) {
 	}
 	if fwd.ActiveCount() != 0 {
 		t.Fatalf("ActiveCount = %d, want 0", fwd.ActiveCount())
+	}
+}
+
+// TestPreferPortHeldOnIPv6 has another program on the port of [::1] alone:
+// localhost may reach that one, so the port is not taken for a tunnel.
+func TestPreferPortHeldOnIPv6(t *testing.T) {
+	other, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	defer other.Close()
+	held := other.Addr().(*net.TCPAddr).Port
+	if ln, err := net.Listen("tcp6", other.Addr().String()); err == nil || !errors.Is(err, errAddrInUse) {
+		if err == nil {
+			ln.Close()
+		}
+		t.Fatalf("listening on a port in use: %v, want %v", err, errAddrInUse)
+	}
+	listeners, port, _, err := listenLoopbackPreferPort(net.Listen, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ln := range listeners {
+		ln.Close()
+	}
+	if port == held {
+		t.Errorf("took port %d, which [::1] has another program on", held)
 	}
 }
 
