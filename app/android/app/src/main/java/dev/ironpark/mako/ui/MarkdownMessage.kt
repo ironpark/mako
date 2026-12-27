@@ -4,12 +4,22 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,7 +79,6 @@ import com.mikepenz.markdown.utils.EntityConverter
 import org.intellij.markdown.ast.getTextInNode
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
-import com.mikepenz.markdown.model.rememberMarkdownState
 import dev.ironpark.mako.R
 
 /**
@@ -77,52 +86,101 @@ import dev.ironpark.mako.R
  * clickable links: onLink, when given, follows each, else the system does.
  * A link to a heading of the message itself, as `#usage`, scrolls to it,
  * after onAnchor, which can keep whatever scrolls it from scrolling back.
- * Mathematics written in TeX is typeset (Math.kt).
+ * Mathematics written in TeX is typeset (Math.kt). The message is read off
+ * the main thread (MarkdownDoc.kt), and as it grows only its blocks that
+ * change are drawn anew.
  */
 @Composable
 internal fun MarkdownMessage(
     text: String, modifier: Modifier = Modifier, onLink: ((String) -> Unit)? = null, onAnchor: () -> Unit = {},
     images: ImageTransformer = remember { NoOpImageTransformerImpl() },
 ) {
-    val sanitized = remember(text) { escapeSingleTildes(text) }
-    val math = remember(sanitized) { readMath(sanitized) }
-    val state = rememberMarkdownState(math.text, retainState = true)
-    val type = MaterialTheme.typography
-    // What a formula's TeX gives no colour is in the text's.
-    val ink = MaterialTheme.colorScheme.onBackground.toArgb()
-    TypesetFormulas(math, ink)
+    // A list keeps this for a message out of view: one no longer kept as
+    // read takes up what it did until it is read again.
+    var height by rememberSaveable { mutableIntStateOf(0) }
+    val doc = rememberMarkdown(text)
+    if (doc == null) {
+        Spacer(modifier.fillMaxWidth().height(maxOf(24.dp, with(LocalDensity.current) { height.toDp() })))
+        return
+    }
+    val blocks = doc.blocks
+    if (blocks == null) {
+        Text(text, modifier = modifier, style = MaterialTheme.typography.bodyMedium)
+        return
+    }
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val follow = rememberUpdatedState(onLink)
     val anchored = rememberUpdatedState(onAnchor)
     val scope = rememberCoroutineScope()
-    // The message's headings by where they start in it, to go to by their slugs.
-    val headings = remember { mutableStateMapOf<Int, Pair<String, BringIntoViewRequester>>() }
-    val currentMath = rememberUpdatedState(math)
-    val links = remember(uriHandler, context) {
-        object : UriHandler {
-            override fun openUri(uri: String) {
-                val target = currentMath.value.restore(uri)
-                if (target.startsWith("#")) {
-                    val ordered = headings.entries.sortedBy { it.key }.map { it.value }
-                    val i = anchorIndex(ordered.map { it.first }, target.drop(1))
-                    if (i >= 0) {
-                        anchored.value()
-                        scope.launch { ordered[i].second.bringIntoView() }
-                        return
-                    }
+    // The message's headings by where they are in it, to go to by their slugs.
+    val headings = remember { mutableStateMapOf<HeadingPlace, Pair<String, BringIntoViewRequester>>() }
+    val open = remember(uriHandler, context) {
+        fun(target: String) {
+            if (target.startsWith("#")) {
+                val ordered = headings.entries.sortedBy { it.key }.map { it.value }
+                val i = anchorIndex(ordered.map { it.first }, target.drop(1))
+                if (i >= 0) {
+                    anchored.value()
+                    scope.launch { ordered[i].second.bringIntoView() }
+                    return
                 }
-                runCatching { follow.value?.invoke(target) ?: uriHandler.openUri(target) }.onFailure {
-                    Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
-                }
+            }
+            runCatching { follow.value?.invoke(target) ?: uriHandler.openUri(target) }.onFailure {
+                Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
+    Column(modifier.fillMaxWidth().onSizeChanged { height = it.height }) {
+        blocks.forEachIndexed { i, block -> MessageBlock(block, doc.links, i, headings, open, images) }
+    }
+}
+
+/**
+ * The message of text as read, or null until it first is; while a longer
+ * one is read, what it was before. Text that changes faster than it is read
+ * is read as it is when the last reading ends.
+ */
+@Composable
+private fun rememberMarkdown(text: String): MarkdownDoc? {
+    val wanted by rememberUpdatedState(text)
+    var last by remember { mutableStateOf<MarkdownDoc?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { wanted }.collect { last = MarkdownCache.read(it, last) }
+    }
+    return remember(text) { MarkdownCache[text] } ?: last
+}
+
+/** Where a heading is in its message: in which block, and where in it. */
+private data class HeadingPlace(val block: Int, val start: Int) : Comparable<HeadingPlace> {
+    override fun compareTo(other: HeadingPlace) = compareValuesBy(this, other, { it.block }, { it.start })
+}
+
+/** MessageBlock is the block of a message at index, which is skipped while neither it nor where the message's links go changes. */
+@Composable
+private fun MessageBlock(
+    block: MarkdownBlock, references: MessageLinks, index: Int,
+    headings: MutableMap<HeadingPlace, Pair<String, BringIntoViewRequester>>,
+    open: (String) -> Unit, images: ImageTransformer,
+) {
+    val math = block.math
+    val type = MaterialTheme.typography
+    // What a formula's TeX gives no colour is in the text's.
+    val ink = MaterialTheme.colorScheme.onBackground.toArgb()
+    TypesetFormulas(math, ink)
+    val links = remember(math, open) {
+        object : UriHandler {
+            override fun openUri(uri: String) = open(math.restore(uri))
+        }
+    }
+    @Composable
+    fun heading(it: MarkdownComponentModel, style: TextStyle, content: IElementType = MarkdownTokenTypes.ATX_CONTENT) =
+        Heading(it, style, content, HeadingPlace(index, it.node.startOffset), headings, math)
     CompositionLocalProvider(LocalUriHandler provides links) {
         Markdown(
-            markdownState = state,
+            state = remember(block, references) { block.read.copy(referenceLinkHandler = references) },
             imageTransformer = images,
-            modifier = modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth(),
             typography = markdownTypography(
                 h1 = type.titleLarge, h2 = type.titleMedium, h3 = type.titleSmall,
                 h4 = type.titleSmall, h5 = type.titleSmall, h6 = type.titleSmall,
@@ -152,14 +210,14 @@ internal fun MarkdownMessage(
             },
             inlineContent = markdownInlineContent(mathInlineContent(math, ink)),
             components = markdownComponents(
-                heading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                heading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                heading3 = { Heading(it, it.typography.h3, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                heading4 = { Heading(it, it.typography.h4, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                heading5 = { Heading(it, it.typography.h5, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                heading6 = { Heading(it, it.typography.h6, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
-                setextHeading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT, headings, math) },
-                setextHeading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT, headings, math) },
+                heading1 = { heading(it, it.typography.h1) },
+                heading2 = { heading(it, it.typography.h2) },
+                heading3 = { heading(it, it.typography.h3) },
+                heading4 = { heading(it, it.typography.h4) },
+                heading5 = { heading(it, it.typography.h5) },
+                heading6 = { heading(it, it.typography.h6) },
+                setextHeading1 = { heading(it, it.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT) },
+                setextHeading2 = { heading(it, it.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT) },
                 codeFence = {
                     val closed = it.node.children.any { c -> c.type == MarkdownTokenTypes.CODE_FENCE_END }
                     MarkdownCodeFence(it.content, it.node, it.typography.code, block = { code, language, style ->
@@ -190,8 +248,6 @@ internal fun MarkdownMessage(
                     }
                 },
             ),
-            loading = { Box(it.heightIn(min = 24.dp)) },
-            error = { Text(text, modifier = it, style = type.bodyMedium) },
         )
     }
 }
@@ -199,18 +255,17 @@ internal fun MarkdownMessage(
 /** Heading is a heading of a message, known to it by its text, to scroll to. */
 @Composable
 private fun Heading(
-    model: MarkdownComponentModel, style: TextStyle, content: IElementType,
-    headings: MutableMap<Int, Pair<String, BringIntoViewRequester>>,
+    model: MarkdownComponentModel, style: TextStyle, content: IElementType, place: HeadingPlace,
+    headings: MutableMap<HeadingPlace, Pair<String, BringIntoViewRequester>>,
     math: MathText,
 ) {
     val requester = remember { BringIntoViewRequester() }
-    val start = model.node.startOffset
     val rawTitle = model.node.childOfType(content)?.getUnescapedTextInNode(model.content)
         ?: model.node.getUnescapedTextInNode(model.content)
     val title = math.restore(rawTitle)
-    DisposableEffect(start, title) {
-        headings[start] = title to requester
-        onDispose { if (headings[start]?.second === requester) headings.remove(start) }
+    DisposableEffect(place, title) {
+        headings[place] = title to requester
+        onDispose { if (headings[place]?.second === requester) headings.remove(place) }
     }
     Box(Modifier.bringIntoViewRequester(requester)) { MarkdownHeader(model.content, model.node, style, content) }
 }

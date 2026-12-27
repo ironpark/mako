@@ -283,6 +283,7 @@ fun ChatView(
         } else {
             applyChatPatch(previous, reply)
         }
+        MarkdownCache.load(merged.messagesList.filter { it.isMarkdown() }.map { it.text })
         // Do not silently skip records when the latest window moves forward.
         if (older.isNotEmpty() && previous != null && merged.start > previous.start) {
             older = emptyList()
@@ -464,6 +465,7 @@ fun ChatView(
             try {
                 val offset = start
                 val read = fetch(before = offset, seen = 0L, patch = false) ?: return@launch
+                MarkdownCache.load(read.messagesList.filter { it.isMarkdown() }.map { it.text })
                 if (offset != start) return@launch
                 val joined = joinMessages(read.messagesList, older)
                 val grew = joined.size > older.size
