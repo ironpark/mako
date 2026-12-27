@@ -147,10 +147,11 @@ const gitPipeDelay = 2 * time.Second
 
 // gitProcess is git with args, as every git of this package is started.
 // Remotes are never asked for a password, nor an editor opened: there is no
-// terminal to type in. ctx ending ends git and what it started, as gitGroup
-// does.
+// terminal to type in. Nor is a signature shown, which log.showSignature puts
+// before the commit a format writes, where it is read as part of it. ctx
+// ending ends git and what it started, as gitGroup does.
 func gitProcess(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "log.showSignature=false"}, args...)...)
 	gitGroup(cmd)
 	cmd.WaitDelay = gitPipeDelay
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
