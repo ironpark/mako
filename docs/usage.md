@@ -658,6 +658,12 @@ something there.
   and keeps it in `~/.mako/cloud-logs`. A copy takes no tokens. Claude Code
   documents `--teleport` for a person, not for a program like this, so a
   version of it may end this; Chat says so then, and the page still works.
+  When the replies can't be read for a while, the session stays at work, and
+  what was missed comes once they can be.
+- Claude Code copies some sessions, as those that changed branch, only in a
+  checkout of their repository. mako makes them an empty one, a few KB, in
+  its own `cloud-sessions/repositories` folder, and nothing is downloaded to
+  it. Your own checkout is never used.
 - When Claude asks a question with options, answer it on the page.
 - To go on with the conversation on this computer, run the `claude --teleport`
   command the terminal shows.

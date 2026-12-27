@@ -78,6 +78,15 @@ case "$1 $2" in
   printf '{"ok":true}'
   ;;
 "-p --teleport="*)
+  if [ -e "$FAKE_LOG.broken" ]; then
+    printf 'Error: No answer.\n' >&2
+    exit 1
+  fi
+  if [ -n "$FAKE_REPO" ] && [ "$(git config remote.origin.url)" != "https://github.com/$FAKE_REPO.git" ]; then
+    printf 'Run claude %s from a checkout of %s.\n' "$2" "$FAKE_REPO" >&2
+    exit 1
+  fi
+  printf '%s %s\n' "$PWD" "$GIT_ALLOW_PROTOCOL" > "$FAKE_LOG.copied"
   mkdir -p "$HOME/.claude/projects/copies"
   cp "$FAKE_LOG.cloud" "$HOME/.claude/projects/copies/copy1.jsonl" || exit 1
   printf '{"session_id":"copy1","total_cost_usd":%s}' "${FAKE_COST:-0}"
@@ -89,7 +98,8 @@ type screen struct {
 	t    *testing.T
 	tty  *os.File
 	read chan string
-	all  string
+	all  string // not looked through yet
+	seen string
 	code chan int
 }
 
@@ -129,6 +139,7 @@ func (s *screen) until(want string) {
 		select {
 		case b := <-s.read:
 			s.all += b
+			s.seen += b
 		case <-timeout:
 			s.t.Fatalf("no %q in %q", want, s.all)
 		}
@@ -236,11 +247,79 @@ func TestCopiesThatCostStop(t *testing.T) {
 	write(t, filepath.Join(state, "mako1.json"), `{"id":"session_1"}`)
 	s := open(t, state, "--session-id=conv1")
 	s.until(idle)
-	s.until(idle) // again, on giving up
+	s.until("state=error") // on giving up
 	s.close()
 	if got := said(t, home, "conv1"); len(got) != 1 || !strings.Contains(got[0], "without using the model") {
 		t.Errorf("the chat has %q", got)
 	}
+}
+
+// A session claude copies only in a checkout of its repository is copied in
+// a stand-in for one, which git downloads nothing to.
+func TestCopiesInAStandInForTheRepository(t *testing.T) {
+	home, log := fake(t)
+	t.Setenv("FAKE_REPO", "acme/some.app")
+	write(t, log+".cloud", userLine("u1", "Fix it")+replyLine("a1", "end_turn", "Fixed."))
+	state := t.TempDir()
+	write(t, filepath.Join(state, "mako1.json"), `{"id":"session_1"}`)
+	s := open(t, state, "--session-id=conv1")
+	untilSaid(t, home, "conv1", "Fixed.")
+	s.close()
+	if got, want := said(t, home, "conv1"), []string{"user: Fix it", "assistant: Fixed."}; !slices.Equal(got, want) {
+		t.Errorf("the chat has %q, want %q", got, want)
+	}
+	where, _ := os.ReadFile(log + ".copied")
+	if got := string(where); !strings.HasSuffix(got, filepath.Join("repositories", "acme", "some.app")+" none\n") {
+		t.Errorf("copied in %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(state, "repositories", "new-*")); len(left) > 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}
+
+func TestStandInStaysInItsFolder(t *testing.T) {
+	for _, repo := range []string{"../x", "a/../../x"} {
+		if path, err := standIn(t.TempDir(), repo); err == nil {
+			t.Errorf("%s made %s", repo, path)
+		}
+	}
+}
+
+// Replies that can't be read end no turn, and are all there once they can.
+func TestFailedCopiesEndNoTurn(t *testing.T) {
+	home, log := fake(t)
+	write(t, log+".broken", "")
+	write(t, log+".cloud", userLine("u1", "Fix it")+replyLine("a1", "end_turn", "Fixed."))
+	s := open(t, t.TempDir(), "--session-id=conv1", "--prompt=Fix it")
+	s.until("state=blocked:kind=permission")
+	s.typed("yes\r")
+	s.until("https://claude.ai/code/session_1")
+	untilSaid(t, home, "conv1", "may still be working")
+	if err := os.Remove(log + ".broken"); err != nil {
+		t.Fatal(err)
+	}
+	s.until(done)
+	s.close()
+	got := said(t, home, "conv1")
+	if len(got) != 3 || got[0] != "user: Fix it" || got[2] != "assistant: Fixed." ||
+		!strings.Contains(got[1], "No answer. Follow it") {
+		t.Errorf("the chat has %q", got)
+	}
+	if before, _, _ := strings.Cut(s.seen, done); strings.Contains(before[strings.Index(before, "session_1"):], "state=idle") {
+		t.Error("said to be idle while its replies could not be read")
+	}
+}
+
+// untilSaid waits for text in the log of conversation id.
+func untilSaid(t *testing.T, home, id, text string) {
+	t.Helper()
+	path := filepath.Join(home, filepath.FromSlash(agentcli.CloudLogs), id+".jsonl")
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if b, _ := os.ReadFile(path); strings.Contains(string(b), text) {
+			return
+		}
+	}
+	t.Fatalf("the chat never said %q", text)
 }
 
 // said is what the log of conversation id says, as the chat would show it.

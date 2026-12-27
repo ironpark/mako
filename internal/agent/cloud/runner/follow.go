@@ -4,12 +4,14 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,7 +20,10 @@ import (
 )
 
 const (
-	copyTimeout = time.Minute
+	// copyTimeout and failGapMax are each below the minute after which mako
+	// takes a program that says it works, and then nothing, to have stopped.
+	copyTimeout = 45 * time.Second
+	failGapMax  = 30 * time.Second
 
 	// A copy is made this often while the cloud works, less often the
 	// longer nothing new comes, and now and then while it doesn't, as the
@@ -48,6 +53,7 @@ type follower struct {
 	off      bool // it can't be followed any more
 	gap      time.Duration
 	failures int
+	repo     string    // the repository claude wants a checkout of, once it said so
 	sentAt   time.Time // the last message sent
 	newsAt   time.Time // the last thing new
 	at       turn
@@ -56,6 +62,7 @@ type follower struct {
 
 type copied struct {
 	records []record
+	repo    string // the repository claude wants a checkout of, "" for none
 	err     error
 }
 
@@ -75,25 +82,20 @@ func (r *runner) copy() {
 		return
 	}
 	r.f.copying = true
-	id := r.st.ID
-	go func() {
-		recs, err := copySession(r.claude, r.configDir, r.dir, id)
-		r.f.copies <- copied{recs, err}
-	}()
+	if r.f.at == turnWorking {
+		r.report(osc7501.StateWorking, "")
+	}
+	id, repo := r.st.ID, r.f.repo
+	go func() { r.f.copies <- r.copySession(id, repo) }()
 }
 
 // take writes down what a copy brought, and tells mako where the session is.
 func (r *runner) take(c copied) {
 	f := &r.f
 	f.copying = false
+	f.repo = c.repo
 	if c.err != nil {
-		f.failures++
-		f.off = errors.Is(c.err, errCopyCosts)
-		if f.off || f.failures == failuresTold {
-			r.tell("Can't get this session's replies: " + c.err.Error() + ". They are on [claude.ai](" + r.st.url() + ").")
-			r.report(osc7501.StateIdle, "")
-		}
-		r.follow(min(max(f.gap, workGap)*2, restGapMax))
+		r.unread(c.err)
 		return
 	}
 	f.failures = 0
@@ -144,6 +146,30 @@ func (r *runner) take(c copied) {
 	}
 }
 
+// unread is a copy that failed. What the cloud does is then unknown, so it
+// ends no turn: one at work stays so until nothing came for lostAfter.
+func (r *runner) unread(err error) {
+	f := &r.f
+	f.failures++
+	f.off = errors.Is(err, errCopyCosts)
+	if f.off || f.failures == failuresTold {
+		r.tell("Can't read this session's replies right now, and Claude may still be working: " +
+			strings.TrimRight(err.Error(), ".") + ". Follow it on [claude.ai](" + r.st.url() + ").")
+	}
+	most := restGapMax
+	switch {
+	case f.off:
+		r.report(osc7501.StateError, "")
+	case f.at == turnWorking && time.Since(f.newsAt) > lostAfter:
+		f.at = turnDone
+		r.report(osc7501.StateError, "")
+	case f.at == turnWorking:
+		r.report(osc7501.StateWorking, "")
+		most = failGapMax
+	}
+	r.follow(min(max(f.gap, workGap)*2, most))
+}
+
 // expect follows a message just sent.
 func (r *runner) expect() {
 	f := &r.f
@@ -160,19 +186,89 @@ func (r *runner) tell(text string) {
 	}
 }
 
+// wantsCheckout is claude refusing to copy a session outside its repository,
+// which it names.
+var wantsCheckout = regexp.MustCompile(`from a checkout of ((?:[\w.-]+/)?[\w.-]+/[\w.-]*[\w-])`)
+
 // copySession has claude copy cloud session id to this computer, and returns
-// the copy's log. It opens the copy as `claude --teleport` does, for a
-// command that asks nothing of the model, in dir, an empty folder: in the
-// session's repository it would check out its branch.
-func copySession(claude, configDir, dir, id string) ([]record, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+// the copy's log. It does so in an empty folder, or, for a session claude
+// copies only in a checkout of its repository, in a stand-in for one.
+func (r *runner) copySession(id, repo string) copied {
+	for {
+		dir, env := r.dir, []string(nil)
+		err := os.MkdirAll(dir, 0o700)
+		if repo != "" {
+			dir, err = standIn(filepath.Join(filepath.Dir(r.dir), "repositories"), repo)
+			// claude would fetch the session's branch and check it out.
+			env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=none")
+		}
+		if err != nil {
+			return copied{repo: repo, err: err}
+		}
+		recs, err := copyIn(r.claude, r.configDir, dir, id, env)
+		if err != nil {
+			if m := wantsCheckout.FindStringSubmatch(err.Error()); m != nil && m[1] != repo {
+				if repo == "" {
+					repo = m[1]
+					continue
+				}
+				repo = "" // another than before: ask again next time
+			}
+		}
+		return copied{recs, repo, err}
 	}
+}
+
+// standIn returns a folder in dir that claude takes for a checkout of repo,
+// owner/name or host/owner/name: a git repository with that origin and
+// nothing in it. The user's own checkout is not used, as claude switches
+// the branch of the one it runs in.
+func standIn(dir, repo string) (string, error) {
+	path := filepath.Join(dir, filepath.FromSlash(repo))
+	if !filepath.IsLocal(filepath.FromSlash(repo)) {
+		return "", errors.New("no repository: " + repo)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+		return path, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	// Made aside and moved in whole, as another session may make it too.
+	made, err := os.MkdirTemp(dir, "new-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(made)
+	url := repo
+	if strings.Count(repo, "/") == 1 {
+		url = "github.com/" + repo
+	}
+	for _, args := range [][]string{
+		{"init", "--quiet", "--template="},
+		{"remote", "add", "origin", "https://" + url + ".git"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", made}, args...)...).CombinedOutput(); err != nil {
+			return "", errors.New("git " + args[0] + ": " + cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+		}
+	}
+	if err := os.Rename(made, path); err != nil {
+		if _, serr := os.Stat(filepath.Join(path, ".git")); serr != nil {
+			return "", err
+		}
+	}
+	return path, nil
+}
+
+// copyIn makes the copy in dir, with env, nil for this program's own. It
+// opens it as `claude --teleport` does, for a command that asks nothing of
+// the model.
+func copyIn(claude, configDir, dir, id string, env []string) ([]record, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), copyTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "-p", "--teleport="+id, "--output-format=json",
 		"--strict-mcp-config", `--settings={"disableAllHooks":true}`, "/color")
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

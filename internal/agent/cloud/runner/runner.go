@@ -280,11 +280,14 @@ func (r *runner) rest() {
 
 // sent follows a message the cloud session has, or rests when it can't be.
 func (r *runner) sent() {
-	if r.f.off || !r.f.log.on() {
+	switch {
+	case !r.f.log.on():
 		r.report(osc7501.StateIdle, "")
-		return
+	case r.f.off:
+		r.report(osc7501.StateError, "") // sent, and how it goes can't be told
+	default:
+		r.expect()
 	}
-	r.expect()
 }
 
 // start has claude create the cloud session with task.
