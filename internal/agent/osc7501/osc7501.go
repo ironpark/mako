@@ -86,6 +86,12 @@ type Job struct{ Done, Total, Minutes int }
 // The most steps a job has, and minutes it takes: a week.
 const maxJobSteps, maxJobMinutes = 1000, 7 * 24 * 60
 
+// Valid reports whether a job can be carried by a status report.
+func (j Job) Valid() bool {
+	return j.Total >= 1 && j.Total <= maxJobSteps && j.Done >= 0 && j.Done <= j.Total &&
+		j.Minutes >= 0 && j.Minutes <= maxJobMinutes
+}
+
 // Parse parses the body of an OSC 7501 sequence (the bytes between "7501;" and
 // the terminator). A non-nil error means the entire report must be discarded.
 func Parse(body []byte) (Report, error) {
@@ -172,6 +178,9 @@ func Parse(body []byte) (Report, error) {
 	if rep.State != StateWorking && rep.State != StateBlocked {
 		rep.Progress = -1
 		rep.HasProgress = false
+	}
+	if rep.State != StateWorking && rep.State != StateBlocked && rep.State != StateDone {
+		rep.Job = Job{}
 	}
 	if rep.State == StateClear {
 		rep.App = ""
@@ -260,7 +269,7 @@ func parseJob(s string) Job {
 		n[i] = int(v)
 	}
 	j := Job{Done: n[0], Total: n[1], Minutes: n[2]}
-	if j.Total < 1 || j.Total > maxJobSteps || j.Done > j.Total || j.Minutes > maxJobMinutes {
+	if !j.Valid() {
 		return Job{}
 	}
 	return j

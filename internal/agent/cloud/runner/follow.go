@@ -60,7 +60,8 @@ type follower struct {
 	newsAt     time.Time // the last thing new
 	at         turn
 	asked      string // the question told of last
-	marked     string // the message with the progress told of last
+	scanned    bool   // the first copy after restart may already be in the log
+	marked     string // the last progress message handled
 }
 
 type copied struct {
@@ -141,19 +142,25 @@ func (r *runner) take(c copied) {
 			_ = f.log.answered(e.uuid)
 		}
 	}
-	at := turnOf(conversation)
+	copiedTurn := turnOf(conversation)
+	pending := r.sending || len(f.log.waiting) > 0
+	at := copiedTurn
 	switch {
-	case r.sending || len(f.log.waiting) > 0:
+	case pending:
 		at = turnWorking // its last turn, before what was just sent
 	case at == turnWorking && now.Sub(f.newsAt) > lostAfter:
 		at = turnDone
 	}
 	changed := at != f.at
 	f.at = at
-	if m := markOf(conversation); m.uuid != "" && m.uuid != f.marked {
-		f.marked = m.uuid
-		if at != turnDone || changed { // not that of a turn long over
-			r.job = m.job(now)
+	if !f.scanned || added > 0 || changed || wasFailed {
+		f.scanned = true
+		if m := markOf(conversation); m.uuid != "" && m.uuid != f.marked {
+			f.marked = m.uuid
+			// A completed copy predating the pending send belongs to the previous turn.
+			if !(pending && copiedTurn == turnDone) && (at != turnDone || changed || wasFailed) {
+				r.job = m.job(now)
+			}
 		}
 	}
 	switch {

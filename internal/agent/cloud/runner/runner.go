@@ -377,7 +377,8 @@ func (r *runner) beginSend(uuid, text string) {
 	r.sending = true
 	r.sendingUUID = uuid
 	id := r.st.ID
-	if r.asks(text) {
+	asked := r.asks(text)
+	if asked {
 		text = progressNote + text
 	}
 	r.sendWG.Add(1)
@@ -385,7 +386,7 @@ func (r *runner) beginSend(uuid, text string) {
 		defer r.sendWG.Done()
 		err := r.send(id, text)
 		select {
-		case r.sends <- sendResult{uuid: uuid, asked: strings.HasPrefix(text, progressNote), err: err}:
+		case r.sends <- sendResult{uuid: uuid, asked: asked, err: err}:
 		case <-r.ctx.Done():
 		}
 	}()

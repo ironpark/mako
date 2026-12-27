@@ -110,3 +110,123 @@ func TestSessionsAlreadyThereAreAsked(t *testing.T) {
 		t.Errorf("sent %q, want %q", calls, want)
 	}
 }
+
+func TestProgressOnlyConsumesValidLeadingLine(t *testing.T) {
+	const heredoc = "cat <<'EOF'\n: mako-progress 8/8 0\nEOF"
+	const valid = ": mako-progress 1/3 5\n"
+	for _, command := range []string{heredoc, ": mako-progress 5/4 3\nls", ": mako-progress 0/0\nls", ": mako-progress 1/1001\nls", ": mako-progress 2/4 10081\nls"} {
+		if got := withoutProgress(command); got != command {
+			t.Errorf("changed %q to %q", command, got)
+		}
+		log := bashLine("a1", valid+"ls") + bashLine("a2", command)
+		if got := markOf(records([]byte(log))); got.uuid != "a1" {
+			t.Errorf("%q masked previous mark: %+v", command, got)
+		}
+	}
+	if got := withoutProgress(valid + heredoc); got != heredoc {
+		t.Errorf("heredoc changed: %q", got)
+	}
+	if got := markOf(records([]byte(bashLine("a1", valid+heredoc)))); got.done != 1 {
+		t.Errorf("wrong leading mark: %+v", got)
+	}
+}
+
+func TestCopiedProgressNote(t *testing.T) {
+	log, err := openChatLog(t.TempDir(), "conv1", "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const literal = "<mako_progress>example</mako_progress>\n\nTask"
+	queued := line(map[string]any{"type": "attachment", "uuid": "q", "attachment": map[string]any{"type": "queued_command", "prompt": progressNote + "Next"}})
+	if got := markOf(conversationOf(records([]byte(bashLine("a", ": mako-progress 4/4") + queued)))); got.uuid != "" {
+		t.Fatalf("queued request inherited progress: %+v", got)
+	}
+	blocks := []any{map[string]any{"type": "image", "source": "picture"}, map[string]any{"type": "text", "text": progressNote + "First"}, map[string]any{"type": "text", "text": progressNote + "Second"}}
+	multi := line(map[string]any{"type": "user", "uuid": "u", "message": map[string]any{"content": blocks}})
+	if _, err := log.add(records([]byte(queued + multi + userLine("literal", literal)))); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := records(data)
+	if len(got) != 3 || got[0].text() != "Next" || got[1].text() != "First\n"+progressNote+"Second" || !strings.Contains(string(got[1].Message.Content), "picture") || got[2].text() != literal {
+		t.Fatalf("unexpected copied chat: %s", data)
+	}
+	log.waiting = []echo{{uuid: "plain", text: "Task"}, {uuid: "exact", text: progressNote + "Task"}}
+	if id, ok := log.echoOfUnmatched(progressNote+"Task", nil); !ok || id != "exact" {
+		t.Fatalf("matched %q instead of literal echo", id)
+	}
+}
+
+func TestCopiedCompletion(t *testing.T) {
+	old := copied{records: records([]byte(userLine("u", "First") + bashLine("a", ": mako-progress 4/4") + replyLine("end", "end_turn", "Finished")))}
+	for _, tc := range []struct {
+		name                     string
+		sending, waiting, failed bool
+		want                     string
+	}{
+		{"sending", true, false, false, "state=working"},
+		{"restart", false, true, false, "state=working"},
+		{"recovered", false, false, true, "state=done:job=4/4/0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := openChatLog(t.TempDir(), "conv1", "/work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.waiting || tc.failed {
+				if _, err := log.add(old.records); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.waiting {
+				if _, err := log.sent("Next"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := os.CreateTemp(t.TempDir(), "reports")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			r := runner{out: out, st: &state{}, sending: tc.sending, f: follower{log: log, at: turnDone, readFailed: tc.failed}}
+			if tc.waiting {
+				r.f.at = turnWorking // restart with a persisted pending echo
+			}
+			r.take(old)
+			data, err := os.ReadFile(out.Name())
+			if err != nil || string(data) != "\x1b]7501;"+tc.want+"\x1b\\" || r.f.marked != "a" {
+				t.Fatalf("report %q, mark %q, err %v", data, r.f.marked, err)
+			}
+		})
+	}
+}
+
+func TestProgressWithoutContext(t *testing.T) {
+	for _, overflow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "fits", true: "deferred"}[overflow], func(t *testing.T) {
+			_, log := fake(t)
+			task, wantFirst, wantNext := "Task", progressNote+"Task", "Next"
+			if overflow {
+				task = strings.Repeat("x", maxArgBytes-len("--cloud=")-len(progressNote)+1)
+				wantFirst, wantNext = task, progressNote+"Next"
+			}
+			write(t, log+".cloud", userLine("u", wantFirst))
+			s := open(t, t.TempDir(), "--session-id=conv1", "--no-context", "--prompt="+task)
+			s.until("state=blocked:kind=permission")
+			s.typed("yes\r")
+			s.until("state=working")
+			s.typed("Next\r")
+			s.until("Sent.")
+			s.close()
+			if first, err := os.ReadFile(log + ".first"); err != nil || string(first) != wantFirst {
+				t.Errorf("first message length %d, want %d, err %v", len(first), len(wantFirst), err)
+			}
+			if calls, err := os.ReadFile(log); err != nil || string(calls) != "start\nsend --cloud=session_1 "+wantNext+"\n" {
+				t.Errorf("calls %q, err %v", calls, err)
+			}
+		})
+	}
+}

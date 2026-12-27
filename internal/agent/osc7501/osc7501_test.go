@@ -327,3 +327,15 @@ func TestParseJob(t *testing.T) {
 		}
 	}
 }
+
+func TestJobStates(t *testing.T) {
+	for state, keep := range map[string]bool{
+		StateWorking: true, StateBlocked: true, StateDone: true,
+		StateClear: false, StateIdle: false, StateError: false,
+	} {
+		rep, err := Parse([]byte("job=1/2/3:state=" + state))
+		if err != nil || (rep.Job != Job{}) != keep {
+			t.Errorf("state=%s job=%+v err=%v", state, rep.Job, err)
+		}
+	}
+}

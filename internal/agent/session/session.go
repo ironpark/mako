@@ -2871,9 +2871,6 @@ func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
 	if s.state == protocol.StateExited {
 		return
 	}
-	if j := rep.Job; j.Total > 0 && !s.progSuppressAttention { // a replayed one is old
-		s.reportJobProgressLocked(uint32(j.Done), uint32(j.Total), time.Duration(j.Minutes)*time.Minute, now)
-	}
 	s.progTracker.Apply(rep, now)
 	eff, ok := s.progTracker.Effective()
 	var next *protocol.ProgramStatus
@@ -2889,15 +2886,18 @@ func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
 			UpdatedAt: protocol.Time(eff.UpdatedAt),
 		}
 	}
-	if programStatusEqual(next, s.progStatus) {
-		return
+	if !programStatusEqual(next, s.progStatus) {
+		if next != nil {
+			s.progStatusSeq++
+			next.Seq = s.progStatusSeq
+		}
+		s.progStatus = next
+		s.recomputeLocked(now)
 	}
-	if next != nil {
-		s.progStatusSeq++
-		next.Seq = s.progStatusSeq
+	// Enter the turn before recording its job: a new turn clears completed work.
+	if j := rep.Job; j.Total > 0 && !s.progSuppressAttention && !s.hasAgentDriverLocked() {
+		s.reportJobProgressLocked(uint32(j.Done), uint32(j.Total), time.Duration(j.Minutes)*time.Minute, now)
 	}
-	s.progStatus = next
-	s.recomputeLocked(now)
 }
 
 // hasAgentDriverLocked reports whether this session is driven by a dedicated

@@ -1,12 +1,15 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ironpark/mako/internal/agent/osc7501"
 )
 
 // A session in the cloud can't reach mako's tools, report_progress among
@@ -24,21 +27,32 @@ const progressNote = progressStart + "\n" +
 
 // withoutProgressNote is a message without the note before it.
 func withoutProgressNote(text string) string {
-	if strings.HasPrefix(text, progressStart) {
-		if _, after, ok := strings.Cut(text, progressEnd+"\n\n"); ok {
-			return after
-		}
-	}
-	return text
+	return strings.TrimPrefix(text, progressNote)
 }
 
-// progressLine is the line in a command, with what joins it to the rest.
-var progressLine = regexp.MustCompile(`(?m)^[ \t]*: mako-progress[ \t]+(\d{1,4})/(\d{1,4})(?:[ \t]+(\d{1,5}))?[ \t]*(?:$|;|&&)[ \t]*\n?`)
+// Only the first line is a marker. Later lines may be literal heredoc content.
+var progressLine = regexp.MustCompile(`\A[ \t]*: mako-progress[ \t]+(\d{1,4})/(\d{1,4})(?:[ \t]+(\d{1,5}))?[ \t]*(?:$|\n|(?:;|&&)[ \t]*\n?)`)
+
+func parseProgress(command string) (mark, string) {
+	match := progressLine.FindStringSubmatch(command)
+	if match == nil {
+		return mark{}, command
+	}
+	var m mark
+	m.done, _ = strconv.Atoi(match[1])
+	m.total, _ = strconv.Atoi(match[2])
+	m.minutes, _ = strconv.Atoi(match[3])
+	job := osc7501.Job{Done: m.done, Total: m.total, Minutes: m.minutes}
+	if !job.Valid() {
+		return mark{}, command
+	}
+	return m, command[len(match[0]):]
+}
 
 // withoutProgress is command as the chat shows it: without the line, unless
 // that is all of it.
 func withoutProgress(command string) string {
-	if rest := progressLine.ReplaceAllString(command, ""); strings.TrimSpace(rest) != "" {
+	if _, rest := parseProgress(command); strings.TrimSpace(rest) != "" {
 		return rest
 	}
 	return command
@@ -68,10 +82,10 @@ type mark struct {
 func markOf(conversation []record) mark {
 	for i := len(conversation) - 1; i >= 0; i-- {
 		r := &conversation[i]
-		if r.Type == "user" && r.text() != "" {
+		if r.queuedCommand() || (r.Type == "user" && r.text() != "") {
 			break // what the turn is for; results of tools have no text
 		}
-		if r.Type != "assistant" {
+		if r.Type != "assistant" || !bytes.Contains(r.Message.Content, []byte(": mako-progress")) {
 			continue
 		}
 		var blocks []struct {
@@ -85,15 +99,11 @@ func markOf(conversation []record) mark {
 			if blocks[j].Type != "tool_use" || blocks[j].Name != "Bash" {
 				continue
 			}
-			found := progressLine.FindAllStringSubmatch(blocks[j].Input.Command, -1)
-			if len(found) == 0 {
+			m, _ := parseProgress(blocks[j].Input.Command)
+			if m.total == 0 {
 				continue
 			}
-			m := mark{uuid: r.UUID}
-			last := found[len(found)-1]
-			m.done, _ = strconv.Atoi(last[1])
-			m.total, _ = strconv.Atoi(last[2])
-			m.minutes, _ = strconv.Atoi(last[3])
+			m.uuid = r.UUID
 			m.at, _ = time.Parse(time.RFC3339, r.Timestamp)
 			return m
 		}
