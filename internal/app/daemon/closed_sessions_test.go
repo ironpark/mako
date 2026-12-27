@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -189,5 +191,35 @@ func TestReopenedShellDoesNotRunItsCommandAgain(t *testing.T) {
 	}
 	if command := strings.Join(back.Info().GetCommand(), " "); strings.Contains(command, "once") {
 		t.Fatalf("reopened as %q", command)
+	}
+}
+
+// The log tells a session closed as it ran from one that had exited.
+func TestCloseLogsWhetherTheSessionRan(t *testing.T) {
+	d := pluginChildDaemon(t, plugin.New(plugin.Config{}))
+	logs := &lockedBuffer{}
+	d.log = slog.New(slog.NewTextHandler(logs, nil))
+	for _, exited := range []bool{false, true} {
+		s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exited {
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			waitSessionState(t, s, protocol.StateExited)
+			d.waitSessionCleanup(s)
+			if _, ok := d.sessions.get(s.ID()); !ok {
+				t.Fatal("the exited session is not listed")
+			}
+		}
+		if err := d.closeSession(s.ID()); err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`msg="session closed" id=%s running=%v`, s.ID(), !exited)
+		if got := logs.String(); !strings.Contains(got, want) {
+			t.Errorf("exited %v: no %q in %s", exited, want, got)
+		}
 	}
 }
