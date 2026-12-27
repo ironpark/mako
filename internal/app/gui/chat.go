@@ -150,7 +150,8 @@ type chatState struct {
 	side *sideQuestionState
 	// thread is the thread of an agent the session spawned, shown at the
 	// chat's side in place of its side chat.
-	thread peerThread
+	thread        peerThread
+	teamCollapsed *ggui.StateValue[bool]
 	// browser is the live in-chat browser panel docked inside this agent's UI.
 	browser *sessionBrowserState
 	// afterRead runs once a read lands that went out after it was asked
@@ -193,6 +194,7 @@ func newChatState() *chatState {
 		ghostCaret:          ggui.State(true),
 		side:                newSideQuestionState(),
 		thread:              newPeerThread(),
+		teamCollapsed:       ggui.State(false),
 		browser:             newSessionBrowserState(),
 		host:                hostShare{others: ggui.State[[]*protocol.HostClient](nil).WithEqual(deepEqual), note: ggui.State("")},
 		pending: ggui.State[[]pendingMessage](nil).WithEqual(func(a, b []pendingMessage) bool {

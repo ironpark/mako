@@ -2,6 +2,7 @@ package gui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // The agents a session had mako spawn stand in its dock while they run,
-// the one that asks the user marked so; a capsule opens its session.
+// the one that asks the user marked so; a row opens its session.
 func TestATeamStandsInItsSessionsDock(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
@@ -28,22 +29,22 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 	page := p.Semantics().String()
 	for _, name := range []string{"review", "probe"} {
 		if _, ok := p.Semantics().Find(ggui.RoleButton, name); !ok {
-			t.Fatalf("no capsule for %s:\n%s", name, page)
+			t.Fatalf("no row for %s:\n%s", name, page)
 		}
 	}
 	for _, name := range []string{"gone", "stranger"} {
 		if _, ok := p.Semantics().Find(ggui.RoleButton, name); ok {
-			t.Fatalf("a capsule for %s, which is not on the team:\n%s", name, page)
+			t.Fatalf("a row for %s, which is not on the team:\n%s", name, page)
 		}
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Needs you")); !ok {
 		t.Fatalf("the agent that waits on the user is not marked:\n%s", page)
 	}
-	capsule, _ := p.Semantics().Find(ggui.RoleButton, "probe")
-	p.Click(capsule.Rect.Center())
+	row, _ := p.Semantics().Find(ggui.RoleButton, "probe")
+	p.Click(row.Rect.Center())
 	p.Frame()
 	if got := signal.Peek(m.chatState("s").thread.peer); got != "k2" {
-		t.Fatalf("the chat's thread is %q, want the capsule's agent k2", got)
+		t.Fatalf("the chat's thread is %q, want the row's agent k2", got)
 	}
 }
 
@@ -72,9 +73,7 @@ func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 	}
 }
 
-// A team stays one row however many it is, each capsule no narrower than
-// it reads at, the rest a scroll away; the row's menu adds a team.
-func TestATeamIsOneRowThatScrolls(t *testing.T) {
+func TestTeamRowsStackAndFold(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	signal.Update(m.Prefs, func(p prefs) prefs {
@@ -92,12 +91,54 @@ func TestATeamIsOneRowThatScrolls(t *testing.T) {
 	a, okA := p.Semantics().Find(ggui.RoleButton, "agent a")
 	b, okB := p.Semantics().Find(ggui.RoleButton, "agent b")
 	if !okA || !okB {
-		t.Fatalf("no capsules:\n%s", p.Semantics().String())
+		t.Fatalf("no rows:\n%s", p.Semantics().String())
 	}
-	if a.Rect.Origin.Y != b.Rect.Origin.Y || a.Rect.Size.W < 220 {
-		t.Fatalf("capsules at %v and %v, want one row of capsules 220 wide or more", a.Rect, b.Rect)
+	if a.Rect.Origin.Y+a.Rect.Size.H > b.Rect.Origin.Y || a.Rect.Origin.X != b.Rect.Origin.X || a.Rect.Size.W < 500 {
+		t.Fatalf("rows at %v and %v, want stacked full-width rows", a.Rect, b.Rect)
 	}
 	if _, ok := p.Find(T("Add a team")); !ok {
 		t.Fatalf("the team's row has no menu to add a team:\n%s", p.Semantics().String())
+	}
+
+	for _, label := range []string{T("Collapse team"), T("Expand team")} {
+		toggle, ok := p.Semantics().Find(ggui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing %s: %s", label, p.Semantics().String())
+		}
+		p.Click(toggle.Rect.Center())
+		p.Frame()
+		if _, shown := p.Semantics().Find(ggui.RoleButton, "agent a"); shown != (label == T("Expand team")) {
+			t.Fatalf("wrong visibility after %s: %s", label, p.Semantics().String())
+		}
+	}
+}
+
+func TestTeamFillTracksWorkIndependentlyOfContext(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	now := time.Now()
+	m.sessions.advanceMinute(now)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "s", Agent: "claude", State: protocol.StateRunning},
+		{Id: "kid", Agent: "codex", ParentSessionId: "s", State: protocol.StateRunning, Status: protocol.AgentWorking,
+			JobProgress: &protocol.JobProgress{Done: 1, Total: 2, At: protocol.Time(now)}},
+	})
+	signal.Set(m.usageState("kid").usage, &protocol.Usage{Context: 16000, Window: 100000})
+	prev := rowFillPainted
+	defer func() { rowFillPainted = prev }()
+	var fill float64
+	rowFillPainted = func(id string, share float64) {
+		if id == "kid" {
+			fill = share
+		}
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s", m.chatState("s")) }, ggui.Sz(550, 200))
+	defer p.Close()
+	for range 3 {
+		p.Advance(rowFillDuration + 50*time.Millisecond)
+		p.Frame()
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleText, Tf("Context %d%% · %s", 16, "16k")); !ok || fill != .5 {
+		t.Fatalf("expected 16%% context and half-filled job, got %v: %s", fill, p.Semantics().String())
 	}
 }
