@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -1004,5 +1006,54 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	if signal.Peek(m.Proj.AddPath) != "/local/keep" {
 		t.Fatalf("AddPath = %q, want /local/keep (stale space picker must not overwrite)", signal.Peek(m.Proj.AddPath))
+	}
+}
+
+// TestAddFolderNodeListIsNotCovered verifies that every node of the open Node
+// list can be clicked at any interface scale: no scroll arrow stands over a
+// list that fits.
+func TestAddFolderNodeListIsNotCovered(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	all := []*protocol.Node{
+		{Id: "local-mac", Name: "Mac", Source: "self", Revision: protocol.Revision},
+		{Id: "studio", Name: "Studio", TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision},
+		{Id: "box", Name: "Box", TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision},
+	}
+	for count := 1; count <= len(all); count++ {
+		for percent := minUIScale; percent <= maxUIScale; percent += 5 {
+			t.Run(fmt.Sprintf("%d nodes at %d%%", count, percent), func(t *testing.T) {
+				nodes, last := all[:count], all[count-1].GetId()
+				m := newModel(config.Default(), "")
+				scale := prefs{UIScale: percent}.uiScaleFactor()
+				signal.Set(m.appearance, windowAppearance{theme: skin.ThemeScaled(skin.Light, scale), scale: scale})
+				signal.Set(m.sessions.Conn, connState{OK: true, Self: all[0]})
+				signal.Set(m.sessions.Nodes, nodes)
+				p := ggui.ProbeBuilder(func() ggui.Widget { return m.themed(addFolderDialog(m)) }, ggui.Sz(1000, 900))
+				defer p.Close()
+				m.post = p.Post
+				m.openAddProjectFolder("")
+				p.Settle(time.Second)
+
+				field, ok := p.FindRole(ggui.RoleSelect, T("Node"))
+				if !ok {
+					t.Fatalf("no Node field:\n%s", p.Semantics())
+				}
+				p.Click(field.Rect.Center())
+				p.Settle(time.Second)
+				options := p.FindAll(ggui.RoleOption)
+				if len(options) != count {
+					t.Fatalf("%d options, want %d:\n%s", len(options), count, p.Semantics())
+				}
+				p.Click(options[count-1].Rect.Center())
+				p.Settle(time.Second)
+				if left := p.FindAll(ggui.RoleOption); len(left) != 0 {
+					t.Fatal("the last node is covered: clicking it left the list open")
+				}
+				if got := signal.Peek(m.Proj.AddNode); got != last {
+					t.Fatalf("AddNode = %q, want %q", got, last)
+				}
+			})
+		}
 	}
 }
