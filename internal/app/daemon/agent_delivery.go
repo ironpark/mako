@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -173,6 +174,50 @@ func (d *Daemon) agentPrompt(messages []agentMessage) string {
 		fmt.Fprintf(&b, "[Mako message %d from session %s. Answer with send_message to %s if it asks for one.]\n%s", msg.ID, d.agentLabel(msg.From, &mesh), msg.From, typable(msg.Text))
 	}
 	return b.String()
+}
+
+// unaskedMessages reports whether prompt, given to session id, is messages
+// other agents sent it of their own accord, as agentPrompt has them, and
+// nothing else.
+func (d *Daemon) unaskedMessages(id, prompt string) bool {
+	rest := strings.TrimSpace(prompt)
+	if rest == "" {
+		return false
+	}
+	for rest != "" {
+		var n uint64
+		if _, err := fmt.Sscanf(rest, "[Mako message %d from", &n); err != nil {
+			return false
+		}
+		rec, ok := d.projectAgents.messages.received(id, n)
+		if !ok || !rec.Unasked {
+			return false
+		}
+		// Matched whole, as a message may quote another, and a user one
+		// they write about.
+		after, ok := strings.CutPrefix(rest, strings.TrimSpace(d.agentPrompt([]agentMessage{rec.Message})))
+		if !ok {
+			return false
+		}
+		rest = strings.TrimSpace(after)
+	}
+	return true
+}
+
+// startedAgent reports whether session parent, of this node, started the agent
+// of session id, here or on another node.
+func (d *Daemon) startedAgent(parent, id string) bool {
+	self := d.config().NodeID
+	if rec, ok := d.storeSessions().Get(id); ok {
+		return rec.Def.ParentID == parent && cmp.Or(rec.Def.ParentNodeID, self) == self
+	}
+	for _, info := range d.meshSessions(d.routing()) {
+		if info.GetId() == id && info.GetParentSessionId() == parent && cmp.Or(info.GetParentNodeId(), self) == self {
+			return true
+		}
+	}
+	rc, ok := d.projectAgents.remoteChild(id) // its node's state may not say yet
+	return ok && rc.parentID == parent
 }
 
 // typable is text without the control characters that would act as keys

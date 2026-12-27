@@ -44,8 +44,9 @@ type published struct {
 	programStatus *protocol.ProgramStatus // effective OSC 7501 status, nil for none
 
 	// seq numbers the changes to status, approval, and authError; attention
-	// is the seq of the last that asks for the user: a turn done, a request
-	// for an answer, or a provider authentication failure. seen is the
+	// is the seq of the last that asks for the user: a turn done, unless a
+	// quiet one (ReportPrompt), a request for an answer, or a provider
+	// authentication failure. seen is the
 	// attention the user has looked at, as a front-end says with See. A
 	// front-end shows the session unread while attention is past seen, and
 	// tells the user of each attention it had not seen before.
@@ -150,7 +151,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	if !s.progSuppressAttention {
 		approvalAttention := approval != "" && approval != prevApproval
 		if asks := approvalAttention || (status == protocol.AgentWaiting && prev != protocol.AgentWaiting); asks ||
-			status == protocol.AgentDone && prev != protocol.AgentDone ||
+			status == protocol.AgentDone && prev != protocol.AgentDone && !s.quietTurn ||
 			status == protocol.AgentError && prev != protocol.AgentError ||
 			authAttention || progAttention {
 			p.attention = p.seq
@@ -161,6 +162,12 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 			// notice so subsequent finished turns do not keep displaying stale text.
 			s.notice = nil
 		}
+	}
+	if s.quietTurn && !protocol.AtWork(status) { // it ended, or asked the user
+		if status == protocol.AgentDone {
+			s.hushed = hushedTurn{after: s.quietAfter, end: s.restAt}
+		}
+		s.quietTurn = false
 	}
 	s.changedLocked()
 }
@@ -304,6 +311,10 @@ func (s *Session) MarkAttention() {
 	if s.state == protocol.StateExited {
 		return
 	}
+	s.markAttentionLocked()
+}
+
+func (s *Session) markAttentionLocked() {
 	s.pub.seq++
 	s.pub.attention = s.pub.seq
 	s.changedLocked()
