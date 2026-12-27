@@ -30,7 +30,8 @@ type sessionGroup struct {
 	// Name is the section's name, as a project gives it; "" for its
 	// folder's.
 	Name string
-	// None says it is no project: the chats in this machine's home folder.
+	// None says it is no project: the chats in this machine's home folder,
+	// which the sidebar lists without a project or a heading.
 	None bool
 	// Def is the project the section is, nil for one the sidebar groups
 	// itself; RootOf is the root of it each session is in, by ID.
@@ -267,6 +268,18 @@ func byOwner(groups []sessionGroup) []ownerSection {
 		return cmp.Or(cmp.Compare(strings.ToLower(na), strings.ToLower(nb)), cmp.Compare(ha, hb)) < 0
 	})
 	return out
+}
+
+// projectsOf is groups without the chats in no project.
+func projectsOf(groups []sessionGroup) []sessionGroup {
+	return slices.DeleteFunc(slices.Clone(groups), func(g sessionGroup) bool { return g.None })
+}
+
+// looseFirst is groups with the chats in no project before the projects, as
+// they have no heading to tell them from the project above.
+func looseFirst(groups []sessionGroup) []sessionGroup {
+	slices.SortStableFunc(groups, func(a, b sessionGroup) int { return cmp.Compare(pick(a.None, 0, 1), pick(b.None, 0, 1)) })
+	return groups
 }
 
 // inTreeOrder is groups as the project tree lists them: the projects pinned,

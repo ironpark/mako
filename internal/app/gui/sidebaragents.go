@@ -163,6 +163,11 @@ type agentGroup struct {
 // byProject reports whether the list's groups are the space's projects.
 func (l agentList) byProject() bool { return l.by == agentGroupFolder && l.section == nil }
 
+// loose reports whether g is the chats in no project, which have no heading.
+func (l agentList) loose(g agentGroup) bool {
+	return l.byProject() && !g.Pinned && slices.ContainsFunc(l.sections, func(s sessionGroup) bool { return s.None && s.Key == g.Key })
+}
+
 // shown is how many agents the list shows.
 func (l agentList) shown() int {
 	n := 0
@@ -189,10 +194,10 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // listAgentsOf is listAgents of sessions, folds among them, scoped to scope,
 // beside a project tree with pins at its top.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
-	groups := inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins)
+	groups := looseFirst(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
 	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
-	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == l.scope.Section }); at >= 0 {
+	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
 	} else {
 		l.scope = scopeKey{}
@@ -233,7 +238,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 				if r := g.rootOf(s); r != nil {
 					l.where[s.GetId()] = "#" + r.label()
 				}
-			case l.section == nil:
+			case l.section == nil && !g.None:
 				l.where[s.GetId()] = groupName(g)
 			}
 		}
@@ -512,7 +517,11 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			g = l.groups[i]
 		}
 		var group []ggui.Widget
-		if g.Pinned || l.by != agentGroupNone && !own {
+		loose := !own && l.loose(g)
+		switch {
+		case loose && i > 0: // apart from those pinned
+			group = append(group, widget.Box(hline()).Pad(6, 10))
+		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
 			if f, ok := groupFold(g, folds); ok {
 				heading = folding(heading, f, true)
@@ -530,7 +539,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick(own, 0, agentHeadingSlop), pick(i >= len(l.groups)-1, agentDragSlop, 0)
+			drag.above, drag.below = pick(own || loose && i > 0, 0, pick(loose, agentDragSlop, agentHeadingSlop)), pick(i >= len(l.groups)-1, agentDragSlop, 0)
 		}
 		var in []ggui.Widget
 		for _, id := range groupIDs {

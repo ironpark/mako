@@ -90,7 +90,7 @@ func projectPlaces(groups []sessionGroup, nodes []*protocol.Node, looks map[stri
 	labels := projectLabels(groups, nodes)
 	var out []browserPlace
 	seen := map[string]bool{}
-	for _, g := range groups {
+	for _, g := range projectsOf(groups) {
 		name := cmp.Or(g.Name, labels[g.Key], groupName(g))
 		for _, r := range g.Roots {
 			if !on(r.Node) || seen[r.Path] {

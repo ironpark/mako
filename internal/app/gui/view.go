@@ -390,6 +390,12 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 		return
 	}
 	key := sectionKey(defs, implicitKey(node, dir, ""))
+	if g, ok := m.noProject(node); ok && isHome(dir) {
+		// Chats there are in no project until it is made one.
+		p := asProject(g)
+		m.saveProject("", g, p)
+		key = p.ID
+	}
 	if _, ok := signal.Peek(m.Spaces).Looks[key]; !ok {
 		m.setLook(key, randomLook())
 	}

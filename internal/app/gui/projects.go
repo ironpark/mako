@@ -208,7 +208,8 @@ func projectByID(defs []project, id string) int {
 
 // groupProjects is the sidebar's project sections: the projects', and
 // those it groups itself of the sessions and kept folders no project
-// holds, named as names says, by name.
+// holds, named as names says, by name. The chats in no project take no name
+// of names, which would show in every space with such a chat.
 func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kept []keptProject, defs []project, names map[string]string) []sessionGroup {
 	var own []sessionGroup
 	rest := sessions
@@ -232,9 +233,11 @@ func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kep
 	groups, self := groupSessions(rest, nodes, kept), selfNode(nodes)
 	for i := range groups {
 		groups[i].Key = sectionKey(defs, groups[i].Key)
-		groups[i].Name = names[groups[i].Key]
 		groups[i].None = groups[i].Owner == "" && inNoProject(self, defs, groups[i].NodeID, groups[i].Project, "", groups[i].Remote) &&
 			!slices.ContainsFunc(groups[i].Sessions, func(s *protocol.SessionInfo) bool { return s.GetRepo() != "" })
+		if !groups[i].None {
+			groups[i].Name = names[groups[i].Key]
+		}
 	}
 	groups = append(groups, own...)
 	sort.SliceStable(groups, func(a, b int) bool { return groupName(groups[a]) < groupName(groups[b]) })
@@ -359,7 +362,7 @@ func localLocationOf(self, nodeID, project, repo, remote string, defs []project,
 // groupName is how a section is named and sorted: its project's name, or
 // its folder's.
 func groupName(g sessionGroup) string {
-	if g.Name == "" && g.None {
+	if g.None {
 		return T("No project")
 	}
 	return cmp.Or(g.Name, projectName(g.Project))
@@ -444,14 +447,11 @@ func (m *model) leavesProject(id string) (sessionGroup, bool) {
 	return m.noProject(s.GetNodeId())
 }
 
-// sessionPlace names where session s works: its folder, or its custom/no-project
-// section name when it is in no project.
+// sessionPlace names where session s works: its folder, or that it is in no
+// project.
 func (m *model) sessionPlace(s *protocol.SessionInfo) string {
 	defs := m.projectsNow()
 	if inNoProject(m.sessions.selfID(), defs, s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) {
-		if custom := m.spacesNow().Names[sectionID(defs, s)]; custom != "" {
-			return custom
-		}
 		return T("No project")
 	}
 	return projectName(s.GetProject())
