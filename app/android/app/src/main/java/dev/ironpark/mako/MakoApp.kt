@@ -5,12 +5,14 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.ironpark.mako.ui.FileEdits
+import dev.ironpark.mako.ui.joinSaying
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** MakoApp holds the mesh, for the window and the service alike. */
@@ -25,6 +27,16 @@ class MakoApp : Application() {
     private val _foreground = MutableStateFlow(false)
     /** Whether the app is on screen, when what it would notify of shows. */
     val foreground: StateFlow<Boolean> = _foreground.asStateFlow()
+
+    /**
+     * Joins the computer of a pairing code's link, which the user agreed
+     * to, and says how it went. It connects this device first if need be,
+     * and goes on when the window that asked goes: a link joins once.
+     */
+    fun pair(link: String) {
+        if (mesh.state.value == Mesh.State.Stopped) MeshService.start(this)
+        scope.launch(Dispatchers.Main) { joinSaying(this@MakoApp, mesh, link) }
+    }
 
     override fun onCreate() {
         super.onCreate()

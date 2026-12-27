@@ -22,6 +22,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -554,6 +555,38 @@ func Peers() (string, error) {
 		return "", err
 	}
 	return strings.Join(cfg.Peers, "\n"), nil
+}
+
+// PairingCode is whom a pairing code's link joins, to be shown before it is
+// joined. The name is what the link says; the ID is what the node joined
+// must prove to be.
+type PairingCode struct {
+	Name string
+	ID   string
+}
+
+// maxCodeName is the most of a pairing code's name that is shown, in runes.
+const maxCodeName = 64
+
+// ReadPairingCode reads a pairing code's link as joining it does, without
+// joining it. Whoever made the link chose its name, so what could disguise
+// the rest of what is shown is left out: characters that do not print, or
+// that turn the direction of text, and all past a computer's name's length.
+func ReadPairingCode(link string) (*PairingCode, error) {
+	p, err := p2p.ParsePairing(link)
+	if err != nil {
+		return nil, err
+	}
+	name := []rune(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, p.Name))
+	if len(name) > maxCodeName {
+		name = append(name[:maxCodeName], '…')
+	}
+	return &PairingCode{Name: strings.TrimSpace(string(name)), ID: p.ID}, nil
 }
 
 // DecompressFrame decompresses a zstd-packed Mako protocol frame payload,

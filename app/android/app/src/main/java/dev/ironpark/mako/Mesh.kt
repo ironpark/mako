@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,6 +78,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -1137,7 +1139,10 @@ class Mesh(
         private const val POLL = 30_000L
 
         /** Whether text is a computer's pairing code, as its QR code holds it. */
-        fun isPairing(text: String): Boolean = text.startsWith("mako://pair?")
+        fun isPairing(text: String): Boolean = text.length <= MAX_PAIRING && text.startsWith("mako://pair?")
+
+        /** The most a QR code holds, which a pairing code's link is made for. */
+        private const val MAX_PAIRING = 4_296
 
         /** The first protocol revision whose daemon stages files and tunnels (protocol.RevisionTransfers). */
         const val REVISION_TRANSFERS = 7L
@@ -1281,6 +1286,19 @@ class Mesh(
             val maker = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
             return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim()
         }
+    }
+}
+
+/**
+ * Waits for the node to run, as one that was just told to start. One that
+ * did not start throws why; one stopped again while it started, a
+ * [CancellationException].
+ */
+internal suspend fun StateFlow<Mesh.State>.awaitRunning() {
+    when (val s = dropWhile { it == Mesh.State.Stopped }.first { it != Mesh.State.Starting }) {
+        is Mesh.State.Failed -> throw IOException(s.message)
+        Mesh.State.Stopped -> throw CancellationException("disconnected")
+        else -> {}
     }
 }
 

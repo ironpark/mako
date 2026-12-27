@@ -30,7 +30,6 @@ import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.util.remoteParent
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 
 internal enum class PopTransitionKind {
     Modal,
@@ -54,17 +53,16 @@ private fun NavBackStackEntry.isModalRoute(): Boolean =
  * MakoNav is the app's screens: home, the projects; a project, its tabs;
  * the mesh, reading a pairing code, a new session, a project's files and
  * agents, the panels. A pairing code another app read comes as pairing,
- * which joins its computer; a session a notification names opens in its
- * project.
+ * whose computer onPair joins once the user agrees to; a session a
+ * notification names opens in its project.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableStateFlow<String?>) {
+fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableStateFlow<String?>, onPair: (String) -> Unit) {
     val nav = rememberNavController()
     val homeState = rememberHomeState()
     val open by target.collectAsState()
     val pair by pairing.collectAsState()
-    val join = rememberJoin(mesh)
     val context = LocalContext.current
     val sessions by mesh.sessions.collectAsState()
     // The project and tab seen last, as "key\ntab", for a swipe from the right edge of home to bring back.
@@ -74,14 +72,13 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
     LaunchedEffect(lastSeen) { homePrefs.edit { putString("lastSeen", lastSeen) } }
     val last = lastSeen.substringAfter('\n').takeIf { it.isNotEmpty() }?.let { id -> sessions.firstOrNull { it.id == id } }
 
-    LaunchedEffect(pair) {
-        val link = pair ?: return@LaunchedEffect
-        pairing.value = null
-        nav.popBackStack("home", inclusive = false)
-        nav.navigate("mesh")
-        // Opened by the link, the app may not have its node running yet.
-        mesh.state.first { it == Mesh.State.Running }
-        join(link) {}
+    pair?.let { link ->
+        PairDialog(link, onDismiss = { pairing.value = null }, onJoin = {
+            pairing.value = null
+            onPair(link)
+            nav.popBackStack("home", inclusive = false)
+            nav.navigate("mesh")
+        })
     }
 
     fun openProject(key: String, tab: String?) {

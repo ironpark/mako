@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.widget.Toast
@@ -20,9 +21,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -31,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,9 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,6 +67,8 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.awaitRunning
+import dev.ironpark.mako.core.mobile.Mobile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
@@ -147,24 +155,57 @@ fun ScanScreen(mesh: Mesh, onBack: () -> Unit) {
 fun rememberJoin(mesh: Mesh): (String, (Boolean) -> Unit) -> Unit {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val resources = LocalResources.current
-    return remember(mesh, resources) {
-        { link, done ->
-            scope.launch {
-                val ok = try {
-                    val name = mesh.join(link, resources.getString(R.string.ask_note, Mesh.deviceName()))
-                    Toast.makeText(context, resources.getString(R.string.joined, name), Toast.LENGTH_SHORT).show()
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
-                    false
-                }
-                done(ok)
-            }
+    return remember(mesh, context) {
+        { link, done -> scope.launch { done(joinSaying(context, mesh, link)) } }
+    }
+}
+
+/** Joins a computer by its pairing code's link once the node runs, saying how it went as a toast; returns whether it joined. */
+internal suspend fun joinSaying(context: Context, mesh: Mesh, link: String): Boolean = try {
+    mesh.state.awaitRunning()
+    val name = mesh.join(link, context.getString(R.string.ask_note, Mesh.deviceName()))
+    Toast.makeText(context, context.getString(R.string.joined, name), Toast.LENGTH_SHORT).show()
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
+    false
+}
+
+/**
+ * PairDialog asks whether to join the computer of a pairing code's link
+ * that another app or a web page opened, which anyone can make: it says
+ * whom it joins, and what joining gives them. One that is no pairing code
+ * is said to be, and dismissed.
+ */
+@Composable
+internal fun PairDialog(link: String, onDismiss: () -> Unit, onJoin: () -> Unit) {
+    val context = LocalContext.current
+    val code = remember(link) { runCatching { Mobile.readPairingCode(link) } }
+    LaunchedEffect(link) {
+        code.exceptionOrNull()?.let {
+            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+            onDismiss()
         }
     }
+    val whom = code.getOrNull() ?: return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Devices, null) },
+        title = { Text(stringResource(R.string.pair_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column {
+                    if (whom.name.isNotEmpty()) Text(whom.name, style = MaterialTheme.typography.titleMedium)
+                    Text(whom.id, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(stringResource(R.string.pair_body))
+            }
+        },
+        confirmButton = { TextButton(onClick = onJoin) { Text(stringResource(R.string.connect)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** CameraScan shows the back camera, and tells onCode of each QR code it reads. */
