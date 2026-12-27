@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"bytes"
+	"errors"
 	"image/color"
 	"maps"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/dev/syntax"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -376,4 +379,109 @@ func FuzzShiftSpans(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A text whose query would run for minutes is given up, and shown in one
+// colour; the texts beside it lose the runtime with it and are highlighted in
+// a new one, as is the one that comes after.
+func TestASlowTextDoesNotHoldUpTheOthers(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	doc := func(path string) *docSyntax {
+		l, ok := h.languageFor(path, "")
+		if !ok {
+			t.Fatalf("no language for %s", path)
+		}
+		return &docSyntax{h: h, lang: l, wake: func() {}}
+	}
+	keyword := captureColor("keyword", skin.Dark)
+	src := "package x\n\nfunc f() {}\n"
+	slowText := src + strings.Repeat("(", 300<<10)
+	prompt := "```go\nfunc g() {}\n```\n"
+
+	before, slow, beside := doc("/p/a.go"), doc("/p/slow.go"), doc("/p/b.py")
+	before.colors(src, skin.Dark)
+	awaitIdle(t, before)
+	slow.colors(src, skin.Dark)
+	awaitIdle(t, slow)
+	if colorAt(slow.colors(src, skin.Dark), src, "func") != keyword {
+		t.Fatal("func is no keyword")
+	}
+	rt := h.rt
+
+	slow.colors(slowText, skin.Dark)
+	py := "def f():\n    return 1\n"
+	beside.colors(py, skin.Dark)
+	code := &metaPromptCodeHighlighter{h: h}
+	code.colors(prompt, skin.Dark)
+	awaitIdle(t, slow)
+	awaitIdle(t, beside)
+	if got := slow.colors(slowText, skin.Dark); len(got) != 0 {
+		t.Errorf("the slow text has %d colours", len(got))
+	}
+	if colorAt(beside.colors(py, skin.Dark), py, "def") != keyword {
+		t.Error("the file beside it was not highlighted")
+	}
+	// One parsed before goes on in the new runtime, in the same language.
+	typed := src + "\nvar y = 1\n"
+	before.colors(typed, skin.Dark)
+	awaitIdle(t, before)
+	if colorAt(before.colors(typed, skin.Dark), typed, "var") != keyword {
+		t.Error("a file edited after it was not highlighted")
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		if spans, _ := code.colors(prompt, skin.Dark); colorAt(spans, prompt, "func") == keyword {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the prompt beside it was not highlighted")
+		}
+	}
+	h.rtMu.Lock()
+	defer h.rtMu.Unlock()
+	if h.rt == rt || h.rt.Err() != nil {
+		t.Errorf("the runtime was not replaced: %v", h.rt.Err())
+	}
+}
+
+// A grammar that crashes is turned off, alone: a file in it has no colours,
+// a file with a part in it goes without that part's.
+func TestACrashingGrammarIsTurnedOff(t *testing.T) {
+	h := newHighlighter()
+	defer h.close()
+	loads := 0
+	var lang language
+	for i := range h.langs {
+		l := &h.langs[i]
+		if l.Grammar != "python" {
+			continue
+		}
+		wasm := l.wasm
+		l.wasm = func() ([]byte, error) {
+			loads++
+			b, err := wasm()
+			// Its scanner calls a function the runtime lacks.
+			return bytes.Replace(b, []byte("calloc"), []byte("CALLOC"), 1), err
+		}
+		lang = *l
+	}
+	block := "def f(x):\n    return \"a\"\n"
+	doc := "# Title\n\n```python\n" + block + "```\n\n```go\nfunc f() {}\n```\n"
+	md, _ := h.languageFor("/p/README.md", "")
+	d := &docSyntax{h: h, lang: md, wake: func() {}}
+	d.colors(doc, skin.Dark)
+	awaitIdle(t, d)
+	spans := d.colors(doc, skin.Dark)
+	if colorAt(spans, doc, "func") != captureColor("keyword", skin.Dark) || colorAt(spans, doc, "Title") == nil {
+		t.Fatalf("the rest of the file is not highlighted: %+v", spans)
+	}
+	f := &docSyntax{h: h, lang: lang, wake: func() {}}
+	f.colors(block, skin.Dark)
+	awaitIdle(t, f)
+	if got := f.colors(block, skin.Dark); len(got) != 0 {
+		t.Fatalf("a file in it has the colours %+v", got)
+	}
+	if _, err := h.load(lang); !errors.Is(err, syntax.ErrTrap) || loads != 1 {
+		t.Fatalf("loaded %d times, now with %v", loads, err)
+	}
 }

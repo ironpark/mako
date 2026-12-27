@@ -2,6 +2,8 @@ package gui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"image/color"
 	"log"
 	"os"
@@ -96,7 +98,7 @@ type highlighter struct {
 	langs  []language
 	loaded map[string]*loadedLanguage // by Key
 	rtMu   sync.Mutex
-	rt     *syntax.Runtime // made on first use
+	rt     *syntax.Runtime // made on first use, and again once one is lost
 	rtErr  error
 }
 
@@ -104,6 +106,7 @@ type highlighter struct {
 // queries. Its fields are set before ready is closed.
 type loadedLanguage struct {
 	ready      chan struct{}
+	rt         *syntax.Runtime // the one it is loaded into
 	lang       *syntax.Language
 	query      *syntax.Query
 	injections *syntax.Query // nil without any
@@ -188,14 +191,21 @@ func (m *model) syntaxFor(l language) *docSyntax {
 	return &docSyntax{h: m.hl, lang: l, wake: m.wake}
 }
 
-// load is a language ready to parse with, loading it the first time. A
-// worker asking for a language another is loading waits for that load.
+// load is a language ready to parse with, loading it the first time, and
+// again when the runtime it was in is lost. A worker asking for a language
+// another is loading waits for that load.
 func (h *highlighter) load(l language) (*loadedLanguage, error) {
 	h.mu.Lock()
-	if ll, ok := h.loaded[l.Key]; ok {
+	for ll := h.loaded[l.Key]; ll != nil; ll = h.loaded[l.Key] {
 		h.mu.Unlock()
 		<-ll.ready
-		return ll, ll.err
+		if ll.err != nil || ll.rt.Err() == nil {
+			return ll, ll.err
+		}
+		h.mu.Lock()
+		if h.loaded[l.Key] == ll {
+			delete(h.loaded, l.Key)
+		}
 	}
 	ll := &loadedLanguage{ready: make(chan struct{})}
 	h.loaded[l.Key] = ll
@@ -203,44 +213,115 @@ func (h *highlighter) load(l language) (*loadedLanguage, error) {
 	defer close(ll.ready)
 	h.rtMu.Lock()
 	defer h.rtMu.Unlock()
+	for {
+		if ll.rt, ll.err = h.runtime(); ll.err != nil {
+			return ll, ll.err
+		}
+		// A parse in another language can lose the runtime meanwhile.
+		if ll.err = ll.load(l); !errors.Is(ll.err, syntax.ErrLost) {
+			break
+		}
+	}
+	if ll.err != nil {
+		log.Printf("mako: highlighting %s: %v", l.Name, ll.err)
+	}
+	return ll, ll.err
+}
+
+// runtime is the runtime to load languages into: a new one after the last
+// is lost. Callers hold rtMu.
+func (h *highlighter) runtime() (*syntax.Runtime, error) {
+	if h.rt != nil && h.rt.Err() != nil {
+		h.rt.Close()
+		h.rt = nil
+	}
 	if h.rt == nil && h.rtErr == nil {
 		h.rt, h.rtErr = syntax.NewRuntime(context.Background())
 	}
-	if ll.err = h.rtErr; ll.err != nil {
-		return ll, ll.err
-	}
+	return h.rt, h.rtErr
+}
+
+// load loads the grammar of l and its queries into ll's runtime.
+func (ll *loadedLanguage) load(l language) error {
 	wasm, err := l.wasm()
-	if err == nil {
-		ll.lang, err = h.rt.LoadLanguage(l.Grammar, wasm)
+	if err != nil {
+		return err
 	}
-	var src string
-	if err == nil {
-		src, err = l.highlights()
+	if ll.lang, err = ll.rt.LoadLanguage(l.Grammar, wasm); err != nil {
+		return err
 	}
-	if err == nil {
-		ll.query, err = ll.lang.NewQuery(src)
+	src, err := l.highlights()
+	if err != nil {
+		return err
 	}
-	if err == nil {
-		// A language highlights without its injections if they do not
-		// compile, as when they name a node its grammar lacks.
-		if inj, ierr := l.injections(); ierr == nil && strings.TrimSpace(inj) != "" {
-			if ll.injections, ierr = ll.lang.NewQuery(inj); ierr != nil {
-				log.Printf("mako: injections of %s: %v", l.Name, ierr)
-			}
+	if ll.query, err = ll.lang.NewQuery(src); err != nil {
+		return err
+	}
+	// A language highlights without its injections if they do not
+	// compile, as when they name a node its grammar lacks.
+	if inj, err := l.injections(); err == nil && strings.TrimSpace(inj) != "" {
+		if ll.injections, err = ll.lang.NewQuery(inj); lost(err) {
+			return err
+		} else if err != nil {
+			log.Printf("mako: injections of %s: %v", l.Name, err)
 		}
 	}
-	if err != nil {
-		log.Printf("mako: highlighting %s: %v", l.Name, err)
-		ll.err = err
-	}
-	return ll, ll.err
+	return nil
+}
+
+// lost reports whether a call ended with the runtime no longer usable,
+// whether by its own doing or another's.
+func lost(err error) bool {
+	return errors.Is(err, syntax.ErrLost) || errors.Is(err, syntax.ErrTimeout) || errors.Is(err, syntax.ErrTrap)
+}
+
+// disable turns a language off whose grammar crashed, so the texts in it do
+// not take the runtime from the others again and again. The extensions
+// being read again gives one of theirs another try.
+func (h *highlighter) disable(l language, err error) {
+	log.Printf("mako: highlighting %s turned off: %v", l.Name, err)
+	ll := &loadedLanguage{ready: make(chan struct{}), err: err}
+	close(ll.ready)
+	h.mu.Lock()
+	h.loaded[l.Key] = ll
+	h.mu.Unlock()
 }
 
 func (h *highlighter) close() {
 	h.rtMu.Lock()
 	defer h.rtMu.Unlock()
+	h.rtErr = syntax.ErrClosed
 	if h.rt != nil {
 		h.rt.Close()
+	}
+}
+
+// spans is what ll's highlights colour of src, parsed as tree.
+func (ll *loadedLanguage) spans(tree *syntax.Tree, src []byte) ([]syntax.Capture, error) {
+	caps, err := ll.query.Captures(tree, src, 0, len(src))
+	return syntax.Spans(caps), err
+}
+
+// highlight is all of src in a language, without its injections.
+func (h *highlighter) highlight(l language, src []byte) (hlLayer, error) {
+	for {
+		ll, err := h.load(l)
+		if err != nil {
+			return hlLayer{}, err
+		}
+		layer := hlLayer{names: ll.query.CaptureNames()}
+		tree, err := ll.lang.Parse(src, nil)
+		if err == nil {
+			layer.spans, err = ll.spans(tree, src)
+			tree.Close()
+		}
+		switch {
+		case errors.Is(err, syntax.ErrLost):
+			continue // by another text: once more, in a new runtime
+		case errors.Is(err, syntax.ErrTrap):
+			h.disable(l, err)
+		}
+		return layer, err
 	}
 }
 
@@ -260,15 +341,16 @@ const (
 )
 
 // inject highlights the parts of src, parsed as tree with ll, that its
-// injection query puts in another language, and theirs in turn.
-func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, depth int, out []hlLayer) []hlLayer {
+// injection query puts in another language, and theirs in turn. A part that
+// cannot be is left out; the error is of the runtime lost, and tree with it.
+func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, depth int, out []hlLayer) ([]hlLayer, error) {
 	q := ll.injections
 	if q == nil || depth >= maxDepth {
-		return out
+		return out, nil
 	}
 	ms, err := q.Matches(tree, src, 0, len(src))
 	if err != nil {
-		return out
+		return out, err
 	}
 	content, named := q.CaptureIndex("injection.content"), q.CaptureIndex("injection.language")
 	for _, m := range ms {
@@ -301,27 +383,47 @@ func (h *highlighter) inject(ll *loadedLanguage, tree *syntax.Tree, src []byte, 
 		if err != nil {
 			continue
 		}
-		part := src[a:b]
-		t, err := sub.lang.Parse(part, nil)
-		if err != nil {
-			continue
+		own, err := h.injected(l, sub, src[a:b], depth+1)
+		if lost(err) {
+			return out, err
 		}
-		caps, err := sub.query.Captures(t, part, 0, len(part))
-		if err == nil {
-			// This part's layers, and those injected into it, from the
-			// part's start to the file's.
-			own := []hlLayer{{depth: depth + 1, spans: syntax.Spans(caps), names: sub.query.CaptureNames()}}
-			for _, in := range h.inject(sub, t, part, depth+1, own) {
-				for i := range in.spans {
-					in.spans[i].Start += a
-					in.spans[i].End += a
-				}
-				out = append(out, in)
+		// From the part's start to the file's.
+		for _, in := range own {
+			for i := range in.spans {
+				in.spans[i].Start += a
+				in.spans[i].End += a
 			}
+			out = append(out, in)
 		}
-		t.Close()
 	}
-	return out
+	return out, nil
+}
+
+// injected is the layers of a part of a file in language l, and of those
+// injected into it.
+func (h *highlighter) injected(l language, ll *loadedLanguage, part []byte, depth int) ([]hlLayer, error) {
+	tree, err := ll.lang.Parse(part, nil)
+	if err != nil {
+		return nil, h.blame(l, err)
+	}
+	defer tree.Close()
+	spans, err := ll.spans(tree, part)
+	if err != nil {
+		return nil, h.blame(l, err)
+	}
+	layers, err := h.inject(ll, tree, part, depth, []hlLayer{{depth: depth, spans: spans, names: ll.query.CaptureNames()}})
+	return layers, h.blame(l, err)
+}
+
+// blame turns l off if err is of its grammar crashing. The file the part is
+// in can be highlighted without it then, so to that the runtime is only
+// lost.
+func (h *highlighter) blame(l language, err error) error {
+	if !errors.Is(err, syntax.ErrTrap) {
+		return err
+	}
+	h.disable(l, err)
+	return fmt.Errorf("%w: %v", syntax.ErrLost, err)
 }
 
 // docSyntax is one open file's highlighting: what its worker parses, and
@@ -361,53 +463,85 @@ func (d *docSyntax) request(text string) {
 	}
 }
 
+// parsedText is a text's tree, kept to parse the next one from.
+type parsedText struct {
+	ll   *loadedLanguage
+	tree *syntax.Tree
+	src  string
+}
+
+func (p *parsedText) close() {
+	if p != nil {
+		p.tree.Close()
+	}
+}
+
 // work parses until it has caught up with the text asked for, each time
 // from the tree before.
 func (d *docSyntax) work() {
-	ll, err := d.h.load(d.lang)
-	var tree *syntax.Tree
-	var treeSrc string
-	defer func() {
-		if tree != nil {
-			tree.Close()
-		}
-	}()
+	var last *parsedText
+	defer func() { last.close() }()
 	for {
 		d.mu.Lock()
 		text := d.want
-		if err != nil || text == treeSrc && tree != nil {
-			d.failed = d.failed || err != nil
+		if d.failed || last != nil && text == last.src {
 			d.running = false
 			d.mu.Unlock()
 			return
 		}
 		d.mu.Unlock()
 
-		if tree != nil {
-			tree.Edit(editBetween(treeSrc, text))
+		next, layers, err := d.parse(text, last)
+		last.close()
+		last = next
+		if errors.Is(err, syntax.ErrLost) {
+			continue // by another text: from the start, in a new runtime
 		}
-		src := []byte(text)
-		next, perr := ll.lang.Parse(src, tree)
-		if tree != nil {
-			tree.Close()
-		}
-		tree, treeSrc = next, text
-		if perr != nil {
-			err = perr
-			continue
-		}
-		caps, qerr := ll.query.Captures(tree, src, 0, len(src))
-		if qerr != nil {
-			err = qerr
-			continue
-		}
-		layers := []hlLayer{{spans: syntax.Spans(caps), names: ll.query.CaptureNames()}}
-		layers = d.h.inject(ll, tree, src, 0, layers)
 		d.mu.Lock()
-		d.src, d.layers = text, layers
+		// A text that cannot be highlighted is shown in one colour.
+		d.src, d.layers, d.failed = text, layers, err != nil
 		d.mu.Unlock()
-		d.wake()
+		if !errors.Is(err, syntax.ErrClosed) {
+			d.wake()
+		}
 	}
+}
+
+// parse is the layers of text, and its tree, from the one before, last,
+// which it edits. There is no tree with an error.
+func (d *docSyntax) parse(text string, last *parsedText) (*parsedText, []hlLayer, error) {
+	ll, err := d.h.load(d.lang)
+	if err != nil {
+		return nil, nil, err
+	}
+	var old *syntax.Tree
+	if last != nil && last.ll == ll {
+		old = last.tree
+		old.Edit(editBetween(last.src, text))
+	}
+	src := []byte(text)
+	tree, err := ll.lang.Parse(src, old)
+	if err != nil {
+		return nil, nil, d.blame(err)
+	}
+	spans, err := ll.spans(tree, src)
+	layers := []hlLayer{{spans: spans, names: ll.query.CaptureNames()}}
+	if err == nil {
+		layers, err = d.h.inject(ll, tree, src, 0, layers)
+	}
+	if err != nil {
+		tree.Close()
+		return nil, nil, d.blame(err)
+	}
+	return &parsedText{ll: ll, tree: tree, src: text}, layers, nil
+}
+
+// blame turns the file's language off if err is of its grammar crashing.
+func (d *docSyntax) blame(err error) error {
+	if errors.Is(err, syntax.ErrTrap) {
+		d.h.disable(d.lang, err)
+	}
+	return err
 }
 
 // colors is the editor's colours for text under a palette: the layers

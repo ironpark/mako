@@ -15,7 +15,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/dev/syntax"
 )
 
 // A meta prompt's body is edited with its {{name}}s coloured, an argument's,
@@ -531,29 +530,15 @@ func (d *metaPromptCodeHighlighter) highlightBlocks(text string) []hlLayer {
 		if !ok {
 			continue
 		}
-		ll, err := d.h.load(l)
+		layer, err := d.h.highlight(l, []byte(text[b.codeStart:b.codeEnd]))
 		if err != nil {
 			continue
 		}
-		part := []byte(text[b.codeStart:b.codeEnd])
-		tree, err := ll.lang.Parse(part, nil)
-		if err != nil {
-			continue
+		for i := range layer.spans {
+			layer.spans[i].Start += b.codeStart
+			layer.spans[i].End += b.codeStart
 		}
-		caps, err := ll.query.Captures(tree, part, 0, len(part))
-		if err == nil {
-			spans := syntax.Spans(caps)
-			for i := range spans {
-				spans[i].Start += b.codeStart
-				spans[i].End += b.codeStart
-			}
-			layers = append(layers, hlLayer{
-				depth: 0,
-				spans: spans,
-				names: ll.query.CaptureNames(),
-			})
-		}
-		tree.Close()
+		layers = append(layers, layer)
 	}
 	return layers
 }

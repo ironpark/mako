@@ -239,8 +239,7 @@ func (r *Runtime) link(name string, bin []byte) (*Language, error) {
 			continue
 		}
 		if _, err := callFunc(r.store, f, nil); err != nil {
-			r.err = fmt.Errorf("syntax: %s trapped in %s: %w", name, init, err)
-			return nil, r.err
+			return nil, r.lose(init, err)
 		}
 		if init == "_initialize" {
 			break // it runs the constructors itself
@@ -252,8 +251,7 @@ func (r *Runtime) link(name string, bin []byte) (*Language, error) {
 	}
 	ptr, err := callFunc(r.store, langFn, nil)
 	if err != nil {
-		r.err = fmt.Errorf("syntax: tree_sitter_%s trapped: %w", name, err)
-		return nil, r.err
+		return nil, r.lose("tree_sitter_"+name, err)
 	}
 
 	abi, err := r.call1("shim_language_abi", uint64(ptr))
