@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -27,15 +28,18 @@ import (
 	"gosuda.org/ivnp"
 )
 
+var hosts atomic.Uint32 // made by newHost, each a node of its own
+
 func newHost(t *testing.T, mod ...func(*Config)) *Host {
 	t.Helper()
+	node := fmt.Sprint("n", hosts.Add(1))
 	cfg := Config{
 		Dir:     t.TempDir(),
 		Host:    "127.0.0.1",
 		NoNAT:   true,
 		LANOnly: true,
-		Node:    "n",
-		Name:    "n",
+		Node:    node,
+		Name:    node,
 	}
 	for _, m := range mod {
 		m(&cfg)
@@ -114,7 +118,7 @@ func TestTrustRunsOneWay(t *testing.T) {
 		t.Fatalf("server to laptop: %v, want ErrNotTrusted", err)
 	}
 	p, ok := laptop.Peer(server.ID().String())
-	if !ok || p.Trusts || !p.TrustedBy || p.Name != "n" {
+	if !ok || p.Trusts || !p.TrustedBy || p.Name != server.cfg.Name {
 		t.Fatalf("the laptop's view of the server: %+v %v", p, ok)
 	}
 

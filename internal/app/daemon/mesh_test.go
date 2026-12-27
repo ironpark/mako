@@ -511,7 +511,7 @@ func TestTheSocketIsTheUsersAndPeersAreFoundByProbe(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream, err := other.peerStream(ctx, &protocol.Node{Name: "d", PeerId: d.peerID(), Multiaddrs: d.multiaddrs()})
+	stream, err := other.peerStream(ctx, &protocol.Node{Id: d.config().NodeID, Name: "d", PeerId: d.peerID(), Multiaddrs: d.multiaddrs()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestAnAttachPacksAsOneStreamWhenAsked(t *testing.T) {
 	waitFor(t, "the server to let the laptop in", func() bool { return trustedBy(laptop, server) })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	stream, err := laptop.peerStream(ctx, &protocol.Node{Name: "server", PeerId: server.peerID(), Multiaddrs: server.multiaddrs()})
+	stream, err := laptop.peerStream(ctx, &protocol.Node{Id: server.config().NodeID, Name: "server", PeerId: server.peerID(), Multiaddrs: server.multiaddrs()})
 	if err != nil {
 		t.Fatal(err)
 	}

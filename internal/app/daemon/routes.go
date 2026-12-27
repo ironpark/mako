@@ -141,7 +141,7 @@ func (d *Daemon) freshMesh() map[string]meshroute.PeerReport {
 			Sessions: p.sessions,
 		}
 	}
-	return out
+	return d.known.Carried(out)
 }
 
 // reach is how far a peer's state says it reaches each node, but those it

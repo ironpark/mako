@@ -346,6 +346,9 @@ func (d *Daemon) wakeStatic() {
 
 func (d *Daemon) syncStaticPeers() {
 	cfg := d.config()
+	if h := d.p2pPtr.Load(); h != nil {
+		h.SetConfigured(cfg.Peers)
+	}
 	want := make(map[string]struct{}, len(cfg.Peers))
 	for _, raw := range cfg.Peers {
 		addr := strings.TrimSpace(raw)

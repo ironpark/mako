@@ -97,6 +97,8 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		ExplicitListen:    strings.TrimSpace(cfg.P2P.Listen) != "",
 		Node:              cfg.NodeID,
 		Name:              cfg.Name,
+		Known:             d.known,
+		Peers:             cfg.Peers,
 		Owner:             owner,
 		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"), // a key that logs in here by SSH vouches
 		OnPeer:            d.onPeer,
@@ -306,8 +308,13 @@ func (d *Daemon) listNodes(forPeer bool) []*protocol.Node {
 	out := []*protocol.Node{d.selfForCaller(forPeer)}
 	routes := d.routing()
 	for _, node := range d.peers.list() {
+		if forPeer && node.GetId() == node.GetPeerId() {
+			continue // goes by no node ID, which is this daemon's own finding
+		}
 		p, _ := d.linkedPeer(node)
-		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy
+		// One that goes by no node ID is asked nothing, though it lets this
+		// node in: a front-end offers to ask it, which has it chosen.
+		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy && p.Claims == ""
 		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
 		r := routes[node.GetId()]
 		node.Hops, node.Via = r.hops, r.via
@@ -345,14 +352,24 @@ func (d *Daemon) notePeer(node *protocol.Node) bool {
 
 // onPeer takes in how this daemon stands with a peer, each time the two
 // introduce themselves: it records the node, sends it this daemon's state
-// at once, and forgets the sessions of a peer that no longer lets it in.
+// at once, and forgets the sessions of a peer that no longer lets it in. A
+// peer that claims a node ID another holds is recorded by its peer ID.
 func (d *Daemon) onPeer(p p2p.Peer) {
-	if p.Node == "" || p.Node == d.config().NodeID {
+	id := p.Record()
+	if id == "" {
 		return
 	}
-	node, ok := d.peers.get(p.Node)
+	// What is known of the node ID by another peer, or of this one by another
+	// ID, is no longer so: an ID may pass from one to the other.
+	dropped := false
+	for _, old := range d.peers.rebind(id, p.ID.String()) {
+		if d.remote.drop(old) {
+			dropped = true
+		}
+	}
+	node, ok := d.peers.get(id)
 	if !ok {
-		node = &protocol.Node{Id: p.Node, Source: "mesh"}
+		node = &protocol.Node{Id: id, Source: "mesh"}
 	}
 	node.Name, node.PeerId = p.Name, p.ID.String()
 	// Every peer says what it runs on, let in or not.
@@ -360,15 +377,19 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 		node.Os, node.Arch = p.OS, p.Arch
 	}
 	node.Multiaddrs = []string{p.Addr}
-	d.log.Info("peer standing", "peer", node.PeerId, "node", p.Node, "trusts", p.Trusts, "trusted_by", p.TrustedBy)
+	d.log.Info("peer standing", "peer", node.PeerId, "node", id, "trusts", p.Trusts, "trusted_by", p.TrustedBy)
 	d.peers.upsert(node)
 	if p.Trusts {
-		d.access.drop(p.Node)
+		d.access.dropPeer(p.ID)
+	} else {
+		d.access.refile(p)
 	}
 	if !p.Trusts || !p.TrustedBy {
 		d.stateSenders.drop(p.ID.String())
 	}
-	dropped := !p.TrustedBy && d.remote.drop(p.Node)
+	if !p.TrustedBy && d.remote.drop(id) {
+		dropped = true
+	}
 	d.changes.fire(true, dropped)
 	routes := d.routing()
 	// A peer just linked is sent the workspace whole: it is likely to hold
@@ -716,12 +737,10 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 	node.LastSeen = timestamppb.Now()
 	sessions := append(slices.Clip(st.GetSessions()), relayed...)
 	out := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
-	for _, n := range d.peers.list() {
-		if n.GetPeerId() != "" {
-			r := routes[n.GetId()]
-			n.Hops, n.Via = r.hops, r.via
-			out.Peers = append(out.Peers, n)
-		}
+	out.Peers = d.known.Tell(d.peers.list())
+	for _, n := range out.Peers {
+		r := routes[n.GetId()]
+		n.Hops, n.Via = r.hops, r.via
 	}
 	full = d.stateEncoder.Encode(meshstate.Full, out)
 	out.Workspace = st.GetWorkspace()
@@ -973,12 +992,19 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 			if other.GetId() == nodeID || other.GetPeerId() == "" || other.GetPeerId() == d.peerID() {
 				continue
 			}
-			d.peers.merge(other)
+			// A node not believed to be the one it is told as may be so all
+			// the same, made anew: linked, it says so itself.
 			d.link(other)
+		}
+		for _, other := range d.known.Hear(from.ID.String(), node.GetRevision(), st.GetPeers()) {
+			d.peers.merge(other)
 		}
 		// Its sessions, its own and those of the nodes it reaches, which
 		// are read as this daemon routes.
 		sessionsChanged, routesChanged := d.remote.put(node.GetId(), st.GetSessions(), reach(st.GetPeers(), nodeID))
+		if !d.known.Holds(from.ID.String(), node.GetId()) {
+			sessionsChanged = d.remote.drop(node.GetId()) // the ID passed to another meanwhile
+		}
 		if sessionsChanged || routesChanged {
 			d.changes.fire(routesChanged, sessionsChanged)
 		}

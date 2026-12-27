@@ -33,6 +33,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
+
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 )
 
 const (
@@ -268,6 +270,9 @@ type Config struct {
 	ExplicitListen bool
 	// Node and Name are the daemon's node ID and name.
 	Node, Name string
+	// Known says which peer is which node; nil has the host keep its own.
+	Known *knownnodes.Book
+	Peers []string // the peers configured; see SetConfigured
 	// Owner is the SSH key that vouches for the host, nil for none.
 	Owner ssh.Signer
 	// SSHAuthorizedKeys is the user's own SSH authorized_keys file.
@@ -451,6 +456,14 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		),
 	}
 	h.trust.host = h
+	if cfg.Known != nil {
+		h.trust.know(cfg.Known)
+	}
+	h.trust.known.SetSelf(localID.String(), cfg.Node, cfg.Name)
+	h.trust.known.SetConfigured(configuredIDs(cfg.Peers))
+	if cfg.Dir != "" {
+		h.trust.known.Open(cfg.Dir)
+	}
 	h.trust.changed = cfg.OnPeer
 	h.trust.dropped = cfg.OnDrop
 	h.trust.evicted = cfg.OnEvict
@@ -712,6 +725,9 @@ func (h *Host) Close() error {
 		for _, c := range stateStreams {
 			resetConn(c)
 		}
+		if h.trust != nil {
+			h.trust.known.Close()
+		}
 
 		h.probeSrv.close()
 		h.standaloneProbe.close()
@@ -760,7 +776,9 @@ func (h *Host) SetName(name string) {
 	}
 	h.trust.mu.Lock()
 	h.trust.self.Name = name
+	node := h.trust.self.Node
 	h.trust.mu.Unlock()
+	h.trust.known.SetSelf(h.id.String(), node, name)
 	h.Reconsider()
 }
 
@@ -904,6 +922,19 @@ func (h *Host) HandleAccess(fn func(from Peer, note, token string)) {
 	h.handlersMu.Unlock()
 }
 
+// OpenNode is Open to the peer id as the node: a peer that does not go by
+// that node ID is asked nothing, and returns ErrNotNode.
+func (h *Host) OpenNode(ctx context.Context, node, id string, addrs []string) (*Stream, error) {
+	p, err := h.linkTo(ctx, id, addrs)
+	if err != nil {
+		return nil, err
+	}
+	if p.Node == "" || p.Node != node {
+		return nil, ErrNotNode
+	}
+	return h.openTo(ctx, p)
+}
+
 // Open opens a mako protocol stream to peer id, importing any local host:port
 // hints in addrs first if needed. A peer that does not let this host in
 // returns ErrNotTrusted. The stream is reset when the link to the peer goes:
@@ -913,6 +944,11 @@ func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, er
 	if err != nil {
 		return nil, err
 	}
+	return h.openTo(ctx, p)
+}
+
+// openTo opens a mako protocol stream to the linked peer p.
+func (h *Host) openTo(ctx context.Context, p Peer) (*Stream, error) {
 	if !p.TrustedBy {
 		return nil, ErrNotTrusted
 	}
@@ -1105,8 +1141,31 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 	return err
 }
 
+// SetConfigured says which peers the configuration names, as it has them in
+// its peers: those named by their peer ID have the user's word for them; see
+// knownnodes.
+func (h *Host) SetConfigured(specs []string) {
+	if h == nil || h.trust == nil {
+		return
+	}
+	h.trust.known.SetConfigured(configuredIDs(specs))
+	h.trust.reclaim()
+}
+
+func configuredIDs(specs []string) []string {
+	var ids []string
+	for _, spec := range specs {
+		if id, _, ok := ParsePeerSpec(spec); ok {
+			ids = append(ids, id.String())
+		}
+	}
+	return ids
+}
+
 // RequestAccess asks peer id to let this host in, with note and optional
-// pairing token, returning how the two stand after.
+// pairing token, returning how the two stand after. Asking is the user's
+// choice of the peer as the node it says it is; it fails if that node is
+// known by another key.
 func (h *Host) RequestAccess(ctx context.Context, id string, addrs []string, note, token string) (Peer, error) {
 	p, err := h.linkTo(ctx, id, addrs)
 	if err != nil {
@@ -1115,6 +1174,9 @@ func (h *Host) RequestAccess(ctx context.Context, id string, addrs []string, not
 	sess := h.getControl(p.ID)
 	if sess == nil {
 		return Peer{}, errGone
+	}
+	if err := h.trust.choose(p.ID, token != ""); err != nil {
+		return Peer{}, err
 	}
 	seq := sess.nextSeq()
 	done := sess.registerAccessWaiter(seq)

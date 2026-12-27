@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -75,6 +76,8 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		ExplicitListen:    strings.TrimSpace(cfg.P2P.Listen) != "",
 		Node:              cfg.NodeID,
 		Name:              cfg.Name,
+		Known:             d.known,
+		Peers:             cfg.Peers,
 		Owner:             owner,
 		SSHAuthorizedKeys: fsutil.ExpandHome("~/.ssh/authorized_keys"),
 		OnPeer:            d.onPeer,
@@ -351,7 +354,9 @@ func (d *Daemon) nodes() []*protocol.Node {
 	routes := d.routing()
 	for _, node := range d.peers.list() {
 		p, _ := d.linkedPeer(node)
-		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy
+		// One that goes by no node ID is asked nothing, though it lets this
+		// node in: a front-end offers to ask it, which has it chosen.
+		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy && p.Claims == ""
 		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
 		r := routes[node.GetId()]
 		node.Hops, node.Via = r.hops, r.via
@@ -376,11 +381,20 @@ func (d *Daemon) notePeer(node *protocol.Node) bool {
 	if moved {
 		d.changes.fire(true, false)
 	}
-	if stored, ok := d.peers.get(node.GetId()); ok {
-		node = stored // dial the sanitized hints the table keeps
-	}
-	d.link(node)
+	d.link(d.dialable(node))
 	return moved
+}
+
+// dialable is node with the sanitized hints the table keeps, or its own made
+// so when the table has another peer as the node: linked, the peer says
+// itself which node it is.
+func (d *Daemon) dialable(node *protocol.Node) *protocol.Node {
+	if stored, ok := d.peers.get(node.GetId()); ok && (node.GetPeerId() == "" || node.GetPeerId() == stored.GetPeerId()) {
+		return stored
+	}
+	node = proto.CloneOf(node)
+	node.Multiaddrs = refreshNodeHints(nil, node.GetMultiaddrs()...)
+	return node
 }
 
 // verifiedHintAddr accepts only literal host:port endpoints whose IP is a
@@ -438,8 +452,17 @@ func refreshNodeHints(existing []string, candidates ...string) []string {
 }
 
 func (d *Daemon) onPeer(p p2p.Peer) {
-	if p.Node == "" || p.Node == d.config().NodeID {
+	id := p.Record()
+	if id == "" {
 		return
+	}
+	// What is known of the node ID by another peer, or of this one by another
+	// ID, is no longer so: an ID may pass from one to the other.
+	dropped := false
+	for _, old := range d.peers.rebind(id, p.ID.String()) {
+		if d.remote.drop(old) {
+			dropped = true
+		}
 	}
 	d.log.Info("peer link updated",
 		"node", p.Name,
@@ -448,9 +471,9 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 		"trusts", p.Trusts,
 		"trusted_by", p.TrustedBy,
 	)
-	node, ok := d.peers.get(p.Node)
+	node, ok := d.peers.get(id)
 	if !ok {
-		node = &protocol.Node{Id: p.Node, Source: "mesh"}
+		node = &protocol.Node{Id: id, Source: "mesh"}
 	}
 	node.Name, node.PeerId = p.Name, p.ID.String()
 	if p.OS != "" {
@@ -459,12 +482,16 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	node.Multiaddrs = []string{p.Addr}
 	d.peers.upsert(node)
 	if p.Trusts {
-		d.access.drop(p.Node)
+		d.access.dropPeer(p.ID)
+	} else {
+		d.access.refile(p)
 	}
 	if !p.Trusts || !p.TrustedBy {
 		d.stateSenders.drop(p.ID.String())
 	}
-	dropped := !p.TrustedBy && d.remote.drop(p.Node)
+	if !p.TrustedBy && d.remote.drop(id) {
+		dropped = true
+	}
 	d.changes.fire(true, dropped)
 	routes := d.routing()
 	shared, full, public := d.encodeState(d.state(), routes, d.meshSessions(routes), true)
@@ -779,12 +806,10 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 		WatchingApprovals: st.GetWatchingApprovals(),
 		WatchingSecrets:   st.GetWatchingSecrets(),
 	}
-	for _, n := range d.peers.list() {
-		if n.GetPeerId() != "" {
-			r := routes[n.GetId()]
-			n.Hops, n.Via = r.hops, r.via
-			out.Peers = append(out.Peers, n)
-		}
+	out.Peers = d.known.Tell(d.peers.list())
+	for _, n := range out.Peers {
+		r := routes[n.GetId()]
+		n.Hops, n.Via = r.hops, r.via
 	}
 	full = d.stateEncoder.Encode(meshstate.Full, out)
 	out.Workspace = st.GetWorkspace()
@@ -1007,16 +1032,19 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		d.takeWorkspace(node.GetId(), st.GetWorkspace())
 	}
 	if from.TrustedBy {
+		for _, other := range d.known.Hear(from.ID.String(), node.GetRevision(), st.GetPeers()) {
+			d.peers.merge(other)
+		}
 		for _, other := range st.GetPeers() {
 			if other.GetId() == nodeID || other.GetPeerId() == "" || other.GetPeerId() == d.peerID() {
 				continue
 			}
-			d.peers.merge(other)
-			if stored, ok := d.peers.get(other.GetId()); ok {
-				d.link(stored) // the sanitized hints the table keeps
-			}
+			d.link(d.dialable(other))
 		}
 		sessionsChanged, routesChanged := d.remote.put(node.GetId(), st.GetSessions(), meshroute.Reach(st.GetPeers(), nodeID))
+		if !d.known.Holds(from.ID.String(), node.GetId()) {
+			sessionsChanged = d.remote.drop(node.GetId()) // the ID passed to another meanwhile
+		}
 		if sessionsChanged || routesChanged {
 			d.changes.fire(routesChanged, sessionsChanged)
 		}
@@ -1156,7 +1184,7 @@ func (d *Daemon) routing() map[string]route {
 			live[p.Node] = true
 		}
 	}
-	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh(live)) {
+	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.known.Carried(d.remote.freshMesh(live))) {
 		out[id] = route{hops: r.Hops, via: r.Via}
 	}
 	return out
@@ -1167,16 +1195,17 @@ func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
 	for id, r := range routes {
 		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
 	}
-	return meshroute.Sessions(meshRoutes, d.remote.freshMesh(d.liveDirectNodes()))
+	return meshroute.Sessions(meshRoutes, d.known.Carried(d.remote.freshMesh(d.liveDirectNodes())))
 }
 
 type peerTable struct {
+	known *knownnodes.Book // which peer is which node
 	mu    sync.RWMutex
 	nodes map[string]*protocol.Node
 }
 
-func newPeerTable() *peerTable {
-	return &peerTable{nodes: map[string]*protocol.Node{}}
+func newPeerTable(known *knownnodes.Book) *peerTable {
+	return &peerTable{known: known, nodes: map[string]*protocol.Node{}}
 }
 
 // upsert records a node this node observed directly (discovery, an inbound
@@ -1189,6 +1218,9 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 	}
 	node = proto.CloneOf(node)
 	node.LastSeen = timestamppb.Now()
+	if !p.known.Admit(node) {
+		return false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	prev, existed := p.nodes[node.GetId()]
@@ -1236,6 +1268,9 @@ func (p *peerTable) merge(node *protocol.Node) {
 	if now := time.Now(); protocol.TimeOf(node.GetLastSeen()).After(now) {
 		node.LastSeen = timestamppb.New(now)
 	}
+	if !p.known.Admit(node) {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	prev, existed := p.nodes[node.GetId()]
@@ -1265,6 +1300,21 @@ func (p *peerTable) merge(node *protocol.Node) {
 			prev.Multiaddrs = refreshNodeHints(prev.GetMultiaddrs(), node.GetMultiaddrs()...)
 		}
 	}
+}
+
+// rebind forgets what is recorded of the node ID by another peer than peer,
+// and of peer by another ID, and returns the IDs of what it forgot.
+func (p *peerTable) rebind(id, peer string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var gone []string
+	for old, node := range p.nodes {
+		if (old == id) != (node.GetPeerId() == peer) && node.GetPeerId() != "" {
+			delete(p.nodes, old)
+			gone = append(gone, old)
+		}
+	}
+	return gone
 }
 
 func (p *peerTable) get(id string) (*protocol.Node, bool) {

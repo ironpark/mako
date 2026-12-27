@@ -37,6 +37,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/codesearch"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
@@ -119,6 +120,7 @@ type Daemon struct {
 	openTargets    openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines       routineRunner      // the routines' files and the runs they start; see routines.go
 	peers          *peerTable
+	known          *knownnodes.Book // which peer is which node
 	ssh            *sshManager
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
@@ -291,11 +293,13 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log = slog.Default()
 	}
 	snap := cloneConfig(cfg)
+	known := knownnodes.New(log)
 	d := &Daemon{
+		known:        known,
 		log:          log,
 		sessionStore: sessionstore.New(snap.NodeID, log),
 		sessions:     newRegistry(),
-		peers:        newPeerTable(),
+		peers:        newPeerTable(known),
 		stateEncoder: meshstate.NewEncoder(log),
 		promotions:   newPromotionLedger(),
 		linking:      map[string]*linkTry{},
