@@ -55,7 +55,14 @@ func (d *Daemon) messagePrompt(name string, messages []agentMessage) string {
 	// It has no send_message to answer with, nor knows any session.
 	texts := make([]string, len(messages))
 	for i, m := range messages {
-		texts[i] = typable(m.Text)
+		text := typable(m.Text)
+		switch {
+		case m.Event:
+			text = "[Window event] " + text
+		case strings.HasPrefix(m.From, "plugin:"):
+			text = "[Plugin " + strings.TrimPrefix(m.From, "plugin:") + "] " + text
+		}
+		texts[i] = text
 	}
 	return strings.Join(texts, "\n\n")
 }

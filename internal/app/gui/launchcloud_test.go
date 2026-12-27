@@ -143,3 +143,22 @@ func TestWithoutCloudKeepsItsProfiles(t *testing.T) {
 		t.Errorf("without claude the cloud came to %+v and %+v", rest, got)
 	}
 }
+
+func TestRemoteEmptyOrWindowsNodeDoesNotOfferCloud(t *testing.T) {
+	m, l, p := cloudModel(t, true)
+	win := &protocol.Node{Id: "win", Name: "WinBox", Os: "windows", TrustsUs: true, Link: protocol.LinkUp}
+	empty := &protocol.Node{Id: "old", Name: "OldNode", Os: "linux", TrustsUs: true, Link: protocol.LinkUp}
+	self := signal.Peek(m.sessions.Conn).Self
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, win, empty})
+	signal.Set(m.sessions.Agents, []string{"claude", agentcli.CloudAgent})
+	for _, nid := range []string{"win", "old"} {
+		signal.Update(l.Form, func(f newSession) newSession { f.NodeID = nid; f.Agent = "claude"; return f })
+		p.Frame()
+		press(t, p, ggui.RoleMenu, T("Environment"))
+		if _, ok := p.Semantics().Find(ggui.RoleMenuItem, T("Claude cloud")); ok {
+			t.Fatalf("node %q falsely offered Claude cloud", nid)
+		}
+		p.Key("escape")
+		p.Frame()
+	}
+}

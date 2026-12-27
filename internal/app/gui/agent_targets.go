@@ -1,9 +1,13 @@
 package gui
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -54,6 +58,36 @@ func nodeTargets(nodes []*protocol.Node, nodeID string, local []string) []string
 		return out
 	}
 	return local
+}
+
+// nodeOffersCloud reports whether nodeID explicitly supports claude-cloud.
+// Unlike nodeTargets, remote nodes with an empty agent list (e.g. Windows or
+// older daemons) never inherit the local node's claude-cloud availability.
+func nodeOffersCloud(nodes []*protocol.Node, nodeID, selfID string, local []string) bool {
+	if nodeID == "" || nodeID == selfID {
+		for _, n := range nodes {
+			if n.GetId() == selfID {
+				if strings.EqualFold(n.GetOs(), "windows") {
+					return false
+				}
+				if len(n.GetAgents()) > 0 {
+					return slices.ContainsFunc(n.GetAgents(), func(a *protocol.AgentInfo) bool { return a.GetName() == agentcli.CloudAgent })
+				}
+				break
+			}
+		}
+		return slices.Contains(local, agentcli.CloudAgent)
+	}
+	for _, n := range nodes {
+		if n.GetId() != nodeID {
+			continue
+		}
+		if strings.EqualFold(n.GetOs(), "windows") || len(n.GetAgents()) == 0 {
+			return false
+		}
+		return slices.ContainsFunc(n.GetAgents(), func(a *protocol.AgentInfo) bool { return a.GetName() == agentcli.CloudAgent })
+	}
+	return false
 }
 
 // nodeInfoIn finds nodeID in conn.Self or nodes.

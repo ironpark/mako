@@ -246,7 +246,11 @@ func (pg *agentPage) line(r agentDraft, inline bool) ggui.Widget {
 	}
 	text := ggui.Reactive(func() ggui.Widget {
 		d := m.agentRow(id)
-		name := widget.Text(pick(d.IsProfile, d.Profile, d.Agent)).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
+		label := pick(d.IsProfile, d.Profile, d.Agent)
+		if d.IsProfile && isCloudTarget(d.Agent) {
+			label = T("Claude cloud") + " · " + d.Profile
+		}
+		name := widget.Text(label).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 		if !d.IsProfile && !draftOffered(d) {
 			name = name.Color(skin.Muted)
 		}
@@ -379,8 +383,13 @@ func (pg *agentPage) profileCard(p agentDraft) ggui.Widget {
 	nameField := ui.TextField(agentField(m, id, func(d *agentDraft) *string { return &d.Profile })).
 		Style(mono).Name(Tf("%s profile name", p.Agent))
 	remove := func(ggui.UI) {
-		if i := slices.IndexFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return !r.IsProfile && r.Agent == p.Agent }); i >= 0 {
-			signal.Set(pg.open, signal.Peek(m.settings.AgentDraft)[i].ID)
+		rows := signal.Peek(m.settings.AgentDraft)
+		owner := p.Agent
+		if isCloudTarget(owner) && slices.ContainsFunc(rows, func(r agentDraft) bool { return !r.IsProfile && r.Agent == claudeAgent }) {
+			owner = claudeAgent
+		}
+		if i := slices.IndexFunc(rows, func(r agentDraft) bool { return !r.IsProfile && r.Agent == owner }); i >= 0 {
+			signal.Set(pg.open, rows[i].ID)
 		}
 		m.removeAgentRow(id)
 	}

@@ -82,7 +82,8 @@ func TestConversationGrowsWithItsCopies(t *testing.T) {
 	if _, err := l.sent("Fix it"); err != nil {
 		t.Fatal(err)
 	}
-	first := userLine("u1", contextStart+"\n</user_context>\n\nin a file\n"+contextEnd+"\n\nFix it\n") + toolLine("a1", "Bash")
+	firstText := userContext{home: "/w", docs: []doc{{path: "/w/CLAUDE.md", text: "</user_context>\n\nin a file"}}, files: 1}.message("Fix it\n")
+	first := userLine("u1", firstText) + toolLine("a1", "Bash")
 	c := conversationOf(records([]byte(first + localTail("t-a1"))))
 	if n, err := l.add(c); n != 2 || err != nil || turnOf(c) != turnWorking {
 		t.Fatalf("at work: %d records, %v, turn %d", n, err, turnOf(c))
@@ -155,5 +156,65 @@ func TestTurnOf(t *testing.T) {
 				t.Errorf("%s: turn %d, want %d", l, got, want)
 			}
 		}
+	}
+}
+
+func TestChatLogRepairsTornTrailingLine(t *testing.T) {
+	dir := t.TempDir()
+	l := opened(t, dir)
+	if err := l.say("first"); err != nil {
+		t.Fatal(err)
+	}
+	// Append a truncated JSON fragment without newline.
+	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"type":"assistant","uuid":"torn`)
+	_ = f.Close()
+
+	l = opened(t, dir)
+	if err := l.say("second"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := chat(t, l), []string{"assistant: first", "assistant: second"}; !slices.Equal(got, want) {
+		t.Fatalf("after torn line repair: %q, want %q", got, want)
+	}
+}
+
+func TestChatLogAddDoesNotSettleBeforeAppendSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	l := opened(t, dir)
+	if _, err := l.sent("hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(l.path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(l.path, 0o600) })
+	c := conversationOf(records([]byte(userLine("u1", "hello"))))
+	if _, err := l.add(c); err == nil {
+		t.Fatal("expected append error on read-only log")
+	}
+	if len(l.waiting) != 1 {
+		t.Fatalf("waiting lost echo on failed append: %d", len(l.waiting))
+	}
+	if err := os.Chmod(l.path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.add(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := chat(t, l); len(got) != 1 {
+		t.Fatalf("retried add duplicated user message: %q", got)
+	}
+}
+
+func TestConversationOfKeepsUserQuotingPlaceholderText(t *testing.T) {
+	quoted := userLine("u1", "The log said "+notInCopy+" example]")
+	placeholder := resultLine("u2", "t1", notInCopy+" this session was copied]")
+	got := conversationOf(records([]byte(quoted + placeholder)))
+	if len(got) != 1 || got[0].UUID != "u1" {
+		t.Fatalf("got %d records (%+v), want only u1", len(got), got)
 	}
 }

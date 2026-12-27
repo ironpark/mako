@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/osc7501"
@@ -46,24 +47,39 @@ var errCopyCosts = errors.New("this version of Claude Code can't copy a cloud se
 
 // follower keeps the chat's log up with the cloud session.
 type follower struct {
-	log      *chatLog
-	copies   chan copied
-	timer    *time.Timer
-	copying  bool
-	off      bool // it can't be followed any more
-	gap      time.Duration
-	failures int
-	repo     string    // the repository claude wants a checkout of, once it said so
-	sentAt   time.Time // the last message sent
-	newsAt   time.Time // the last thing new
-	at       turn
-	asked    string // the question told of last
+	log        *chatLog
+	copies     chan copied
+	timer      *time.Timer
+	copying    bool
+	off        bool // it can't be followed any more
+	readFailed bool // gave up reading replies after failures/lostAfter
+	gap        time.Duration
+	failures   int
+	repo       string    // the repository claude wants a checkout of, once it said so
+	sentAt     time.Time // the last message sent
+	newsAt     time.Time // the last thing new
+	at         turn
+	asked      string // the question told of last
 }
 
 type copied struct {
 	records []record
 	repo    string // the repository claude wants a checkout of, "" for none
 	err     error
+}
+
+// setCmdGroup isolates cmd in its own process group so context cancellation
+// kills grandchildren that may hold stdout/stderr open, and bounds pipe drain
+// with WaitDelay.
+func setCmdGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 2 * time.Second
 }
 
 // follow makes the next copy after gap.
@@ -78,7 +94,7 @@ func (r *runner) follow(gap time.Duration) {
 
 // copy makes a copy on its own time; take gets it.
 func (r *runner) copy() {
-	if r.f.copying || r.f.off {
+	if r.f.copying || r.f.off || r.ctx.Err() != nil {
 		return
 	}
 	r.f.copying = true
@@ -86,7 +102,15 @@ func (r *runner) copy() {
 		r.report(osc7501.StateWorking, "")
 	}
 	id, repo := r.st.ID, r.f.repo
-	go func() { r.f.copies <- r.copySession(id, repo) }()
+	r.copyWG.Add(1)
+	go func() {
+		defer r.copyWG.Done()
+		res := r.copySession(r.ctx, id, repo)
+		select {
+		case r.f.copies <- res:
+		case <-r.ctx.Done():
+		}
+	}()
 }
 
 // take writes down what a copy brought, and tells mako where the session is.
@@ -95,9 +119,14 @@ func (r *runner) take(c copied) {
 	f.copying = false
 	f.repo = c.repo
 	if c.err != nil {
+		if r.ctx.Err() != nil {
+			return
+		}
 		r.unread(c.err)
 		return
 	}
+	wasFailed := f.readFailed
+	f.readFailed = false
 	f.failures = 0
 	conversation := conversationOf(c.records)
 	added, err := f.log.add(conversation)
@@ -109,7 +138,7 @@ func (r *runner) take(c copied) {
 		f.newsAt = now
 	}
 	if len(f.log.waiting) > 0 && now.Sub(f.sentAt) > arriveWithin {
-		for _, e := range f.log.waiting {
+		for _, e := range append([]echo(nil), f.log.waiting...) {
 			_ = f.log.answered(e.uuid)
 		}
 	}
@@ -126,7 +155,7 @@ func (r *runner) take(c copied) {
 	case at == turnWorking:
 		// Again each time, as mako takes a program long silent as at rest.
 		r.report(osc7501.StateWorking, "")
-	case changed && at == turnDone:
+	case (changed || wasFailed) && at == turnDone:
 		r.report(osc7501.StateDone, "")
 	case at == turnAsking:
 		if last := conversation[len(conversation)-1].UUID; last != f.asked {
@@ -147,22 +176,34 @@ func (r *runner) take(c copied) {
 }
 
 // unread is a copy that failed. What the cloud does is then unknown, so it
-// ends no turn: one at work stays so until nothing came for lostAfter.
+// ends no turn while retries continue; when following stops for cost or
+// lostAfter expires, it reports idle so queued agent messages remain
+// deliverable and records readFailed so a later recovery republishes done.
 func (r *runner) unread(err error) {
 	f := &r.f
 	f.failures++
-	f.off = errors.Is(err, errCopyCosts)
-	if f.off || f.failures == failuresTold {
+	if errors.Is(err, errCopyCosts) {
+		f.off = true
+		r.st.FollowOff = true
+		if serr := r.st.save(); serr != nil {
+			r.say("%sCould not save copy-stop state: %v%s", red, serr, reset)
+		}
+	}
+	if f.off || (f.failures == failuresTold && f.at == turnWorking) {
 		r.tell("Can't read this session's replies right now, and Claude may still be working: " +
 			strings.TrimRight(err.Error(), ".") + ". Follow it on [claude.ai](" + r.st.url() + ").")
 	}
 	most := restGapMax
 	switch {
 	case f.off:
-		r.report(osc7501.StateError, "")
+		f.at = turnDone
+		f.readFailed = true
+		r.report(osc7501.StateIdle, "")
+		return
 	case f.at == turnWorking && time.Since(f.newsAt) > lostAfter:
 		f.at = turnDone
-		r.report(osc7501.StateError, "")
+		f.readFailed = true
+		r.report(osc7501.StateIdle, "")
 	case f.at == turnWorking:
 		r.report(osc7501.StateWorking, "")
 		most = failGapMax
@@ -175,6 +216,8 @@ func (r *runner) expect() {
 	f := &r.f
 	f.sentAt = time.Now()
 	f.newsAt, f.at = f.sentAt, turnWorking
+	f.failures = 0
+	f.readFailed = false
 	r.report(osc7501.StateWorking, "")
 	r.follow(workGap)
 }
@@ -191,22 +234,27 @@ func (r *runner) tell(text string) {
 var wantsCheckout = regexp.MustCompile(`from a checkout of ((?:[\w.-]+/)?[\w.-]+/[\w.-]*[\w-])`)
 
 // copySession has claude copy cloud session id to this computer, and returns
-// the copy's log. It does so in an empty folder, or, for a session claude
-// copies only in a checkout of its repository, in a stand-in for one.
-func (r *runner) copySession(id, repo string) copied {
+// the copy's log. A single overall deadline bounds both stand-in setup and
+// any checkout retry so one poll never exceeds Mako's 60s working expiry.
+func (r *runner) copySession(parent context.Context, id, repo string) copied {
+	ctx, cancel := context.WithTimeout(parent, copyTimeout)
+	defer cancel()
 	for {
-		dir, env := r.dir, []string(nil)
+		dir, env := r.dir, cleanGitEnv()
 		err := os.MkdirAll(dir, 0o700)
 		if repo != "" {
-			dir, err = standIn(filepath.Join(filepath.Dir(r.dir), "repositories"), repo)
+			dir, err = standIn(ctx, filepath.Join(filepath.Dir(r.dir), "repositories"), repo)
 			// claude would fetch the session's branch and check it out.
-			env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=none")
+			env = cleanGitEnv("GIT_ALLOW_PROTOCOL=none")
 		}
 		if err != nil {
 			return copied{repo: repo, err: err}
 		}
-		recs, err := copyIn(r.claude, r.configDir, dir, id, env)
+		recs, err := copyIn(ctx, r.claude, r.configDir, dir, id, env)
 		if err != nil {
+			if errors.Is(err, errCopyCosts) || ctx.Err() != nil {
+				return copied{repo: repo, err: err}
+			}
 			if m := wantsCheckout.FindStringSubmatch(err.Error()); m != nil && m[1] != repo {
 				if repo == "" {
 					repo = m[1]
@@ -223,7 +271,7 @@ func (r *runner) copySession(id, repo string) copied {
 // owner/name or host/owner/name: a git repository with that origin and
 // nothing in it. The user's own checkout is not used, as claude switches
 // the branch of the one it runs in.
-func standIn(dir, repo string) (string, error) {
+func standIn(ctx context.Context, dir, repo string) (string, error) {
 	path := filepath.Join(dir, filepath.FromSlash(repo))
 	if !filepath.IsLocal(filepath.FromSlash(repo)) {
 		return "", errors.New("no repository: " + repo)
@@ -244,11 +292,15 @@ func standIn(dir, repo string) (string, error) {
 	if strings.Count(repo, "/") == 1 {
 		url = "github.com/" + repo
 	}
+	env := cleanGitEnv()
 	for _, args := range [][]string{
 		{"init", "--quiet", "--template="},
 		{"remote", "add", "origin", "https://" + url + ".git"},
 	} {
-		if out, err := exec.Command("git", append([]string{"-C", made}, args...)...).CombinedOutput(); err != nil {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", made}, args...)...)
+		cmd.Env = env
+		setCmdGroup(cmd)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			return "", errors.New("git " + args[0] + ": " + cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 		}
 	}
@@ -260,46 +312,69 @@ func standIn(dir, repo string) (string, error) {
 	return path, nil
 }
 
-// copyIn makes the copy in dir, with env, nil for this program's own. It
-// opens it as `claude --teleport` does, for a command that asks nothing of
-// the model.
-func copyIn(claude, configDir, dir, id string, env []string) ([]record, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), copyTimeout)
-	defer cancel()
+// copyIn makes the copy in dir, with env. It opens it as `claude --teleport`
+// does, for a command that asks nothing of the model.
+func copyIn(ctx context.Context, claude, configDir, dir, id string, env []string) ([]record, error) {
 	cmd := exec.CommandContext(ctx, claude, "-p", "--teleport="+id, "--output-format=json",
 		"--strict-mcp-config", `--settings={"disableAllHooks":true}`, "/color")
 	cmd.Dir, cmd.Env = dir, env
+	setCmdGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		return nil, errors.New("claude did not answer in time")
-	}
+	runErr := cmd.Run()
+
 	var res struct {
 		Session string  `json:"session_id"`
 		Cost    float64 `json:"total_cost_usd"`
 	}
-	if json.Unmarshal(stdout.Bytes(), &res) != nil || !validSession.MatchString(res.Session) {
+	parsed := json.Unmarshal(stdout.Bytes(), &res) == nil
+
+	// Remove any copy file claude wrote before returning (including on cost,
+	// error, or cancellation) so stray copies never accumulate.
+	var logs []string
+	var log []byte
+	var readErr error
+	if parsed && validSession.MatchString(res.Session) {
+		logs, _ = filepath.Glob(filepath.Join(escapeGlob(configDir), "projects", "*", res.Session+".jsonl"))
+		for _, path := range logs {
+			if runErr == nil && res.Cost <= 0 && ctx.Err() == nil {
+				if b, rerr := os.ReadFile(path); rerr == nil {
+					log = b
+				} else if readErr == nil {
+					readErr = rerr
+				}
+			}
+			_ = os.Remove(path)
+		}
+	}
+
+	// Check model cost before any missing-session or retryable error so a paid
+	// response always trips errCopyCosts immediately.
+	if parsed && res.Cost > 0 {
+		return nil, errCopyCosts
+	}
+	if ctx.Err() != nil {
+		return nil, errors.New("claude did not answer in time")
+	}
+	if !parsed || !validSession.MatchString(res.Session) {
 		if msg := strings.TrimSpace(textutil.StripANSI(stderr.String())); msg != "" {
 			return nil, errors.New(strings.TrimPrefix(msg, "Error: "))
 		}
-		if err == nil {
-			err = errors.New("claude gave no copy of it")
+		if runErr == nil {
+			runErr = errors.New("claude gave no copy of it")
 		}
-		return nil, err
+		return nil, runErr
 	}
-	logs, _ := filepath.Glob(filepath.Join(escapeGlob(configDir), "projects", "*", res.Session+".jsonl"))
-	var log []byte
-	for _, path := range logs {
-		log, err = os.ReadFile(path)
-		_ = os.Remove(path) // the copy is this program's, and each time another
+	if runErr != nil {
+		if msg := strings.TrimSpace(textutil.StripANSI(stderr.String())); msg != "" {
+			return nil, errors.New(strings.TrimPrefix(msg, "Error: "))
+		}
+		return nil, runErr
 	}
-	switch {
-	case res.Cost > 0:
-		return nil, errCopyCosts
-	case err != nil:
-		return nil, err
-	case len(logs) == 0:
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(logs) == 0 {
 		return nil, errors.New("claude kept no copy of it")
 	}
 	return records(log), nil

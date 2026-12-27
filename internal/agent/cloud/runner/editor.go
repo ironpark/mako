@@ -27,9 +27,22 @@ const (
 // mode, with pastes bracketed: a line break in one is text, where Enter
 // submits. The cursor stays at the end.
 type editor struct {
-	text    []rune
-	pasting bool
-	pending []byte // an escape sequence or rune not whole yet
+	text      []rune
+	pasting   bool
+	pendingCR bool   // a '\r' at the end of the prior paste chunk, waiting to see if '\n' follows
+	pending   []byte // an escape sequence or rune not whole yet
+}
+
+// hasLoneEsc reports whether only a single ESC byte is waiting for a sequence.
+func (e *editor) hasLoneEsc() bool {
+	return len(e.pending) == 1 && e.pending[0] == 0x1b
+}
+
+// dropLoneEsc discards a lone pending ESC byte after a short idle timeout.
+func (e *editor) dropLoneEsc() {
+	if e.hasLoneEsc() {
+		e.pending = nil
+	}
 }
 
 // feed takes bytes up to the first key that is not text, and returns it
@@ -47,8 +60,10 @@ func (e *editor) feed(b []byte) (key, []byte) {
 			switch string(b[:n]) {
 			case pasteStart:
 				e.pasting = true
+				e.pendingCR = false
 			case pasteEnd:
 				e.pasting = false
+				e.pendingCR = false
 			}
 			b = b[n:]
 			continue
@@ -61,11 +76,21 @@ func (e *editor) feed(b []byte) (key, []byte) {
 		b = b[n:]
 		switch {
 		case e.pasting:
+			if e.pendingCR {
+				e.pendingCR = false
+				if r == '\n' {
+					continue
+				}
+			}
 			switch {
 			case r == '\r':
 				r = '\n'
-				if len(b) > 0 && b[0] == '\n' {
-					b = b[1:]
+				if len(b) > 0 {
+					if b[0] == '\n' {
+						b = b[1:]
+					}
+				} else {
+					e.pendingCR = true
 				}
 			case r != '\n' && r != '\t' && unicode.IsControl(r):
 				continue
@@ -128,12 +153,16 @@ func cellsOf(r rune) int {
 }
 
 // escapeLen is how long the escape sequence b starts with is, 0 while it
-// is not whole.
+// is not whole. A lone ESC followed by another ESC (such as a bracketed paste
+// arriving after a stray Esc) or a control key like Enter/Ctrl-C/Ctrl-D
+// consumes only the stray ESC byte.
 func escapeLen(b []byte) int {
 	if len(b) == 1 {
 		return 0
 	}
 	switch b[1] {
+	case 0x1b, '\r', '\n', 0x03, 0x04:
+		return 1
 	case '[':
 		for i := 2; i < len(b); i++ {
 			if b[i] >= 0x40 && b[i] <= 0x7e {

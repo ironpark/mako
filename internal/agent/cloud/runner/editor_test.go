@@ -16,6 +16,8 @@ func TestEditorKeys(t *testing.T) {
 		{"erased", "hé\x7f\x7fx", "x", keyNone, ""},
 		{"line cleared", "abc\x15d", "d", keyNone, ""},
 		{"arrows ignored", "a\x1b[A\x1bOBb", "ab", keyNone, ""},
+		{"stray esc before enter", "hi\x1b\r", "hi", keySubmit, ""},
+		{"stray esc before paste", "\x1b" + pasteStart + "one\rtwo" + pasteEnd + "\r", "one\ntwo", keySubmit, ""},
 		{"pasted lines", pasteStart + "one\r\n\ttwo\rthree" + pasteEnd + "\r", "one\n\ttwo\nthree", keySubmit, ""},
 		{"control in a paste", pasteStart + "a\x03\x04b" + pasteEnd, "ab", keyNone, ""},
 		{"cancel", "a\x03", "a", keyCancel, ""},
@@ -64,11 +66,21 @@ func FuzzEditorSplits(f *testing.F) {
 			}
 			return string(e.text)
 		}
-		if strings.Contains(in, "\r\n") {
-			return // cut between the two, a pasted break counts twice
-		}
 		if whole, cut := all(in), all(in[:at], in[at:]); whole != cut {
 			t.Errorf("%q cut at %d: %q, want %q", in, at, cut, whole)
 		}
 	})
+}
+
+func TestEditorSplitCRLFPaste(t *testing.T) {
+	var e editor
+	if k, _ := e.feed([]byte(pasteStart + "one\r")); k != keyNone {
+		t.Fatalf("unexpected key %d", k)
+	}
+	if k, _ := e.feed([]byte("\ntwo" + pasteEnd + "\r")); k != keySubmit {
+		t.Fatalf("expected submit, got %d", k)
+	}
+	if got := e.take(); got != "one\ntwo" {
+		t.Fatalf("got %q, want %q", got, "one\ntwo")
+	}
 }

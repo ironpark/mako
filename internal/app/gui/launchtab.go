@@ -175,6 +175,10 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 	if len(files) == 0 {
 		return
 	}
+	if isCloudTarget(signal.Peek(l.Form).Agent) {
+		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
+		return
+	}
 	l.pasting++
 	m.keepScreenshots(files, func(kept []string, failed bool) {
 		l.pasting--
@@ -200,6 +204,10 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 // and does not start without it when it cannot be written.
 func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
 	if signal.Peek(l.Starting) {
+		return
+	}
+	if isCloudTarget(signal.Peek(l.Form).Agent) {
+		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
 		return
 	}
 	l.pasting++
@@ -615,7 +623,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 				}
 			}))
 		}
-		if slices.Contains(nodeTargets(nodes, f.NodeID, signal.Get(m.sessions.Agents)), agentcli.CloudAgent) {
+		if nodeOffersCloud(nodes, f.NodeID, m.sessions.selfID(), signal.Get(m.sessions.Agents)) {
 			items = append(items, ui.MenuItem(checked(T("Claude cloud"), inCloud), func(ggui.UI) { l.setCloud(agentcli.CloudAgent, "") }).
 				Leading(icon("cloud").Size(14).Color(skin.Muted)))
 		}

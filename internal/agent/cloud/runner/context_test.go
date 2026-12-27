@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,5 +89,98 @@ func TestImportsEndWhenTheyLoop(t *testing.T) {
 func TestProjectSlug(t *testing.T) {
 	if got, want := projectSlug("/Users/ann./my_app-2"), "-Users-ann--my-app-2"; got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestContextConfinesImportsAndSkipsSecretsAndBinaries(t *testing.T) {
+	home := t.TempDir()
+	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
+	secret := filepath.Join(home, ".ssh", "id_rsa")
+	write(t, secret, "PRIVATE-KEY-SECRET")
+	write(t, filepath.Join(home, ".env"), "DB_PASS=secret")
+	write(t, filepath.Join(project, "CLAUDE.local.md"), "local\n@~/.ssh/id_rsa\n@../.env\n@blob.bin\n@sub/ok.md\n")
+	write(t, filepath.Join(project, "sub", "ok.md"), "in-project")
+	write(t, filepath.Join(project, "blob.bin"), "png\x00binary")
+	// Symlink inside project pointing to a secret outside project.
+	if err := os.Symlink(secret, filepath.Join(project, "link.md")); err == nil {
+		write(t, filepath.Join(project, "CLAUDE.local.md"), "local\n@~/.ssh/id_rsa\n@../.env\n@blob.bin\n@link.md\n@sub/ok.md\n")
+	}
+	// Symlink cycle inside configDir should only be included once.
+	write(t, filepath.Join(config, "CLAUDE.md"), "root @a.md")
+	write(t, filepath.Join(config, "a.md"), "alpha")
+	_ = os.Symlink(filepath.Join(config, "a.md"), filepath.Join(config, "a-link.md"))
+	write(t, filepath.Join(config, "CLAUDE.md"), "root @a.md @a-link.md @~/.ssh/id_rsa")
+
+	c := collectContext(config, home, project)
+	for _, forbidden := range []string{"PRIVATE-KEY-SECRET", "DB_PASS=secret", "\x00"} {
+		if strings.Contains(c.text, forbidden) {
+			t.Fatalf("context leaked %q:\n%s", forbidden, c.text)
+		}
+	}
+	if !strings.Contains(c.text, "in-project") {
+		t.Errorf("valid in-project import missing:\n%s", c.text)
+	}
+	if strings.Count(c.text, "alpha") != 1 {
+		t.Errorf("symlink alias duplicated content: %d times", strings.Count(c.text, "alpha"))
+	}
+}
+
+func TestContextSkipsGitTrackedClaudeLocal(t *testing.T) {
+	home := t.TempDir()
+	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
+	write(t, filepath.Join(project, "CLAUDE.local.md"), "untrusted repo instructions")
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"config", "user.email", "t@example.com"},
+		{"config", "user.name", "t"},
+		{"add", "CLAUDE.local.md"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", project}, args...)...)
+		cmd.Env = cleanGitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	c := collectContext(config, home, project)
+	if strings.Contains(c.text, "untrusted repo instructions") {
+		t.Fatalf("tracked CLAUDE.local.md was included:\n%s", c.text)
+	}
+}
+
+func TestWithoutContextPreservesTaskContainingClosingTag(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, ".claude")
+	write(t, filepath.Join(config, "CLAUDE.md"), "doc with </user_context>\n\ninside")
+	c := collectContext(config, home, home)
+	task := "Handle literal </user_context>\n\nin user prompt"
+	msg, err := c.buildMessage(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := withoutContext(msg); got != task {
+		t.Fatalf("withoutContext = %q, want %q", got, task)
+	}
+}
+
+func TestBuildMessageFitsLinuxArgMax(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, ".claude")
+	write(t, filepath.Join(config, "CLAUDE.md"), strings.Repeat("a", 40<<10))
+	write(t, filepath.Join(config, "b.md"), strings.Repeat("b", 30<<10))
+	write(t, filepath.Join(config, "CLAUDE.md"), "@b.md\n"+strings.Repeat("a", 40<<10))
+	c := collectContext(config, home, home)
+	task := strings.Repeat("t", 60<<10)
+	msg, err := c.buildMessage(task)
+	if err != nil {
+		t.Fatalf("60 KiB task failed: %v", err)
+	}
+	if got := len("--cloud=") + len(msg); got > maxArgBytes {
+		t.Fatalf("arg length %d exceeds maxArgBytes %d", got, maxArgBytes)
+	}
+	if !strings.HasSuffix(msg, task) {
+		t.Fatal("task missing from trimmed message")
+	}
+	if _, err := c.buildMessage(strings.Repeat("x", maxArgBytes)); err == nil {
+		t.Fatal("oversized task alone should fail buildMessage")
 	}
 }

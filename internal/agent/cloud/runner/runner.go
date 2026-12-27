@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,8 @@ const (
 	// tailBytes is how much of claude's output is kept to find the session
 	// in, which it names last.
 	tailBytes = 64 << 10
+	// escTimeout flushes a lone trailing ESC byte if no escape sequence follows.
+	escTimeout = 50 * time.Millisecond
 
 	dim, bold, red, reset = "\x1b[2m", "\x1b[1m", "\x1b[31m", "\x1b[0m"
 )
@@ -45,6 +48,11 @@ const (
 // errNotStarted is claude ending without a cloud session, as when the user
 // tells it not to upload the repository.
 var errNotStarted = errors.New("no cloud session was started")
+
+type sendResult struct {
+	uuid string
+	err  error
+}
 
 // Run runs the program with args, the folder for its state and then its
 // flags, and returns its exit code.
@@ -69,7 +77,11 @@ func Run(args []string, in, out *os.File) int {
 		fmt.Fprintln(os.Stderr, agentcli.CloudProgram+": Claude Code is not installed")
 		return 1
 	}
-	st, err := loadState(args[0], os.Getenv("AGENT_MAKO_SESSION"))
+	// Key cloud state by conversation ID when pinned (so agent switches or
+	// fresh conversations in the same Mako session start a fresh cloud
+	// session), falling back to AGENT_MAKO_SESSION when unpinned.
+	stateKey := cmp.Or(strings.TrimSpace(*conversation), os.Getenv("AGENT_MAKO_SESSION"))
+	st, err := loadState(args[0], stateKey)
 	if err != nil {
 		// Starting afresh could make a second session of the same task.
 		fmt.Fprintln(os.Stderr, agentcli.CloudProgram+": can't tell which cloud session this is for:", err)
@@ -77,6 +89,11 @@ func Run(args []string, in, out *os.File) int {
 	}
 	home, _ := os.UserHomeDir()
 	project, _ := os.Getwd()
+	if st.Project != "" && project != "" && filepath.Clean(st.Project) != filepath.Clean(project) {
+		// The session moved to a different folder/repository; start fresh
+		// rather than sending messages to a cloud clone of the old repo.
+		st.ID, st.Starting, st.FollowOff, st.Project = "", false, false, project
+	}
 	log, err := openChatLog(filepath.Join(home, filepath.FromSlash(agentcli.CloudLogs)), *conversation, project)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, agentcli.CloudProgram+": can't read the conversation so far:", err)
@@ -91,18 +108,33 @@ func Run(args []string, in, out *os.File) int {
 	fmt.Fprint(out, "\x1b[?2004h")
 	defer fmt.Fprint(out, "\x1b[?2004l")
 
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP)
+	defer stopSig()
+	ctx, cancel := context.WithCancel(sigCtx)
+
 	r := &runner{
-		in: in, out: out, claude: claude, st: st, noContext: *noContext, input: make(chan []byte),
+		ctx: ctx, cancel: cancel,
+		in: in, out: out, claude: claude, st: st, noContext: *noContext,
+		input: make(chan []byte), sends: make(chan sendResult, 1),
 		home: home, project: project, dir: filepath.Join(args[0], "copies"),
 		configDir: cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")),
 		f:         follower{log: log, copies: make(chan copied, 1), timer: time.NewTimer(time.Hour), at: turnWorking},
 	}
 	r.f.timer.Stop()
+	defer func() {
+		r.cancel()
+		r.f.timer.Stop()
+		r.copyWG.Wait()
+		r.sendWG.Wait()
+	}()
 	go r.read()
 	return r.run(strings.TrimSpace(*prompt))
 }
 
 type runner struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	in, out   *os.File
 	claude    string
 	st        *state
@@ -111,6 +143,13 @@ type runner struct {
 	// terminal and the editor otherwise.
 	input chan []byte
 	ed    editor
+
+	sends        chan sendResult
+	sending      bool
+	pendingSends []string
+
+	copyWG sync.WaitGroup
+	sendWG sync.WaitGroup
 
 	// configDir is Claude Code's, and dir an empty folder to copy sessions in.
 	home, project, configDir, dir string
@@ -124,7 +163,11 @@ func (r *runner) read() {
 		b := make([]byte, 4096)
 		n, err := r.in.Read(b)
 		if n > 0 {
-			r.input <- b[:n]
+			select {
+			case r.input <- b[:n]:
+			case <-r.ctx.Done():
+				return
+			}
 		}
 		if err != nil {
 			return
@@ -149,20 +192,30 @@ func (r *runner) report(state, kind string) {
 }
 
 func (r *runner) run(prompt string) int {
+	r.f.off = r.st.FollowOff
 	r.say("%sClaude cloud%s", bold, reset)
 	switch {
 	case r.st.ID != "":
 		r.showSession()
-		r.report(osc7501.StateIdle, "")
-		r.f.newsAt, r.f.at = time.Now(), turnDone
+		if lastSent := r.f.log.latestWaitingAt(); !lastSent.IsZero() && !r.f.off && time.Since(lastSent) <= arriveWithin {
+			r.f.sentAt = lastSent
+			r.f.newsAt = lastSent
+			r.f.at = turnWorking
+			r.report(osc7501.StateWorking, "")
+		} else {
+			r.f.newsAt, r.f.at = time.Now(), turnDone
+			r.report(osc7501.StateIdle, "")
+		}
 		r.follow(0)
 	case r.st.Starting:
 		const cut = "Starting this cloud session was cut short, so it may already be running."
 		r.say("%s%s%s\nLook at https://claude.ai/code first. A message sent here starts a new one.", red, cut, reset)
 		r.tell(cut + " Look at [claude.ai](https://claude.ai/code) first. A message sent here starts a new one.")
-		r.report(osc7501.StateIdle, "")
+		// Report blocked (not idle) so queued agent messages do not auto-type
+		// and silently launch a duplicate cloud session before the user checks.
+		r.report(osc7501.StateBlocked, osc7501.KindQuestion)
 	case prompt != "":
-		r.start(prompt)
+		r.submit(prompt)
 	default:
 		r.say("%sYour first message starts the session, on a clone of this repository's pushed branch.%s", dim, reset)
 		r.report(osc7501.StateIdle, "")
@@ -176,17 +229,36 @@ func (r *runner) showSession() {
 
 func (r *runner) loop() int {
 	r.prompt()
+	escTimer := time.NewTimer(time.Hour)
+	escTimer.Stop()
+	defer escTimer.Stop()
+	var escC <-chan time.Time
 	for {
 		select {
+		case <-r.ctx.Done():
+			return 0
 		case b, ok := <-r.input:
 			if !ok || r.typed(b) {
 				return 0
 			}
+			if r.ed.hasLoneEsc() {
+				escTimer.Reset(escTimeout)
+				escC = escTimer.C
+			} else {
+				escTimer.Stop()
+				escC = nil
+			}
 			r.prompt()
+		case <-escC:
+			escC = nil
+			r.ed.dropLoneEsc()
 		case <-r.f.timer.C:
 			r.copy()
 		case c := <-r.f.copies:
 			r.take(c)
+		case res := <-r.sends:
+			r.finishSend(res)
+			r.prompt()
 		}
 	}
 }
@@ -229,9 +301,9 @@ func (r *runner) submit(text string) {
 		r.start(text)
 		return
 	}
-	r.say("%s› %s%s", dim, firstLine(text), reset)
-	uuid := r.wrote(text)
 	if text == "/open" {
+		r.say("%s› %s%s", dim, firstLine(text), reset)
+		uuid := r.wrote(text)
 		answer := "No cloud session yet."
 		if r.st.ID != "" {
 			answer = "Opened " + r.st.url()
@@ -240,16 +312,51 @@ func (r *runner) submit(text string) {
 			}
 		}
 		r.failed(uuid, answer)
+		if r.st.ID == "" {
+			r.rest()
+		}
 		return
 	}
+	if r.sending {
+		r.pendingSends = append(r.pendingSends, text)
+		return
+	}
+	r.beginSend(text)
+}
+
+func (r *runner) beginSend(text string) {
+	r.say("%s› %s%s", dim, firstLine(text), reset)
+	uuid := r.wrote(text)
 	r.report(osc7501.StateWorking, "")
-	if err := r.send(text); err != nil {
-		r.failed(uuid, "Not sent: "+err.Error())
-		r.rest()
-		return
+	r.sending = true
+	id := r.st.ID
+	r.sendWG.Add(1)
+	go func() {
+		defer r.sendWG.Done()
+		err := r.send(id, text)
+		select {
+		case r.sends <- sendResult{uuid: uuid, err: err}:
+		case <-r.ctx.Done():
+		}
+	}()
+}
+
+func (r *runner) finishSend(res sendResult) {
+	r.sending = false
+	if res.err != nil {
+		r.failed(res.uuid, "Not sent: "+res.err.Error())
+		if len(r.pendingSends) == 0 {
+			r.rest()
+		}
+	} else {
+		r.say("%sSent.%s", dim, reset)
+		r.sent()
 	}
-	r.say("%sSent.%s", dim, reset)
-	r.sent()
+	if len(r.pendingSends) > 0 {
+		next := r.pendingSends[0]
+		r.pendingSends = r.pendingSends[1:]
+		r.beginSend(next)
+	}
 }
 
 // wrote writes text down in the chat as the user's.
@@ -271,9 +378,9 @@ func (r *runner) failed(uuid, answer string) {
 }
 
 // rest reports the program at rest, unless the cloud still works on an
-// earlier message.
+// earlier message and replies are still being followed.
 func (r *runner) rest() {
-	if r.st.ID == "" || !r.f.log.on() || r.f.at != turnWorking {
+	if r.st.ID == "" || !r.f.log.on() || r.f.off || r.f.at != turnWorking {
 		r.report(osc7501.StateIdle, "")
 	}
 }
@@ -281,10 +388,9 @@ func (r *runner) rest() {
 // sent follows a message the cloud session has, or rests when it can't be.
 func (r *runner) sent() {
 	switch {
-	case !r.f.log.on():
+	case !r.f.log.on() || r.f.off:
+		r.f.at = turnDone
 		r.report(osc7501.StateIdle, "")
-	case r.f.off:
-		r.report(osc7501.StateError, "") // sent, and how it goes can't be told
 	default:
 		r.expect()
 	}
@@ -292,12 +398,21 @@ func (r *runner) sent() {
 
 // start has claude create the cloud session with task.
 func (r *runner) start(task string) {
-	msg := task
+	var c userContext
 	if !r.noContext {
-		c := collectContext(r.configDir, r.home, r.project)
-		msg = c.message(task)
+		c = collectContext(r.configDir, r.home, r.project)
+	}
+	msg, err := c.buildMessage(task)
+	if err != nil {
+		r.say("%s› %s%s", dim, firstLine(task), reset)
+		uuid := r.wrote(task)
+		r.failed(uuid, "Not started: "+err.Error())
+		r.rest()
+		return
+	}
+	if !r.noContext {
 		if c.files > 0 {
-			r.say("%sSending your CLAUDE.md and memory along: %d files, %d KB.%s", dim, c.files, (len(c.text)+1023)>>10, reset)
+			r.say("%sSending your CLAUDE.md and memory along: %d files (%s), %d KB.%s", dim, c.files, strings.Join(c.names, ", "), (len(c.text)+1023)>>10, reset)
 		}
 		if n := len(c.omitted); n > 0 {
 			r.say("%s%d memory files did not fit: %s%s", dim, n, strings.Join(c.omitted, ", "), reset)
@@ -307,6 +422,7 @@ func (r *runner) start(task string) {
 	uuid := r.wrote(task)
 	r.report(osc7501.StateWorking, "")
 	r.st.Starting = true
+	r.st.Project = r.project
 	if err := r.st.save(); err != nil {
 		r.st.Starting = false
 		r.failed(uuid, "Not started: "+err.Error())
@@ -361,8 +477,13 @@ func (r *runner) create(msg string) (string, error) {
 	}()
 	var tail []byte
 	input, asking := r.input, false
+	ctxDone := r.ctx.Done()
 	for output != nil {
 		select {
+		case <-ctxDone:
+			ctxDone = nil
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = cmd.Process.Signal(syscall.SIGHUP)
 		case b, ok := <-output:
 			if !ok {
 				output = nil
@@ -390,8 +511,10 @@ func (r *runner) create(msg string) (string, error) {
 	err = cmd.Wait()
 	// claude leaves the terminal as a shell has it.
 	fmt.Fprint(r.out, "\x1b[?2004h\x1b[?25h\r\n")
-	if id := createdID(tail); id != "" {
-		return id, nil
+	if err == nil {
+		if id := createdID(tail); id != "" {
+			return id, nil
+		}
 	}
 	return "", cmp.Or(err, errNotStarted)
 }
@@ -405,11 +528,12 @@ func asks(output []byte) bool {
 }
 
 // send passes text on to the cloud session.
-func (r *runner) send(text string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
+func (r *runner) send(id, text string) error {
+	ctx, cancel := context.WithTimeout(r.ctx, sendTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.claude, "-p", "--cloud="+r.st.ID, "--output-format=json")
+	cmd := exec.CommandContext(ctx, r.claude, "-p", "--cloud="+id, "--output-format=json")
 	cmd.Stdin = strings.NewReader(text)
+	setCmdGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

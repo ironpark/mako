@@ -18,9 +18,10 @@ import (
 
 func TestCreatedID(t *testing.T) {
 	for out, want := range map[string]string{
-		"Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01Ab?from=cli&m=0\r\nResume with: claude --teleport session_01Ab": "session_01Ab",
-		"Created\x1b[1Ccloud\x1b[1Csession: x\r\n\x1b[2mResume with: claude --teleport cse_9z\x1b[0m":                                            "cse_9z",
-		"Error: see https://claude.ai/code/session_old":                                                                                          "",
+		"Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01Ab?from=cli&m=0\r\nResume with: claude --teleport session_01Ab":                  "session_01Ab",
+		"Created\x1b[1Ccloud\x1b[1Csession: x\r\n\x1b[2mResume with: claude --teleport cse_9z-a_1\x1b[0m":                                                         "cse_9z-a_1",
+		"Created cloud session: See https://claude.ai/code/session_OLD\r\nView: https://claude.ai/code/session_NEW\r\nResume with: claude --teleport session_NEW": "session_NEW",
+		"Error: see https://claude.ai/code/session_old": "",
 		"": "",
 	} {
 		if got := createdID([]byte(out)); got != want {
@@ -55,6 +56,10 @@ func TestStateThatCannotBeReadIsNoFreshStart(t *testing.T) {
 	write(t, filepath.Join(dir, "s1.json"), "{")
 	if _, err := loadState(dir, "s1"); err == nil {
 		t.Error("a broken state read as none")
+	}
+	write(t, filepath.Join(dir, "badid.json"), `{"id":"../evil"}`)
+	if _, err := loadState(dir, "badid"); err == nil {
+		t.Error("an invalid cloud session id was accepted from state")
 	}
 	if s, err := loadState(dir, "../s1"); err != nil || s.path != "" {
 		t.Errorf("kept at %q, %v", s.path, err)
@@ -238,19 +243,27 @@ func TestRepliesReachTheChat(t *testing.T) {
 	}
 }
 
-// A copy that costs is the last one made.
+// A copy that costs is the last one made, and that stop survives restarts.
 func TestCopiesThatCostStop(t *testing.T) {
 	home, log := fake(t)
 	t.Setenv("FAKE_COST", "0.2")
 	write(t, log+".cloud", replyLine("a1", "end_turn", "Fixed."))
 	state := t.TempDir()
-	write(t, filepath.Join(state, "mako1.json"), `{"id":"session_1"}`)
+	write(t, filepath.Join(state, "conv1.json"), `{"id":"session_1"}`)
 	s := open(t, state, "--session-id=conv1")
 	s.until(idle)
-	s.until("state=error") // on giving up
+	untilSaid(t, home, "conv1", "without using the model")
 	s.close()
 	if got := said(t, home, "conv1"); len(got) != 1 || !strings.Contains(got[0], "without using the model") {
 		t.Errorf("the chat has %q", got)
+	}
+	// Restarting with the persisted FollowOff must not trigger another paid copy.
+	_ = os.Remove(log + ".copied")
+	s = open(t, state, "--session-id=conv1")
+	s.until(idle)
+	s.close()
+	if _, err := os.Stat(log + ".copied"); err == nil {
+		t.Error("restarting triggered another paid copy despite persisted FollowOff")
 	}
 }
 
@@ -261,7 +274,7 @@ func TestCopiesInAStandInForTheRepository(t *testing.T) {
 	t.Setenv("FAKE_REPO", "acme/some.app")
 	write(t, log+".cloud", userLine("u1", "Fix it")+replyLine("a1", "end_turn", "Fixed."))
 	state := t.TempDir()
-	write(t, filepath.Join(state, "mako1.json"), `{"id":"session_1"}`)
+	write(t, filepath.Join(state, "conv1.json"), `{"id":"session_1"}`)
 	s := open(t, state, "--session-id=conv1")
 	untilSaid(t, home, "conv1", "Fixed.")
 	s.close()
@@ -279,9 +292,63 @@ func TestCopiesInAStandInForTheRepository(t *testing.T) {
 
 func TestStandInStaysInItsFolder(t *testing.T) {
 	for _, repo := range []string{"../x", "a/../../x"} {
-		if path, err := standIn(t.TempDir(), repo); err == nil {
+		if path, err := standIn(t.Context(), t.TempDir(), repo); err == nil {
 			t.Errorf("%s made %s", repo, path)
 		}
+	}
+}
+
+func TestStandInIgnoresInheritedGitDir(t *testing.T) {
+	other := t.TempDir()
+	t.Setenv("GIT_DIR", other)
+	path, err := standIn(t.Context(), t.TempDir(), "acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatalf("standIn did not create its own .git: %v", err)
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Fatalf("standIn polluted inherited GIT_DIR: %v", entries)
+	}
+}
+
+func TestPaidCopyWithoutSessionIDTripsCostGuardOnce(t *testing.T) {
+	bin := t.TempDir()
+	countFile := filepath.Join(t.TempDir(), "count")
+	script := "#!/bin/sh\nprintf 'x\\n' >> '" + countFile + "'\nprintf 'Run claude --teleport=session_1 from a checkout of acme/app.\\n' >&2\nprintf '{\"total_cost_usd\":0.5}'\nexit 1\n"
+	write(t, filepath.Join(bin, "claude"), script)
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{
+		claude:    filepath.Join(bin, "claude"),
+		configDir: t.TempDir(),
+		dir:       filepath.Join(t.TempDir(), "copies"),
+	}
+	res := r.copySession(t.Context(), "session_1", "")
+	if !errors.Is(res.err, errCopyCosts) {
+		t.Fatalf("got err %v, want errCopyCosts", res.err)
+	}
+	b, _ := os.ReadFile(countFile)
+	if n := strings.Count(string(b), "\n"); n != 1 {
+		t.Fatalf("paid copy invoked %d times in one poll, want 1", n)
+	}
+}
+
+func TestNewConversationIDDoesNotReuseOldCloudSession(t *testing.T) {
+	_, log := fake(t)
+	state := t.TempDir()
+	write(t, filepath.Join(state, "conv1.json"), `{"id":"session_old"}`)
+	s := open(t, state, "--session-id=conv2", "--prompt=NEW TASK")
+	s.until("state=blocked:kind=permission")
+	s.typed("yes\r")
+	s.until("https://claude.ai/code/session_1")
+	s.until("state=working")
+	s.close()
+	first, _ := os.ReadFile(log + ".first")
+	if !strings.HasSuffix(string(first), "NEW TASK") {
+		t.Fatalf("new conversation did not start with NEW TASK: %q", first)
 	}
 }
 
@@ -343,6 +410,6 @@ func TestStartCutShortIsNotRepeated(t *testing.T) {
 	write(t, filepath.Join(state, "mako1.json"), `{"starting":true}`)
 	s := open(t, state, "--prompt=Fix it")
 	s.until("cut short")
-	s.until("state=idle")
+	s.until("state=blocked:kind=question")
 	s.close()
 }

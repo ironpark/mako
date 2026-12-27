@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/sys/repotrust"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -452,6 +453,9 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if in.Agent == "" {
 		in.Agent = info.GetAgent()
 	}
+	if in.Agent == agentcli.CloudAgent && d.sandboxed(peer.id) {
+		return agentSummary{}, errors.New("a sandboxed session cannot spawn a cloud session")
+	}
 	configured, ok := agentspec.Lookup(in.Agent, d.agents())
 	if !ok || !configured.Launchable() {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
@@ -565,7 +569,7 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 
 	summary := d.remoteSummary(childInfo)
 	summary.ParentID = peer.id
-	summary.Hint = spawnHint(in.Agent, fmt.Sprintf("Spawned asynchronously on %s. Continue other work or end your turn—Mako will push its reply automatically via cross-node messaging (or use non-blocking watch_agent to get a note when its turn ends).", summary.Node))
+	summary.Hint = spawnHint(agentName, fmt.Sprintf("Spawned asynchronously on %s. Continue other work or end your turn—Mako will push its reply automatically via cross-node messaging (or use non-blocking watch_agent to get a note when its turn ends).", summary.Node))
 	return summary, nil
 }
 

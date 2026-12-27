@@ -26,12 +26,16 @@ type chatLog struct {
 }
 
 // echo is a message written down as it was sent.
-type echo struct{ uuid, text string }
+type echo struct {
+	uuid, text string
+	at         time.Time
+}
 
 // record is what is read of a line of Claude Code's log.
 type record struct {
 	Type      string `json:"type"`
 	UUID      string `json:"uuid"`
+	Timestamp string `json:"timestamp"`
 	Meta      bool   `json:"isMeta"`
 	Sidechain bool   `json:"isSidechain"`
 	Message   struct {
@@ -58,7 +62,8 @@ const settledType = "mako-settled"
 // synthetic is the model Claude Code names on a reply it wrote itself.
 const synthetic = "<synthetic>"
 
-// openChatLog opens conversation id's log in dir, reading what it has.
+// openChatLog opens conversation id's log in dir, reading what it has and
+// repairing any torn trailing line so future appends stay valid JSONL.
 func openChatLog(dir, id, project string) (*chatLog, error) {
 	l := &chatLog{id: id, project: project, seen: map[string]bool{}}
 	if dir == "" || !validSession.MatchString(id) {
@@ -69,6 +74,23 @@ func openChatLog(dir, id, project string) (*chatLog, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		lastNL := bytes.LastIndexByte(b, '\n')
+		tail := b[lastNL+1:]
+		if json.Valid(tail) {
+			if err := l.append([]byte{'\n'}); err != nil {
+				return nil, err
+			}
+			b = append(b, '\n')
+		} else {
+			keep := int64(lastNL + 1)
+			if err := os.Truncate(l.path, keep); err != nil {
+				return nil, err
+			}
+			b = b[:keep]
+		}
+	}
+	now := time.Now()
 	for _, r := range records(b) {
 		if r.UUID != "" {
 			l.seen[r.UUID] = true
@@ -77,10 +99,32 @@ func openChatLog(dir, id, project string) (*chatLog, error) {
 		case r.Type == settledType:
 			l.settle(r.Echo)
 		case r.Echo != "":
-			l.waiting = append(l.waiting, echo{r.UUID, r.text()})
+			at := parseTimestamp(r.Timestamp, now)
+			l.waiting = append(l.waiting, echo{uuid: r.UUID, text: r.text(), at: at})
 		}
 	}
 	return l, nil
+}
+
+func parseTimestamp(s string, fallback time.Time) time.Time {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t
+	}
+	return fallback
+}
+
+// latestWaitingAt returns the newest send timestamp among pending echoes.
+func (l *chatLog) latestWaitingAt() time.Time {
+	var latest time.Time
+	for _, e := range l.waiting {
+		if e.at.After(latest) {
+			latest = e.at
+		}
+	}
+	return latest
 }
 
 // on reports whether there is a log to keep.
@@ -98,10 +142,11 @@ func (l *chatLog) settle(uuid string) {
 // sent writes text down as the user's, just sent, and returns its UUID.
 func (l *chatLog) sent(text string) (string, error) {
 	uuid := newUUID()
-	err := l.write(map[string]any{"type": "user", "uuid": uuid, "makoEcho": uuid,
+	now := time.Now()
+	err := l.writeAt(now, map[string]any{"type": "user", "uuid": uuid, "makoEcho": uuid,
 		"message": map[string]any{"role": "user", "content": text}})
 	if err == nil {
-		l.waiting = append(l.waiting, echo{uuid, text})
+		l.waiting = append(l.waiting, echo{uuid: uuid, text: text, at: now})
 	}
 	return uuid, err
 }
@@ -121,7 +166,11 @@ func (l *chatLog) say(text string) error {
 }
 
 func (l *chatLog) write(rec map[string]any) error {
-	rec["timestamp"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	return l.writeAt(time.Now(), rec)
+}
+
+func (l *chatLog) writeAt(at time.Time, rec map[string]any) error {
+	rec["timestamp"] = at.UTC().Format("2006-01-02T15:04:05.000Z")
 	line, err := l.line(rec)
 	if err != nil {
 		return err
@@ -152,18 +201,24 @@ func (l *chatLog) append(b []byte) error {
 }
 
 // add writes down what is new in conversation, a copy of the cloud
-// session's, and returns how many records that is.
+// session's, and returns how many records that is. In-memory seen/waiting
+// state is updated only after the disk append succeeds.
 func (l *chatLog) add(conversation []record) (int, error) {
 	var out []byte
 	var added []string
+	var settled []string
+	batchSeen := map[string]bool{}
+	matchedEcho := map[string]bool{}
 	for _, r := range conversation {
-		if l.seen[r.UUID] {
+		if l.seen[r.UUID] || batchSeen[r.UUID] {
 			continue
 		}
+		batchSeen[r.UUID] = true
 		rec := map[string]any{}
 		if r.Type != "assistant" {
-			if e, ok := l.echoOf(r.text()); ok {
-				l.settle(e)
+			if e, ok := l.echoOfUnmatched(r.text(), matchedEcho); ok {
+				matchedEcho[e] = true
+				settled = append(settled, e)
 				rec["type"], rec["uuid"], rec["makoEcho"] = settledType, r.UUID, e
 			}
 		}
@@ -186,16 +241,23 @@ func (l *chatLog) add(conversation []record) (int, error) {
 	if err := l.append(out); err != nil {
 		return 0, err
 	}
+	for _, e := range settled {
+		l.settle(e)
+	}
 	for _, uuid := range added {
 		l.seen[uuid] = true
 	}
 	return len(added), nil
 }
 
-// echoOf is the message waiting that text is the copy of.
-func (l *chatLog) echoOf(text string) (string, bool) {
+// echoOfUnmatched is the first message waiting (not already matched in this
+// batch) that text is the copy of.
+func (l *chatLog) echoOfUnmatched(text string, matched map[string]bool) (string, bool) {
 	text = strings.TrimSpace(withoutContext(text))
 	for _, e := range l.waiting {
+		if matched[e.uuid] {
+			continue
+		}
 		if strings.TrimSpace(e.text) == text {
 			return e.uuid, true
 		}
@@ -263,6 +325,39 @@ const (
 	interrupted = "[Request interrupted by user"
 )
 
+// isPlaceholderToolResult reports whether a user record carries Claude Code's
+// synthetic tool_result stand-in for an in-flight tool call.
+func isPlaceholderToolResult(content json.RawMessage) bool {
+	var blocks []struct {
+		Type    string          `json:"type"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Type != "tool_result" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(b.Content, &s) == nil && strings.HasPrefix(s, notInCopy) {
+			return true
+		}
+		var inner []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b.Content, &inner) == nil {
+			for _, part := range inner {
+				if part.Type == "text" && strings.HasPrefix(part.Text, notInCopy) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // conversationOf is the cloud session's own messages in a copy of it.
 func conversationOf(copied []record) []record {
 	for i := len(copied) - 1; i >= 0; i-- {
@@ -275,7 +370,7 @@ func conversationOf(copied []record) []record {
 	for _, r := range copied {
 		switch {
 		case r.UUID == "" || r.Meta || r.Sidechain:
-		case r.Type == "user" && !bytes.Contains(r.Message.Content, []byte(notInCopy)),
+		case r.Type == "user" && !isPlaceholderToolResult(r.Message.Content),
 			r.Type == "assistant" && !(r.Message.Model == synthetic && bytes.Contains(r.Message.Content, []byte(noReply))),
 			r.Type == "attachment" && r.Attachment.Type == "queued_command":
 			out = append(out, r)

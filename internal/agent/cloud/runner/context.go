@@ -1,8 +1,11 @@
 package runner
 
 import (
+	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,23 +13,35 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	// maxContext bounds what the first message carries of the user's own.
 	// The message is one argument of claude's, which Linux ends at 128 KiB.
 	maxContext = 72 << 10
+	// maxArgBytes keeps the full "--cloud=<msg>" argument safely under Linux's
+	// 128 KiB MAX_ARG_STRLEN single-argument limit.
+	maxArgBytes = 120 << 10
+	// maxOmittedBytes caps the omitted-files note so a long list of paths
+	// cannot push the first message past maxArgBytes.
+	maxOmittedBytes = 512
 	// maxImports is how deep a CLAUDE.md's imports are followed, as Claude
 	// Code does.
 	maxImports = 5
 )
+
+var errFirstMessageTooLong = errors.New("first message is too long for claude --cloud")
 
 // userContext is what a local Claude Code session reads of the user's own,
 // and a cloud session, started from a clone, does not have.
 type userContext struct {
 	text    string
 	files   int      // the files text holds
+	names   []string // display paths of the files text holds
 	omitted []string // the files left out, as they did not fit
+	docs    []doc    // ordered blocks used to build text (may be trimmed for large tasks)
+	home    string
 }
 
 // doc is one of the files.
@@ -36,37 +51,58 @@ type doc struct {
 
 // collectContext reads the instructions and memory a session in project
 // would have here: the user's CLAUDE.md with what it imports, the project's
-// CLAUDE.local.md, and the memory kept for the project. The repository's own
-// CLAUDE.md is in the clone already.
+// CLAUDE.local.md (when untracked), and the memory kept for the project. The
+// repository's own CLAUDE.md is in the clone already.
+//
+// Imports are resolved through symlinks and confined to their owning root
+// (configDir for user/memory files, project for CLAUDE.local.md), skipping
+// non-regular files, binary/non-UTF-8 files, and reads larger than maxContext.
 //
 // Memory is an index, MEMORY.md, whose files Claude reads when it needs one.
 // It can't from the cloud, so they go along, the project's before others'
 // and the smallest first, while they fit.
 func collectContext(configDir, home, project string) userContext {
 	var docs []doc
+	var tooBig []string
 	seen := map[string]bool{}
-	var add func(path string, depth int)
-	add = func(path string, depth int) {
-		path = filepath.Clean(path)
-		if depth > maxImports || seen[path] {
+	configRoots := resolveRoots(configDir)
+	projectAllow := resolveRoots(project)
+
+	var add func(path string, depth int, roots []string)
+	add = func(path string, depth int, roots []string) {
+		if depth > maxImports {
 			return
 		}
-		seen[path] = true
-		b, err := os.ReadFile(path)
-		if err != nil || strings.TrimSpace(string(b)) == "" {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
 			return
 		}
-		docs = append(docs, doc{path, strings.TrimSpace(string(b))})
-		for _, imported := range imports(string(b)) {
-			add(resolveImport(imported, filepath.Dir(path), home), depth+1)
+		real = filepath.Clean(real)
+		if seen[real] || !withinAnyRoot(real, roots) {
+			return
+		}
+		seen[real] = true
+		text, ok, big := readTextFile(real, maxContext)
+		if big {
+			tooBig = append(tooBig, tilde(real, home))
+			return
+		}
+		if !ok {
+			return
+		}
+		docs = append(docs, doc{real, text})
+		for _, imported := range imports(text) {
+			add(resolveImport(imported, filepath.Dir(real), home), depth+1, roots)
 		}
 	}
-	add(filepath.Join(configDir, "CLAUDE.md"), 0)
-	add(filepath.Join(project, "CLAUDE.local.md"), 0)
+	add(filepath.Join(configDir, "CLAUDE.md"), 0, configRoots)
+	if project != "" && !isGitTracked(project, "CLAUDE.local.md") {
+		add(filepath.Join(project, "CLAUDE.local.md"), 0, projectAllow)
+	}
 	var memory []string
 	for _, root := range projectRoots(project) {
 		dir := filepath.Join(configDir, "projects", projectSlug(root), "memory")
-		add(filepath.Join(dir, "MEMORY.md"), 0)
+		add(filepath.Join(dir, "MEMORY.md"), 0, configRoots)
 		memory = append(memory, dir)
 	}
 	for _, d := range docs {
@@ -75,27 +111,43 @@ func collectContext(configDir, home, project string) userContext {
 		}
 	}
 
-	var out userContext
+	out := userContext{home: home, omitted: tooBig}
 	var b strings.Builder
 	put := func(d doc) {
-		block := fmt.Sprintf("<file path=%q>\n%s\n</file>\n", tilde(d.path, home), d.text)
+		block := formatFileBlock(d, home)
 		if b.Len()+len(block) > maxContext {
 			out.omitted = append(out.omitted, tilde(d.path, home))
 			return
 		}
 		b.WriteString(block)
 		out.files++
+		out.names = append(out.names, tilde(d.path, home))
+		out.docs = append(out.docs, d)
 	}
 	for _, d := range docs {
 		put(d)
 	}
 	for _, dir := range memory {
+		dirRoots := resolveRoots(dir)
 		var notes []doc
 		paths, _ := filepath.Glob(filepath.Join(escapeGlob(dir), "*.md"))
 		for _, path := range paths {
-			if text, err := os.ReadFile(path); err == nil && !seen[path] && len(text) > 0 {
-				seen[path] = true
-				notes = append(notes, doc{path, strings.TrimSpace(string(text))})
+			real, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				continue
+			}
+			real = filepath.Clean(real)
+			if seen[real] || !withinAnyRoot(real, dirRoots) {
+				continue
+			}
+			seen[real] = true
+			text, ok, big := readTextFile(real, maxContext)
+			if big {
+				out.omitted = append(out.omitted, tilde(real, home))
+				continue
+			}
+			if ok {
+				notes = append(notes, doc{real, text})
 			}
 		}
 		slices.SortStableFunc(notes, func(a, b doc) int { return cmp.Compare(len(a.text), len(b.text)) })
@@ -107,6 +159,89 @@ func collectContext(configDir, home, project string) userContext {
 	return out
 }
 
+func formatFileBlock(d doc, home string) string {
+	// Escape any closing wrapper tag inside file content so withoutContext can
+	// always split cleanly at the first closing tag.
+	safe := strings.ReplaceAll(d.text, contextEnd, "<\\/user_context>")
+	return fmt.Sprintf("<file path=%q>\n%s\n</file>\n", tilde(d.path, home), safe)
+}
+
+func resolveRoots(dirs ...string) []string {
+	var out []string
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			out = append(out, filepath.Clean(real))
+		} else {
+			out = append(out, filepath.Clean(d))
+		}
+	}
+	return out
+}
+
+func withinAnyRoot(path string, roots []string) bool {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			continue
+		}
+		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+			return true
+		}
+	}
+	return false
+}
+
+// readTextFile reads up to maxBytes of a regular UTF-8 text file without NUL
+// bytes. When a valid text file exceeds maxBytes, tooBig is true.
+func readTextFile(path string, maxBytes int) (text string, ok bool, tooBig bool) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return "", false, false
+	}
+	if bytes.IndexByte(b, 0) >= 0 {
+		return "", false, false
+	}
+	if len(b) > maxBytes {
+		// Check prefix up to last rune boundary for valid UTF-8 so binary files
+		// aren't misreported as omitted text files.
+		check := b[:maxBytes]
+		for len(check) > 0 && !utf8.Valid(check) && len(b[:maxBytes])-len(check) < utf8.UTFMax {
+			check = check[:len(check)-1]
+		}
+		if !utf8.Valid(check) {
+			return "", false, false
+		}
+		return "", false, true
+	}
+	if !utf8.Valid(b) {
+		return "", false, false
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", false, false
+	}
+	return s, true, false
+}
+
+// isGitTracked reports whether relPath is tracked in project's git index.
+func isGitTracked(project, relPath string) bool {
+	cmd := exec.Command("git", "-C", project, "ls-files", "--error-unmatch", "--", relPath)
+	cmd.Env = cleanGitEnv()
+	return cmd.Run() == nil
+}
+
 const contextStart, contextEnd = "<user_context>", "</user_context>"
 
 // withoutContext is a first message's task alone.
@@ -114,28 +249,95 @@ func withoutContext(text string) string {
 	if !strings.HasPrefix(text, contextStart) {
 		return text
 	}
-	// The last end, as the files may name it.
-	if i := strings.LastIndex(text, contextEnd+"\n\n"); i >= 0 {
+	// File content escapes contextEnd, so the first closing marker always
+	// ends the wrapper even when the user's task quotes it.
+	if i := strings.Index(text, contextEnd+"\n\n"); i >= 0 {
 		return text[i+len(contextEnd)+2:]
 	}
 	return text
 }
 
+const contextHeader = contextStart + "\n" +
+	"These are the user's own instructions and memory, copied from their computer, where they started this session. Follow them as you would your CLAUDE.md. This session runs in the cloud, so folders, apps and tools they name on that computer are not here.\n"
+
 // message is a cloud session's first message: task, after what it needs to
-// know of the user.
+// know of the user. It shrinks optional context when task is large so the
+// combined "--cloud=<msg>" argument stays within maxArgBytes.
 func (c userContext) message(task string) string {
-	if c.files == 0 {
-		return task
+	msg, _ := c.buildMessage(task)
+	return msg
+}
+
+func (c userContext) buildMessage(task string) (string, error) {
+	const prefixLen = len("--cloud=")
+	if prefixLen+len(task) > maxArgBytes {
+		return "", errFirstMessageTooLong
 	}
+	if c.files == 0 && len(c.docs) == 0 {
+		return task, nil
+	}
+	docs := c.docs
+	omitted := slices.Clone(c.omitted)
+	render := func(body string, om []string) string {
+		var b strings.Builder
+		b.WriteString(contextHeader)
+		b.WriteString(body)
+		if note := formatOmitted(om); note != "" {
+			b.WriteString(note)
+		}
+		b.WriteString(contextEnd + "\n\n")
+		b.WriteString(task)
+		return b.String()
+	}
+	if len(docs) == 0 {
+		// Constructed directly in tests via userContext{text: ..., files: N}.
+		msg := render(c.text, omitted)
+		if prefixLen+len(msg) <= maxArgBytes {
+			return msg, nil
+		}
+		return task, nil
+	}
+	for len(docs) > 0 {
+		var body strings.Builder
+		for _, d := range docs {
+			body.WriteString(formatFileBlock(d, c.home))
+		}
+		msg := render(body.String(), omitted)
+		if prefixLen+len(msg) <= maxArgBytes {
+			return msg, nil
+		}
+		dropped := docs[len(docs)-1]
+		docs = docs[:len(docs)-1]
+		omitted = append(omitted, tilde(dropped.path, c.home))
+	}
+	return task, nil
+}
+
+func formatOmitted(omitted []string) string {
+	if len(omitted) == 0 {
+		return ""
+	}
+	const lead = "Left out, as they did not fit (ask the user if you need one): "
 	var b strings.Builder
-	b.WriteString(contextStart + "\n")
-	b.WriteString("These are the user's own instructions and memory, copied from their computer, where they started this session. Follow them as you would your CLAUDE.md. This session runs in the cloud, so folders, apps and tools they name on that computer are not here.\n")
-	b.WriteString(c.text)
-	if len(c.omitted) > 0 {
-		fmt.Fprintf(&b, "Left out, as they did not fit (ask the user if you need one): %s\n", strings.Join(c.omitted, ", "))
+	b.WriteString(lead)
+	for i, name := range omitted {
+		sep := ""
+		if i > 0 {
+			sep = ", "
+		}
+		more := fmt.Sprintf(", and %d more", len(omitted)-i)
+		if i > 0 && b.Len()+len(sep)+len(name)+len(more)+1 > maxOmittedBytes {
+			b.WriteString(more)
+			break
+		}
+		if i == 0 && len(lead)+len(name)+1 > maxOmittedBytes {
+			fmt.Fprintf(&b, "%d files", len(omitted))
+			break
+		}
+		b.WriteString(sep)
+		b.WriteString(name)
 	}
-	b.WriteString(contextEnd + "\n\n")
-	b.WriteString(task)
+	b.WriteByte('\n')
 	return b.String()
 }
 
@@ -169,7 +371,9 @@ func resolveImport(path, dir, home string) string {
 // its own, and that of the repository it is in, which worktrees share.
 func projectRoots(project string) []string {
 	roots := []string{project}
-	out, err := exec.Command("git", "-C", project, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	cmd := exec.Command("git", "-C", project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	cmd.Env = cleanGitEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return roots
 	}
@@ -197,8 +401,35 @@ func escapeGlob(dir string) string {
 }
 
 func tilde(path, home string) string {
-	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok && home != "" {
+	if home == "" {
+		return path
+	}
+	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
 		return "~/" + filepath.ToSlash(rest)
 	}
+	if realHome, err := filepath.EvalSymlinks(home); err == nil && realHome != home {
+		if rest, ok := strings.CutPrefix(path, realHome+string(filepath.Separator)); ok {
+			return "~/" + filepath.ToSlash(rest)
+		}
+	}
 	return path
+}
+
+// cleanGitEnv returns os.Environ() without Git repository-override variables
+// that could redirect git or claude subprocesses to an unrelated repository,
+// with extra key=value pairs appended.
+func cleanGitEnv(extra ...string) []string {
+	env := make([]string, 0, len(os.Environ())+len(extra))
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_SUPER_PREFIX",
+			"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, extra...)
 }
