@@ -145,6 +145,7 @@ func setup(m *model) {
 	for _, w := range []*fileWriter{m.prefsWriter, &m.ws.writer, m.web.writer, &m.launches.writer, m.titleCache.writer} {
 		m.tellUnread(w)
 	}
+	signal.Watch(m.Spaces, func(spaceList) { m.suspendGonePages() })
 	m.syncBrowserExtensions(false)
 	m.syncClientActionsState()
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {

@@ -39,6 +39,8 @@ import (
 //     called on window close/hide — ggui's webHost detaches and hides the
 //     native view until reparented back into the main window.
 //   - Only permanent tab closure (closeWebTab) or app shutdown calls Ctrl.Close().
+//   - The pages of a space that is gone are suspended, and come back with it
+//     (suspendGonePages).
 //   - Browser tabs are NEVER written to WorkspaceState.Layouts CRDT. Normal user
 //     tabs are persisted locally in $MAKO_HOME/browser-tabs.json with userinfo
 //     and sensitive query/fragment parameters stripped; agent-verify and
@@ -190,10 +192,12 @@ type webManager struct {
 	mesh atomic.Pointer[meshView]
 
 	// path is browser-tabs.json, "" until its tabs were restored, as writing
-	// before would lose them, and unopened those of it that did not open,
-	// written back as they were.
+	// before would lose them. unopened are those of it that did not open,
+	// written back as they were, and deleted the spaces deleted here, whose
+	// tabs are not written.
 	path     string
 	unopened []persistedBrowserTab
+	deleted  map[string]bool
 
 	writer *fileWriter
 	now    func() time.Time // optional clock override for tests
@@ -222,6 +226,7 @@ func newWebManager() *webManager {
 		panelTabs: make(map[string]*webTab),
 		blockTabs: make(map[string]*webTab),
 		embeds:    ggui.State(map[string][]string{}),
+		deleted:   make(map[string]bool),
 		writer:    &fileWriter{what: "browser tabs"},
 	}
 }
@@ -1002,6 +1007,63 @@ func (m *model) closeWebTabIn(sw *spaceWindowState, key, id string) {
 	}
 }
 
+// suspendGonePages stops the pages in the layouts of spaces that are gone,
+// deleted here or on another node: nothing shows them, and their scripts,
+// connections and sound would go on. A space that comes back, as an undo
+// brings it, has them again, loaded anew.
+func (m *model) suspendGonePages() {
+	set := m.spacesNow()
+	type page struct {
+		key string
+		wt  *webTab
+	}
+	var gone []page
+	collect := func(key string, root *layoutNode) {
+		if !set.lacks(key) {
+			return
+		}
+		for _, g := range root.groups() {
+			for _, id := range g.Tabs {
+				if wt := m.layout.webTab(id); wt != nil {
+					gone = append(gone, page{key, wt})
+				}
+			}
+		}
+	}
+	collect(m.ws.layoutKey, m.layout.peekTree())
+	for key, root := range m.ws.layouts {
+		collect(key, root)
+	}
+	for _, p := range gone {
+		// A page and the popup it opened hold on to each other, and cannot
+		// be suspended: they close.
+		if !p.wt.Ctrl.Suspend() {
+			m.closeWebTabIn(nil, p.key, p.wt.ID)
+		}
+	}
+}
+
+// keepPagesOf has browser-tabs.json hold the pages of space, or, as it is
+// deleted here, not.
+func (m *model) keepPagesOf(space string, keep bool) {
+	if keep {
+		delete(m.web.deleted, space)
+	} else {
+		m.web.deleted[space] = true
+	}
+	for _, wt := range m.layout.webTabs {
+		if keySpace(m.webTabLayout(wt)) == space {
+			m.saveBrowserTabs()
+			return
+		}
+	}
+}
+
+// webTabLayout is the key of the layout wt is in.
+func (m *model) webTabLayout(wt *webTab) string {
+	return cmp.Or(m.findLayoutOfTab(wt.ID), wt.Info.LayoutKey)
+}
+
 // closeAllWebTabs tears down every live logical browser tab on app shutdown.
 func (m *model) closeAllWebTabs() {
 	if m == nil {
@@ -1126,11 +1188,15 @@ type persistedBrowserState struct {
 
 func (m *model) buildPersistedBrowserState() persistedBrowserState {
 	tabs := slices.Clone(m.web.unopened)
+	set := m.spacesNow()
 	for _, wt := range m.layout.webTabs {
 		if wt == nil || wt.Info.Kind != webTabNormal {
 			continue // never persist agent-verify or artifact tabs
 		}
-		key := cmp.Or(m.findLayoutOfTab(wt.ID), wt.Info.LayoutKey)
+		key := m.webTabLayout(wt)
+		if m.web.deleted[keySpace(key)] && set.lacks(key) {
+			continue
+		}
 		rawURL := wt.Info.RawURL
 		if wt.Ctrl != nil {
 			if cur := signal.Peek(wt.Ctrl.URL()); cur != "" {

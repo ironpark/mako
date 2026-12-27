@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -174,4 +175,66 @@ func requestThrough(ctx context.Context, srv *webproxy.Server, rawURL string) er
 		return err
 	}
 	return res.Body.Close()
+}
+
+// The pages of a space deleted stop, whether it was shown or not, and are not
+// written down; an undo has them back. Those of a space another node deleted
+// stop too, and stay in the file.
+func TestPagesOfASpaceDeletedStop(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shown=%v", shown), func(t *testing.T) {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			m, p := startedWindow(t)
+			firstPoll(m)
+			m.updateSpaces(func([]space) []space { return []space{{ID: "one", Name: "one"}, {ID: "two", Name: "two"}} })
+			p.Frame()
+			m.setSpace(2)
+			p.Frame()
+			id := m.openWebTab(webTabOptions{URL: "http://localhost:3000/", OriginNode: "local"})
+			popup := ggui.NewWebViewController(ggui.WebViewConfig{})
+			popup.SetHasOpener(true)
+			m.adoptWebPopup(m.layout.webTab(id), popup, "https://login.example.com/")
+			if !shown {
+				m.setSpace(1)
+			}
+			p.Frame()
+			page := m.layout.webTab(id).Ctrl
+			if page.Suspended() || popup.Closed() {
+				t.Fatal("the pages stopped before the space was deleted")
+			}
+
+			undo := m.deleteSpace(1)
+			p.Frame()
+			if !page.Suspended() || page.Closed() || !popup.Closed() {
+				t.Fatalf("page suspended %v, closed %v; popup closed %v", page.Suspended(), page.Closed(), popup.Closed())
+			}
+			m.saveBrowserTabsSync()
+			if got := savedBrowserTabs(t); len(got) != 0 {
+				t.Fatalf("saved of the space deleted: %q", tabURLs(got))
+			}
+
+			undo()
+			p.Frame()
+			m.saveBrowserTabsSync()
+			if got := savedBrowserTabs(t); len(got) != 1 || !strings.HasPrefix(got[0].LayoutKey, "two|") || m.findLayoutOfTab(id) == "" {
+				t.Fatalf("after the undo: saved %+v, the tab in %q", got, m.findLayoutOfTab(id))
+			}
+
+			m.updateSpaces(func(spaces []space) []space { return spaces[:1] }) // as a sync takes it
+			p.Frame()
+			m.saveBrowserTabsSync()
+			if got := savedBrowserTabs(t); !page.Suspended() || len(got) != 1 {
+				t.Fatalf("deleted on another node: suspended %v, saved %q", page.Suspended(), tabURLs(got))
+			}
+			again, _ := startedWindow(t)
+			for id := range again.layout.webTabs {
+				if key := again.findLayoutOfTab(id); key != again.ws.layoutKey {
+					t.Fatalf("a page of a space gone is back in %q, with %q shown", key, again.ws.layoutKey)
+				}
+			}
+			if len(again.layout.webTabs) != 1 {
+				t.Fatalf("%d pages are back", len(again.layout.webTabs))
+			}
+		})
+	}
 }

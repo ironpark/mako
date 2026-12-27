@@ -607,6 +607,7 @@ func (m *model) deleteSpace(i int) (undo func()) {
 	}
 	gone := before[i]
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
+	m.keepPagesOf(gone.ID, false)
 	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() bool {
 		if spaceIndex(signal.Peek(m.Spaces).Spaces, gone.ID) >= 0 {
 			return false
@@ -624,6 +625,7 @@ func (m *model) deleteSpace(i int) (undo func()) {
 				return slices.Insert(spaces, min(i, len(spaces)), sp)
 			})
 		})
+		m.keepPagesOf(gone.ID, true)
 		return true
 	})
 }
