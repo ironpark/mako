@@ -1200,14 +1200,10 @@ func (b *Bridge) runBackgroundRefresh(s *session.Session, worker uint64) {
 				started = now
 				b.bgStarted[row.ProcessID] = started
 			}
-			cmd := row.Command
-			if len(cmd) > codexBGCommandMaxLen {
-				cmd = cmd[:codexBGCommandMaxLen]
-			}
 			tasks = append(tasks, &protocol.BackgroundTask{
 				Id:      row.ProcessID,
 				CallId:  row.ItemID,
-				Command: cmd,
+				Command: bridgehost.TruncateUTF8(row.Command, codexBGCommandMaxLen),
 				Running: true,
 				Started: started,
 			})

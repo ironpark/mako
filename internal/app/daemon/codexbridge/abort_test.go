@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -748,5 +750,36 @@ func testPromptAfterInterrupt(t *testing.T, event json.RawMessage) {
 		default:
 			t.Fatalf("missing %q", want)
 		}
+	}
+}
+
+// A command cut inside a character fails the whole of every message with the
+// session in it, the node's state to its peers among them.
+func TestLongBackgroundCommandKeepsTheSessionSendable(t *testing.T) {
+	command := strings.Repeat("가", codexBGCommandMaxLen)
+	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, _ json.RawMessage, reply func(any)) {
+		reply(map[string]any{"id": id, "result": map[string]any{"data": []map[string]any{{"processId": "p", "command": command}}}})
+	})
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.StartHeadless(session.Spec{ID: "codex-long-command", NodeID: "test-node", Agent: "codex", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetConversation("th", "")
+	b := NewBridge(t.Context(), s.ID(), client, nil, nil, nil)
+	b.SetThread("th", true)
+	newTestManager().Attach(s, b)
+	defer b.Close()
+	waitFor(t, "background command not reported", func() bool { return len(s.Info().GetTasks()) == 1 })
+	info := s.Info()
+	if _, err := proto.Marshal(&protocol.NodeState{Sessions: []*protocol.SessionInfo{info}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := info.GetTasks()[0].GetCommand(); !strings.HasPrefix(command, got) || len(got) < codexBGCommandMaxLen-2 {
+		t.Fatalf("command of %d bytes", len(got))
 	}
 }
