@@ -412,7 +412,8 @@ func downloadFile(ctx context.Context, c *client.Client, node, from, to string, 
 			os.Remove(to)
 		}
 	}()
-	return readPieces(ctx, c, node, from, func(_ int64, p []byte) error {
+	return readPieces(ctx, c, node, from, func(_ int64, piece *protocol.File) error {
+		p := piece.GetData()
 		if _, err := f.Write(p); err != nil {
 			return err
 		}
@@ -422,8 +423,9 @@ func downloadFile(ctx context.Context, c *client.Client, node, from, to string, 
 }
 
 // readPieces reads the file at from on node a piece at a time, handing
-// each to got with where in the file it goes, until its end.
-func readPieces(ctx context.Context, c *client.Client, node, from string, got func(off int64, p []byte) error) error {
+// each to got with where in the file it goes, until its end. An empty file
+// is one empty piece, so got always hears of the file.
+func readPieces(ctx context.Context, c *client.Client, node, from string, got func(off int64, piece *protocol.File) error) error {
 	for off := int64(0); ; {
 		piece, err := c.ReadFile(ctx, &protocol.ReadFile{NodeId: node, Path: from, Offset: off, Raw: true, Max: stageChunk})
 		if err != nil {
@@ -433,9 +435,11 @@ func readPieces(ctx context.Context, c *client.Client, node, from string, got fu
 			if piece.GetTruncated() {
 				return io.ErrUnexpectedEOF
 			}
-			return nil
+			if off > 0 {
+				return nil
+			}
 		}
-		if err := got(off, piece.GetData()); err != nil {
+		if err := got(off, piece); err != nil {
 			return err
 		}
 		off += int64(len(piece.GetData()))

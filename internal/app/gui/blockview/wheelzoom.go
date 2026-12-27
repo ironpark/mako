@@ -1,6 +1,10 @@
 package blockview
 
-import "github.com/ironpark/ggui"
+import (
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
+)
 
 // WheelZoomKey carries the WheelZoom of the window a block is in.
 var WheelZoomKey = ggui.NewEnvKey[*WheelZoom]("wheel zoom")
@@ -35,4 +39,31 @@ func noteWheelZoom(env ggui.Env, ev ggui.PointerEvent, state any, zooms bool) {
 	default:
 		w.zooms = zooms
 	}
+}
+
+// ZoomsOnWheel is child, which zooms on the wheel while the pointer is over
+// it. state tells it from the window's other blocks, and outlives it.
+func ZoomsOnWheel(state any, child ggui.Widget) ggui.Widget {
+	return surface.Widget(&wheelZoomer{state: state, child: child})
+}
+
+type wheelZoomer struct {
+	state any
+	child ggui.Widget
+	env   ggui.Env
+}
+
+func (z *wheelZoomer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	z.env = env
+	return ggui.MeasureWidget(z.child, c, env)
+}
+
+func (z *wheelZoomer) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.HitPointer(r, z)
+	dst.Paint(z.child, r)
+}
+
+func (z *wheelZoomer) HandlePointer(ev ggui.PointerEvent) bool {
+	noteWheelZoom(z.env, ev, z.state, true)
+	return ev.Kind == ggui.PointerMove
 }

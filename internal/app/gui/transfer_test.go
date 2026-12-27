@@ -443,8 +443,8 @@ func TestReadPiecesRejectsEmptyTruncatedPiece(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []byte
-	err = readPieces(ctx, c, "", "/tmp/big.bin", func(_ int64, p []byte) error {
-		got = append(got, p...)
+	err = readPieces(ctx, c, "", "/tmp/big.bin", func(_ int64, piece *protocol.File) error {
+		got = append(got, piece.GetData()...)
 		return nil
 	})
 	if err != io.ErrUnexpectedEOF {

@@ -180,7 +180,8 @@ func copyAcross(ctx context.Context, c *client.Client, fromNode, from string, e 
 		if mode != 0 {
 			mode |= 0o200 // for the pieces after the first to be written
 		}
-		return nil, readPieces(ctx, c, fromNode, from, func(off int64, p []byte) error {
+		return nil, readPieces(ctx, c, fromNode, from, func(off int64, piece *protocol.File) error {
+			p := piece.GetData()
 			_, err := c.WriteFile(ctx, &protocol.WriteFile{NodeId: toNode, Path: to, Data: p, Offset: off, Mode: mode})
 			return err
 		})

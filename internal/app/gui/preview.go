@@ -657,6 +657,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			if dirs := os.Getenv("MAKO_PREVIEW_TABS"); dirs != "" {
 				steps = tabsPreview(m, func() *ggui.Probe { return p }, filepath.SplitList(dirs), do, until, frames, shot)
 			}
+			// MAKO_PREVIEW_PDF names a PDF whose tab is rendered in place of
+			// the rest.
+			if path := os.Getenv("MAKO_PREVIEW_PDF"); path != "" {
+				steps = pdfPreviewSteps(m, path, setTheme("dark"), do, until, frames, shot)
+			}
 			// MAKO_PREVIEW_PICK names a folder the New session dialog's
 			// picker starts in.
 			if dir := os.Getenv("MAKO_PREVIEW_PICK"); dir != "" {
