@@ -170,28 +170,26 @@ func (m *model) applyHomeMigration(migrate bool) {
 }
 
 func (m *model) persistIsolateHome(isolate bool) {
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	signal.Set(m.settings.IsolateHome, isolate)
+	m.editConfig("isolate_home", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.IsolateHome = isolate
 		doc.MarkSection("isolate_home")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		signal.Set(m.settings.HostNote, Tf("Could not save: %v", err))
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	existing := slices.Collect(maps.Keys(signal.Peek(m.settings.AgentCatalogs)))
-	slices.Sort(existing)
-	m.settings.reconcileCatalogs(m.cfg)
-	if m.link != nil && m.link.isLinked() {
-		for _, agentName := range existing {
-			m.loadAgentCatalog(agentName, true)
+	}, func(dst, saved *config.Config) { dst.IsolateHome = saved.IsolateHome }, func(_ config.EditResult, err error) {
+		if err != nil {
+			signal.Set(m.settings.HostNote, Tf("Could not save: %v", err))
+			return
 		}
-	}
-	signal.Set(m.settings.HostNote, T("Saved. Sessions started from now on use it."))
+		existing := slices.Collect(maps.Keys(signal.Peek(m.settings.AgentCatalogs)))
+		slices.Sort(existing)
+		m.settings.reconcileCatalogs(m.cfg)
+		if m.link != nil && m.link.isLinked() {
+			for _, agentName := range existing {
+				m.loadAgentCatalog(agentName, true)
+			}
+		}
+		signal.Set(m.settings.HostNote, T("Saved. Sessions started from now on use it."))
+	})
 }
 
 func homeMigrateDialog(m *model) ggui.Widget {

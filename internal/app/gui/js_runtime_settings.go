@@ -163,20 +163,20 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 			signal.Set(infoMsg, "")
 			return
 		}
-		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		m.editConfig("js_runtime", func(doc *config.Document) (config.MergeReport, error) {
 			next.CacheEpoch = doc.Config.JSRuntime.CacheEpoch
 			doc.Config.JSRuntime = next
 			doc.MarkSection("js_runtime")
 			return config.MergeReport{}, nil
+		}, func(dst, saved *config.Config) { dst.JSRuntime = saved.JSRuntime }, func(_ config.EditResult, err error) {
+			if err != nil {
+				signal.Set(errMsg, err.Error())
+				signal.Set(infoMsg, "")
+				return
+			}
+			signal.Set(errMsg, "")
+			signal.Set(infoMsg, msg)
 		})
-		if err != nil {
-			signal.Set(errMsg, err.Error())
-			signal.Set(infoMsg, "")
-			return
-		}
-		m.applyImmediateSave(res)
-		signal.Set(errMsg, "")
-		signal.Set(infoMsg, msg)
 	}
 
 	apply := func(ggui.UI) {

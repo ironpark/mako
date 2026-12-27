@@ -2522,7 +2522,6 @@ var catalogKo = gguii18n.Catalog{
 		"32,000 tokens (extended)": "32,000 토큰 (확장)",
 		"64,000 tokens (large)":    "64,000 토큰 (대용량)",
 		"%d tokens":                "%d 토큰",
-		"Could not save settings":  "설정을 저장하지 못했습니다",
 
 		// Revision 61: in-place resume of exited sessions
 		"Session exited":           "세션이 종료되었습니다",

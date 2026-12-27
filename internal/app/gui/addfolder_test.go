@@ -217,6 +217,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	signal.Set(m.settings.SSH.Host, "gpu.local")
 	signal.Set(m.settings.SSH.DefaultDir, "/srv/ml")
 	m.submitSSHHost()
+	m.persist.sync()
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
@@ -662,6 +663,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 
 	// 2. Inline Connect -> host re-enabled and linking: label refreshes, Browse… still disabled.
 	m.setSSHHostDisabled("gpu1", false)
+	m.persist.sync()
 	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh", Link: protocol.LinkLinking},
@@ -938,6 +940,7 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	signal.Set(m.settings.SSH.Host, "new.local")
 	signal.Set(m.settings.SSH.DefaultDir, "/srv/new")
 	m.submitSSHHost()
+	m.persist.sync()
 	spaceProbe.Frame()
 	mainProbe.Frame()
 

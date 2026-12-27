@@ -226,7 +226,12 @@ func mergedStructFields[T any](draft, base, disk T) T {
 	return draft
 }
 
+// saveHostMerged checks the drafts and has the persister merge what they
+// changed into config.json; hostSaved follows.
 func (m *model) saveHostMerged() {
+	if m.settings.saving {
+		return // the save under way takes the page as it was; another follows it
+	}
 	baseCfg := m.settings.base().Clone()
 	read := draftFrom(baseCfg)
 	rawPage := signal.Peek(m.settings.Host)
@@ -288,7 +293,10 @@ func (m *model) saveHostMerged() {
 		}
 	}
 
-	res, err := config.Edit(config.EditOptions{Fallback: baseCfg, Base: baseCfg}, func(doc *config.Document) (config.MergeReport, error) {
+	// The persister's goroutine reads what was taken off the page above,
+	// never the page.
+	heldOverABreak := m.settings.meshHeldOverABreak(rawPage)
+	edit := func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 
 		if nameEdited {
@@ -325,7 +333,6 @@ func (m *model) saveHostMerged() {
 			diskP2P := doc.Config.P2P
 			leaving := netIDEdited(page, read) && strings.TrimSpace(page.MeshNetID) == ""
 			brokenSinceRead := diskP2P.Mesh.DecodeError() != nil && !sameMeshWritten(diskP2P.Mesh, baseCfg.P2P.Mesh)
-			heldOverABreak := m.settings.meshHeldOverABreak(rawPage)
 			if meshEdited && !leaving && diskP2P.Mesh.DecodeError() != nil && (brokenSinceRead || heldOverABreak) {
 				return rep, &userSaveError{msg: T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again")}
 			}
@@ -382,7 +389,24 @@ func (m *model) saveHostMerged() {
 		}
 
 		return rep, nil
+	}
+	m.settings.saving = true
+	reads := signal.Peek(m.settings.HostSaves)
+	m.persist.do("", func() func() {
+		res, err := config.Edit(config.EditOptions{Fallback: baseCfg, Base: baseCfg}, edit)
+		return func() {
+			m.settings.saving = false
+			asSaved := signal.Peek(m.settings.HostSaves) == reads && signal.Peek(m.settings.Host) == rawPage &&
+				slices.Equal(signal.Peek(m.settings.AgentDraft), agentRows)
+			m.hostSaved(baseCfg, asSaved, res, err)
+		}
 	})
+}
+
+// hostSaved takes in what a save of the drafts, read from baseCfg, wrote, or
+// tells why it did not. asSaved is whether they are as they were then: what
+// was edited or read since is kept, over the file as it is now.
+func (m *model) hostSaved(baseCfg *config.Config, asSaved bool, res config.EditResult, err error) {
 	if err != nil {
 		if uerr, ok := errors.AsType[*userSaveError](err); ok {
 			signal.Set(m.settings.HostNote, uerr.msg)
@@ -398,12 +422,16 @@ func (m *model) saveHostMerged() {
 	}
 	agentsOnly := startupSettingsUnchanged(res.Saved, compareBase)
 
-	nextCfg := m.cfg.Clone()
-	copyReadableFromSaved(nextCfg, res.Saved, res.SectionErrors)
-	*m.cfg = *nextCfg
-	m.settings.commitSaved(m.cfg, res.SectionErrors)
-	m.sessions.setAgents(agentspec.Targets(m.cfg.Agents))
-	m.syncNonFormSignalsFromCfg(m.cfg)
+	if asSaved {
+		nextCfg := m.cfg.Clone()
+		copyReadableFromSaved(nextCfg, res.Saved, res.SectionErrors)
+		*m.cfg = *nextCfg
+		m.settings.commitSaved(m.cfg, res.SectionErrors)
+		m.sessions.setAgents(agentspec.Targets(m.cfg.Agents))
+		m.syncNonFormSignalsFromCfg(m.cfg)
+	} else {
+		m.rebaseFromDisk()
+	}
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
@@ -498,16 +526,6 @@ func (m *model) applyLoadedDocument(doc *config.Document) {
 
 func copyReadableSections(dst *config.Config, doc *config.Document) {
 	copyReadableFromSaved(dst, &doc.Config, doc.SectionErrors())
-}
-
-func (m *model) applyImmediateSave(res config.EditResult) {
-	if res.Saved == nil {
-		return
-	}
-	nextCfg := m.cfg.Clone()
-	copyReadableFromSaved(nextCfg, res.Saved, res.SectionErrors)
-	*m.cfg = *nextCfg
-	m.syncNonFormSignalsFromCfg(m.cfg)
 }
 
 func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {

@@ -356,20 +356,20 @@ func daemonProfiling(m *model) ggui.Widget {
 			return
 		}
 		signal.Set(errMsg, "")
-		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-			doc.Config.PprofAddr = norm
-			doc.MarkSection("pprof_addr")
-			return config.MergeReport{}, nil
-		})
-		if err != nil {
-			signal.Set(errMsg, err.Error())
-			return
-		}
-		m.applyImmediateSave(res)
 		signal.Set(enabled, norm != "")
 		if norm != "" {
 			signal.Set(addr, norm)
 		}
+		m.editConfig("pprof_addr", func(doc *config.Document) (config.MergeReport, error) {
+			doc.Config.PprofAddr = norm
+			doc.MarkSection("pprof_addr")
+			return config.MergeReport{}, nil
+		}, func(dst, saved *config.Config) { dst.PprofAddr = saved.PprofAddr }, func(_ config.EditResult, err error) {
+			if err != nil {
+				signal.Set(errMsg, err.Error())
+				signal.Set(enabled, m.cfg.PprofAddr != "")
+			}
+		})
 	}
 
 	sw := signal.Bind(
