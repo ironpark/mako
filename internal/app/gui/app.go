@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/texmath"
@@ -80,6 +81,8 @@ func Run(cfg *config.Config, addr string) error {
 	}
 	app.Setup(func() {
 		go findEditors()
+		// Before the first build sets it, for the notices setup has.
+		i18n.Set(i18n.Resolve(signal.Peek(m.Prefs).Language))
 		// setup's effects already fetch, and a call that fails at once
 		// hands its result back before start would have set post.
 		m.post = app.Post
@@ -139,6 +142,10 @@ func setup(m *model) {
 	setupWorkspace(m)
 	m.restoreBrowserTabs()
 	m.restoreLaunches()
+	for _, w := range []*fileWriter{m.prefsWriter, &m.ws.writer, m.web.writer, &m.launches.writer, m.titleCache.writer} {
+		m.tellUnread(w)
+	}
+	signal.Watch(m.Spaces, func(spaceList) { m.suspendGonePages() })
 	m.syncBrowserExtensions(false)
 	m.syncClientActionsState()
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {

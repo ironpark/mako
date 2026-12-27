@@ -85,6 +85,7 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	m.settings.SSH.fillFromConfig(signal.Peek(m.settings.SSH.ConfigHosts)[0])
 	signal.Set(m.settings.SSH.DefaultDir, "~/ml")
 	m.submitSSHHost()
+	m.persist.sync()
 
 	if signal.Peek(m.settings.SSH.Open) {
 		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
@@ -171,6 +172,7 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 		t.Fatal("Add host is disabled for a ~/.ssh/config alias as the connection name")
 	}
 	m.submitSSHHost()
+	m.persist.sync()
 	if signal.Peek(m.settings.SSH.Open) {
 		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
 	}
@@ -261,6 +263,7 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	signal.Set(m.settings.SSH.Host, "gpu.local")
 	signal.Set(m.settings.SSH.DefaultDir, "/srv/ml")
 	m.submitSSHHost()
+	m.persist.sync()
 	p.Frame()
 
 	if signal.Peek(m.settings.SSH.Open) || !signal.Peek(m.Proj.AddOpen) {

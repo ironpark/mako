@@ -195,6 +195,7 @@ func TestBrowserTabsLocalPersistenceStripsSecretsAndSkipsRestricted(t *testing.T
 
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
+	m.restoreBrowserTabs()
 
 	normalID := m.openWebTab(webTabOptions{
 		URL:  "https://alice:hunter2@example.com/app?page=3&access_token=secret_tok&api_key=k99#id_token=jwt_val",

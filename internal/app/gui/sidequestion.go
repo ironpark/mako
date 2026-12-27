@@ -252,7 +252,7 @@ func (m *model) openSideQuestion(id string) {
 	state := m.chatState(id)
 	sq := state.side
 	info, _ := m.session(id)
-	sq.loadHistory(info)
+	sq.loadHistory(m, info)
 	signal.Set(state.thread.peer, "") // one panel at the side at a time
 	signal.Set(sq.open, true)
 	signal.Set(sq.asking, true)
@@ -406,7 +406,7 @@ func (m *model) askSideQuestion(id, question string) {
 		m.askOMPBTW(id, info, sq, question)
 		return
 	}
-	sq.loadHistory(info)
+	sq.loadHistory(m, info)
 	sq.gen++
 	gen := sq.gen
 	if sq.cancel != nil {

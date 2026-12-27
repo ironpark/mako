@@ -247,16 +247,15 @@ func configFile(name string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
-// loadPrefs reads gui.json, falling back to the defaults for a missing file
-// or field.
-func loadPrefs() prefs {
+// readPrefs reads gui.json, which w writes, falling back to the defaults for
+// a missing file or field, or for what does not read.
+func readPrefs(w *fileWriter) prefs {
 	p := defaultPrefs()
 	path, err := prefsPath()
 	if err != nil {
 		return p
 	}
-	if body, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(body, &p)
+	if body, _ := w.load(path, &p); body != nil {
 		p = splitCodeFont(p, body)
 	}
 	return p.normalized()

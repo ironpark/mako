@@ -62,6 +62,7 @@ type sshHostAsk struct {
 	onSaved  func(nodeID string)
 	onClose  func()
 	baseHost *config.SSHHost
+	saving   *config.SSHHost // the host of this dialog being written, nil for none
 
 	// showing ends, by leave, as the dialog closes or opens anew, and with
 	// it the test begun in it, whose outcome is not the next's.
@@ -109,6 +110,7 @@ func newSSHHostAsk() *sshHostAsk {
 func (a *sshHostAsk) show(owner string) {
 	a.leave()
 	a.showing, a.leave = context.WithCancel(context.Background())
+	a.saving = nil
 	signal.Set(a.Owner, owner)
 	signal.Set(a.Testing, false)
 	signal.Set(a.TestOK, false)
@@ -477,7 +479,12 @@ func (m *model) submitSSHHost() {
 		signal.Set(a.Err, err.Error())
 		return
 	}
-	editing := signal.Peek(a.EditingID)
+	if a.saving != nil {
+		return // asked twice of one host
+	}
+	saving := &h
+	a.saving = saving
+	editing, dialogBase := signal.Peek(a.EditingID), a.baseHost
 	cfgIDs := map[string]bool{}
 	for _, ch := range m.cfg.SSHHosts {
 		cfgIDs[ch.ID] = true
@@ -490,7 +497,7 @@ func (m *model) submitSSHHost() {
 	}
 
 	var savedNodeID string
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 		diskIDs := map[string]bool{}
@@ -508,8 +515,8 @@ func (m *model) submitSSHHost() {
 			idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == editing })
 			if idx >= 0 {
 				baseHost := hosts[idx]
-				if a.baseHost != nil && a.baseHost.ID == editing {
-					baseHost = *a.baseHost
+				if dialogBase != nil && dialogBase.ID == editing {
+					baseHost = *dialogBase
 				}
 				h.Disabled = baseHost.Disabled
 				merged := config.MergeSSHHostFields(baseHost, h, hosts[idx], &rep)
@@ -519,8 +526,8 @@ func (m *model) submitSSHHost() {
 				hosts[idx] = merged
 				savedNodeID = merged.NodeID()
 			} else {
-				if a.baseHost != nil {
-					h.Disabled = a.baseHost.Disabled
+				if dialogBase != nil {
+					h.Disabled = dialogBase.Disabled
 				}
 				hosts = append(hosts, h)
 				rep.Revived = append(rep.Revived, "ssh_hosts."+h.DisplayName())
@@ -537,28 +544,34 @@ func (m *model) submitSSHHost() {
 		doc.Config.SSHHosts = norm
 		doc.MarkSection("ssh_hosts")
 		return rep, nil
+	}, takeSSHHosts, func(res config.EditResult, err error) {
+		if a.saving != saving || !signal.Peek(a.Open) {
+			// Dismissed during the write, or opened for another host since.
+			if a.saving == saving {
+				a.saving = nil
+			}
+			m.toastConfigEdit(res, err)
+			return
+		}
+		a.saving = nil
+		if err != nil {
+			signal.Set(a.Err, err.Error())
+			return
+		}
+		m.notifyMergeReportToast(res.Report)
+		onSaved := a.onSaved
+		a.onSaved = nil
+		onClose := a.onClose
+		a.onClose = nil
+		a.baseHost = nil
+		signal.Set(a.Open, false)
+		if onSaved != nil {
+			onSaved(savedNodeID)
+		}
+		if onClose != nil {
+			onClose()
+		}
 	})
-	if err != nil {
-		signal.Set(a.Err, err.Error())
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
-	onSaved := a.onSaved
-	a.onSaved = nil
-	onClose := a.onClose
-	a.onClose = nil
-	a.baseHost = nil
-	signal.Set(a.Open, false)
-	if onSaved != nil {
-		onSaved(savedNodeID)
-	}
-	if onClose != nil {
-		onClose()
-	}
 }
 
 func (m *model) setSSHHostDisabled(id string, disabled bool) {
@@ -571,7 +584,7 @@ func (m *model) setSSHHostDisabled(id string, disabled bool) {
 			break
 		}
 	}
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 		idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == id })
@@ -585,18 +598,7 @@ func (m *model) setSSHHostDisabled(id string, disabled bool) {
 		doc.Config.SSHHosts = config.NormalizeSSHHosts(hosts)
 		doc.MarkSection("ssh_hosts")
 		return rep, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
+	}, takeSSHHosts, nil)
 }
 
 func (m *model) removeSSHHost(h config.SSHHost) {
@@ -609,7 +611,7 @@ func (m *model) removeSSHHost(h config.SSHHost) {
 		}
 	}
 	doRemove := func() {
-		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 			var rep config.MergeReport
 			hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 			idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == snapshot.ID })
@@ -623,18 +625,7 @@ func (m *model) removeSSHHost(h config.SSHHost) {
 			doc.Config.SSHHosts = config.NormalizeSSHHosts(hosts)
 			doc.MarkSection("ssh_hosts")
 			return rep, nil
-		})
-		if err != nil {
-			if m.toaster != nil {
-				m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-			}
-			return
-		}
-		m.applyImmediateSave(res)
-		if res.Changed && m.link != nil {
-			m.link.pollNow()
-		}
-		m.notifyMergeReportToast(res.Report)
+		}, takeSSHHosts, nil)
 	}
 	if len(active) == 0 {
 		doRemove()

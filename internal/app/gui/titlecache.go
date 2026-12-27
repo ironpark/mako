@@ -3,7 +3,6 @@ package gui
 import (
 	"encoding/json"
 	"maps"
-	"os"
 	"time"
 )
 
@@ -41,9 +40,7 @@ type titleCache struct {
 func loadTitleCache(now time.Time) *titleCache {
 	c := &titleCache{known: map[string]cachedTitle{}, writer: &fileWriter{what: "titles"}}
 	if path, err := configFile("titles.json"); err == nil {
-		if body, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(body, &c.known)
-		}
+		_, _ = c.writer.load(path, &c.known)
 	}
 	maps.DeleteFunc(c.known, func(_ string, t cachedTitle) bool { return t.Title == "" || now.Sub(t.At) > titleKept })
 	return c

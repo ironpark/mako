@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -135,7 +134,11 @@ func setupWorkspace(m *model) {
 	var f workspaceFile
 	if path, err := configFile("workspace.json"); err == nil {
 		m.ws.path = path
-		if body, err := os.ReadFile(path); err == nil && json.Unmarshal(body, &f) == nil {
+		if _, err := m.ws.writer.load(path, &f); err != nil {
+			// Not what of it was read: the window's edits, of a base read
+			// and layouts that were not, would take those from every node.
+			f = workspaceFile{}
+		} else {
 			m.ws.layouts = keyedLayouts(f.Doc.Layouts)
 			maps.Copy(m.layout.tabNodes, f.Doc.TabNodes)
 			if f.Contexts != nil {
