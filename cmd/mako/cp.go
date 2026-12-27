@@ -15,10 +15,12 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -71,6 +73,7 @@ type cpReport struct {
 type cpOptions struct {
 	chunkSize  int64
 	cwd        string
+	localOS    string                               // runtime.GOOS unless a test gives another
 	afterChunk func(dst string, offset int64) error // test hook for mid-transfer failure injection
 }
 
@@ -186,7 +189,7 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	eng := &cpEngine{
 		c:           c,
 		localNodeID: localID,
-		localOS:     runtime.GOOS,
+		localOS:     cmp.Or(opts.localOS, runtime.GOOS),
 		chunkSize:   chunkSize,
 		cwd:         cwd,
 		preserve:    preserve,
@@ -299,7 +302,12 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+		if err := enc.Encode(report); err != nil {
+			return err
+		}
+	}
+	if eng.left > 0 {
+		return fmt.Errorf("%d not copied: %s cannot hold the names", eng.left, dst.Raw)
 	}
 	return nil
 }
@@ -405,6 +413,7 @@ type cpEngine struct {
 	afterChunk  func(dst string, offset int64) error
 	remoteHome  map[string]string
 	nodeOS      map[string]string
+	left        int // entries left out, as the destination has no such names
 }
 
 func (e *cpEngine) warnSkip(format string, args ...any) {
@@ -413,9 +422,15 @@ func (e *cpEngine) warnSkip(format string, args ...any) {
 	}
 }
 
+// leaveOut says that src is not copied, as dstDir can have nothing of its name.
+func (e *cpEngine) leaveOut(src, dstDir string) {
+	e.left++
+	e.warnSkip("not copied: %q has a name %s cannot hold", src, dstDir)
+}
+
 func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
-	if e != nil && e.nodeOS[nodeID] == "windows" {
-		return true
+	if e != nil && e.nodeOS[nodeID] != "" {
+		return e.nodeOS[nodeID] == "windows"
 	}
 	for _, p := range paths {
 		if isWindowsStylePath(p) {
@@ -425,8 +440,9 @@ func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
 	return false
 }
 
-func (e *cpEngine) isWindowsSource(src cpEndpoint, paths ...string) bool {
-	if !src.Remote {
+// isWindowsSide reports whether ep, a source or the destination, is on Windows.
+func (e *cpEngine) isWindowsSide(ep cpEndpoint, paths ...string) bool {
+	if !ep.Remote {
 		localOS := runtime.GOOS
 		if e != nil && e.localOS != "" {
 			localOS = e.localOS
@@ -434,9 +450,9 @@ func (e *cpEngine) isWindowsSource(src cpEndpoint, paths ...string) bool {
 		return strings.EqualFold(localOS, "windows")
 	}
 	all := make([]string, 0, 2+len(paths))
-	all = append(all, src.ResolvedPath, src.Path)
+	all = append(all, ep.ResolvedPath, ep.Path)
 	all = append(all, paths...)
-	return e.isWindowsRemote(src.NodeID, all...)
+	return e.isWindowsRemote(ep.NodeID, all...)
 }
 
 // sanitizePermForSource masks synthetic Windows permission bits (where Go
@@ -496,7 +512,16 @@ func isWindowsStylePath(p string) bool {
 	return isWindowsDrivePath(p) || isWindowsUNCPath(p) || (strings.Contains(p, `\`) && !strings.HasPrefix(p, "/"))
 }
 
+// isUnixPath reports whether p is an absolute path of a Unix node, where a
+// backslash is a character of a name.
+func isUnixPath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//")
+}
+
 func joinRemotePath(base, rel string) string {
+	if isUnixPath(base) {
+		return path.Join(base, rel)
+	}
 	win := isWindowsStylePath(base)
 	bNorm := strings.ReplaceAll(base, `\`, `/`)
 	rNorm := strings.ReplaceAll(rel, `\`, `/`)
@@ -521,7 +546,10 @@ func joinRemotePath(base, rel string) string {
 
 func splitRemoteParentBase(p string) (parent, base string) {
 	win := isWindowsStylePath(p)
-	norm := strings.ReplaceAll(p, `\`, `/`)
+	norm := p
+	if !isUnixPath(p) {
+		norm = strings.ReplaceAll(p, `\`, `/`)
+	}
 	norm = strings.TrimRight(norm, "/")
 	if norm == "" {
 		return "/", ""
@@ -791,6 +819,9 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 			if base == "" {
 				return cpItemResult{}, fmt.Errorf("cannot determine filename from source %q", src.Raw)
 			}
+			if !e.canHold(dst, dst.ResolvedPath, base) {
+				return cpItemResult{}, fmt.Errorf("%s has a name %s cannot hold", src.Raw, dst.Raw)
+			}
 			targetPath = joinTargetPath(dst.Remote, dst.ResolvedPath, base)
 			target = e.heldBy(dst.NodeID, dstStat.dir)(base)
 		} else if dst.TrailingSlash || multiSrc {
@@ -819,6 +850,9 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	targetDir := dst.ResolvedPath
 	if dstStat.exists && dstStat.isDir {
 		if base := endpointBaseName(src); base != "" {
+			if !e.canHold(dst, dst.ResolvedPath, base) {
+				return cpItemResult{}, fmt.Errorf("%s has a name %s cannot hold", src.Raw, dst.Raw)
+			}
 			targetDir = joinTargetPath(dst.Remote, dst.ResolvedPath, base)
 		}
 	}
@@ -833,11 +867,28 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	return res, nil
 }
 
-// plainEntryName reports whether name is strictly one clean path segment across
-// Unix and Windows (rejecting empty, ".", "..", slashes, colons/drive/ADS forms,
-// and NUL bytes).
+// plainEntryName reports whether name is one path element on every system: a
+// listing with one that is not would have a copy leave its folder.
 func plainEntryName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:\x00")
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
+// windowsDevice matches the names Windows keeps for devices, in any folder and
+// with any extension.
+var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])\s*(\.|$)`)
+
+// canHold reports whether dstDir can have an entry of this name, one path
+// element. Windows takes some for a path, a stream of another file or a device,
+// and drops a dot or space at the end; the protocol's strings are UTF-8.
+func (e *cpEngine) canHold(dst cpEndpoint, dstDir, name string) bool {
+	if dst.Remote && !utf8.ValidString(name) {
+		return false
+	}
+	if !e.isWindowsSide(dst, dstDir) {
+		return true
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || strings.ContainsRune(`<>:"/\|?*`, r) }) &&
+		!strings.HasSuffix(name, ".") && !strings.HasSuffix(name, " ") && !windowsDevice.MatchString(name)
 }
 
 // verifyChildWithinTarget ensures childDst is a strict descendant of dstDir
@@ -907,7 +958,7 @@ func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath 
 }
 
 func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir string, cachedDir *protocol.Dir, perm fs.FileMode, dst cpEndpoint, dstDir string, stats *cpItemResult) error {
-	dirPerm := sanitizePermForSource(e.isWindowsSource(src, srcDir), perm)
+	dirPerm := sanitizePermForSource(e.isWindowsSide(src, srcDir), perm)
 	created, listing, err := e.ensureTargetDir(ctx, dst, dstDir, dirPerm)
 	if err != nil {
 		return err
@@ -931,6 +982,10 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 				return fmt.Errorf("%s lists an entry named %q, which is not a plain file name", srcDir, name)
 			}
 			childSrc := filepath.Join(srcDir, name)
+			if !e.canHold(dst, dstDir, name) {
+				e.leaveOut(childSrc, dstDir)
+				continue
+			}
 			childDst := joinTargetPath(dst.Remote, dstDir, name)
 			if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
 				return err
@@ -986,6 +1041,10 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 			return fmt.Errorf("%s lists an entry named %q, which is not a file name", srcDir, name)
 		}
 		childSrc := joinRemotePath(srcDir, name)
+		if !e.canHold(dst, dstDir, name) {
+			e.leaveOut(childSrc, dstDir)
+			continue
+		}
 		childDst := joinTargetPath(dst.Remote, dstDir, name)
 		if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
 			return err
@@ -1200,7 +1259,7 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if expectedSize >= 0 && total != expectedSize {
 		return 0, fmt.Errorf("size mismatch writing %s: wrote %d bytes, expected %d", dstPath, total, expectedSize)
 	}
-	winSrc := e.isWindowsSource(src, srcPath)
+	winSrc := e.isWindowsSide(src, srcPath)
 	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
 	finalPerm := cmp.Or(cleanSrcPerm, existingDstPerm, fs.FileMode(0o644))
 	if err := f.Sync(); err != nil {
@@ -1300,7 +1359,7 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 	if lastRemoteSz >= 0 && lastRemoteSz != total {
 		return 0, fmt.Errorf("remote staged size mismatch for %s on %s: remote has %d bytes, expected %d", dstPath, short(dstNodeID), lastRemoteSz, total)
 	}
-	winSrc := e.isWindowsSource(src, srcPath)
+	winSrc := e.isWindowsSide(src, srcPath)
 	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
 	finalPerm := cmp.Or(cleanSrcPerm, target.perm, fs.FileMode(0o644))
 	var mtimeNano int64

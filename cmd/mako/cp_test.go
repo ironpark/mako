@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -445,8 +446,7 @@ func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 		"a.txt": true, ".env": true, "..hidden": true, "a b": true,
 		"": false, ".": false, "..": false,
 		"../x": false, "../../.ssh/authorized_keys": false, "a/b": false, "/abs": false,
-		`..\x`: false, `a\b`: false, "a\x00b": false,
-		"C:evil.exe": false, "file.txt:Zone.Identifier": false,
+		`..\x`: true, `a\b`: true, "a\x00b": false, "10:15:00.log": true,
 	} {
 		if got := plainEntryName(name); got != want {
 			t.Errorf("plainEntryName(%q) = %v, want %v", name, got, want)
@@ -464,9 +464,7 @@ func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 
 	for _, badName := range []string{
 		"../victim.txt",
-		`..\victim.txt`,
 		"../../.ssh/authorized_keys",
-		"C:victim.txt",
 		".",
 		"..",
 		"bad\x00name",
@@ -491,6 +489,14 @@ func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected copyDirTree to reject malicious remote entry %q", badName)
 		}
+	}
+	// On Windows these would leave the folder too: they are left out.
+	eng.localOS, eng.stderr = "windows", io.Discard
+	outside := []*protocol.DirEntry{{Name: `..\victim.txt`}, {Name: "C:victim.txt"}, {Name: "victim.txt:stream"}}
+	err := eng.copyDirTree(t.Context(), cpEndpoint{Remote: true, NodeID: "evil-peer", ResolvedPath: "/remote/dir"}, "/remote/dir",
+		&protocol.Dir{Path: "/remote/dir", Entries: outside}, 0o755, cpEndpoint{ResolvedPath: dstDir}, dstDir, new(cpItemResult))
+	if err != nil || eng.left != len(outside) {
+		t.Fatalf("%d of %d names left out: %v", eng.left, len(outside), err)
 	}
 	gotVictim, err := os.ReadFile(victim)
 	if err != nil || string(gotVictim) != "keep-safe" {
@@ -693,6 +699,100 @@ func TestCpListsTheTargetFolderOnce(t *testing.T) {
 	}
 }
 
+// oddNames are files of names Windows cannot have, among ones it can, by
+// their paths from the folder this makes.
+func oddNames(t *testing.T) (src string, files []string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such names")
+	}
+	src = filepath.Join(t.TempDir(), "src")
+	files = []string{"a.txt", `b\c.txt`, "d:e/f.txt", "log-10:15:00.txt", "nul.txt", "z.txt"}
+	for _, name := range files {
+		path := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return src, files
+}
+
+// filesIn are the files below dir, by their paths from it, each of which has to
+// hold its own as oddNames made it.
+func filesIn(t *testing.T, dir string) (files []string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if body, err := os.ReadFile(path); err != nil || string(body) != name {
+			t.Errorf("%q holds %q, %v", name, body, err)
+		}
+		files = append(files, name)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// A folder is copied whole, whatever the names in it that the other side can
+// have too, to a node and back and here.
+func TestCpKeepsNamesTheDestinationCanHold(t *testing.T) {
+	src, files := oddNames(t)
+	t.Setenv("HOME", t.TempDir())
+	node := startLinkedMeshNode(t, "solo", nil)
+	t.Setenv("MAKO_HOME", node.home)
+	work := t.TempDir()
+	at := func(name string) string { return filepath.Join(work, name) }
+	for _, step := range [][2]string{
+		{src, at("here")},
+		{src, node.nodeID + ":" + at("there")},
+		{node.nodeID + ":" + at("there"), at("back")},
+	} {
+		var out, errBuf bytes.Buffer
+		if err := runCp(t.Context(), node.client, cpOptions{}, []string{"-r", step[0], step[1]}, &out, &errBuf); err != nil {
+			t.Fatalf("%v: %v", step, err)
+		}
+		if errBuf.Len() > 0 {
+			t.Errorf("%v said %q", step, &errBuf)
+		}
+	}
+	for _, dir := range []string{"here", "there", "back"} {
+		if got := filesIn(t, at(dir)); !slices.Equal(got, files) {
+			t.Errorf("%s has %q, want %q", dir, got, files)
+		}
+	}
+}
+
+// A name the destination cannot have costs that file alone, and the copy ends
+// in an error.
+func TestCpLeavesOutNamesTheDestinationCannotHold(t *testing.T) {
+	src, _ := oddNames(t)
+	dst := filepath.Join(t.TempDir(), "dst")
+	var out, errBuf bytes.Buffer
+	err := runCp(t.Context(), nil, cpOptions{localOS: "windows"}, []string{"-r", src, dst}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "4 not copied") {
+		t.Errorf("ended with %v", err)
+	}
+	if got, want := filesIn(t, dst), []string{"a.txt", "z.txt"}; !slices.Equal(got, want) {
+		t.Errorf("copied %q, want %q", got, want)
+	}
+	for _, name := range []string{`b\c.txt`, "d:e", "log-10:15:00.txt", "nul.txt"} {
+		if !strings.Contains(errBuf.String(), fmt.Sprintf("%q", filepath.Join(src, name))) {
+			t.Errorf("nothing said of %q in %q", name, &errBuf)
+		}
+	}
+}
+
 func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
 	for _, tc := range []struct {
 		win  bool
@@ -856,8 +956,19 @@ func FuzzJoinRemotePath(f *testing.F) {
 	f.Add("/home/user", "sub/file.txt")
 	f.Add(`C:\Users\alice`, `docs\report.pdf`)
 	f.Add(`\\srv\share`, "a/b")
+	f.Add("/", `a\b:c`)
 	f.Fuzz(func(t *testing.T, base, rel string) {
 		_ = joinRemotePath(base, rel)
 		_, _ = splitRemoteParentBase(base)
+		// What an entry of a folder is joined to it as is taken apart again.
+		eng := &cpEngine{}
+		for _, dir := range []string{"/", "/srv/x", `C:\srv`} {
+			if !plainEntryName(rel) || !eng.canHold(cpEndpoint{Remote: true}, dir, rel) {
+				continue
+			}
+			if parent, name := splitRemoteParentBase(joinRemotePath(dir, rel)); parent != dir || name != rel {
+				t.Fatalf("%q in %q is %q in %q", rel, dir, name, parent)
+			}
+		}
 	})
 }
