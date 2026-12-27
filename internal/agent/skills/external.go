@@ -2,6 +2,7 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1589,14 +1590,28 @@ func CodexExternalHookTrustedHash(eventName, command string, timeout int) string
 }
 
 type codexExternalConfigTOML struct {
-	Features struct {
-		CodexHooks *bool `toml:"codex_hooks"`
-	} `toml:"features"`
-	Hooks struct {
+	Features codexHookFeatures `toml:"features"`
+	Hooks    struct {
 		State map[string]struct {
 			TrustedHash string `toml:"trusted_hash"`
 		} `toml:"state"`
 	} `toml:"hooks"`
+}
+
+// codexHookFeatures is Codex's switch for its hooks, by its name and by the
+// one it had before, which Codex still reads.
+type codexHookFeatures struct {
+	Hooks      *bool `toml:"hooks"`
+	CodexHooks *bool `toml:"codex_hooks"`
+}
+
+// enabled says Codex runs hooks: they are on unless turned off, and hooks
+// holds over codex_hooks, as Codex reads them.
+func (f codexHookFeatures) enabled() bool {
+	if on := cmp.Or(f.Hooks, f.CodexHooks); on != nil {
+		return *on
+	}
+	return true
 }
 
 func inspectCodexHookEnablement(configDir, hookBin, hooksSock string) (InstallStatus, []string) {
@@ -1616,8 +1631,8 @@ func inspectCodexHookEnablement(configDir, hookBin, hooksSock string) (InstallSt
 	}
 
 	var details []string
-	if parsed.Features.CodexHooks == nil || !*parsed.Features.CodexHooks {
-		details = append(details, "codex hooks feature is not enabled in config.toml (set [features] codex_hooks = true)")
+	if !parsed.Features.enabled() {
+		details = append(details, "codex hooks feature is turned off in config.toml (set [features] hooks = true)")
 	}
 	trusted := make(map[string]bool, len(parsed.Hooks.State))
 	for _, entry := range parsed.Hooks.State {

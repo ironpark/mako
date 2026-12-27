@@ -72,13 +72,39 @@ func (e *isolatedExtEnv) opts() ExternalOptions {
 
 func buildTrustedCodexToml(hookBin, hooksSock string) string {
 	var b strings.Builder
-	b.WriteString("model = \"gpt-5.4\"\n\n[features]\ncodex_hooks = true\n")
+	b.WriteString("model = \"gpt-5.4\"\n")
 	for i, ev := range externalHookEventsForAgent("codex") {
 		cmd := externalEventHookCommand(hookBin, hooksSock, "codex", ev)
 		h := CodexExternalHookTrustedHash(ev, cmd, codexExternalHookTimeout(ev))
 		fmt.Fprintf(&b, "\n[hooks.state.\"hooks.json:%s:0:%d\"]\ntrusted_hash = %q\n", codexEventKey(ev), i, h)
 	}
 	return b.String()
+}
+
+// Hooks are on in Codex unless turned off, by either name of the switch: the
+// want of each is what codex features list says of it, of Codex 0.180.0.
+func TestCodexHookSwitchIsReadAsCodexReadsIt(t *testing.T) {
+	const hookBin, sock = "/opt/mako/bin/mako", "/run/mako/hooks.sock"
+	for features, want := range map[string]InstallStatus{
+		"":                                StatusInstalled,
+		"[features]\nweb = true":          StatusInstalled,
+		"[features]\nhooks = true":        StatusInstalled,
+		"[features]\nhooks = false":       StatusOutdated,
+		"[features]\ncodex_hooks = true":  StatusInstalled,
+		"[features]\ncodex_hooks = false": StatusOutdated,
+		"[features]\ncodex_hooks = true\nhooks = false": StatusOutdated,
+		"[features]\nhooks = true\ncodex_hooks = false": StatusInstalled,
+	} {
+		dir := t.TempDir()
+		config := buildTrustedCodexToml(hookBin, sock) + "\n" + features + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, details := inspectCodexHookEnablement(dir, hookBin, sock)
+		if got != want || (want == StatusOutdated) != (len(details) == 1 && strings.Contains(details[0], "[features] hooks = true")) {
+			t.Errorf("%q: %s %q, want %s", features, got, details, want)
+		}
+	}
 }
 
 func TestExternalSkillDetectionSetupStatusAndRemove(t *testing.T) {
@@ -115,8 +141,8 @@ func TestExternalSkillDetectionSetupStatusAndRemove(t *testing.T) {
 	}
 
 	// Default SetupExternal installs only detected agents (claude, codex).
-	// Codex reports outdated hook status until features.codex_hooks = true and
-	// hooks.state trusted_hash are enabled in config.toml.
+	// Codex reports outdated hook status until config.toml trusts the hooks in
+	// hooks.state.
 	res, err := SetupExternal(env.opts())
 	if err != nil {
 		t.Fatalf("SetupExternal: %v", err)
@@ -132,8 +158,8 @@ func TestExternalSkillDetectionSetupStatusAndRemove(t *testing.T) {
 				t.Errorf("codex (untrusted config.toml): got %+v", st)
 			}
 			joined := strings.Join(st.Details, "; ")
-			if !strings.Contains(joined, "codex_hooks = true") || !strings.Contains(joined, "not trusted") {
-				t.Errorf("codex missing enablement/trust details: %v", st.Details)
+			if strings.Contains(joined, "hooks = true") || !strings.Contains(joined, "not trusted") {
+				t.Errorf("codex details = %v, want the trust it lacks alone", st.Details)
 			}
 		default:
 			if st.Status != StatusMissing || st.Action != "skipped" {
@@ -148,7 +174,7 @@ func TestExternalSkillDetectionSetupStatusAndRemove(t *testing.T) {
 		t.Fatalf("codex config.toml modified: %q (err=%v)", string(gotToml), err)
 	}
 
-	// Once user enables codex_hooks and approves hook trust in config.toml, Codex reports StatusInstalled.
+	// Once the user approves hook trust in config.toml, Codex reports StatusInstalled.
 	trustedToml := buildTrustedCodexToml(env.hookBin, env.hookSock)
 	if err := os.WriteFile(codexToml, []byte(trustedToml), 0o644); err != nil {
 		t.Fatal(err)
