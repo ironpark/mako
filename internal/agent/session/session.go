@@ -282,10 +282,12 @@ type Session struct {
 	// quietTurn says the turn at hand, of the reports after quietAfter, is
 	// not the user's to look at once done, as ReportPrompt has it; loudAt is
 	// the seq of the latest report that one is: a prompt that is not quiet,
-	// or a tool's end. hushed is the last turn that ended quiet.
-	quietTurn          bool
+	// a tool's end, or waiting on the user. owed says a non-quiet turn ended
+	// while the session stayed at work (held or waiting on subagents), so its
+	// end is still to be shown. hushed are recent turns that ended quiet.
+	quietTurn, owed    bool
 	quietAfter, loudAt int64
-	hushed             hushedTurn
+	hushed             []hushedTurn
 	// screen is what the agent's screen shows, read by its driver's
 	// rules; nil for an agent whose screen is not read.
 	screen *screenWatch
@@ -953,6 +955,9 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 	if !s.reportStatusLocked(protocol.AgentDone, seq) && held {
 		s.recomputeLocked(time.Now())
 	}
+	if !s.quietTurn && protocol.AtWork(s.pub.status) {
+		s.owed = true
+	}
 	if s.state == protocol.StateExited || (s.turnAt != 0 && s.turnTold) || seq <= max(s.turnAt, s.lastTurnEnd) {
 		return false
 	}
@@ -999,8 +1004,8 @@ func (s *Session) restedAtLocked() int64 {
 // its end, or now if it ended without: hooks are served in any order.
 func (s *Session) loudTurnLocked(seq int64) {
 	switch {
-	case s.hushed.after < seq && seq < s.hushed.end:
-		s.hushed = hushedTurn{}
+	case slices.ContainsFunc(s.hushed, func(h hushedTurn) bool { return h.after < seq && seq < h.end }):
+		s.hushed = nil
 		if s.state != protocol.StateExited && !s.progSuppressAttention {
 			s.markAttentionLocked()
 		}
@@ -1014,7 +1019,7 @@ func (s *Session) loudTurnLocked(seq int64) {
 // subagents. A prompt taken meanwhile ends together with it.
 func (s *Session) owesEndLocked() bool {
 	return !s.quietTurn && protocol.AtWork(s.pub.status) &&
-		(!protocol.AtWork(s.status) || s.loudAt > s.lastTurnEnd)
+		(s.owed || !protocol.AtWork(s.status) || s.loudAt > s.restedAtLocked())
 }
 
 // ReportConversationStart is ReportStatus of AgentIdle from a report that
@@ -1106,6 +1111,9 @@ func (s *Session) reportStatusLocked(status protocol.AgentStatus, seq int64) boo
 	s.statusSeq = seq
 	if !protocol.AtWork(status) && status != protocol.AgentWaiting {
 		s.restAt = seq
+	}
+	if status == protocol.AgentWaiting {
+		s.loudTurnLocked(seq)
 	}
 	if status != protocol.AgentWaiting {
 		s.question = openQuestion{}

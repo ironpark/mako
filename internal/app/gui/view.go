@@ -3,6 +3,8 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -377,8 +379,10 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	if dir == "" {
 		return
 	}
-	if g, ok := m.noProject(node); ok && isHome(dir) {
-		dir = g.Project // as its chats have it, whichever way it was written
+	if m.onThisMachine(node) && isHome(dir) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir = filepath.Clean(home) // one canonical entry however home was spelled
+		}
 	}
 	r := keptProject{Node: node, Path: dir, Added: true}
 	signal.Update(m.Prefs, func(p prefs) prefs {

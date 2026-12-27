@@ -65,3 +65,48 @@ func TestShortcutsStayPutUnderThePointer(t *testing.T) {
 		check("moved on")
 	}
 }
+
+// In a compact, ungrouped list with a long project name at narrow sidebar
+// widths, the optional project tag shrinks before the shortcut label is
+// clipped.
+func TestCompactNarrowRowKeepsShortcutFullWidth(t *testing.T) {
+	for _, width := range []float64{220, 260, sidebarWidth} {
+		m := newShortcutsTestModel(t)
+		sessions := slotSessions("ant", "bee")
+		for _, s := range sessions {
+			s.Project = "/w/extra-long-project-name-sample"
+		}
+		signal.Set(m.sessions.Sessions, sessions)
+		m.setAgentView(func(p *prefs) {
+			p.AgentGroup = agentGroupNone
+			p.AgentSort = agentSortName
+			p.AgentCompact = true
+		})
+
+		// Measure the unclipped shortcut width at a generous sidebar width first.
+		var wideW float64
+		measure := func(w float64) (hintW float64, ok bool) {
+			p := ggui.NewProbe(m.themed(agentsPanel(m, newSidebarState(m), 0)), ggui.Sz(w, 600))
+			t.Cleanup(p.Close)
+			labels := agentSlotLabels(signal.Peek(m.Prefs), nil)
+			p.OnInspect(func(f *inspect.Frame) {
+				f.DescribeAll()
+				for _, n := range f.Nodes {
+					if n.Name == "Text" && n.Label == labels[0] {
+						hintW, ok = n.Rect.Size.W, true
+					}
+				}
+			})
+			p.Frame()
+			return hintW, ok
+		}
+		wideW, ok := measure(420)
+		if !ok || wideW <= 0 {
+			t.Fatalf("width %v: baseline shortcut label not painted", width)
+		}
+		gotW, ok := measure(width)
+		if !ok || gotW < wideW-0.5 {
+			t.Fatalf("width %v: shortcut label clipped to %.2f px (want %.2f px)", width, gotW, wideW)
+		}
+	}
+}

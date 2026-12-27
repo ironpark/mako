@@ -155,6 +155,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 			status == protocol.AgentError && prev != protocol.AgentError ||
 			authAttention || progAttention {
 			p.attention = p.seq
+			s.hushed = nil
 			if progAttention {
 				s.progLastAttentionAt = now
 			}
@@ -163,11 +164,17 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 			s.notice = nil
 		}
 	}
-	if s.quietTurn && !protocol.AtWork(status) { // it ended, or asked the user
-		if status == protocol.AgentDone {
-			s.hushed = hushedTurn{after: s.quietAfter, end: s.restAt}
+	if !protocol.AtWork(status) {
+		s.owed = false
+		if s.quietTurn { // it ended, or asked the user
+			if status == protocol.AgentDone {
+				s.hushed = append(s.hushed, hushedTurn{after: s.quietAfter, end: s.restAt})
+				if len(s.hushed) > maxHushedTurns {
+					s.hushed = s.hushed[len(s.hushed)-maxHushedTurns:]
+				}
+			}
+			s.quietTurn = false
 		}
-		s.quietTurn = false
 	}
 	s.changedLocked()
 }

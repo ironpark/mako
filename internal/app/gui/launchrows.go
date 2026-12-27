@@ -300,8 +300,9 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 
 // launchRow is a new session's tab as agentRow has an agent: what it is, the
 // shortcut that goes to it, and, in a detailed row, the folder picked. rowKey
-// is its identity in the list, and buttons how many the agents' rows beside it
-// keep room for at their end, for the shortcuts to line up.
+// is its identity in the list, and buttons how many hover buttons to keep room
+// for at its end so its shortcut stays put on hover (and lines up beside
+// agentRow in the main sidebar).
 func launchRow(m *model, id string, rowKey agentRowKey, selected bool, key string, compact bool, buttons int, show func(id string)) ggui.Widget {
 	title := widget.Text(T("New session")).Size(pick(compact, 13.0, 13.5)).NoWrap().Ellipsis()
 	if !compact {

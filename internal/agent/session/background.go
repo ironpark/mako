@@ -27,8 +27,11 @@ type heldTurn struct {
 }
 
 // hushedTurn is a turn whose end did not ask for the user, of the reports
-// after after and up to end.
+// after after and up to end. At most maxHushedTurns are kept until attention
+// advances.
 type hushedTurn struct{ after, end int64 }
+
+const maxHushedTurns = 8
 
 // openQuestion is a question the agent asked of the user with a tool, which
 // the end of its call, callID, answers.
@@ -49,6 +52,9 @@ func (s *Session) ReportTurnHeld(seq int64) bool {
 	s.held = heldTurn{seq: seq, since: time.Now()}
 	if !s.reportStatusLocked(protocol.AgentDone, seq) {
 		s.recomputeLocked(time.Now())
+	}
+	if !s.quietTurn && protocol.AtWork(s.pub.status) {
+		s.owed = true
 	}
 	return true
 }

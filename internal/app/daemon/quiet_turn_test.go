@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -345,5 +346,117 @@ func TestAStalePromptDoesNotQuietTheNextTurn(t *testing.T) {
 		q.send(stopped)
 	}) {
 		t.Error("a message of the turn before quieted this one")
+	}
+}
+
+// A user's turn that ended while its subagent still ran is not swallowed if a
+// peer's turn reports working before its quiet prompt hook is served.
+func TestSubagentTurnEndNotSwallowedByEarlyWorking(t *testing.T) {
+	q := newQuietTurns(t)
+	if !q.asked(func() {
+		q.send(prompted("Fix the parser"))
+		q.seq++
+		q.s.ReportSubagent("", "a1", true, q.seq)
+		q.send(stopped)
+		at := q.seq + 1
+		q.s.ReportStatus(protocol.AgentWorking, at+1)
+		q.sendAt(at, prompted(q.told("peer")))
+		q.seq = at + 2
+		q.send(stopped)
+		q.seq++
+		q.s.ReportSubagent("", "a1", false, q.seq)
+	}) {
+		t.Error("user turn end with running subagent was swallowed")
+	}
+}
+
+// A turn that waited on the user still ends unread even if an unasked prompt
+// hook arrives late after work resumes, or another arrives in the same turn.
+func TestTurnThatWaitedStillEndsUnread(t *testing.T) {
+	q := newQuietTurns(t)
+	// Delayed unasked prompt arriving after Working -> Waiting -> Working.
+	at := q.seq + 1
+	q.s.ReportStatus(protocol.AgentWorking, at+1)
+	q.s.ReportToolStatus(protocol.AgentWaiting, at+2)
+	afterWait := q.s.Info().GetAttentionSeq()
+	q.s.ReportToolStatus(protocol.AgentWorking, at+3)
+	q.sendAt(at, prompted(q.told("peer")))
+	q.seq = at + 4
+	q.send(stopped)
+	if got := q.s.Info().GetAttentionSeq(); got <= afterWait {
+		t.Errorf("delayed prompt silenced completion after waiting: attention %d <= %d", got, afterWait)
+	}
+
+	// Second quiet prompt in the same turn after Waiting -> Working.
+	q.send(prompted(q.told("peer")))
+	q.seq++
+	q.s.ReportToolStatus(protocol.AgentWaiting, q.seq)
+	afterWait = q.s.Info().GetAttentionSeq()
+	q.seq++
+	q.s.ReportToolStatus(protocol.AgentWorking, q.seq)
+	q.send(prompted(q.told("peer")))
+	q.send(stopped)
+	if got := q.s.Info().GetAttentionSeq(); got <= afterWait {
+		t.Errorf("second quiet prompt silenced completion after waiting: attention %d <= %d", got, afterWait)
+	}
+}
+
+// A late PostToolUse from an earlier quiet turn still raises attention even if
+// a second quiet turn already ended before the hook was served, and an idle
+// interruption prevents an earlier loud prompt from bleeding into the next turn.
+func TestLateToolAcrossTwoQuietTurnsAndIdleBoundary(t *testing.T) {
+	q := newQuietTurns(t)
+	before, turns := q.s.Info().GetAttentionSeq(), q.s.Turns()
+	at := q.seq + 1
+	q.sendAt(at, prompted(q.told("peer")))
+	q.sendAt(at+2, stopped)
+	q.sendAt(at+3, prompted(q.told("peer")))
+	q.sendAt(at+4, stopped)
+	if got := q.s.Info().GetAttentionSeq(); got != before {
+		t.Fatalf("two quiet turns unexpectedly raised attention: %d > %d", got, before)
+	}
+	q.sendAt(at+1, toolDone("Bash"))
+	q.seq = at + 4
+	if q.s.Turns() != turns+2 || q.s.Info().GetAttentionSeq() <= before {
+		t.Fatalf("late PostToolUse from first quiet turn was lost after second quiet turn: turns=%d, attention=%d (was %d)", q.s.Turns(), q.s.Info().GetAttentionSeq(), before)
+	}
+
+	// User turn interrupted to idle does not bleed into a subsequent quiet turn
+	// whose Working arrived before its prompt hook.
+	q.send(prompted("Start work"))
+	q.seq++
+	q.s.ReportStatus(protocol.AgentIdle, q.seq)
+	if q.asked(func() {
+		at := q.seq + 1
+		q.s.ReportStatus(protocol.AgentWorking, at+1)
+		q.sendAt(at, prompted(q.told("peer")))
+		q.seq = at + 2
+		q.send(stopped)
+	}) {
+		t.Error("earlier interrupted user prompt made next quiet turn unread")
+	}
+}
+
+// Removing a closed session drops its own Contacts key while leaving other
+// live sessions' records of having contacted it intact.
+func TestRemovePrunesOwnContactsKeyOnly(t *testing.T) {
+	var m agentMessages
+	if err := m.load(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.send("live", "closed", "Question", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.send("closed", "live", "Answer", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.remove("closed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.data.Contacts["closed"]; ok {
+		t.Fatal("closed session's own Contacts key was not pruned")
+	}
+	if !slices.Contains(m.data.Contacts["live"], "closed") {
+		t.Fatal("live session's contact with closed session was dropped")
 	}
 }

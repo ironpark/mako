@@ -556,12 +556,15 @@ func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessag
 func (m *agentMessages) remove(id string) error {
 	return m.mutate(func() (messageFile, bool, error) {
 		_, exists := m.data.Inboxes[id]
-		if _, offered := m.data.Offers[id]; !exists && !offered {
+		_, offered := m.data.Offers[id]
+		_, contacted := m.data.Contacts[id]
+		if !exists && !offered && !contacted {
 			return messageFile{}, false, nil
 		}
 		next := m.copyLocked()
 		delete(next.Inboxes, id)
 		delete(next.Offers, id)
+		delete(next.Contacts, id)
 		for i := range next.History {
 			if next.History[i].Message.To == id && next.History[i].State == "pending" {
 				next.History[i].State = "removed"

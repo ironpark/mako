@@ -557,12 +557,33 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		if own || g.Pinned || !l.byProject() {
 			at = -1
 		}
+		var target sessionGroup
+		if at >= 0 {
+			target = l.sections[at]
+			if loose {
+				target.Sessions = nil
+				for _, sec := range l.sections {
+					if sec.None {
+						target.Sessions = append(target.Sessions, sec.Sessions...)
+					}
+				}
+			}
+		}
 		var stays func(id string)
 		if at >= 0 { // back in its project's group, it is not to move to another
 			stays = func(id string) {
-				if !isLaunchTab(id) {
-					m.moveSession(id, l.sections[at])
+				if isLaunchTab(id) {
+					return
 				}
+				dest := target
+				if loose {
+					if j := slices.IndexFunc(l.sections, func(sec sessionGroup) bool {
+						return sec.None && slices.ContainsFunc(sec.Sessions, func(o *protocol.SessionInfo) bool { return o.GetId() == id })
+					}); j >= 0 {
+						dest = l.sections[j]
+					}
+				}
+				m.moveSession(id, dest)
 			}
 		}
 		group = append(group, agentOrderRows(m, drag, groupIDs, in, movable, func(moved []string) {
@@ -575,7 +596,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
-			w = agentGroupDrop(m, w, l.sections[at], groupIDs, func(id string, foot float64) {
+			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
 				others := slices.DeleteFunc(slices.Clone(ids), func(o string) bool { return o == id })
 				to := 0
 				if at := min(drag.rowAt(foot), len(groupIDs)); at < len(groupIDs) {
@@ -735,12 +756,12 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if compact {
 		switch {
 		case tag.Where != "":
-			head = append(head, widget.Box(widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()).MaxWidth(110))
+			head = append(head, widget.Shrinkable(widget.Box(widget.Text(tag.Where).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()).MaxWidth(90)))
 		case tag.Host != "" && !tag.Here:
-			head = append(head, widget.Box(widget.Row(
+			head = append(head, widget.Shrinkable(widget.Box(widget.Row(
 				icon(osIcon(tag.OS)).Size(10).Color(skin.ExtraMuted),
-				widget.Text(tag.Host).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
-			).Gap(3).Align(widget.AlignCenter)).MaxWidth(110))
+				widget.Shrinkable(widget.Text(tag.Host).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
+			).Gap(3).Align(widget.AlignCenter)).MaxWidth(90)))
 		}
 	}
 	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {

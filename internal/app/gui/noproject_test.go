@@ -318,7 +318,7 @@ func TestChatsInNoProjectHaveNoHeading(t *testing.T) {
 	home := setHome(t)
 	m := noProjectModel(t)
 	in := func(id, dir string) *protocol.SessionInfo {
-		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
 	}
 	app, pinned, loose, other := in("app", "/w/app"), in("pinned", "/w/app"), in("loose", home), in("other", home)
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{app, pinned, loose, other})
@@ -380,7 +380,7 @@ func TestHomeFolderAddedIsAProject(t *testing.T) {
 	home := setHome(t)
 	m := noProjectModel(t)
 	in := func(id, dir string) *protocol.SessionInfo {
-		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
 	}
 	chat, note, app := in("chat", home), in("note", filepath.Join(home, "notes")), in("app", "/w/app")
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{chat, note, app})
@@ -441,20 +441,98 @@ func TestHomeFolderAddedIsAProject(t *testing.T) {
 // Chats in no project are one group, whichever path of the home folder each
 // was recorded with.
 func TestChatsInNoProjectAreOneGroupThroughALink(t *testing.T) {
+	useEnglish(t)
 	home := setHome(t)
 	link := filepath.Join(t.TempDir(), "home")
 	if err := os.Symlink(home, link); err != nil {
 		t.Skip(err)
 	}
+	resolvedPaths.Delete(filepath.Clean(link))
 	t.Setenv("HOME", link)
 	t.Setenv("USERPROFILE", link)
-	m := noProjectModel(t)
+	switched := make(chan *protocol.SwitchSessionAgent, 4)
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		if env.Type() != protocol.TypeSwitchSessionAgent {
+			return false
+		}
+		req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+		switched <- req
+		return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+			Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: "claude", Project: req.GetProject(), State: protocol.StateRunning},
+		}) == nil
+	})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
+		{Id: "local", Name: "mac", Source: "self", Revision: protocol.Revision},
+	})
 	in := func(id, dir string) *protocol.SessionInfo {
-		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
 	}
-	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{in("a", link), in("b", home), in("app", "/w/app")})
+	sLink, sReal, app := in("a", link), in("b", home), in("app", "/w/app")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sLink, sReal, app})
+	m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentSort = agentGroupFolder, agentSortName })
 	l := m.listAgents(newSidebarState(m), 0, agentView{Group: agentGroupFolder, Sort: agentSortName})
 	if len(l.groups) != 2 || !l.loose(l.groups[0]) || len(l.groups[0].Sessions) != 2 || l.loose(l.groups[1]) {
 		t.Fatalf("grouped as %+v", l.groups)
+	}
+
+	// Reordering a chat recorded under the resolved home path within the
+	// combined loose group must not trigger a project move.
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	p.Frame()
+	rowB, ok := p.FindSemantics(ggui.RoleButton, "b")
+	if !ok {
+		t.Fatalf("no row b:\n%s", p.Semantics())
+	}
+	rowA, ok := p.FindSemantics(ggui.RoleButton, "a")
+	if !ok {
+		t.Fatalf("no row a:\n%s", p.Semantics())
+	}
+	from := rowB.Rect.Center()
+	to := rowA.Rect.Center()
+	p.Press(from)
+	p.Frame()
+	p.Move(to)
+	p.Frame()
+	p.Release(to)
+	p.Frame()
+	select {
+	case req := <-switched:
+		t.Fatalf("reordering within linked-home loose group triggered SwitchSessionAgent: %+v", req)
+	default:
+	}
+	if m.moveOf("b") != nil {
+		t.Fatalf("reordering within linked-home loose group started move: %+v", m.moveOf("b"))
+	}
+
+	// Adding the resolved home path twice stores a single canonical Added
+	// marker, so removing it once returns chats to No project.
+	m.keepProjectFolder("local", home, "")
+	m.keepProjectFolder("local", home, "")
+	addedCount := 0
+	for _, k := range signal.Peek(m.Prefs).Projects {
+		if k.Added && isHome(k.Path) {
+			addedCount++
+		}
+	}
+	if addedCount != 1 {
+		t.Fatalf("expected 1 Added home marker, got %d: %+v", addedCount, signal.Peek(m.Prefs).Projects)
+	}
+	restore := m.forgetProjects([]fileRoot{{Node: "local", Path: filepath.Clean(link)}})
+	if restore == nil {
+		t.Fatal("forgetProjects returned nil restore")
+	}
+	if homeAdded("local", signal.Peek(m.Prefs).Projects) {
+		t.Fatal("home still marked Added after removing canonical entry")
+	}
+
+	// Starting a chat in home before Undo re-keeps the folder without Added;
+	// Undo must merge Added back onto that entry.
+	m.keepProjects([]*protocol.SessionInfo{sLink})
+	if !restore() {
+		t.Fatal("restore returned false when Added needed merging")
+	}
+	if !homeAdded("local", signal.Peek(m.Prefs).Projects) {
+		t.Fatal("Undo did not restore Added onto re-kept home folder")
 	}
 }

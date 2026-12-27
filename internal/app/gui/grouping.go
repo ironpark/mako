@@ -117,18 +117,26 @@ func (m *model) forgetProjects(roots []fileRoot) (restore func() bool) {
 		return p
 	})
 	return func() bool {
-		kept := signal.Peek(m.Prefs).Projects
-		back := slices.DeleteFunc(slices.Clone(gone), func(r keptProject) bool {
-			return slices.ContainsFunc(kept, func(o keptProject) bool { return o.fileRoot == r.fileRoot })
-		})
-		if len(back) == 0 {
-			return false
-		}
+		var changed bool
 		signal.Update(m.Prefs, func(p prefs) prefs {
-			p.Projects = append(slices.Clone(p.Projects), back...)
+			next := slices.Clone(p.Projects)
+			for _, r := range gone {
+				if i := slices.IndexFunc(next, func(o keptProject) bool { return o.fileRoot == r.fileRoot }); i >= 0 {
+					if r.Added && !next[i].Added {
+						next[i].Added = true
+						changed = true
+					}
+					continue
+				}
+				next = append(next, r)
+				changed = true
+			}
+			if changed {
+				p.Projects = next
+			}
 			return p
 		})
-		return true
+		return changed
 	}
 }
 
