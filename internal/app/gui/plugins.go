@@ -415,20 +415,24 @@ func (m *model) placePluginBlock(blockName, placement string) {
 }
 
 // removePluginBlock removes a plugin block from the active window layout document.
-func (m *model) removePluginBlock(blockName string) {
-	docName, doc := m.layoutToEdit()
+func (m *model) removePluginBlock(blockName string) { m.removePluginBlockIn(nil, blockName) }
+
+func (m *model) removePluginBlockIn(sw *spaceWindowState, blockName string) {
+	docName, doc := m.layoutToEditIn(sw)
 	path := doc.BlockPath(blockName)
 	if len(path) == 0 {
 		return
 	}
 	leaf := path[len(path)-1]
 	next := doc.Clone()
-	m.syncStackActives(next)
+	if len(path) >= 2 && path[len(path)-2].Kind == layoutdoc.KindStack {
+		m.syncStackActiveOf(next, sw, docName, path[len(path)-2].ID)
+	}
 	if !removeNodeAndCollapse(next, leaf.ID) {
 		return
 	}
 	m.evictCachedBlock(blockName)
-	m.commitLayoutDoc(docName, next, "")
+	m.commitLayoutDocIn(sw, docName, next, "")
 }
 
 // setPluginBlockScope updates props["scope"] on the active layout document's

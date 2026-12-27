@@ -674,11 +674,15 @@ func filesPanelView(m *model, at blockPlace) blockView {
 	sw := at.SpaceWindow
 	shown := m.shownRootsIn(sw)
 	hasRoots := ggui.Map(shown, func(p panelRoots) bool { return len(p.Roots) > 0 })
-	tools := ggui.View(shown, func(p panelRoots) ggui.Widget {
-		if len(p.Roots) == 0 {
-			return widget.EmptyBox()
-		}
-		return filesHeaderRowIn(m, sw, p, !at.Solo)
+	tools := ggui.Reactive(func() ggui.Widget {
+		p := signal.Get(shown)
+		solo := at.isSolo()
+		return signal.Untrack(func() ggui.Widget {
+			if len(p.Roots) == 0 {
+				return widget.EmptyBox()
+			}
+			return filesHeaderRowIn(m, sw, p, !solo)
+		})
 	})
 	return blockView{
 		Body:     filesPanelBodyIn(m, sw, false),

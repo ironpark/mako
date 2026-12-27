@@ -65,14 +65,17 @@ type pageSwipe struct {
 	// is no page.
 	alone bool
 	// page is where the page last was, for watchPageSwipe, which is told of
-	// scrolls on another thread.
-	page atomic.Pointer[pageArea]
+	// scrolls on another thread. winFocused mirrors the hosting OS window's
+	// focused state for lock-free cross-thread window matching.
+	page       atomic.Pointer[pageArea]
+	winFocused atomic.Bool
 }
 
-// pageArea is the rect of a page in a window of size.
+// pageArea is the visible rect of a page in a window of size and title.
 type pageArea struct {
-	rect ggui.Rect
-	size ggui.Size
+	rect  ggui.Rect
+	size  ggui.Size
+	title string
 }
 
 // newPageSwipe is a swipe between pages: can says whether there is one
@@ -91,13 +94,39 @@ func (s *pageSwipe) area(child ggui.Widget) ggui.Widget {
 	return surface.Widget(&pageSwipeArea{pageSwipe: s, child: child})
 }
 
-// areaOverWeb is area, for a child that may hold a web view.
+// areaOverWeb is area, for a child that may hold a web view in the main window.
 func (s *pageSwipe) areaOverWeb(m *model, child ggui.Widget) ggui.Widget {
-	return ggui.Component(func(ggui.Build) ggui.Widget {
-		if m.window != nil {
-			signal.OnCleanup(watchPageSwipe(m, s))
+	return s.areaOverWebIn(m, m.window, nil, child)
+}
+
+// areaOverWebIn is area, for a child that may hold a web view in win.
+// When visible is non-nil and flips false (e.g. enclosing drawer closes or
+// an aside covers the panel), the stored pageArea is cleared immediately so
+// hidden stacks never intercept swipes.
+func (s *pageSwipe) areaOverWebIn(m *model, win *ggui.Window, visible ggui.Readable[bool], child ggui.Widget) ggui.Widget {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
+		if win != nil {
+			if focused := win.Focused(); focused != nil {
+				build.Effect(func(read ggui.Read) ggui.Cleanup {
+					s.winFocused.Store(read.Get(focused))
+					return nil
+				})
+			}
+			if visible != nil {
+				build.Effect(func(read ggui.Read) ggui.Cleanup {
+					if !read.Get(visible) {
+						s.page.Store(nil)
+					}
+					return nil
+				})
+			}
+			stop := watchPageSwipe(m, s)
+			build.OnCleanup(func() {
+				s.page.Store(nil)
+				stop()
+			})
 		}
-		return surface.Widget(&pageSwipeArea{pageSwipe: s, child: child, web: m.window})
+		return surface.Widget(&pageSwipeArea{pageSwipe: s, child: child, web: win})
 	})
 }
 
@@ -119,7 +148,11 @@ func (a *pageSwipeArea) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // scrolls that nothing there takes.
 func (a *pageSwipeArea) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if a.web != nil {
-		a.page.Store(&pageArea{rect: r, size: a.web.Size()})
+		if vis := dst.Visible(r); !vis.Empty() {
+			a.page.Store(&pageArea{rect: vis, size: a.web.Size(), title: a.web.Title()})
+		} else {
+			a.page.Store(nil)
+		}
 	}
 	dst.HitWithin(r, a)
 	dst.HitPointer(r, a)

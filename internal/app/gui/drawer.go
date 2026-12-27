@@ -20,9 +20,11 @@ type drawer struct {
 	width    ggui.Readable[float64]
 	right    bool // on the window's right edge, sliding in from it; at the bottom, for a vertical one
 	vertical bool
+	maxSize  func(reduced bool) float64 // optional cap (e.g. vertical column height budget)
 	shown    *ggui.TweenValue[float64]
 
-	full, w float64 // the width, and the share of it shown, as last laid out
+	full, w  float64 // the width, and the share of it shown, as last laid out
+	lastFull float64 // bounded full size while open, held steady while sliding shut
 }
 
 const drawerDuration = 220 * time.Millisecond
@@ -40,15 +42,44 @@ func newDrawer(child ggui.Widget, open ggui.Readable[bool], width ggui.Readable[
 	}
 }
 
-func (d *drawer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f := signal.Get(d.shown)
-	if env.ReducedMotion() {
-		f = 0
-		if signal.Get(d.open) {
-			f = 1
+func (d *drawer) share(reduced, peek bool) float64 {
+	if reduced {
+		var open bool
+		if peek {
+			open = signal.Peek(d.open)
+		} else {
+			open = signal.Get(d.open)
 		}
+		if open {
+			return 1
+		}
+		return 0
 	}
+	if peek {
+		return signal.Peek(d.shown)
+	}
+	return signal.Get(d.shown)
+}
+
+func (d *drawer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	reduced := env.ReducedMotion()
+	f := d.share(reduced, false)
+	open := signal.Get(d.open)
 	d.full = signal.Get(d.width)
+	if !open {
+		// Hold the bounded size from when the drawer was last open so a
+		// capped vertical drawer never expands while sliding shut.
+		if d.lastFull > 0 && d.full > d.lastFull {
+			d.full = d.lastFull
+		}
+	} else {
+		if d.maxSize != nil {
+			if limit := d.maxSize(reduced); limit >= 0 && d.full > limit {
+				d.full = limit
+			}
+		}
+		d.lastFull = d.full
+	}
 	d.w = d.full * f
 	if d.vertical {
 		if d.w >= 0.5 {
@@ -70,16 +101,18 @@ func (d *drawer) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// right part first, a right one its left part.
 	at := r.Origin
 	if d.vertical {
+		vis := min(d.w, r.Size.H)
 		if !d.right {
-			at.Y += d.w - d.full
+			at.Y += vis - d.full
 		}
-		dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(r.Size.W, d.w)}).
+		dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(r.Size.W, vis)}).
 			Paint(d.child, ggui.Rect{Origin: at, Size: ggui.Sz(r.Size.W, d.full)})
 		return
 	}
+	vis := min(d.w, r.Size.W)
 	if !d.right {
-		at.X += d.w - d.full
+		at.X += vis - d.full
 	}
-	dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(d.w, r.Size.H)}).
+	dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(vis, r.Size.H)}).
 		Paint(d.child, ggui.Rect{Origin: at, Size: ggui.Sz(d.full, r.Size.H)})
 }

@@ -65,22 +65,29 @@ func (p spaceSet) layoutNameOf(spaceID string) string {
 type winSource struct{ body string }
 
 // spaceWinSourceKey keys a Space window's details layout remount on its
-// document name/JSON and active agent-block placements.
+// document name/JSON, active agent-block placements, and user arrangement rev.
 type spaceWinSourceKey struct {
-	name   string
-	body   string
-	agents string
+	name        string
+	body        string
+	agents      string
+	arrangedRev uint64
 }
 
 func (m *model) spaceWinSource(spaceID string) spaceWinSourceKey {
 	p := m.spaces()
 	name := p.layoutNameOf(spaceID)
 	body := string(p.WindowLayouts[name])
+	staged := false
 	if st := m.layout.stage(); st != nil && st.GetDocument() == name {
 		body = string(st.GetDoc())
+		staged = true
 	}
 	var ab string
+	var arrRev uint64
 	if list := signal.Get(m.layout.AgentBlocks); len(list) > 0 {
+		if !staged && m.layout.arrangedRev != nil {
+			arrRev = signal.Get(m.layout.arrangedRev)
+		}
 		var b strings.Builder
 		for _, item := range list {
 			b.WriteString(item.GetName())
@@ -96,7 +103,7 @@ func (m *model) spaceWinSource(spaceID string) spaceWinSourceKey {
 		}
 		ab = b.String()
 	}
-	return spaceWinSourceKey{name: name, body: body, agents: ab}
+	return spaceWinSourceKey{name: name, body: body, agents: ab, arrangedRev: arrRev}
 }
 
 func (m *model) parseSpaceWinDoc(src spaceWinSourceKey) *layoutdoc.Doc {
@@ -106,13 +113,17 @@ func (m *model) parseSpaceWinDoc(src spaceWinSourceKey) *layoutdoc.Doc {
 			d = parsed
 		}
 	}
-	for _, b := range signal.Peek(m.layout.AgentBlocks) {
-		if d.BlockPath(b.GetName()) != nil {
-			continue
-		}
-		if next, err := layoutdoc.Apply(d, []layoutdoc.Op{placeOp(d, b, src.name)}, m.layout.blocks); err == nil {
-			d = next
-		}
+	return m.layout.overlayAgentBlocks(d, src.name)
+}
+
+func (m *model) spaceWinDocFor(sw *spaceWindowState, src spaceWinSourceKey) *layoutdoc.Doc {
+	if sw != nil && sw.docCache != nil && sw.docCacheKey == src {
+		return sw.docCache
+	}
+	d := m.parseSpaceWinDoc(src)
+	if sw != nil {
+		sw.docCacheKey = src
+		sw.docCache = d
 	}
 	return d
 }
@@ -121,11 +132,30 @@ func (m *model) spaceWinDoc(spaceID string) *layoutdoc.Doc {
 	return m.parseSpaceWinDoc(m.spaceWinSource(spaceID))
 }
 
+func (m *model) spaceWinDocIn(sw *spaceWindowState) *layoutdoc.Doc {
+	if sw == nil {
+		return m.layout.winDoc()
+	}
+	return m.spaceWinDocFor(sw, m.spaceWinSource(sw.spaceID))
+}
+
 func (m *model) spaceWinDocPeek(sw *spaceWindowState) *layoutdoc.Doc {
 	if sw == nil {
 		return m.layout.peekWinDoc()
 	}
-	return signal.Untrack(func() *layoutdoc.Doc { return m.spaceWinDoc(sw.spaceID) })
+	return signal.Untrack(func() *layoutdoc.Doc { return m.spaceWinDocIn(sw) })
+}
+
+// savedLayoutDoc parses the persisted workspace layout for name (never a
+// pending LayoutStage), falling back to the built-in default.
+func (m *model) savedLayoutDoc(name string) *layoutdoc.Doc {
+	p := m.spacesNow()
+	if raw := p.WindowLayouts[name]; len(raw) > 0 {
+		if d, err := layoutdoc.Parse(raw, m.layout.blocks); err == nil {
+			return d
+		}
+	}
+	return layoutdoc.Default()
 }
 
 // followWindowLayout has the window draw the document of the space shown,
@@ -144,9 +174,23 @@ func followWindowLayout(m *model) {
 	signal.Watch(src, m.showWindowLayout)
 }
 
+// shownLayoutNameNow returns the active layout document name of the main
+// window without subscribing, defaulting during early model construction
+// before m.spaceSet is initialized.
+func (m *model) shownLayoutNameNow() string {
+	if m.spaceSet == nil {
+		return layoutdoc.DefaultName
+	}
+	return m.spacesNow().shownLayoutName()
+}
+
 // showWindowLayout draws the document of src, the default for none and
 // for one that cannot be read, which is told once.
 func (m *model) showWindowLayout(src winSource) {
+	m.showWindowLayoutWith(src, false)
+}
+
+func (m *model) showWindowLayoutWith(src winSource, preserveActive bool) {
 	d, changed, reportErr := m.layout.parseWindowDoc(src.body)
 	if !changed {
 		return
@@ -154,7 +198,7 @@ func (m *model) showWindowLayout(src winSource) {
 	if reportErr != nil {
 		m.tellWindowDoc(reportErr)
 	}
-	m.drawWindowDoc(d)
+	m.layout.drawWindowDoc(d, m.shownLayoutNameNow(), signal.Peek(m.Prefs), preserveActive)
 }
 
 // tellWindowDoc says why the window's layout is the default rather than

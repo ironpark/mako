@@ -43,7 +43,7 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 			Build: func(m *model, _ map[string]any, at blockPlace) blockView {
 				return treeBlockView(m, name, origin, title, "", nil, at)
 			},
-			OnClose: func(m *model, _ *layoutdoc.Node) { m.closeAgentBlock(name) }})
+			OnClose: func(m *model, _ *spaceWindowState, _ *layoutdoc.Node) { m.closeAgentBlock(name) }})
 	}
 	m.layout.blocks.replaceOf("agent:", defs)
 	// The window is laid out again only as a block comes, goes or moves:
@@ -168,33 +168,72 @@ func eachStack(d *layoutdoc.Doc, fn func(n *layoutdoc.Node)) {
 	})
 }
 
-// layoutToEdit is the document a move of the user's edits: the one drawn,
-// agents' blocks and all, when it is the active space's; else the one saved.
-// commitLayoutDoc saves it without them.
-func (m *model) layoutToEdit() (string, *layoutdoc.Doc) {
+// arrangedDoc holds a user-rearranged overlay of agent blocks over a saved
+// document JSON snapshot.
+type arrangedDoc struct {
+	doc  *layoutdoc.Doc
+	over string // docKey(saved)
+}
+
+// layoutToEdit is the document a move of the user's edits: the saved document
+// (never an unapproved staged layout), overlaid with active agent blocks and
+// any per-document user arrangement when no stage targets that document.
+// commitLayoutDoc saves it without agent blocks.
+func (m *model) layoutToEdit() (string, *layoutdoc.Doc) { return m.layoutToEditIn(nil) }
+
+func (m *model) layoutToEditIn(sw *spaceWindowState) (string, *layoutdoc.Doc) {
+	if sw != nil {
+		name := m.spacesNow().layoutNameOf(sw.spaceID)
+		saved := m.savedLayoutDoc(name)
+		// Never edit or persist an unapproved staged layout document.
+		if st := m.layout.peekStage(); st != nil && st.GetDocument() == name {
+			return name, saved
+		}
+		if len(signal.Peek(m.layout.AgentBlocks)) > 0 {
+			return name, m.layout.overlayAgentBlocks(saved, name).Clone()
+		}
+		return name, saved
+	}
 	name, saved := m.activeLayoutDoc()
-	if len(signal.Peek(m.layout.AgentBlocks)) > 0 && m.layout.peekStage() == nil &&
-		m.spacesNow().shownLayoutName() == name && docKey(m.layout.winBase) == docKey(saved) {
-		return name, m.layout.peekWinDoc().Clone()
+	if st := m.layout.peekStage(); st != nil && st.GetDocument() == name {
+		return name, saved
+	}
+	if len(signal.Peek(m.layout.AgentBlocks)) > 0 {
+		if m.spacesNow().shownLayoutName() == name && docKey(m.layout.winBase) == docKey(saved) {
+			return name, m.layout.peekWinDoc().Clone()
+		}
+		return name, m.layout.overlayAgentBlocks(saved, name).Clone()
 	}
 	return name, saved
 }
 
-// arrange keeps d as where the user has the agents' blocks, and is d without
-// them, the document to save.
-func (l *layoutState) arrange(d *layoutdoc.Doc) *layoutdoc.Doc {
+// arrange keeps d as where the user has the agents' blocks for docName, and
+// returns d without them, the document to save.
+func (l *layoutState) arrange(docName string, d *layoutdoc.Doc) *layoutdoc.Doc {
 	saved := d.Clone()
 	if !dropAgentBlocks(saved, func(string) bool { return true }) {
+		if _, had := l.arranged[docName]; had {
+			delete(l.arranged, docName)
+			if l.arrangedRev != nil {
+				signal.Add(l.arrangedRev, 1)
+			}
+		}
 		return d
 	}
-	l.arranged, l.arrangedOver = d, docKey(saved)
+	if l.arranged == nil {
+		l.arranged = map[string]arrangedDoc{}
+	}
+	l.arranged[docName] = arrangedDoc{doc: d, over: docKey(saved)}
+	if l.arrangedRev != nil {
+		signal.Add(l.arrangedRev, 1)
+	}
 	return saved
 }
 
 // forgetMoves lets go of where the user moved the agents' blocks which are not
 // in list, or which their agent has placed anew since prev, as the user allowed.
 func (l *layoutState) forgetMoves(prev, list []*protocol.AgentBlock) {
-	if l.arranged == nil {
+	if len(l.arranged) == 0 {
 		return
 	}
 	of := func(list []*protocol.AgentBlock, name string) *protocol.AgentBlock {
@@ -203,12 +242,24 @@ func (l *layoutState) forgetMoves(prev, list []*protocol.AgentBlock) {
 		}
 		return nil
 	}
-	d := l.arranged.Clone()
-	if dropAgentBlocks(d, func(name string) bool {
-		was, is := of(prev, name), of(list, name)
-		return is == nil || was != nil && !samePlace(was, is)
-	}) {
-		l.arranged = d
+	changed := false
+	for name, a := range l.arranged {
+		if a.doc == nil {
+			delete(l.arranged, name)
+			continue
+		}
+		d := a.doc.Clone()
+		if dropAgentBlocks(d, func(block string) bool {
+			was, is := of(prev, block), of(list, block)
+			return is == nil || was != nil && !samePlace(was, is)
+		}) {
+			a.doc = d
+			l.arranged[name] = a
+			changed = true
+		}
+	}
+	if changed && l.arrangedRev != nil {
+		signal.Add(l.arrangedRev, 1)
 	}
 }
 
@@ -239,14 +290,14 @@ func docKey(d *layoutdoc.Doc) string {
 
 // drawWindowDoc draws d, with the agents' blocks over it.
 func (m *model) drawWindowDoc(d *layoutdoc.Doc) {
-	m.layout.drawWindowDoc(d, func() string { return m.spacesNow().shownLayoutName() }, signal.Peek(m.Prefs))
+	m.layout.drawWindowDoc(d, m.shownLayoutNameNow(), signal.Peek(m.Prefs), false)
 }
 
 // overlaid is d with the agents' blocks placed over it; d itself, with
 // none. A block d places already, as a change staged to place it does,
 // stays where d has it.
 func (m *model) overlaid(d *layoutdoc.Doc) *layoutdoc.Doc {
-	return m.layout.overlayAgentBlocks(d, func() string { return m.spacesNow().shownLayoutName() })
+	return m.layout.overlayAgentBlocks(d, m.shownLayoutNameNow())
 }
 
 // placeOp is where block b goes in d, the document named shown: where

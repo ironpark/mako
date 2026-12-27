@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"maps"
 	"slices"
 
 	"github.com/ironpark/ggui"
@@ -19,62 +20,161 @@ import (
 // stackTabDrag is carried while dragging a tab from a KindStack (such as the
 // right sidebar's details stack or one half of a vertically split sidebar).
 type stackTabDrag struct {
+	Owner   string // "" for main window, sw.spaceID for a Space window
 	StackID string
 	BlockID string
 	Block   string
 	Label   string
 }
 
+func stackOwner(sw *spaceWindowState) string {
+	if sw != nil {
+		return sw.spaceID
+	}
+	return ""
+}
+
+type stackTabHit struct {
+	rect ggui.Rect
+	idx  int
+}
+
+type stackTabHits struct {
+	rect ggui.Rect
+	tabs []stackTabHit
+}
+
+func (h *stackTabHits) wrapScope(child ggui.Widget) ggui.Widget {
+	return ggui.FromFuncs(
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			if dst.TakesInput() {
+				h.rect = r
+				h.tabs = h.tabs[:0]
+			}
+			dst.Paint(child, r)
+		},
+	)
+}
+
+func (h *stackTabHits) wrapTab(child ggui.Widget, idx int) ggui.Widget {
+	return ggui.FromFuncs(
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			if dst.TakesInput() {
+				if vis := dst.Visible(r); !vis.Empty() {
+					h.tabs = append(h.tabs, stackTabHit{rect: vis, idx: idx})
+				}
+			}
+			dst.Paint(child, r)
+		},
+	)
+}
+
+func (h *stackTabHits) indexAt(localAt ggui.Point, fallback int) (int, bool) {
+	// Keyboard (Shift+F10/Enter/Space) and accessibility actions invoke
+	// ContextMenuAt with localAt == (0, content.H); resolve those to the
+	// selected tab while keeping pointer clicks on empty strip space silent.
+	if h.rect.Size.H > 0 && localAt.Y >= h.rect.Size.H {
+		return fallback, fallback >= 0
+	}
+	pt := h.rect.Origin.Add(localAt)
+	for _, t := range h.tabs {
+		if t.rect.Contains(pt) {
+			return t.idx, true
+		}
+	}
+	return -1, false
+}
+
+// reactiveUnderline paints a 2px bottom accent bar when active is true without
+// rebuilding the wrapped button/DragSource on tab selection changes.
+type reactiveUnderline struct {
+	child   ggui.Widget
+	active  ggui.Readable[bool]
+	on, off color.Color
+}
+
+func (u *reactiveUnderline) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	u.on = ggui.ResolveColor(skin.AccentBright, env)
+	u.off = ggui.ResolveColor(skin.Surface0, env)
+	return ggui.MeasureWidget(u.child, c, env)
+}
+
+func (u *reactiveUnderline) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(u.child, r)
+	col := u.off
+	if signal.Get(u.active) {
+		col = u.on
+	}
+	dst.FillRect(ggui.Rect{Origin: ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-2), Size: ggui.Sz(r.Size.W, 2)}, col)
+}
+
 // stackTabs draws a KindStack's tab strip identically to panelTabs when idle,
 // while letting the user drag any tab to reorder it within the stack, move it
 // to another stack, or drag it onto a stack's body to split top/bottom.
 // Third-party plugin tabs get their own compact glyph before the label, and
-// each tab carries a right-click context menu.
+// right-clicking any tab opens its context menu via a single shared ContextMenuAt.
 func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ui.MenuEntry) ggui.Widget {
-	return ggui.View(chosen, func(current int) ggui.Widget {
+	return stackTabsIn(m, nil, n, chosen, choose, labels, menus)
+}
+
+func stackTabsIn(m *model, sw *spaceWindowState, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ui.MenuEntry) ggui.Widget {
+	return ggui.Component(func(ggui.Build) ggui.Widget {
+		owner := stackOwner(sw)
+		hits := &stackTabHits{}
+
 		cells := make([]ggui.Widget, len(labels))
 		for i, label := range labels {
 			idx := i
 			child := n.Children[i]
-			fg, line := skin.Muted, color.Color(skin.Surface0)
-			if i == current {
-				fg, line = skin.Fg, skin.AccentBright
-			}
-			var content []ggui.Widget
-			if isThirdPartyPluginBlock(m, child.Block) {
-				content = append(content, blockIcon(m, child.Block, 12, fg))
-			}
-			if glyph := tabGlyph(child.Block, i == current); glyph != nil {
-				content = append(content, glyph)
-			}
-			content = append(content, widget.Text(label).Size(13).Color(fg).NoWrap())
-			btn := ui.ButtonWith(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
-				func(ggui.UI) { choose(idx) }).Ghost().Pad(0, 9).Radius(0).Name(label)
-			var menuFn func() []ui.MenuEntry
-			if idx < len(menus) {
-				menuFn = menus[idx]
-			}
-			btnWithMenu := ui.ContextMenuFunc(btn, func() []ui.MenuEntry {
-				return tabContextMenuItems(m, n, child, menuFn)
+			selected := ggui.Map(chosen, func(cur int) bool { return cur == idx })
+			face := ggui.View(selected, func(isCur bool) ggui.Widget {
+				fg := skin.Muted
+				if isCur {
+					fg = skin.Fg
+				}
+				var content []ggui.Widget
+				if isThirdPartyPluginBlock(m, child.Block) {
+					content = append(content, blockIcon(m, child.Block, 12, fg))
+				}
+				if glyph := tabGlyph(child.Block, isCur); glyph != nil {
+					content = append(content, glyph)
+				}
+				content = append(content, widget.Text(label).Size(13).Color(fg).NoWrap())
+				return widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight)
 			})
-			var cell ggui.Widget = surface.Widget(&underlined{child: btnWithMenu, color: line})
+			btn := ui.ButtonWith(face, func(ggui.UI) { choose(idx) }).Ghost().Pad(0, 9).Radius(0).Name(label)
+			var cell ggui.Widget = surface.Widget(&reactiveUnderline{child: btn, active: selected})
 
 			// Show a crisp vertical accent bar on the left or right side of the
 			// hovered tab while another stack tab is dragged over it.
 			hoverSide := ggui.State(0) // -1 left, 0 none, +1 right
 			marked := &stackTabDropMark{child: cell, side: hoverSide}
-			accept := func(d stackTabDrag) bool {
-				return d.BlockID != "" && !(d.StackID == n.ID && d.BlockID == child.ID)
+			isSelf := func(d stackTabDrag) bool {
+				return d.StackID == n.ID && d.BlockID == child.ID
 			}
+			// Accept self-drops as a clean no-op instead of rejecting them; rejecting
+			// would let the drop fall through to the outer strip DropZone and move
+			// the dragged tab to the end of the strip.
 			zone := widget.DropZone(surface.Widget(marked), func(d widget.Dropped[stackTabDrag]) {
 				signal.Set(hoverSide, 0)
-				m.layout.setStackDragging(false)
+				m.setStackDraggingIn(sw, false)
+				if isSelf(d.Value) {
+					return
+				}
 				target := idx
 				if d.Size.W > 0 && d.Pos.X >= d.Size.W/2 {
 					target = idx + 1
 				}
-				m.moveStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, target)
-			}).Accept(accept).OnOver(func(d widget.Dropped[stackTabDrag]) {
+				m.moveStackBlockIn(sw, d.Value.StackID, d.Value.BlockID, n.ID, target)
+			}).Accept(func(d stackTabDrag) bool {
+				return d.BlockID != "" && d.Owner == owner
+			}).OnOver(func(d widget.Dropped[stackTabDrag]) {
+				if isSelf(d.Value) {
+					signal.Set(hoverSide, 0)
+					return
+				}
 				if d.Size.W > 0 && d.Pos.X >= d.Size.W/2 {
 					signal.Set(hoverSide, 1)
 				} else {
@@ -87,24 +187,36 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			})
 
 			drag := widget.DragSource(zone, stackTabDrag{
+				Owner:   owner,
 				StackID: n.ID,
 				BlockID: child.ID,
 				Block:   child.Block,
 				Label:   label,
 			}).OnDragStart(func() {
-				m.layout.setStackDragging(true)
+				m.setStackDraggingIn(sw, true)
 			}).OnDragEnd(func(bool) {
-				m.layout.setStackDragging(false)
+				m.setStackDraggingIn(sw, false)
 			})
-			cells[i] = drag
+			cells[i] = hits.wrapTab(drag, idx)
 		}
 		strip := widget.Box(widget.Scroll(widget.Row(cells...)).Horizontal().Bar(color.Transparent)).Height(headerHeight).Pad(0, 4)
 		// Dropping onto empty space in the tab strip appends the dragged tab to this stack.
-		return widget.DropZone(strip, func(d widget.Dropped[stackTabDrag]) {
-			m.layout.setStackDragging(false)
-			m.moveStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, len(n.Children))
+		dropStrip := widget.DropZone(strip, func(d widget.Dropped[stackTabDrag]) {
+			m.setStackDraggingIn(sw, false)
+			m.moveStackBlockIn(sw, d.Value.StackID, d.Value.BlockID, n.ID, len(n.Children))
 		}).Accept(func(d stackTabDrag) bool {
-			return d.BlockID != ""
+			return d.BlockID != "" && d.Owner == owner
+		})
+		return ui.ContextMenuAt(hits.wrapScope(dropStrip), func(localAt ggui.Point) []ui.MenuEntry {
+			idx, ok := hits.indexAt(localAt, signal.Peek(chosen))
+			if !ok || idx < 0 || idx >= len(n.Children) {
+				return nil
+			}
+			var menuFn func() []ui.MenuEntry
+			if idx < len(menus) {
+				menuFn = menus[idx]
+			}
+			return tabContextMenuItemsIn(m, sw, n, n.Children[idx], menuFn)
 		})
 	})
 }
@@ -150,6 +262,11 @@ type stackDropZones struct {
 const stackEdgeShare = 0.32
 
 func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
+	return newStackDropZonesIn(m, nil, n)
+}
+
+func newStackDropZonesIn(m *model, sw *spaceWindowState, n *layoutdoc.Node) *stackDropZones {
+	owner := stackOwner(sw)
 	z := &stackDropZones{
 		edges: [3]dropEdge{dropTop, dropBottom, dropCenter},
 		hint:  ggui.State(dropEdge(-1)),
@@ -157,17 +274,17 @@ func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
 	for i, edge := range z.edges {
 		e := edge
 		z.zones[i] = widget.DropZone(widget.EmptyBox(), func(d widget.Dropped[stackTabDrag]) {
-			m.layout.setStackDragging(false)
+			m.setStackDraggingIn(sw, false)
 			switch e {
 			case dropTop:
-				m.splitStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, true)
+				m.splitStackBlockIn(sw, d.Value.StackID, d.Value.BlockID, n.ID, true)
 			case dropBottom:
-				m.splitStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, false)
+				m.splitStackBlockIn(sw, d.Value.StackID, d.Value.BlockID, n.ID, false)
 			case dropCenter:
-				m.moveStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, -1)
+				m.moveStackBlockIn(sw, d.Value.StackID, d.Value.BlockID, n.ID, -1)
 			}
 		}).Accept(func(d stackTabDrag) bool {
-			if d.BlockID == "" {
+			if d.BlockID == "" || d.Owner != owner {
 				return false
 			}
 			if n.Kind == layoutdoc.KindBlock {
@@ -187,7 +304,7 @@ func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
 			}
 		})
 	}
-	z.shade = ggui.View(z.hint, func(e dropEdge) ggui.Widget { return surface.Widget(&dropShade{edge: e}) })
+	z.shade = surface.Widget(&dropShade{hint: z.hint})
 	return z
 }
 
@@ -231,25 +348,29 @@ func firstStackIn(n *layoutdoc.Node) *layoutdoc.Node {
 	return nil
 }
 
-// syncStackActives copies each stack's live selected tab from winStates onto
-// the cloned layout document so unaffected stacks keep their visible tab when
-// another tab is moved or split.
-func (m *model) syncStackActives(doc *layoutdoc.Doc) {
-	if doc == nil || doc.Root == nil {
+// syncStackActiveOf copies the initiating window's live selected tab onto a
+// single stack being mutated so sibling stacks in shared layouts keep their
+// own per-window selections untouched.
+func (m *model) syncStackActiveOf(doc *layoutdoc.Doc, sw *spaceWindowState, docName, stackID string) {
+	if doc == nil || stackID == "" {
 		return
 	}
-	doc.Root.Walk(nil, func(path []*layoutdoc.Node) bool {
-		n := path[len(path)-1]
-		if n.Kind != layoutdoc.KindStack {
-			return true
-		}
-		if st, ok := m.layout.winStates[n.ID]; ok {
-			if cur := signal.Peek(st.active); cur != "" {
-				n.Active = layoutdoc.StackIndex(n, cur)
-			}
-		}
-		return true
-	})
+	n := doc.Node(stackID)
+	if n == nil || n.Kind != layoutdoc.KindStack {
+		return
+	}
+	var st *nodeState
+	if sw != nil {
+		st = sw.nodeStates[n.ID]
+	} else {
+		st = m.layout.winStates[n.ID]
+	}
+	if st == nil || (n.ID != layoutdoc.SidebarNode && n.ID != layoutdoc.DetailsNode && (st.kind != layoutdoc.KindStack || st.sizeKey != layoutSizeKey(docName, n.ID))) {
+		return
+	}
+	if cur := signal.Peek(st.active); cur != "" {
+		n.Active = layoutdoc.StackIndex(n, cur)
+	}
 }
 
 func uniqueLayoutNodeID(doc *layoutdoc.Doc, base string) string {
@@ -265,25 +386,90 @@ func uniqueLayoutNodeID(doc *layoutdoc.Doc, base string) string {
 }
 
 func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock string) {
+	m.commitLayoutDocIn(nil, docName, next, revealBlock)
+}
+
+func (m *model) commitLayoutDocIn(sw *spaceWindowState, docName string, next *layoutdoc.Doc, revealBlock string, resetSizeIDs ...string) {
 	if err := next.Check(m.layout.blocks); err != nil {
 		m.tellWindowDoc(err)
 		return
 	}
-	saved := m.layout.arrange(next)
+	prevSaved := m.savedLayoutDoc(docName)
+	saved := m.layout.arrange(docName, next)
 	body, err := json.Marshal(saved)
 	if err != nil {
 		return
 	}
+
+	// Prune saved layout sizes for removed nodes and explicitly reset split IDs
+	// transactionally after validation succeeds so reused generated IDs never
+	// inherit stale sizes from an earlier split.
+	var clearKeys []string
+	curSizes := signal.Peek(m.Prefs).LayoutSizes
+	if len(curSizes) > 0 {
+		addClear := func(id string) {
+			if id == "" || id == layoutdoc.SidebarNode || id == layoutdoc.DetailsNode {
+				return
+			}
+			k := layoutSizeKey(docName, id)
+			if _, ok := curSizes[k]; ok && !slices.Contains(clearKeys, k) {
+				clearKeys = append(clearKeys, k)
+			}
+		}
+		for _, id := range resetSizeIDs {
+			addClear(id)
+		}
+		if prevSaved != nil && prevSaved.Root != nil {
+			prevSaved.Root.Walk(nil, func(path []*layoutdoc.Node) bool {
+				n := path[len(path)-1]
+				if n.Sized() && saved.Node(n.ID) == nil {
+					addClear(n.ID)
+				}
+				return true
+			})
+		}
+		if len(clearKeys) > 0 {
+			signal.Update(m.Prefs, func(p prefs) prefs {
+				p.LayoutSizes = maps.Clone(p.LayoutSizes)
+				for _, k := range clearKeys {
+					delete(p.LayoutSizes, k)
+				}
+				if len(p.LayoutSizes) == 0 {
+					p.LayoutSizes = nil
+				}
+				return p
+			})
+		}
+	}
+
 	m.setWindowLayout(docName, body)
 	if m.spacesNow().shownLayoutName() == docName {
 		if st := m.layout.peekStage(); st == nil || st.GetDocument() != docName {
 			was := m.layout.peekWinDoc()
-			m.showWindowLayout(winSource{body: string(body)})
+			preserveActive := sw != nil
+			m.showWindowLayoutWith(winSource{body: string(body)}, preserveActive)
 			if saved != next && m.layout.peekWinDoc() == was {
 				// Agents' blocks may move with the document saved the same.
-				m.drawWindowDoc(saved)
+				m.layout.drawWindowDoc(saved, docName, signal.Peek(m.Prefs), preserveActive)
 			}
 		}
+	}
+	if sw != nil {
+		sw.syncNodeStates(next, docName, signal.Peek(m.Prefs))
+		if revealBlock != "" {
+			path := next.BlockPath(revealBlock)
+			for i, node := range path {
+				if node.ID == layoutdoc.DetailsNode {
+					signal.Set(sw.detailsOpenState(), true)
+				} else if node.Collapsible {
+					signal.Set(m.nodeStateIn(sw, docName, node).open, true)
+				}
+				if node.Kind == layoutdoc.KindStack && i+1 < len(path) {
+					signal.Set(m.nodeStateIn(sw, docName, node).active, path[i+1].Block)
+				}
+			}
+		}
+		return
 	}
 	if revealBlock != "" {
 		m.revealBlock(revealBlock)
@@ -333,24 +519,28 @@ func wrapInStack(doc *layoutdoc.Doc, blockID string) *layoutdoc.Node {
 
 // closeLayoutBlock removes a block node from the active layout document,
 // collapsing any emptied stack or single-child split column, and commits it.
-func (m *model) closeLayoutBlock(id string) {
+func (m *model) closeLayoutBlock(id string) { m.closeLayoutBlockIn(nil, id) }
+
+func (m *model) closeLayoutBlockIn(sw *spaceWindowState, id string) {
 	if id == "" {
 		return
 	}
-	docName, doc := m.layoutToEdit()
+	docName, doc := m.layoutToEditIn(sw)
 	var closedBlock string
 	if n := doc.Node(id); n != nil {
 		closedBlock = n.Block
 	}
 	next := doc.Clone()
-	m.syncStackActives(next)
+	if path := next.PathTo(func(n *layoutdoc.Node) bool { return n.ID == id }); len(path) >= 2 && path[len(path)-2].Kind == layoutdoc.KindStack {
+		m.syncStackActiveOf(next, sw, docName, path[len(path)-2].ID)
+	}
 	if !removeNodeAndCollapse(next, id) {
 		return
 	}
 	if closedBlock != "" {
 		m.evictCachedBlock(closedBlock)
 	}
-	m.commitLayoutDoc(docName, next, "")
+	m.commitLayoutDocIn(sw, docName, next, "")
 }
 
 // moveStackBlock reorders blockID within fromStackID, or moves it from
@@ -359,9 +549,12 @@ func (m *model) closeLayoutBlock(id string) {
 // Bare panel blocks (fromStackID == "" or toStackID naming a KindBlock) are
 // wrapped in a stack lazily before moving.
 func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetIndex int) {
-	docName, doc := m.layoutToEdit()
+	m.moveStackBlockIn(nil, fromStackID, blockID, toStackID, targetIndex)
+}
+
+func (m *model) moveStackBlockIn(sw *spaceWindowState, fromStackID, blockID, toStackID string, targetIndex int) {
+	docName, doc := m.layoutToEditIn(sw)
 	next := doc.Clone()
-	m.syncStackActives(next)
 
 	var from *layoutdoc.Node
 	if fromStackID == "" {
@@ -378,6 +571,10 @@ func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetInd
 	}
 	if from == nil || to == nil || from.Kind != layoutdoc.KindStack || to.Kind != layoutdoc.KindStack {
 		return
+	}
+	m.syncStackActiveOf(next, sw, docName, from.ID)
+	if to != from {
+		m.syncStackActiveOf(next, sw, docName, to.ID)
 	}
 	srcIdx := slices.IndexFunc(from.Children, func(c *layoutdoc.Node) bool { return c.ID == blockID })
 	if srcIdx < 0 {
@@ -398,7 +595,7 @@ func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetInd
 		from.Children = slices.Delete(from.Children, srcIdx, srcIdx+1)
 		from.Children = slices.Insert(from.Children, targetIndex, blk)
 		from.Active = targetIndex
-		m.commitLayoutDoc(docName, next, blk.Block)
+		m.commitLayoutDocIn(sw, docName, next, blk.Block)
 		return
 	}
 
@@ -419,16 +616,19 @@ func (m *model) moveStackBlock(fromStackID, blockID, toStackID string, targetInd
 	if len(from.Children) == 0 {
 		removeEmptyNodeAndCollapse(next, from)
 	}
-	m.commitLayoutDoc(docName, next, blk.Block)
+	m.commitLayoutDocIn(sw, docName, next, blk.Block)
 }
 
 // splitStackBlock moves blockID from fromStackID into a new KindStack placed
 // above or below targetStackID inside a vertical column with a draggable
 // horizontal resize divider. Bare panel blocks are lazily wrapped in a stack.
 func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, above bool) {
-	docName, doc := m.layoutToEdit()
+	m.splitStackBlockIn(nil, fromStackID, blockID, targetStackID, above)
+}
+
+func (m *model) splitStackBlockIn(sw *spaceWindowState, fromStackID, blockID, targetStackID string, above bool) {
+	docName, doc := m.layoutToEditIn(sw)
 	next := doc.Clone()
-	m.syncStackActives(next)
 
 	var from *layoutdoc.Node
 	if fromStackID == "" {
@@ -449,19 +649,13 @@ func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, abov
 	if from == target && len(from.Children) <= 1 {
 		return
 	}
+	m.syncStackActiveOf(next, sw, docName, from.ID)
+	if target != from {
+		m.syncStackActiveOf(next, sw, docName, target.ID)
+	}
 	srcIdx := slices.IndexFunc(from.Children, func(c *layoutdoc.Node) bool { return c.ID == blockID })
 	if srcIdx < 0 {
 		return
-	}
-
-	blk := from.Children[srcIdx]
-	from.Children = slices.Delete(from.Children, srcIdx, srcIdx+1)
-	if len(from.Children) > 0 {
-		if from.Active == srcIdx && from.Active >= len(from.Children) {
-			from.Active = len(from.Children) - 1
-		} else if from.Active > srcIdx {
-			from.Active--
-		}
 	}
 
 	path := next.PathTo(func(x *layoutdoc.Node) bool { return x == target })
@@ -474,14 +668,47 @@ func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, abov
 		return
 	}
 
+	// If moving a solo stack directly above/below an adjacent sibling in the same
+	// column where it already sits, treat it as a no-op so its ID and saved size
+	// are preserved.
+	if parent.Kind == layoutdoc.KindColumn && from != target && len(from.Children) == 1 {
+		if fromIdx := slices.Index(parent.Children, from); fromIdx >= 0 {
+			if (above && fromIdx == targetIdx-1) || (!above && fromIdx == targetIdx+1) {
+				return
+			}
+		}
+	}
+
+	blk := from.Children[srcIdx]
+	from.Children = slices.Delete(from.Children, srcIdx, srcIdx+1)
+	if len(from.Children) > 0 {
+		if from.Active == srcIdx && from.Active >= len(from.Children) {
+			from.Active = len(from.Children) - 1
+		} else if from.Active > srcIdx {
+			from.Active--
+		}
+	}
+
+	var resetSizeIDs []string
 	if parent.Kind == layoutdoc.KindColumn {
+		splitSize := 260.0
+		if target.Size > 0 {
+			curSize := target.Size
+			if live := signal.Peek(m.nodeStateIn(sw, docName, target).size); live > 0 {
+				curSize = live
+			}
+			splitSize = max(minPanelSize, curSize/2)
+			target.Size = splitSize
+			resetSizeIDs = append(resetSizeIDs, target.ID)
+		}
 		newStack := &layoutdoc.Node{
 			Kind:     layoutdoc.KindStack,
 			ID:       uniqueLayoutNodeID(next, target.ID+"-split"),
-			Size:     260,
+			Size:     splitSize,
 			Children: []*layoutdoc.Node{blk},
 			Active:   0,
 		}
+		resetSizeIDs = append(resetSizeIDs, newStack.ID)
 		ins := targetIdx
 		if !above {
 			ins = targetIdx + 1
@@ -521,13 +748,14 @@ func (m *model) splitStackBlock(fromStackID, blockID, targetStackID string, abov
 			newStack.Size = 320
 			col.Children = []*layoutdoc.Node{target, newStack}
 		}
+		resetSizeIDs = append(resetSizeIDs, bottomID)
 		parent.Children[targetIdx] = col
 	}
 
 	if len(from.Children) == 0 {
 		removeEmptyNodeAndCollapse(next, from)
 	}
-	m.commitLayoutDoc(docName, next, blk.Block)
+	m.commitLayoutDocIn(sw, docName, next, blk.Block, resetSizeIDs...)
 }
 
 // removeNodeAndCollapse removes the node with id from doc, removing any stack

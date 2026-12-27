@@ -45,22 +45,25 @@ type paneRef struct {
 
 // spaceWindowState holds the local UI state of an independent Space OS window.
 type spaceWindowState struct {
-	spaceID      string
-	context      *ggui.StateValue[string]
-	scope        *ggui.StateValue[scopeKey]
-	focusGroup   *ggui.StateValue[int]
-	sidebarOpen  *ggui.StateValue[bool]
-	sidebarPage  *ggui.StateValue[string]
-	sidebarWidth *ggui.StateValue[float64]
-	sidebarSplit *ggui.StateValue[float64]
-	sidebarMenu  *ggui.StateValue[float64]
-	detailsOpen  *ggui.StateValue[bool]
-	detailsWidth *ggui.StateValue[float64]
-	stackActive  map[string]*ggui.StateValue[string]
-	filePreview  *ggui.StateValue[filePreview]
-	win          *ggui.Window
-	toaster      *toaster // notices over this window, such as a file trusted
-	lastPage     string   // the sidebarPage open last, "" for none yet
+	spaceID       string
+	context       *ggui.StateValue[string]
+	scope         *ggui.StateValue[scopeKey]
+	focusGroup    *ggui.StateValue[int]
+	sidebarOpen   *ggui.StateValue[bool]
+	sidebarPage   *ggui.StateValue[string]
+	sidebarWidth  *ggui.StateValue[float64]
+	sidebarSplit  *ggui.StateValue[float64]
+	sidebarMenu   *ggui.StateValue[float64]
+	detailsOpen   *ggui.StateValue[bool]
+	detailsWidth  *ggui.StateValue[float64]
+	stackDragging *ggui.StateValue[bool]
+	nodeStates    map[string]*nodeState
+	docCacheKey   spaceWinSourceKey
+	docCache      *layoutdoc.Doc
+	filePreview   *ggui.StateValue[filePreview]
+	win           *ggui.Window
+	toaster       *toaster // notices over this window, such as a file trusted
+	lastPage      string   // the sidebarPage open last, "" for none yet
 }
 
 func (sw *spaceWindowState) detailsOpenState() *ggui.StateValue[bool] {
@@ -84,22 +87,60 @@ func (sw *spaceWindowState) filePreviewState() *ggui.StateValue[filePreview] {
 	return sw.filePreview
 }
 
-func (sw *spaceWindowState) stackActiveState(n *layoutdoc.Node) *ggui.StateValue[string] {
-	if sw.stackActive == nil {
-		sw.stackActive = map[string]*ggui.StateValue[string]{}
+func (sw *spaceWindowState) stackDraggingState() *ggui.StateValue[bool] {
+	if sw.stackDragging == nil {
+		sw.stackDragging = ggui.State(false)
 	}
-	if st, ok := sw.stackActive[n.ID]; ok {
+	return sw.stackDragging
+}
+
+func (sw *spaceWindowState) nodeState(n *layoutdoc.Node, docName string, p prefs) *nodeState {
+	if sw.nodeStates == nil {
+		sw.nodeStates = map[string]*nodeState{}
+	}
+	if st, ok := sw.nodeStates[n.ID]; ok && st.kind == n.Kind && st.sizeKey == layoutSizeKey(docName, n.ID) {
 		return st
 	}
-	def := ""
-	if n.Active >= 0 && n.Active < len(n.Children) {
-		def = n.Children[n.Active].Block
-	} else if len(n.Children) > 0 {
-		def = n.Children[0].Block
-	}
-	st := ggui.State(def)
-	sw.stackActive[n.ID] = st
+	st := newDynamicNodeState(n, docName, p)
+	sw.nodeStates[n.ID] = st
 	return st
+}
+
+func (sw *spaceWindowState) syncNodeStates(d *layoutdoc.Doc, docName string, p prefs) {
+	if d == nil {
+		return
+	}
+	for id, st := range sw.nodeStates {
+		n := d.Node(id)
+		if n == nil || st.kind != n.Kind || st.sizeKey != layoutSizeKey(docName, id) {
+			delete(sw.nodeStates, id)
+			continue
+		}
+		if n.Sized() {
+			signal.Set(st.size, st.resting(n, p))
+		}
+		if n.Kind == layoutdoc.KindStack && !stackHasBlock(n, signal.Peek(st.active)) {
+			signal.Set(st.active, n.ActiveBlock())
+		}
+	}
+}
+
+func (m *model) stackDraggingState(sw *spaceWindowState) *ggui.StateValue[bool] {
+	if sw != nil {
+		return sw.stackDraggingState()
+	}
+	return m.layout.StackDragging
+}
+
+func (m *model) setStackDraggingIn(sw *spaceWindowState, on bool) {
+	signal.Set(m.stackDraggingState(sw), on)
+}
+
+func (m *model) nodeStateIn(sw *spaceWindowState, docName string, n *layoutdoc.Node) *nodeState {
+	if sw != nil {
+		return sw.nodeState(n, docName, signal.Peek(m.Prefs))
+	}
+	return m.layout.nodeState(n, docName, signal.Peek(m.Prefs))
 }
 
 // paneWindow is a detached pane's OS window and the notices shown over it.
@@ -1368,7 +1409,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sidebarMenu:  ggui.State(signal.Peek(m.Prefs).SidebarMenu),
 		detailsOpen:  ggui.State(signal.Peek(m.chrome.DetailsOpen)),
 		detailsWidth: ggui.State(dw),
-		stackActive:  map[string]*ggui.StateValue[string]{},
+		nodeStates:   map[string]*nodeState{},
 		filePreview:  ggui.State(filePreview{}),
 		toaster:      newToaster(),
 	}
@@ -2558,7 +2599,7 @@ func newKeyedDropZones(m *model, key string, group int) *dropZones {
 			}
 		})
 	}
-	z.shade = ggui.View(z.hint, func(e dropEdge) ggui.Widget { return surface.Widget(&dropShade{edge: e}) })
+	z.shade = surface.Widget(&dropShade{hint: z.hint})
 	return z
 }
 

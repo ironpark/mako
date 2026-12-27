@@ -84,10 +84,11 @@ type layoutState struct {
 	LayoutStage *ggui.StateValue[*protocol.LayoutStage]
 	AgentBlocks *ggui.StateValue[[]*protocol.AgentBlock]
 	winBase     *layoutdoc.Doc
-	// arranged is the document with the agents' blocks where the user moved
-	// them, over the one saved without them as arrangedOver (see arrange).
-	arranged     *layoutdoc.Doc
-	arrangedOver string
+	// arranged holds per-document user placements of active agent blocks over
+	// each saved document body (see arrange). arrangedRev bumps when any
+	// arrangement changes so Space windows redraw.
+	arranged    map[string]arrangedDoc
+	arrangedRev *ggui.StateValue[uint64]
 	// agentClosing are the agents' blocks taken away ahead of the daemon's
 	// listing: true once the daemon has closed them.
 	agentClosing map[string]bool
@@ -155,6 +156,8 @@ func newLayoutState(doc *layoutdoc.Doc, blocks *blockRegistry, prefsSig *ggui.St
 		ShownDoc:      shownDoc,
 		blocks:        blocks,
 		winStates:     map[string]*nodeState{},
+		arranged:      map[string]arrangedDoc{},
+		arrangedRev:   ggui.State(uint64(0)),
 		LayoutStage:   ggui.State((*protocol.LayoutStage)(nil)).WithEqual(func(a, b *protocol.LayoutStage) bool { return proto.Equal(a, b) }),
 		AgentBlocks:   ggui.State([]*protocol.AgentBlock(nil)).WithEqual(protocol.Equal),
 		Docs:          ggui.State(map[string]docInfo{}).WithEqual(maps.Equal),
@@ -543,55 +546,56 @@ func (l *layoutState) initNodeStates(states map[string]*nodeState) {
 	l.winStates = states
 }
 
-// nodeState returns n's per-device state, creating it on first access.
-func (l *layoutState) nodeState(n *layoutdoc.Node, p prefs) *nodeState {
+// nodeState returns n's per-device state, creating it on first access or
+// replacing it when a non-builtin node changes kind or layout document scope.
+func (l *layoutState) nodeState(n *layoutdoc.Node, docName string, p prefs) *nodeState {
 	if st, ok := l.winStates[n.ID]; ok {
-		return st
+		if n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode {
+			return st
+		}
+		if st.kind == n.Kind && st.sizeKey == layoutSizeKey(docName, n.ID) {
+			return st
+		}
 	}
-	id := n.ID
-	st := &nodeState{open: ggui.State(true), active: ggui.State(n.ActiveBlock()), lo: minPanelSize, hi: maxPanelSize,
-		kept: func(p prefs) float64 { return p.LayoutSizes[id] },
-		keep: func(p *prefs, size float64) {
-			p.LayoutSizes = maps.Clone(p.LayoutSizes)
-			if p.LayoutSizes == nil {
-				p.LayoutSizes = map[string]float64{}
-			}
-			p.LayoutSizes[id] = size
-		}}
-	st.size = ggui.State(st.resting(n, p))
-	l.winStates[id] = st
+	st := newDynamicNodeState(n, docName, p)
+	l.winStates[n.ID] = st
 	return st
 }
 
 // restingSize returns the size node id takes until dragged, or fallback when
 // the document does not size it.
-func (l *layoutState) restingSize(id string, p prefs, fallback float64) float64 {
+func (l *layoutState) restingSize(id, docName string, p prefs, fallback float64) float64 {
 	n := signal.Peek(l.WinDoc).Node(id)
 	if n == nil || !n.Sized() {
 		return fallback
 	}
-	return l.nodeState(n, p).resting(n, p)
+	return l.nodeState(n, docName, p).resting(n, p)
 }
 
 // setWindowDoc installs d as the active window document while preserving
-// sidebar/details per-device state and resetting all other node states.
-func (l *layoutState) setWindowDoc(d *layoutdoc.Doc, p prefs) {
+// surviving per-device node states (sizes, open flags, active tabs) and
+// pruning states for nodes removed from d or whose kind/document scope changed.
+// When preserveActive is true (e.g. a shared layout edited from another window),
+// surviving stacks keep their current active tab unless that block left the stack.
+func (l *layoutState) setWindowDoc(d *layoutdoc.Doc, docName string, p prefs, preserveActive bool) {
 	prev := signal.Peek(l.WinDoc)
-	for id := range l.winStates {
-		if id != layoutdoc.SidebarNode && id != layoutdoc.DetailsNode {
-			delete(l.winStates, id)
-		}
-	}
-	for _, id := range []string{layoutdoc.SidebarNode, layoutdoc.DetailsNode} {
-		st, n := l.winStates[id], d.Node(id)
-		if st == nil || n == nil {
+	for id, st := range l.winStates {
+		builtin := id == layoutdoc.SidebarNode || id == layoutdoc.DetailsNode
+		n := d.Node(id)
+		if n == nil || (!builtin && (st.kind != n.Kind || st.sizeKey != layoutSizeKey(docName, id))) {
+			if !builtin {
+				delete(l.winStates, id)
+			}
 			continue
 		}
 		if n.Sized() {
 			signal.Set(st.size, st.resting(n, p))
 		}
-		if n.Kind == layoutdoc.KindStack && (changedStack(prev.Node(id), n) || layoutdoc.StackIndex(n, signal.Peek(st.active)) == n.Active) {
-			signal.Set(st.active, n.ActiveBlock())
+		if n.Kind == layoutdoc.KindStack {
+			cur := signal.Peek(st.active)
+			if !stackHasBlock(n, cur) || (!preserveActive && changedStack(prev.Node(id), n)) {
+				signal.Set(st.active, n.ActiveBlock())
+			}
 		}
 	}
 	signal.Set(l.WinDoc, d)
@@ -599,14 +603,14 @@ func (l *layoutState) setWindowDoc(d *layoutdoc.Doc, p prefs) {
 
 // revealBlock opens every collapsible ancestor and selects every stack tab
 // along the path to block name in the current window document.
-func (l *layoutState) revealBlock(name string, p prefs) {
+func (l *layoutState) revealBlock(name, docName string, p prefs) {
 	path := signal.Peek(l.WinDoc).BlockPath(name)
 	for i, n := range path {
 		if n.Collapsible {
-			signal.Set(l.nodeState(n, p).open, true)
+			signal.Set(l.nodeState(n, docName, p).open, true)
 		}
 		if n.Kind == layoutdoc.KindStack {
-			signal.Set(l.nodeState(n, p).active, path[i+1].Block)
+			signal.Set(l.nodeState(n, docName, p).active, path[i+1].Block)
 		}
 	}
 }
@@ -633,22 +637,22 @@ func (l *layoutState) parseWindowDoc(body string) (doc *layoutdoc.Doc, changed b
 	return d, true, reportErr
 }
 
-// overlayAgentBlocks overlays active agent blocks onto d without mutating d.
-func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() string) *layoutdoc.Doc {
+// overlayAgentBlocks overlays active agent blocks onto d for layout docName
+// without mutating d.
+func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, docName string) *layoutdoc.Doc {
 	list := signal.Peek(l.AgentBlocks)
 	if len(list) == 0 || d == nil {
-		l.arranged = nil
+		clear(l.arranged)
 		return d
 	}
-	if l.arranged != nil && docKey(d) == l.arrangedOver {
-		d = l.arranged
+	if a, ok := l.arranged[docName]; ok && a.doc != nil && docKey(d) == a.over {
+		d = a.doc
 	}
-	shown := shownLayout()
 	for _, b := range list {
 		if d.BlockPath(b.GetName()) != nil {
 			continue
 		}
-		if next, err := layoutdoc.Apply(d, []layoutdoc.Op{placeOp(d, b, shown)}, l.blocks); err == nil {
+		if next, err := layoutdoc.Apply(d, []layoutdoc.Op{placeOp(d, b, docName)}, l.blocks); err == nil {
 			d = next
 		}
 	}
@@ -657,9 +661,9 @@ func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() st
 
 // drawWindowDoc records d as the base window document and applies active agent
 // blocks over it.
-func (l *layoutState) drawWindowDoc(d *layoutdoc.Doc, shownLayout func() string, p prefs) {
+func (l *layoutState) drawWindowDoc(d *layoutdoc.Doc, docName string, p prefs, preserveActive bool) {
 	l.winBase = d
-	l.setWindowDoc(l.overlayAgentBlocks(d, shownLayout), p)
+	l.setWindowDoc(l.overlayAgentBlocks(d, docName), docName, p, preserveActive)
 }
 
 // stage returns the staged layout change reactively.

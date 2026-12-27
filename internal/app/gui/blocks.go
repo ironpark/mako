@@ -34,9 +34,27 @@ const (
 
 // blockPlace is where the layout draws a block.
 type blockPlace struct {
-	Solo        bool // only child of a stack, or a bare panel block
+	Solo        bool                // only child of a stack, or a bare panel block
+	SoloState   ggui.Readable[bool] // live standalone state in a layout; nil falls back to Solo
 	SpaceWindow *spaceWindowState
 	Center      bool // in the central area, as a sidebar page or a tab, not in a panel
+}
+
+// isSolo reports whether the block is currently rendered standalone,
+// subscribing to SoloState when provided.
+func (at blockPlace) isSolo() bool {
+	if at.SoloState != nil {
+		return signal.Get(at.SoloState)
+	}
+	return at.Solo
+}
+
+// soloReadable returns a reactive standalone signal for the block's placement.
+func (at blockPlace) soloReadable() ggui.Readable[bool] {
+	if at.SoloState != nil {
+		return at.SoloState
+	}
+	return ggui.Const(at.Solo)
 }
 
 // blockDef is a registered block.
@@ -54,8 +72,8 @@ type blockDef struct {
 	// availability changes across blockRegistry.rev updates.
 	Dynamic bool
 	// OnClose overrides closeBlockAction when non-nil; nil defaults to
-	// m.closeLayoutBlock(child.ID).
-	OnClose func(m *model, child *layoutdoc.Node)
+	// m.closeLayoutBlockIn(sw, child.ID).
+	OnClose func(m *model, sw *spaceWindowState, child *layoutdoc.Node)
 	// Label, when set, is the block's name on a stack's tab, read as it
 	// changes; otherwise the tab reads T(Title).
 	Label func(m *model) string
@@ -115,7 +133,7 @@ func (r *blockRegistry) replaceOf(prefix string, defs []blockDef) bool {
 			d.Chrome = chromePanel
 			d.Dynamic = true
 			if d.OnClose == nil {
-				d.OnClose = func(m *model, child *layoutdoc.Node) { m.removePluginBlock(child.Block) }
+				d.OnClose = func(m *model, sw *spaceWindowState, child *layoutdoc.Node) { m.removePluginBlockIn(sw, child.Block) }
 			}
 			want[d.Name] = d
 		}

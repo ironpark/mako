@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"maps"
+
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -18,12 +20,58 @@ import (
 
 // nodeState is a node's state on this device.
 type nodeState struct {
-	open   *ggui.StateValue[bool]
-	size   *ggui.StateValue[float64]
-	active *ggui.StateValue[string] // a stack's block shown
-	lo, hi float64                  // the size an edge drags within
-	kept   func(p prefs) float64    // the size kept, 0 for none
-	keep   func(p *prefs, size float64)
+	kind    string
+	sizeKey string
+	open    *ggui.StateValue[bool]
+	size    *ggui.StateValue[float64]
+	active  *ggui.StateValue[string] // a stack's block shown
+	lo, hi  float64                  // the size an edge drags within
+	kept    func(p prefs) float64    // the size kept, 0 for none
+	keep    func(p *prefs, size float64)
+}
+
+// layoutSizeKey scopes a node's saved size in Prefs.LayoutSizes by layout
+// document name, keeping bare node IDs for the default layout so existing
+// gui.json files stay compatible while named Space layouts stay isolated.
+func layoutSizeKey(docName, id string) string {
+	if docName == "" || docName == layoutdoc.DefaultName {
+		return id
+	}
+	return docName + ":" + id
+}
+
+func newDynamicNodeState(n *layoutdoc.Node, docName string, p prefs) *nodeState {
+	key := layoutSizeKey(docName, n.ID)
+	st := &nodeState{
+		kind:    n.Kind,
+		sizeKey: key,
+		open:    ggui.State(true),
+		active:  ggui.State(n.ActiveBlock()),
+		lo:      minPanelSize,
+		hi:      maxPanelSize,
+		kept:    func(p prefs) float64 { return p.LayoutSizes[key] },
+		keep: func(p *prefs, size float64) {
+			p.LayoutSizes = maps.Clone(p.LayoutSizes)
+			if p.LayoutSizes == nil {
+				p.LayoutSizes = map[string]float64{}
+			}
+			p.LayoutSizes[key] = size
+		},
+	}
+	st.size = ggui.State(st.resting(n, p))
+	return st
+}
+
+func stackHasBlock(n *layoutdoc.Node, block string) bool {
+	if n == nil || n.Kind != layoutdoc.KindStack || block == "" {
+		return false
+	}
+	for _, c := range n.Children {
+		if c.Block == block {
+			return true
+		}
+	}
+	return false
 }
 
 // The bounds an edge drags a node's size within, but for the sidebar's
@@ -45,7 +93,7 @@ func (m *model) builtinNodeStates() map[string]*nodeState {
 
 // nodeState is n's state, made the first time it is asked for.
 func (m *model) nodeState(n *layoutdoc.Node) *nodeState {
-	return m.layout.nodeState(n, signal.Peek(m.Prefs))
+	return m.layout.nodeState(n, m.shownLayoutNameNow(), signal.Peek(m.Prefs))
 }
 
 // resting is the size n takes until its edge is dragged: the one kept, or
@@ -61,15 +109,14 @@ func (st *nodeState) resting(n *layoutdoc.Node, p prefs) float64 {
 // restingSize is the size the node of the ID takes until its edge is
 // dragged, or fallback when the document does not size it.
 func (m *model) restingSize(id string, fallback float64) float64 {
-	return m.layout.restingSize(id, signal.Peek(m.Prefs), fallback)
+	return m.layout.restingSize(id, m.shownLayoutNameNow(), signal.Peek(m.Prefs), fallback)
 }
 
 // setWindowDoc shows d: the sizes not dragged on this device follow it,
 // a stack shows d's active tab where d changed the stack or what it
-// showed is gone, and every node but the sidebar and the right panel
-// starts afresh.
+// showed is gone, and surviving per-device node states are preserved.
 func (m *model) setWindowDoc(d *layoutdoc.Doc) {
-	m.layout.setWindowDoc(d, signal.Peek(m.Prefs))
+	m.layout.setWindowDoc(d, m.shownLayoutNameNow(), signal.Peek(m.Prefs), false)
 }
 
 // changedStack says whether stack n differs from what it was, p: its
@@ -125,7 +172,8 @@ func (m *model) blockShownIn(sw *spaceWindowState, name string) bool {
 	if sw.sidebarPage != nil && activeAside(m, sw.sidebarPage) != "" {
 		return false
 	}
-	doc := m.spaceWinDoc(sw.spaceID)
+	src := m.spaceWinSource(sw.spaceID)
+	doc := m.spaceWinDocFor(sw, src)
 	path := doc.BlockPath(name)
 	if path == nil {
 		doc = layoutdoc.Default()
@@ -143,8 +191,11 @@ func (m *model) blockShownIn(sw *spaceWindowState, name string) bool {
 		if !inDetails {
 			continue
 		}
+		if n.ID != layoutdoc.DetailsNode && n.Collapsible && !signal.Get(m.nodeStateIn(sw, src.name, n).open) {
+			return false
+		}
 		if n.Kind == layoutdoc.KindStack && i+1 < len(path) &&
-			n.Children[layoutdoc.StackIndex(n, signal.Get(sw.stackActiveState(n)))] != path[i+1] {
+			n.Children[layoutdoc.StackIndex(n, signal.Get(m.nodeStateIn(sw, src.name, n).active))] != path[i+1] {
 			return false
 		}
 	}
@@ -164,5 +215,5 @@ func (m *model) revealBlock(name string) {
 			signal.Set(m.chrome.preferDetails, n.ID == layoutdoc.DetailsNode)
 		}
 	}
-	m.layout.revealBlock(name, signal.Peek(m.Prefs))
+	m.layout.revealBlock(name, m.shownLayoutNameNow(), signal.Peek(m.Prefs))
 }

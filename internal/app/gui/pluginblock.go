@@ -803,7 +803,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	entry := ggui.State(initEntry)
 	formOf := func() *blockview.Form { return signal.Get(entry).form }
 	feed := ggui.State(initFeed)
-	solo := ggui.State(at.Solo)
+	solo := at.soloReadable()
 
 	currentUpdate := func() *protocol.BlockUpdate {
 		f := signal.Get(feed)

@@ -829,7 +829,7 @@ func newDropZones(m *model, group int) *dropZones {
 			}
 		})
 	}
-	z.shade = ggui.View(z.hint, func(e dropEdge) ggui.Widget { return surface.Widget(&dropShade{edge: e}) })
+	z.shade = surface.Widget(&dropShade{hint: z.hint})
 	return z
 }
 
@@ -859,8 +859,10 @@ func (z *dropZones) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // dropShade shades the part of a pane a dropped tab would take.
+// Reading hint in Paint avoids rebuilding widgets or re-running layout as
+// the dragged pointer moves between drop edges.
 type dropShade struct {
-	edge         dropEdge
+	hint         ggui.Readable[dropEdge]
 	fill, border color.Color
 }
 
@@ -872,11 +874,12 @@ func (s *dropShade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (s *dropShade) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if s.edge < 0 {
+	edge := signal.Get(s.hint)
+	if edge < 0 {
 		return
 	}
 	x, y, w, h := r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H
-	switch s.edge {
+	switch edge {
 	case dropLeft:
 		w /= 2
 	case dropRight:

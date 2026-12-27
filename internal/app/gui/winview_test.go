@@ -479,3 +479,171 @@ func TestCompactWorkspaceSwitchesPanelsAndRestoresWidths(t *testing.T) {
 		t.Fatalf("Files moved on restore: %v -> %v", before, got)
 	}
 }
+
+func TestVerticalSplitResizeBoundsAndWindowShrink(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+
+	splitLayout := `{"version":1,"root":{"id":"window","row":[
+		{"id":"workspace","column":[{"panes":"main","grow":1}],"grow":1},
+		{"id":"details","column":[
+			{"id":"details-top","stack":["mako.files"],"grow":1},
+			{"id":"details-bottom","stack":["mako.agents"],"size":250}
+		],"size":360,"collapsible":true}]}}`
+
+	m, p := windowProbe(t, windowView, func(m *model) {
+		withLayout(t, splitLayout)(m)
+	})
+	p.Resize(ggui.Sz(1280, 600))
+	for range 3 {
+		p.Frame()
+	}
+
+	bottomNode := m.layout.peekWinDoc().Node("details-bottom")
+	bottomState := m.nodeState(bottomNode)
+	if got := signal.Peek(bottomState.size); got != 250 {
+		t.Fatalf("initial bottom size = %v, want 250", got)
+	}
+
+	// Grab the horizontal resize edge of details-bottom (sits right above its 250px body).
+	edgeX := 1280.0 - 180.0
+	edgeY := 600.0 - 250.0 - panelEdgeWidth/2
+	p.Press(ggui.Pt(edgeX, edgeY))
+	// Drag far past the top of the window to test upper bound clamping.
+	p.Move(ggui.Pt(edgeX, -500))
+	p.Release(ggui.Pt(edgeX, -500))
+	for range 3 {
+		p.Frame()
+	}
+
+	wantMax := 600.0 - minPanelSize - panelEdgeWidth
+	if got := signal.Peek(bottomState.size); got != wantMax {
+		t.Fatalf("clamped bottom size = %v, want %v (must leave minPanelSize for top stack)", got, wantMax)
+	}
+	if kept := signal.Peek(m.Prefs).LayoutSizes["details-bottom"]; kept != wantMax {
+		t.Fatalf("saved LayoutSizes[details-bottom] = %v, want %v", kept, wantMax)
+	}
+	// Top stack's solo dock header remains visible above the divider.
+	filesTitle := findNode(t, p, ggui.RoleText, "Files")
+	if filesTitle.Origin.Y < 0 || filesTitle.Origin.Y >= minPanelSize {
+		t.Fatalf("top stack Files title at Y=%v after max drag, expected inside [0, %v)", filesTitle.Origin.Y, minPanelSize)
+	}
+
+	// Shrinking the window below the saved height clamps the rendered drawer so
+	// details-top retains minPanelSize without clobbering the saved preference.
+	p.Resize(ggui.Sz(1280, 260))
+	for range 3 {
+		p.Frame()
+	}
+	agentsTitle := findNode(t, p, ggui.RoleText, "Agents")
+	if agentsTitle.Origin.Y < minPanelSize {
+		t.Fatalf("shrunk window crushed top stack: Agents title at Y=%v, want >= %v", agentsTitle.Origin.Y, minPanelSize)
+	}
+	if kept := signal.Peek(m.Prefs).LayoutSizes["details-bottom"]; kept != wantMax {
+		t.Fatalf("window shrink overwrote saved LayoutSizes[details-bottom] to %v, want %v", kept, wantMax)
+	}
+
+	// Pressing and holding the constrained divider across frames without moving
+	// must NOT mutate or overwrite the saved size (ggui sends zero-move PointerDrag).
+	shrunkEdgeY := agentsTitle.Origin.Y - panelEdgeWidth/2
+	p.Press(ggui.Pt(edgeX, shrunkEdgeY))
+	for range 3 {
+		p.Frame()
+	}
+	p.Release(ggui.Pt(edgeX, shrunkEdgeY))
+	p.Frame()
+	if kept := signal.Peek(m.Prefs).LayoutSizes["details-bottom"]; kept != wantMax {
+		t.Fatalf("zero-move hold on constrained divider overwrote saved size to %v, want %v", kept, wantMax)
+	}
+}
+
+func TestVerticalThreeWayConstrainedResizeNoJump(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+
+	threeWay := `{"version":1,"root":{"id":"window","row":[
+		{"id":"workspace","column":[{"panes":"main","grow":1}],"grow":1},
+		{"id":"details","column":[
+			{"id":"details-top","stack":["mako.files"],"grow":1},
+			{"id":"details-mid","stack":["mako.git"],"size":300},
+			{"id":"details-bottom","stack":["mako.agents"],"size":300}
+		],"size":360,"collapsible":true}]}}`
+
+	m, p := windowProbe(t, windowView, func(m *model) {
+		withLayout(t, threeWay)(m)
+	})
+	// Height 484 leaves 484 - 80 = 404px for both 304px drawers -> each capped to 202px (body 198px).
+	p.Resize(ggui.Sz(1280, 484))
+	for range 3 {
+		p.Frame()
+	}
+	agentsBefore := findNode(t, p, ggui.RoleText, "Agents")
+	// Bottom drawer starts at 484 - 202 = 282, plus 4px edge, plus vertical centering in headerHeight (~297).
+	if agentsBefore.Origin.Y < 286 || agentsBefore.Origin.Y > 310 {
+		t.Fatalf("unexpected initial constrained Agents Y=%v (expected inside bottom solo header ~297)", agentsBefore.Origin.Y)
+	}
+
+	// Drag details-bottom's divider down by 10px: bottom should shrink by ~10px
+	// without jumping proportionally, and dragging back up 10px should restore it.
+	edgeX := 1280.0 - 180.0
+	edgeY := 484.0 - 202.0 + panelEdgeWidth/2
+	p.Press(ggui.Pt(edgeX, edgeY))
+	p.Move(ggui.Pt(edgeX, edgeY+10))
+	for range 2 {
+		p.Frame()
+	}
+	agentsShrunk := findNode(t, p, ggui.RoleText, "Agents")
+	delta := agentsShrunk.Origin.Y - agentsBefore.Origin.Y
+	if delta < 8 || delta > 12 {
+		t.Fatalf("constrained 3-way drag jumped: Agents Y moved by %v (from %v to %v), want ~10px",
+			delta, agentsBefore.Origin.Y, agentsShrunk.Origin.Y)
+	}
+
+	p.Move(ggui.Pt(edgeX, edgeY))
+	p.Release(ggui.Pt(edgeX, edgeY))
+	for range 2 {
+		p.Frame()
+	}
+	agentsRestored := findNode(t, p, ggui.RoleText, "Agents")
+	if diff := agentsRestored.Origin.Y - agentsBefore.Origin.Y; diff < -2 || diff > 2 {
+		t.Fatalf("dragging back did not restore position: %v vs %v", agentsRestored.Origin.Y, agentsBefore.Origin.Y)
+	}
+	_ = m
+}
+
+func TestClosingCappedVerticalDrawerDoesNotExpand(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+
+	collapsibleSplit := `{"version":1,"root":{"id":"window","row":[
+		{"id":"workspace","column":[{"panes":"main","grow":1}],"grow":1},
+		{"id":"details","column":[
+			{"id":"details-top","stack":["mako.files"],"grow":1},
+			{"id":"details-bottom","stack":["mako.agents"],"size":500,"collapsible":true}
+		],"size":360,"collapsible":true}]}}`
+
+	m, p := windowProbe(t, windowView, func(m *model) {
+		withLayout(t, collapsibleSplit)(m)
+	})
+	p.Resize(ggui.Sz(1280, 260))
+	for range 3 {
+		p.Frame()
+	}
+	agentsOpen := findNode(t, p, ggui.RoleText, "Agents")
+	if agentsOpen.Origin.Y < minPanelSize {
+		t.Fatalf("open capped drawer crushed top stack: Agents Y=%v", agentsOpen.Origin.Y)
+	}
+
+	// Start closing the capped vertical drawer: it must never expand above
+	// minPanelSize (crushing details-top) while animating shut.
+	bottomState := m.nodeState(m.layout.peekWinDoc().Node("details-bottom"))
+	signal.Set(bottomState.open, false)
+	for range 5 {
+		p.Frame()
+		if n, ok := p.Semantics().Find(ggui.RoleText, "Agents"); ok {
+			if n.Rect.Origin.Y < minPanelSize {
+				t.Fatalf("closing capped drawer expanded into top stack: Agents Y=%v, want >= %v", n.Rect.Origin.Y, minPanelSize)
+			}
+		}
+	}
+}

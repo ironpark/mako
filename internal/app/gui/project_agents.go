@@ -69,7 +69,7 @@ func projectAgentsPanelView(m *model, at blockPlace) blockView {
 			meta = Tf("Updated %s", v.Updated.Local().Format("15:04:05"))
 		}
 		items := make([]ggui.Widget, 0, 3)
-		if !at.Solo {
+		if !at.isSolo() {
 			items = append(items, icon("users").Size(14).Color(skin.Muted))
 		}
 		items = append(items,
