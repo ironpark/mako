@@ -1060,7 +1060,7 @@ func ApplyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, r
 	if collab != nil {
 		collabMode = collab.Mode
 	}
-	if mode := PermissionMode(ParseApproval(rawApproval), NormalizeSandbox(rawSandbox), collabMode); mode != "" {
+	if mode := appserver.PermissionMode(ParseApproval(rawApproval), NormalizeSandbox(rawSandbox), collabMode); mode != "" {
 		u.PermissionMode = mode
 	}
 }

@@ -58,11 +58,13 @@ func splitKey(key string) (node, path string) {
 }
 
 // dirListing is what is known of a directory: its entries once read, and
-// while it is read again, the ones from before.
+// while it is read again, the ones from before. Stale says that it changed
+// as it was read, so what comes may be from before, and is read again.
 type dirListing struct {
 	Entries []*protocol.DirEntry
 	Err     string
 	Loading bool
+	Stale   bool
 }
 
 // fileItem is one row of the tree. A stub stands under a folder not yet
@@ -310,30 +312,40 @@ func (m *model) filesRootIn(sw *spaceWindowState) fileRoot {
 }
 
 // loadDir reads a directory unless it has been, or always when force is
-// set, keeping what was read before on show until the new entries come.
+// set, keeping what was read before on show until the new entries come. A
+// read out when force is set may be of what was there before: another
+// follows it.
 func (m *model) loadDir(node, path string, force bool) {
 	key := dirKey(node, path)
 	dirs := signal.Peek(m.files.Dirs)
-	if l, ok := dirs[key]; ok && (l.Loading || !force) {
+	l, ok := dirs[key]
+	if ok && !force || l.Stale {
 		return
 	}
+	reading := l.Loading
+	l.Loading, l.Stale = true, reading
 	next := maps.Clone(dirs)
-	l := next[key]
-	l.Loading = true
 	next[key] = l
 	signal.Set(m.files.Dirs, next)
+	if reading {
+		return
+	}
 
 	req := &protocol.ListDir{NodeId: m.remoteID(node), Path: path}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Dir, error) {
 		return c.ListDir(ctx, req)
 	}, func(dir *protocol.Dir, err error) {
 		next := maps.Clone(signal.Peek(m.files.Dirs))
+		stale := next[key].Stale
 		if err != nil {
 			next[key] = dirListing{Err: err.Error()}
 		} else {
 			next[key] = dirListing{Entries: dir.GetEntries()}
 		}
 		signal.Set(m.files.Dirs, next)
+		if stale {
+			m.loadDir(node, path, true)
+		}
 	})
 }
 

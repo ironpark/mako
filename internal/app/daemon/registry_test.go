@@ -1,16 +1,18 @@
 package daemon
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func TestMergeKeepsASecondHandLastSeen(t *testing.T) {
-	p := newPeerTable()
+	p := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	stale := time.Now().Add(-2 * peerTTL)
 	p.merge(&protocol.Node{Id: "c", Addr: "10.0.0.3:4242", LastSeen: timestamppb.New(stale)})
 
@@ -28,7 +30,7 @@ func TestMergeKeepsASecondHandLastSeen(t *testing.T) {
 }
 
 func TestMergeKeepsKnownAddrAndSource(t *testing.T) {
-	p := newPeerTable()
+	p := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	p.upsert(&protocol.Node{Id: "b", Addr: "10.0.0.2:4242", Source: "mdns"})
 	before, _ := p.get("b")
 
@@ -43,7 +45,7 @@ func TestMergeKeepsKnownAddrAndSource(t *testing.T) {
 }
 
 func TestUpsertKeepsWhatASightingLacks(t *testing.T) {
-	p := newPeerTable()
+	p := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	p.upsert(&protocol.Node{Id: "b", Addr: "10.0.0.2:4243", Source: "mdns", Os: "linux"})
 	p.upsert(&protocol.Node{Id: "b", Addr: "10.0.0.2:4243", Source: "mesh"})
 
@@ -54,7 +56,7 @@ func TestUpsertKeepsWhatASightingLacks(t *testing.T) {
 }
 
 func TestPeerTableStripsSSHFeatures(t *testing.T) {
-	p := newPeerTable()
+	p := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	feats := []string{"ssh", "ssh:daemon", "ssh:legacy-daemon=/x", "other"}
 
 	p.upsert(&protocol.Node{Id: "a", Features: feats})

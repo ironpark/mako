@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 )
 
 // Trust runs one way. Once IVNP has cryptographically authenticated each
@@ -29,6 +31,9 @@ import (
 
 // ErrNotTrusted is a request to a peer that does not let this host in.
 var ErrNotTrusted = errors.New("p2p: the peer has not let this node in")
+
+// ErrNotNode is a request for a node to a peer that does not go by its ID.
+var ErrNotNode = errors.New("p2p: the peer is not the node")
 
 // errGone is an introduction cut short by the peer's link going.
 var errGone = errors.New("p2p: the peer's link went")
@@ -75,9 +80,11 @@ type trustRejectMsg struct {
 
 // Peer is how a host stands with a peer.
 type Peer struct {
-	ID     PeerID
-	Node   string // its node ID
-	Name   string
+	ID   PeerID
+	Node string // its node ID, "" if another peer holds the one it claims
+	Name string // marked if it may pass for another node; see knownnodes
+	// Claims is the node ID it claims and does not go by.
+	Claims string
 	OS     string // as Go names it, "" from an older build
 	Arch   string
 	Key    ssh.PublicKey // its own Ed25519 signing key from IVNP destination
@@ -86,6 +93,15 @@ type Peer struct {
 	Trusts bool          // this host lets it in
 	// TrustedBy says the peer lets this host in.
 	TrustedBy bool
+}
+
+// Record is the ID the peer is shown by: its node ID or, while another peer
+// holds the one it claims, its peer ID. It is "" for a peer that claims none.
+func (p Peer) Record() string {
+	if p.Node == "" && p.Claims != "" {
+		return p.ID.String()
+	}
+	return p.Node
 }
 
 type trustHost interface {
@@ -102,7 +118,8 @@ type trustHost interface {
 type trust struct {
 	host    trustHost
 	keys    *Keys
-	sshKeys *Keys // the user's ~/.ssh/authorized_keys, whose keys vouch
+	sshKeys *Keys            // the user's ~/.ssh/authorized_keys, whose keys vouch
+	known   *knownnodes.Book // which peer is which node
 	log     *slog.Logger
 	owner   ssh.Signer    // the SSH key vouching for this host, nil for none
 	own     ssh.PublicKey // owner's public half
@@ -162,7 +179,88 @@ func newTrust(keys, sshKeys *Keys, self intro, owner ssh.Signer, log *slog.Logge
 	if owner != nil {
 		t.own = owner.PublicKey()
 	}
+	t.know(knownnodes.New(log))
 	return t
+}
+
+// know has known say which peer is which node, by whom this host lets in.
+func (t *trust) know(known *knownnodes.Book) {
+	known.SetLetsIn(t.lets)
+	t.known = known
+}
+
+// named is p as it goes by: its state holds what it claims.
+func (t *trust) named(p Peer) Peer {
+	claims := p.Node
+	if p.Node, p.Name = t.known.Identify(p.ID.String(), claims, p.Name); p.Node == "" {
+		p.Claims = claims
+	}
+	return p
+}
+
+// linked is the peers linked now.
+func (t *trust) linked() func(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ids := make(map[string]bool, len(t.peers))
+	for p := range t.peers {
+		ids[p.String()] = true
+	}
+	return func(id string) bool { return ids[id] }
+}
+
+func claimOf(p Peer) knownnodes.Peer {
+	return knownnodes.Peer{ID: p.ID.String(), Node: p.Node, Name: p.Name, Key: p.Key, Owner: p.Owner, LetsUsIn: p.TrustedBy}
+}
+
+// tell tells of p as it stands and goes by now, when that changed though it
+// did not introduce itself.
+func (t *trust) tell(p PeerID) {
+	if info, ok := t.get(p); ok && t.changed != nil {
+		t.changed(info)
+	}
+}
+
+// choose notes that the user chose the peer p, byCode or as the node it is
+// shown as; see knownnodes.Book.Choose.
+func (t *trust) choose(p PeerID, byCode bool) error {
+	t.mu.Lock()
+	info, ok := settled(t.peers[p])
+	t.mu.Unlock()
+	if !ok {
+		return errGone
+	}
+	from, err := t.known.Choose(claimOf(info), byCode, t.linked())
+	if err != nil {
+		return err
+	}
+	if from != "" {
+		t.tell(PeerID(from))
+	}
+	t.tell(p)
+	return nil
+}
+
+// reclaim lets the peers linked that go by no node ID claim theirs again, as
+// when the one that held it is gone.
+func (t *trust) reclaim() {
+	t.mu.Lock()
+	var refused []Peer
+	for _, st := range t.peers {
+		if p, ok := settled(st); ok && t.named(p).Claims != "" {
+			refused = append(refused, p)
+		}
+	}
+	t.mu.Unlock()
+	for _, p := range refused {
+		from := t.known.Introduce(claimOf(p), t.linked())
+		if t.named(p).Node != "" {
+			t.tell(p.ID)
+		}
+		if from != "" {
+			t.tell(PeerID(from))
+		}
+	}
 }
 
 // vouch has the owner sign this host's certificate, if there is an owner
@@ -241,7 +339,7 @@ func (t *trust) expirePeerCerts(now int64) bool {
 		if revoked {
 			t.shutTrusted(c.p)
 			if changed != nil {
-				changed(updated)
+				changed(t.named(updated))
 			}
 		}
 	}
@@ -356,6 +454,7 @@ func (t *trust) forgetWithNotify(p PeerID, sess *ctrlSession, notify bool) {
 	} else if evicted != nil {
 		go evicted(p.String())
 	}
+	t.reclaim()
 }
 
 // state is where p stands, made the first time it is asked for. t.mu is held.
@@ -387,8 +486,9 @@ func settled(st *trustState) (Peer, bool) {
 // get is how this host stands with p, once the two have introduced themselves.
 func (t *trust) get(p PeerID) (Peer, bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return settled(t.peers[p])
+	info, ok := settled(t.peers[p])
+	t.mu.Unlock()
+	return t.named(info), ok
 }
 
 // getForSession is how this host stands with p on sess, returning false if p's
@@ -398,12 +498,14 @@ func (t *trust) getForSession(p PeerID, sess *ctrlSession) (Peer, bool) {
 		return Peer{}, false
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	st := t.peers[p]
 	if st == nil || st.sess != sess {
+		t.mu.Unlock()
 		return Peer{}, false
 	}
-	return settled(st)
+	info, ok := settled(st)
+	t.mu.Unlock()
+	return t.named(info), ok
 }
 
 // isSettled reports whether sess has completed its initial trust introduction.
@@ -421,14 +523,21 @@ func (t *trust) isSettled(p PeerID, sess *ctrlSession) bool {
 // list is how this host stands with each peer that introduced itself.
 func (t *trust) list() []Peer {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	var out []Peer
 	for _, st := range t.peers {
 		if p, ok := settled(st); ok {
 			out = append(out, p)
 		}
 	}
-	return out
+	t.mu.Unlock()
+	return t.allNamed(out)
+}
+
+func (t *trust) allNamed(peers []Peer) []Peer {
+	for i, p := range peers {
+		peers[i] = t.named(p)
+	}
+	return peers
 }
 
 // standingState returns settled peer standing or unexpired carried standing for
@@ -447,14 +556,14 @@ func standingState(st *trustState, now time.Time) (Peer, bool) {
 // a replacement control session settles.
 func (t *trust) standing(p PeerID) (Peer, bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return standingState(t.peers[p], t.now())
+	info, ok := standingState(t.peers[p], t.now())
+	t.mu.Unlock()
+	return t.named(info), ok
 }
 
 // standings returns settled or unexpired carried standing for all linked peers.
 func (t *trust) standings() []Peer {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	now := t.now()
 	var out []Peer
 	for _, st := range t.peers {
@@ -462,7 +571,8 @@ func (t *trust) standings() []Peer {
 			out = append(out, p)
 		}
 	}
-	return out
+	t.mu.Unlock()
+	return t.allNamed(out)
 }
 
 // trusts reports whether this host lets p in.
@@ -507,8 +617,9 @@ func (t *trust) wait(ctx context.Context, p PeerID, sess *ctrlSession) (Peer, er
 		return Peer{}, ctx.Err()
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return st.peer, st.err
+	info, err := st.peer, st.err
+	t.mu.Unlock()
+	return t.named(info), err
 }
 
 // begin starts introducing this host to p over sess, once per session.
@@ -531,16 +642,33 @@ func (t *trust) begin(p PeerID, sess *ctrlSession) {
 	st.started = true
 	t.mu.Unlock()
 	if start {
-		go t.introduce(p, sess, st)
+		t.introduce(p, sess, st)
 	}
 }
 
-// introduce runs one trust exchange with p over sess.
+// introduce starts a trust exchange with p over sess, or, with one under way
+// there, has another follow it. However many are asked for meanwhile, one
+// follows, which says all that changed.
 func (t *trust) introduce(p PeerID, sess *ctrlSession, st *trustState) {
 	if sess == nil {
 		t.settle(p, nil, st, 0, errGone)
 		return
 	}
+	if !sess.beginIntroduction() {
+		return
+	}
+	go func() {
+		for {
+			t.exchange(p, sess, st)
+			if !sess.endIntroduction() {
+				return
+			}
+		}
+	}()
+}
+
+// exchange runs one trust exchange with p over sess.
+func (t *trust) exchange(p PeerID, sess *ctrlSession, st *trustState) {
 	t.mu.Lock()
 	self := t.self
 	t.mu.Unlock()
@@ -748,10 +876,10 @@ func (t *trust) reconsider() {
 		// re-introduction below to send frameTrustFinal so outbound portState
 		// pushes do not race ahead of the peer learning TrustedBy=true.
 		if still && flipped && changed != nil && (!trusts || s.sess == nil) {
-			changed(info)
+			changed(t.named(info))
 		}
 		if still && s.sess != nil {
-			go t.introduce(s.p, s.sess, s.st)
+			t.introduce(s.p, s.sess, s.st)
 		}
 	}
 	for _, c := range carried {
@@ -772,7 +900,7 @@ func (t *trust) reconsider() {
 		if flipped && !nowTrusts {
 			t.shutTrusted(c.p)
 			if changed != nil {
-				changed(updated)
+				changed(t.named(updated))
 			}
 		}
 	}
@@ -801,9 +929,9 @@ func (t *trust) shutTrusted(p PeerID) {
 	}
 }
 
-// applyExchange records the result of an exchange in st and cuts inbound
-// streams if this host let p in and no longer does. Older evaluations of
-// either side's generation do not overwrite newer ones.
+// applyExchange records the result of an exchange in st, has p claim its
+// node ID, and cuts inbound streams if this host let p in and no longer does.
+// Older evaluations of either side's generation do not overwrite newer ones.
 func (t *trust) applyExchange(p PeerID, sess *ctrlSession, st *trustState, localGen, remoteGen uint64, certExpires int64, got Peer) {
 	t.mu.Lock()
 	if t.peers[p] != st || (sess != nil && st.sess != sess) {
@@ -824,6 +952,11 @@ func (t *trust) applyExchange(p PeerID, sess *ctrlSession, st *trustState, local
 	}
 	info, still := st.peer, t.peers[p] == st
 	t.mu.Unlock()
+	if still {
+		if from := t.known.Introduce(claimOf(info), t.linked()); from != "" {
+			t.tell(PeerID(from))
+		}
+	}
 	if still && ok {
 		if !(info.Trusts || info.TrustedBy) && (was.Trusts || was.TrustedBy) {
 			t.shut(p)
@@ -945,6 +1078,7 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 				if wasSettledOK && dropped != nil && !t.host.isClosed() {
 					go dropped(p.String())
 				}
+				t.reclaim()
 			}
 		}
 		return
@@ -960,10 +1094,10 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 		}
 	}
 	if reintro && activeSess != nil {
-		go t.introduce(p, activeSess, st)
+		t.introduce(p, activeSess, st)
 	}
 	if changed != nil {
-		changed(info)
+		changed(t.named(info))
 	}
 }
 

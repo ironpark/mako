@@ -43,6 +43,8 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	switch {
 	case errors.As(err, &over):
 		p.kill(over.msg)
+	case p.refreshing && err != nil:
+		// Tried again at its next time, an outage does not stop the plugin.
 	case method == "load" || method == "event" || method == "command" || method == "callTool" || method == "tick":
 		p.count(&p.failures, "calls", err)
 	}
@@ -283,7 +285,7 @@ func (p *plugin) load(in *instance) {
 		requeue := in.dirty && in.subs > 0
 		p.mu.Unlock()
 		if requeue {
-			p.post(func() { p.reloadInstance(in.key) })
+			p.enqueueControl(func() { p.reloadInstance(in.key) })
 		}
 	}()
 	if p.rt == nil {
@@ -298,20 +300,23 @@ func (p *plugin) load(in *instance) {
 	prevInst := p.setActiveInstance(in.key)
 	_, err := p.invoke("load", false, in.id, stateKey, ctxJSON)
 	p.setActiveInstance(prevInst)
+	p.mu.Lock()
+	in.lastLoad = time.Now()
+	if err == nil {
+		in.err = ""
+		in.loaded = in.mountGen == gen && (in.subs > 0 || gen == 0)
+	}
+	p.mu.Unlock()
 	if err != nil {
 		p.setErr(in.key, fmt.Errorf("load: %w", err))
 		return
 	}
-	p.mu.Lock()
-	in.err = ""
-	in.loaded = in.mountGen == gen && (in.subs > 0 || gen == 0)
-	in.lastLoad = time.Now()
-	p.mu.Unlock()
 	p.syncBackground()
 }
 
 // tick stops an idle runtime, runs scheduled background ticks, and loads again
-// the blocks that showing ask to be loaded every so often.
+// the blocks that showing ask to be loaded every so often, whether or not
+// their last load failed.
 func (p *plugin) tick() {
 	p.expireAsk(time.Now())
 	if p.m.ctx.Err() != nil {
@@ -336,7 +341,7 @@ func (p *plugin) tick() {
 	p.mu.Lock()
 	var due []*instance
 	for _, in := range p.inst {
-		if in.subs > 0 && in.loaded && in.refresh > 0 && time.Since(in.lastLoad) >= in.refresh {
+		if in.subs > 0 && in.refresh > 0 && time.Since(in.lastLoad) >= in.refresh {
 			due = append(due, in)
 		}
 	}
@@ -344,6 +349,8 @@ func (p *plugin) tick() {
 	if len(due) == 0 || p.ensure() != nil {
 		return
 	}
+	p.refreshing = true
+	defer func() { p.refreshing = false }()
 	for _, in := range due {
 		p.load(in)
 		if p.rt != nil {

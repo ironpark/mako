@@ -296,21 +296,19 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 	sc.Tab = tabContextFor(instID, params)
 	ctxJSON := marshalScopeContext(sc)
 	stateKey := runtimeStateKey(scopeKey, instID)
-	var done *protocol.PluginDone
-	err = p.do(ctx, func() error {
+	return p.doValue(ctx, func() (*protocol.PluginDone, error) {
 		if err := p.ensure(); err != nil {
-			return err
+			return nil, err
 		}
 		prevInst := p.setActiveInstance(key)
 		_, err := p.invoke("event", true, block, stateKey, ctxJSON, name, args, string(valsJSON))
 		p.setActiveInstance(prevInst)
-		done = p.drainEffects()
+		done := p.drainEffects()
 		p.setErr(key, err)
 		p.afterCall(scopeKey, key)
-		return err
+		if err != nil {
+			return nil, err
+		}
+		return done, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return done, nil
 }

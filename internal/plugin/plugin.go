@@ -132,6 +132,7 @@ type plugin struct {
 	devDir      string
 	jobs        chan func()
 	recheck     chan struct{} // how the plugin stands as installed may have changed
+	reread      chan struct{} // its folder is to be read again
 	denyClose   atomic.Bool   // PluginDeny requested immediate runtime teardown
 	enableReset atomic.Bool   // PluginEnable requested clearing failErr on fallback
 	installID   atomic.Uint64 // owner generation, advanced on disown
@@ -177,6 +178,7 @@ type plugin struct {
 	rt              pluginRuntime
 	saved           map[string]string // blocks' states while the runtime is down
 	failures        int               // the handlers' calls failed in a row
+	refreshing      bool              // tick is loading blocks again
 	// renderFailures are the renders failed in a row.
 	renderFailures int
 	lastUsed       time.Time
@@ -244,8 +246,8 @@ type instance struct {
 	dirty    bool          // watch notified while loading or pending reload; guarded by plugin.mu
 	lastUsed time.Time     // LRU timestamp; guarded by plugin.mu
 
-	loaded   bool // the actor's: load ran since the runtime started
-	lastLoad time.Time
+	loaded   bool      // the actor's: load ran since the runtime started
+	lastLoad time.Time // when it last ran, or failed; guarded by plugin.mu
 	refresh  time.Duration
 }
 
@@ -313,6 +315,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		m: m, id: id,
 		jobs:       make(chan func(), 32),
 		recheck:    make(chan struct{}, 1),
+		reread:     make(chan struct{}, 1),
 		mailbox:    newPluginMailbox(),
 		done:       make(chan struct{}),
 		exited:     make(chan struct{}),
@@ -357,6 +360,9 @@ func (p *plugin) run(ctx context.Context) {
 		case <-p.recheck:
 			p.restand()
 			continue
+		case <-p.reread:
+			p.reload()
+			continue
 		default:
 		}
 		select {
@@ -364,6 +370,8 @@ func (p *plugin) run(ctx context.Context) {
 			job()
 		case <-p.recheck:
 			p.restand()
+		case <-p.reread:
+			p.reload()
 		case <-p.mailbox.wakeCh:
 			p.drainMailbox()
 		case <-tick.C:
@@ -393,6 +401,15 @@ func (p *plugin) signalRecheck() {
 	}
 }
 
+// signalReread has the actor read the plugin's folder again, before the jobs
+// it has yet to run. However full their queue, a change is not lost.
+func (p *plugin) signalReread() {
+	select {
+	case p.reread <- struct{}{}:
+	default:
+	}
+}
+
 // post queues a job, unless the queue is full or the plugin gone.
 func (p *plugin) post(job func()) bool {
 	select {
@@ -410,25 +427,42 @@ func (p *plugin) post(job func()) bool {
 
 // do runs job on the actor and waits for it, as long as ctx lets it.
 func (p *plugin) do(ctx context.Context, job func() error) error {
-	res := make(chan error, 1)
+	_, err := p.doValue(ctx, func() (struct{}, error) { return struct{}{}, job() })
+	return err
+}
+
+// doValue is do for a job with a result. A job whose caller gave up before
+// it began is not run: the caller was told it failed, and may ask again. One
+// under way runs to its end, its result dropped.
+func (p *plugin) doValue[T any](ctx context.Context, job func() (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	var none T
+	res := make(chan result, 1)
 	select {
 	case p.jobs <- func() {
+		if ctx.Err() != nil {
+			return
+		}
 		previous := p.setPeerOrigin(IsPeerOrigin(ctx))
 		defer p.setPeerOrigin(previous)
-		res <- job()
+		v, err := job()
+		res <- result{v, err}
 	}:
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 	select {
-	case err := <-res:
-		return err
+	case r := <-res:
+		return r.v, r.err
 	case <-p.done:
-		return errGone
+		return none, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return none, ctx.Err()
 	}
 }
 
@@ -608,8 +642,30 @@ func (p *plugin) state() (string, string) {
 	return p.stateLocked(g, st)
 }
 
-// info is the plugin as a listing shows it.
+// info is the plugin as a listing shows it. What it keeps is asked of its
+// stores without p.mu, which its events need.
 func (p *plugin) info() *protocol.PluginInfo {
+	out, man := p.standing()
+	if man == nil {
+		return out
+	}
+	for _, s := range man.Settings {
+		set, err := p.stores.settings.forFront(s)
+		if err != nil && out.Error == "" {
+			out.Error = protocol.Printable("its settings were not read: " + err.Error())
+		}
+		out.Settings = append(out.Settings, set)
+	}
+	out.StorageUsed = int64(p.stores.kv.used())
+	out.StorageQuota = int64(p.m.lim.Storage)
+	out.DbUsed = p.stores.db.used()
+	out.DbQuota = int64(p.m.lim.DBQuota)
+	return out
+}
+
+// standing is info but for what the plugin keeps, and the manifest it is
+// of, nil for a plugin that has none.
+func (p *plugin) standing() (*protocol.PluginInfo, *Manifest) {
 	g, st := p.m.grant.get(p.id), p.installStatus()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -630,7 +686,7 @@ func (p *plugin) info() *protocol.PluginInfo {
 	// Both may quote what the plugin's package or its code wrote.
 	out.Error, out.Blocked = protocol.Printable(out.Error), protocol.Printable(out.Blocked)
 	if p.v == nil {
-		return out
+		return out, nil
 	}
 	man := p.v.man
 	out.Version, out.Publisher = man.Version, man.Publisher
@@ -663,17 +719,10 @@ func (p *plugin) info() *protocol.PluginInfo {
 	for _, tl := range man.Tools {
 		out.Tools = append(out.Tools, &protocol.PluginTool{Id: tl.ID, Description: tl.Description, Scope: tl.Scope})
 	}
-	for _, s := range man.Settings {
-		out.Settings = append(out.Settings, p.stores.settings.forFront(s))
-	}
 	if len(p.logs) > 0 {
 		out.Logs = append([]*protocol.PluginLog(nil), p.logs...)
 	}
-	out.StorageUsed = int64(p.stores.kv.used())
-	out.StorageQuota = int64(p.m.lim.Storage)
-	out.DbUsed = p.stores.db.used()
-	out.DbQuota = int64(p.m.lim.DBQuota)
-	return out
+	return out, man
 }
 
 // list is the grants in the manifest's order.

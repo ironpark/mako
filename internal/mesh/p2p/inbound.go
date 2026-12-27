@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,18 +18,20 @@ import (
 
 // detachPeerSessionLocked removes p's active control session (when it matches
 // sess, or unconditionally when sess == nil) and atomically detaches p's
-// inbound /mako/3 streams and cur-owned portState connections under ctrlMu ->
-// inboundMu so a concurrently installed replacement session's streams are never
-// reset by a retiring caller. Caller must hold h.ctrlMu.
-func (h *Host) detachPeerSessionLocked(p PeerID, sess *ctrlSession) (*ctrlSession, map[*Stream]struct{}, []net.Conn) {
+// /mako/3 streams, those it opened and those opened to it, and cur-owned
+// portState connections under ctrlMu -> inboundMu so a concurrently installed
+// replacement session's streams are never reset by a retiring caller. Caller
+// must hold h.ctrlMu.
+func (h *Host) detachPeerSessionLocked(p PeerID, sess *ctrlSession) (*ctrlSession, []*Stream, []net.Conn) {
 	cur := h.ctrlPeers[p]
 	if cur == nil || (sess != nil && cur != sess) {
 		return nil, nil, nil
 	}
 	delete(h.ctrlPeers, p)
 	h.inboundMu.Lock()
-	inboundSet := h.inbound[p]
+	streams := slices.AppendSeq(slices.Collect(maps.Keys(h.inbound[p])), maps.Keys(h.outbound[p]))
 	delete(h.inbound, p)
+	delete(h.outbound, p)
 	var stateList []net.Conn
 	if set := h.stateConns[p]; set != nil {
 		for c, entry := range set {
@@ -41,18 +45,18 @@ func (h *Host) detachPeerSessionLocked(p PeerID, sess *ctrlSession) (*ctrlSessio
 		}
 	}
 	h.inboundMu.Unlock()
-	return cur, inboundSet, stateList
+	return cur, streams, stateList
 }
 
 func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
 	h.ctrlMu.Lock()
-	cur, inboundSet, stateList := h.detachPeerSessionLocked(p, sess)
+	cur, streams, stateList := h.detachPeerSessionLocked(p, sess)
 	h.ctrlMu.Unlock()
 	if cur == nil {
 		return
 	}
 	cur.close()
-	for s := range inboundSet {
+	for _, s := range streams {
 		_ = s.Reset()
 	}
 	for _, c := range stateList {
@@ -60,31 +64,32 @@ func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
 	}
 }
 
-func (h *Host) registerInbound(p PeerID, s *Stream) bool {
+// registerStream keeps s among streams, h.inbound or h.outbound, until it is
+// closed or p's link goes. It reports false once the host is closed.
+func (h *Host) registerStream(streams map[PeerID]map[*Stream]struct{}, p PeerID, s *Stream) bool {
 	h.inboundMu.Lock()
+	defer h.inboundMu.Unlock()
 	if h.inboundClosed {
-		h.inboundMu.Unlock()
 		return false
 	}
-	set := h.inbound[p]
+	set := streams[p]
 	if set == nil {
 		set = map[*Stream]struct{}{}
-		h.inbound[p] = set
+		streams[p] = set
 	}
 	set[s] = struct{}{}
-	h.inboundMu.Unlock()
 	return true
 }
 
-func (h *Host) unregisterInbound(p PeerID, s *Stream) {
+func (h *Host) unregisterStream(streams map[PeerID]map[*Stream]struct{}, p PeerID, s *Stream) {
 	h.inboundMu.Lock()
-	if set := h.inbound[p]; set != nil {
+	defer h.inboundMu.Unlock()
+	if set := streams[p]; set != nil {
 		delete(set, s)
 		if len(set) == 0 {
-			delete(h.inbound, p)
+			delete(streams, p)
 		}
 	}
-	h.inboundMu.Unlock()
 }
 
 func resetConn(c net.Conn) {
@@ -444,7 +449,7 @@ func (h *Host) handleMakoConn(conn net.Conn) {
 		return
 	}
 	s := &Stream{Conn: conn, remote: remote}
-	s.onClose = func() { h.unregisterInbound(remote, s) }
+	s.onClose = func() { h.unregisterStream(h.inbound, remote, s) }
 	if h.liveControl(h.ctx, remote) == nil {
 		_ = s.Reset()
 		return
@@ -460,7 +465,7 @@ func (h *Host) handleMakoConn(conn net.Conn) {
 		_ = s.Reset()
 		return
 	}
-	if !h.registerInbound(remote, s) {
+	if !h.registerStream(h.inbound, remote, s) {
 		_ = s.Reset()
 		return
 	}

@@ -233,7 +233,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		// as it does when a test ends.
 		addr, _ = config.SocketPath("")
 	}
-	p := loadPrefs()
+	prefsWriter := &fileWriter{what: "settings"}
+	p := readPrefs(prefsWriter)
 	prefsSig := ggui.State(p)
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
@@ -267,7 +268,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		layout:        newLayoutState(doc, blocks, prefsSig),
 		windows:       newWindowRegistry(),
 		sessions:      newSessionViewState(cfg),
-		prefsWriter:   &fileWriter{what: "settings"},
+		prefsWriter:   prefsWriter,
 		launches:      launchFile{name: launches, writer: fileWriter{what: "new sessions"}},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
@@ -500,7 +501,7 @@ func (m *model) attach(id string) {
 		c, err := m.link.client(ctx)
 		var conn *termConn
 		if err == nil {
-			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
+			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) }, clipboardWriter(post))
 		}
 		post(func() {
 			m.sessions.setDialing(id, false)

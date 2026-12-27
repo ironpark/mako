@@ -63,6 +63,7 @@ class MeshService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopServiceComponents()
+            cancelNotices()
             mako.mesh.stop()
             stopSelf(startId)
             return START_NOT_STICKY
@@ -190,6 +191,12 @@ class MeshService : Service() {
         }
     }
 
+    /** Takes away what was said of the agents: none can be answered, or opened, without the node. */
+    private fun cancelNotices() {
+        val nm = getSystemService(NotificationManager::class.java)
+        for (n in nm.activeNotifications) if (n.id == AGENT_NOTICE_ID) nm.cancel(n.tag, n.id)
+    }
+
     private fun notify(nm: NotificationManagerCompat, id: Int, n: Notification, tag: String? = null) {
         if (Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) ==
@@ -282,10 +289,7 @@ class MeshService : Service() {
         "${s.label()} · ${mako.mesh.nodeName(s.nodeId)}"
 
     private fun ongoing(linked: Int): Notification {
-        val stop = PendingIntent.getService(
-            this, 0, Intent(this, MeshService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
+        val stop = PendingIntent.getService(this, 0, stopIntent(this), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, LINK)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
@@ -316,6 +320,10 @@ class MeshService : Service() {
             else -> listOf("allow", "deny")
         }
 
+        /** What the connection's notice sends to disconnect. */
+        internal fun stopIntent(context: Context) = Intent(context, MeshService::class.java).setAction(ACTION_STOP)
+
+        /** Connects this device: runs its node, until it is disconnected. */
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java))
         }

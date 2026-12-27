@@ -65,6 +65,8 @@ message ChatMessage {
 // reader hangs up: a ChatLive at once, then whenever its log grows, and as
 // its agent's reply streams, what has streamed of it and is not yet in the
 // log (RevisionLiveChat).
+// An Error ends it as the session closes, sleeps or changes its agent; a
+// reader still there asks again.
 message WatchChat {
   string node_id = 1;
   string session_id = 2;

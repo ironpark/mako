@@ -414,7 +414,7 @@ func (d *Daemon) withHead(info *protocol.SessionInfo) *protocol.SessionInfo {
 	info.Branch, info.Repo, info.Owner, info.Remote, info.GitStamp = h.branch, h.repo, h.owner, h.remote, stamp
 	wtPath := info.GetWorktree().GetPath()
 	if wtPath == "" {
-		wtPath = linkedWorktreeForPath(info.GetProject()).GetPath()
+		wtPath = h.linked
 	}
 	if wtPath != "" {
 		info.WorktreeSetup = d.worktreeHooks.status(wtPath)
@@ -432,6 +432,7 @@ type heads struct {
 type projectHead struct {
 	branch, repo, owner, remote string
 	stamp                       string
+	linked                      string // the top of the linked worktree it is in, "" outside one
 	at                          time.Time
 }
 
@@ -444,6 +445,7 @@ func (h *heads) of(project string) projectHead {
 	}
 	p.branch, p.repo, p.owner, p.remote = gitops.Head(project)
 	p.stamp = gitops.Stamp(project)
+	p.linked = linkedWorktreeForPath(project).GetPath()
 	p.at = time.Now()
 	h.mu.Lock()
 	if h.known == nil {

@@ -116,11 +116,9 @@ func stackMenuLabel(m *model, st *layoutdoc.Node) string {
 	return strings.Join(names, ", ")
 }
 
-// closeBlockAction closes child from the layout document using its registered
+// closeBlockActionIn closes child from the layout document using its registered
 // OnClose hook (e.g. removePluginBlock for dynamic plugin/agent blocks), or
 // closeLayoutBlock for built-in blocks.
-func closeBlockAction(m *model, child *layoutdoc.Node) { closeBlockActionIn(m, nil, child) }
-
 func closeBlockActionIn(m *model, sw *spaceWindowState, child *layoutdoc.Node) {
 	if child == nil {
 		return
@@ -136,12 +134,8 @@ func closeBlockActionIn(m *model, sw *spaceWindowState, child *layoutdoc.Node) {
 	m.closeLayoutBlockIn(sw, child.ID)
 }
 
-// collapseNearestCollapsible toggles the nearest collapsible ancestor (or self)
+// collapseNearestCollapsibleIn toggles the nearest collapsible ancestor (or self)
 // of blockID in the active layout document.
-func (m *model) collapseNearestCollapsible(blockID string) {
-	m.collapseNearestCollapsibleIn(nil, blockID)
-}
-
 func (m *model) collapseNearestCollapsibleIn(sw *spaceWindowState, blockID string) {
 	if sw != nil {
 		doc := m.spaceWinDocPeek(sw)
@@ -225,7 +219,7 @@ func (b *dropBorder) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// soloHeader builds the unified dock header for a standalone panel block
+// soloHeaderIn builds the unified dock header for a standalone panel block
 // (one-child KindStack or bare chromePanel KindBlock) at headerHeight:
 //
 //	[⠿grip + icon + title (omitted when TitleInTools) | Tools | Accessory | ⋯]
@@ -234,10 +228,6 @@ func (b *dropBorder) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // blocks, lazily wrapped via wrapInStack on move/split). Double-clicking the
 // handle collapses a collapsible ancestor drawer. The whole header is a DropZone
 // so dropping another tab turns the solo panel back into a tabbed stack.
-func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv blockView) ggui.Widget {
-	return soloHeaderIn(m, nil, stackNode, child, def, bv)
-}
-
 func soloHeaderIn(m *model, sw *spaceWindowState, stackNode, child *layoutdoc.Node, def *blockDef, bv blockView) ggui.Widget {
 	return ggui.Component(func(ggui.Build) ggui.Widget {
 		owner := stackOwner(sw)

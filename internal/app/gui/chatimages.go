@@ -2,9 +2,11 @@ package gui
 
 import (
 	"container/list"
+	"context"
 	"image"
 	"slices"
 	"strings"
+	"time"
 	"weak"
 
 	"github.com/ironpark/ggui"
@@ -16,6 +18,8 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Images in Chat: those a message holds, which its agent's log held inline
@@ -193,6 +197,7 @@ type imageCache struct {
 	keys  map[string]*cachedImage
 	bytes int // of the images kept
 	max   int
+	now   func() time.Time
 }
 
 type cachedImage struct {
@@ -203,16 +208,67 @@ type cachedImage struct {
 	weak  weak.Pointer[ggui.StateValue[mdview.Image]]
 	bytes int
 	el    *list.Element // in kept; nil once let go of
+
+	reading  bool
+	failures int       // reads in a row that gave no image
+	readAt   time.Time // when it was last read, or its file looked at
+	mod      time.Time // its file's ModTime as read; zero for none known
+}
+
+// An image that could not be read is read again as it is asked for, once
+// imageRetryMin has passed, and twice as long after each failure more, up to
+// imageRetryMax: a network that failed comes back, while an image that is
+// not there costs little.
+const (
+	imageRetryMin = 10 * time.Second
+	imageRetryMax = 10 * time.Minute
+)
+
+// retryDue reports whether e could not be read, and may be again by now.
+func (e *cachedImage) retryDue(now time.Time) bool {
+	if e.reading || e.failures == 0 {
+		return false
+	}
+	wait := imageRetryMax
+	if n := e.failures - 1; n < 6 { // beyond which it is imageRetryMax
+		wait = imageRetryMin << n
+	}
+	return now.Sub(e.readAt) >= wait
 }
 
 func newImageCache() *imageCache {
-	return &imageCache{kept: list.New(), keys: map[string]*cachedImage{}, max: imageCacheBytes}
+	return &imageCache{kept: list.New(), keys: map[string]*cachedImage{}, max: imageCacheBytes, now: time.Now}
 }
 
 // cachedImage is the image kept under key, or one read through read,
 // which hands done the image back on the window's goroutine.
 func (m *model) cachedImage(key string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
 	return m.sessions.cachedImage(key, read)
+}
+
+// followedImage is cachedImage for the file at path on node, which is read
+// again once it changed: as it is asked for, its node is asked for its
+// ModTime, at most every docCheckEvery.
+func (m *model) followedImage(key, node, path string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
+	img := m.cachedImage(key, read)
+	c := m.sessions.chatImages
+	e := c.keys[key]
+	if e.reading || e.mod.IsZero() || c.now().Sub(e.readAt) < docCheckEvery {
+		return img
+	}
+	e.reading = true
+	req := &protocol.ReadFile{NodeId: m.remoteID(node), Path: path, Max: 1}
+	fetch(m, 10*time.Second, func(ctx context.Context, cl *client.Client) (*protocol.File, error) {
+		return cl.ReadFile(ctx, req)
+	}, func(f *protocol.File, err error) {
+		mod := protocol.TimeOf(f.GetModTime())
+		if err != nil || mod.IsZero() || mod.Equal(e.mod) {
+			e.reading, e.readAt = false, c.now()
+			return
+		}
+		read(func(d decodedImage, err error) { c.done(key, img, d, err) })
+	})
+	return img
 }
 
 // get is the image under key, kept again if it was let go of while
@@ -239,11 +295,27 @@ func (c *imageCache) get(key string) (*ggui.StateValue[mdview.Image], bool) {
 // add keeps a new image under key, loading until set.
 func (c *imageCache) add(key string) *ggui.StateValue[mdview.Image] {
 	img := ggui.State(mdview.Image{Loading: true})
-	e := &cachedImage{key: key, img: img, weak: weak.Make(img)}
+	e := &cachedImage{key: key, img: img, weak: weak.Make(img), reading: true}
 	e.el = c.kept.PushFront(e)
 	c.keys[key] = e
 	c.trim(e)
 	return img
+}
+
+// done shows what a read of the image under key gave. A picture that shows
+// stays when its file, read again, gives none, as one still being written.
+func (c *imageCache) done(key string, img *ggui.StateValue[mdview.Image], d decodedImage, err error) {
+	v := asMDImage(d, err)
+	if e, ok := c.keys[key]; ok && e.weak == weak.Make(img) {
+		if d.File != nil {
+			e.mod = protocol.TimeOf(d.File.GetModTime())
+		}
+		if !v.Ready() && signal.Peek(img).Ready() {
+			e.reading, e.readAt = false, c.now()
+			return
+		}
+	}
+	c.set(key, img, v)
 }
 
 // set shows v as img, the image added under key, counting its pixels.
@@ -252,6 +324,12 @@ func (c *imageCache) set(key string, img *ggui.StateValue[mdview.Image], v mdvie
 	e, ok := c.keys[key]
 	if !ok || e.weak != weak.Make(img) {
 		return // gone, and read again, while it was read
+	}
+	e.reading, e.readAt = false, c.now()
+	if v.Ready() {
+		e.failures = 0
+	} else {
+		e.failures++
 	}
 	n := v.ByteSize()
 	if e.el != nil {

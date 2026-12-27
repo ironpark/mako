@@ -31,7 +31,7 @@ func TestReadSandboxedFileRefusesFIFO(t *testing.T) {
 	}
 
 	// GlobSandboxed skips FIFOs cleanly.
-	got, err := GlobSandboxed(root, "*")
+	got, err := GlobSandboxed(t.Context(), root, "*")
 	if err != nil {
 		t.Fatalf("GlobSandboxed with FIFO: %v", err)
 	}

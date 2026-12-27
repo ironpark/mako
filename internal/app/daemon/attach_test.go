@@ -140,3 +140,35 @@ func TestAnAttachEndsAsTheDaemonStops(t *testing.T) {
 		t.Fatal("the attach outlived its daemon")
 	}
 }
+
+// A session that exited shows its last screen to everyone who attaches,
+// not only to the first.
+func TestAttachToAnExitedSessionAgain(t *testing.T) {
+	d, c := startTestDaemonForGoal(t)
+	s, err := session.Start(session.Spec{ID: "s", NodeID: d.config().NodeID, Agent: "shell", Project: t.TempDir(), Command: []string{"sh", "-c", "printf goodbye"}, Cols: 40, Rows: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d.sessions.add(s)
+	<-s.Done()
+	for i := range 2 {
+		a, err := c.AttachStream(t.Context(), &protocol.Attach{SessionId: "s", Replay: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output strings.Builder
+		for exited := false; !exited; {
+			ev, err := a.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			output.Write(ev.Data)
+			exited = ev.Kind == protocol.EventExited
+		}
+		_ = a.Close()
+		if !strings.Contains(output.String(), "goodbye") {
+			t.Fatalf("attach %d shows %q", i+1, output.String())
+		}
+	}
+}

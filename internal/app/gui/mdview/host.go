@@ -18,14 +18,19 @@ type Host interface {
 	// Image is the picture dest names, read once and kept; nil when the
 	// host cannot read it, which the page shows as its link.
 	Image(dest string) *ggui.StateValue[Image]
-	// Code is the nth code block's text, highlighted in lang ("" for none),
-	// selectable and not wrapping. The page puts it in its box.
+	// Code is the text of code block n, highlighted in lang ("" for none),
+	// selectable and not wrapping. The page puts it in its box. n tells the
+	// page's blocks apart from one drawing to the next: their order in a page
+	// built whole, their place in a Stream.
 	Code(n int, src, lang string) ggui.Widget
 	// Diagram is the picture a code block in a diagram's language, as
 	// mermaid, draws, read once and kept; nil for a language the host
 	// draws nothing of, which the page shows as code. One that cannot be
 	// drawn comes without an image, and shows as code too.
 	Diagram(src, lang string) *ggui.StateValue[Image]
+	// SVG is the picture an <svg> written in the page draws, once and kept;
+	// nil when the host draws none, which the page leaves out.
+	SVG(src string) *ggui.StateValue[Image]
 	// Fold is whether the page's nth <details> is open, kept so it stays as
 	// the reader left it; open is its first state.
 	Fold(n int, open bool) *ggui.StateValue[bool]
@@ -61,6 +66,7 @@ func (Base) Image(string) *ggui.StateValue[Image] { return nil }
 func (Base) Diagram(_, _ string) *ggui.StateValue[Image] {
 	return nil
 }
+func (Base) SVG(string) *ggui.StateValue[Image] { return nil }
 func (Base) Fold(_ int, open bool) *ggui.StateValue[bool] {
 	return ggui.State(open)
 }
@@ -78,9 +84,8 @@ type MathHost interface {
 
 // ThemeHost is an optional Host capability reporting whether the Markdown page
 // is displayed on a dark theme. When implemented, mdview uses it to select
-// dark/light <picture> <source> media variants, honor #gh-dark-mode-only and
-// #gh-light-mode-only image fragments, and render inline <svg> blocks in the
-// matching color scheme.
+// dark/light <picture> <source> media variants and honor #gh-dark-mode-only
+// and #gh-light-mode-only image fragments.
 type ThemeHost interface {
 	Dark() bool
 }

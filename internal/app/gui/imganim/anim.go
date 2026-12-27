@@ -29,6 +29,14 @@ const (
 	// MaxAnimTotalPixels bounds total width*height*len(Frames) across all
 	// retained frames of an Animation (~128 MiB as RGBA).
 	MaxAnimTotalPixels = 32 << 20
+	// MaxAnimDecodePixels bounds the pixels gone through to decode an
+	// animation: those of all its frames, and of the canvas for each frame
+	// retained. It allows 500 full frames of 1920x1080. Compressed, a few
+	// bytes can say a frame is as large as the canvas, so it is checked by
+	// the frames' headers, and one over it is shown by its first frame.
+	MaxAnimDecodePixels = 2 << 30
+	// frameOverheadPixels is what decoding a frame costs, however small.
+	frameOverheadPixels = 4 << 10
 
 	defaultFrameDelay = 100 * time.Millisecond
 )
@@ -127,8 +135,9 @@ func (a *Animation) FrameAt(elapsed time.Duration) (idx int, remaining time.Dura
 }
 
 // Decode decodes data as either a static image (still != nil, anim == nil) or
-// a multi-frame animation (still == nil, anim != nil). Single-frame GIF and
-// WebP files return still != nil, anim == nil. When boxW > 0 and boxH > 0,
+// a multi-frame animation (still == nil, anim != nil). GIF and WebP files of
+// a single frame, or of more than MaxAnimDecodePixels, return their first
+// frame as still. When boxW > 0 and boxH > 0,
 // animated frames are scaled down to fit within boxW x boxH (and within
 // MaxAnimTotalPixels) while preserving Animation.Natural.
 func Decode(data []byte, maxFramePixels, boxW, boxH int) (still image.Image, anim *Animation, err error) {
@@ -209,14 +218,53 @@ func computeAnimScale(w, h, keptFrames, boxW, boxH int) (dstW, dstH int) {
 	return dstW, dstH
 }
 
-func snapshotFrame(canvas *image.RGBA, dstW, dstH int) *image.RGBA {
-	b := canvas.Bounds()
-	if dstW == b.Dx() && dstH == b.Dy() {
-		cp := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-		copy(cp.Pix, canvas.Pix)
-		return cp
+// animBuilder gathers an animation's frames as they are composited, keeping
+// every stride-th, scaled.
+type animBuilder struct {
+	stride, seen int
+	size         image.Point
+	scaler       xdraw.Scaler // nil when the frames keep the canvas's size
+	frames       []*image.RGBA
+	delays       []time.Duration
+}
+
+// newAnimBuilder returns a builder for an animation of n frames on a w x h
+// canvas, whose frames have pixels pixels together. It is nil for one to be
+// shown by its first frame alone: a single frame, or more than
+// MaxAnimDecodePixels to decode.
+func newAnimBuilder(w, h, n int, pixels int64, boxW, boxH int) *animBuilder {
+	stride := (n + MaxAnimFrames - 1) / MaxAnimFrames
+	kept := (n + stride - 1) / stride
+	work := pixels + int64(n)*frameOverheadPixels + int64(kept)*int64(w)*int64(h)
+	if n == 1 || work > MaxAnimDecodePixels {
+		return nil
 	}
-	scaled := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	xdraw.BiLinear.Scale(scaled, scaled.Bounds(), canvas, b, xdraw.Src, nil)
-	return scaled
+	b := &animBuilder{
+		stride: stride,
+		frames: make([]*image.RGBA, 0, kept),
+		delays: make([]time.Duration, 0, kept),
+	}
+	b.size.X, b.size.Y = computeAnimScale(w, h, kept, boxW, boxH)
+	if b.size != image.Pt(w, h) {
+		// One scaler for all of them, as its buffer is large.
+		b.scaler = xdraw.BiLinear.NewScaler(b.size.X, b.size.Y, w, h)
+	}
+	return b
+}
+
+// add adds the next frame, as the canvas shows it.
+func (b *animBuilder) add(canvas *image.RGBA, delay time.Duration) {
+	b.seen++
+	if (b.seen-1)%b.stride != 0 {
+		b.delays[len(b.delays)-1] += delay
+		return
+	}
+	frame := image.NewRGBA(image.Rectangle{Max: b.size})
+	if b.scaler == nil {
+		copy(frame.Pix, canvas.Pix)
+	} else {
+		b.scaler.Scale(frame, frame.Rect, canvas, canvas.Rect, xdraw.Src, nil)
+	}
+	b.frames = append(b.frames, frame)
+	b.delays = append(b.delays, delay)
 }

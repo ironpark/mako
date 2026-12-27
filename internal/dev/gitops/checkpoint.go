@@ -215,7 +215,7 @@ func captureCommit(ctx context.Context, root, gitDir string, cp Checkpoint) (Che
 	defer done()
 	// The real index, copied, tells git which files are as they were, which
 	// it then need not read again.
-	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	env := checkpointEnv(index)
@@ -336,13 +336,20 @@ func publishCheckpoint(ctx context.Context, root, gitDir, sid string, e Checkpoi
 // short is a commit's hash as a message names it.
 func short(hash string) string { return hash[:min(len(hash), 12)] }
 
-// copyFile copies the file at from to a new file at to.
-func copyFile(from, to string) error {
+// copyIndex copies the index at from to a new file at to, with its
+// modification time: git takes a file no older than the index to have
+// changed since, even if its size and time are those recorded, and by the
+// time of the copy none would be.
+func copyIndex(from, to string) error {
 	src, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
 	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -351,7 +358,10 @@ func copyFile(from, to string) error {
 		_ = dst.Close()
 		return err
 	}
-	return dst.Close()
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return os.Chtimes(to, time.Time{}, info.ModTime())
 }
 
 // sessionRefPart is a session's ID as an element of a ref, "" for none:
@@ -509,11 +519,13 @@ func ListCheckpoints(ctx context.Context, root, sessionID string) ([]CheckpointE
 }
 
 // treeChange is a path a restore changes: to remove, or to write from the
-// checkpoint, which the work tree's snapshot may not have (Added).
+// checkpoint, which the work tree's snapshot may not have (Added). Mode and
+// SHA are the snapshot's file there.
 type treeChange struct {
-	Path   string
-	Remove bool
-	Added  bool
+	Path      string
+	Remove    bool
+	Added     bool
+	Mode, SHA string
 }
 
 // gitlinkMode is a submodule's mode in a tree, which a restore leaves be.
@@ -522,7 +534,8 @@ const gitlinkMode = "160000"
 // RestoreSnapshot puts the files at root, and under it, back as the
 // checkpoint commit has them, leaving HEAD, the index and ignored files as
 // they are. It captures the work tree first, as a pre-restore checkpoint
-// it returns, and changes nothing if it cannot.
+// it returns, and changes nothing if it cannot. A file saved since that
+// capture is left as it is, and the restore fails, naming it.
 func RestoreSnapshot(ctx context.Context, root, commit string) (CheckpointEntry, error) {
 	sha, err := commitArg(strings.TrimSpace(commit))
 	if err != nil {
@@ -556,12 +569,9 @@ func RestoreSnapshot(ctx context.Context, root, commit string) (CheckpointEntry,
 	}
 	defer dir.Close()
 	removed := map[string]bool{}
-	var write []string
 	for _, c := range changes {
 		if c.Remove {
 			removed[c.Path] = true
-		} else {
-			write = append(write, c.Path)
 		}
 	}
 	// Nothing is changed when what is in the way of a file to write is in
@@ -576,30 +586,12 @@ func RestoreSnapshot(ctx context.Context, root, commit string) (CheckpointEntry,
 	if err := publishCheckpoint(ctx, root, gitDir, "", safety); err != nil {
 		return CheckpointEntry{}, fmt.Errorf("restore: no safety snapshot, so nothing was restored: %w", err)
 	}
-	for _, c := range changes {
-		if !c.Remove {
-			continue
-		}
-		if err := dir.Remove(filepath.FromSlash(c.Path)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return safety, fmt.Errorf("restore: %w (the work tree as it was is in safety snapshot %s)", err, short(safety.Commit))
-		}
-		removeEmptyParents(dir, c.Path)
-	}
-	if len(write) == 0 {
-		return safety, nil
-	}
-	index, done, err := tempIndex()
+	kept, err := applyChanges(ctx, root, sha, changes)
 	if err != nil {
-		return safety, err
+		return safety, fmt.Errorf("restore: %w (the work tree as it was is in safety snapshot %s)", cmp.Or(ctx.Err(), err), short(safety.Commit))
 	}
-	defer done()
-	env := checkpointEnv(index)
-	if _, err := gitEnvOut(ctx, root, env, nil, "read-tree", sha); err != nil {
-		return safety, fmt.Errorf("restore read-tree: %w", cmp.Or(ctx.Err(), err))
-	}
-	// Paths are read relative to root, as the changes are.
-	if _, err := gitEnvOut(ctx, root, env, []byte(strings.Join(write, "\x00")+"\x00"), "checkout-index", "-f", "-z", "--stdin"); err != nil {
-		return safety, fmt.Errorf("restore checkout-index: %w (the work tree as it was is in safety snapshot %s)", cmp.Or(ctx.Err(), err), short(safety.Commit))
+	if len(kept) > 0 {
+		return safety, fmt.Errorf("restored all but the files that changed meanwhile, which are left as they are: %s (the work tree as it was is in safety snapshot %s)", someOf(kept), short(safety.Commit))
 	}
 	return safety, nil
 }
@@ -621,7 +613,7 @@ func restoreChanges(ctx context.Context, root, from, to string) ([]treeChange, e
 		if meta[0] == gitlinkMode || meta[1] == gitlinkMode {
 			continue
 		}
-		changes = append(changes, treeChange{Path: p, Remove: meta[4] == "D", Added: meta[4] == "A"})
+		changes = append(changes, treeChange{Path: p, Remove: meta[4] == "D", Added: meta[4] == "A", Mode: meta[0], SHA: meta[2]})
 	}
 	return changes, nil
 }
@@ -943,7 +935,7 @@ func WorktreeSnapshotTree(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	defer done()
-	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("snapshot index: %w", err)
 	}
 	env := checkpointEnv(index)

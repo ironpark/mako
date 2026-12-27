@@ -424,8 +424,9 @@ func (h pageHost) Dark() bool {
 	return signal.Get(h.m.dark)
 }
 
-// Image reads local pictures on the owning node. Document tabs keep their
-// own images. Chat uses the bounded window cache, separate from thumbnails.
+// Image reads local pictures on the owning node, into the window's bounded
+// cache, separate from thumbnails. A document's follow their files; a chat's
+// stay as they were when it showed them.
 func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 	if isHTTPURL(dest) {
 		rawURL, _, _ := strings.Cut(dest, "#")
@@ -442,21 +443,11 @@ func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 	read := func(done func(decodedImage, error)) {
 		fetchImage(h.m, h.doc.Node, where, ggui.Sz(pageImageMax, pageImageMax), done)
 	}
-	doc := h.m.layout.docModel(h.id)
-	if doc == nil {
-		return h.m.cachedImage("markdown\x00"+h.doc.Node+"\x00"+where+themeSuffix, read)
+	key := "markdown\x00" + h.doc.Node + "\x00" + where + themeSuffix
+	if h.chat {
+		return h.m.cachedImage(key, read)
 	}
-	if doc.images == nil {
-		doc.images = map[string]*ggui.StateValue[mdview.Image]{}
-	}
-	cacheKey := where + themeSuffix
-	if img := doc.images[cacheKey]; img != nil {
-		return img
-	}
-	img := ggui.State(mdview.Image{Loading: true})
-	doc.images[cacheKey] = img
-	read(func(d decodedImage, err error) { signal.Set(img, asMDImage(d, err)) })
-	return img
+	return h.m.followedImage(key, h.doc.Node, where, read)
 }
 
 // Code is a code block highlighted in its language, as the editor would.

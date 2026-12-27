@@ -2,6 +2,10 @@ package session
 
 import (
 	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -90,5 +94,55 @@ func TestSubscriptionNextHonorsContext(t *testing.T) {
 	cancel()
 	if _, ok := sub.Next(ctx); ok {
 		t.Fatal("Next ignored a cancelled context")
+	}
+}
+
+// A front-end attached while the program prints gets each piece of output
+// once: on the screen it starts from, or after it.
+func TestSubscribeSnapshotSplitsTheOutputOnce(t *testing.T) {
+	s, err := StartHeadless(Spec{ID: "s", Agent: "copilot", Project: t.TempDir(), Cols: 40, Rows: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The screen shows the last number printed alone.
+	print := func(n int) { s.FeedVirtual(fmt.Appendf(nil, "\r\x1b[KN%d.", n)) }
+	print(1)
+	var printer sync.WaitGroup
+	stop := make(chan struct{})
+	printer.Go(func() {
+		for n := 2; ; n++ {
+			select {
+			case <-stop:
+				return
+			default:
+				print(n)
+			}
+		}
+	})
+	defer printer.Wait()
+	defer close(stop)
+	number := regexp.MustCompile(`N(\d+)\.`)
+	read := func(what, text string) int {
+		m := number.FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no number in the %s: %q", what, text)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	for range 5000 {
+		sub, snap, err := s.SubscribeSnapshot(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chunk, ok := sub.Next(t.Context())
+		if !ok {
+			t.Fatal("the subscription ended")
+		}
+		shown, next := read("snapshot", snap.GetText()), read("output", string(chunk))
+		sub.Close()
+		if next != shown+1 {
+			t.Fatalf("the screen shows %d and the output goes on from %d", shown, next)
+		}
 	}
 }

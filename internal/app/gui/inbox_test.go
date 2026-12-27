@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -611,5 +613,121 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	}
 	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selection = %q, want s-work", got)
+	}
+}
+
+// A quick reply the daemon may have typed is not typed again through the
+// terminal, whether the daemon says it cannot tell or its answer is lost;
+// and one the session did not take goes back to its card.
+func TestInboxQuickReplyIsNeverTypedTwice(t *testing.T) {
+	useEnglish(t)
+	for _, c := range []struct {
+		name     string
+		revision int64 // the daemon's: with session hosts, or before them
+		answer   func(asked)
+		typed    bool // through the terminal
+		note     bool // said it may not have been sent
+		back     bool // in the card's field again
+	}{
+		{"uncertain", protocol.Revision, func(a asked) {
+			a.reply(protocol.TypeError, &protocol.Error{Code: protocol.CodeDeliveryUncertain, Message: "written, not confirmed"})
+		}, false, true, false},
+		{"uncertain, no host", protocol.RevisionSessionHost - 1, func(a asked) {
+			a.reply(protocol.TypeError, &protocol.Error{Code: protocol.CodeDeliveryUncertain, Message: "written, not confirmed"})
+		}, false, true, false},
+		{"answer lost, no host", protocol.RevisionSessionHost - 1, func(a asked) {
+			a.hangUp()
+		}, false, true, false},
+		{"refused", protocol.Revision, func(a asked) {
+			a.reply(protocol.TypeError, &protocol.Error{Code: protocol.CodeNotTaken, Message: "the text ends a paste"})
+		}, false, false, true},
+		{"not known, no host", protocol.RevisionSessionHost - 1, func(a asked) {
+			a.reply(protocol.TypeError, &protocol.Error{Code: protocol.CodeUnsupported, Message: "unknown request"})
+		}, true, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var sends atomic.Int32
+			m, run := answeredModel(t, func(a asked) {
+				if a.GetSend() == nil && a.GetSessionAction() == nil {
+					return
+				}
+				sends.Add(1)
+				if a.GetSessionAction().GetSendPrompt().GetClearDraft() {
+					t.Error("the reply clears the composer's draft on the host")
+				}
+				c.answer(a)
+			})
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: c.revision}})
+			link := newFakeLink()
+			conn, err := newTermConn("s", link, 80, 24, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { close(link.in); conn.Close() }()
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
+			m.sessions.setConn("s", conn)
+			m.setComposerDraft("s", "half written")
+
+			state := m.chatState("s")
+			m.sendInboxQuickReply("s", "yes")
+			typed := ""
+			said := func() bool { return strings.Contains(signal.Peek(state.host.note), "may not have been sent") }
+			back := func() bool { return signal.Peek(m.inboxReplyState("s")) == "yes" }
+			run("what came of the reply", func() bool {
+				typed += link.typed()
+				return typed != "" || said() || back()
+			})
+			if got := typed != ""; got != c.typed {
+				t.Errorf("typed %q through the terminal", typed)
+			}
+			if said() != c.note || back() != c.back {
+				t.Errorf("said uncertain %v, given back %v, want %v, %v", said(), back(), c.note, c.back)
+			}
+			if n := sends.Load(); n != 1 {
+				t.Errorf("the daemon was asked %d times, want once", n)
+			}
+			if got := m.composerDraft("s"); got != "half written" {
+				t.Errorf("the composer's draft is %q", got)
+			}
+		})
+	}
+}
+
+// Each of the inbox's filters counts what it lists.
+func TestInboxFiltersCountWhatTheyList(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		{Id: "approval", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a", Tool: "Bash"}},
+		{Id: "auth", State: protocol.StateRunning, AuthError: &protocol.AuthError{Summary: "expired"}},
+		{Id: "failed", State: protocol.StateRunning, Status: protocol.AgentError},
+		{Id: "waiting", State: protocol.StateRunning, Status: protocol.AgentWaiting},
+		{Id: "unread", State: protocol.StateRunning, Status: protocol.AgentDone},
+	})
+	m.sessions.setUnread(map[string]bool{"unread": true})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(900, 4000))
+	defer p.Close()
+	p.Frame()
+	for _, label := range []string{"All (5)", "Approvals (1)", "Waiting (3)", "Unread (1)"} {
+		btn, ok := p.Semantics().Find(ggui.RoleButton, label)
+		if !ok {
+			t.Fatalf("no filter says %q:\n%s", label, p.Semantics().String())
+		}
+		p.Click(btn.Rect.Center())
+		p.Frame()
+		var want int
+		if _, err := fmt.Sscanf(label[strings.Index(label, "("):], "(%d)", &want); err != nil {
+			t.Fatal(err)
+		}
+		shown := 0
+		for _, b := range p.FindAll(ggui.RoleButton) {
+			if b.Label == "Open session" {
+				shown++
+			}
+		}
+		if shown != want {
+			t.Errorf("%s lists %d", label, shown)
+		}
 	}
 }

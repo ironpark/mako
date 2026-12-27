@@ -124,37 +124,49 @@ func (p *persister) sync() {
 // section, the one edit changes, into the window's configuration with take.
 // Only that section is taken, not the whole file as saved: a save of the
 // Settings form landing between this write and its taking in must not be
-// rolled back. done, if not nil, follows on the UI goroutine once the
-// write succeeded. edit runs on the writer and must not touch the model.
-func (m *model) editConfig(section string, edit func(*config.Document) (config.MergeReport, error), take func(dst, saved *config.Config), done func(config.EditResult)) {
+// rolled back. done follows on the UI goroutine and tells how the write went;
+// nil has a notice tell. edit runs on the writer and must not touch the
+// model.
+func (m *model) editConfig(section string, edit func(*config.Document) (config.MergeReport, error), take func(dst, saved *config.Config), done func(config.EditResult, error)) {
+	if done == nil {
+		done = m.toastConfigEdit
+	}
 	// The writer reads its own copy: m.cfg is the UI goroutine's.
 	base := m.cfg.Clone()
 	m.persist.do("", func() func() {
 		res, err := config.Edit(config.EditOptions{Fallback: base, Base: base}, edit)
 		return func() {
-			if err != nil {
-				m.toast(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-				m.syncNonFormSignalsFromCfg(m.cfg) // what was shown ahead of the write
-				return
-			}
-			if res.Saved != nil && res.SectionErrors[section] == nil {
+			if err == nil && res.SectionErrors[section] == nil {
 				take(m.cfg, res.Saved)
 			}
-			m.syncNonFormSignalsFromCfg(m.cfg)
+			m.syncNonFormSignalsFromCfg(m.cfg) // or back from what was shown ahead of the write
 			if res.Changed && m.link != nil {
 				m.link.pollNow()
 			}
-			m.notifyMergeReportToast(res.Report)
-			if done != nil {
-				done(res)
-			}
+			done(res, err)
 		}
 	})
 }
 
-// takeWorkspaceSection and takeProjectDirs copy a section from a
+// toastConfigEdit tells of a write of config.json that failed, or that met
+// changes made there meanwhile.
+func (m *model) toastConfigEdit(res config.EditResult, err error) {
+	if err != nil {
+		m.toast(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
+		return
+	}
+	m.notifyMergeReportToast(res.Report)
+}
+
+// takeWorkspaceSection and those below copy a section from a
 // configuration as saved.
 func takeWorkspaceSection(dst, saved *config.Config) { dst.Workspace = saved.Clone().Workspace }
+
+func takeContextServers(dst, saved *config.Config) {
+	dst.ContextServers = saved.Clone().ContextServers
+}
+
+func takeSSHHosts(dst, saved *config.Config) { dst.SSHHosts = saved.Clone().SSHHosts }
 
 func takeProjectDirs(dst, saved *config.Config) {
 	dst.ProjectDirs = slices.Clone(saved.ProjectDirs)

@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -91,21 +90,12 @@ func (m *model) setAgentMCPMode(mode string) {
 	if err != nil || norm == "" {
 		norm = agentspec.MCPModeTools
 	}
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	signal.Set(m.settings.AgentMCPMode, norm)
+	m.editConfig("agent_mcp_mode", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.AgentMCPMode = norm
 		doc.MarkSection("agent_mcp_mode")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, func(dst, saved *config.Config) { dst.AgentMCPMode = saved.AgentMCPMode }, nil)
 }
 
 func builtinMCPCard(m *model) ggui.Widget {

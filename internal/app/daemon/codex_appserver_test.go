@@ -848,8 +848,12 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 					"result": map[string]any{"thread": map[string]any{
 						"id":          "th-orig",
 						"historyMode": "paginated",
-						"turns":       []map[string]any{{"id": "t0"}, {"id": "t1"}, {"id": "t2"}},
 					}},
+				})
+			case "thread/turns/list":
+				reply(map[string]any{
+					"id":     id,
+					"result": map[string]any{"data": []map[string]any{{"id": "t0"}, {"id": "t1"}, {"id": "t2"}}},
 				})
 			case "thread/fork":
 				var p appserver.ThreadForkParams
@@ -890,8 +894,12 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 					"result": map[string]any{"thread": map[string]any{
 						"id":          "th-leg",
 						"historyMode": "legacy",
-						"turns":       []map[string]any{{"id": "t0"}, {"id": "t1"}, {"id": "t2"}},
 					}},
+				})
+			case "thread/turns/list":
+				reply(map[string]any{
+					"id":     id,
+					"result": map[string]any{"data": []map[string]any{{"id": "t0"}, {"id": "t1"}, {"id": "t2"}}},
 				})
 			case "thread/fork":
 				reply(map[string]any{
@@ -1386,7 +1394,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 	}
 }
 
-func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T) {
+func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX sh to capture PTY Escape")
 	}
@@ -1407,18 +1415,13 @@ func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T)
 	var srv *mockCodexWSServer
 	srv = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
-		case "thread/read":
+		case "thread/turns/list":
 			reply(map[string]any{
 				"id": id,
-				"result": map[string]any{
-					"thread": map[string]any{
-						"id": "th-disc",
-						"turns": []map[string]any{
-							{"id": "turn-old", "status": "completed"},
-							{"id": "turn-discovered", "status": "inProgress"},
-						},
-					},
-				},
+				"result": map[string]any{"data": []map[string]any{
+					{"id": "turn-discovered", "status": "inProgress"},
+					{"id": "turn-old", "status": "completed"},
+				}},
 			})
 		case "turn/interrupt":
 			var p appserver.TurnInterruptParams
@@ -1461,7 +1464,7 @@ func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T)
 	})
 
 	// 2. When working without a prior turn/started notification, abort discovers
-	// the inProgress turn via thread/read and sends turn/interrupt for it.
+	// the inProgress turn in the thread and sends turn/interrupt for it.
 	s.SetStatus(protocol.AgentWorking)
 	res := d.abortCodexTurn(t.Context(), s, b, codexbridge.AbortOptions{GracePeriod: time.Second})
 	if !res.HadActiveTurn || !res.Aborted || res.ForcedRestart {

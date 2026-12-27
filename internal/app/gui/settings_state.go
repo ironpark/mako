@@ -46,6 +46,7 @@ type settingsState struct {
 	formBase   hostFormBase
 	HostNote   *ggui.StateValue[string]
 	HostSaves  *ggui.StateValue[int]
+	saving     bool // the drafts are being written; see saveHostMerged
 	// Avatars are the avatars the configuration last read or saved gives
 	// each target that has one (agentAvatars).
 	Avatars *ggui.StateValue[map[string]agentspec.Avatar]

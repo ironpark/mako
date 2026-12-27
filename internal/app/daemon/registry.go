@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
@@ -120,13 +121,14 @@ func (r *registry) takeAll() []*session.Session {
 // peerTable tracks daemons discovered on the mesh. It keeps nodes of its own,
 // copying what it is given and what it hands out, so no caller shares one.
 type peerTable struct {
+	known  *knownnodes.Book // which peer is which node
 	mu     sync.RWMutex
 	nodes  map[string]*protocol.Node
 	pinned map[string]*protocol.Node // configured targets keyed by peer ID, even before introduction
 }
 
-func newPeerTable() *peerTable {
-	return &peerTable{pinned: map[string]*protocol.Node{}, nodes: map[string]*protocol.Node{}}
+func newPeerTable(known *knownnodes.Book) *peerTable {
+	return &peerTable{known: known, pinned: map[string]*protocol.Node{}, nodes: map[string]*protocol.Node{}}
 }
 
 // repin keeps id as a configured link target with hints, in place of prev
@@ -198,6 +200,9 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 	// An SSH host's node is made by the daemon the host is set on, never taken from a peer.
 	node.Features = slices.DeleteFunc(node.Features, sshremote.IsSSHFeature)
 	node.LastSeen = timestamppb.Now()
+	if !p.known.Admit(node) {
+		return false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	prev, existed := p.nodes[node.GetId()]
@@ -248,6 +253,9 @@ func (p *peerTable) merge(node *protocol.Node) {
 	if now := time.Now(); protocol.TimeOf(node.GetLastSeen()).After(now) {
 		node.LastSeen = timestamppb.New(now) // do not trust a peer clock running ahead
 	}
+	if !p.known.Admit(node) {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	prev, existed := p.nodes[node.GetId()]
@@ -277,6 +285,21 @@ func (p *peerTable) merge(node *protocol.Node) {
 			prev.Multiaddrs = localHints(prev.Multiaddrs, node.Multiaddrs)
 		}
 	}
+}
+
+// rebind forgets what is recorded of the node ID by another peer than peer,
+// and of peer by another ID, and returns the IDs of what it forgot.
+func (p *peerTable) rebind(id, peer string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var gone []string
+	for old, node := range p.nodes {
+		if (old == id) != (node.GetPeerId() == peer) && node.GetPeerId() != "" {
+			delete(p.nodes, old)
+			gone = append(gone, old)
+		}
+	}
+	return gone
 }
 
 func (p *peerTable) get(id string) (*protocol.Node, bool) {

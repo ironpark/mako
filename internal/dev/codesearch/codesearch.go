@@ -246,9 +246,7 @@ func (p *Pool) ClearCache() (removed int, freedBytes int64, err error) {
 			continue
 		}
 		name := e.Name()
-		isIdx := strings.HasSuffix(name, ".idx") ||
-			strings.HasSuffix(name, ".idx.lock") ||
-			strings.HasSuffix(name, ".idx.head") ||
+		isIdx := slices.ContainsFunc(indexFiles, func(ext string) bool { return strings.HasSuffix(name, ext) }) ||
 			(strings.HasPrefix(name, ".ggrep-idx-") && strings.HasSuffix(name, ".tmp"))
 		if !isIdx {
 			continue
@@ -524,6 +522,11 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 
 	if evicted != nil {
 		_ = evicted.Close()
+	}
+	if err == nil && cacheDir != "" {
+		// A root not open yet is when the cache grows, and seldom.
+		_ = noteRoot(idx)
+		p.dropGone(cacheDir)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

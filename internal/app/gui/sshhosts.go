@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -19,7 +20,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -62,10 +62,21 @@ type sshHostAsk struct {
 	onSaved  func(nodeID string)
 	onClose  func()
 	baseHost *config.SSHHost
+	saving   *config.SSHHost // the host of this dialog being written, nil for none
+
+	// showing ends, by leave, as the dialog closes or opens anew, and with
+	// it the test begun in it, whose outcome is not the next's.
+	showing context.Context
+	leave   context.CancelFunc
+	// installs are the steps of the installs running on saved hosts, by the
+	// host's ID. An install outlives its dialog, as one cut off may leave
+	// half a makod there, and shows again in the next for its host.
+	installs map[string]string
 }
 
 func newSSHHostAsk() *sshHostAsk {
-	return &sshHostAsk{
+	a := &sshHostAsk{
+		installs:     map[string]string{},
 		Open:         ggui.State(false),
 		Owner:        ggui.State(""),
 		EditingID:    ggui.State(""),
@@ -90,6 +101,33 @@ func newSSHHostAsk() *sshHostAsk {
 		HasMakod:     ggui.State(false),
 		Err:          ggui.State(""),
 	}
+	a.showing, a.leave = context.WithCancel(context.Background())
+	return a
+}
+
+// show opens the dialog, its fields filled, in the window of owner, with
+// nothing of what the one before it asked.
+func (a *sshHostAsk) show(owner string) {
+	a.leave()
+	a.showing, a.leave = context.WithCancel(context.Background())
+	a.saving = nil
+	signal.Set(a.Owner, owner)
+	signal.Set(a.Testing, false)
+	signal.Set(a.TestOK, false)
+	signal.Set(a.TestMsg, "")
+	step, installing := a.installs[signal.Peek(a.EditingID)]
+	signal.Set(a.Installing, installing)
+	signal.Set(a.InstallOK, false)
+	signal.Set(a.InstallMsg, step)
+	signal.Set(a.Err, "")
+	signal.Set(a.Open, true)
+}
+
+// asks reports whether the dialog's fields still make h's connection.
+func (a *sshHostAsk) asks(h config.SSHHost) bool {
+	now, err := a.buildHost()
+	now.ID, now.Name, now.DefaultDir = h.ID, h.Name, h.DefaultDir
+	return err == nil && now.Equal(h)
 }
 
 func equalSSHHosts(a, b []config.SSHHost) bool {
@@ -107,7 +145,6 @@ func (m *model) openAddSSHHostIn(owner string, onSaved func(nodeID string)) {
 	a.onSaved = onSaved
 	a.onClose = nil
 	a.baseHost = nil
-	signal.Set(a.Owner, owner)
 	signal.Set(a.EditingID, "")
 	signal.Set(a.Name, "")
 	signal.Set(a.Host, "")
@@ -120,15 +157,8 @@ func (m *model) openAddSSHHostIn(owner string, onSaved func(nodeID string)) {
 	signal.Set(a.RemoteBinary, "")
 	signal.Set(a.ExtraArgs, "")
 	signal.Set(a.ShowAdvanced, false)
-	signal.Set(a.Testing, false)
-	signal.Set(a.TestOK, false)
-	signal.Set(a.TestMsg, "")
-	signal.Set(a.Installing, false)
-	signal.Set(a.InstallOK, false)
-	signal.Set(a.InstallMsg, "")
 	signal.Set(a.HasMakod, false)
-	signal.Set(a.Err, "")
-	signal.Set(a.Open, true)
+	a.show(owner)
 	m.scanSSHConfig()
 }
 
@@ -159,7 +189,6 @@ func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
 	a.onClose = nil
 	baseCopy := h.Clone()
 	a.baseHost = &baseCopy
-	signal.Set(a.Owner, owner)
 	signal.Set(a.EditingID, h.ID)
 	signal.Set(a.Name, h.Name)
 	signal.Set(a.Host, h.Host)
@@ -177,19 +206,12 @@ func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
 	signal.Set(a.ExtraArgs, agentspec.JoinArgs(h.ExtraArgs))
 	hasAdv := h.ProxyJump != "" || h.RemoteBinary != "" || len(h.ExtraArgs) > 0 || h.EffectiveMode() != config.SSHModeAuto
 	signal.Set(a.ShowAdvanced, hasAdv)
-	signal.Set(a.Testing, false)
-	signal.Set(a.TestOK, false)
-	signal.Set(a.TestMsg, "")
-	signal.Set(a.Installing, false)
-	signal.Set(a.InstallOK, false)
-	signal.Set(a.InstallMsg, "")
 	hasMakod := false
 	if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok && live.HasFeature(sshremote.FeatureSSHDaemon) {
 		hasMakod = true
 	}
 	signal.Set(a.HasMakod, hasMakod)
-	signal.Set(a.Err, "")
-	signal.Set(a.Open, true)
+	a.show(owner)
 	m.scanSSHConfig()
 }
 
@@ -296,19 +318,11 @@ func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 	return h, nil
 }
 
-func sshHostToProto(h config.SSHHost) *protocol.SSHHostSpec {
-	return &protocol.SSHHostSpec{
-		Id:           h.ID,
-		Name:         h.Name,
-		Host:         h.Host,
-		Port:         int32(h.Port),
-		User:         h.User,
-		IdentityFile: h.IdentityFile,
-		ProxyJump:    h.ProxyJump,
-		DefaultDir:   h.DefaultDir,
-		Mode:         h.Mode,
-		RemoteBinary: h.RemoteBinary,
-	}
+// daemonTakesSSH reports whether the window's daemon is to test h or
+// install on it, rather than the window itself: while linked to one that
+// does not leave out h's flags.
+func (m *model) daemonTakesSSH(h config.SSHHost) bool {
+	return m.link.isLinked() && (len(h.ExtraArgs) == 0 || m.sessions.peekConn().Self.GetRevision() >= protocol.RevisionSSHExtraArgs)
 }
 
 func (m *model) testSSHHostDraft() {
@@ -326,65 +340,63 @@ func (m *model) testSSHHostDraft() {
 	signal.Set(a.TestOK, false)
 	signal.Set(a.TestMsg, T("Testing SSH connection…"))
 
-	post := m.post
-	useDaemon := m.link != nil && m.link.isLinked()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	useDaemon := m.daemonTakesSSH(h)
+	showing := a.showing
+	offUI(m, 15*time.Second, func(ctx context.Context) (sshremote.ProbeResult, error) {
+		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		var res sshremote.ProbeResult
-		var err error
-		if useDaemon {
-			var c *client.Client
-			c, err = m.link.client(ctx)
-			if err == nil {
-				var out *protocol.SSHHostTestResult
-				out, err = c.TestSSHHost(ctx, &protocol.TestSSHHost{Host: sshHostToProto(h)})
-				if err == nil {
-					res = sshremote.ProbeResult{
-						OS:        out.GetOs(),
-						Arch:      out.GetArch(),
-						Hostname:  out.GetHostname(),
-						Home:      out.GetHome(),
-						Shell:     out.GetShell(),
-						MakodPath: out.GetMakodPath(),
-						Agents:    out.GetAgents(),
-						Latency:   time.Duration(out.GetLatencyMs()) * time.Millisecond,
-					}
-				}
-			}
-		} else {
-			res, err = sshremote.TestConnection(ctx, h)
+		defer context.AfterFunc(showing, cancel)()
+		if !useDaemon {
+			return sshremote.TestConnection(ctx, h)
 		}
-		finish := func() {
-			signal.Set(a.Testing, false)
-			if err != nil {
-				signal.Set(a.TestOK, false)
-				signal.Set(a.TestMsg, err.Error())
-				return
-			}
-			signal.Set(a.TestOK, true)
-			signal.Set(a.HasMakod, res.MakodPath != "")
-			platform := (&protocol.Node{Os: res.OS, Arch: res.Arch}).Platform()
-			modeLabel := T("Direct SSH")
-			if res.MakodPath != "" && h.EffectiveMode() != config.SSHModeDirect {
-				modeLabel = T("Remote daemon")
-			}
-			parts := []string{Tf("Connected in %dms", max(res.Latency.Milliseconds(), 1))}
-			if platform != "" {
-				parts = append(parts, platform)
-			}
-			parts = append(parts, modeLabel)
-			if len(res.Agents) > 0 {
-				parts = append(parts, Tf("Agents: %s", strings.Join(res.Agents, ", ")))
-			}
-			signal.Set(a.TestMsg, strings.Join(parts, " · "))
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return sshremote.ProbeResult{}, err
 		}
-		if post != nil {
-			post(finish)
-		} else {
-			finish()
+		out, err := c.TestSSHHost(ctx, &protocol.TestSSHHost{Host: sshremote.HostSpec(h)})
+		if err != nil {
+			return sshremote.ProbeResult{}, err
 		}
-	}()
+		return sshremote.ProbeResult{
+			OS:        out.GetOs(),
+			Arch:      out.GetArch(),
+			Hostname:  out.GetHostname(),
+			Home:      out.GetHome(),
+			Shell:     out.GetShell(),
+			MakodPath: out.GetMakodPath(),
+			Agents:    out.GetAgents(),
+			Latency:   time.Duration(out.GetLatencyMs()) * time.Millisecond,
+		}, nil
+	}, func(res sshremote.ProbeResult, err error) {
+		if showing.Err() != nil {
+			return
+		}
+		signal.Set(a.Testing, false)
+		if !a.asks(h) {
+			signal.Set(a.TestMsg, "") // of a host the fields no longer name
+			return
+		}
+		if err != nil {
+			signal.Set(a.TestMsg, err.Error())
+			return
+		}
+		signal.Set(a.TestOK, true)
+		signal.Set(a.HasMakod, res.MakodPath != "")
+		platform := (&protocol.Node{Os: res.OS, Arch: res.Arch}).Platform()
+		modeLabel := T("Direct SSH")
+		if res.MakodPath != "" && h.EffectiveMode() != config.SSHModeDirect {
+			modeLabel = T("Remote daemon")
+		}
+		parts := []string{Tf("Connected in %dms", max(res.Latency.Milliseconds(), 1))}
+		if platform != "" {
+			parts = append(parts, platform)
+		}
+		parts = append(parts, modeLabel)
+		if len(res.Agents) > 0 {
+			parts = append(parts, Tf("Agents: %s", strings.Join(res.Agents, ", ")))
+		}
+		signal.Set(a.TestMsg, strings.Join(parts, " · "))
+	})
 }
 
 // installSSHHostMakod builds or uploads makod to the host configured in the
@@ -402,71 +414,62 @@ func (m *model) installSSHHostMakod() {
 	signal.Set(a.Err, "")
 	signal.Set(a.Installing, true)
 	signal.Set(a.InstallOK, false)
-	signal.Set(a.InstallMsg, T("Probing remote host…"))
 
-	post := m.post
 	editingID := signal.Peek(a.EditingID)
-	useDaemon := m.link != nil && m.link.isLinked()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		setStep := func(step string) {
-			update := func() { signal.Set(a.InstallMsg, step) }
-			if post != nil {
-				post(update)
-			} else {
-				update()
-			}
+	useDaemon := m.daemonTakesSSH(h)
+	post, showing := m.post, a.showing
+	// shown reports whether the dialog showing is the one the install began
+	// in, or another opened since for its host.
+	shown := func() bool {
+		return showing.Err() == nil || editingID != "" && signal.Peek(a.Open) && signal.Peek(a.EditingID) == editingID
+	}
+	took := func(step string) {
+		if editingID != "" {
+			a.installs[editingID] = step
 		}
-		var res sshremote.InstallResult
-		var err error
-		if useDaemon {
-			var c *client.Client
-			c, err = m.link.client(ctx)
-			if err == nil {
-				var out *protocol.SSHHostInstallEvent
-				out, err = c.InstallSSHHost(ctx, &protocol.InstallSSHHost{Host: sshHostToProto(h)}, setStep)
-				if err == nil {
-					res = sshremote.InstallResult{
-						RemotePath: out.GetRemotePath(),
-						Version:    out.GetVersion(),
-						Method:     out.GetMethod(),
-					}
-				}
-			}
-		} else {
-			res, err = sshremote.InstallMakod(ctx, h, sshremote.InstallOptions{
-				OnProgress: setStep,
-			})
+		if shown() {
+			signal.Set(a.InstallMsg, step)
 		}
-		finish := func() {
+	}
+	took(T("Probing remote host…"))
+	offUI(m, 3*time.Minute, func(ctx context.Context) (sshremote.InstallResult, error) {
+		setStep := func(step string) { post(func() { took(step) }) }
+		if !useDaemon {
+			return sshremote.InstallMakod(ctx, h, sshremote.InstallOptions{OnProgress: setStep})
+		}
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return sshremote.InstallResult{}, err
+		}
+		out, err := c.InstallSSHHost(ctx, &protocol.InstallSSHHost{Host: sshremote.HostSpec(h)}, setStep)
+		if err != nil {
+			return sshremote.InstallResult{}, err
+		}
+		return sshremote.InstallResult{
+			RemotePath: out.GetRemotePath(),
+			Version:    out.GetVersion(),
+			Method:     out.GetMethod(),
+		}, nil
+	}, func(res sshremote.InstallResult, err error) {
+		delete(a.installs, editingID)
+		if shown() {
 			signal.Set(a.Installing, false)
+			signal.Set(a.InstallOK, err == nil)
 			if err != nil {
-				signal.Set(a.InstallOK, false)
 				signal.Set(a.InstallMsg, err.Error())
-				return
-			}
-			signal.Set(a.InstallOK, true)
-			signal.Set(a.HasMakod, true)
-			ver := res.Version
-			if ver == "" {
-				ver = "makod"
-			}
-			signal.Set(a.InstallMsg, Tf("Installed %s at %s", ver, res.RemotePath))
-			// If editing an already-saved host, immediately reconnect so it
-			// upgrades from direct SSH to remote makod daemon mode.
-			if editingID != "" {
-				if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok {
-					m.relink(live)
-				}
+			} else {
+				signal.Set(a.HasMakod, a.asks(h))
+				signal.Set(a.InstallMsg, Tf("Installed %s at %s", cmp.Or(res.Version, "makod"), res.RemotePath))
 			}
 		}
-		if post != nil {
-			post(finish)
-		} else {
-			finish()
+		// If editing an already-saved host, immediately reconnect so it
+		// upgrades from direct SSH to remote makod daemon mode.
+		if err == nil && editingID != "" {
+			if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok {
+				m.relink(live)
+			}
 		}
-	}()
+	})
 }
 
 func (m *model) submitSSHHost() {
@@ -476,7 +479,12 @@ func (m *model) submitSSHHost() {
 		signal.Set(a.Err, err.Error())
 		return
 	}
-	editing := signal.Peek(a.EditingID)
+	if a.saving != nil {
+		return // asked twice of one host
+	}
+	saving := &h
+	a.saving = saving
+	editing, dialogBase := signal.Peek(a.EditingID), a.baseHost
 	cfgIDs := map[string]bool{}
 	for _, ch := range m.cfg.SSHHosts {
 		cfgIDs[ch.ID] = true
@@ -489,7 +497,7 @@ func (m *model) submitSSHHost() {
 	}
 
 	var savedNodeID string
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 		diskIDs := map[string]bool{}
@@ -507,8 +515,8 @@ func (m *model) submitSSHHost() {
 			idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == editing })
 			if idx >= 0 {
 				baseHost := hosts[idx]
-				if a.baseHost != nil && a.baseHost.ID == editing {
-					baseHost = *a.baseHost
+				if dialogBase != nil && dialogBase.ID == editing {
+					baseHost = *dialogBase
 				}
 				h.Disabled = baseHost.Disabled
 				merged := config.MergeSSHHostFields(baseHost, h, hosts[idx], &rep)
@@ -518,8 +526,8 @@ func (m *model) submitSSHHost() {
 				hosts[idx] = merged
 				savedNodeID = merged.NodeID()
 			} else {
-				if a.baseHost != nil {
-					h.Disabled = a.baseHost.Disabled
+				if dialogBase != nil {
+					h.Disabled = dialogBase.Disabled
 				}
 				hosts = append(hosts, h)
 				rep.Revived = append(rep.Revived, "ssh_hosts."+h.DisplayName())
@@ -536,28 +544,34 @@ func (m *model) submitSSHHost() {
 		doc.Config.SSHHosts = norm
 		doc.MarkSection("ssh_hosts")
 		return rep, nil
+	}, takeSSHHosts, func(res config.EditResult, err error) {
+		if a.saving != saving || !signal.Peek(a.Open) {
+			// Dismissed during the write, or opened for another host since.
+			if a.saving == saving {
+				a.saving = nil
+			}
+			m.toastConfigEdit(res, err)
+			return
+		}
+		a.saving = nil
+		if err != nil {
+			signal.Set(a.Err, err.Error())
+			return
+		}
+		m.notifyMergeReportToast(res.Report)
+		onSaved := a.onSaved
+		a.onSaved = nil
+		onClose := a.onClose
+		a.onClose = nil
+		a.baseHost = nil
+		signal.Set(a.Open, false)
+		if onSaved != nil {
+			onSaved(savedNodeID)
+		}
+		if onClose != nil {
+			onClose()
+		}
 	})
-	if err != nil {
-		signal.Set(a.Err, err.Error())
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
-	onSaved := a.onSaved
-	a.onSaved = nil
-	onClose := a.onClose
-	a.onClose = nil
-	a.baseHost = nil
-	signal.Set(a.Open, false)
-	if onSaved != nil {
-		onSaved(savedNodeID)
-	}
-	if onClose != nil {
-		onClose()
-	}
 }
 
 func (m *model) setSSHHostDisabled(id string, disabled bool) {
@@ -570,7 +584,7 @@ func (m *model) setSSHHostDisabled(id string, disabled bool) {
 			break
 		}
 	}
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 		idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == id })
@@ -584,18 +598,7 @@ func (m *model) setSSHHostDisabled(id string, disabled bool) {
 		doc.Config.SSHHosts = config.NormalizeSSHHosts(hosts)
 		doc.MarkSection("ssh_hosts")
 		return rep, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
+	}, takeSSHHosts, nil)
 }
 
 func (m *model) removeSSHHost(h config.SSHHost) {
@@ -608,7 +611,7 @@ func (m *model) removeSSHHost(h config.SSHHost) {
 		}
 	}
 	doRemove := func() {
-		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		m.editConfig("ssh_hosts", func(doc *config.Document) (config.MergeReport, error) {
 			var rep config.MergeReport
 			hosts := config.CloneSSHHosts(doc.Config.SSHHosts)
 			idx := slices.IndexFunc(hosts, func(x config.SSHHost) bool { return x.ID == snapshot.ID })
@@ -622,18 +625,7 @@ func (m *model) removeSSHHost(h config.SSHHost) {
 			doc.Config.SSHHosts = config.NormalizeSSHHosts(hosts)
 			doc.MarkSection("ssh_hosts")
 			return rep, nil
-		})
-		if err != nil {
-			if m.toaster != nil {
-				m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-			}
-			return
-		}
-		m.applyImmediateSave(res)
-		if res.Changed && m.link != nil {
-			m.link.pollNow()
-		}
-		m.notifyMergeReportToast(res.Report)
+		}, takeSSHHosts, nil)
 	}
 	if len(active) == 0 {
 		doRemove()
@@ -679,6 +671,7 @@ func sshHostDialogFor(m *model, owner string) ggui.Widget {
 	was := false
 	signal.Watch(open, func(on bool) {
 		if was && !on && signal.Peek(a.Owner) == owner && !signal.Peek(a.Open) {
+			a.leave()
 			a.onSaved = nil
 			if fn := a.onClose; fn != nil {
 				a.onClose = nil

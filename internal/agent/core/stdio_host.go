@@ -3,10 +3,13 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"runtime"
@@ -17,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent/procscope"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
@@ -104,6 +108,7 @@ type agentRequest struct {
 type stdioController struct {
 	conn               net.Conn
 	gen                uint64
+	longMessages       bool // takes a message in several frames
 	attached           bool
 	disconnected       bool
 	cursor, replayHead uint64
@@ -177,15 +182,7 @@ func (h *stdioHost) serve() error {
 	go h.pumpInput()
 	go h.pumpRPC()
 	go h.watchExit()
-	go func() {
-		for {
-			conn, err := h.ln.Accept()
-			if err != nil {
-				return
-			}
-			go h.connection(conn)
-		}
-	}()
+	go accept.Loop(context.Background(), h.ln, slog.Default(), func(conn net.Conn) { go h.connection(conn) })
 	req := <-h.shutdownCh
 	h.mu.Lock()
 	h.closing = true
@@ -286,17 +283,18 @@ func (h *stdioHost) pumpRPC() {
 			break
 		}
 		line, err := readBoundedLine(r, acpLineLimit+2)
-		if errors.Is(err, errLineTooLong) {
-			// Skip oversized non-protocol stdout lines instead of killing the agent.
-			continue
+		var rerr error
+		if long, ok := errors.AsType[*longLineError](err); ok {
+			// Answer for it instead of killing the agent.
+			rerr, err = h.refuse(long), nil
+		} else if len(line) > 0 {
+			rerr = h.receive(line)
 		}
-		if len(line) > 0 {
-			if rerr := h.receive(line); rerr != nil {
-				if !errors.Is(rerr, net.ErrClosed) {
-					h.triggerShutdown(shutdownClose, 0)
-				}
-				return
+		if rerr != nil {
+			if !errors.Is(rerr, net.ErrClosed) {
+				h.triggerShutdown(shutdownClose, 0)
 			}
+			return
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, os.ErrClosed) {
@@ -308,34 +306,62 @@ func (h *stdioHost) pumpRPC() {
 	}
 }
 
-var errLineTooLong = errors.New("core: line exceeds limit")
+// refuse answers for a message of the agent's that is too long to pass on, so
+// that whoever waits for its reply does not wait for ever. A notification, or
+// a line that is no message, has nobody to tell.
+func (h *stdioHost) refuse(long *longLineError) error {
+	if rpcID(long.env.ID) == "" {
+		return nil
+	}
+	reply, err := encodeRPC(refusal(long.env.ID, long.size, acpLineLimit))
+	if err != nil {
+		return err
+	}
+	if long.env.Method == "" {
+		return h.receive(reply)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.queueSyntheticInput(reply)
+	return nil
+}
+
+type rpcRefusal struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Error   rpcError        `json:"error"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func refusal(id json.RawMessage, size, limit int) rpcRefusal {
+	return rpcRefusal{JSONRPC: "2.0", ID: id, Error: rpcError{-32603,
+		fmt.Sprintf("message of %d bytes from the agent exceeds the %d mako takes", size, limit)}}
+}
 
 func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
 	var out []byte
-	tooLong := false
+	var long *longLineError
 	for {
 		frag, err := r.ReadSlice('\n')
+		if long == nil && len(out)+len(frag) > limit {
+			long = new(longLineError)
+			long.write(out)
+			out = nil
+		}
+		if long != nil {
+			long.write(frag)
+		} else {
+			out = append(out, frag...)
+		}
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if !tooLong {
-				if len(out)+len(frag) > limit {
-					tooLong = true
-					out = nil
-				} else {
-					out = append(out, frag...)
-				}
-			}
 			continue
 		}
-		if !tooLong && len(frag) > 0 {
-			if len(out)+len(frag) > limit {
-				tooLong = true
-				out = nil
-			} else {
-				out = append(out, frag...)
-			}
-		}
-		if tooLong {
-			return nil, errLineTooLong
+		if long != nil {
+			return nil, long
 		}
 		out = bytes.TrimSuffix(out, []byte{'\n'})
 		out = bytes.TrimSuffix(out, []byte{'\r'})
@@ -347,6 +373,16 @@ func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
 }
 
 func (h *stdioHost) used() int { return h.recv.bytes + h.orphanBytes }
+
+// admits reports whether a record of size may be queued now. Those that no
+// checkpoint covers yet stay queued, and an idle agent brings no other
+// checkpoint, so one that takes most of the queue to itself goes over the
+// limit rather than wait for room. pumpRPC reads no more until the queue is
+// within it again.
+func (h *stdioHost) admits(size int) bool {
+	used, limit := h.used(), h.queueLimit()
+	return used == 0 || used+size <= limit || size > limit/2 && used < limit
+}
 
 func (h *stdioHost) offline() bool {
 	return h.controller == nil || h.controller.disconnected || !h.controller.attached
@@ -395,14 +431,13 @@ func (h *stdioHost) receive(line []byte) error {
 		if stale {
 			size = len(orphan)
 		}
-		if size > corewire.MaxFramePayload {
-			return errors.New("core: translated response exceeds frame limit")
+		if size > corewire.MaxMessage {
+			return errors.New("core: translated response exceeds message limit")
 		}
-		limit := h.queueLimit()
-		if h.used()+size > limit && h.offline() {
+		if h.used()+size > h.queueLimit() && h.offline() {
 			h.recv.compact()
 		}
-		if h.used() == 0 || h.used()+size <= limit {
+		if h.admits(size) {
 			if stale {
 				h.orphans = append(h.orphans, queuedOrphan{after: h.head, payload: orphan})
 				h.orphanBytes += size
@@ -429,7 +464,7 @@ func (h *stdioHost) receive(line []byte) error {
 }
 
 func (h *stdioHost) queueInput(line []byte) error {
-	if h.inputBytes+len(line) > acpQueueLimit {
+	if h.inputBytes+len(line) > acpLineLimit+acpQueueLimit {
 		return errors.New("core: stdio input queue full")
 	}
 	h.input = append(h.input, line)
@@ -538,7 +573,7 @@ func (h *stdioHost) connection(conn net.Conn) {
 		return
 	}
 	h.controlGen++
-	c := &stdioController{conn: conn, gen: h.controlGen, writerDone: make(chan struct{})}
+	c := &stdioController{conn: conn, gen: h.controlGen, longMessages: auth.LongMessages, writerDone: make(chan struct{})}
 	h.controller = c
 	hello := corewire.HelloPayload{
 		ProtoVersion:  corewire.ProtoVersion,
@@ -550,6 +585,7 @@ func (h *stdioHost) connection(conn net.Conn) {
 		CheckpointSeq: h.checkpointSeq,
 		Exited:        h.exited,
 		ExitCode:      h.exitCode,
+		LongMessages:  true,
 	}
 	if len(h.recv.records) > 0 {
 		hello.RingStartSeq = h.recv.records[0].first
@@ -735,10 +771,9 @@ func (h *stdioHost) attach(c *stdioController, p corewire.AttachPayload) {
 }
 
 func (h *stdioHost) fillRetries() {
-	limit := h.queueLimit()
 	for len(h.retries) > 0 {
 		r := h.retries[0]
-		if h.used()+8+len(r.line) > limit {
+		if !h.admits(8 + len(r.line)) {
 			return
 		}
 		h.retries[0] = nil
@@ -786,6 +821,15 @@ func (h *stdioHost) next(c *stdioController) (stdioDelivery, error) {
 		}
 		if !c.replaying && len(h.orphans) > 0 && (i == len(h.recv.records) || h.recv.records[i].seq > h.orphans[0].after) {
 			d.typ, d.payload, d.queuedOrphan = corewire.FrameOrphanRPCResult, h.orphans[0].payload, true
+			if !c.takes(d.payload) {
+				var p corewire.OrphanRPCResultPayload
+				if err := json.Unmarshal(d.payload, &p); err != nil {
+					return d, err
+				}
+				var err error
+				d.payload, err = refusedOrphan(p.Method, len(d.payload))
+				return d, err
+			}
 			return d, nil
 		}
 		if i < len(h.recv.records) {
@@ -801,6 +845,9 @@ func (h *stdioHost) next(c *stdioController) (stdioDelivery, error) {
 				}
 				d.typ, d.staleSeq = corewire.FrameOrphanRPCResult, r.seq
 				p, err := encodeRPC(corewire.OrphanRPCResultPayload{Method: r.reply.method, Result: env.Result, Error: env.Error})
+				if err == nil && !c.takes(p) {
+					p, err = refusedOrphan(r.reply.method, len(p))
+				}
 				d.payload = p
 				return d, err
 			}
@@ -813,6 +860,17 @@ func (h *stdioHost) next(c *stdioController) (stdioDelivery, error) {
 			r.sent = true
 			d.typ = corewire.FrameRPCRecv
 			d.payload = corewire.EncodeSeqDataPayload(r.seq, r.line)
+			if !c.takes(d.payload) {
+				line, err := h.refuseFor(r)
+				if err != nil {
+					return d, err
+				}
+				if line == nil {
+					d.reverse = nil
+					continue
+				}
+				d.payload = corewire.EncodeSeqDataPayload(r.seq, line)
+			}
 			return d, nil
 		}
 		if h.exited && !c.exitSent && len(h.retries) == 0 {
@@ -826,12 +884,46 @@ func (h *stdioHost) next(c *stdioController) (stdioDelivery, error) {
 	return d, net.ErrClosed
 }
 
+// takes reports whether c's daemon, which can be older than this core, takes
+// a message as long as p.
+func (c *stdioController) takes(p []byte) bool {
+	return c.longMessages || len(p) <= corewire.MaxFramePayload
+}
+
+// refuseFor answers for a record its controller cannot take, as refuse does
+// for one nobody can. It returns the reply in the record's place, or nil when
+// the controller waits for none.
+func (h *stdioHost) refuseFor(r *recvRecord) ([]byte, error) {
+	var env rpcEnvelope
+	if err := json.Unmarshal(r.line, &env); err != nil {
+		return nil, err
+	}
+	if rpcID(env.ID) == "" {
+		return nil, nil
+	}
+	reply, err := encodeRPC(refusal(env.ID, len(r.line), corewire.MaxFramePayload))
+	if err != nil || r.reverse == "" {
+		return reply, err
+	}
+	delete(h.agentReq, r.reverse)
+	h.queueSyntheticInput(reply)
+	return nil, nil
+}
+
+func refusedOrphan(method string, size int) ([]byte, error) {
+	reason, err := encodeRPC(refusal(nil, size, corewire.MaxFramePayload).Error)
+	if err != nil {
+		return nil, err
+	}
+	return encodeRPC(corewire.OrphanRPCResultPayload{Method: method, Error: reason})
+}
+
 func (h *stdioHost) writeController(c *stdioController) {
 	for {
 		h.mu.Lock()
 		d, err := h.next(c)
 		h.mu.Unlock()
-		if err != nil || corewire.WriteFrame(c.conn, d.typ, 0, d.payload) != nil {
+		if err != nil || corewire.WriteMessage(c.conn, d.typ, d.payload) != nil {
 			return
 		}
 		h.mu.Lock()

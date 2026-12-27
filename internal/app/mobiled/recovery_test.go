@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -512,6 +513,8 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 
 	livePeerID := testPeerID(t, 8)
 	untrustedPeerID := testPeerID(t, 9)
+	d.known.Introduce(knownnodes.Peer{ID: livePeerID.String(), Node: "node-live", LetsUsIn: true}, func(string) bool { return true })
+	d.known.Hear(livePeerID.String(), protocol.Revision, []*protocol.Node{{Id: "node-behind", PeerId: testPeerID(t, 10).String()}})
 
 	var standingsMu sync.Mutex
 	curStandings := []p2p.Peer{
@@ -1227,7 +1230,7 @@ func TestOnDropRechecksLinkBeforeDroppingState(t *testing.T) {
 // those of a peer that re-keyed, and a state without addresses keeps the
 // hints already known.
 func TestPeerTableSanitizesHintsAndTakeStateKeepsThem(t *testing.T) {
-	table := newPeerTable()
+	table := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	for _, hint := range []string{"10.0.0.1:1", "203.0.113.9:4243", "ivnp_net", "10.0.0.2:2"} {
 		table.upsert(&protocol.Node{Id: "n", PeerId: "p1", Multiaddrs: []string{hint}})
 	}

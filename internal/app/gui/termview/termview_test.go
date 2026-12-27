@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty/input"
 
@@ -368,17 +369,37 @@ func TestDragReachesAProgramWithTheButtonHeld(t *testing.T) {
 	}
 }
 
-// What a program copies with OSC 52 reaches the clipboard.
+// What a program copies with OSC 52 is handed over as it comes, though no
+// view shows the terminal, and a view shown later does not copy it again
+// over what the user copied since.
 func TestProgramCopiesToTheClipboard(t *testing.T) {
-	link, _, p := newTestTerminal(t)
+	link := newFakeLink()
+	conn, err := open("s1", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := make(chan string, 4)
+	conn.copied = func(text string) { copied <- text }
+	go conn.read()
+	p := ggui.NewProbe(surface.Widget(NewView(conn, defaultStyle, false)), ggui.Sz(800, 400))
+	clip := &platform.MemoryClipboard{}
+	p.SetClipboard(clip)
+	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
+
+	clip.Write("copied by the user")
 	link.output(t, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte("copied by claude"))+"\x07")
-	deadline := time.Now().Add(2 * time.Second)
-	for ggui.CurrentClipboard().Read() != "copied by claude" {
-		if time.Now().After(deadline) {
-			t.Fatalf("clipboard holds %q", ggui.CurrentClipboard().Read())
+	select {
+	case got := <-copied:
+		if got != "copied by claude" {
+			t.Fatalf("%q was copied", got)
 		}
-		p.Frame()
-		time.Sleep(5 * time.Millisecond)
+	case <-time.After(2 * time.Second):
+		t.Fatal("what a terminal not shown copied was not handed over")
+	}
+	p.Frame()
+	p.Frame()
+	if got := clip.Read(); got != "copied by the user" {
+		t.Fatalf("the clipboard holds %q once the terminal is shown, want what the user copied", got)
 	}
 }
 

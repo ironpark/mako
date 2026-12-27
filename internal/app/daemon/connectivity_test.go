@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -51,7 +52,7 @@ func TestPeerAddressPrivacy(t *testing.T) {
 }
 
 func TestPeerHintRefresh(t *testing.T) {
-	table := newPeerTable()
+	table := newPeerTable(knownnodes.New(slog.New(slog.DiscardHandler)))
 	for _, hint := range []string{"10.0.0.1:1", "10.0.0.2:2", "10.0.0.3:3", "10.0.0.4:4", "100.64.0.5:5", "10.0.0.3:3", "ivnp_net", "peer.b32.i2p:1", "8.8.8.8:53", "10.0.0.1:65536", ""} {
 		table.upsert(&protocol.Node{Id: "remote", PeerId: "peer", Multiaddrs: []string{hint}})
 	}

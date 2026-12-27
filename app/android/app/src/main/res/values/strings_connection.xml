@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">Disconnected</string>
+    <string name="disconnected_body">This phone is not connected to your computers, and hears nothing from their agents, until you connect it again.</string>
+    <string name="connect">Connect</string>
+    <string name="pair_title">Connect to this computer?</string>
+    <string name="pair_body">A link opened this, and only its maker knows whose computer it is. Connect only if you just made the pairing code on your own computer: this phone\'s name goes to it, and its sessions join your list from then on.</string>
+</resources>

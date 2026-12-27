@@ -334,6 +334,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 				signal.Set(state.result, chatResult{Chat: shown.Chat, Loaded: true})
 			}
 			settlePending(state) // one that waited too long goes
+			m.joinOlder(id, state)
 			return
 		}
 		if err == nil {
@@ -358,12 +359,21 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 			signal.Set(m.usageState(id).usage, chat.GetUsage())
 		}
 		settlePending(state)
-		// The latest moved on past the older pages: what came between
-		// joins them.
-		if older := signal.Peek(state.older); older.End > 0 && chat.GetStart() > older.End {
-			m.readOlder(id, state, transcript.Span{After: older.End, Before: chat.GetStart()})
+		if err == nil {
+			m.joinOlder(id, state)
 		}
 	})
+}
+
+// joinOlder reads what came between the older pages and the latest, which
+// may move on past them while either is read, so that they meet: after
+// each read of either that lands, and of a chat unchanged since, for a
+// read of the older that failed or was out meanwhile.
+func (m *model) joinOlder(id string, state *chatState) {
+	start := signal.Peek(state.result).Chat.GetStart()
+	if older := signal.Peek(state.older); older.End > 0 && start > older.End {
+		m.readOlder(id, state, transcript.Span{After: older.End, Before: start})
+	}
 }
 
 // patched is chat, a reply that may patch shown, made whole: the messages
@@ -416,9 +426,11 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 		if gen != state.olderGen {
 			return
 		}
+		if err != nil {
+			return
+		}
 		older := signal.Peek(state.older)
 		switch {
-		case err != nil:
 		case span.After == 0: // a page before the rest
 			if older.End == 0 {
 				older.End = span.Before
@@ -433,6 +445,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 		default: // more came between than one read holds: start over
 			clearOlderPages(state)
 		}
+		m.joinOlder(id, state)
 	})
 }
 
@@ -924,11 +937,15 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		// A read of the conversation brings every message anew: a turn is
 		// drawn again only when what it holds changed.
 		turn := ggui.Map(row, func(t chatTurnItem) chatTurnItem { return t }).WithEqual(deepEqual)
-		// Keep syntax results through updates to this keyed turn.
-		blocks := make(codeBlocks)
+		// An answer is drawn again only where it goes on: its page, and the
+		// syntax of its code, outlive the updates to this keyed turn.
+		info, _ := m.session(id)
+		host := sessionPageHostFor(m, id, info, "conversation.md")
+		host.code = make(codeBlocks)
+		answer := mdview.Stream(host, ggui.Map(turn, chatTurnItem.text))
 		w := ggui.View(turn, func(t chatTurnItem) ggui.Widget {
 			info, _ := m.session(id)
-			return chatTurnRow(m, id, info, state, t, blocks)
+			return chatTurnRow(m, id, info, state, t, answer)
 		})
 		if find == nil {
 			return w
@@ -1201,6 +1218,14 @@ type chatTurnItem struct {
 	Status        string      // live activity label (e.g. "Reading file…"), empty for default "Thinking…"
 }
 
+// text is what the turn's first message says.
+func (t chatTurnItem) text() string {
+	if len(t.Messages) == 0 {
+		return ""
+	}
+	return t.Messages[0].GetText()
+}
+
 // chatGap is the room between the feed's turns, and chatTurnEstimate how
 // tall one is taken to be until it is laid out. chatRetain is how many
 // turns out of sight stay built: a long conversation scrolled through
@@ -1213,8 +1238,8 @@ const (
 )
 
 // chatTurnRow draws a turn: the user's on the right, the agent's prose as
-// a page, a run of calls as a work log.
-func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatState, t chatTurnItem, blocks codeBlocks) ggui.Widget {
+// a page, answer, a run of calls as a work log.
+func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatState, t chatTurnItem, answer ggui.Widget) ggui.Widget {
 	if len(t.Messages) == 0 {
 		return widget.EmptyBox()
 	}
@@ -1234,7 +1259,7 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 				Branch:        t.Branch,
 			}
 		}
-		return chatTurn(m, id, info, t.Messages[0], rewind, blocks)
+		return chatTurn(m, id, info, t.Messages[0], rewind, answer)
 	}
 	log := activityLog(m, id, state, t)
 	if t.Excerpt != "" {
@@ -1339,8 +1364,9 @@ func (t turnRewind) branchUserTurnIndex() int {
 }
 
 // chatTurn is a message of the conversation; rewind is nil for one the
-// session cannot be rewound from.
-func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, rewind *turnRewind, blocks codeBlocks) ggui.Widget {
+// session cannot be rewound from, and answer is the page of one the agent
+// wrote.
+func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, rewind *turnRewind, answer ggui.Widget) ggui.Widget {
 	if msg.GetRole() == "handoff" {
 		return handoffDivider(msg)
 	}
@@ -1392,9 +1418,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		}
 		return turn
 	}
-	host := sessionPageHostFor(m, id, info, "conversation.md")
-	host.code = blocks
-	return messageActions(mdview.Column(host, msg.GetText()), copyButton(m, msg.GetText()), widget.AlignStart)
+	return messageActions(answer, copyButton(m, msg.GetText()), widget.AlignStart)
 }
 
 type promptSegment struct {

@@ -46,33 +46,31 @@ func TestAgentInfosIncludesShell(t *testing.T) {
 }
 
 func TestParseGitStatusAndUnifiedDiff(t *testing.T) {
-	rawStatus := `ROOT=/repo
-===STATUS===
-# branch.oid 123456
-# branch.head main
-# branch.upstream origin/main
-# branch.ab +2 -1
-1 .M N... 100644 100644 100644 aaa bbb src/app.go
-? newfile.txt
-2 R. N... 100644 100644 100644 aaa bbb R100 dst.go	src.go
-===NUMSTAT===
-10	3	src/app.go
--	-	img.png
-===BRANCHES===
-main
-feat/ssh
-===REMOTES===
-origin/HEAD
-origin/main
-===STASH===
-stash@{0}	1700000000	WIP on main
-`
+	rawStatus := strings.Join([]string{"ROOT=/repo", "===STATUS===",
+		"# branch.oid 123456",
+		"# branch.head main",
+		"# branch.upstream origin/main",
+		"# branch.ab +2 -1",
+		"1 .M N... 100644 100644 100644 aaa bbb src/app.go",
+		"? newfile.txt",
+		"2 R. N... 100644 100644 100644 aaa bbb R100 dst.go", "src.go",
+		"", "===NUMSTAT===",
+		"10\t3\tsrc/app.go",
+		"-\t-\timg.png",
+		"4\t0\t", "src.go", "dst.go",
+		"", "===BRANCHES===", "main\nfeat/ssh\n",
+		"===REMOTES===", "origin/HEAD\norigin/main\n",
+		"===STASH===", "stash@{0}\t1700000000\tWIP on main\n",
+	}, "\x00")
 	ch := ParseGitStatusOutput(rawStatus)
 	if ch.GetRoot() != "/repo" || ch.GetBranch() != "main" || ch.GetUpstream() != "origin/main" || ch.GetAhead() != 2 || ch.GetBehind() != 1 {
 		t.Fatalf("unexpected header: %+v", ch)
 	}
 	if len(ch.GetFiles()) != 3 {
 		t.Fatalf("files len = %d, want 3", len(ch.GetFiles()))
+	}
+	if f := ch.GetFiles()[0]; f.GetPath() != "dst.go" || f.GetFrom() != "src.go" || f.GetAdded() != 4 {
+		t.Fatalf("the renamed file is %v", f)
 	}
 	if len(ch.GetBranches()) != 2 || len(ch.GetRemoteBranches()) != 1 || len(ch.GetStashes()) != 1 {
 		t.Fatalf("branches=%v remotes=%v stashes=%v", ch.GetBranches(), ch.GetRemoteBranches(), ch.GetStashes())

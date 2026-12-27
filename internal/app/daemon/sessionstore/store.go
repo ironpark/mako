@@ -1094,6 +1094,11 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	}
 	for id, upd := range tx.updatedRuns {
 		if s.runs[id] == upd.run && upd.run != nil {
+			if upd.persist.Phase != PhaseStarting {
+				upd.run.restarting = false
+			} else if upd.run.persist.Phase == PhaseLive {
+				upd.run.restarting = true
+			}
 			upd.run.persist = upd.persist.Clone()
 			if upd.commitLive {
 				upd.run.sess = upd.sess

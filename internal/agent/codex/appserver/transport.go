@@ -31,8 +31,10 @@ type transport interface {
 	close() error
 }
 
-// wsMaxFrameBytes matches the server's
-// x-codex-websocket-max-unfragmented-message-bytes (16 MiB).
+// wsMaxFrameBytes bounds one message, however many WebSocket fragments it
+// comes in; a longer one ends the connection. The server's 16 MiB
+// x-codex-websocket-max-unfragmented-message-bytes is only where it starts to
+// fragment, so what can grow without end must be asked for in pages.
 const wsMaxFrameBytes = 16 << 20
 
 // stdioMaxFrameBytes bounds one NDJSON line from `codex app-server --stdio`.

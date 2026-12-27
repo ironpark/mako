@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -33,6 +34,10 @@ const (
 	acpMaxPromptResourceBytes = 256 << 10
 	acpMaxPromptTotalBytes    = 16 << 20
 )
+
+// A prompt with all the attachments it may have, in base64, fits a message to
+// the core with room for its text; this does not compile when it does not.
+const _ = uint(corewire.MaxRPCLine - (acpMaxPromptTotalBytes+2)/3*4 - (4 << 20))
 
 type acpPromptAttachment struct {
 	path     string

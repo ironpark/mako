@@ -52,20 +52,75 @@ type pluginConfigSync struct {
 	digest []byte
 	clock  *crdt.Clock
 	base   pluginLocalBaseline
+	wake   chan struct{} // the state is to be applied: see applyWanted
+}
+
+// pluginApplyRetry is how long after a first failure the state is applied
+// again; each further one doubles it, to pluginApplyRetryMax. After
+// pluginApplyRetries of them it waits for the state to change, or for the
+// daemon to start again: about three hours, for a registry out of reach.
+var pluginApplyRetry = 15 * time.Second
+
+const (
+	pluginApplyRetryMax = 30 * time.Minute
+	pluginApplyRetries  = 12
+)
+
+// applyWanted has the state applied to this node: it changed, or it may
+// not have been applied before the daemon last stopped.
+func (p *pluginConfigSync) applyWanted() {
+	select {
+	case p.wake <- struct{}{}:
+	default: // it is to be already
+	}
+}
+
+// applyWhenWanted runs apply each time wake says so, until ctx ends. An
+// apply that fails is run again after a while, and longer each time, unless
+// wake comes first: what is wanted has changed then, and starts anew.
+func applyWhenWanted(ctx context.Context, wake <-chan struct{}, apply func(context.Context) error) {
+	retry := time.NewTimer(0)
+	retry.Stop()
+	defer retry.Stop()
+	failed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			failed = 0
+		case <-retry.C:
+		}
+		retry.Stop()
+		if apply(ctx) == nil || failed == pluginApplyRetries {
+			continue
+		}
+		retry.Reset(min(pluginApplyRetry<<failed, pluginApplyRetryMax))
+		failed++
+	}
 }
 
 // load reads the state kept in dir, for the node nodeID. Whether the clock
-// times its stamps is the state's to say (syncstate.AnchoredPluginConfig).
-func (p *pluginConfigSync) load(dir, nodeID string) {
-	p.mu.Lock()
-	p.dir = dir
-	p.path = filepath.Join(dir, "plugin-config-sync.pb")
+// times its stamps is the state's to say (syncstate.AnchoredPluginConfig). A
+// file that cannot be read is an error, and a damaged one is moved aside, to
+// the path returned (loadKept).
+func (p *pluginConfigSync) load(dir, nodeID string) (aside string, err error) {
+	path := filepath.Join(dir, "plugin-config-sync.pb")
 	st := &protocol.PluginConfigSyncState{}
-	if data, err := os.ReadFile(p.path); err == nil {
-		if proto.Unmarshal(data, st) != nil {
-			st = &protocol.PluginConfigSyncState{}
+	aside, err = loadKept(path, func(data []byte) error {
+		kept := &protocol.PluginConfigSyncState{}
+		if err := proto.Unmarshal(data, kept); err != nil {
+			return err
 		}
+		st = kept
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
+	p.mu.Lock()
+	p.dir, p.path = dir, path
+	p.wake = make(chan struct{}, 1)
 	now := physNow()
 	p.state, p.clock = st, nil
 	p.ensureLocked(nodeID, now)
@@ -77,6 +132,7 @@ func (p *pluginConfigSync) load(dir, nodeID string) {
 	if changed {
 		p.save()
 	}
+	return aside, nil
 }
 
 // ensureLocked makes sure there is a state, and a clock for node that
@@ -258,6 +314,11 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	// 3. Store-installed plugins
 	for id, in := range storeSnap.Installs {
 		cur := st.GetInstalls()[id]
+		if !p.base.ready && cur.GetInstalled() && cur.GetKey() == in.Key && plugin.CompareVersions(in.Version, cur.GetVersion()) < 0 {
+			// No one takes a plugin back to an older version: a newer one
+			// was wanted here, and the daemon stopped before it had it.
+			continue
+		}
 		if cur != nil && p.base.ready {
 			if prev, hadPrev := p.base.installs[id]; hadPrev && prev.Registry == in.Registry && prev.Key == in.Key && prev.Version == in.Version {
 				continue
@@ -369,77 +430,70 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 }
 
 // applyPluginConfigSync reconciles local registries, store installs, disabled
-// flags, and non-secret settings to match the merged CRDT state.
-func (d *Daemon) applyPluginConfigSync(ctx context.Context) {
+// flags, and non-secret settings to match the merged CRDT state. What fails
+// is left for the next time, the rest applied, and the errors returned.
+func (d *Daemon) applyPluginConfigSync(ctx context.Context) error {
 	if d.plugins == nil || d.store == nil || !d.syncsPlugins() {
-		return
+		return nil
 	}
+	// What the user changed here since is wanted too, and not to be undone.
+	d.captureLocalPluginConfig()
 	p := &d.pluginConfigSync
 	p.applyMu.Lock()
 	defer p.applyMu.Unlock()
 
 	st, _ := p.snapshot()
 	if syncstate.EmptyPluginConfig(st) {
-		return
+		return nil
 	}
 
 	anyChanged := false
+	var failed []error
+	step := func(changed bool, err error, what, id string) {
+		anyChanged = anyChanged || changed
+		if err != nil && ctx.Err() == nil {
+			d.log.Warn(what, "plugin", id, "err", err)
+			failed = append(failed, err)
+		}
+	}
 
 	// 1. Reconcile registries first so installs can resolve custom registries.
 	desiredRegs := syncstate.LiveRegistries(st)
 	noDefault := st.GetNoDefaultRegistry().GetValue()
-	if d.store.ApplySyncedRegistries(ctx, desiredRegs, noDefault) {
+	regCtx, cancel := context.WithTimeout(ctx, searchWithin)
+	if d.store.ApplySyncedRegistries(regCtx, desiredRegs, noDefault) {
 		anyChanged = true
 	}
+	cancel()
 
-	// 2. Reconcile store-installed plugins (sorted for determinism).
-	installIDs := slices.Sorted(maps.Keys(st.GetInstalls()))
-	for _, id := range installIDs {
+	// 2. Reconcile store-installed plugins (sorted for determinism), each in
+	// a time of its own, so that one that stalls keeps no other out.
+	for _, id := range slices.Sorted(maps.Keys(st.GetInstalls())) {
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		entry := st.Installs[id]
-		if entry.GetInstalled() {
-			changed, err := d.store.EnsureSyncedInstall(ctx, id, entry.GetRegistry(), entry.GetKey(), entry.GetVersion())
-			if err != nil {
-				d.log.Warn("synced plugin install failed", "plugin", id, "registry", entry.GetRegistry(), "err", err)
-			} else if changed {
-				anyChanged = true
-			}
-		} else {
+		if !entry.GetInstalled() {
 			changed, err := d.store.RemoveSyncedInstall(id)
-			if err != nil {
-				d.log.Warn("synced plugin removal failed", "plugin", id, "err", err)
-			} else if changed {
-				anyChanged = true
-			}
+			step(changed, err, "synced plugin removal failed", id)
+			continue
 		}
+		installCtx, cancel := context.WithTimeout(ctx, installWithin)
+		changed, err := d.store.EnsureSyncedInstall(installCtx, id, entry.GetRegistry(), entry.GetKey(), entry.GetVersion())
+		cancel()
+		step(changed, err, "synced plugin install failed", id)
 	}
 
 	// 3. Reconcile disabled states (never touches grants/permissions).
-	if ctx.Err() != nil {
-		return
-	}
 	for _, id := range slices.Sorted(maps.Keys(st.GetDisabled())) {
-		if ctx.Err() != nil {
-			return
-		}
-		off := st.Disabled[id].GetValue()
-		changed, err := d.plugins.ApplySyncedDisabled(id, off)
-		if err != nil {
-			d.log.Warn("synced plugin disabled state failed", "plugin", id, "err", err)
-		} else if changed {
-			anyChanged = true
-		}
+		changed, err := d.plugins.ApplySyncedDisabled(id, st.Disabled[id].GetValue())
+		step(changed, err, "synced plugin disabled state failed", id)
 	}
 
 	// 4. Reconcile non-secret settings for loaded plugins.
-	if ctx.Err() != nil {
-		return
-	}
-	if d.applySyncedPluginSettings(st) {
-		anyChanged = true
-	}
+	changed, err := d.applySyncedPluginSettings(st)
+	anyChanged = anyChanged || changed
+	failed = append(failed, err)
 
 	// Refresh local baseline only for keys reconciled from st so concurrent
 	// unrelated local edits are never swallowed.
@@ -449,11 +503,12 @@ func (d *Daemon) applyPluginConfigSync(ctx context.Context) {
 		d.changes.firePlugins()
 		d.pokeStatus()
 	}
+	return errors.Join(failed...)
 }
 
-func (d *Daemon) applySyncedPluginSettings(st *protocol.PluginConfigSyncState) bool {
+func (d *Daemon) applySyncedPluginSettings(st *protocol.PluginConfigSyncState) (changed bool, err error) {
 	if d.plugins == nil || st == nil || len(st.GetSettings()) == 0 {
-		return false
+		return false, nil
 	}
 	byPlugin := map[string][]plugin.SyncedSettingUpdate{}
 	for k, reg := range st.GetSettings() {
@@ -468,13 +523,16 @@ func (d *Daemon) applySyncedPluginSettings(st *protocol.PluginConfigSyncState) b
 			Deleted:  reg.GetDeleted(),
 		})
 	}
-	changed := false
+	var failed []error
 	for _, pid := range slices.Sorted(maps.Keys(byPlugin)) {
-		if d.plugins.ApplySyncedSettings(pid, byPlugin[pid]) {
-			changed = true
+		did, err := d.plugins.ApplySyncedSettings(pid, byPlugin[pid])
+		if err != nil {
+			d.log.Warn("synced plugin settings failed", "plugin", pid, "err", err)
+			failed = append(failed, err)
 		}
+		changed = changed || did
 	}
-	return changed
+	return changed, errors.Join(failed...)
 }
 
 // applyPendingPluginSettings applies any synced non-secret settings to plugins
@@ -492,7 +550,7 @@ func (d *Daemon) applyPendingPluginSettings() {
 	if syncstate.EmptyPluginConfig(st) {
 		return
 	}
-	if d.applySyncedPluginSettings(st) {
+	if changed, _ := d.applySyncedPluginSettings(st); changed {
 		d.refreshPluginLocalBaseline(st)
 		d.changes.firePlugins()
 	}
@@ -655,9 +713,7 @@ func (d *Daemon) syncPluginConfigOnce(nodeID string) bool {
 		return false
 	}
 	if _, changed := d.pluginConfigSync.merge(d.config().NodeID, remoteState); changed {
-		applyCtx, applyCancel := context.WithTimeout(d.ctx, 2*time.Minute)
-		defer applyCancel()
-		d.applyPluginConfigSync(applyCtx)
+		d.pluginConfigSync.applyWanted()
 	}
 	return true
 }
@@ -672,12 +728,8 @@ func (d *Daemon) handleSyncPluginConfig(ctx context.Context, stream *transport.S
 	}
 	d.captureLocalPluginConfig()
 	merged, changed := d.pluginConfigSync.merge(d.config().NodeID, req.GetState())
-	if changed && d.ctx.Err() == nil {
-		d.configSyncWG.Go(func() {
-			ctx, cancel := context.WithTimeout(d.ctx, 2*time.Minute)
-			defer cancel()
-			d.applyPluginConfigSync(ctx)
-		})
+	if changed {
+		d.pluginConfigSync.applyWanted()
 	}
 	return stream.Send(protocol.TypePluginConfigSyncState, env.GetId(), merged)
 }

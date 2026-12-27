@@ -2397,7 +2397,7 @@ func TestSSHAgentProxyFrameCapConnLimitAndSequentialRequests(t *testing.T) {
 	t.Cleanup(cancel)
 	filtered := newFilteredSSHAgent(proxySock, func() string { return upstreamSock })
 	srv := newSSHAgentProxy(filtered, 2, 5*time.Second, maxSSHAgentFrameSize)
-	go srv.serve(ctx, proxyLn)
+	go srv.serve(ctx, proxyLn, slog.New(slog.DiscardHandler))
 
 	// 1. Multiple sequential requests on a single persistent connection succeed!
 	conn, err := net.Dial("unix", proxySock)

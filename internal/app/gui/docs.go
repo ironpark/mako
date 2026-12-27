@@ -89,7 +89,6 @@ type document struct {
 	// preview shows a Markdown file rendered rather than its source.
 	preview  *ggui.StateValue[bool]
 	mdFind   *mdview.Finder
-	images   map[string]*ggui.StateValue[mdview.Image] // what its preview shows, by path
 	diagrams map[int]*ggui.StateValue[mdview.DiagramView]
 	folds    map[int]*ggui.StateValue[bool] // whether its preview's details are open, in order
 	line     int                            // the line to put the caret on once read, 0 for none
@@ -761,10 +760,10 @@ func (m *model) docLine(id string) int {
 
 // docColors is what colours a file's text: its language's highlighting,
 // found again when the extensions installed change.
-func (m *model) docColors(id string) func(string, skin.Palette) []styleSpan {
+func (m *model) docColors(id string) func(string, int, int, skin.Palette) []styleSpan {
 	var ds *docSyntax
 	gen := -1
-	return func(text string, pal skin.Palette) []styleSpan {
+	return func(text string, from, to int, pal skin.Palette) []styleSpan {
 		if gen != m.ext.langGen {
 			gen = m.ext.langGen
 			d, _ := m.doc(id)
@@ -779,6 +778,6 @@ func (m *model) docColors(id string) func(string, skin.Palette) []styleSpan {
 		if ds == nil {
 			return nil
 		}
-		return ds.colors(text, pal)
+		return ds.colorsIn(text, from, to, pal)
 	}
 }

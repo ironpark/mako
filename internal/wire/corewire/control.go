@@ -41,6 +41,7 @@ func DialAndAuth(ctx context.Context, addr, token, sessionID, runID string) (net
 		SessionID:    sessionID,
 		RunID:        runID,
 		DaemonPID:    os.Getpid(),
+		LongMessages: true,
 	}
 	if err := WriteJSONFrame(conn, FrameAuth, auth); err != nil {
 		stopped := stopCancel()

@@ -878,6 +878,13 @@ Code. It is off by default. See [AHP endpoint](ahp.md) and
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
 
+**A machine shown with "(different key)".** Mako keeps which key each machine
+had in `known_nodes.json`. A machine that comes with another key is shown
+apart, under its own ID, and gets nothing sent to the one you know. If you
+set the machine up anew, let its new key in, or join it again with a new
+pairing code, and it takes its old place. If you did not, some other host
+goes by its name: do not let it in.
+
 **Automatic session naming (`auto_name_sessions`).** Set
 `"auto_name_sessions": true` in `config.json` (or pass `mako run -auto-name`
 for a single session) to opt in to automatic session naming. When enabled and a
@@ -1555,7 +1562,7 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 - `await mako.git.diff(opts?)` — returns diff text (`{ staged, base, paths, maxBytes }`, default cap 128 KiB).
 - `await mako.git.log(opts?)` — returns commits `[{ hash, shortHash, author, date, subject }]` (`{ limit, base, path }`, default 10, max 100).
 - `await mako.fs.read(path, opts?)` — reads a regular file inside the project root sandbox (default cap 256 KiB; symlinks escaping the repo and special files are blocked).
-- `await mako.fs.glob(pattern)` — lists sorted regular files inside the project root matching a glob including `**` (max 500 results).
+- `await mako.fs.glob(pattern)` — lists sorted regular files inside the project root matching a glob including `**` (max 500 results; throws rather than look through more than 500 000 files and folders).
 - `await mako.fs.grep(patternOrOpts, opts?)` — fast cached code search across the project root powered by `ggrep` (with persistent mmap trigram index; accepts `(pattern, opts?)` or `{ pattern, paths, types, typesNot, globs, fixedStrings, ignoreCase, caseSensitive, wordRegexp, hidden, noIgnore, context, before, after, maxMatches, maxPerFile, filesOnly }`, returns `{ matches, files, count, truncated, cached }`; `.git` and paths outside the project root are blocked).
 - `await mako.session.info()` — returns `{ sessionId, nodeId, agent, profile, model, project, branch }`.
 - `await mako.session.recent(limit?)` — returns recent turns `[{ role, text }]` (default 6, max 30).
@@ -1565,7 +1572,7 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 
 #### Sandbox, Dry-Run, and Trust
 
-Scripts execute in a sandboxed QuickJS runtime (5s CPU budget, 64 MiB heap, 5m
+Scripts execute in a sandboxed QuickJS runtime (10s CPU budget, 128 MiB heap, 5m
 wall timeout for host calls). Plain meta prompts (text and bare argument/built-in
 placeholders only) run in pure Go without QuickJS and need no trust approval.
 Project-scoped meta prompts containing scripts, expressions, control flow, or
@@ -1838,4 +1845,6 @@ Every file destination (local or remote) is written in chunks to a sibling
 `.mako-cp-*.tmp` file in the destination directory and atomically renamed into
 place only after the full byte count is verified; on any mid-transfer failure,
 the temporary file is removed and any pre-existing destination file remains
-untouched.
+untouched. With `-r`, an entry whose name the destination cannot hold, such as
+`10:15.log` on Windows, is named on stderr and left out; the rest is copied,
+and the command exits with an error.

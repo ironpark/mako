@@ -1,12 +1,14 @@
 package gui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -51,8 +53,68 @@ func TestStreamingMarkdownKeepsCodeColors(t *testing.T) {
 	}
 	wait()
 	p.Frame()
-	if second.painted.src != second.painted.text {
+	if second.painted.from.src != second.painted.text {
 		t.Fatal("updated highlights did not reach the rebuilt block")
+	}
+}
+
+// streamedAnswer is a feed of one answer, the text of which say sets.
+func streamedAnswer(t testing.TB) (p *ggui.Probe, say func(text string)) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(m.shutdown)
+	m.post = func(func()) {}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude"}})
+	turns := ggui.State([]chatTurnItem(nil))
+	say = func(text string) {
+		signal.Set(turns, chatTurns([]*protocol.ChatMessage{{Role: "assistant", Text: text, Id: "a"}}, nil))
+	}
+	p = ggui.ProbeBuilder(func() ggui.Widget {
+		_, feed := chatFeed(m, "s", m.chatState("s"), turns, widget.EmptyBox(), nil, nil)
+		return feed
+	}, ggui.Sz(800, 900))
+	t.Cleanup(p.Close)
+	return p, say
+}
+
+// An answer still being written leaves what is above its end alone: a fold
+// the reader opened there stays open.
+func TestAStreamedAnswerKeepsAFoldOpen(t *testing.T) {
+	p, say := streamedAnswer(t)
+	const src = "<details>\n<summary>More</summary>\n\nTucked away.\n\n</details>\n\nThen"
+	say(src)
+	p.Frame()
+	fold, ok := p.Find("More")
+	if !ok {
+		t.Fatalf("no fold:\n%s", p.Semantics())
+	}
+	p.Click(fold.Center())
+	p.Settle(time.Second)
+	for i := range 5 {
+		say(src + strings.Repeat(" and then", i+1))
+		p.Frame()
+		if page := p.Semantics().String(); !strings.Contains(page, "Tucked away.") || strings.Count(page, "and then") == 0 {
+			t.Fatalf("the fold closed, or the answer did not go on:\n%s", page)
+		}
+	}
+}
+
+func BenchmarkStreamedAnswer(b *testing.B) {
+	for _, size := range []int{2 << 10, 8 << 10, 32 << 10, 128 << 10} {
+		b.Run(fmt.Sprint(size>>10, "KB"), func(b *testing.B) {
+			var text strings.Builder
+			for i := 0; text.Len() < size; i++ {
+				fmt.Fprintf(&text, "## Part %d\n\nSome **bold** text with `code` and a [link](https://example.com/%d), long enough to wrap over a line or two of the page as prose does.\n\n- one\n- two with *emphasis*\n\n```go\nfunc f%d() int { return %d }\n```\n\n", i, i, i, i)
+			}
+			p, say := streamedAnswer(b)
+			say(text.String())
+			p.Frame()
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				say(text.String() + strings.Repeat("word ", i%20+1))
+				p.Frame()
+			}
+		})
 	}
 }
 

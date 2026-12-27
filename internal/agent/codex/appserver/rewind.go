@@ -79,11 +79,14 @@ func (c *AppServerClient) RewindThread(ctx context.Context, opts RewindThreadOpt
 }
 
 func (c *AppServerClient) rewindThread(ctx context.Context, opts RewindThreadOptions) (RewindThreadResult, error) {
-	readRes, err := c.ThreadRead(ctx, opts.ThreadID, true)
+	readRes, err := c.ThreadRead(ctx, opts.ThreadID, false)
 	if err != nil {
 		return RewindThreadResult{}, fmt.Errorf("codex rewind: thread/read: %w", err)
 	}
-	turns := readRes.Thread.Turns
+	turns, err := c.ThreadTurns(ctx, opts.ThreadID)
+	if err != nil {
+		return RewindThreadResult{}, fmt.Errorf("codex rewind: list turns: %w", err)
+	}
 	if opts.UserTurnIndex >= len(turns) {
 		return RewindThreadResult{}, fmt.Errorf("codex rewind: turn index %d out of range (%d turns)", opts.UserTurnIndex, len(turns))
 	}

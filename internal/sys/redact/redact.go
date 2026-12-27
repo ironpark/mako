@@ -592,6 +592,31 @@ func (r *Redactor) snapshot() (secretRepls, anonRepls []replacement, known map[s
 	return s, a, k, o
 }
 
+// tokenPrefixes are the API tokens that say what they are, each with its
+// issuer's shape of what follows, so that a word of the same start is left.
+var tokenPrefixes = []string{
+	`sk-[A-Za-z0-9_-]{12,}`,                    // OpenAI, Anthropic, OpenRouter
+	`(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}`, // Stripe
+	`whsec_[A-Za-z0-9+/=]{20,}`,                // Stripe and Svix webhooks
+	`gh[pousr]_[A-Za-z0-9]{16,}`,               // GitHub
+	`github_pat_[A-Za-z0-9_]{16,}`,
+	`gl(?:pat|dt|rt|ptt|cbt|soat|ft)-[A-Za-z0-9_=.-]{12,}`, // GitLab
+	`xox[abcdeprs]-[A-Za-z0-9-]{10,}`,                      // Slack
+	`xapp-[A-Za-z0-9-]{10,}`,
+	`AIza[0-9A-Za-z_-]{20,}`,                                           // Google
+	`GOCSPX-[A-Za-z0-9_-]{20,}`,                                        // Google OAuth clients
+	`ya29\.[A-Za-z0-9_-]{20,}`,                                         // Google OAuth access
+	`(?:AKIA|ASIA)[0-9A-Z]{16}`,                                        // AWS, lasting and temporary
+	`npm_[A-Za-z0-9]{36,}`,                                             // npm
+	`pypi-[A-Za-z0-9_-]{32,}`,                                          // PyPI
+	`hf_[A-Za-z0-9]{30,}`,                                              // Hugging Face
+	`gsk_[A-Za-z0-9]{32,}`,                                             // Groq
+	`xai-[A-Za-z0-9]{32,}`,                                             // xAI
+	`dckr_pat_[A-Za-z0-9_-]{20,}`,                                      // Docker Hub
+	`tskey-[a-z]+-[A-Za-z0-9-]{12,}`,                                   // Tailscale
+	`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`, // JWT
+}
+
 // Regular expressions compiled once at init for secret pattern detection.
 var (
 	// Closed PEM / OpenSSH / PGP private key blocks (multi-line).
@@ -607,10 +632,13 @@ var (
 	// Unclosed/truncated PEM private key header (e.g. cut off at end of log tail).
 	rePEMUnclosed = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 _-]*PRIVATE KEY[A-Z0-9 _-]*-----.*$`)
 
-	// URL userinfo credentials: scheme://user:pass@host
-	reURLUserInfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@"'` + "`" + `\\]+:[^/\s@"'` + "`" + `\\]+)@`)
+	// URL userinfo: scheme://user:pass@host, scheme://:pass@host, scheme://token@host
+	reURLUserInfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*)://([^/\s"'` + "`" + `\\]*:[^/\s"'` + "`" + `\\]*|[^/\s:@?#"'` + "`" + `\\]+)@`)
 	// URL query parameters: ?api_key=SECRET&token=SECRET
 	reURLQueryParam = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]+)=(\[REDACTED\]|[^&#\s"'` + "`" + `<>\)\]]*)`)
+
+	// A list of names and values as Go prints it: [API_KEY SECRET HOME /root]
+	reEnvPairs = regexp.MustCompile(`\[([A-Z][A-Z0-9_]*[ \t][^\[\]\r\n]*)\]`)
 
 	// Go http.Header / map formatted bracketed headers: Authorization:[Bearer SECRET], X-Api-Key:[SECRET]
 	reBracketedHeader = regexp.MustCompile(`(?i)\b([A-Za-z0-9_-]+)(\s*:\s*\[)([^\]]*)(\])`)
@@ -621,27 +649,8 @@ var (
 	// Standalone Bearer tokens: "Bearer <token>"
 	reBearerToken = regexp.MustCompile(`(?i)\b(bearer)\s+([A-Za-z0-9._~+/=-]{6,})`)
 
-	// Common API token prefixes:
-	// - OpenAI / Anthropic / OpenRouter: sk-...
-	// - GitHub PAT & OAuth: ghp_, gho_, ghu_, ghs_, ghr_, github_pat_
-	// - Slack: xoxb-, xoxp-, xoxa-, xoxr-, xapp-
-	// - Google API keys: AIza...
-	// - GitLab PAT: glpat-...
-	// - AWS Access Key ID: AKIA...
-	// - JWT 3-part tokens: eyJ...
-	reTokenPrefixes = regexp.MustCompile(
-		`\b(?:` +
-			`sk-[A-Za-z0-9_-]{12,}` +
-			`|gh[pousr]_[A-Za-z0-9]{16,}` +
-			`|github_pat_[A-Za-z0-9_]{16,}` +
-			`|xox[bpar]-[A-Za-z0-9-]{10,}` +
-			`|xapp-[A-Za-z0-9-]{10,}` +
-			`|AIza[0-9A-Za-z_-]{20,}` +
-			`|glpat-[A-Za-z0-9_=-]{12,}` +
-			`|AKIA[0-9A-Z]{16}` +
-			`|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}` +
-			`)`,
-	)
+	// API tokens known by their prefix (tokenPrefixes).
+	reTokenPrefixes = regexp.MustCompile(`\b(?:` + strings.Join(tokenPrefixes, "|") + `)`)
 
 	// External secret references (op://... and keychain://...).
 	reSecretRefs = regexp.MustCompile(`\b(op|keychain)://[^\s"'` + "`" + `,;}\]\)]+`)
@@ -909,6 +918,10 @@ func IsSensitiveKey(key string) bool {
 	if sensitiveLeafWords[last] {
 		return true
 	}
+	// DB_PASS is a password; pass alone is a verdict of a test.
+	if len(words) >= 2 && last == "pass" {
+		return true
+	}
 	// Any compound identifier containing "secret", "password", "passwd", or
 	// "passphrase" as a distinct word (e.g. AWS_SECRET_ACCESS_KEY, DB_PASSWORD_1)
 	// that did not match a non-sensitive metadata suffix above is sensitive.
@@ -1028,7 +1041,7 @@ func (r *Redactor) redactSecretsOnly(key string) string {
 		}
 	}
 	if strings.Contains(s, "://") {
-		s = reURLUserInfo.ReplaceAllString(s, "${1}"+Placeholder+"@")
+		s = redactURLUserInfo(s)
 		s = reSecretRefs.ReplaceAllString(s, "${1}://"+Placeholder)
 	}
 	s = reTokenPrefixes.ReplaceAllString(s, Placeholder)
@@ -1062,11 +1075,14 @@ func (r *Redactor) redactStringDepth(s string, depth int, secretRepls, anonRepls
 
 	// 3. URL userinfo, URL query parameters, secretrefs, bracketed/plain HTTP headers, and token prefixes.
 	if strings.Contains(s, "://") {
-		s = reURLUserInfo.ReplaceAllString(s, "${1}"+Placeholder+"@")
+		s = redactURLUserInfo(s)
 		s = reSecretRefs.ReplaceAllString(s, "${1}://"+Placeholder)
 	}
 	if strings.Contains(s, "?") || strings.Contains(s, "&") {
 		s = redactURLQueryParams(s)
+	}
+	if strings.Contains(s, "[") {
+		s = redactEnvPairs(s)
 	}
 	if strings.Contains(s, ":[") || strings.Contains(s, ": [") {
 		s = reBracketedHeader.ReplaceAllStringFunc(s, func(m string) string {
@@ -1075,7 +1091,7 @@ func (r *Redactor) redactStringDepth(s string, depth int, secretRepls, anonRepls
 				return m
 			}
 			inner := strings.TrimSpace(sub[3])
-			if inner == "" || inner == Placeholder {
+			if inner == "" || "["+inner+"]" == Placeholder {
 				return m
 			}
 			return sub[1] + sub[2] + Placeholder + sub[4]
@@ -1143,6 +1159,57 @@ func (r *Redactor) redactStringDepth(s string, depth int, secretRepls, anonRepls
 	return s
 }
 
+// redactURLUserInfo redacts what a URL gives before its host: a user with a
+// password, a password alone, or a token. A user alone is an account's name to
+// a scheme of SSH, and is kept.
+func redactURLUserInfo(s string) string {
+	return reURLUserInfo.ReplaceAllStringFunc(s, func(m string) string {
+		scheme, userinfo, _ := strings.Cut(m, "://")
+		if !strings.Contains(userinfo, ":") {
+			switch strings.ToLower(scheme) {
+			case "ssh", "git+ssh", "ssh+git", "svn+ssh", "sftp":
+				return m
+			}
+		}
+		return scheme + "://" + Placeholder + "@"
+	})
+}
+
+// redactEnvPairs redacts the secrets of a printed list of environment
+// variables' names and values. Only a list that is all pairs is one, so that
+// [API_KEY is missing] stays.
+func redactEnvPairs(s string) string {
+	return reEnvPairs.ReplaceAllStringFunc(s, func(m string) string {
+		fields := strings.Fields(m[1 : len(m)-1])
+		if len(fields)%2 != 0 {
+			return m
+		}
+		found := false
+		for i := 0; i < len(fields); i += 2 {
+			if !isEnvName(fields[i]) {
+				return m
+			}
+			if IsSensitiveKey(fields[i]) {
+				fields[i+1], found = Placeholder, true
+			}
+		}
+		if !found {
+			return m
+		}
+		return "[" + strings.Join(fields, " ") + "]"
+	})
+}
+
+// isEnvName reports whether s is spelled as an environment variable's name.
+func isEnvName(s string) bool {
+	for i := range len(s) {
+		if c := s[i]; !(c >= 'A' && c <= 'Z' || c == '_' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
 func redactURLQueryParams(s string) string {
 	return reURLQueryParam.ReplaceAllStringFunc(s, func(m string) string {
 		sub := reURLQueryParam.FindStringSubmatch(m)
@@ -1190,13 +1257,14 @@ func (r *Redactor) redactNestedPayload(inner string, depth int, secretRepls, ano
 
 func (r *Redactor) redactLines(s string, depth int, secretRepls, anonRepls []replacement, known map[string]string, opts Options) string {
 	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
 	inTOMLEnv := false
 	inYAMLEnv := false
 	yamlEnvIndent := 0
 
-	for i, rawLine := range lines {
+	for i := 0; i < len(lines); i++ {
 		cr := ""
-		line := rawLine
+		line := lines[i]
 		if strings.HasSuffix(line, "\r") {
 			cr = "\r"
 			line = line[:len(line)-1]
@@ -1210,41 +1278,46 @@ func (r *Redactor) redactLines(s string, depth int, secretRepls, anonRepls []rep
 			if opts.Anonymize {
 				line = applyAnonymizeText(line, anonRepls, opts.Salt)
 			}
-			lines[i] = line + cr
+			out = append(out, line+cr)
 			continue
 		}
 
-		// Track YAML indented env: blocks.
-		if inYAMLEnv {
-			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-				indent := leadingIndentWidth(line)
-				if indent <= yamlEnvIndent {
-					inYAMLEnv = false
-				} else {
-					lines[i] = redactEnvBlockAssignment(line) + cr
-					continue
-				}
-			}
+		// Track YAML indented env: blocks, whose list's items may stand at the
+		// column of env itself.
+		content := trimmed != "" && !strings.HasPrefix(trimmed, "#")
+		if inYAMLEnv && content {
+			indent := leadingIndentWidth(line)
+			inYAMLEnv = indent > yamlEnvIndent || indent == yamlEnvIndent && isListItem(trimmed)
+		}
+
+		// A secret that goes on over the lines that follow is taken whole.
+		if red, n := redactValueLines(lines, i, inYAMLEnv || inTOMLEnv); n > 0 {
+			out = append(out, red+cr)
+			i += n - 1
+			continue
+		}
+
+		if inYAMLEnv && content {
+			out = append(out, redactEnvBlockAssignment(line)+cr)
+			continue
 		}
 		if m := reYAMLMapHeader.FindStringSubmatch(line); len(m) == 3 {
 			if isEnvMapKey(m[2]) {
 				inYAMLEnv = true
 				yamlEnvIndent = leadingIndentWidth(m[1])
+				out = append(out, line+cr)
 				continue
 			}
 		}
 
-		if inTOMLEnv {
-			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-				lines[i] = redactEnvBlockAssignment(line) + cr
-				continue
-			}
+		if inTOMLEnv && content {
+			out = append(out, redactEnvBlockAssignment(line)+cr)
+			continue
 		}
 
-		line = r.redactSingleLineKV(line, depth, secretRepls, anonRepls, known, opts)
-		lines[i] = line + cr
+		out = append(out, r.redactSingleLineKV(line, depth, secretRepls, anonRepls, known, opts)+cr)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(out, "\n")
 }
 
 func leadingIndentWidth(s string) int {
@@ -1490,7 +1563,8 @@ func (r *Redactor) redactSingleLineKV(line string, depth int, secretRepls, anonR
 				return tok
 			}
 			v := sub[3]
-			if v == "" || v == Placeholder || strings.HasPrefix(v, Placeholder) || v == "true" || v == "false" || v == "null" || v == "{}" || v == "[]" {
+			if v == "" || v == Placeholder || strings.HasPrefix(v, Placeholder) || v == "true" || v == "false" || v == "null" || v == "{}" || v == "[]" ||
+				v == "=" { // compared or, by :=, given what follows
 				return tok
 			}
 			if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
@@ -1532,6 +1606,7 @@ func (r *Redactor) redactSingleLineKV(line string, depth int, secretRepls, anonR
 			}
 			return sub[1] + sub[2] + sub[3] + Placeholder
 		})
+		line = redactCommandCredentials(line)
 	}
 
 	// 5. Standalone double-quoted literals containing escaped JSON or nested KV
@@ -1769,11 +1844,32 @@ func (r *Redactor) redactNDJSONOrText(raw []byte) []byte {
 	return out.Bytes()
 }
 
-func (r *Redactor) redactJSONArrayArgs(x []any, secretRepls, anonRepls []replacement, known map[string]string, opts Options) []any {
+// redactJSONArrayArgs redacts the strings of an array as the arguments they
+// may be: of program, a program of credentialFlags, or of the last such one
+// among them.
+func (r *Redactor) redactJSONArrayArgs(x []any, program string, secretRepls, anonRepls []replacement, known map[string]string, opts Options) []any {
 	out := make([]any, len(x))
 	for i := 0; i < len(x); i++ {
 		if s, ok := x[i].(string); ok {
 			trimmed := strings.TrimSpace(s)
+			if p := programOf(trimmed); p != "" {
+				program = p
+			}
+			if program != "" {
+				if f := credentialFlags[program].FindStringSubmatch(trimmed); f != nil {
+					if f[2] != "" {
+						out[i] = f[1] + Placeholder
+						continue
+					}
+					if i+1 < len(x) {
+						if _, ok := x[i+1].(string); ok {
+							out[i], out[i+1] = s, Placeholder
+							i++
+							continue
+						}
+					}
+				}
+			}
 			// Attached short header flag: "-HAuthorization: Bearer SECRET"
 			if strings.HasPrefix(trimmed, "-H") && len(trimmed) > 2 && trimmed[2] != '=' && strings.Contains(trimmed[2:], ":") {
 				out[i] = "-H" + r.redactHTTPHeaderValue(trimmed[2:], 0, secretRepls, anonRepls, known, opts)
@@ -1846,7 +1942,7 @@ func (r *Redactor) redactJSONValueWith(v any, insideEnv bool, secretRepls, anonR
 			}
 			return out
 		}
-		return r.redactJSONArrayArgs(x, secretRepls, anonRepls, known, opts)
+		return r.redactJSONArrayArgs(x, "", secretRepls, anonRepls, known, opts)
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		_, hasNodeSibling := x["node_id"]
@@ -1856,6 +1952,8 @@ func (r *Redactor) redactJSONValueWith(v any, insideEnv bool, secretRepls, anonR
 		if !hasNodeSibling {
 			_, hasNodeSibling = x["ssh_hosts"]
 		}
+		command, _ := x["command"].(string)
+		commandProgram := programOf(command)
 		for k, val := range x {
 			// Preserve JSON object keys against identifier anonymization!
 			cleanKey := r.redactSecretsOnly(k)
@@ -1892,6 +1990,10 @@ func (r *Redactor) redactJSONValueWith(v any, insideEnv bool, secretRepls, anonR
 				default:
 					out[cleanKey] = Placeholder
 				}
+				continue
+			}
+			if args, ok := val.([]any); ok && commandProgram != "" && strings.EqualFold(k, "args") {
+				out[cleanKey] = r.redactJSONArrayArgs(args, commandProgram, secretRepls, anonRepls, known, opts)
 				continue
 			}
 			if opts.Anonymize {

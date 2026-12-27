@@ -1,11 +1,13 @@
 package core
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/procscope"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -314,7 +317,7 @@ func (h *coreHost) serve() error {
 		go h.pumpInput()
 		go h.pollIdle()
 	}
-	go h.acceptLoop()
+	go accept.Loop(context.Background(), h.ln, slog.Default(), func(conn net.Conn) { go h.handleConn(conn) })
 	go h.watchChildExit()
 
 	req := <-h.shutdownCh
@@ -471,16 +474,6 @@ func (h *coreHost) watchChildExit() {
 	case <-timer.C:
 		h.triggerShutdown(shutdownReap, 0)
 	case <-h.stopCh:
-	}
-}
-
-func (h *coreHost) acceptLoop() {
-	for {
-		conn, err := h.ln.Accept()
-		if err != nil {
-			return
-		}
-		go h.handleConn(conn)
 	}
 }
 

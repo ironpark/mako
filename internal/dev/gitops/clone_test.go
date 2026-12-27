@@ -1,10 +1,13 @@
 package gitops
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestIsGitURLAndParseGitURL(t *testing.T) {
@@ -119,5 +122,99 @@ func TestCloneLocalBareRepoAndReuse(t *testing.T) {
 	}
 	if _, err := CloneWithInfo(t.Context(), url, other); err == nil {
 		t.Fatal("expected error cloning into non-empty non-matching directory")
+	}
+}
+
+// A clone cut short leaves nothing where it was going, and the next one is a
+// clone of its own; a folder an unfinished clone was left in before is refused
+// rather than taken for one.
+func TestACloneCutShortIsNotTakenForOne(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ssh is a shell script")
+	}
+	bare := filepath.Join(t.TempDir(), "sample.git")
+	seed, git := cliRepo(t)
+	write(t, seed, "README.md", "hello\n")
+	git("add", ".")
+	git("commit", "-qm", "init")
+	git("clone", "-q", "--bare", ".", bare)
+
+	// ssh that says it was run, and then either waits or serves the repository.
+	bin := t.TempDir()
+	started, serve := filepath.Join(bin, "started"), filepath.Join(bin, "serve")
+	ssh := filepath.Join(bin, "ssh.sh")
+	script := "#!/bin/sh\ntouch '" + started + "'\n[ -e '" + serve + "' ] || exec sleep 300\nexec git upload-pack '" + bare + "'\n"
+	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_SSH_COMMAND", ssh)
+	t.Setenv("GIT_SSH_VARIANT", "simple")
+	const url = "git@example.com:me/sample.git"
+
+	parent := t.TempDir()
+	dest := filepath.Join(parent, "sample")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := CloneWithInfo(ctx, url, dest)
+		done <- err
+	}()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the clone reached no remote")
+		}
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a clone cut short succeeded")
+	}
+	if left, _ := os.ReadDir(parent); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+
+	if err := os.WriteFile(serve, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := CloneWithInfo(t.Context(), url, dest)
+	if err != nil || res.AlreadyExisted {
+		t.Fatalf("the next clone: %+v, %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "README.md")); string(b) != "hello\n" {
+		t.Fatalf("README.md %q", b)
+	}
+	if left, _ := os.ReadDir(parent); len(left) != 1 {
+		t.Fatalf("left %v", left)
+	}
+
+	// What a clone killed before it fetched anything left behind.
+	broken := filepath.Join(parent, "broken")
+	git("init", "-q", broken)
+	git("-C", broken, "remote", "add", "origin", url)
+	if res, err := CloneWithInfo(t.Context(), url, broken); err == nil {
+		t.Fatalf("took an unfinished clone for one: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(broken, ".git")); err != nil {
+		t.Fatalf("the refused folder was touched: %v", err)
+	}
+}
+
+// A clone of a repository with nothing in it yet is whole, and is reused.
+func TestCloneOfAnEmptyRepositoryIsReused(t *testing.T) {
+	_, git := cliRepo(t)
+	bare := filepath.Join(t.TempDir(), "empty.git")
+	git("init", "-q", "--bare", bare)
+	dest := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(dest, 0o755); err != nil { // an empty folder takes the clone
+		t.Fatal(err)
+	}
+	for i, existed := range []bool{false, true} {
+		res, err := CloneWithInfo(t.Context(), "file://"+bare, dest)
+		if err != nil || res.AlreadyExisted != existed {
+			t.Fatalf("clone %d: %+v, %v", i, res, err)
+		}
 	}
 }

@@ -152,7 +152,7 @@ func NewRedactor(opts Options, cfg *config.Config, makoDir string) *redact.Redac
 	// Register file-fallback provider keys if provider-keys.json exists as a
 	// confined regular file inside makoDir.
 	if makoDir != "" {
-		if root, rerr := openConfinedDirRoot(makoDir); rerr == nil {
+		if root, rerr := openMakoRoot(makoDir); rerr == nil {
 			if raw, ferr := readConfinedRegularFile(root, "provider-keys.json", maxProviderKeysBytes); ferr == nil {
 				var kv map[string]string
 				if json.Unmarshal(raw, &kv) == nil {
@@ -494,7 +494,7 @@ func LoadConfigReadOnly(makoDir string) (*config.Config, error) {
 		return defaultSeededConfig(), nil
 	}
 
-	root, err := openConfinedDirRoot(makoDir)
+	root, err := openMakoRoot(makoDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1392,7 +1392,7 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 		}
 	}
 
-	makoRoot, makoRootErr := openConfinedDirRoot(makoDir)
+	makoRoot, makoRootErr := openMakoRoot(makoDir)
 	if makoRootErr == nil {
 		defer makoRoot.Close()
 	}

@@ -71,7 +71,7 @@ type blockDef struct {
 	// Dynamic is true for runtime-registered plugin/agent blocks whose
 	// availability changes across blockRegistry.rev updates.
 	Dynamic bool
-	// OnClose overrides closeBlockAction when non-nil; nil defaults to
+	// OnClose overrides closeBlockActionIn when non-nil; nil defaults to
 	// m.closeLayoutBlockIn(sw, child.ID).
 	OnClose func(m *model, sw *spaceWindowState, child *layoutdoc.Node)
 	// Label, when set, is the block's name on a stack's tab, read as it

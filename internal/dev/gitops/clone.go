@@ -127,6 +127,9 @@ func CloneWithOptions(ctx context.Context, rawURL, destDir string, opts CloneOpt
 			sameRemote := parsedRemote != "" && remote != "" && strings.EqualFold(parsedRemote, remote)
 			sameURL := repo != "" && strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(FetchURL(destDir)), ".git"), strings.TrimSuffix(rawURL, ".git"))
 			if sameRemote || sameURL {
+				if err := checkCloned(ctx, rawURL, destDir, opts.Credential); err != nil {
+					return CloneResult{}, err
+				}
 				realPath := destDir
 				if r, err := filepath.EvalSymlinks(destDir); err == nil {
 					realPath = r
@@ -144,21 +147,8 @@ func CloneWithOptions(ctx context.Context, rawURL, destDir string, opts CloneOpt
 		return CloneResult{}, err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(destDir), 0o755); err != nil {
+	if err := cloneInto(ctx, rawURL, destDir, opts.Credential); err != nil {
 		return CloneResult{}, err
-	}
-
-	cmd := exec.CommandContext(ctx, "git", "clone", "--", rawURL, destDir)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
-	if os.Getenv("GIT_SSH_COMMAND") == "" {
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-	}
-	if origin := HTTPSOrigin(rawURL); origin != "" {
-		cmd.Env = appendHTTPSAuthEnv(cmd.Env, []string{origin}, opts.Credential)
-	}
-	out, runErr := safeexec.CombinedOutput(cmd)
-	if runErr != nil {
-		return CloneResult{}, gitErr(runErr, string(out))
 	}
 
 	if opts.Credential != nil && opts.Credential.Password != "" && IsHTTPURL(rawURL) {
@@ -179,6 +169,62 @@ func CloneWithOptions(ctx context.Context, rawURL, destDir string, opts CloneOpt
 		Owner:  firstNonEmpty(owner, parsedOwner),
 		Remote: firstNonEmpty(remote, parsedRemote),
 	}, nil
+}
+
+// cloneInto clones rawURL into destDir, which is not there or an empty folder.
+// The clone is made beside it and takes its name once whole, so that what is
+// at destDir is never part of one, however the clone ended.
+func cloneInto(ctx context.Context, rawURL, destDir string, cred *HTTPSCredential) error {
+	if real, err := filepath.EvalSymlinks(destDir); err == nil {
+		destDir = real // a link to an empty folder stays a link
+	}
+	parent := filepath.Dir(destDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, ".mako-clone-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	made := filepath.Join(tmp, filepath.Base(destDir))
+	// Quiet: it would name the folder it clones into, not the one asked for.
+	out, err := safeexec.CombinedOutput(urlCommand(ctx, rawURL, cred, "clone", "--quiet", "--", rawURL, made))
+	if err := gitErr(err, string(out)); err != nil {
+		return err
+	}
+	// Windows renames onto no folder, not even an empty one.
+	if err := os.Remove(destDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(made, destDir)
+}
+
+// checkCloned refuses a repository at dir that is a clone of rawURL never
+// finished: one with no ref, though the remote has some to fetch.
+func checkCloned(ctx context.Context, rawURL, dir string, cred *HTTPSCredential) error {
+	refs, err := gitOut(ctx, dir, nil, "for-each-ref", "--count=1")
+	if err != nil || len(refs) > 0 {
+		return err
+	}
+	heads, err := outputOf(urlCommand(ctx, rawURL, cred, "ls-remote", "--quiet", "--", rawURL))
+	if err != nil {
+		return err
+	}
+	if len(heads) > 0 {
+		return fmt.Errorf("%s holds a clone of %s that was not finished: remove it to clone again", dir, rawURL)
+	}
+	return nil
+}
+
+// urlCommand is a git that reaches the remote at rawURL, of no repository yet,
+// with cred or the credentials known for it.
+func urlCommand(ctx context.Context, rawURL string, cred *HTTPSCredential, args ...string) *exec.Cmd {
+	cmd := gitProcess(ctx, args...)
+	if origin := HTTPSOrigin(rawURL); origin != "" {
+		cmd.Env = appendHTTPSAuthEnv(cmd.Env, []string{origin}, cred)
+	}
+	return cmd
 }
 
 func firstNonEmpty(a, b string) string {

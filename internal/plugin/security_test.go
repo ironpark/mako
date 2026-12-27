@@ -100,6 +100,7 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 	run(r, map[string]runaway{
 		"loop":        {`for (;;) {}`, `ui.text("x")`, "ran longer"},
 		"render-loop": {``, `(() => { for (;;) {} })()`, "ran longer"},
+		"builtin":     {`Array.prototype.join.call({length: 2 ** 53 - 1}, "")`, `ui.text("x")`, "ran longer"},
 		"busy-host":   {`for (;;) { await mako.log.write({level:"info", message: "x" }) }`, `ui.text("x")`, "ran longer"},
 	})
 	healthy(t, r)

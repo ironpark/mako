@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -135,7 +134,11 @@ func setupWorkspace(m *model) {
 	var f workspaceFile
 	if path, err := configFile("workspace.json"); err == nil {
 		m.ws.path = path
-		if body, err := os.ReadFile(path); err == nil && json.Unmarshal(body, &f) == nil {
+		if _, err := m.ws.writer.load(path, &f); err != nil {
+			// Not what of it was read: the window's edits, of a base read
+			// and layouts that were not, would take those from every node.
+			f = workspaceFile{}
+		} else {
 			m.ws.layouts = keyedLayouts(f.Doc.Layouts)
 			maps.Copy(m.layout.tabNodes, f.Doc.TabNodes)
 			if f.Contexts != nil {
@@ -586,7 +589,9 @@ func (m *model) giveEdit() {
 				m.ws.old = nil
 				m.takeWorkspace(ws)
 				m.writeWorkspace()
+				return
 			}
+			askAgain(&m.link.wsStale, true, err)
 		})
 		return
 	}
@@ -612,10 +617,12 @@ func (m *model) giveEdit() {
 		m.ws.giving = false
 		if err != nil {
 			// Given again with the next, as an edit of what the daemon
-			// last had; and so written down, should the window close
-			// first.
+			// last had, or if it was lost on the way, once the next poll
+			// has the daemon's workspace; and so written down, should the
+			// window close first.
 			m.ws.base = prev
 			m.writeWorkspace()
+			askAgain(&m.link.wsStale, true, err)
 			return
 		}
 		m.takeWorkspace(ws)

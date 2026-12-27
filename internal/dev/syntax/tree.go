@@ -48,7 +48,7 @@ func (l *Language) Parse(src []byte, old *Tree) (*Tree, error) {
 		return nil, err
 	}
 	defer r.free(p)
-	t, err := r.call1("shim_parse", uint64(l.parser), uint64(oldPtr), uint64(p), uint64(len(src)))
+	t, err := r.callWithin(callBudget(len(src)), "shim_parse", uint64(l.parser), uint64(oldPtr), uint64(p), uint64(len(src)))
 	if err != nil {
 		return nil, err
 	}

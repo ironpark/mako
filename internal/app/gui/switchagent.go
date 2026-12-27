@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -360,7 +359,7 @@ func (m *model) reattachSession(id string) {
 		c, err := m.link.client(ctx)
 		var conn *termConn
 		if err == nil {
-			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
+			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) }, clipboardWriter(post))
 		}
 		post(func() {
 			m.sessions.setDialing(id, false)
@@ -628,19 +627,10 @@ func handoffBudgetRow(m *model) ggui.Widget {
 
 func (m *model) setHandoffBudget(tokens int) {
 	tokens = transcript.NormalizeHandoffBudget(tokens)
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	signal.Set(m.settings.HandoffBudget, tokens)
+	m.editConfig("handoff", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Handoff.BudgetTokens = tokens
 		doc.MarkSection("handoff")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, func(dst, saved *config.Config) { dst.Handoff = saved.Handoff }, nil)
 }

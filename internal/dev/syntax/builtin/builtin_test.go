@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"context"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +98,68 @@ func TestBuiltinLanguages(t *testing.T) {
 			}
 			if len(syntax.Spans(caps)) == 0 {
 				t.Error("no spans")
+			}
+		})
+	}
+}
+
+// A query of a part of a text colours that part as a query of all of it
+// does, in a text with errors too: an editor asks for what shows.
+func TestAPartIsColouredAsInTheWhole(t *testing.T) {
+	r, err := syntax.NewRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	winners := func(caps []syntax.Capture, n int) []int {
+		out := make([]int, n)
+		for _, s := range syntax.Spans(caps) {
+			for i := s.Start; i < s.End; i++ {
+				out[i] = s.Index + 1
+			}
+		}
+		return out
+	}
+	for _, bl := range Languages() {
+		t.Run(bl.Grammar, func(t *testing.T) {
+			wasm, err := bl.Wasm()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := r.LoadLanguage(bl.Grammar, wasm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, err := l.NewQuery(bl.Highlights)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rng := rand.New(rand.NewPCG(1, 2))
+			src := strings.Repeat(samples[bl.Grammar].src, 4)
+			for range 20 {
+				at := rng.IntN(len(src))
+				src = src[:at] + []string{"\"", "(", "}", "\n", "한", "/*", "`", ""}[rng.IntN(8)] + src[min(at+rng.IntN(4), len(src)):]
+				tree, err := l.Parse([]byte(src), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				all, err := q.Captures(tree, []byte(src), 0, len(src))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := winners(all, len(src))
+				for range 10 {
+					from := rng.IntN(len(src))
+					to := min(from+rng.IntN(200), len(src))
+					part, err := q.Captures(tree, []byte(src), from, to)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := winners(part, len(src)); !slices.Equal(got[from:to], want[from:to]) {
+						t.Fatalf("bytes %d..%d of %q: %v, want %v", from, to, src, got[from:to], want[from:to])
+					}
+				}
+				tree.Close()
 			}
 		})
 	}

@@ -31,6 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -464,15 +465,7 @@ func (d *Daemon) listenHooks(ctx context.Context, dir string) {
 	if err := writeCloudTool(d.dir, d.hookBinary); err != nil {
 		d.log.Warn("hooks: no program for cloud sessions", "err", err)
 	}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.serveHook(ctx, conn)
-		}
-	}()
+	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveHook(ctx, conn) })
 }
 
 // listenUnix listens on the socket name in dir, the private run

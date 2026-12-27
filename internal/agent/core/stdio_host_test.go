@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,6 +32,12 @@ func stdioOK(t *testing.T, err error) {
 // a subprocess group, and an authenticated Unix control socket.
 func stdioFixture(t *testing.T, script string) *stdioHost {
 	t.Helper()
+	return stdioFixtureOn(t, script, func(ln net.Listener) net.Listener { return ln })
+}
+
+// stdioFixtureOn is stdioFixture with its control socket wrapped by wrap.
+func stdioFixtureOn(t *testing.T, script string, wrap func(net.Listener) net.Listener) *stdioHost {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := corewire.BootConfig{Mode: corewire.ModeStdio, Dir: dir, Argv: []string{"/bin/sh", "-c", script}, Token: "test-token", SessionID: "stdio", RunID: "000000000000002a"}
 	// Unix socket paths on Darwin are limited to 104 bytes.
@@ -44,7 +52,7 @@ func stdioFixture(t *testing.T, script string) *stdioHost {
 		ln.Close()
 		t.Fatal(err)
 	}
-	base := &coreHost{child: child, cfg: cfg, ln: ln, metaPath: filepath.Join(dir, "meta.json"), sockAddr: sock, ring: NewRing(ExecRingSize), pumpDone: make(chan struct{}), shutdownCh: make(chan shutdownReq, 1)}
+	base := &coreHost{child: child, cfg: cfg, ln: wrap(ln), metaPath: filepath.Join(dir, "meta.json"), sockAddr: sock, ring: NewRing(ExecRingSize), pumpDone: make(chan struct{}), shutdownCh: make(chan shutdownReq, 1)}
 	h := newStdioHost(base)
 	done := make(chan error, 1)
 	go func() { done <- h.serve() }()
@@ -112,6 +120,31 @@ func stdioAttach(t *testing.T, h *stdioHost) *StdioClient {
 }
 
 const deltaFormat = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","messageId":"message-1","content":{"type":"text","text":"%s"}}}}`
+
+// outOfFiles is a listener whose first accepts fail for want of a file
+// descriptor.
+type outOfFiles struct {
+	net.Listener
+	left atomic.Int32
+}
+
+func (l *outOfFiles) Accept() (net.Conn, error) {
+	if l.left.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: syscall.EMFILE}
+	}
+	return l.Listener.Accept()
+}
+
+// The core is all that holds its session: a daemon must reach it once the
+// machine has file descriptors again.
+func TestStdioIsReachedAfterFailedAccepts(t *testing.T) {
+	h := stdioFixtureOn(t, "cat", func(ln net.Listener) net.Listener {
+		l := &outOfFiles{Listener: ln}
+		l.left.Store(3)
+		return l
+	})
+	stdioAttach(t, h)
+}
 
 func TestStdio10kDeltas(t *testing.T) {
 	const n = 10037
@@ -188,7 +221,7 @@ func TestStdioOfflineCoalesce(t *testing.T) {
 		h := stdioFixture(t, waitForFile+"cat big; touch finished")
 		const prefix = `{"jsonrpc":"2.0","method":"state","data":"`
 		const suffix = `"}`
-		line := prefix + strings.Repeat("x", acpLineLimit-len(prefix)-len(suffix)) + suffix
+		line := prefix + strings.Repeat("x", acpMergeLimit-len(prefix)-len(suffix)) + suffix
 		stdioOK(t, os.WriteFile(filepath.Join(h.cfg.Dir, "big"), []byte(strings.Repeat(line+"\n", 3)), 0600))
 		stdioOK(t, os.WriteFile(filepath.Join(h.cfg.Dir, "go"), nil, 0600))
 		stdioWait(t, h, func() bool { return h.used() == acpQueueLimit && h.head == 2 })
@@ -381,7 +414,7 @@ func TestStdioCoalesceBoundaries(t *testing.T) {
 		seq := uint64(i + 1)
 		q.append(recvRecord{first: seq, seq: seq, line: []byte(line)})
 	}
-	large := []byte(`{"data":"` + strings.Repeat("a", acpLineLimit-11) + `"}`)
+	large := []byte(`{"data":"` + strings.Repeat("a", acpMergeLimit-11) + `"}`)
 	q.append(recvRecord{first: 17, seq: 17, line: large})
 	q.compact()
 	var seqs []uint64

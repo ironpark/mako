@@ -243,7 +243,6 @@ type logRead struct {
 	// so dropping never has to move the places.
 	calls   map[string]int
 	dropped int
-	size    int
 	// handed is how many of the first messages the last window gave out,
 	// which callers share: one of them, or the slice holding them, is
 	// changed only as a copy.
@@ -426,8 +425,6 @@ func (r *logRead) add(at int64, parsed []*protocol.ChatMessage) {
 						call.ExitCode = new(int32(exit))
 					}
 				}
-				r.size += len(m.GetText())
-				r.trim()
 				continue
 			}
 		}
@@ -440,7 +437,8 @@ func (r *logRead) add(at int64, parsed []*protocol.ChatMessage) {
 		}
 		r.messages = append(r.messages, m)
 		r.offsets = append(r.offsets, at)
-		r.size += len(m.GetText()) + len(m.GetResult())
+	}
+	if len(parsed) > 0 {
 		r.trim()
 	}
 }
@@ -464,11 +462,18 @@ func (r *logRead) own(i int) *protocol.ChatMessage {
 // at a record and a read up to there ends at it. The latest record's stay
 // however many they are, so a window is never left empty by its own
 // record and a read before it always goes back.
+//
+// The text the messages hold is added up anew each time: a message changes
+// once it is kept, as a call does by its result, which may come again.
 func (r *logRead) trim() {
-	for len(r.messages) > 0 && r.offsets[0] != r.offsets[len(r.offsets)-1] && (len(r.messages) > 200 || r.size > 512<<10) {
+	size := 0
+	for _, m := range r.messages {
+		size += textLen(m)
+	}
+	for len(r.messages) > 0 && r.offsets[0] != r.offsets[len(r.offsets)-1] && (len(r.messages) > 200 || size > 512<<10) {
 		gone := r.offsets[0]
 		for len(r.messages) > 0 && r.offsets[0] == gone {
-			r.size -= len(r.messages[0].GetText()) + len(r.messages[0].GetResult())
+			size -= textLen(r.messages[0])
 			r.messages, r.offsets = r.messages[1:], r.offsets[1:]
 			r.dropped++
 			r.handed = max(r.handed-1, 0)
@@ -479,6 +484,9 @@ func (r *logRead) trim() {
 		maps.DeleteFunc(r.calls, func(_ string, i int) bool { return i < r.dropped })
 	}
 }
+
+// textLen is the text of m a window is bounded by.
+func textLen(m *protocol.ChatMessage) int { return len(m.GetText()) + len(m.GetResult()) }
 
 // window is what the read keeps, for callers to share.
 func (r *logRead) window() window {

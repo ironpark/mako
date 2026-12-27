@@ -262,10 +262,6 @@ func serveConn(conn net.Conn, expectedTok string) {
 						"id":              threadID,
 						"model":           "gpt-6.2-sol",
 						"reasoningEffort": "high",
-						"turns": []map[string]any{
-							{"id": "turn-prev", "status": "completed"},
-							{"id": "turn-live", "status": "inProgress"},
-						},
 						"status": map[string]any{
 							"type":        statusType,
 							"activeFlags": activeFlags,
@@ -290,6 +286,14 @@ func serveConn(conn net.Conn, expectedTok string) {
 					})
 				}()
 			}
+		case "thread/turns/list":
+			_ = sendJSON(map[string]any{
+				"id": msg.ID,
+				"result": map[string]any{"data": []map[string]any{
+					{"id": "turn-live", "status": "inProgress"},
+					{"id": "turn-0", "status": "completed"},
+				}},
+			})
 		case "thread/resume":
 			if resumeErrMsg != "" {
 				_ = sendJSON(map[string]any{

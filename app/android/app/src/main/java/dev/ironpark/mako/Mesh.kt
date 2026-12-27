@@ -3,6 +3,7 @@ package dev.ironpark.mako
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.core.content.edit
 import dev.ironpark.mako.core.mobile.Mobile
 import com.google.protobuf.ByteString
 import dev.ironpark.mako.net.Daemon
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +78,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -96,9 +99,15 @@ class Mesh(
         data object Starting : State
         data object Running : State
         data class Failed(val message: String) : State
+
+        /** Disconnected by the user, and so until they connect again. */
+        data object Stopped : State
     }
 
-    private val _state = MutableStateFlow<State>(State.Starting)
+    /** Outlasts the app, for its next run not to connect a device its user disconnected. */
+    private val prefs = context.getSharedPreferences("mesh", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(if (prefs.getBoolean(STOPPED, false)) State.Stopped else State.Starting)
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val _self = MutableStateFlow<Node?>(null)
@@ -175,6 +184,7 @@ class Mesh(
     fun start() {
         wantRunning = true
         if (job?.isActive == true) return
+        prefs.edit { remove(STOPPED) }
         _state.value = State.Starting
         job = scope.launch(Dispatchers.IO) {
             val started = lifecycleMutex.withLock {
@@ -183,9 +193,7 @@ class Mesh(
                     val dir = File(context.filesDir, "mako").apply { mkdirs() }
                     Mobile.start(dir.path, context.cacheDir.path, deviceName())
                 } catch (e: Exception) {
-                    if (wantRunning) {
-                        _state.value = State.Failed(e.message ?: e.toString())
-                    }
+                    enter(State.Failed(e.message ?: e.toString()))
                     return@withLock false
                 }
                 if (!wantRunning) {
@@ -194,8 +202,7 @@ class Mesh(
                 }
                 isActive
             }
-            if (!started) return@launch
-            _state.value = State.Running
+            if (!started || !enter(State.Running)) return@launch
             refreshPeers()
             // Peers' sessions come with their state, a moment after they
             // link: until then, none may yet mean some.
@@ -220,19 +227,44 @@ class Mesh(
         }
     }
 
-    /** Stops following the node, and the node. */
+    /** Shows how the start under way went, unless it was stopped meanwhile; returns whether it did. */
+    private fun CoroutineScope.enter(state: State): Boolean = synchronized(this@Mesh) {
+        if (isActive) _state.value = state
+        isActive
+    }
+
+    /** Stops following the node, and the node, as the user asks: it stays stopped until [start]. */
     @Synchronized
     fun stop() {
         wantRunning = false
         job?.cancel()
         job = null
+        prefs.edit { putBoolean(STOPPED, true) }
+        _state.value = State.Stopped
         scope.launch(Dispatchers.IO) {
             lifecycleMutex.withLock {
                 if (!wantRunning) {
                     tunnels.closeAll()
                     Mobile.stop()
+                    forget()
                 }
             }
+        }
+    }
+
+    /** Lets go of what the node told, once it is stopped; what was asked of it before is too late to show. */
+    private fun forget() {
+        _self.value = null
+        _nodes.value = emptyList()
+        _access.value = null
+        synchronized(closed) {
+            sessionsShown = sessionsAsked.get()
+            _sessions.value = emptyList()
+        }
+        _loaded.value = false
+        synchronized(workspaceAsked) {
+            workspaceShown = workspaceAsked.get()
+            _workspace.value = ShownWorkspace()
         }
     }
 
@@ -1101,12 +1133,16 @@ class Mesh(
 
     companion object {
         private const val TAG = "mako"
+        private const val STOPPED = "stopped"
 
         /** How often the sessions are asked for while the app is on screen. */
         private const val POLL = 30_000L
 
         /** Whether text is a computer's pairing code, as its QR code holds it. */
-        fun isPairing(text: String): Boolean = text.startsWith("mako://pair?")
+        fun isPairing(text: String): Boolean = text.length <= MAX_PAIRING && text.startsWith("mako://pair?")
+
+        /** The most a QR code holds, which a pairing code's link is made for. */
+        private const val MAX_PAIRING = 4_296
 
         /** The first protocol revision whose daemon stages files and tunnels (protocol.RevisionTransfers). */
         const val REVISION_TRANSFERS = 7L
@@ -1250,6 +1286,19 @@ class Mesh(
             val maker = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
             return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim()
         }
+    }
+}
+
+/**
+ * Waits for the node to run, as one that was just told to start. One that
+ * did not start throws why; one stopped again while it started, a
+ * [CancellationException].
+ */
+internal suspend fun StateFlow<Mesh.State>.awaitRunning() {
+    when (val s = dropWhile { it == Mesh.State.Stopped }.first { it != Mesh.State.Starting }) {
+        is Mesh.State.Failed -> throw IOException(s.message)
+        Mesh.State.Stopped -> throw CancellationException("disconnected")
+        else -> {}
     }
 }
 

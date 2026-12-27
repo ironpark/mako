@@ -49,12 +49,14 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
-	s, err := d.p2p.Open(ctx, to.GetPeerId(), to.GetMultiaddrs())
+	s, err := d.p2p.OpenNode(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs())
 	if errors.Is(err, p2p.ErrNotTrusted) {
 		if to != node {
 			return nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
 		}
 		return nil, fmt.Errorf("%s has not let this node in; ask it to", node.GetName())
+	} else if errors.Is(err, p2p.ErrNotNode) {
+		return nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
 	} else if err != nil {
 		return nil, err
 	}

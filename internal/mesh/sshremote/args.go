@@ -128,6 +128,17 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// RemoteCommand is the command line that has a host's sh run script. sshd hands it
+// to the account's login shell, which need not be a POSIX one: csh ends a
+// quoted word at a line end and looks for history at a !, and fish reads a
+// backslash before a quote in one. So the script goes without any of these,
+// as printf's escapes, for sh to put back; its stdin stays the command's.
+func RemoteCommand(script string) string {
+	return `sh -c 'eval "shift; $(printf %b "$1")"' sh '` + remoteEscaper.Replace(script) + `'`
+}
+
+var remoteEscaper = strings.NewReplacer(`\`, `\0134`, `'`, `\0047`, "\n", `\0012`, "\r", `\0015`, `!`, `\0041`)
+
 // ShellJoin quotes every argument and joins them with spaces for POSIX sh.
 func ShellJoin(args []string) string {
 	parts := make([]string, len(args))

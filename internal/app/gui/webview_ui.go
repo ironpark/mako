@@ -410,7 +410,7 @@ func (m *model) ensurePanelBrowserTab(scopeKey string, root fileRoot) *webTab {
 	if wt, ok := m.web.panelTabs[scopeKey]; ok && wt != nil && wt.Ctrl != nil && !wt.Ctrl.Closed() {
 		return wt
 	}
-	nodeID := root.Node
+	nodeID := m.sessions.remoteID(root.Node)
 	srv, ownedProxy, err := m.ensureWebProxy(nodeID, webTabNormal, nil, false)
 	if err != nil {
 		return nil

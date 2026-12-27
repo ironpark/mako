@@ -1,6 +1,8 @@
 package mdview
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,5 +140,46 @@ func TestDiagramControls(t *testing.T) {
 	click("Reset view")
 	if bounds() != initial {
 		t.Fatal("reset did not restore the initial view")
+	}
+}
+
+// drawnSources is a host that notes the sources of the diagrams asked for.
+type drawnSources struct {
+	diagrams
+	asked map[string]bool
+}
+
+func (d drawnSources) Diagram(src, lang string) *ggui.StateValue[Image] {
+	img := d.diagrams.Diagram(src, lang)
+	if img != nil {
+		d.asked[src] = true
+	}
+	return img
+}
+
+// A diagram an agent is writing is one diagram, drawn when it is whole, and
+// code until then.
+func TestAStreamedDiagramIsDrawnOnce(t *testing.T) {
+	const body = "flowchart LR\n  A --> B\n  B --> C\n"
+	for _, tc := range []struct{ name, src, want string }{
+		{"closed", "Here:\n\n```mermaid\n" + body + "```\n\nDone.\n", body},
+		{"tildes", "~~~~mermaid\n" + body + "~~~~\n", body},
+		{"in a list", "- one\n\n  ```mermaid\n  flowchart LR\n    A --> B\n    B --> C\n  ```\n- two\n", body},
+		{"in a quote", "> ```mermaid\n> flowchart LR\n>   A --> B\n>   B --> C\n> ```\n", body},
+		{"in a quote that ends", "> ```mermaid\n> flowchart LR\n>   A --> B\n>   B --> C\n\nDone.\n", body},
+		{"never closed", "```mermaid\n" + body, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := drawnSources{diagrams: diagrams{img: ggui.State(Image{Loading: true})}, asked: map[string]bool{}}
+			for i := range tc.src {
+				Column(h, tc.src[:i+1])
+			}
+			if tc.want == "" && len(h.asked) == 0 {
+				return
+			}
+			if len(h.asked) != 1 || !h.asked[tc.want] {
+				t.Fatalf("drew %q, want %q once", slices.Collect(maps.Keys(h.asked)), tc.want)
+			}
+		})
 	}
 }

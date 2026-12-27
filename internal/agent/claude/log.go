@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"strings"
 	"time"
 
@@ -115,7 +114,7 @@ func (d *decoder) decode(line []byte) []*protocol.ChatMessage {
 		return nil
 	}
 	var r record
-	if jsonv2.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
+	if agent.DecodeOutput(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
 		return nil
 	}
 	d.at = r.Timestamp

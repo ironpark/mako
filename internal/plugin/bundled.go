@@ -86,7 +86,7 @@ func (m *Manager) loadBundled() {
 			return
 		}
 		m.mu.Unlock()
-		p.post(func() { p.reload() })
+		p.signalReread()
 	}
 }
 
@@ -123,7 +123,7 @@ func (m *Manager) scanBundledDev() {
 		isDevBundled := p.bundled && p.devDir != ""
 		m.mu.Unlock()
 		if isDevBundled && p.noteFolder(print) {
-			p.post(func() { p.reload() })
+			p.signalReread()
 		}
 	}
 }

@@ -248,6 +248,52 @@ type SandboxPolicy struct {
 	ExcludeSlashTmp     bool     `json:"-"`
 }
 
+// SandboxModeOf gives the kebab-case name of a sandbox mode that Codex's
+// config, rollouts and app-server each spell their own way.
+func SandboxModeOf(s string) string {
+	switch s = strings.TrimSpace(s); s {
+	case "dangerFullAccess":
+		return FullAccess
+	case "workspaceWrite":
+		return "workspace-write"
+	case "readOnly":
+		return "read-only"
+	case "externalSandbox":
+		return "external-sandbox"
+	}
+	return s
+}
+
+// PermissionMode says what a thread may do unasked as Claude Code's
+// permission modes, which the GUI names, from its approval policy, sandbox
+// and collaboration mode; "" when they do not tell.
+//
+// Only the "untrusted" policy asks before it acts. Every other one asks at
+// most to leave the sandbox, so with none to leave, or one that is not
+// Codex's, it never asks: that is full access, whatever the policy is
+// called.
+func PermissionMode(approval, sandbox, collabMode string) string {
+	if strings.EqualFold(strings.TrimSpace(collabMode), "plan") {
+		return "plan"
+	}
+	asks := strings.TrimSpace(approval) == "untrusted"
+	switch SandboxModeOf(sandbox) {
+	case "read-only":
+		return "readOnly" // Codex's own, which nothing of Claude's is
+	case "workspace-write":
+		if asks {
+			return "default"
+		}
+		return "acceptEdits"
+	case FullAccess, "external-sandbox":
+		if asks {
+			return "default"
+		}
+		return "bypassPermissions"
+	}
+	return ""
+}
+
 // SandboxDangerFullAccess returns the dangerFullAccess sandbox policy.
 func SandboxDangerFullAccess() *SandboxPolicy {
 	return &SandboxPolicy{Type: "dangerFullAccess"}

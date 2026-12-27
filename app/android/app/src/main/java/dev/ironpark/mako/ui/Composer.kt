@@ -585,7 +585,7 @@ internal fun Composer(
                                     modifier = Modifier.size(44.dp).pressScale(stopInteraction, pressedScale = 0.94f),
                                 ) { Icon(Icons.Filled.Stop, stringResource(R.string.interrupt), Modifier.size(20.dp)) }
                             } else {
-                                val sendEnabled = text.isNotBlank() && !sending && uploads.isEmpty() && session.state == "running"
+                                val sendEnabled = text.isNotBlank() && !sending && uploads.isEmpty() && (session.state == "running" || session.state == "stopped")
                                 val sendInteraction = remember { MutableInteractionSource() }
                                 FilledIconButton(
                                     enabled = sendEnabled,

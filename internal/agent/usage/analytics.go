@@ -1,19 +1,14 @@
 package usage
 
 import (
-	"bytes"
 	"cmp"
-	jsonv2 "encoding/json/v2"
+	"context"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -32,55 +27,78 @@ type LiveSessionUsage struct {
 	Usage     *protocol.Usage
 }
 
+// tokens are what a request, or several added up, took and gave.
+type tokens struct {
+	input            int64 // neither read from a cache nor written to one
+	write5m, write1h int64 // written to a cache kept 5 minutes, or an hour
+	cached           int64 // read from a cache
+	output           int64
+}
+
+// fresh is the input not read from a cache.
+func (t tokens) fresh() int64 { return t.input + t.write5m + t.write1h }
+
+// prompt is all of the input.
+func (t tokens) prompt() int64 { return t.fresh() + t.cached }
+
+func (t *tokens) add(o tokens) {
+	t.input += o.input
+	t.write5m += o.write5m
+	t.write1h += o.write1h
+	t.cached += o.cached
+	t.output += o.output
+}
+
+// usageEvent is what a log says was used at a time: by one request, when
+// it has the provider's ID, or by a slot's requests rolled up. Its cost is
+// 0 when no price is known.
 type usageEvent struct {
+	id       requestID
 	ts       time.Time
 	provider string
 	model    string
-	input    int64
-	cached   int64
-	output   int64
+	tokens   tokens
 	costUSD  float64
 }
 
-type cachedFileEvents struct {
-	size    int64
-	modNano int64
-	events  []usageEvent
-}
-
-// AnalyticsScanner incrementally scans agent transcript logs and caches
-// per-file rolled-up token usage by (size, modTime).
+// AnalyticsScanner scans agents' logs as they grow, keeping what each said
+// so far, and adds their usage up.
 type AnalyticsScanner struct {
-	mu     sync.Mutex
-	files  map[string]cachedFileEvents
+	busy   chan struct{} // holds a value during a scan, which has the rest
+	files  map[string]*logScan
 	models map[string]string
 }
 
 // NewAnalyticsScanner returns an initialized AnalyticsScanner.
 func NewAnalyticsScanner() *AnalyticsScanner {
 	return &AnalyticsScanner{
-		files:  map[string]cachedFileEvents{},
+		busy:   make(chan struct{}, 1),
+		files:  map[string]*logScan{},
 		models: map[string]string{},
 	}
 }
 
-func (s *AnalyticsScanner) internModelLocked(m string) string {
-	if m == "" {
-		return ""
-	}
+func (s *AnalyticsScanner) internModel(m string) string {
 	if existing, ok := s.models[m]; ok {
 		return existing
 	}
-	cloned := strings.Clone(m)
 	if len(s.models) < 1024 {
-		s.models[cloned] = cloned
+		s.models[m] = m
 	}
-	return cloned
+	return m
 }
 
 // Scan aggregates usage across roots and fallback liveSessions for period
-// ("daily", "weekly", or "monthly").
-func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsRoot, liveSessions []LiveSessionUsage) *protocol.UsageAnalytics {
+// ("daily", "weekly", or "monthly"). One scan runs at a time: another waits
+// for it, and then has only what the logs gained since to read. A scan
+// stopped by ctx leaves what it read to the next.
+func (s *AnalyticsScanner) Scan(ctx context.Context, now time.Time, period string, roots []AnalyticsRoot, liveSessions []LiveSessionUsage) (*protocol.UsageAnalytics, error) {
+	select {
+	case s.busy <- struct{}{}:
+		defer func() { <-s.busy }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	period = normalizePeriod(period)
 	buckets, bucketIndex := buildTimeBuckets(now, period)
 	startTime := bucketWindowStart(now, period)
@@ -93,7 +111,7 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 		bucketProviders[i] = map[string]*protocol.UsageProviderTokens{}
 	}
 
-	var totalIn, totalCached, totalOut int64
+	var total tokens
 	var totalCost float64
 
 	addEvent := func(ev usageEvent) {
@@ -107,25 +125,19 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 		}
 		prov := cmp.Or(strings.TrimSpace(ev.provider), "unknown")
 		model := cmp.Or(strings.TrimSpace(ev.model), prov)
-		cost := ev.costUSD
-		if cost <= 0 {
-			cost, _ = EstimateAPICostUSD(prov, model, ev.input, ev.cached, ev.output)
-		}
 
-		totalIn += ev.input
-		totalCached += ev.cached
-		totalOut += ev.output
-		totalCost += cost
+		total.add(ev.tokens)
+		totalCost += ev.costUSD
 
 		pt := bucketProviders[bi][prov]
 		if pt == nil {
 			pt = &protocol.UsageProviderTokens{Provider: prov}
 			bucketProviders[bi][prov] = pt
 		}
-		pt.Input += ev.input
-		pt.CachedInput += ev.cached
-		pt.Output += ev.output
-		pt.ApiCostUsd += cost
+		pt.Input += ev.tokens.fresh()
+		pt.CachedInput += ev.tokens.cached
+		pt.Output += ev.tokens.output
+		pt.ApiCostUsd += ev.costUSD
 
 		mk := modelKey{prov, model}
 		ms := modelAgg[mk]
@@ -133,43 +145,64 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 			ms = &protocol.UsageModelShare{Provider: prov, Model: model}
 			modelAgg[mk] = ms
 		}
-		ms.Input += ev.input
-		ms.CachedInput += ev.cached
-		ms.Output += ev.output
-		ms.ApiCostUsd += cost
+		ms.Input += ev.tokens.fresh()
+		ms.CachedInput += ev.tokens.cached
+		ms.Output += ev.tokens.output
+		ms.ApiCostUsd += ev.costUSD
 	}
 
 	scannedPaths := map[string]bool{}
-	var filesScanned int64
+	var sessionsScanned int64
+	// The requests of every log, each once: a conversation forked, or
+	// continued by a subagent, has its requests in several.
+	var requests []usageEvent
+	byID := map[requestID]int{}
 
 	for _, root := range roots {
 		if root.RootDir == "" {
 			continue
 		}
-		for _, path := range discoverAgentLogs(root.Agent, root.RootDir) {
-			clean := filepath.Clean(path)
-			if scannedPaths[clean] {
+		for _, log := range discoverAgentLogs(root.Agent, root.RootDir) {
+			if scannedPaths[log.path] {
 				continue
 			}
-			scannedPaths[clean] = true
-			evs, ok := s.scanFile(root.Agent, clean)
-			if ok {
-				filesScanned++
-				for _, ev := range evs {
+			scannedPaths[log.path] = true
+			events, ok, err := s.scanFile(ctx, root.Agent, log.path, startTime)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			if !log.subagent {
+				sessionsScanned++
+			}
+			for _, ev := range events {
+				if ev.ts.Before(startTime) {
+					continue
+				}
+				if ev.id == (requestID{}) {
 					addEvent(ev)
+				} else if i, ok := byID[ev.id]; ok {
+					requests[i].merge(ev)
+				} else {
+					byID[ev.id] = len(requests)
+					requests = append(requests, ev)
 				}
 			}
 		}
 	}
+	for _, ev := range requests {
+		ev.costUSD, _ = requestCostUSD(ev.provider, ev.model, ev.tokens)
+		addEvent(ev)
+	}
 
-	// Prune cache entries for deleted log files so memory cannot grow unboundedly.
-	s.mu.Lock()
+	// Prune what is kept of deleted log files so memory cannot grow unboundedly.
 	for path := range s.files {
 		if !scannedPaths[path] {
 			delete(s.files, path)
 		}
 	}
-	s.mu.Unlock()
 
 	for _, ls := range liveSessions {
 		if ls.Usage == nil {
@@ -185,15 +218,17 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 		if ts.IsZero() {
 			ts = now
 		}
-		addEvent(usageEvent{
+		ev := usageEvent{
 			ts:       ts,
 			provider: ls.Agent,
 			model:    cmp.Or(ls.Usage.GetModel(), ls.Agent),
-			input:    ls.Usage.GetInput(),
-			cached:   ls.Usage.GetCachedInput(),
-			output:   ls.Usage.GetOutput(),
+			tokens:   tokens{input: ls.Usage.GetInput(), cached: ls.Usage.GetCachedInput(), output: ls.Usage.GetOutput()},
 			costUSD:  ls.Usage.GetCostUsd(),
-		})
+		}
+		if ev.costUSD <= 0 {
+			ev.costUSD, _ = sessionCostUSD(ev.provider, ev.model, ev.tokens)
+		}
+		addEvent(ev)
 	}
 
 	for i, pm := range bucketProviders {
@@ -207,7 +242,7 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 		buckets[i].Providers = provs
 	}
 
-	totalTokens := totalIn + totalCached + totalOut
+	totalTokens := total.prompt() + total.output
 	models := make([]*protocol.UsageModelShare, 0, len(modelAgg))
 	for _, ms := range modelAgg {
 		mTokens := ms.Input + ms.CachedInput + ms.Output
@@ -232,12 +267,12 @@ func (s *AnalyticsScanner) Scan(now time.Time, period string, roots []AnalyticsR
 		Period:           period,
 		Buckets:          buckets,
 		Models:           models,
-		TotalInput:       totalIn,
-		TotalCachedInput: totalCached,
-		TotalOutput:      totalOut,
+		TotalInput:       total.fresh(),
+		TotalCachedInput: total.cached,
+		TotalOutput:      total.output,
 		TotalApiCostUsd:  totalCost,
-		SessionsScanned:  filesScanned,
-	}
+		SessionsScanned:  sessionsScanned,
+	}, nil
 }
 
 func normalizePeriod(period string) string {
@@ -324,307 +359,4 @@ func bucketKeyForTime(t time.Time, period string) string {
 	default:
 		return t.Format("2006-01-02")
 	}
-}
-
-func discoverAgentLogs(agentName, root string) []string {
-	switch agentName {
-	case "claude":
-		matches, _ := filepath.Glob(filepath.Join(root, "projects", "*", "*.jsonl"))
-		return matches
-	case "codex":
-		var out []string
-		sessionsDir := filepath.Join(root, "sessions")
-		_ = filepath.WalkDir(sessionsDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), ".jsonl") {
-				out = append(out, path)
-			}
-			return nil
-		})
-		return out
-	case "agy":
-		matches, _ := filepath.Glob(filepath.Join(root, "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"))
-		return matches
-	default:
-		return nil
-	}
-}
-
-func (s *AnalyticsScanner) scanFile(agentName, path string) ([]usageEvent, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return nil, false
-	}
-	size := info.Size()
-	modNano := info.ModTime().UnixNano()
-
-	s.mu.Lock()
-	if cached, ok := s.files[path]; ok && cached.size == size && cached.modNano == modNano {
-		evs := cached.events
-		s.mu.Unlock()
-		return evs, true
-	}
-	s.mu.Unlock()
-
-	var evs []usageEvent
-	switch agentName {
-	case "claude":
-		evs = parseClaudeLogEvents(path, info.ModTime())
-	case "codex":
-		evs = parseCodexLogEvents(path, info.ModTime())
-	case "agy":
-		evs = parseAgyLogEvents(path, info.ModTime())
-	}
-
-	s.mu.Lock()
-	for i := range evs {
-		evs[i].model = s.internModelLocked(evs[i].model)
-	}
-	s.files[path] = cachedFileEvents{size: size, modNano: modNano, events: evs}
-	s.mu.Unlock()
-	return evs, true
-}
-
-// eventRollup collapses per-turn token events within a single file into
-// 15-minute UTC buckets per (provider, model). 15-minute granularity is exact
-// for every IANA timezone offset while shrinking cached slices by ~100x.
-type eventRollup struct {
-	index map[rollupKey]int
-	list  []usageEvent
-}
-
-type rollupKey struct {
-	slot     int64 // unix seconds truncated to 15m
-	provider string
-	model    string
-}
-
-func (r *eventRollup) add(ts time.Time, provider, model string, input, cached, output int64) {
-	if input == 0 && cached == 0 && output == 0 {
-		return
-	}
-	slotTime := ts.UTC().Truncate(15 * time.Minute)
-	key := rollupKey{slot: slotTime.Unix(), provider: provider, model: model}
-	if r.index == nil {
-		r.index = map[rollupKey]int{}
-	}
-	if idx, ok := r.index[key]; ok {
-		r.list[idx].input += input
-		r.list[idx].cached += cached
-		r.list[idx].output += output
-		return
-	}
-	r.index[key] = len(r.list)
-	r.list = append(r.list, usageEvent{
-		ts:       slotTime,
-		provider: provider,
-		model:    model,
-		input:    input,
-		cached:   cached,
-		output:   output,
-	})
-}
-
-func parseClaudeLogEvents(path string, fallbackTS time.Time) []usageEvent {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	reader := agent.BorrowReader(f)
-	var long []byte
-	defer func() { agent.GiveBack(reader, long) }()
-
-	var seen agent.Seen
-	var rollup eventRollup
-	for {
-		line, err := agent.ReadRecord(reader, &long)
-		if _, ok := agent.SkippedRecord(err); ok {
-			continue
-		}
-		if err != nil {
-			break
-		}
-		if !bytes.Contains(line, []byte(`"usage"`)) || !bytes.Contains(line, []byte(`"assistant"`)) {
-			continue
-		}
-		var r struct {
-			Type      string    `json:"type"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				ID    string `json:"id"`
-				Model string `json:"model"`
-				Usage *struct {
-					Input         int64 `json:"input_tokens"`
-					CacheCreation int64 `json:"cache_creation_input_tokens"`
-					CacheRead     int64 `json:"cache_read_input_tokens"`
-					Output        int64 `json:"output_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
-		}
-		if jsonv2.Unmarshal(line, &r) != nil || r.Type != "assistant" || r.Message.Usage == nil {
-			continue
-		}
-		if r.Message.ID != "" && !seen.Add(r.Message.ID) {
-			continue
-		}
-		ts := r.Timestamp
-		if ts.IsZero() {
-			ts = fallbackTS
-		}
-		model := r.Message.Model
-		if model == "" || strings.HasPrefix(model, "<") {
-			model = "claude"
-		}
-		u := r.Message.Usage
-		rollup.add(ts, "claude", model, u.Input+u.CacheCreation, u.CacheRead, u.Output)
-	}
-	return rollup.list
-}
-
-func parseCodexLogEvents(path string, fallbackTS time.Time) []usageEvent {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	reader := agent.BorrowReader(f)
-	var long []byte
-	defer func() { agent.GiveBack(reader, long) }()
-
-	curModel := "codex"
-	var prevIn, prevCached, prevOut int64
-	var rollup eventRollup
-
-	for {
-		line, err := agent.ReadRecord(reader, &long)
-		if _, ok := agent.SkippedRecord(err); ok {
-			continue
-		}
-		if err != nil {
-			break
-		}
-		if bytes.Contains(line, []byte(`"turn_context"`)) {
-			var tc struct {
-				Type    string `json:"type"`
-				Payload struct {
-					Model string `json:"model"`
-				} `json:"payload"`
-			}
-			if jsonv2.Unmarshal(line, &tc) == nil && tc.Type == "turn_context" && tc.Payload.Model != "" {
-				curModel = tc.Payload.Model
-			}
-			continue
-		}
-		if !bytes.Contains(line, []byte(`"token_count"`)) {
-			continue
-		}
-		type tokens struct {
-			Input  int64 `json:"input_tokens"`
-			Cached int64 `json:"cached_input_tokens"`
-			Output int64 `json:"output_tokens"`
-		}
-		var r struct {
-			Timestamp time.Time `json:"timestamp"`
-			Payload   struct {
-				Type string `json:"type"`
-				Info *struct {
-					Total tokens `json:"total_token_usage"`
-					Last  tokens `json:"last_token_usage"`
-				} `json:"info"`
-			} `json:"payload"`
-		}
-		if jsonv2.Unmarshal(line, &r) != nil || r.Payload.Type != "token_count" || r.Payload.Info == nil {
-			continue
-		}
-		tot := r.Payload.Info.Total
-		totIn := max(0, tot.Input-tot.Cached)
-		var dIn, dCached, dOut int64
-		if totIn > 0 || tot.Cached > 0 || tot.Output > 0 {
-			if totIn >= prevIn && tot.Cached >= prevCached && tot.Output >= prevOut {
-				dIn = totIn - prevIn
-				dCached = tot.Cached - prevCached
-				dOut = tot.Output - prevOut
-			} else {
-				dIn, dCached, dOut = totIn, tot.Cached, tot.Output
-			}
-			prevIn, prevCached, prevOut = totIn, tot.Cached, tot.Output
-		} else {
-			last := r.Payload.Info.Last
-			dIn = max(0, last.Input-last.Cached)
-			dCached = last.Cached
-			dOut = last.Output
-		}
-		ts := r.Timestamp
-		if ts.IsZero() {
-			ts = fallbackTS
-		}
-		rollup.add(ts, "codex", curModel, dIn, dCached, dOut)
-	}
-	return rollup.list
-}
-
-func parseAgyLogEvents(path string, fallbackTS time.Time) []usageEvent {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	reader := agent.BorrowReader(f)
-	var long []byte
-	defer func() { agent.GiveBack(reader, long) }()
-
-	sessionTS := fallbackTS
-	curModel := "gemini"
-	var rollup eventRollup
-
-	for {
-		line, err := agent.ReadRecord(reader, &long)
-		if _, ok := agent.SkippedRecord(err); ok {
-			continue
-		}
-		if err != nil {
-			break
-		}
-		// Fast pre-filter skips huge TOOL_RESULT / USER_INPUT lines without JSON decoding.
-		if !bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) &&
-			!bytes.Contains(line, []byte(`"created_at"`)) &&
-			!bytes.Contains(line, []byte(`"model"`)) &&
-			!bytes.Contains(line, []byte(`"model_name"`)) {
-			continue
-		}
-		var hdr struct {
-			Type      string    `json:"type"`
-			CreatedAt time.Time `json:"created_at"`
-			Timestamp time.Time `json:"timestamp"`
-			Model     string    `json:"model"`
-			ModelName string    `json:"model_name"`
-			Input     int64     `json:"input_tokens"`
-			Cached    int64     `json:"cache_read_tokens"`
-			Output    int64     `json:"output_tokens"`
-		}
-		if jsonv2.Unmarshal(line, &hdr) != nil {
-			continue
-		}
-		if !hdr.CreatedAt.IsZero() {
-			sessionTS = hdr.CreatedAt
-		}
-		if m := cmp.Or(hdr.Model, hdr.ModelName); m != "" {
-			curModel = m
-		}
-		if hdr.Type != "PLANNER_RESPONSE" || (hdr.Input == 0 && hdr.Cached == 0 && hdr.Output == 0) {
-			continue
-		}
-		ts := hdr.Timestamp
-		if ts.IsZero() {
-			ts = sessionTS
-		}
-		rollup.add(ts, "agy", curModel, hdr.Input, hdr.Cached, hdr.Output)
-	}
-	return rollup.list
 }

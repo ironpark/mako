@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"slices"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/openforward"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -304,11 +306,7 @@ func (m *model) dialLocalLoopback(ctx context.Context, port int) (io.ReadWriteCl
 // serveTunnel carries each connection made to ln to port of node, until
 // ln is closed.
 func (m *model) serveTunnel(ln net.Listener, t tunnelInfo) {
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
+	accept.Loop(context.Background(), ln, slog.Default(), func(conn net.Conn) {
 		go func() {
 			far, err := m.dialTunnel(t.Node, t.Port)
 			if err != nil {
@@ -317,7 +315,7 @@ func (m *model) serveTunnel(ln net.Listener, t tunnelInfo) {
 			}
 			_ = transport.Splice(context.Background(), conn, far)
 		}()
-	}
+	})
 }
 
 // tunnelList is the tunnels open, by node and port.

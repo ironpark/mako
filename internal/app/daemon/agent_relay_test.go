@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -375,9 +377,13 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	if len(parentInbox) != 1 || parentInbox[0].ID != sentToParent.ID || parentInbox[0].From != child.ID() {
 		t.Fatalf("unexpected parent inbox: %+v", parentInbox)
 	}
-	if prompt := a.agentPrompt(parentInbox); !strings.Contains(prompt, "Remote Worker") || !strings.Contains(prompt, "on spawn-b") {
-		t.Fatalf("parent prompt did not identify child name & node: %q", prompt)
+	if prompt := a.agentPrompt(parentInbox); !strings.Contains(prompt, "on spawn-b") {
+		t.Fatalf("parent prompt did not identify child node: %q", prompt)
 	}
+	// The child's name comes with its node's state.
+	waitFor(t, "parent prompt to name the child", func() bool {
+		return strings.Contains(a.agentPrompt(parentInbox), "Remote Worker")
+	})
 
 	// Wait for gossip so parent activity tracking, ReadProjectAgents, and watch_agent observe live state.
 	child.SetStatus(protocol.AgentWorking)
@@ -470,6 +476,45 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	if _, stillRunning := b.sessions.get(child.ID()); stillRunning {
 		t.Fatal("remote child still registered on b after stop_agent")
 	}
+}
+
+// A child on another node is followed from what that node says of it, as
+// after the parent's daemon restarted, which spawned none; and on through a
+// time the node is out of reach, during which it is not taken for at work:
+// an exit meanwhile is told of once the node is back.
+func TestARemoteChildIsFollowedAcrossAnOutage(t *testing.T) {
+	a := meshDaemon(t, "follow-a")
+	b := meshDaemon(t, "follow-b", p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+	parent, _ := messagingSession(t, a, "parent-agent", "product")
+	child, _ := messagingSession(t, b, "child-agent", "product")
+	seedTestRecord(t, b, sessionstore.Record{
+		ID:    child.ID(),
+		Def:   sessionstore.Definition{NodeID: b.config().NodeID, Agent: "claude", ParentID: parent.ID(), ParentNodeID: a.config().NodeID},
+		Place: sessionstore.Place{Project: child.Info().GetProject()},
+	})
+	parent.SetStatus(protocol.AgentDone)
+	child.SetStatus(protocol.AgentWorking)
+	parentIs := func(status string) func() bool {
+		return func() bool { return parent.Info().GetStatus() == status }
+	}
+	waitForWithin(t, 15*time.Second, "the child's work never showed at its parent", parentIs(protocol.AgentWorking))
+
+	if ok, err := b.p2p.Keys().Remove(ssh.FingerprintSHA256(a.p2p.Key())); err != nil || !ok {
+		t.Fatalf("shutting a out of b: %v, %v", ok, err)
+	}
+	b.p2p.Reconsider()
+	waitForWithin(t, 15*time.Second, "a child out of reach still counts as at work", parentIs(protocol.AgentDone))
+	child.Close()
+
+	letIn(t, b, a)
+	waitForWithin(t, 15*time.Second, "the parent never heard its child exited", func() bool {
+		inbox, _ := a.projectAgents.messages.pending(parent.ID())
+		return slices.ContainsFunc(inbox, func(m agentMessage) bool {
+			return m.Note && m.From == child.ID() && strings.Contains(m.Text, "exited")
+		})
+	})
 }
 
 // In clones of one git repository (with no explicit workspace project), an

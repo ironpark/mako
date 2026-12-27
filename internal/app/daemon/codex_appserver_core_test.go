@@ -213,7 +213,7 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	// Verify initialize(NonOriginatingClientName), thread/loaded/list, thread/read(includeTurns=true), and thread/resume(excludeTurns=true).
 	rpcs := readRecordedCodexRPCs(t, rpcLog)
 	var methods []string
-	var sawInitNonOrig, sawReadWithTurns, sawResumeExcludeTurns bool
+	var sawInitNonOrig, sawRead, sawResumeExcludeTurns bool
 	for _, r := range rpcs {
 		methods = append(methods, r.Method)
 		switch r.Method {
@@ -224,8 +224,8 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 			}
 		case "thread/read":
 			var p appserver.ThreadReadParams
-			if json.Unmarshal(r.Params, &p) == nil && p.ThreadID == "th-core-1" && p.IncludeTurns {
-				sawReadWithTurns = true
+			if json.Unmarshal(r.Params, &p) == nil && p.ThreadID == "th-core-1" && !p.IncludeTurns {
+				sawRead = true
 			}
 		case "thread/resume":
 			var p appserver.ThreadResumeParams
@@ -234,9 +234,9 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 			}
 		}
 	}
-	if !sawInitNonOrig || !sawReadWithTurns || !sawResumeExcludeTurns {
+	if !sawInitNonOrig || !sawRead || !sawResumeExcludeTurns {
 		t.Fatalf("unexpected RPC handshake sequence %v (init=%v read=%v resume=%v)",
-			methods, sawInitNonOrig, sawReadWithTurns, sawResumeExcludeTurns)
+			methods, sawInitNonOrig, sawRead, sawResumeExcludeTurns)
 	}
 
 	// Release live notifications from fake server and verify TUI approval clearance + live blocks + completion flow.

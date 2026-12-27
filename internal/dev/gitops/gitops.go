@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -52,12 +51,12 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.GitChanges{Root: wt.Filesystem.Root(), Branch: branch(repo)}
+	out := &protocol.GitChanges{Root: wt.Filesystem.Root(), Branch: gitref.ValidText(branch(repo))}
 	st, track, heads, err := status(ctx, wt, out.GetRoot())
 	if err != nil {
 		return nil, err
 	}
-	out.Upstream, out.Ahead, out.Behind = track.upstream, int64(track.ahead), int64(track.behind)
+	out.Upstream, out.Ahead, out.Behind = gitref.ValidText(track.upstream), int64(track.ahead), int64(track.behind)
 	remote := "origin"
 	if r, _, ok := strings.Cut(out.Upstream, "/"); ok && r != "" {
 		remote = r
@@ -65,7 +64,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	out.DefaultBranch = RemoteDefaultBranch(out.GetRoot(), remote)
 	if refs, err := repo.Branches(); err == nil {
 		_ = refs.ForEach(func(r *plumbing.Reference) error {
-			out.Branches = append(out.Branches, r.Name().Short())
+			out.Branches = append(out.Branches, gitref.ValidText(r.Name().Short()))
 			return nil
 		})
 		slices.Sort(out.Branches)
@@ -73,7 +72,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if refs, err := repo.References(); err == nil {
 		_ = refs.ForEach(func(r *plumbing.Reference) error {
 			if r.Name().IsRemote() && !strings.HasSuffix(r.Name().String(), "/HEAD") {
-				out.RemoteBranches = append(out.RemoteBranches, r.Name().Short())
+				out.RemoteBranches = append(out.RemoteBranches, gitref.ValidText(r.Name().Short()))
 			}
 			return nil
 		})
@@ -86,6 +85,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if out.Operation = Operation(ctx, out.GetRoot()); out.Operation != "" {
 		unmerged = conflicted(ctx, out.GetRoot())
 	}
+	known := counts.recall(out.GetRoot(), len(st))
 	// HEAD's tree is read for a file whose lines are not counted already.
 	var tree *object.Tree
 	treeRead := false
@@ -94,33 +94,35 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 		if !ok {
 			continue
 		}
-		full := filepath.Join(out.GetRoot(), filepath.FromSlash(f.GetPath()))
-		info, err := os.Stat(full)
+		full := filepath.Join(out.GetRoot(), filepath.FromSlash(p))
+		info, err := os.Lstat(full) // a link is a file of its own, whatever it points to
 		curOK := err == nil && !info.IsDir()
 		if f.GetStatus() == protocol.GitAdded && !curOK {
 			continue // added to the index and gone from the disk: nothing to show
 		}
-		if unmerged[f.GetPath()] {
+		if unmerged[p] {
 			f.Status = protocol.GitConflicted
 		}
-		head, known := heads[p]
-		key := countKey{path: full, head: head, cur: curOK}
+		head, asGit := heads[p] // none from go-git, nor for a conflict
+		key := countKey{path: p, head: head, cur: curOK}
 		if curOK {
 			key.size, key.mod = info.Size(), info.ModTime().UnixNano()
 		}
-		c, ok := counts.get(key)
-		if !known || !ok {
+		c, ok := known.get(key)
+		if !asGit || !ok {
 			if !treeRead {
 				tree, treeRead = headTree(repo), true
 			}
-			c = countFile(tree, cmp.Or(f.GetFrom(), f.GetPath()), out.GetRoot(), f.GetPath())
-			if known {
-				counts.put(key, c)
+			c = countFile(tree, cmp.Or(f.GetFrom(), p), out.GetRoot(), p)
+			if asGit {
+				known.put(key, c)
 			}
 		}
 		f.Binary, f.Added, f.Removed = c.binary, int64(c.added), int64(c.removed)
+		f.Path, f.From = gitref.WirePath(p), gitref.WirePath(f.GetFrom())
 		out.Files = append(out.Files, f)
 	}
+	counts.keep(out.GetRoot(), known)
 	slices.SortFunc(out.Files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return out, nil
 }
@@ -142,7 +144,7 @@ func countFile(tree *object.Tree, from, root, p string) counted {
 // HEAD has the same object for it and the disk the same size and time.
 var counts countCache
 
-// countKey is what a file's count depends on: its path on the disk, the
+// countKey is what a file's count depends on: its path in the work tree, the
 // object HEAD has for it, "" or zeros for none, and the file on the disk.
 type countKey struct {
 	path, head string
@@ -155,30 +157,60 @@ type counted struct {
 	binary         bool
 }
 
+// countCache keeps the counts of each list of changes as it was last read,
+// however long, and of no file it no longer has: a list by the work tree it is
+// of, and what else tells it from the tree's others.
 type countCache struct {
-	sync.Mutex
-	m map[countKey]counted
+	mu    sync.Mutex
+	lists map[string]map[countKey]counted // never changed once kept
+	used  []string                        // the lists' names, the last read last
 }
 
-func (c *countCache) get(k countKey) (counted, bool) {
-	c.Lock()
-	defer c.Unlock()
-	v, ok := c.m[k]
+// mostCounted is how many lists are kept: those not read for longest go.
+const mostCounted = 32
+
+// countRead is one reading of a list: the counts it had before, and those of
+// the files it has now.
+type countRead struct {
+	before, now map[countKey]counted
+}
+
+// recall begins a reading of the list named name, of about n files.
+func (c *countCache) recall(name string, n int) countRead {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return countRead{before: c.lists[name], now: make(map[countKey]counted, n)}
+}
+
+// keep has the list named name be as r read it.
+func (c *countCache) keep(name string, r countRead) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used = slices.DeleteFunc(c.used, func(u string) bool { return u == name })
+	if len(r.now) == 0 {
+		delete(c.lists, name)
+		return
+	}
+	if c.lists == nil {
+		c.lists = make(map[string]map[countKey]counted)
+	}
+	c.lists[name] = r.now
+	if c.used = append(c.used, name); len(c.used) > mostCounted {
+		delete(c.lists, c.used[0])
+		c.used = c.used[1:]
+	}
+}
+
+// get is the count a file had at k, which it then still has.
+func (r countRead) get(k countKey) (counted, bool) {
+	v, ok := r.before[k]
+	if ok {
+		r.now[k] = v
+	}
 	return v, ok
 }
 
-// put keeps a count, starting afresh past mostCounts: an entry outlives
-// its file's next change, and nothing else removes it.
-func (c *countCache) put(k countKey, v counted) {
-	c.Lock()
-	defer c.Unlock()
-	if c.m == nil || len(c.m) >= mostCounts {
-		c.m = make(map[countKey]counted)
-	}
-	c.m[k] = v
-}
-
-const mostCounts = 4096
+func (r countRead) put(k countKey, v counted) { r.now[k] = v }
 
 // status is the work tree's status, its branch's upstream and, by path,
 // the object HEAD has for each changed file. git reports them when it is
@@ -188,7 +220,7 @@ const mostCounts = 4096
 // fallback, which knows no upstream, nor the objects; but not for a git
 // that ran out of time, as go-git would take longer still.
 func status(ctx context.Context, wt *git.Worktree, root string) (git.Status, tracking, map[string]string, error) {
-	out, err := safeexec.Output(exec.CommandContext(ctx, "git", "-C", root, "--no-optional-locks",
+	out, err := safeexec.Output(gitProcess(ctx, "-C", root, "--no-optional-locks",
 		"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"))
 	if err != nil && ctx.Err() != nil {
 		return nil, tracking{}, nil, ctx.Err()
@@ -263,7 +295,8 @@ func parsePorcelain(out []byte) (git.Status, tracking, map[string]string) {
 	return st, t, heads
 }
 
-// change reads a file's status codes as one change, or reports none.
+// change reads a file's status codes as one change, its paths as the disk has
+// them, or reports none.
 func change(p string, fs *git.FileStatus) (*protocol.GitFile, bool) {
 	f := &protocol.GitFile{Path: p}
 	switch {
@@ -309,14 +342,18 @@ func headTree(repo *git.Repository) *object.Tree {
 	return tree
 }
 
-// headContent is a file as HEAD has it, and whether it has it.
+// headContent is a file as HEAD has it, and whether it has it; one too large
+// to diff is a NUL, which then shows as binary.
 func headContent(tree *object.Tree, p string) (string, bool) {
 	if tree == nil {
 		return "", false
 	}
 	f, err := tree.File(p)
-	if err != nil || f.Size > maxCounted {
-		return "", err == nil
+	if err != nil {
+		return "", false
+	}
+	if f.Size > maxCounted {
+		return "\x00", true
 	}
 	s, err := f.Contents()
 	return s, err == nil
@@ -397,8 +434,6 @@ func count(old, cur string) (added, removed int) {
 	return gitref.CountLineChanges(old, cur)
 }
 
-func splitLines(s string) []string { return gitref.SplitLines(s) }
-
 func lineCount(s string) int {
 	if s == "" {
 		return 0
@@ -411,7 +446,7 @@ func lineCount(s string) int {
 }
 
 // Diff is one file's changes against HEAD as unified diff hunks. from is
-// the path HEAD has it at, for a rename, or "".
+// the path HEAD has it at, for a rename, or ""; both as the disk has them.
 func Diff(root, p, from string) (*protocol.Diff, error) {
 	if err := cmp.Or(inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
@@ -422,7 +457,7 @@ func Diff(root, p, from string) (*protocol.Diff, error) {
 	}
 	old, _ := headContent(headTree(repo), cmp.Or(from, p))
 	cur, _ := diskContent(root, p)
-	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeUncommitted}
+	out := &protocol.Diff{Path: gitref.WirePath(p), DiffScope: protocol.DiffScopeUncommitted}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil

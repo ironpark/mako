@@ -3,6 +3,7 @@ package forge
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -166,10 +167,6 @@ const (
 		files(first: 100) { nodes { path additions deletions changeType viewerViewedState } pageInfo { hasNextPage endCursor } }`
 	fileFields = `files(first: 100, after: $after) { nodes { path additions deletions changeType viewerViewedState } pageInfo { hasNextPage endCursor } }`
 )
-
-// maxPages bounds what is read a page at a time: a list's items, a pull
-// request's files, as GitHub lists up to 3000 of those.
-const maxPages = 30
 
 func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.ForgeItems, error) {
 	kind := r.GetKind()
@@ -1005,36 +1002,49 @@ func (j job) proto() *protocol.ForgeCheck {
 	return c
 }
 
+// runs and jobs are lists the API gives inside an object.
+type (
+	runs []run
+	jobs []job
+)
+
+func (l *runs) UnmarshalJSON(b []byte) error {
+	var in struct {
+		Runs []run `json:"workflow_runs"`
+	}
+	err := json.Unmarshal(b, &in)
+	*l = in.Runs
+	return err
+}
+
+func (l *jobs) UnmarshalJSON(b []byte) error {
+	var in struct {
+		Jobs []job `json:"jobs"`
+	}
+	err := json.Unmarshal(b, &in)
+	*l = in.Jobs
+	return err
+}
+
 func (g *github) listRuns(ctx context.Context, branch string, limit int) (*protocol.ForgeItems, error) {
+	var query string
+	if branch != "" {
+		query = "branch=" + url.QueryEscape(branch)
+	}
+	list, err := githubList[runs](ctx, g, "/actions/runs", query, limit)
+	if err != nil {
+		return nil, err
+	}
 	reply := &protocol.ForgeItems{}
-	for page := 1; len(reply.Items) < limit && page <= maxPages; page++ {
-		path := fmt.Sprintf("/actions/runs?per_page=%d&page=%d", min(limit, 100), page)
-		if branch != "" {
-			path += "&branch=" + url.QueryEscape(branch)
-		}
-		var runs struct {
-			Runs []run `json:"workflow_runs"`
-		}
-		if err := g.rest(ctx, http.MethodGet, g.path(path), nil, &runs); err != nil {
-			return nil, err
-		}
-		for _, r := range runs.Runs[:min(len(runs.Runs), limit-len(reply.Items))] {
-			reply.Items = append(reply.Items, r.proto())
-		}
-		if len(runs.Runs) < min(limit, 100) {
-			break
-		}
+	for _, r := range list {
+		reply.Items = append(reply.Items, r.proto())
 	}
 	return reply, nil
 }
 
 // jobs are run n's jobs, of its latest attempt.
 func (g *github) jobs(ctx context.Context, n int64) ([]job, error) {
-	var jobs struct {
-		Jobs []job `json:"jobs"`
-	}
-	err := g.rest(ctx, http.MethodGet, g.path(fmt.Sprintf("/actions/runs/%d/jobs?per_page=100", n)), nil, &jobs)
-	return jobs.Jobs, err
+	return githubList[jobs](ctx, g, fmt.Sprintf("/actions/runs/%d/jobs", n), "", maxPages*githubPageSize)
 }
 
 func (g *github) viewRun(ctx context.Context, n int64) (*protocol.ForgeDetail, error) {
@@ -1054,19 +1064,13 @@ func (g *github) viewRun(ctx context.Context, n int64) (*protocol.ForgeDetail, e
 }
 
 func (g *github) listReleases(ctx context.Context, limit int) (*protocol.ForgeItems, error) {
+	rels, err := githubList[[]release](ctx, g, "/releases", "", limit)
+	if err != nil {
+		return nil, err
+	}
 	reply := &protocol.ForgeItems{}
-	perPage := min(limit, 100)
-	for page := 1; len(reply.Items) < limit && page <= maxPages; page++ {
-		var rels []release
-		if err := g.rest(ctx, http.MethodGet, g.path(fmt.Sprintf("/releases?per_page=%d&page=%d", perPage, page)), nil, &rels); err != nil {
-			return nil, err
-		}
-		for _, rel := range rels[:min(len(rels), limit-len(reply.Items))] {
-			reply.Items = append(reply.Items, rel.proto(false))
-		}
-		if len(rels) < perPage {
-			break
-		}
+	for _, rel := range rels {
+		reply.Items = append(reply.Items, rel.proto(false))
 	}
 	markLatestRelease(reply.Items)
 	return reply, nil

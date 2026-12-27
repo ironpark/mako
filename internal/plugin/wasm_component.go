@@ -28,12 +28,13 @@ import (
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
+// wasmEpochTick is how often the epoch advances while a call that is over its
+// time has yet to stop.
 const wasmEpochTick = 10 * time.Millisecond
 
 // sharedWasmEngine is the process's shared Wasmtime engine with component
-// model and epoch interruption enabled. A single background ticker advances
-// the epoch periodically; each in-flight call also bumps the epoch immediately
-// when its budget/context cancels.
+// model and epoch interruption enabled. Its epoch advances only to stop a
+// call: see armWasmBudget.
 var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 	if err := wasmrt.LoadError(); err != nil {
 		return nil, fmt.Errorf("wasmtime unavailable: %w", err)
@@ -42,15 +43,7 @@ var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 	cfg.SetWasmComponentModel(true)
 	cfg.SetEpochInterruption(true)
 	cfg.SetMaxWasmStack(DefaultLimits.Stack)
-	eng := wasmtime.NewEngineWithConfig(cfg)
-	go func() {
-		t := time.NewTicker(wasmEpochTick)
-		defer t.Stop()
-		for range t.C {
-			eng.IncrementEpoch()
-		}
-	}()
-	return eng, nil
+	return wasmtime.NewEngineWithConfig(cfg), nil
 })
 
 // startWasmRuntime compiles (or loads from cache) and instantiates a .wasm
@@ -213,12 +206,26 @@ func (w *wasmComponentRuntime) export(name string) *wasmtime.ComponentFunc {
 	return w.inst.GetFunc(w.store, fn)
 }
 
+// componentBytes is b as a list<u8>, an element of which takes a whole
+// ComponentVal: wasmtime has no value for bytes.
 func componentBytes(b []byte) wasmtime.ComponentVal {
-	v := wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindList}
-	for _, x := range b {
-		v.Elems = append(v.Elems, wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindU8, Int: int64(x)})
+	elems := make([]wasmtime.ComponentVal, len(b))
+	for i, x := range b {
+		elems[i] = wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindU8, Int: int64(x)}
 	}
-	return v
+	return wasmtime.ComponentVal{Kind: wasmtime.ComponentValKindList, Elems: elems}
+}
+
+// bytesOfComponent is the list<u8> v as bytes.
+func bytesOfComponent(v wasmtime.ComponentVal) ([]byte, error) {
+	b := make([]byte, len(v.Elems))
+	for i, e := range v.Elems {
+		if e.Kind != wasmtime.ComponentValKindU8 {
+			return nil, errors.New("expected byte")
+		}
+		b[i] = byte(e.Int)
+	}
+	return b, nil
 }
 
 func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args ...any) (_ string, err error) {
@@ -357,9 +364,9 @@ func (w *wasmComponentRuntime) invoke(ctx context.Context, method string, args .
 		return "", errors.New("missing component result payload")
 	}
 	if method == "save" {
-		var b []byte
-		for _, v := range r.Payload.Elems {
-			b = append(b, byte(v.Int))
+		b, err := bytesOfComponent(*r.Payload)
+		if err != nil {
+			return "", err
 		}
 		return base64.StdEncoding.EncodeToString(b), nil
 	}
@@ -469,15 +476,30 @@ func newSandboxedWasmStore(engine *wasmtime.Engine, lim Limits, getCtx func() co
 	return store
 }
 
-func armWasmBudget(ctx context.Context, engine *wasmtime.Engine, store *wasmtime.Store) func() {
+// armWasmBudget stops the call about to enter store once ctx is done, until
+// disarmed as the call returns. The epoch is the engine's, so that a store
+// looks at its context for another's call too; one that looked just before
+// its own was done sets its deadline past the epoch that told it so, and
+// needs the next.
+func armWasmBudget(ctx context.Context, engine *wasmtime.Engine, store *wasmtime.Store) (disarm func()) {
 	store.SetEpochDeadline(1)
-	if ctx == nil {
-		return func() {}
-	}
+	returned := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		engine.IncrementEpoch()
+		t := time.NewTicker(wasmEpochTick)
+		defer t.Stop()
+		for {
+			engine.IncrementEpoch()
+			select {
+			case <-returned:
+				return
+			case <-t.C:
+			}
+		}
 	})
-	return func() { stop() }
+	return func() {
+		stop()
+		close(returned)
+	}
 }
 
 func classifyWasmErr(ctx context.Context, err error) error {

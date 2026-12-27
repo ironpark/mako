@@ -37,9 +37,12 @@ import (
 	"github.com/ironpark/mako/internal/dev/codesearch"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -118,6 +121,7 @@ type Daemon struct {
 	openTargets    openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines       routineRunner      // the routines' files and the runs they start; see routines.go
 	peers          *peerTable
+	known          *knownnodes.Book // which peer is which node
 	ssh            *sshManager
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
@@ -167,6 +171,7 @@ type Daemon struct {
 	projects             projectStore              // the projects of several folders; see projects.go
 	linking              map[string]*linkTry       // peer ID -> how its link is being made, until one holds
 	stateSenders         stateSenders              // coalesced per-peer state senders; see mesh.go
+	stateEncoder         *meshstate.Encoder        // what the peers are sent
 	ctx                  context.Context           // Run's, for work that outlasts a request
 
 	kinds  map[string]device.Kind // the kinds of device; see devices.go
@@ -174,6 +179,7 @@ type Daemon struct {
 	leases leases                 // the devices this node borrows
 
 	agentFile     agentFile
+	agentInfoSeen agentInfoSeen
 	actionsMu     sync.Mutex
 	customActions *customactions.Engine // lightweight QuickJS actions.js runtime; see custom_actions.go
 	plugins       *plugin.Manager       // the node's plugins; see plugins.go
@@ -289,11 +295,14 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log = slog.Default()
 	}
 	snap := cloneConfig(cfg)
+	known := knownnodes.New(log)
 	d := &Daemon{
+		known:        known,
 		log:          log,
 		sessionStore: sessionstore.New(snap.NodeID, log),
 		sessions:     newRegistry(),
-		peers:        newPeerTable(),
+		peers:        newPeerTable(known),
+		stateEncoder: meshstate.NewEncoder(log),
 		promotions:   newPromotionLedger(),
 		linking:      map[string]*linkTry{},
 		ctx:          context.Background(),
@@ -312,6 +321,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		hookBinary: hookProgram,
 	}
 	d.cfgSnap.Store(snap)
+	d.hosts.seq.Store(1 << hostEpochShift) // until Run loads the last run's
 	d.kinds = deviceKinds(snap, d.sandboxDenyLoopbackPort)
 	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)
@@ -363,6 +373,10 @@ func (d *Daemon) Self() *protocol.Node {
 // (agent_sync_conflicts and AgentInfo.sync_conflict) are populated exclusively
 // for local front-end callers (!forPeer) and omitted for all peer/plugin paths.
 func (d *Daemon) selfForCaller(forPeer bool) *protocol.Node {
+	return d.selfWithAgents(forPeer, d.agentInfoForCaller(forPeer))
+}
+
+func (d *Daemon) selfWithAgents(forPeer bool, agents []*protocol.AgentInfo) *protocol.Node {
 	cfg := d.config()
 	node := &protocol.Node{
 		Id:         cfg.NodeID,
@@ -374,7 +388,7 @@ func (d *Daemon) selfForCaller(forPeer bool) *protocol.Node {
 		Source:     "self",
 		LastSeen:   timestamppb.Now(),
 		Revision:   protocol.Revision,
-		Agents:     d.agentInfoForCaller(forPeer),
+		Agents:     agents,
 		PeerId:     d.peerID(),
 		Multiaddrs: d.multiaddrs(),
 		Key:        d.keyPrint,
@@ -404,9 +418,8 @@ func (d *Daemon) p2pError() string {
 // publicSelf is this daemon as it shows itself to a node it does not let
 // in: without the agents it can launch, or its workspace's digest.
 func (d *Daemon) publicSelf() *protocol.Node {
-	self := d.selfForCaller(true)
+	self := d.selfWithAgents(true, nil)
 	self.Addr, self.Multiaddrs = "", nil
-	self.Agents = nil
 	self.Projects = nil
 	self.WorkspaceDigest = nil
 	self.P2PError = ""
@@ -493,9 +506,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	cfg := d.config()
-	d.workspace.load(dir, cfg.NodeID)
-	d.pluginConfigSync.load(dir, cfg.NodeID)
-	d.agentSync.load(dir, cfg.NodeID)
+	if err := d.keptLoaded(d.workspace.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
+	if err := d.keptLoaded(d.pluginConfigSync.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
+	if err := d.keptLoaded(d.agentSync.load(dir, cfg.NodeID)); err != nil {
+		return err
+	}
 	d.layouts.load(dir)
 	d.projects.load(dir)
 	d.syncWorkspaceProjects()
@@ -594,6 +613,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startCustomActions(ctx)
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
+	d.pluginConfigSync.applyWanted()
+	d.configSyncWG.Go(func() { applyWhenWanted(ctx, d.pluginConfigSync.wake, d.applyPluginConfigSync) })
 	defer func() {
 		cancel()
 		d.closeCustomActions()
@@ -663,17 +684,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 // serve takes front-ends' connections on the socket, one request stream
 // to a connection.
 func (d *Daemon) serve(ctx context.Context) {
-	for {
-		conn, err := d.ln.Accept()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return
-			}
-			d.log.Warn("accept failed", "err", err)
-			continue
-		}
+	accept.Loop(ctx, d.ln, d.log, func(conn net.Conn) {
 		go d.serveRequests(ctx, transport.NewStream(conn), false, "stream")
-	}
+	})
 }
 
 // serveStream handles one request stream: from a front-end on the socket,
@@ -697,7 +710,7 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		}
 		ctx = withFromPeer(withHops(ctx, hello.GetHops()+1))
 	}
-	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.selfForCaller(fromPeer)}); err != nil {
+	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.selfWithAgents(fromPeer, d.recentAgentInfo(fromPeer))}); err != nil {
 		return err
 	}
 

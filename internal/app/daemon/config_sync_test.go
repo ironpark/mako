@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,7 +19,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -202,6 +205,148 @@ label = "API Token"
 	if err := a.dispatch(ctx, nil, env, false); err == nil || !strings.Contains(err.Error(), "mutually trusted peer") {
 		t.Fatalf("non-peer sync call: got %v, want peer-only refusal", err)
 	}
+}
+
+// What a peer's state asks for is applied when the daemon starts, and again
+// while the registry it comes from does not answer, until it does.
+func TestPluginConfigSyncInstallsOnceTheRegistryAnswers(t *testing.T) {
+	testRegistries, pluginApplyRetry = true, time.Millisecond
+	t.Cleanup(func() { testRegistries, pluginApplyRetry = false, 15*time.Second })
+
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	data, pkg, err := pack.Build(map[string][]byte{
+		"plugin.toml": []byte("id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\n"),
+		"main.js":     []byte(`export default { activate() {} }`),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	var up atomic.Bool
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	sum := sha256.Sum256(data)
+	index, err := (&pluginregistry.Index{
+		Format: pluginregistry.Format, Name: "test",
+		Plugins: []*pluginregistry.Entry{{
+			ID: "hello", Publisher: "test", Key: pack.PublicKey(priv),
+			Versions: []*pluginregistry.Version{{
+				Version: "1.0.0", API: pkg.Manifest.API, URL: srv.URL + "/hello.makoplugin",
+				SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+			}},
+		}},
+	}).Marshal(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("/reg/mako-registry.json", func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1); !up.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(index)
+	})
+	mux.HandleFunc("/hello.makoplugin", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) })
+	regURL := srv.URL + "/reg/mako-registry.json"
+
+	// The state as merged from a peer, by a daemon stopped before it applied it.
+	now := time.Now().UnixMilli()
+	stamp := func() *protocol.HLC { return &protocol.HLC{WallTime: now, NodeId: "peer"} }
+	state, err := proto.Marshal(&protocol.PluginConfigSyncState{
+		Registries: map[string]*protocol.ElementMeta{regURL: {AddedAt: stamp()}},
+		Installs: map[string]*protocol.PluginInstallSyncEntry{
+			"hello": {Installed: true, Registry: regURL, Key: pack.PublicKey(priv), Version: "1.0.0", Clock: stamp()},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := meshDaemonPrepared(t, "a", nil, func(d *Daemon) {
+		if err := os.WriteFile(filepath.Join(d.dir, "plugin-config-sync.pb"), state, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	waitFor(t, "the registry asked again and again", func() bool { return asked.Load() >= 10 })
+	if _, had := d.store.Installed("hello"); had {
+		t.Fatal("installed from a registry that does not answer")
+	}
+	up.Store(true)
+	d.pluginConfigSync.applyWanted() // should it have given up meanwhile
+	waitFor(t, "hello installed", func() bool { _, had := d.store.Installed("hello"); return had })
+
+	// An update wanted and not applied before the daemon stopped is not
+	// taken for this node's going back to the version it has.
+	p := &d.pluginConfigSync
+	p.mu.Lock()
+	p.base = pluginLocalBaseline{}
+	p.state.Installs["hello"].Version = "1.1.0"
+	p.mu.Unlock()
+	d.captureLocalPluginConfig()
+	if st, _ := p.snapshot(); st.GetInstalls()["hello"].GetVersion() != "1.1.0" {
+		t.Errorf("the version wanted became %s", st.GetInstalls()["hello"].GetVersion())
+	}
+}
+
+// An apply that fails is run again later and later, a bounded number of
+// times, and at once when what is wanted changes.
+func TestApplyWhenWantedBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		var runs []time.Duration
+		var offline atomic.Bool
+		wake := make(chan struct{}, 1)
+		want := func() { start = time.Now(); runs = nil; wake <- struct{}{} }
+		go applyWhenWanted(ctx, wake, func(context.Context) error {
+			runs = append(runs, time.Since(start))
+			if offline.Load() {
+				return errors.New("offline")
+			}
+			return nil
+		})
+		synctest.Wait()
+		if len(runs) != 0 {
+			t.Fatal("applied before it was wanted")
+		}
+
+		want()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 1 {
+			t.Fatalf("an apply that went well was run %d times", len(runs))
+		}
+
+		offline.Store(true)
+		want()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 1+pluginApplyRetries {
+			t.Fatalf("run %d times", len(runs))
+		}
+		for i := 1; i < len(runs); i++ {
+			if gap := runs[i] - runs[i-1]; gap != min(pluginApplyRetry<<(i-1), pluginApplyRetryMax) {
+				t.Errorf("run %d came %s after the one before", i, gap)
+			}
+		}
+
+		// Changed in the middle of the waiting, it starts anew.
+		want()
+		time.Sleep(10 * pluginApplyRetry) // four runs: at 0, 1, 3 and 7
+		synctest.Wait()
+		if len(runs) != 4 {
+			t.Fatalf("run %d times before the change", len(runs))
+		}
+		want()
+		synctest.Wait()
+		offline.Store(false)
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if len(runs) != 2 || runs[0] != 0 || runs[1] != pluginApplyRetry {
+			t.Fatalf("after the change it was run at %v", runs)
+		}
+	})
 }
 
 func writeConfigJSON(t *testing.T, path string, cfg *config.Config) {
@@ -424,7 +569,7 @@ func TestAgentSyncMetaPromptsValidationAndRejection(t *testing.T) {
 			"clean.md":          {Value: validV2, Clock: clk},
 		},
 	}
-	if _, changed := d.agentSync.merge(d.config().NodeID, st); !changed {
+	if _, changed, err := d.agentSync.merge(d.config().NodeID, st); err != nil || !changed {
 		t.Fatal("expected merge to report changed")
 	}
 	d.applyAgentConfigSync()
@@ -897,6 +1042,260 @@ func TestAgentConfigSyncLoadPurgesLegacyTag4(t *testing.T) {
 	}
 }
 
+// testPrompt is a meta prompt whose text is body.
+func testPrompt(body string) []byte {
+	return []byte("---\ndescription: d\n---\n" + body + "\n")
+}
+
+// writePrompt saves a user meta prompt of d's as an editor does, and returns
+// its path.
+func writePrompt(t *testing.T, d *Daemon, file string, body []byte) string {
+	t.Helper()
+	path := filepath.Join(d.metaPromptsDir(), file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// giveAgentConfig is one exchange of agent config, from's side taken in by to.
+func giveAgentConfig(from, to *Daemon) {
+	from.captureLocalAgentConfig()
+	st, _ := from.agentSync.snapshot()
+	to.mergeAgentConfig(st)
+}
+
+// TestAgentSyncFileThatCannotBeReadIsNotDeleted: a meta prompt that is there
+// but cannot be read, or is too large to sync, stays on this node and its
+// peers whatever else syncs, and syncs again once it can be read. Only one
+// that is gone is deleted.
+func TestAgentSyncFileThatCannotBeReadIsNotDeleted(t *testing.T) {
+	large := testPrompt(strings.Repeat("x", maxSyncedFileBytes))
+	for name, tc := range map[string]struct {
+		hide func(path string) error
+		back func(path string) error // what makes the file readable again
+	}{
+		"no regular file": {
+			hide: func(path string) error { return errors.Join(os.Rename(path, path+".away"), os.Mkdir(path, 0o755)) },
+			back: func(path string) error { return errors.Join(os.Remove(path), os.Rename(path+".away", path)) },
+		},
+		"link into a volume not mounted": {
+			hide: func(path string) error {
+				return errors.Join(os.Rename(path, path+".away"), os.Symlink(filepath.Join(filepath.Dir(path), "volume", "review.md"), path))
+			},
+			back: func(path string) error { return errors.Join(os.Remove(path), os.Rename(path+".away", path)) },
+		},
+		"folder a link into a volume not mounted": {
+			hide: func(path string) error {
+				dir := filepath.Dir(path)
+				return errors.Join(os.Rename(dir, dir+".away"), os.Symlink(dir+".volume", dir))
+			},
+			back: func(path string) error {
+				dir := filepath.Dir(path)
+				return errors.Join(os.Remove(dir), os.Rename(dir+".away", dir))
+			},
+		},
+		"too large": {
+			hide: func(path string) error { return os.WriteFile(path, large, 0o644) },
+			back: func(path string) error { return os.WriteFile(path, testPrompt("mine"), 0o644) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := meshDaemon(t, "a"), meshDaemon(t, "b")
+			pa := writePrompt(t, a, "review.md", testPrompt("mine"))
+			pb := filepath.Join(b.metaPromptsDir(), "review.md")
+			giveAgentConfig(a, b)
+			if got, err := os.ReadFile(pb); err != nil || !bytes.Equal(got, testPrompt("mine")) {
+				t.Fatalf("not synced: %q %v", got, err)
+			}
+
+			if err := tc.hide(pa); err != nil {
+				t.Fatal(err)
+			}
+			hidden, err := os.Lstat(pa)
+			hiddenGone := err != nil // the folder is what is hidden
+			giveAgentConfig(a, b)
+			if st, _ := a.agentSync.snapshot(); st.GetMetaPrompts()["review.md"].GetDeleted() {
+				t.Fatal("recorded as deleted")
+			}
+			if got, err := os.ReadFile(pb); err != nil || !bytes.Equal(got, testPrompt("mine")) {
+				t.Fatalf("the peer's was changed: %q %v", got, err)
+			}
+			// What the peer changes meanwhile leaves the file alone too, its
+			// deletion of it included.
+			if err := os.Remove(pb); err != nil {
+				t.Fatal(err)
+			}
+			writePrompt(t, b, "other.md", testPrompt("unrelated"))
+			giveAgentConfig(b, a)
+			if fi, err := os.Lstat(pa); !hiddenGone && (err != nil || !os.SameFile(fi, hidden) || fi.Size() != hidden.Size()) {
+				t.Fatalf("the file was touched: %v %v", fi, err)
+			}
+
+			if err := tc.back(pa); err != nil {
+				t.Fatal(err)
+			}
+			writePrompt(t, a, "review.md", testPrompt("edited"))
+			giveAgentConfig(a, b)
+			if got, err := os.ReadFile(pb); err != nil || !bytes.Equal(got, testPrompt("edited")) {
+				t.Fatalf("an edit after it could be read did not sync: %q %v", got, err)
+			}
+
+			if err := os.Remove(pa); err != nil {
+				t.Fatal(err)
+			}
+			giveAgentConfig(a, b)
+			if _, err := os.Stat(pb); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a deletion did not sync: %v", err)
+			}
+		})
+	}
+}
+
+// TestAgentSyncKeepsEditsSavedDuringAnExchange: what the user saves after
+// this node's state was captured for a peer, and before the peer's answer is
+// applied, wins over it and syncs.
+func TestAgentSyncKeepsEditsSavedDuringAnExchange(t *testing.T) {
+	a := meshDaemon(t, "a")
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	saveConfig := func(arg string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"context_servers":{"docs":{"command":{"path":"docs","args":[%q]}}}}`, arg)
+		if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveConfig("old")
+	a.FollowAgents(cfgPath)
+	path := writePrompt(t, a, "review.md", testPrompt("old"))
+	gone := writePrompt(t, a, "gone.md", testPrompt("gone"))
+	a.captureLocalAgentConfig()
+
+	writePrompt(t, a, "review.md", testPrompt("edited"))
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	saveConfig("new")
+	server, err := syncstate.MarshalMCPServer(mcp.Server{Command: &mcp.Command{Path: "peer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 1000, NodeID: "peer"})
+	a.mergeAgentConfig(&protocol.AgentSyncState{
+		MetaPrompts:    map[string]*protocol.BytesReg{"other.md": {Value: testPrompt("unrelated"), Clock: clock}},
+		ContextServers: map[string]*protocol.BytesReg{"peer": {Value: server, Clock: clock}},
+	})
+
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, testPrompt("edited")) {
+		t.Errorf("the edit was undone: %q %v", got, err)
+	}
+	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the deletion was undone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(a.metaPromptsDir(), "other.md")); err != nil {
+		t.Errorf("the peer's own change was not applied: %v", err)
+	}
+	servers := a.followed().servers
+	if docs, peer := servers["docs"].Command, servers["peer"].Command; docs == nil || !slices.Equal(docs.Args, []string{"new"}) || peer == nil {
+		t.Errorf("servers %+v", servers)
+	}
+	a.captureLocalAgentConfig()
+	st, _ := a.agentSync.snapshot()
+	if !bytes.Equal(st.GetMetaPrompts()["review.md"].GetValue(), testPrompt("edited")) || !st.GetMetaPrompts()["gone.md"].GetDeleted() ||
+		!bytes.Contains(st.GetContextServers()["docs"].GetValue(), []byte(`"new"`)) {
+		t.Errorf("the edits do not sync: %v", st)
+	}
+}
+
+// TestApplySyncedServersLeavesAConfigNotCaptured: a config.json saved since
+// the capture is not written over, but captured first.
+func TestApplySyncedServersLeavesAConfigNotCaptured(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+	path := filepath.Join(d.dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.FollowAgents(path)
+	d.captureLocalAgentConfig()
+	saved := []byte(`{"context_servers":{"docs":{"command":{"path":"docs"}}}}`)
+	if err := os.WriteFile(path, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := syncstate.MarshalMCPServer(mcp.Server{Command: &mcp.Command{Path: "peer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]*protocol.BytesReg{"peer": {Value: server}}
+	if _, err := d.applySyncedAgentsAndServers(nil, synced); !errors.Is(err, errConfigMoved) {
+		t.Fatalf("applied over a config.json not captured: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, saved) {
+		t.Fatalf("config.json was written over: %s %v", got, err)
+	}
+	d.captureLocalAgentConfig()
+	if changed, err := d.applySyncedAgentsAndServers(nil, synced); err != nil || !changed {
+		t.Fatalf("applied once captured: %v, %v", changed, err)
+	}
+	if servers := d.followed().servers; servers["docs"].Command == nil || servers["peer"].Command == nil {
+		t.Fatalf("servers %+v", servers)
+	}
+}
+
+// TestApplySyncedFileLeavesWhatChangedSinceTheCapture: right before it is
+// replaced or removed, a file is still checked to be what was captured.
+func TestApplySyncedFileLeavesWhatChangedSinceTheCapture(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	path := filepath.Join(t.TempDir(), "review.md")
+	for name, reg := range map[string]*protocol.BytesReg{"written": {Value: []byte("peer's")}, "deleted": {Deleted: true}} {
+		for base, captured := range map[string]map[string][]byte{"edited": {"k": []byte("old")}, "created": {}} {
+			if err := os.WriteFile(path, []byte("mine"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := d.applySyncedFile(captured, "k", path, reg); changed || err != nil {
+				t.Errorf("%s by a peer, %s here: changed=%v %v", name, base, changed, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "mine" {
+				t.Errorf("%s by a peer, %s here: %q %v", name, base, got, err)
+			}
+		}
+	}
+}
+
+// TestConfigSyncLoadKeepsWhatItCannotRead: a state file that cannot be read
+// stops the load, and a damaged one is moved aside, not saved over.
+func TestConfigSyncLoadKeepsWhatItCannotRead(t *testing.T) {
+	for name, load := range map[string]func(dir string) (string, error){
+		"agent-sync.pb":         func(dir string) (string, error) { return new(agentConfigSync).load(dir, "self") },
+		"plugin-config-sync.pb": func(dir string) (string, error) { return new(pluginConfigSync).load(dir, "self") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			unreadable := t.TempDir()
+			if err := os.Mkdir(filepath.Join(unreadable, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := load(unreadable); err == nil {
+				t.Fatal("a state that cannot be read was taken for empty")
+			}
+
+			dir, damaged := t.TempDir(), []byte{0xff, 0xff, 0xff}
+			if err := os.WriteFile(filepath.Join(dir, name), damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			aside, err := load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(aside); err != nil || !bytes.Equal(got, damaged) {
+				t.Fatalf("kept aside at %q: %x, %v", aside, got, err)
+			}
+		})
+	}
+}
+
 // TestAgentConfigSyncFreshNodeYieldsToMesh: a node that never joined a peer
 // counts its stamps, so that what it captured on its own loses to the
 // mesh's settings once it joins, however much later in real time it was
@@ -927,7 +1326,7 @@ func TestAgentConfigSyncFreshNodeYieldsToMesh(t *testing.T) {
 	mesh := &protocol.AgentSyncState{MetaPrompts: map[string]*protocol.BytesReg{
 		"review.md": {Value: meshContent, Clock: syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 3_600_000, NodeID: "old-node"})},
 	}}
-	if _, changed := d.agentSync.merge(node, mesh); !changed {
+	if _, changed, err := d.agentSync.merge(node, mesh); err != nil || !changed {
 		t.Fatal("merging the mesh changed nothing")
 	}
 	d.applyAgentConfigSync()
@@ -1057,7 +1456,7 @@ func TestConfigSyncCompactedNodeSettles(t *testing.T) {
 		"live.md": {Value: []byte("x"), Clock: live},
 		"gone.md": {Deleted: true, Clock: expired},
 	}}
-	if _, changed := a.merge("self", peer); changed || !bytes.Equal(before, a.currentDigest()) {
+	if _, changed, err := a.merge("self", peer); err != nil || changed || !bytes.Equal(before, a.currentDigest()) {
 		t.Fatalf("merging an expired tombstone changed the state (changed=%v)", changed)
 	}
 
@@ -1070,7 +1469,7 @@ func TestConfigSyncCompactedNodeSettles(t *testing.T) {
 		PinnedSessions: map[string]*protocol.ElementMeta{"s": {AddedAt: syncstate.FromHLC(crdt.HLC{WallTime: 1, NodeID: "peer"}), RemovedAt: expired}},
 		Layouts:        map[string]*protocol.LayoutEntry{"x|y": {Deleted: true, Clock: expired}},
 	}
-	if w.merge(&protocol.Workspace{State: stale}) || !bytes.Equal(wbefore, w.currentDigest()) {
+	if changed, err := w.merge(&protocol.Workspace{State: stale}); err != nil || changed || !bytes.Equal(wbefore, w.currentDigest()) {
 		t.Fatal("merging expired workspace tombstones changed the state")
 	}
 }

@@ -161,6 +161,18 @@ func (d *Daemon) remoteAgent(scope, id string) *protocol.SessionInfo {
 	return nil
 }
 
+// hearsOf reports whether the state that tells of the node's sessions is
+// here: the node's own, or that of the peer it is reached through. A peer is
+// linked before its first state comes.
+func (d *Daemon) hearsOf(nodeID string) bool {
+	r, ok := d.routing()[nodeID]
+	if !ok || r.hops == 0 {
+		return false
+	}
+	_, ok = d.remote.fresh(d.liveReport)[cmp.Or(r.via, nodeID)]
+	return ok
+}
+
 // remoteSummary is a session on another node as list_agents lists it.
 func (d *Daemon) remoteSummary(info *protocol.SessionInfo) agentSummary {
 	out := summarizeAgent(info, info.GetParentSessionId(), info.GetAgentMessaging())
@@ -638,27 +650,62 @@ func (d *Daemon) stopRemoteChild(ctx context.Context, parent string, remote *pro
 	return nil
 }
 
+// followRemoteChildren follows those of sessions, as other nodes have them,
+// that an agent here spawned and that run: ones spawned before this daemon,
+// or the parent's process, last started. One that has ended is left, for its
+// parent may have been told.
+func (d *Daemon) followRemoteChildren(sessions []*protocol.SessionInfo) {
+	self := d.config().NodeID
+	for _, info := range sessions {
+		if info.GetParentSessionId() == "" || info.GetParentNodeId() != self || info.GetNodeId() == self ||
+			info.GetState() != protocol.StateRunning || !shared(info.GetAgentScope()) || d.projectAgents.wasRemoteStopped(info.GetId()) {
+			continue
+		}
+		parent, ok := d.sessions.get(info.GetParentSessionId())
+		if !ok || parent.Info().GetState() == protocol.StateExited {
+			continue
+		}
+		d.followRemoteChild(parent, info, info.GetAgentScope())
+	}
+}
+
+// followRemoteChild follows child, on another node, for its parent, unless
+// it is followed already.
+func (d *Daemon) followRemoteChild(parent *session.Session, child *protocol.SessionInfo, scope string) {
+	id, node := child.GetId(), child.GetNodeId()
+	if _, followed := d.projectAgents.followedRemote.LoadOrStore(id, struct{}{}); followed {
+		return
+	}
+	go func() {
+		defer d.projectAgents.followedRemote.Delete(id)
+		d.followRemoteProjectAgent(parent, id, node, scope)
+	}()
+}
+
 // followRemoteProjectAgent mirrors followProjectAgent for a child running on
 // another node: keeps the parent's aggregate activity in step with the remote
 // child's turns and delivers notes if it waits on the user or exits without
-// reporting.
-func (d *Daemon) followRemoteProjectAgent(parent *session.Session, childID, scope string) {
+// reporting. A child whose node is out of reach may be at work all the same,
+// and is followed on once the node is back.
+func (d *Daemon) followRemoteProjectAgent(parent *session.Session, childID, nodeID, scope string) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	defer parent.ReportSubagent("", childID, false, time.Now().UnixNano())
+	defer func() { parent.ReportSubagent("", childID, false, time.Now().UnixNano()) }()
 	var watch childWatch
 	for {
-		info := d.remoteAgent(scope, childID)
-		if info == nil {
-			return
+		if info := d.remoteAgent(scope, childID); info != nil {
+			running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle && info.GetStatus() != protocol.AgentError
+			parent.ReportSubagent("", childID, running, time.Now().UnixNano())
+			if info.GetState() == protocol.StateExited {
+				d.noteRemoteExit(info, parent.ID(), watch.workSince)
+				return
+			}
+			d.noteChild(info, parent.ID(), &watch, time.Now())
+		} else if d.hearsOf(nodeID) || d.projectAgents.wasRemoteStopped(childID) {
+			return // its node no longer has it
+		} else {
+			parent.ReportSubagent("", childID, false, time.Now().UnixNano())
 		}
-		running := info.GetState() == protocol.StateRunning && info.GetStatus() != protocol.AgentDone && info.GetStatus() != protocol.AgentIdle && info.GetStatus() != protocol.AgentError
-		parent.ReportSubagent("", childID, running, time.Now().UnixNano())
-		if info.GetState() == protocol.StateExited {
-			d.noteRemoteExit(info, parent.ID(), watch.workSince)
-			return
-		}
-		d.noteChild(info, parent.ID(), &watch, time.Now())
 		select {
 		case <-tick.C:
 		case <-parent.Done():

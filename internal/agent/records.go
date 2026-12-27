@@ -2,6 +2,8 @@ package agent
 
 import (
 	"bufio"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +45,13 @@ func SkippedRecord(err error) (int64, bool) {
 		return long.Size, true
 	}
 	return 0, false
+}
+
+// DecodeOutput decodes JSON an agent wrote. One in JavaScript that cuts a
+// string in the middle of an emoji writes half of a surrogate pair, which
+// encoding/json/v2 refuses: here it reads as U+FFFD, as encoding/json has it.
+func DecodeOutput(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, jsontext.AllowInvalidUTF8(true))
 }
 
 // BorrowReader is a buffered reader of r, to give back with GiveBack.

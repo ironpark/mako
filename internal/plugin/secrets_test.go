@@ -1,12 +1,18 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -106,6 +112,11 @@ func TestFileSecretsMoveIntoTheKeychain(t *testing.T) {
 	r := startRigIn(t, base, Config{Limits: testLimits, Keychain: kc})
 	r.write("sec", secretSetting("sec"))
 	r.state("sec", protocol.PluginReady)
+	// They move on the plugin's actor, as it is loaded.
+	p, _ := r.m.plugin("sec")
+	if err := p.do(context.Background(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	service := keychainService(r.data, "sec")
 	if v, err := kc.Get(service, "setting:token"); err != nil || v != "old" {
 		t.Fatalf("the setting moved as %q, %v", v, err)
@@ -235,4 +246,142 @@ func TestPluginSecretsOutOfBoundsAreRefused(t *testing.T) {
 	}
 	kc.Fail = nil
 	healthy(t, r)
+}
+
+// heldKeychain is a Fake whose Get and Set wait, once held, for release, as
+// the system's waits for the user to unlock it. entered is told of each.
+type heldKeychain struct {
+	keychain.Fake
+	held    atomic.Bool
+	entered chan string
+	release chan struct{}
+}
+
+func newHeldKeychain() *heldKeychain {
+	return &heldKeychain{entered: make(chan string, 16), release: make(chan struct{})}
+}
+
+func (k *heldKeychain) wait(op string) {
+	if k.held.Load() {
+		k.entered <- op
+		<-k.release
+	}
+}
+
+func (k *heldKeychain) Get(service, account string) (string, error) {
+	k.wait("get")
+	return k.Fake.Get(service, account)
+}
+
+func (k *heldKeychain) Set(service, account, value string) error {
+	k.wait("set")
+	return k.Fake.Set(service, account, value)
+}
+
+// While the keychain waits for the user, the plugins are listed, the one
+// that asked it among them.
+func TestListDoesNotWaitForTheKeychain(t *testing.T) {
+	for _, op := range []string{"get", "set", "migrate"} {
+		t.Run(op, func(t *testing.T) {
+			kc := newHeldKeychain()
+			r := keychainRig(t, kc)
+			r.write("sec", secretSetting("sec"))
+			r.state("sec", protocol.PluginReady)
+			p, _ := r.m.plugin("sec")
+			settings := p.stores.settings
+			if err := settings.setScoped(tokenSetting, "", "x"); err != nil {
+				t.Fatal(err)
+			}
+			switch op {
+			case "get":
+				p.stores.vault.reset() // so that the value is not known
+			case "migrate":
+				if err := settings.setScoped(tokenSetting, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				settings.reset()
+				if err := os.WriteFile(settings.path, []byte(`{"token":"x"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			kc.held.Store(true)
+			asked := make(chan error, 1)
+			go func() {
+				if op == "set" {
+					asked <- settings.setScoped(tokenSetting, "", "x")
+					return
+				}
+				v, _, err := settings.valueScoped(tokenSetting, "")
+				if err == nil && v != "x" {
+					err = fmt.Errorf("read %v", v)
+				}
+				asked <- err
+			}()
+			<-kc.entered
+
+			listed := make(chan []*protocol.PluginInfo, 1)
+			go func() { listed <- r.m.List() }()
+			select {
+			case list := <-listed:
+				if len(list) != 1 || !list[0].GetSettings()[slices.IndexFunc(list[0].GetSettings(), func(s *protocol.PluginSetting) bool { return s.GetKey() == "token" })].GetSet() {
+					t.Errorf("listed as %v", list)
+				}
+			case <-time.After(20 * time.Second):
+				t.Error("the listing waits for the keychain")
+			}
+			close(kc.release)
+			if err := <-asked; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A value written while an older one is being read, or moved, is the one
+// that stays, and one read of the keychain answers all who asked.
+func TestVaultUsesOfTheKeychainAreInOrder(t *testing.T) {
+	kc := newHeldKeychain()
+	f := secretFiles{t.TempDir(), kc}
+	if err := f.vault().set("secret:a", "old"); err != nil {
+		t.Fatal(err)
+	}
+	v := f.vault()
+	kc.held.Store(true)
+	calls := kc.Calls
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if got, ok, err := v.get("secret:a"); got != "old" || !ok || err != nil {
+				t.Errorf("get = %q, %v, %v", got, ok, err)
+			}
+		})
+	}
+	<-kc.entered
+	kc.held.Store(false)
+	close(kc.release)
+	wg.Wait()
+	if n := kc.Calls - calls; n != 1 {
+		t.Errorf("four reads asked the keychain %d times", n)
+	}
+
+	f.write(t, "settings.json", `{"token":"old"}`)
+	s := newSettingsStore(f.path("settings.json"), v)
+	kc.release = make(chan struct{})
+	kc.held.Store(true)
+	wg.Go(func() { _ = s.migrate(tokenSetting) })
+	<-kc.entered
+	kc.held.Store(false)
+	wg.Go(func() {
+		if err := s.setScoped(tokenSetting, "", "new"); err != nil {
+			t.Error(err)
+		}
+	})
+	close(kc.release)
+	wg.Wait()
+	if got, _, err := s.valueScoped(tokenSetting, ""); got != "new" || err != nil {
+		t.Errorf("after both: %v, %v", got, err)
+	}
+	if got, err := kc.Get("test", "setting:token"); got != "new" || err != nil {
+		t.Errorf("the keychain holds %q, %v", got, err)
+	}
 }

@@ -146,6 +146,11 @@
     <string name="resume_session_menu">Resume session</string>
     <string name="session_ended_banner">Session ended</string>
     <string name="session_ended_resume_hint">Resume this session in place to continue the conversation.</string>
+    <string name="session_asleep_banner">Session asleep</string>
+    <string name="session_asleep_hint">Wake it, or send a message, to go on with the conversation.</string>
+    <string name="session_wake">Wake</string>
+    <string name="session_waking">Waking…</string>
+    <string name="session_wake_failed">The session did not wake. Try again.</string>
 
     <!-- Session Process Inspector (rev 84) -->
     <string name="processes_menu">Processes</string>

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func isDefaultMCPServer(s mcp.Server) bool {
 // daemon reads it for the next session.
 func (m *model) saveMCPServer(id string, s mcp.Server) {
 	baseSrv, hadBase := m.cfg.ContextServers[id]
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("context_servers", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		diskSrv, hadDisk := doc.Config.ContextServers[id]
 		hasOurs := !isDefaultMCPServer(s)
@@ -113,23 +114,26 @@ func (m *model) saveMCPServer(id string, s mcp.Server) {
 		}
 		doc.MarkServer(id)
 		return rep, nil
+	}, takeContextServers, func(res config.EditResult, err error) {
+		if _, open := m.ext.mcpTexts[id]; open && err == nil {
+			m.ext.mcpTextBase[id] = bytes.Clone(res.Saved.ContextServers[id].Settings)
+		}
+		m.noteMCPSave(res, err)
 	})
-	if err != nil {
-		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
-		return
-	}
-	m.applyImmediateSave(res)
-	if _, open := m.ext.mcpTexts[id]; open {
-		m.ext.mcpTextBase[id] = bytes.Clone(res.Saved.ContextServers[id].Settings)
-	}
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	signal.Set(m.ext.MCPNote, formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 func (m *model) setMCPServerEnabled(id string, on bool) {
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	signal.Update(m.ext.MCPServers, func(servers map[string]mcp.Server) map[string]mcp.Server {
+		servers = maps.Clone(servers)
+		if servers == nil {
+			servers = map[string]mcp.Server{}
+		}
+		s := servers[id]
+		s.Enabled = &on
+		servers[id] = s
+		return servers
+	})
+	m.editConfig("context_servers", func(doc *config.Document) (config.MergeReport, error) {
 		cur := doc.Config.ContextServers[id]
 		if on {
 			cur.Enabled = nil
@@ -147,21 +151,25 @@ func (m *model) setMCPServerEnabled(id string, on bool) {
 		}
 		doc.MarkServer(id)
 		return config.MergeReport{}, nil
-	})
+	}, takeContextServers, m.noteMCPSave)
+}
+
+// noteMCPSave tells, on the servers' page, how a write of them went.
+func (m *model) noteMCPSave(res config.EditResult, err error) {
 	if err != nil {
 		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
 		return
 	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	signal.Set(m.ext.MCPNote, T("Saved. Sessions of agents that take MCP servers use it from now on."))
+	signal.Set(m.ext.MCPNote, formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
-	baseRaw := m.ext.mcpTextBase[id]
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	baseRaw := bytes.Clone(m.ext.mcpTextBase[id])
+	var typed string
+	if t, ok := m.ext.mcpTexts[id]; ok {
+		typed = signal.Peek(t)
+	}
+	m.editConfig("context_servers", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		cur := doc.Config.ContextServers[id]
 		mergedSettings, ov := mcp.MergeSettings(baseRaw, settings, cur.Settings)
@@ -183,21 +191,17 @@ func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
 		}
 		doc.MarkServer(id)
 		return rep, nil
+	}, takeContextServers, func(res config.EditResult, err error) {
+		if err == nil {
+			savedSettings := res.Saved.ContextServers[id].Settings
+			m.ext.mcpTextBase[id] = bytes.Clone(savedSettings)
+			// What was typed during the write stays, an edit of what was saved.
+			if t, ok := m.ext.mcpTexts[id]; ok && signal.Peek(t) == typed {
+				signal.Set(t, settingsText(savedSettings))
+			}
+		}
+		m.noteMCPSave(res, err)
 	})
-	if err != nil {
-		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
-		return
-	}
-	m.applyImmediateSave(res)
-	savedSettings := res.Saved.ContextServers[id].Settings
-	m.ext.mcpTextBase[id] = bytes.Clone(savedSettings)
-	if t, ok := m.ext.mcpTexts[id]; ok {
-		signal.Set(t, settingsText(savedSettings))
-	}
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	signal.Set(m.ext.MCPNote, formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 // mcpText is the settings field of a server, kept across the section's

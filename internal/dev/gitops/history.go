@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/ironpark/ggrep/regexp"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -62,9 +64,9 @@ func run(ctx context.Context, root string, stdin []byte, args ...string) (string
 
 // gitErr is a failed git's error, saying what it printed.
 func gitErr(err error, printed string) error {
-	switch printed = strings.TrimSpace(printed); {
-	case err == nil:
-		return nil
+	switch printed = gitref.ValidText(strings.TrimSpace(printed)); {
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+		return nil // done, though what a hook left running holds its output open
 	case errors.Is(err, exec.ErrNotFound):
 		return errors.New("git is not installed on this node")
 	case printed != "":
@@ -141,17 +143,32 @@ func IsDestructiveGitCommand(args []string) bool {
 	return false
 }
 
-// gitCommand is git run in root. Remotes are never asked for a password,
-// nor an editor opened: there is no terminal to type in.
-func gitCommand(ctx context.Context, root string, stdin []byte, args []string) *exec.Cmd {
-	if obs, ok := ctx.Value(gitObserverKey{}).(GitCommandObserver); ok && obs != nil {
-		obs(root, slices.Clone(args))
-	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+// gitPipeDelay is how long a git that ended is waited on for what it
+// started and left holding its output open.
+const gitPipeDelay = 2 * time.Second
+
+// gitProcess is git with args, as every git of this package is started.
+// Remotes are never asked for a password, nor an editor opened: there is no
+// terminal to type in. Nor is a signature shown, which log.showSignature puts
+// before the commit a format writes, where it is read as part of it. ctx
+// ending ends git and what it started, as gitGroup does.
+func gitProcess(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "log.showSignature=false"}, args...)...)
+	gitGroup(cmd)
+	cmd.WaitDelay = gitPipeDelay
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
 	if os.Getenv("GIT_SSH_COMMAND") == "" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	}
+	return cmd
+}
+
+// gitCommand is git run in root.
+func gitCommand(ctx context.Context, root string, stdin []byte, args []string) *exec.Cmd {
+	if obs, ok := ctx.Value(gitObserverKey{}).(GitCommandObserver); ok && obs != nil {
+		obs(root, slices.Clone(args))
+	}
+	cmd := gitProcess(ctx, append([]string{"-C", root}, args...)...)
 	if isRemoteGitCommand(args) {
 		cmd.Env = appendHTTPSAuthEnv(cmd.Env, repoHTTPSOrigins(root, args), nil)
 	}
@@ -201,14 +218,15 @@ func inWorkTree(p string) error {
 // separators.
 const logFormat = "%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s"
 
-// parseCommit reads a commit's fields as logFormat writes them.
+// parseCommit reads a commit's fields as logFormat writes them. git gives them
+// as they are for one written in an encoding it does not name.
 func parseCommit(f []string) (*protocol.GitCommit, bool) {
 	if len(f) < 6 {
 		return &protocol.GitCommit{}, false
 	}
 	at, _ := strconv.ParseInt(f[3], 10, 64)
-	c := &protocol.GitCommit{Hash: f[0], Parents: strings.Fields(f[1]), Author: f[2], Time: timestamppb.New(time.Unix(at, 0)), Subject: f[5]}
-	for ref := range strings.SplitSeq(f[4], ", ") {
+	c := &protocol.GitCommit{Hash: f[0], Parents: strings.Fields(f[1]), Author: gitref.ValidText(f[2]), Time: timestamppb.New(time.Unix(at, 0)), Subject: gitref.ValidText(f[5])}
+	for ref := range strings.SplitSeq(gitref.ValidText(f[4]), ", ") {
 		if ref != "" {
 			c.Refs = append(c.Refs, ref)
 		}
@@ -359,7 +377,7 @@ func Show(ctx context.Context, root, hash string) (*protocol.GitCommitInfo, erro
 	if !ok || len(fields) < 8 {
 		return out, fmt.Errorf("cannot read commit %s", hash)
 	}
-	out.Commit, out.Email, out.Body = c, fields[6], strings.TrimSpace(fields[7])
+	out.Commit, out.Email, out.Body = c, gitref.ValidText(fields[6]), gitref.ValidText(strings.TrimSpace(fields[7]))
 	base := emptyTree
 	if len(c.GetParents()) > 0 {
 		base = c.GetParents()[0]
@@ -411,7 +429,7 @@ func diffTreeFiles(ctx context.Context, root, base, target string) ([]*protocol.
 }
 
 // treeChanges reads diff-tree's -z --name-status and --numstat of the same
-// two trees as their changed files.
+// two trees as their changed files, their paths as a message holds them.
 func treeChanges(names, nums string) []*protocol.GitFile {
 	var files []*protocol.GitFile
 	at := map[string]int{}
@@ -462,12 +480,16 @@ func treeChanges(names, nums string) []*protocol.GitFile {
 		files[j].Added, _ = strconv.ParseInt(parts[0], 10, 64)
 		files[j].Removed, _ = strconv.ParseInt(parts[1], 10, 64)
 	}
+	for _, f := range files {
+		f.Path, f.From = gitref.WirePath(f.GetPath()), gitref.WirePath(f.GetFrom())
+	}
 	slices.SortFunc(files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return files
 }
 
 // CommitDiff is one file's changes in a commit (or stash@{N}), against its
-// first parent. from is the path the parent has it at, for a rename, or "".
+// first parent. from is the path the parent has it at, for a rename, or "";
+// both as the disk has them.
 func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff, error) {
 	if err := cmp.Or(checkShowRef(hash), inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
@@ -482,7 +504,7 @@ func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff
 	if !oldOK && !curOK && isStashUntrackedParent(ctx, root, hash) {
 		cur, _ = blobContent(ctx, root, hash+"^3", p)
 	}
-	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeCommit}
+	out := &protocol.Diff{Path: gitref.WirePath(p), DiffScope: protocol.DiffScopeCommit}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
 		return out, nil
@@ -529,6 +551,16 @@ func blob(ctx context.Context, root, rev, p string) string {
 // printed.
 func Run(ctx context.Context, r *protocol.GitRun) (string, error) {
 	defer forgetWorktreeDirty()
+	r = proto.CloneOf(r)
+	for i, p := range r.GetPaths() {
+		r.Paths[i] = gitref.DiskPath(p)
+	}
+	out, err := runRequest(ctx, r)
+	return gitref.ValidText(out), err
+}
+
+// runRequest is Run of a request whose paths are as the disk has them.
+func runRequest(ctx context.Context, r *protocol.GitRun) (string, error) {
 	switch r.GetOp() {
 	case protocol.GitOpCommit:
 		return commit(ctx, r)
@@ -560,7 +592,7 @@ func Run(ctx context.Context, r *protocol.GitRun) (string, error) {
 		if len(r.GetPaths()) != 1 {
 			return "", errors.New("a discard is of one file")
 		}
-		return "", DiscardHunk(r.GetRoot(), r.GetPaths()[0], r.GetHunk())
+		return "", DiscardHunk(ctx, r.GetRoot(), r.GetPaths()[0], r.GetHunk())
 	case protocol.GitOpRestoreCheckpoint, protocol.GitOpListCheckpoints:
 		return runCheckpointOp(ctx, r.GetOp(), r.GetRoot(), r.GetCommit(), strings.TrimSpace(r.GetMessage()))
 	case protocol.GitOpMerge, protocol.GitOpRemoveWT:

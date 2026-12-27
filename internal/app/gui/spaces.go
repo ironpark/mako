@@ -137,6 +137,13 @@ func (p spaceSet) firstSpace() int {
 // through the last.
 func (p spaceSet) hasSpace(i int) bool { return i >= p.firstSpace() && i <= len(p.Spaces) }
 
+// lacks reports whether the space the layout key is of is not there, as one
+// deleted.
+func (p spaceSet) lacks(key string) bool {
+	space := keySpace(key)
+	return spaceIndex(p.Spaces, space) < 0 && (space != allSpaceID || !p.hasSpace(allSpace))
+}
+
 // spaceName is the name the sidebar shows for space i.
 func (p spaceSet) spaceName(i int) string {
 	sp, ok := p.spaceOf(i)
@@ -600,6 +607,7 @@ func (m *model) deleteSpace(i int) (undo func()) {
 	}
 	gone := before[i]
 	m.updateSpaces(func(spaces []space) []space { return slices.Delete(spaces, i, i+1) })
+	m.keepPagesOf(gone.ID, false)
 	return m.toastRemoved(Tf("Deleted %s", spaceLabel(gone, i+1)), func() bool {
 		if spaceIndex(signal.Peek(m.Spaces).Spaces, gone.ID) >= 0 {
 			return false
@@ -617,6 +625,7 @@ func (m *model) deleteSpace(i int) (undo func()) {
 				return slices.Insert(spaces, min(i, len(spaces)), sp)
 			})
 		})
+		m.keepPagesOf(gone.ID, true)
 		return true
 	})
 }

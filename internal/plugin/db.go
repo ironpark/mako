@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,7 +35,8 @@ import (
 const (
 	dbOpsPerMinute   = 300
 	defaultDBQuota   = 32 << 20 // 32 MiB total across all scopes of one plugin
-	maxDBFilePages   = 4096     // 16 MiB per single SQLite file (4 KiB pages)
+	dbPageSize       = 4 << 10
+	maxDBFilePages   = 4096 // 16 MiB per single SQLite file
 	maxDBQueryRows   = 500
 	maxDBResultBytes = 1 << 20 // 1 MiB per query response
 	// maxDBValueBytes is SQLITE_LIMIT_LENGTH on every connection that runs
@@ -70,6 +72,7 @@ type dbStore struct {
 	pluginID string
 	dir      string
 	quota    int
+	timeout  time.Duration // of a statement; twice it of a batch
 	clock    *syncClock
 	onDirty  func()
 
@@ -80,6 +83,7 @@ type dbStore struct {
 
 type dbHandle struct {
 	db       *sql.DB
+	policy   *sqlPolicy
 	path     string
 	scopeKey string
 	lastUsed time.Time
@@ -119,6 +123,7 @@ func newDBStore(pluginID, dir string, quota int, clock *syncClock, onDirty func(
 		pluginID: pluginID,
 		dir:      dir,
 		quota:    quota,
+		timeout:  maxDBQueryTimeout,
 		clock:    clock,
 		onDirty:  onDirty,
 		handles:  map[string]*dbHandle{},
@@ -143,21 +148,94 @@ func (s *dbStore) closeAll() {
 	}
 }
 
+// used is the bytes of the plugin's databases and their write-ahead logs. A
+// log's index (-shm) is not the plugin's data, and goes as the log does.
 func (s *dbStore) used() int64 {
+	var total int64
+	s.eachFile(func(_ string, size int64) { total += size })
+	return total
+}
+
+func (s *dbStore) eachFile(fn func(name string, size int64)) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return 0
+		return
 	}
-	var total int64
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || strings.HasSuffix(e.Name(), "-shm") {
 			continue
 		}
 		if fi, err := e.Info(); err == nil {
-			total += fi.Size()
+			fn(e.Name(), fi.Size())
 		}
 	}
-	return total
+}
+
+// roomLocked is the pages h's database may grow to (its max_page_count) in
+// what the quota leaves beside the plugin's others. Every database gives
+// its free pages back as they come free (auto_vacuum), so that a page
+// counted is a page used; the logs are not counted, but kept within the
+// quota by settleLocked.
+func (s *dbStore) roomLocked(h *dbHandle) (int64, error) {
+	open := map[string]bool{}
+	left := int64(s.quota)
+	var own int64
+	for _, o := range s.handles {
+		open[filepath.Base(o.path)] = true
+		var pages int64
+		if err := o.db.QueryRow("PRAGMA page_count").Scan(&pages); err != nil {
+			return 0, err
+		}
+		left -= pages * dbPageSize
+		if o == h {
+			own = pages
+		}
+	}
+	s.eachFile(func(name string, size int64) {
+		if !open[strings.TrimSuffix(name, "-wal")] {
+			left -= size
+		}
+	})
+	return min(maxDBFilePages, own+max(0, left/dbPageSize)), nil
+}
+
+// maxPages is the statement that bounds a database to n pages. SQLite
+// refuses what would grow it past them, and takes one larger already as
+// bounded to what it is.
+func maxPages(n int64) string { return fmt.Sprintf("PRAGMA max_page_count = %d", n) }
+
+// boundLocked bounds h's database for a write of mako's own.
+func (s *dbStore) boundLocked(h *dbHandle) error {
+	room, err := s.roomLocked(h)
+	if err != nil {
+		return err
+	}
+	_, err = h.db.Exec(maxPages(room))
+	return err
+}
+
+// settleLocked empties the logs into their databases once both together are
+// over the quota.
+func (s *dbStore) settleLocked() {
+	if s.used() <= int64(s.quota) {
+		return
+	}
+	for _, h := range s.handles {
+		_, _ = h.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	}
+}
+
+// errNoRoom is a deletion that would leave more than it found, past what
+// the database may grow to.
+var errNoRoom = errors.New("the deletion leaves more than there was")
+
+// quotaErr says it was the quota, for a write there was no room for.
+func (s *dbStore) quotaErr(err error) error {
+	se, ok := errors.AsType[*sqlite.Error](err)
+	if ok && se.Code()&0xff == sqlite3.SQLITE_FULL || errors.Is(err, errNoRoom) {
+		return fmt.Errorf("plugin database quota reached, %d MiB in all and %d MiB for one database: %w", s.quota>>20, maxDBFilePages*dbPageSize>>20, err)
+	}
+	return err
 }
 
 func (s *dbStore) openLocked(scopeKey string) (*dbHandle, error) {
@@ -186,37 +264,16 @@ func (s *dbStore) openLocked(scopeKey string) (*dbHandle, error) {
 		}
 	}
 	path := filepath.Join(s.dir, dbFileName(scopeKey))
-	db, err := openHardenedSQLite(path)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) && s.used()+dbPageSize > int64(s.quota) {
+		return nil, fmt.Errorf("plugin database quota of %d MiB reached: no room for another database", s.quota>>20)
+	}
+	db, policy, err := openHardenedSQLite(path)
 	if err != nil {
 		return nil, err
 	}
-	h := &dbHandle{db: db, path: path, scopeKey: scopeKey, lastUsed: time.Now()}
+	h := &dbHandle{db: db, policy: policy, path: path, scopeKey: scopeKey, lastUsed: time.Now()}
 	s.handles[scopeKey] = h
 	return h, nil
-}
-
-func openHardenedSQLite(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	pragmas := []string{
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA busy_timeout = 2000",
-		"PRAGMA foreign_keys = ON",
-		"PRAGMA trusted_schema = OFF",
-		"PRAGMA cell_size_check = ON",
-		fmt.Sprintf("PRAGMA max_page_count = %d", maxDBFilePages),
-	}
-	for _, p := range pragmas {
-		if _, err := db.Exec(p); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("sqlite init (%s): %w", p, err)
-		}
-	}
-	return db, nil
 }
 
 // withSandboxConn runs fn on db's connection with the limits plugin SQL runs
@@ -321,176 +378,79 @@ func checkSyncDocJSON(doc string) (string, error) {
 	return doc, nil
 }
 
-// checkSQL validates that sqlStr is a single safe SQLite statement and enforces
-// read-only queries, blocks dangerous statements (ATTACH/PRAGMA/etc.), and
-// prevents plugins from mutating internal _mako_sync tables directly.
-func checkSQL(sqlStr string, readOnly bool) error {
+// checkSQL validates that sqlStr is one SQL statement. What the statement
+// may do is SQLite's to ask of the connection's sqlPolicy, which knows it
+// from the statement as compiled, not from its words.
+func checkSQL(sqlStr string) error {
 	if len(sqlStr) == 0 || len(sqlStr) > maxDBSQLBytes || !utf8.ValidString(sqlStr) {
 		return fmt.Errorf("sql must be valid UTF-8 of 1 to %d KiB", maxDBSQLBytes>>10)
 	}
-	tokens, multi, err := scanSQLTokens(sqlStr)
-	if err != nil {
+	if strings.IndexByte(sqlStr, 0) >= 0 {
+		return errors.New("sql may not contain NUL, where SQLite would stop reading")
+	}
+	some, multi, err := scanSQL(sqlStr)
+	switch {
+	case err != nil:
 		return err
-	}
-	if multi {
+	case multi:
 		return errors.New("multiple SQL statements are not allowed; use batch for transactions")
-	}
-	if len(tokens) == 0 {
+	case !some:
 		return errors.New("sql statement is empty")
-	}
-	first := strings.ToUpper(tokens[0])
-	if readOnly {
-		switch first {
-		case "SELECT", "WITH", "EXPLAIN":
-		default:
-			return fmt.Errorf("query requires SELECT, WITH, or EXPLAIN (got %s)", first)
-		}
-	} else {
-		switch first {
-		case "ATTACH", "DETACH", "PRAGMA", "VACUUM", "REINDEX", "BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE":
-			return fmt.Errorf("SQL statement %s is not allowed", first)
-		}
-	}
-	for _, tok := range tokens {
-		upper := strings.ToUpper(tok)
-		switch upper {
-		case "ATTACH", "DETACH", "PRAGMA", "LOAD_EXTENSION":
-			return fmt.Errorf("SQL keyword %s is not allowed", upper)
-		}
-		if readOnly {
-			switch upper {
-			case "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "VACUUM", "REINDEX":
-				return fmt.Errorf("query may not contain write keyword %s", upper)
-			}
-		} else {
-			lower := strings.ToLower(tok)
-			if lower == "_mako_sync" || lower == "_mako_sync_meta" || lower == "_mako_sync_tables" {
-				return fmt.Errorf("table %s is managed by mako and cannot be modified directly", lower)
-			}
-		}
 	}
 	return nil
 }
 
-// scanSQLTokens extracts bare identifiers/keywords and detects multiple
-// statements separated by ';' outside quotes and comments.
-func scanSQLTokens(src string) (tokens []string, multi bool, err error) {
-	n := len(src)
-	i := 0
-	sawSemi := false
-	for i < n {
-		c := src[i]
-		// Whitespace
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+// scanSQL reports whether src holds a statement, and whether anything
+// follows the ';' that ends it, outside quotes and comments.
+func scanSQL(src string) (some, multi bool, err error) {
+	ended := false
+	for i := 0; i < len(src); {
+		rest := src[i:]
+		switch c := src[i]; {
+		case strings.IndexByte(" \t\n\r\f", c) >= 0:
+			i++
+			continue
+		case strings.HasPrefix(rest, "--"):
+			n := strings.IndexByte(rest, '\n')
+			if n < 0 {
+				return some, false, nil
+			}
+			i += n + 1
+			continue
+		case strings.HasPrefix(rest, "/*"):
+			n := strings.Index(rest[2:], "*/")
+			if n < 0 {
+				return false, false, errors.New("unterminated SQL block comment")
+			}
+			i += n + 4
+			continue
+		case c == ';':
+			ended = true
 			i++
 			continue
 		}
-		// Line comment -- ...
-		if c == '-' && i+1 < n && src[i+1] == '-' {
-			i += 2
-			for i < n && src[i] != '\n' {
-				i++
-			}
-			continue
+		if ended {
+			return some, true, nil
 		}
-		// Block comment /* ... */
-		if c == '/' && i+1 < n && src[i+1] == '*' {
-			i += 2
-			closed := false
-			for i+1 < n {
-				if src[i] == '*' && src[i+1] == '/' {
-					i += 2
-					closed = true
-					break
-				}
-				i++
-			}
-			if !closed {
-				return nil, false, errors.New("unterminated SQL block comment")
-			}
-			continue
-		}
-		if sawSemi {
-			return nil, true, nil
-		}
-		// Semicolon
-		if c == ';' {
-			sawSemi = true
+		some = true
+		quote := src[i]
+		switch quote {
+		case '[':
+			quote = ']'
+		case '\'', '"', '`':
+		default:
 			i++
 			continue
 		}
-		// Single-quoted string literal
-		if c == '\'' {
-			i++
-			closed := false
-			for i < n {
-				if src[i] == '\'' {
-					if i+1 < n && src[i+1] == '\'' {
-						i += 2
-						continue
-					}
-					i++
-					closed = true
-					break
-				}
-				i++
-			}
-			if !closed {
-				return nil, false, errors.New("unterminated SQL string literal")
-			}
-			continue
+		// A doubled quote is read as the end of one quoted token and the
+		// start of another, which ends where the whole does.
+		n := strings.IndexByte(rest[1:], quote)
+		if n < 0 {
+			return false, false, errors.New("unterminated SQL string or identifier")
 		}
-		// Quoted identifier: "...", `...`, [...]
-		if c == '"' || c == '`' || c == '[' {
-			endChar := c
-			if c == '[' {
-				endChar = ']'
-			}
-			i++
-			start := i
-			closed := false
-			for i < n {
-				if src[i] == endChar {
-					if endChar != ']' && i+1 < n && src[i+1] == endChar {
-						i += 2
-						continue
-					}
-					ident := src[start:i]
-					if ident != "" {
-						tokens = append(tokens, ident)
-					}
-					i++
-					closed = true
-					break
-				}
-				i++
-			}
-			if !closed {
-				return nil, false, errors.New("unterminated SQL identifier")
-			}
-			continue
-		}
-		// Bare word (keyword or identifier)
-		if isSQLIdentStart(c) {
-			start := i
-			i++
-			for i < n && isSQLIdentPart(src[i]) {
-				i++
-			}
-			tokens = append(tokens, src[start:i])
-			continue
-		}
-		i++
+		i += n + 2
 	}
-	return tokens, false, nil
-}
-
-func isSQLIdentStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
-func isSQLIdentPart(c byte) bool {
-	return isSQLIdentStart(c) || (c >= '0' && c <= '9') || c == '$'
+	return some, false, nil
 }
 
 func decodeSQLParams(raw []string) ([]any, error) {
@@ -535,7 +495,7 @@ func decodeSQLParams(raw []string) ([]any, error) {
 }
 
 func (s *dbStore) query(ctx context.Context, scopeKey, sqlStr string, rawParams []string) (*hostapi.QueryResponse, error) {
-	if err := checkSQL(sqlStr, true); err != nil {
+	if err := checkSQL(sqlStr); err != nil {
 		return nil, err
 	}
 	params, err := decodeSQLParams(rawParams)
@@ -548,17 +508,23 @@ func (s *dbStore) query(ctx context.Context, scopeKey, sqlStr string, rawParams 
 	if err != nil {
 		return nil, err
 	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
+	qctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	var out *hostapi.QueryResponse
 	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
+		h.policy.enter(sqlQuery)
+		defer h.policy.leave()
 		n, err := queryColumnCount(c, sqlStr)
 		if err != nil {
-			return err
+			return h.policy.explain(err)
+		}
+		if !h.policy.asked {
+			return errors.New("query requires SELECT, WITH, or EXPLAIN")
 		}
 		if n > maxDBQueryColumns {
 			return fmt.Errorf("query returns %d columns; at most %d are allowed", n, maxDBQueryColumns)
 		}
+		h.policy.run()
 		rows, err := c.QueryContext(qctx, sqlStr, params...)
 		if err != nil {
 			return err
@@ -650,15 +616,23 @@ func encodedRowFloor(vals []any) int {
 	return n
 }
 
-func (s *dbStore) checkQuotaLocked() error {
-	if s.used() >= int64(s.quota) {
-		return fmt.Errorf("plugin database quota of %d MiB reached", s.quota>>20)
+// writeLocked runs fn, which runs the plugin's statements through w, on h's
+// database, within the quota.
+func (s *dbStore) writeLocked(ctx context.Context, h *dbHandle, timeout time.Duration, fn func(ctx context.Context, w *sqlWriter) error) error {
+	room, err := s.roomLocked(h)
+	if err != nil {
+		return err
 	}
-	return nil
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer s.settleLocked()
+	return s.quotaErr(withSandboxConn(ctx, h.db, func(c *sql.Conn) error {
+		return fn(ctx, &sqlWriter{c: c, policy: h.policy, room: room})
+	}))
 }
 
 func (s *dbStore) exec(ctx context.Context, scopeKey, sqlStr string, rawParams []string) (*hostapi.ExecResponse, error) {
-	if err := checkSQL(sqlStr, false); err != nil {
+	if err := checkSQL(sqlStr); err != nil {
 		return nil, err
 	}
 	params, err := decodeSQLParams(rawParams)
@@ -667,28 +641,17 @@ func (s *dbStore) exec(ctx context.Context, scopeKey, sqlStr string, rawParams [
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.checkQuotaLocked(); err != nil {
-		return nil, err
-	}
 	h, err := s.openLocked(scopeKey)
 	if err != nil {
 		return nil, err
 	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
-	defer cancel()
 	var out *hostapi.ExecResponse
-	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
-		res, err := c.ExecContext(qctx, sqlStr, params...)
-		if err != nil {
-			return err
-		}
-		out = execResponse(res)
-		return nil
+	err = s.writeLocked(ctx, h, s.timeout, func(ctx context.Context, w *sqlWriter) error {
+		var err error
+		out, err = w.exec(ctx, sqlStr, params)
+		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, err
 }
 
 func execResponse(res sql.Result) *hostapi.ExecResponse {
@@ -706,7 +669,7 @@ func (s *dbStore) batch(ctx context.Context, scopeKey string, stmts []*hostapi.D
 	}
 	decoded := make([][]any, len(stmts))
 	for i, st := range stmts {
-		if err := checkSQL(st.GetSql(), false); err != nil {
+		if err := checkSQL(st.GetSql()); err != nil {
 			return nil, fmt.Errorf("statement %d: %w", i, err)
 		}
 		p, err := decodeSQLParams(st.GetParamsJson())
@@ -717,28 +680,24 @@ func (s *dbStore) batch(ctx context.Context, scopeKey string, stmts []*hostapi.D
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.checkQuotaLocked(); err != nil {
-		return nil, err
-	}
 	h, err := s.openLocked(scopeKey)
 	if err != nil {
 		return nil, err
 	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout*2)
-	defer cancel()
 	results := make([]*hostapi.ExecResponse, len(stmts))
-	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
-		tx, err := c.BeginTx(qctx, nil)
+	err = s.writeLocked(ctx, h, s.timeout*2, func(ctx context.Context, w *sqlWriter) error {
+		// The statements end with ctx, and the transaction with this call:
+		// ended by ctx too, it would be rolled back beside a statement,
+		// under the policy of the plugin's SQL, which refuses it.
+		tx, err := w.c.BeginTx(context.WithoutCancel(ctx), nil)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
 		for i, st := range stmts {
-			res, err := tx.ExecContext(qctx, st.GetSql(), decoded[i]...)
-			if err != nil {
+			if results[i], err = w.exec(ctx, st.GetSql(), decoded[i]); err != nil {
 				return fmt.Errorf("statement %d: %w", i, err)
 			}
-			results[i] = execResponse(res)
 		}
 		return tx.Commit()
 	})
@@ -759,7 +718,7 @@ func (s *dbStore) stats(ctx context.Context, scopeKey string) (*hostapi.StatsRes
 	if _, err := os.Stat(path); err == nil {
 		h, err := s.openLocked(scopeKey)
 		if err == nil {
-			qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
+			qctx, cancel := context.WithTimeout(ctx, s.timeout)
 			rows, qerr := h.db.QueryContext(qctx, `SELECT name FROM _mako_sync_tables ORDER BY name`)
 			if qerr == nil {
 				for rows.Next() {
@@ -780,20 +739,22 @@ func (s *dbStore) stats(ctx context.Context, scopeKey string) (*hostapi.StatsRes
 	}, nil
 }
 
-func (s *dbStore) syncEnable(ctx context.Context, scopeKey, table string) error {
+func (s *dbStore) syncEnable(ctx context.Context, scopeKey, table string) (err error) {
 	if err := checkSyncTableName(table); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.checkQuotaLocked(); err != nil {
-		return err
-	}
 	h, err := s.openLocked(scopeKey)
 	if err != nil {
 		return err
 	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
+	if err := s.boundLocked(h); err != nil {
+		return err
+	}
+	defer s.settleLocked()
+	defer func() { err = s.quotaErr(err) }()
+	qctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	tx, err := h.db.BeginTx(qctx, nil)
 	if err != nil {
@@ -898,14 +859,15 @@ func (s *dbStore) syncWrite(ctx context.Context, scopeKey, table string, write f
 	wall, err := func() (int64, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := s.checkQuotaLocked(); err != nil {
-			return 0, err
-		}
 		h, err := s.openLocked(scopeKey)
 		if err != nil {
 			return 0, err
 		}
-		qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
+		if err := s.boundLocked(h); err != nil {
+			return 0, err
+		}
+		defer s.settleLocked()
+		qctx, cancel := context.WithTimeout(ctx, s.timeout)
 		defer cancel()
 		tx, err := h.db.BeginTx(qctx, nil)
 		if err != nil {
@@ -936,7 +898,7 @@ func (s *dbStore) syncWrite(ctx context.Context, scopeKey, table string, write f
 		return wall, nil
 	}()
 	if err != nil {
-		return 0, err
+		return 0, s.quotaErr(err)
 	}
 	if s.onDirty != nil {
 		s.onDirty()

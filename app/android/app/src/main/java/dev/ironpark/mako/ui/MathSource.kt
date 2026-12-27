@@ -37,6 +37,24 @@ internal class MathText(val text: String, val formulas: List<Formula>) {
         return out.toString()
     }
 
+    /** The text from [from] up to [to] as a message of its own, its formulas numbered from its first. */
+    fun part(from: Int, to: Int): MathText {
+        val own = ArrayList<Formula>()
+        val out = StringBuilder(to - from)
+        var i = from
+        while (i < to) {
+            val c = text.codePointAt(i)
+            val n = Character.charCount(c)
+            val f = formula(c)
+            if (f != null) {
+                out.append(mark(own.size))
+                own += f
+            } else out.append(text, i, i + n)
+            i += n
+        }
+        return MathText(out.toString(), own)
+    }
+
     companion object {
         /**
          * Formulas are marked from here on, in the last private-use plane:

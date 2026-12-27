@@ -797,11 +797,11 @@ func (h *daemonMetaPromptHost) FSRead(_ context.Context, path string, maxBytes i
 	return metaprompt.ReadSandboxedFile(h.workDir, path, maxBytes)
 }
 
-func (h *daemonMetaPromptHost) FSGlob(_ context.Context, pattern string) ([]string, error) {
+func (h *daemonMetaPromptHost) FSGlob(ctx context.Context, pattern string) ([]string, error) {
 	if h.workDir == "" {
 		return nil, errors.New("mako.fs.glob requires a project directory")
 	}
-	return metaprompt.GlobSandboxed(h.workDir, pattern)
+	return metaprompt.GlobSandboxed(ctx, h.workDir, pattern)
 }
 
 func (h *daemonMetaPromptHost) FSGrep(ctx context.Context, req metaprompt.FSGrepRequest) (metaprompt.FSGrepResult, error) {

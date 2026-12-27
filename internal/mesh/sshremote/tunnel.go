@@ -77,8 +77,9 @@ func safeForSSHLocalForward(p string) bool {
 }
 
 // pythonStdioMuxScript is a compact Python 3 fallback for remote hosts running
-// an older makod binary that does not yet implement `makod ssh-bridge`.
-const pythonStdioMuxScript = `import queue,socket,struct,sys,threading
+// an older makod binary that does not yet implement `makod ssh-bridge`. It
+// keeps the rules of ServeSocketMux.
+const pythonStdioMuxScript = `import socket,struct,sys,threading
 sock_path=sys.argv[1]
 inp,out=sys.stdin.buffer,sys.stdout.buffer
 wlock=threading.Lock()
@@ -99,58 +100,77 @@ def read_exact(n):
         buf.extend(chunk)
     return bytes(buf)
 class S:
-    def __init__(self,sid,conn):
-        self.sid,self.conn=sid,conn
+    def __init__(self,sid):
+        self.sid,self.conn=sid,None
         self.cond=threading.Condition()
-        self.win=INIT_WIN
-        self.closed=False
-        self.q=queue.Queue(maxsize=32)
-        self.unacked=0
+        self.win=self.credit=INIT_WIN
+        self.buf=bytearray()
+        self.eof=self.closed=False
     def close(self):
         with self.cond:
-            if self.closed: return
+            if self.closed: return False
             self.closed=True
+            conn=self.conn
             self.cond.notify_all()
-        try: self.q.put_nowait(False)
-        except Exception: pass
-        try: self.conn.close()
-        except Exception: pass
-        with slock:
-            if streams.get(self.sid) is self: del streams[self.sid]
+        if conn: hang_up(conn)
+        with slock: streams.pop(self.sid,None)
+        return True
+    def push(self,data):
+        with self.cond:
+            if len(data)>self.credit: return False
+            if not self.closed and not self.eof:
+                self.credit-=len(data)
+                self.buf+=data
+                self.cond.notify_all()
+            return True
+def hang_up(conn):
+    try: conn.shutdown(socket.SHUT_RDWR)
+    except Exception: pass
+    conn.close()
 def writer(st):
+    unacked=0
     while True:
-        item=st.q.get()
-        if item is False: return
-        if item is None:
+        with st.cond:
+            while not st.buf and not st.eof and not st.closed: st.cond.wait()
+            if st.closed: return
+            chunk,st.buf=st.buf,bytearray()
+        if not chunk:
             try: st.conn.shutdown(socket.SHUT_WR)
             except Exception: pass
-            continue
-        try: st.conn.sendall(item)
-        except Exception:
-            st.close()
-            try: send(6,st.sid)
-            except Exception: pass
             return
-        st.unacked+=len(item)
-        if st.unacked>=WIN_STEP and not st.closed:
-            ack=st.unacked; st.unacked=0
-            try: send(4,st.sid,ack)
-            except Exception: return
-def opener(sid):
+        for i in range(0,len(chunk),MAX_PAY):
+            piece=chunk[i:i+MAX_PAY]
+            try: st.conn.sendall(piece)
+            except Exception:
+                if st.close():
+                    try: send(6,st.sid)
+                    except Exception: pass
+                return
+            unacked+=len(piece)
+            if unacked>=WIN_STEP:
+                with st.cond: st.credit+=unacked
+                try: send(4,st.sid,unacked)
+                except Exception: return
+                unacked=0
+def opener(st):
+    sid=st.sid
     c=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
     c.settimeout(5.0)
     try:
         c.connect(sock_path)
         c.settimeout(None)
     except Exception as e:
-        try: c.close()
-        except Exception: pass
+        c.close()
         msg=str(e).encode("utf-8","replace")[:MAX_PAY]
-        try: send(7,sid,len(msg),msg)
-        except Exception: pass
+        if st.close():
+            try: send(7,sid,len(msg),msg)
+            except Exception: pass
         return
-    st=S(sid,c)
-    with slock: streams[sid]=st
+    with st.cond:
+        st.conn=c
+        closed=st.closed
+    if closed:
+        hang_up(c); return
     try: send(2,sid)
     except Exception:
         st.close(); return
@@ -187,31 +207,27 @@ try:
             if arg:
                 payload=read_exact(arg)
                 if payload is None: break
+        with slock: st=streams.get(sid)
         if op==1:
-            threading.Thread(target=opener,args=(sid,),daemon=True).start()
+            if st is not None: break
+            st=S(sid)
+            with slock: streams[sid]=st
+            threading.Thread(target=opener,args=(st,),daemon=True).start()
+        elif st is None: continue
         elif op==3:
-            with slock: st=streams.get(sid)
-            if st is not None:
-                try: st.q.put_nowait(payload)
-                except Exception:
-                    st.close()
-                    try: send(6,sid)
-                    except Exception: pass
-        elif op==4:
-            with slock: st=streams.get(sid)
-            if st is not None:
-                with st.cond:
-                    st.win+=arg; st.cond.notify_all()
-        elif op==5:
-            with slock: st=streams.get(sid)
-            if st is not None:
-                try: st.q.put_nowait(None)
+            if not st.push(payload):
+                st.close()
+                try: send(6,sid)
                 except Exception: pass
-        elif op==6:
-            with slock: st=streams.get(sid)
-            if st is not None: st.close()
+        elif op==4:
+            with st.cond:
+                st.win+=arg; st.cond.notify_all()
+        elif op==5:
+            with st.cond:
+                st.eof=True; st.cond.notify_all()
+        elif op==6: st.close()
 finally:
-    with slock: rem=list(streams.values()); streams.clear()
+    with slock: rem=list(streams.values())
     for st in rem: st.close()
 `
 
@@ -386,7 +402,7 @@ func startDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	if err != nil {
 		return nil, err
 	}
-	ensureArgs = append(ensureArgs, "sh -c "+ShellQuote(ensureRemoteMakodScript(makodPath)))
+	ensureArgs = append(ensureArgs, RemoteCommand(ensureRemoteMakodScript(makodPath)))
 	var stdout, stderr bytes.Buffer
 	ensureCmd := exec.CommandContext(ctx, SSHBinary, ensureArgs...)
 	ensureCmd.Stdout = &stdout
@@ -440,7 +456,7 @@ func startStdioDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, re
 	if err != nil {
 		return nil, err
 	}
-	fullArgs := append(fwdArgs, "sh -c "+ShellQuote(stdioBridgeScript(makodPath, remoteSock)))
+	fullArgs := append(fwdArgs, RemoteCommand(stdioBridgeScript(makodPath, remoteSock)))
 
 	tctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(tctx, SSHBinary, fullArgs...)

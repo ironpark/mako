@@ -363,7 +363,10 @@ var catalogKo = gguii18n.Catalog{
 		"Saved. Restart makod for the daemon to use it.": "저장했습니다. 적용하려면 makod를 재시작하세요.",
 		"Could not save: %v":                             "저장하지 못했습니다: %v",
 		"Could not read config.json: %v":                 "config.json을 읽을 수 없습니다: %v",
-		"the node needs a name":                          "노드 이름이 필요합니다",
+		"Could not read %s":                              "%s을(를) 읽지 못했습니다",
+		"Could not save %s":                              "%s을(를) 저장하지 못했습니다",
+		"%v. Mako starts without it, and keeps the file as %s before it saves its own.": "%v. 이 파일 없이 시작합니다. 새 파일을 저장하기 전에 기존 파일을 %s(으)로 옮겨 둡니다.",
+		"the node needs a name": "노드 이름이 필요합니다",
 
 		// Settings: daemon
 		"Mode":           "방식",
@@ -2528,7 +2531,6 @@ var catalogKo = gguii18n.Catalog{
 		"32,000 tokens (extended)": "32,000 토큰 (확장)",
 		"64,000 tokens (large)":    "64,000 토큰 (대용량)",
 		"%d tokens":                "%d 토큰",
-		"Could not save settings":  "설정을 저장하지 못했습니다",
 
 		// Revision 61: in-place resume of exited sessions
 		"Session exited":           "세션이 종료되었습니다",
@@ -3199,6 +3201,12 @@ var catalogKo = gguii18n.Catalog{
 		"Comments %d":                 "코멘트 %d",
 		"Marks %d":                    "표시 %d",
 		"Mark up":                     "표시하기",
+
+		// Copying between computers.
+		"Symbolic links were not copied":       "심볼릭 링크는 복사하지 않았습니다",
+		"Left out: %s.":                        "제외됨: %s.",
+		"Left out: %s. The original was kept.": "제외됨: %s. 원본은 그대로 두었습니다.",
+		"%s and %d more":                       "%s 외 %d개",
 
 		// Copying an image.
 		"Copy image":               "이미지 복사",

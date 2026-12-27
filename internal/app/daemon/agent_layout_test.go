@@ -101,6 +101,37 @@ func TestASetLayoutIsAllowedThenKept(t *testing.T) {
 	}
 }
 
+// An answer to a change no longer staged is refused: Keep pressed twice, by
+// two windows, or as the time to keep it ran out.
+func TestALateLayoutAnswerIsRefused(t *testing.T) {
+	l := newLayoutDaemon(t)
+	if out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""}); why != "" {
+		t.Fatalf("set_layout: %v %s", out, why)
+	}
+	st := l.waitStage(t, protocol.LayoutApprove)
+	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionAllow}); err != nil {
+		t.Fatal(err)
+	}
+	st = l.waitStage(t, protocol.LayoutKeep)
+	keep := func() error {
+		env, err := protocol.Encode(protocol.TypeLayoutDecision, "", &protocol.LayoutDecision{StageId: st.GetId(), Decision: protocol.LayoutKeep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = l.d.handleLayoutDecision(t.Context(), env, false)
+		return err
+	}
+	if err := keep(); err != nil {
+		t.Fatal(err)
+	}
+	if err := keep(); err == nil {
+		t.Fatal("a change kept was kept again")
+	}
+	if state, _ := l.committed("default"); state == nil {
+		t.Fatal("the change kept is not in the workspace")
+	}
+}
+
 // A document not kept within its time, or reverted, or denied, was never
 // in the workspace, nor in what the peers are sent.
 func TestALayoutNotKeptLeavesNoTrace(t *testing.T) {

@@ -1594,7 +1594,7 @@ func (g *pluginGraphCanvas) activeSelectedID() string {
 
 // live paints what fn draws as it moves with time, within about at, as a
 // widget of its own: a frame repaints where it moves, not the whole canvas.
-// With motion reduced, fn draws its still look, which reads no time.
+// With motion reduced, now is zero and fn draws its still look.
 func (g *pluginGraphCanvas) live(dst *ggui.Canvas, at ggui.Rect, fn func(dst *ggui.Canvas, now time.Time)) {
 	if g.reduced {
 		fn(dst, time.Time{})
@@ -1603,11 +1603,18 @@ func (g *pluginGraphCanvas) live(dst *ggui.Canvas, at ggui.Rect, fn func(dst *gg
 	dst.Paint(surface.Widget(graphLive(fn)), at)
 }
 
-// graphLive is a part of the graph that moves with time.
+// graphLive is a part of the graph that moves with time. It says what is at
+// work, so it moves for as long as the window has the focus, and in one
+// without it takes its still look, as a session's dot does, asking for no
+// frames.
 type graphLive func(dst *ggui.Canvas, now time.Time)
 
 func (f graphLive) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Size{}) }
 func (f graphLive) Paint(dst *ggui.Canvas, _ ggui.Rect) {
+	if !ggui.WindowFocused() {
+		f(dst, time.Time{})
+		return
+	}
 	f(dst, ggui.Paced(16*time.Millisecond))
 }
 
@@ -2047,7 +2054,7 @@ func (g *pluginGraphCanvas) paintLiveRingRect(dst *ggui.Canvas, rect ggui.Rect, 
 	switch status {
 	case "working":
 		ringCol := g.colRunning
-		if g.reduced {
+		if now.IsZero() {
 			dst.StrokeRoundRect(expandRect(rect, 3), radius+3, 1.5, graphFade(ringCol, 0.45*dimAlpha))
 			return
 		}
@@ -2057,7 +2064,7 @@ func (g *pluginGraphCanvas) paintLiveRingRect(dst *ggui.Canvas, rect ggui.Rect, 
 		dst.StrokeRoundRect(expandRect(rect, expand), radius+expand*0.7, 2.0, graphFade(ringCol, alpha))
 	case "waiting":
 		ringCol := g.colWaiting
-		if g.reduced {
+		if now.IsZero() {
 			dst.StrokeRoundRect(expandRect(rect, 3), radius+3, 1.8, graphFade(ringCol, 0.55*dimAlpha))
 			return
 		}
@@ -2073,7 +2080,7 @@ func (g *pluginGraphCanvas) paintLiveRingCircle(dst *ggui.Canvas, center ggui.Po
 	switch status {
 	case "working":
 		ringCol := g.colRunning
-		if g.reduced {
+		if now.IsZero() {
 			var ring ggui.Path
 			ring.Arc(center.X, center.Y, rad+4, 0, 2*math.Pi)
 			dst.StrokePath(&ring, 1.5, graphFade(ringCol, 0.45*dimAlpha))
@@ -2085,7 +2092,7 @@ func (g *pluginGraphCanvas) paintLiveRingCircle(dst *ggui.Canvas, center ggui.Po
 		dst.StrokePath(&ring, 2.0, graphFade(ringCol, (1-phase)*0.65*dimAlpha))
 	case "waiting":
 		ringCol := g.colWaiting
-		if g.reduced {
+		if now.IsZero() {
 			var ring ggui.Path
 			ring.Arc(center.X, center.Y, rad+4, 0, 2*math.Pi)
 			dst.StrokePath(&ring, 1.8, graphFade(ringCol, 0.55*dimAlpha))

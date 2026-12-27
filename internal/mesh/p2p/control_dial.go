@@ -444,7 +444,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 	oldAlive := old != nil && !old.isClosed()
 	var (
 		evicted        *ctrlSession
-		evictedInbound map[*Stream]struct{}
+		evictedStreams []*Stream
 		evictedState   []net.Conn
 	)
 	if !oldAlive && !outbound && !preAuthorized && !h.trust.trusts(target) {
@@ -477,7 +477,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 				evict = oldestOneWay
 			}
 			if evict != nil {
-				evicted, evictedInbound, evictedState = h.detachPeerSessionLocked(evict.remote, evict)
+				evicted, evictedStreams, evictedState = h.detachPeerSessionLocked(evict.remote, evict)
 			} else {
 				h.ctrlMu.Unlock()
 				return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
@@ -536,7 +536,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 	if evicted != nil {
 		h.trust.forgetQuiet(evicted.remote, evicted)
 		evicted.close()
-		for s := range evictedInbound {
+		for _, s := range evictedStreams {
 			_ = s.Reset()
 		}
 		for _, c := range evictedState {

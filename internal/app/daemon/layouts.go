@@ -338,12 +338,12 @@ func (w *windowLayouts) sessionOf(id string) (string, bool) {
 func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 	w.mu.Lock()
 	s := w.stage
-	ok := s != nil && s.pb.GetId() == id
-	phase := s.pb.GetPhase()
-	w.mu.Unlock()
-	if !ok {
+	if s == nil || s.pb.GetId() != id {
+		w.mu.Unlock()
 		return errors.New("the layout change was answered or withdrawn")
 	}
+	phase := s.pb.GetPhase()
+	w.mu.Unlock()
 	switch {
 	case phase == protocol.LayoutApprove && (a.decision == protocol.DecisionAllow || a.decision == protocol.DecisionDeny || a.decision == protocol.DecisionTerminal):
 	case phase == protocol.LayoutKeep && (a.decision == protocol.LayoutKeep || a.decision == protocol.LayoutRevert):

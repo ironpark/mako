@@ -261,10 +261,6 @@ type stackDropZones struct {
 
 const stackEdgeShare = 0.32
 
-func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
-	return newStackDropZonesIn(m, nil, n)
-}
-
 func newStackDropZonesIn(m *model, sw *spaceWindowState, n *layoutdoc.Node) *stackDropZones {
 	owner := stackOwner(sw)
 	z := &stackDropZones{

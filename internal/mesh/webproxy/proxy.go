@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // Policy defines the egress boundary enforced by an in-process proxy instance.
@@ -563,7 +565,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if buf != nil && buf.Reader.Buffered() > 0 {
 		clientReader = io.MultiReader(buf.Reader, clientConn)
 	}
-	spliceConns(upstream, clientConn, clientReader)
+	spliceConns(r.Context(), upstream, clientConn, clientReader)
 }
 
 func (s *Server) handleHTTPOrUpgrade(w http.ResponseWriter, r *http.Request) {
@@ -671,7 +673,7 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request, route res
 	if buf != nil && buf.Reader.Buffered() > 0 {
 		clientReader = io.MultiReader(buf.Reader, clientConn)
 	}
-	spliceConns(upstream, clientConn, clientReader)
+	spliceConns(r.Context(), upstream, clientConn, clientReader)
 }
 
 func isUpgradeRequest(r *http.Request) bool {
@@ -742,24 +744,57 @@ func splitAuthority(authority string, defaultPort int) (string, int, error) {
 	return host, p, nil
 }
 
-func spliceConns(up, client net.Conn, clientReader io.Reader) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(up, clientReader)
-		if cw, ok := up.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(client, up)
-		if cw, ok := client.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
-	}()
-	wg.Wait()
+// halfClosedIdle is how long a tunnel outlives the browser's end of it with
+// nothing coming from the other. A browser that has gone looks like one that
+// has only sent all it will, and a server need not answer that.
+const halfClosedIdle = time.Minute
+
+// spliceConns joins up and client until both have ended, or client has and up
+// is quiet, then closes both. clientReader is what client sends, with what of
+// it was read already.
+func spliceConns(ctx context.Context, up, client net.Conn, clientReader io.Reader) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	far := io.ReadWriteCloser(up)
+	if c, ok := up.(*rwcNetConn); ok {
+		far = c.ReadWriteCloser // which may close its write half
+	}
+	near := &clientEnd{Conn: client, r: clientReader, giveUp: cancel}
+	_ = transport.Splice(ctx, near, far)
+	if t := near.idle.Load(); t != nil {
+		t.Stop()
+	}
+}
+
+// clientEnd is the browser's connection in a splice. Once it has ended what
+// it sends, giveUp is called when nothing was written to it for halfClosedIdle.
+type clientEnd struct {
+	net.Conn
+	r      io.Reader
+	giveUp func()
+	idle   atomic.Pointer[time.Timer] // nil until r has ended
+}
+
+func (c *clientEnd) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if err == io.EOF {
+		c.idle.Store(time.AfterFunc(halfClosedIdle, c.giveUp))
+	}
+	return n, err
+}
+
+func (c *clientEnd) Write(p []byte) (int, error) {
+	if t := c.idle.Load(); t != nil {
+		t.Reset(halfClosedIdle)
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *clientEnd) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }
 
 func randomHex(nBytes int) (string, error) {

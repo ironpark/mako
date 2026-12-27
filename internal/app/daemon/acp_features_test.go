@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"bytes"
+	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -314,6 +316,36 @@ func TestACPMultimodalPromptV2ImageAndResource(t *testing.T) {
 	if len(assistantMsg.GetImages()) != 1 {
 		t.Fatalf("expected 1 assistant echoed image recorded in transcript, got %v", assistantMsg.GetImages())
 	}
+}
+
+// The largest images a prompt may have reach a stdio agent behind mako-core,
+// and come back, and the session goes on.
+func TestACPLargeImageThroughCore(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"mm-large": {
+		Protocol: agentspec.ProtocolACP,
+		Command:  []string{os.Args[0]},
+		Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2", "MAKO_TEST_ACP_PROMPT_CAPS": "image,embedded"},
+	}})
+	d.coreBinary = testMakoCore(t)
+	img := make([]byte, 8<<20)
+	copy(img, makeTestPNG(t))
+	for _, name := range []string{"one.png", "two.png"} {
+		if err := os.WriteFile(filepath.Join(project, name), img, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "mm-large", Project: project, Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	want := fmt.Sprintf("image:image/png:%d:", base64.StdEncoding.EncodedLen(len(img)))
+	chat := sendAndWaitTurn(t, d, s, "BLOCK_REPORT ECHO_IMAGE one.png two.png", want)
+	last := chat.GetMessages()[len(chat.GetMessages())-1]
+	if strings.Count(last.GetText(), want) != 2 {
+		t.Fatalf("the agent got %q, want two of %q", last.GetText(), want)
+	}
+	sendAndWaitTurn(t, d, s, "hello", "")
 }
 
 func TestACPMultimodalPromptV1CapabilitiesAndFallback(t *testing.T) {

@@ -2,9 +2,13 @@ package mdview
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 type themeSpyHost struct {
@@ -86,27 +90,56 @@ func TestGitHubModeOnlyFragments(t *testing.T) {
 	}
 }
 
-func TestInlineSVGBlockDarkAndLight(t *testing.T) {
-	src := `<div align="center">
-<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30" viewBox="0 0 60 30">
+// inlineSVGs is a host that draws an <svg> as img, noting what it was given.
+type inlineSVGs struct {
+	Base
+	img *ggui.StateValue[Image]
+	got *[]string
+}
+
+func (h inlineSVGs) SVG(src string) *ggui.StateValue[Image] {
+	*h.got = append(*h.got, src)
+	return h.img
+}
+
+// An <svg> in the page is the host's to draw, whole; its own text and styles
+// never show, drawn or not.
+func TestInlineSVGIsDrawnByTheHost(t *testing.T) {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30" viewBox="0 0 60 30">
   <style>
-    rect { fill: #ffffff; }
     @media (prefers-color-scheme: dark) { rect { fill: #112233; } }
   </style>
   <rect width="60" height="30"/>
-</svg>
-</div>`
+</svg>`
+	const src = "<div align=\"center\">\n" + svg + "\n</div>\n\nAfter"
+	pic := ggfx.NewImage(60, 30)
+	defer pic.Deallocate()
 
-	for _, dark := range []bool{false, true} {
-		h := &themeSpyHost{dark: dark}
-		p := ggui.NewProbe(Column(h, src), ggui.Sz(400, 120))
+	var got []string
+	img := ggui.State(Image{Loading: true})
+	p := ggui.NewProbe(Column(inlineSVGs{img: img, got: &got}, src), ggui.Sz(400, 120))
+	defer p.Close()
+	shown := func() (picture bool) {
+		t.Helper()
 		p.Frame()
-		if _, ok := p.Semantics().Find(ggui.RoleImage, "svg"); !ok {
-			t.Fatalf("dark=%v: inline <svg> block was not rendered as RoleImage", dark)
+		if page := p.Semantics().String(); strings.Contains(page, "prefers-color-scheme") || !strings.Contains(page, "After") {
+			t.Fatalf("the page does not read as it should:\n%s", page)
 		}
-		if _, leaked := p.Semantics().Find(ggui.RoleText, "prefers-color-scheme"); leaked {
-			t.Fatalf("dark=%v: raw CSS leaked into rendered text", dark)
-		}
-		p.Close()
+		_, picture = p.Semantics().Find(ggui.RoleImage, "svg")
+		return picture
+	}
+	if shown() {
+		t.Fatal("a picture shows before it is drawn")
+	}
+	if !slices.Equal(got, []string{svg}) {
+		t.Fatalf("the host was given %q", got)
+	}
+	signal.Set(img, Image{Img: pic, Size: ggui.Sz(60, 30)})
+	if !shown() {
+		t.Fatal("the drawn <svg> does not show")
+	}
+	signal.Set(img, Image{Err: "not an SVG"})
+	if shown() {
+		t.Fatal("an <svg> that cannot be drawn shows")
 	}
 }

@@ -61,22 +61,22 @@ func (v Image) ByteSize() int {
 }
 
 // image shows the picture p as the host has it: a spinner while it
-// comes, its link where it cannot be read.
+// comes, its link where it cannot be read. An <svg> written in the page has
+// no link, and shows as nothing.
 func (r *mdRenderer) image(p mdPicture) ggui.Widget {
-	if p.inline != nil && p.inline.Ready() {
-		v := *p.inline
-		label := cmp.Or(p.alt, "svg")
-		pic := fit(v, ggui.Sz(p.width, p.height), label)
-		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
-			return r.withImageMenu(widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer), p.dest, label, v)
-		}
-		return surface.Widget(pic)
-	}
 	label := cmp.Or(p.alt, path.Base(p.dest))
 	fallback := func() ggui.Widget {
+		if p.svg != "" {
+			return widget.EmptyBox()
+		}
 		return widget.RichText(r.linked(mdStyle{r: r}, p.dest).span("🖼 " + label)).Size(mdBodySize)
 	}
-	img := r.host.Image(p.dest)
+	var img *ggui.StateValue[Image]
+	if p.svg != "" {
+		img = r.host.SVG(p.svg)
+	} else {
+		img = r.host.Image(p.dest)
+	}
 	if img == nil {
 		return fallback()
 	}

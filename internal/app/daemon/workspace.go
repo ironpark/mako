@@ -2,9 +2,10 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"os"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -50,32 +51,48 @@ type workspaces struct {
 	// isSSHSession, when set, identifies locally-held direct-SSH session IDs
 	// so they are never persisted into shared workspace CRDT state.
 	isSSHSession func(string) bool
-	// writeMu has one write at a time, of the latest, outside mu.
-	writeMu sync.Mutex
+	// changeMu has one change at a time, from the state it is made of until
+	// it is written down and held, outside mu.
+	changeMu sync.Mutex
 }
 
 // physNow is the time stamps are made and judged by, in Unix ms.
 func physNow() int64 { return time.Now().UnixMilli() }
 
 // load reads the workspace kept in dir, for the node node. A workspace
-// kept before it was a CRDT is taken in from its document.
-func (w *workspaces) load(dir, node string) {
-	w.mu.Lock()
-	w.dir, w.path = dir, filepath.Join(dir, "workspace.pb")
-	kept := &protocol.Workspace{}
-	if data, err := os.ReadFile(w.path); err == nil && proto.Unmarshal(data, kept) != nil {
-		kept = &protocol.Workspace{}
-	}
-	st, now := kept.GetState(), physNow()
+// kept before it was a CRDT is taken in from its document. A file that
+// cannot be read is an error, and a damaged one is moved aside, to the path
+// returned (loadKept).
+func (w *workspaces) load(dir, node string) (aside string, err error) {
+	w.changeMu.Lock()
+	defer w.changeMu.Unlock()
+	path := filepath.Join(dir, "workspace.pb")
+	var st *protocol.WorkspaceState
+	now := physNow()
 	changed := false
-	if workspace.Empty(st) && len(kept.GetDoc()) > 0 {
-		if took, err := workspace.FromLegacy(kept.GetDoc(), now); err == nil {
+	aside, err = loadKept(path, func(data []byte) error {
+		kept := &protocol.Workspace{}
+		if err := proto.Unmarshal(data, kept); err != nil {
+			return err
+		}
+		st = kept.GetState()
+		if workspace.Empty(st) && len(kept.GetDoc()) > 0 {
+			took, err := workspace.FromLegacy(kept.GetDoc(), now)
+			if err != nil {
+				return err
+			}
 			st, changed = took, true
 		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
 	if st == nil {
 		st = &protocol.WorkspaceState{}
 	}
+	w.mu.Lock()
+	w.dir, w.path = dir, path
 	w.clock = crdt.NewClock(node, workspace.Anchored(st, node))
 	workspace.Observe(st, w.clock, now)
 	// Stamped while this node's clock was wrong, and since put right.
@@ -85,8 +102,9 @@ func (w *workspaces) load(dir, node string) {
 	w.setLocked(st)
 	w.mu.Unlock()
 	if changed {
-		w.save()
+		err = w.write(st)
 	}
+	return aside, err
 }
 
 // setLocked holds st as the state.
@@ -120,19 +138,20 @@ func (w *workspaces) currentDigest() []byte {
 
 // edit stamps a front-end's delta and merges it in, and reports whether the
 // state changed. The delta is the caller's, and is changed.
-func (w *workspaces) edit(delta *protocol.WorkspaceState) bool {
-	_, changed, _ := w.editChecked(delta, nil)
-	return changed
+func (w *workspaces) edit(delta *protocol.WorkspaceState) (bool, error) {
+	_, changed, err := w.editChecked(delta, nil)
+	return changed, err
 }
 
 // editChecked is edit, but for a delta check refuses against the state it
 // would be merged into, which it does under the same lock; it returns the
 // state before too.
 func (w *workspaces) editChecked(delta *protocol.WorkspaceState, check func(*protocol.WorkspaceState) error) (before *protocol.WorkspaceState, changed bool, err error) {
-	changed = w.change(func(next *protocol.WorkspaceState, now int64) bool {
+	var refused error
+	changed, err = w.change(func(next *protocol.WorkspaceState, now int64) bool {
 		before = w.state
 		if check != nil {
-			if err = check(next); err != nil {
+			if refused = check(next); refused != nil {
 				return false
 			}
 		}
@@ -144,14 +163,14 @@ func (w *workspaces) editChecked(delta *protocol.WorkspaceState, check func(*pro
 		workspace.Stamp(delta, w.clock, now)
 		return workspace.Merge(next, delta, w.clock, now) || healed
 	})
-	return before, changed, err
+	return before, changed, cmp.Or(refused, err)
 }
 
 // takeLegacy takes in whole a workspace a window kept before it was a
 // CRDT, stamped with the edit it was, and reports whether the state
 // changed. What it has the state has too is decided as any merge is; what
 // only one has is kept, so nothing of either is lost.
-func (w *workspaces) takeLegacy(doc []byte) bool {
+func (w *workspaces) takeLegacy(doc []byte) (bool, error) {
 	return w.change(func(next *protocol.WorkspaceState, now int64) bool {
 		took, err := workspace.FromLegacy(doc, now)
 		if err != nil {
@@ -171,10 +190,10 @@ func (w *workspaces) takeLegacy(doc []byte) bool {
 // changed; the clock times its stamps from then on. A peer from before the
 // CRDT sends a document, whose edits cannot be told from what it never
 // had: it is taken in only into a state that holds nothing.
-func (w *workspaces) merge(ws *protocol.Workspace) bool {
+func (w *workspaces) merge(ws *protocol.Workspace) (bool, error) {
 	if st := ws.GetState(); st != nil {
 		if len(ws.GetDigest()) > 0 && bytes.Equal(ws.GetDigest(), w.currentDigest()) {
-			return false
+			return false, nil
 		}
 		return w.change(func(next *protocol.WorkspaceState, now int64) bool {
 			changed := workspace.Merge(next, st, w.clock, now)
@@ -184,7 +203,7 @@ func (w *workspaces) merge(ws *protocol.Workspace) bool {
 		})
 	}
 	if len(ws.GetDoc()) == 0 {
-		return false
+		return false, nil
 	}
 	return w.change(func(next *protocol.WorkspaceState, now int64) bool {
 		if !workspace.Empty(next) {
@@ -202,28 +221,39 @@ func (w *workspaces) merge(ws *protocol.Workspace) bool {
 }
 
 // change changes a copy of the state with fn, which reports whether it
-// changed it, compacts it (workspace.Compact), and holds and writes down
+// changed it, compacts it (workspace.Compact), and writes down and holds
 // the copy if either changed it. Whether it did is the digest's to say: a
 // peer's state may bring back only the tombstones this node let go of
 // already, which compacting drops again, and the node that holds them
 // still lets them go when it takes in this node's.
-func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bool) bool {
+//
+// The copy is held only once it is written, so a change that could not be
+// is an error to who made it, not one lost at the next start: a front-end
+// gives its edit again, and a peer whose digest still differs is merged
+// again.
+func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bool) (bool, error) {
+	w.changeMu.Lock()
+	defer w.changeMu.Unlock()
 	w.mu.Lock()
 	next, now := proto.CloneOf(w.state), physNow()
 	changed := fn(next, now)
-	if compacted := workspace.Compact(next, now); !changed && !compacted {
-		w.mu.Unlock()
-		return false
+	compacted := workspace.Compact(next, now)
+	held := w.digest
+	w.mu.Unlock()
+	if !changed && !compacted {
+		return false, nil
 	}
 	digest := workspace.Digest(next)
-	if bytes.Equal(digest, w.digest) {
-		w.mu.Unlock()
-		return false
+	if bytes.Equal(digest, held) {
+		return false, nil
 	}
+	if err := w.write(next); err != nil {
+		return false, err
+	}
+	w.mu.Lock()
 	w.state, w.digest = next, digest
 	w.mu.Unlock()
-	w.save()
-	return true
+	return true, nil
 }
 
 // scopes are this node's projects, as the state has them; ok is false
@@ -272,18 +302,23 @@ func (w *workspaces) projectLocations(projectID string) map[string][]string {
 	return nil
 }
 
-// save writes the workspace down, off the lock that readers take.
-func (w *workspaces) save() {
-	w.writeMu.Lock()
-	defer w.writeMu.Unlock()
+// write writes st down as the workspace, for one that holds changeMu, off
+// the lock that readers take. A workspace never loaded is kept nowhere.
+func (w *workspaces) write(st *protocol.WorkspaceState) error {
 	w.mu.Lock()
-	kept := &protocol.Workspace{State: w.state}
 	path := w.path
 	w.mu.Unlock()
-	data, err := proto.Marshal(kept)
-	if path != "" && err == nil {
-		_ = fsutil.Write(path, data)
+	if path == "" {
+		return nil
 	}
+	data, err := proto.Marshal(&protocol.Workspace{State: st})
+	if err == nil {
+		err = fsutil.Write(path, data)
+	}
+	if err != nil {
+		return fmt.Errorf("workspace not saved: %w", err)
+	}
+	return nil
 }
 
 // syncsWorkspace reports whether this node shares its workspace with its
@@ -326,7 +361,20 @@ func (d *Daemon) takeWorkspace(from string, ws *protocol.Workspace) {
 		if !bytes.Equal(ws.GetDigest(), d.workspace.currentDigest()) {
 			d.fetchWorkspace(from)
 		}
-	case d.workspace.merge(ws):
+	default:
+		d.mergeWorkspace(from, ws)
+	}
+}
+
+// mergeWorkspace merges the workspace of the peer node from into this
+// node's. One that could not be written down is not merged: the peer's next
+// state, whose digest still differs, has it merged again.
+func (d *Daemon) mergeWorkspace(from string, ws *protocol.Workspace) {
+	changed, err := d.workspace.merge(ws)
+	if err != nil {
+		d.log.Warn("a peer's workspace was not merged", "node", from, "err", err)
+	}
+	if changed {
 		d.workspaceChanged()
 	}
 }
@@ -355,9 +403,7 @@ func (d *Daemon) fetchWorkspace(node string) {
 		if err != nil || ws.GetState() == nil || len(ws.GetDigest()) == 0 {
 			return
 		}
-		if d.workspace.merge(&protocol.Workspace{State: ws.GetState(), Digest: ws.GetDigest()}) {
-			d.workspaceChanged()
-		}
+		d.mergeWorkspace(node, &protocol.Workspace{State: ws.GetState(), Digest: ws.GetDigest()})
 	}()
 }
 
@@ -408,13 +454,12 @@ func (d *Daemon) handleWorkspace(ctx context.Context, stream *transport.Stream, 
 	changed := false
 	switch {
 	case ws.GetState() != nil:
-		var editErr error
-		changed, editErr = d.editWorkspace(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()), true)
-		if editErr != nil {
-			return editErr
-		}
+		changed, err = d.editWorkspace(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()), true)
 	case len(ws.GetDoc()) > 0:
-		changed = d.workspace.takeLegacy(ws.GetDoc())
+		changed, err = d.workspace.takeLegacy(ws.GetDoc())
+	}
+	if err != nil {
+		return err
 	}
 	if changed {
 		d.workspaceChanged()

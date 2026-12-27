@@ -3,6 +3,8 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -83,6 +85,7 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	m.settings.SSH.fillFromConfig(signal.Peek(m.settings.SSH.ConfigHosts)[0])
 	signal.Set(m.settings.SSH.DefaultDir, "~/ml")
 	m.submitSSHHost()
+	m.persist.sync()
 
 	if signal.Peek(m.settings.SSH.Open) {
 		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
@@ -169,6 +172,7 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 		t.Fatal("Add host is disabled for a ~/.ssh/config alias as the connection name")
 	}
 	m.submitSSHHost()
+	m.persist.sync()
 	if signal.Peek(m.settings.SSH.Open) {
 		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
 	}
@@ -259,6 +263,7 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	signal.Set(m.settings.SSH.Host, "gpu.local")
 	signal.Set(m.settings.SSH.DefaultDir, "/srv/ml")
 	m.submitSSHHost()
+	m.persist.sync()
 	p.Frame()
 
 	if signal.Peek(m.settings.SSH.Open) || !signal.Peek(m.Proj.AddOpen) {
@@ -421,5 +426,147 @@ func TestOpenBrowserNonAbsoluteResolveDoesNotRecurse(t *testing.T) {
 	}
 	if m.toaster.Len() != 0 {
 		t.Fatalf("unexpected error toast on valid resolved path: %d", m.toaster.Len())
+	}
+}
+
+// What a test of a host says shows only in the dialog it was begun in, and
+// only while its fields still name that host.
+func TestSSHHostTestAnswersItsOwnDialog(t *testing.T) {
+	hostA := config.SSHHost{ID: "a", Name: "A", Host: "a.example"}
+	for name, then := range map[string]func(m *model){
+		"another host opened": func(m *model) { m.openEditSSHHost(config.SSHHost{ID: "b", Name: "B", Host: "b.example"}) },
+		"opened again":        func(m *model) { m.openEditSSHHost(hostA) },
+		"host changed":        func(m *model) { signal.Set(m.settings.SSH.Host, "c.example") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := make(chan struct{})
+			m, run := answeredModel(t, func(a asked) {
+				if a.GetTestSshHost() != nil {
+					<-answer
+					a.reply(protocol.TypeSSHHostTestResult, &protocol.SSHHostTestResult{Os: "linux", Arch: "amd64", MakodPath: "/usr/bin/makod"})
+				}
+			})
+			post, ran := m.post, 0
+			m.post = func(fn func()) { post(func() { fn(); ran++ }) }
+			a := m.settings.SSH
+			m.openEditSSHHost(hostA)
+			run("the scan of ~/.ssh/config", func() bool { return ran == 1 })
+			m.testSSHHostDraft()
+			then(m)
+			want := 2 // the test's end
+			if name != "host changed" {
+				want++ // and the scan of the dialog opened since
+			}
+			close(answer)
+			run("the test's end", func() bool { return ran == want })
+			if signal.Peek(a.Testing) || signal.Peek(a.TestOK) || signal.Peek(a.HasMakod) || signal.Peek(a.TestMsg) != "" {
+				t.Fatalf("host %s: testing=%v ok=%v makod=%v msg=%q", signal.Peek(a.Host),
+					signal.Peek(a.Testing), signal.Peek(a.TestOK), signal.Peek(a.HasMakod), signal.Peek(a.TestMsg))
+			}
+		})
+	}
+}
+
+// An install goes on as its dialog closes, showing in no other host's, and
+// again in the next for its own host, which starts no second one.
+func TestSSHHostInstallShowsOnlyForItsHost(t *testing.T) {
+	useEnglish(t)
+	steps := make(chan *protocol.SSHHostInstallEvent)
+	begun := make(chan struct{}, 8)
+	m, run := answeredModel(t, func(a asked) {
+		if a.GetInstallSshHost() != nil {
+			begun <- struct{}{}
+			for ev := range steps {
+				a.reply(protocol.TypeSSHHostInstallEvent, ev)
+			}
+		}
+	})
+	a := m.settings.SSH
+	hostA, hostB := config.SSHHost{ID: "a", Name: "A", Host: "a.example"}, config.SSHHost{ID: "b", Name: "B", Host: "b.example"}
+	msg := func(want string) func() bool { return func() bool { return signal.Peek(a.InstallMsg) == want } }
+	post, ran := m.post, 0
+	m.post = func(fn func()) { post(func() { fn(); ran++ }) }
+	open := func(h config.SSHHost) {
+		t.Helper()
+		m.openEditSSHHost(h)
+		want := ran + 1
+		run("the scan of ~/.ssh/config", func() bool { return ran == want })
+	}
+
+	open(hostA)
+	m.installSSHHostMakod()
+	<-begun
+	steps <- &protocol.SSHHostInstallEvent{Step: "Building"}
+	run("the first step", msg("Building"))
+
+	open(hostB)
+	if signal.Peek(a.Installing) || signal.Peek(a.InstallMsg) != "" {
+		t.Fatalf("B opened: installing=%v msg=%q", signal.Peek(a.Installing), signal.Peek(a.InstallMsg))
+	}
+	steps <- &protocol.SSHHostInstallEvent{Step: "Uploading"}
+	want := ran + 1
+	run("the second step", func() bool { return ran == want })
+	if signal.Peek(a.Installing) || signal.Peek(a.InstallMsg) != "" {
+		t.Fatalf("B's dialog shows A's install: msg=%q", signal.Peek(a.InstallMsg))
+	}
+
+	open(hostA)
+	if !signal.Peek(a.Installing) || !msg("Uploading")() {
+		t.Fatalf("A opened again: installing=%v msg=%q", signal.Peek(a.Installing), signal.Peek(a.InstallMsg))
+	}
+	m.installSSHHostMakod() // no second one
+	steps <- &protocol.SSHHostInstallEvent{Done: true, RemotePath: "/opt/makod", Version: "v9"}
+	run("the install's end", func() bool { return !signal.Peek(a.Installing) })
+	if got := signal.Peek(a.InstallMsg); !signal.Peek(a.InstallOK) || !strings.Contains(got, "/opt/makod") {
+		t.Fatalf("installed: ok=%v msg=%q", signal.Peek(a.InstallOK), got)
+	}
+	close(steps)
+	if len(begun) != 0 {
+		t.Fatalf("%d more installs begun", len(begun))
+	}
+	if open(hostA); signal.Peek(a.Installing) {
+		t.Fatal("an install that ended still shows")
+	}
+}
+
+// A test uses the host's extra flags, through the daemon if it takes them,
+// and from the window itself if it is too old to.
+func TestSSHHostTestKeepsExtraFlags(t *testing.T) {
+	flags := []string{"-o", "HostKeyAlias=box"}
+	for name, revision := range map[string]int64{"daemon": protocol.Revision, "older daemon": protocol.RevisionSSHExtraArgs - 1} {
+		t.Run(name, func(t *testing.T) {
+			ran := filepath.Join(t.TempDir(), "args")
+			ssh := filepath.Join(t.TempDir(), "ssh")
+			if err := os.WriteFile(ssh, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+ran+"'\nexit 255\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			old := sshremote.SSHBinary
+			sshremote.SSHBinary = ssh
+			t.Cleanup(func() { sshremote.SSHBinary = old })
+			daemonGot := make(chan []string, 1)
+			m, run := answeredModel(t, func(a asked) {
+				if req := a.GetTestSshHost(); req != nil {
+					daemonGot <- req.GetHost().GetExtraArgs()
+					a.reply(protocol.TypeError, &protocol.Error{Message: "no route to host"})
+				}
+			})
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: revision}})
+			m.openEditSSHHost(config.SSHHost{ID: "a", Name: "A", Host: "a.example", ExtraArgs: flags})
+			m.testSSHHostDraft()
+			run("the test's end", func() bool { return !signal.Peek(m.settings.SSH.Testing) })
+			var got []string
+			if revision == protocol.Revision {
+				got = <-daemonGot
+			} else {
+				body, err := os.ReadFile(ran)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = strings.Fields(string(body))
+			}
+			if !slices.Contains(got, flags[1]) {
+				t.Fatalf("ran with %q, want %q among them", got, flags)
+			}
+		})
 	}
 }

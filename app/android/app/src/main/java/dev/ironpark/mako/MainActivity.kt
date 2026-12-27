@@ -19,15 +19,18 @@ class MainActivity : ComponentActivity() {
     /** The session a notification asked to open, for the navigation to take. */
     private val target = MutableStateFlow<SessionRef?>(null)
 
-    /** The pairing code's link another app opened this with, for the navigation to join. */
+    /** The pairing code's link another app opened this with, until the user says whether to join it. */
     private val pairing = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Notifications are asked for on home, once a computer is linked, with what they are for.
-        MeshService.start(this)
-        take(intent)
+        // Disconnected, it stays so until the user connects it again, from home.
+        if (mako.mesh.state.value != Mesh.State.Stopped) MeshService.start(this)
+        // What opened this is taken once: not again as the phone is turned.
+        if (savedInstanceState == null) take(intent)
+        else pairing.value = savedInstanceState.getString(PAIRING)
         setContent {
             val uiOptions by mako.uiPreferences.options.collectAsState()
             val dark = when (uiOptions.theme) {
@@ -35,8 +38,13 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Light -> false
                 ThemeMode.Dark -> true
             }
-            MakoTheme(dark = dark) { MakoNav(mako.mesh, target, pairing) }
+            MakoTheme(dark = dark) { MakoNav(mako.mesh, target, pairing, onPair = mako::pair) }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PAIRING, pairing.value)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -44,19 +52,22 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    private fun take(intent: Intent?) {
-        val link = intent?.dataString
-        if (intent?.action == Intent.ACTION_VIEW && link != null && Mesh.isPairing(link)) {
+    private fun take(intent: Intent) {
+        // Opened from the recent apps, the task comes with what first opened it, taken then.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val link = intent.dataString
+        if (intent.action == Intent.ACTION_VIEW && link != null && Mesh.isPairing(link)) {
             pairing.value = link
             return
         }
-        val id = intent?.getStringExtra(SESSION) ?: return
+        val id = intent.getStringExtra(SESSION) ?: return
         target.value = SessionRef(intent.getStringExtra(NODE).orEmpty(), id)
     }
 
     companion object {
         private const val SESSION = "session"
         private const val NODE = "node"
+        private const val PAIRING = "pairing"
 
         fun open(context: Context): PendingIntent = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,

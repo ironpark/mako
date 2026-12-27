@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codemode"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -61,6 +62,7 @@ type projectAgents struct {
 	modPollUntil   map[string]time.Time    // grace window between mod long-poll cycles so PTY fallback never races
 	remoteChildren map[string]*remoteChild // recently spawned remote children before peer NodeState catches up
 	stoppedRemote  map[string]time.Time    // remote children explicitly stopped by their parent
+	followedRemote sync.Map                // the remote children being followed, by session ID (followRemoteChild)
 	codemodeMu     sync.Mutex
 	codemode       *codemode.Runner
 }
@@ -487,15 +489,7 @@ func (d *Daemon) listenAgentMCP(ctx context.Context, dir string) error {
 	ln = transport.OwnListener(ln, path)
 	d.projectAgents.socket = path
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.serveAgentMCP(ctx, conn)
-		}
-	}()
+	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentMCP(ctx, conn) })
 	return nil
 }
 

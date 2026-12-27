@@ -233,9 +233,7 @@ func TestSidebarShowsAProject(t *testing.T) {
 		l := m.listAgents(newSidebarState(m), 0, agentView{Group: agentGroupNone})
 		var ids []string
 		for _, g := range l.groups {
-			for _, s := range g.Sessions {
-				ids = append(ids, s.GetId())
-			}
+			ids = append(ids, g.IDs...)
 		}
 		slices.Sort(ids)
 		return ids

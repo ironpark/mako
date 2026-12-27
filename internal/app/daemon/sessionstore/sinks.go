@@ -17,9 +17,9 @@ func execAllowsBootstrapLocked(r *Run) bool {
 // RunSetHint routes a sanitized OSC 7577 resume hint (or explicit nil clear)
 // through the dual-phase Run sink:
 //   - If runs[id] != r: returns false (stale run no-op).
-//   - If Phase == PhaseStarting: writes r.stagedHint = HintSlot{Set: true, Hint: hint}.
-//   - If Phase == PhaseLive: updates Record.Restore.Hint and stages a coalesced
-//     journal update (caller may debounce via Flush).
+//   - Before CommitRun: writes r.stagedHint = HintSlot{Set: true, Hint: hint}.
+//   - Once it has a Record (reportsToRecord): updates Record.Restore.Hint and
+//     stages a coalesced journal update (caller may debounce via Flush).
 //
 // Returns (accepted, changed).
 func (s *Store) RunSetHint(r *Run, hint *resume.Hint) (accepted bool, changed bool) {
@@ -31,15 +31,15 @@ func (s *Store) RunSetHint(r *Run, hint *resume.Hint) (accepted bool, changed bo
 	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		return false, false
 	}
-	switch r.persist.Phase {
-	case PhaseStarting:
+	switch {
+	case r.stagesReportsLocked():
 		if r.stagedHint.Set && r.stagedHint.Hint.Equal(hint) {
 			return true, false
 		}
 		r.stagedHint = HintSlot{Set: true, Hint: hint.Clone()}
 		r.stagedGen++
 		return true, true
-	case PhaseLive:
+	case r.reportsToRecord(r.persist.Phase):
 		cur, ok := s.records[r.sessionID]
 		if !ok {
 			return false, false
@@ -61,8 +61,9 @@ func (s *Store) RunSetHint(r *Run, hint *resume.Hint) (accepted bool, changed bo
 // RunReportProvider routes provider state updates (Codex initial fast=true and
 // controls, OMP goal/fast/size, ACP models/modes) through the dual-phase Run sink:
 //   - If runs[id] != r: returns false (stale run no-op).
-//   - If Phase == PhaseStarting: merges into r.stagedProvider.
-//   - If Phase == PhaseLive: updates Record.Provider and flushes via coalesced Update.
+//   - Before CommitRun: merges into r.stagedProvider.
+//   - Once it has a Record (reportsToRecord): updates Record.Provider and
+//     flushes via coalesced Update.
 func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 	if r == nil {
 		return false
@@ -73,14 +74,14 @@ func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 		s.mu.Unlock()
 		return false
 	}
-	switch r.persist.Phase {
-	case PhaseStarting:
+	switch {
+	case r.stagesReportsLocked():
 		if r.stagedProvider.merge(upd) {
 			r.stagedGen++
 		}
 		s.mu.Unlock()
 		return true
-	case PhaseLive:
+	case r.reportsToRecord(r.persist.Phase):
 		cur, ok := s.records[r.sessionID]
 		if !ok {
 			s.mu.Unlock()
@@ -108,9 +109,10 @@ func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 
 // RunBindConversation routes conversation binding through the dual-phase Run sink:
 //   - If runs[id] != r: returns (false, nil).
-//   - If Phase == PhaseStarting: stages into r.stagedConv (zero Record mutation;
+//   - Before CommitRun: stages into r.stagedConv (zero Record mutation;
 //     discarded automatically on AbortRun).
-//   - If Phase == PhaseLive: durably commits Record.Conv via COW Store.Commit.
+//   - Once it has a Record (reportsToRecord): durably commits Record.Conv
+//     via COW Store.Commit.
 func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error) {
 	if r == nil {
 		return false, nil
@@ -120,7 +122,7 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		s.mu.Unlock()
 		return false, nil
 	}
-	if r.persist.Phase == PhaseStarting {
+	if r.stagesReportsLocked() {
 		if r.stagedConv == nil {
 			r.stagedConv = &Conversation{}
 		}
@@ -146,9 +148,9 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		s.mu.Unlock()
 		return true, nil
 	}
-	phase := r.persist.Phase
+	records := r.reportsToRecord(r.persist.Phase)
 	s.mu.Unlock()
-	if phase != PhaseLive {
+	if !records {
 		return false, nil
 	}
 
@@ -159,7 +161,7 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 			return nil
 		}
 		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || rp.Phase != PhaseLive {
+		if !ok || !r.reportsToRecord(rp.Phase) {
 			return nil
 		}
 		rec := tx.mutRecord(r.sessionID)
@@ -204,9 +206,9 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 // RunSetAgentTitle routes agent-reported auto_title / title updates through
 // the dual-phase Run sink:
 //   - If runs[id] != r: returns false.
-//   - If Phase == PhaseStarting: stages into r.stagedNames.
-//   - If Phase == PhaseLive: updates Record.Meta via COW Commit (serialized with
-//     SetName, CommitMeta, and SetTitles under commitMu).
+//   - Before CommitRun: stages into r.stagedNames.
+//   - Once it has a Record (reportsToRecord): updates Record.Meta via COW
+//     Commit (serialized with SetName, CommitMeta, and SetTitles under commitMu).
 func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 	if r == nil {
 		return false
@@ -216,7 +218,7 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 		s.mu.Unlock()
 		return false
 	}
-	if r.persist.Phase == PhaseStarting {
+	if r.stagesReportsLocked() {
 		changed := false
 		if autoTitle != "" && (!r.stagedNames.AutoTitleSet || r.stagedNames.AutoTitle != autoTitle) {
 			r.stagedNames.AutoTitleSet = true
@@ -234,9 +236,9 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 		s.mu.Unlock()
 		return true
 	}
-	phase := r.persist.Phase
+	records := r.reportsToRecord(r.persist.Phase)
 	s.mu.Unlock()
-	if phase != PhaseLive {
+	if !records {
 		return false
 	}
 
@@ -253,7 +255,7 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 			return nil
 		}
 		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || rp.Phase != PhaseLive {
+		if !ok || !r.reportsToRecord(rp.Phase) {
 			return nil
 		}
 		cur, ok := tx.nextRecords[r.sessionID]
@@ -310,7 +312,7 @@ func (s *Store) RunSetPhaseAndExec(r *Run, phase RunPhase, fn func(*ExecState)) 
 }
 
 // RunAckHandoff clears Record.Outbox.PendingHandoff (if equal to expected) and
-// Outbox.ForceFresh via COW Commit when r is the active PhaseLive Run.
+// Outbox.ForceFresh via COW Commit when r is the active Run and has a Record.
 func (s *Store) RunAckHandoff(r *Run, expected string) bool {
 	if r == nil {
 		return false
@@ -328,7 +330,7 @@ func (s *Store) RunAckHandoff(r *Run, expected string) bool {
 			return nil
 		}
 		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || rp.Phase != PhaseLive {
+		if !ok || !r.reportsToRecord(rp.Phase) {
 			return nil
 		}
 		cur, ok := tx.nextRecords[r.sessionID]
@@ -432,8 +434,8 @@ type ShutdownSnapshot struct {
 // CaptureShutdown updates Record.Restore for live sessions during graceful
 // daemon shutdown (when not in --kill-sessions mode) via coalesced Update.
 //
-// Invariant I1: sessions without an active PhaseLive Run (including stopped
-// sessions and in-flight PhaseStarting attempts) are skipped so shutdown
+// Invariant I1: sessions without an active Run that has a Record (including
+// stopped sessions and in-flight PhaseStarting attempts) are skipped so shutdown
 // capture can never mutate an uncommitted or at-rest Record.
 func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 	if len(snaps) == 0 {
@@ -446,7 +448,7 @@ func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 		anyChanged := false
 		for _, snap := range snaps {
 			r := s.runs[snap.SessionID]
-			if r == nil || r.persist.Phase != PhaseLive {
+			if r == nil || !r.reportsToRecord(r.persist.Phase) {
 				continue
 			}
 			cur, ok := records[snap.SessionID]

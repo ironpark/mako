@@ -1000,12 +1000,17 @@ func serveStdioRewind() {
 					"thread": map[string]any{
 						"id":          p.ThreadID,
 						"historyMode": "paginated",
-						"turns": []map[string]any{
-							{"id": "turn-0", "status": "completed"},
-							{"id": "turn-1", "status": "completed"},
-						},
 					},
 				},
+			})
+		case "thread/turns/list":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result": map[string]any{"data": []map[string]any{
+					{"id": "turn-0", "status": "completed"},
+					{"id": "turn-1", "status": "completed"},
+				}},
 			})
 		case "thread/fork":
 			_ = enc.Encode(map[string]any{
@@ -1105,12 +1110,16 @@ func serveWSConn(conn net.Conn) {
 					"thread": map[string]any{
 						"id":     threadID,
 						"status": map[string]any{"type": "idle"},
-						"turns": []map[string]any{
-							{"id": "turn-0", "status": "completed"},
-							{"id": "turn-1", "status": "completed"},
-						},
 					},
 				},
+			})
+		case "thread/turns/list":
+			_ = sendJSON(map[string]any{
+				"id": msg.ID,
+				"result": map[string]any{"data": []map[string]any{
+					{"id": "turn-1", "status": "completed"},
+					{"id": "turn-0", "status": "completed"},
+				}},
 			})
 		case "thread/backgroundTerminals/list":
 			_ = sendJSON(map[string]any{

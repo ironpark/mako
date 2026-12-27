@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -69,6 +70,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
     var trail by rememberSaveable { mutableStateOf(listOf<String>()) }
     val scrolls = rememberSaveableStateHolder()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val clip by FileOps.clip.collectAsState()
     var ask by remember { mutableStateOf<FileAsk?>(null) }
@@ -188,7 +190,17 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                             DropdownMenuItem(text = { Text(stringResource(R.string.paste_named, baseName(c.path))) }, onClick = {
                                 menu = false
                                 if (c.cut) FileOps.clip.value = null // a move is pasted once
-                                run { files.paste(c, currentPath) }
+                                run {
+                                    val left = files.paste(c, currentPath)
+                                    if (left.isNotEmpty()) Toast.makeText(
+                                        context,
+                                        resources.getString(
+                                            if (c.cut) R.string.links_left_kept else R.string.links_left,
+                                            left.take(3).joinToString(", ") + if (left.size > 3) "…" else "", left.size,
+                                        ),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
                             })
                         }
                         HorizontalDivider()

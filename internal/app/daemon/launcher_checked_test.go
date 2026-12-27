@@ -1022,7 +1022,11 @@ while IFS= read -r line; do
       ;;
     *'"method":"thread/read"'*)
       id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"thread":{"id":"th-orig","turns":[{"id":"t0"},{"id":"t1"}]}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"thread":{"id":"th-orig"}}}\n' "$id"
+      ;;
+    *'"method":"thread/turns/list"'*)
+      id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"data":[{"id":"t0"},{"id":"t1"}]}}\n' "$id"
       ;;
     *'"method":"thread/fork"'*)
       id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')

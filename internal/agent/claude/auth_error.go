@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"slices"
 	"strings"
 	"time"
@@ -133,7 +132,7 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 			Content nonEmptyContent `json:"content"`
 		} `json:"message"`
 	}
-	if jsonv2.Unmarshal(line, &r) != nil {
+	if agent.DecodeOutput(line, &r) != nil {
 		return agent.LogAuthEvent{}
 	}
 	if r.Sidechain || r.Meta || r.ParentToolUseID != "" || r.ParentToolUseID2 != "" {
@@ -146,7 +145,7 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 			var rawMsg struct {
 				Message json.RawMessage `json:"message"`
 			}
-			if jsonv2.Unmarshal(line, &rawMsg) == nil && messageHasOAuthExpiredText(rawMsg.Message) {
+			if agent.DecodeOutput(line, &rawMsg) == nil && messageHasOAuthExpiredText(rawMsg.Message) {
 				kind = protocol.AuthErrorOAuthExpired
 			}
 			return agent.LogAuthEvent{AuthError: claudeAuthError(kind), At: r.Timestamp}

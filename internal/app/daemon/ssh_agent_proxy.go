@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -59,29 +61,25 @@ func newSSHAgentProxy(ag agent.ExtendedAgent, maxConns int, idleTimeout time.Dur
 	}
 }
 
-func (p *sshAgentProxy) serve(ctx context.Context, ln net.Listener) {
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
+func (p *sshAgentProxy) serve(ctx context.Context, ln net.Listener, log *slog.Logger) {
+	accept.Loop(ctx, ln, log, func(conn net.Conn) {
 		select {
 		case p.sem <- struct{}{}:
 		default:
 			_ = conn.Close()
-			continue
+			return
 		}
-		go func(c net.Conn) {
+		go func() {
 			defer func() {
-				_ = c.Close()
+				_ = conn.Close()
 				<-p.sem
 			}()
-			stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			defer stop()
-			wrapped := newBoundedSSHAgentConn(c, p.idleTimeout, p.maxFrameSize)
+			wrapped := newBoundedSSHAgentConn(conn, p.idleTimeout, p.maxFrameSize)
 			_ = agent.ServeAgent(p.agent, wrapped)
-		}(conn)
-	}
+		}()
+	})
 }
 
 // boundedSSHAgentConn wraps a client net.Conn with per-operation idle
@@ -188,7 +186,7 @@ func (d *Daemon) listenSSHAgentProxy(ctx context.Context, runDir string) {
 
 	filtered := newFilteredSSHAgent(path, d.hostSSHAuthSock)
 	srv := newSSHAgentProxy(filtered, maxSSHAgentConns, sshAgentIdleTimeout, maxSSHAgentFrameSize)
-	go srv.serve(ctx, ln)
+	go srv.serve(ctx, ln, d.log)
 }
 
 // filteredSSHAgent proxies read-only key listing and strictly allowlisted

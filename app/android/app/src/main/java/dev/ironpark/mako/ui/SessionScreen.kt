@@ -94,8 +94,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -129,7 +131,6 @@ import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.HostCancelQueued
 import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
-import dev.ironpark.mako.v2.HostState
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.ScreenDialog
@@ -140,8 +141,10 @@ import dev.ironpark.mako.v2.SubscribeSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SessionScreen is one session: its conversation, where its agent's driver
@@ -262,7 +265,7 @@ internal fun SessionScreen(
     // Session host subscription (rev 54): sync shared draft and prompt queue across devices.
     val clientId = remember(mesh) { mesh.clientId() }
     val clientName = remember(mesh) { mesh.clientName() }
-    var hostState by remember(node, id) { mutableStateOf<HostState?>(null) }
+    val host = remember(node, id) { HostedSession() }
     val sendAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     val queueAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     var sendingPrompt by remember(node, id) { mutableStateOf(false) }
@@ -271,7 +274,7 @@ internal fun SessionScreen(
         if (text == drafts[node, id]) return
         lastAdoptedHostDraft = null
         drafts[node, id] = text
-        if (canSessionHost && hostState?.draft?.text == text) {
+        if (canSessionHost && host.draft?.text == text) {
             drafts.reconcile(node, id, text, fromSelf = true)
         }
     }
@@ -279,19 +282,19 @@ internal fun SessionScreen(
         editDraft(appendToDraft(drafts[node, id], text))
     }
     fun submitted(text: String) {
-        val other = hostState?.draft?.takeIf { it.clientId != clientId }?.text
+        val other = host.draft?.takeIf { it.clientId != clientId }?.text
         drafts.submitted(node, id, text, other)
     }
     LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
         if (!canSessionHost || session?.state != "running") {
-            hostState = null
+            host.take(null)
             return@LaunchedEffect
         }
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var backoffMs = 1_000L
             while (isActive) {
                 try {
-                    val lastSeq = hostState?.seq ?: 0L
+                    val lastSeq = host.state?.seq ?: 0L
                     val req = SubscribeSession.newBuilder()
                         .setNodeId(node)
                         .setSessionId(id)
@@ -302,16 +305,13 @@ internal fun SessionScreen(
                         .build()
                     mesh.daemon.subscribeSession(req).collect { frame ->
                         backoffMs = 1_000L
-                        val previous = hostState
+                        val previous = host.state
                         val next = when (frame) {
-                            is HostFrame.Subscribed -> applyHostSubscribed(hostState, frame.value)
-                            is HostFrame.Event -> hostState?.let { applyHostEvent(it, frame.value) }
+                            is HostFrame.Subscribed -> applyHostSubscribed(previous, frame.value)
+                            is HostFrame.Event -> previous?.let { applyHostEvent(it, frame.value) }
                         }
-                        if (next == null) {
-                            hostState = null
-                            throw IllegalStateException("host state diverged")
-                        }
-                        hostState = next
+                        host.take(next)
+                        if (next == null) throw IllegalStateException("host state diverged")
                         // Queue and presence events carry the previous draft unchanged.
                         if (!next.hasDraft() && drafts[node, id].isEmpty() && frame is HostFrame.Subscribed) {
                             drafts.reconcile(node, id, "", fromSelf = false)
@@ -324,16 +324,16 @@ internal fun SessionScreen(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Reconnect silently; WatchChat/Send remain functional fallback.
+                    // Reconnect silently: the conversation is read by itself meanwhile.
+                } finally {
+                    host.unfollowed()
                 }
                 mesh.awaitReconnectOrDelay(node, backoffMs)
                 backoffMs = (backoffMs * 2L).coerceAtMost(10_000L)
             }
         }
     }
-    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt, hostState != null, hostState?.draft?.text) {
-        val snap = hostState
-        val hostDraftText = if (snap != null && snap.hasDraft()) snap.draft.text else ""
+    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt, host.known, host.draft?.text) {
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
@@ -343,9 +343,9 @@ internal fun SessionScreen(
                 canSessionHost = canSessionHost,
                 sessionRunning = session?.state == "running",
                 sendingPrompt = sendingPrompt,
-                hasHostSnapshot = snap != null,
+                hasHostSnapshot = host.known,
                 draft = draft,
-                hostDraftText = hostDraftText,
+                hostDraftText = host.draft?.text.orEmpty(),
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = pinned,
                 localDraftDirty = drafts.pending(node, id),
@@ -354,15 +354,13 @@ internal fun SessionScreen(
             return@LaunchedEffect
         }
         delay(350L)
-        val curSnap = hostState
-        val curHostText = if (curSnap != null && curSnap.hasDraft()) curSnap.draft.text else ""
         if (!shouldSyncLocalDraftToHost(
                 canSessionHost = canSessionHost,
                 sessionRunning = session?.state == "running",
                 sendingPrompt = sendingPrompt,
-                hasHostSnapshot = curSnap != null,
+                hasHostSnapshot = host.known,
                 draft = draft,
-                hostDraftText = curHostText,
+                hostDraftText = host.draft?.text.orEmpty(),
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft),
                 localDraftDirty = drafts.pending(node, id),
@@ -452,9 +450,25 @@ internal fun SessionScreen(
     var planning by rememberSaveable(node, id) { mutableStateOf(false) }
     val asked = if (session?.asks() == true) session.approval.questionsList else keyed
     // A session asleep, or restored, starts again on its conversation once
-    // attached: opening it wakes it, so what is typed in chat reaches it.
+    // attached. Opening it wakes it, so what is typed in chat reaches it, as
+    // sending to it does; one put to sleep while it shows is left asleep.
     val asleep = session?.state == "stopped"
-    val attached = pager.currentPage == terminalPage || pager.targetPage == terminalPage || question || !canSend || asleep
+    var waking by rememberSaveable(node, id) { mutableStateOf(true) }
+    LaunchedEffect(session?.state) { if (session != null && !asleep) waking = false }
+    val attached = if (asleep) waking
+    else pager.currentPage == terminalPage || pager.targetPage == terminalPage || question || !canSend
+    val shown by rememberUpdatedState(session)
+    /** Wakes the session if it is asleep, and says whether it was. */
+    suspend fun awaken(): Boolean {
+        if (shown?.state != "stopped") return false
+        waking = true
+        withTimeoutOrNull(WAKE_WITHIN) {
+            snapshotFlow { shown?.state }.first { it != "stopped" && it != "starting" }
+            // What is sent to it goes by its terminal where its computer takes no more than that.
+            if (!canSend) term.status.first { it == TermSession.Status.Live }
+        } ?: throw MakoException(resources.getString(R.string.session_wake_failed))
+        return true
+    }
     LaunchedEffect(request, pager.settledPage, pager.isScrollInProgress) {
         if (request.isNotEmpty() && chat && pager.settledPage == 1 && !pager.isScrollInProgress) {
             if (keyed.isNotEmpty()) form = true else question = true
@@ -468,9 +482,15 @@ internal fun SessionScreen(
     }
     LaunchedEffect(asked.isEmpty()) { if (asked.isEmpty()) form = false }
     val swipeHint = stringResource(R.string.swipe_tabs)
-    DisposableEffect(term, attached) {
-        if (attached) term.start()
-        onDispose { term.stop() }
+    LaunchedEffect(lifecycle, term, attached) {
+        if (attached) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val run = shown?.startedAt
+                term.run()
+                // The session's program ended: it is attached again once it has another.
+                snapshotFlow { shown?.startedAt }.first { it != run }
+            }
+        }
     }
     LaunchedEffect(session?.cols, session?.rows) {
         if (session != null) term.follow(session.cols, session.rows)
@@ -893,6 +913,7 @@ internal fun SessionScreen(
                 Box(Modifier.weight(1f)) {
                     if (pageTab == 0 && session != null) ChatView(
                         mesh, session, Modifier.fillMaxSize(),
+                        host = host.takeIf { canSessionHost && session.state == "running" },
                         onQuestion = { r, qs -> request = r; keyed = qs },
                         onAnswer = { if (keyed.isNotEmpty()) form = true else question = true },
                         onFile = onFile,
@@ -937,6 +958,20 @@ internal fun SessionScreen(
                         } else 0,
                     )
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
+                }
+                AnimatedVisibility(
+                    visible = asleep,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    val attach by term.status.collectAsState()
+                    val failed = (attach as? TermSession.Status.Failed)?.message.takeIf { waking }
+                    MakoTheme(dark = pageTab == 1 || systemDark) {
+                        RestingBanner(
+                            stringResource(R.string.session_asleep_banner), failed ?: stringResource(R.string.session_asleep_hint),
+                            stringResource(if (waking) R.string.session_waking else R.string.session_wake), enabled = !waking,
+                        ) { waking = true }
+                    }
                 }
                 if (pageTab == 0 && session != null) {
                     val links = rememberLinkOpener(mesh, session, onFile)
@@ -1000,43 +1035,50 @@ internal fun SessionScreen(
                         }
                     }
                     AnimatedVisibility(
-                        visible = canResume && session.ended(),
+                        visible = canResume && session.state == "exited",
                         enter = MakoMotion.cardEnter,
                         exit = MakoMotion.cardExit,
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(14.dp),
-                            border = MakoColors.cardBorderStroke,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        stringResource(R.string.session_ended_banner),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                    Text(
-                                        stringResource(R.string.session_ended_resume_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Button(onClick = { act { mesh.resumeSession(session) } }) {
-                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.resume_session_menu))
-                                }
-                            }
-                        }
+                        RestingBanner(
+                            stringResource(R.string.session_ended_banner), stringResource(R.string.session_ended_resume_hint),
+                            stringResource(R.string.resume_session_menu),
+                        ) { act { mesh.resumeSession(session) } }
                     }
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
-                    val queued = hostState?.queue?.itemsList.orEmpty()
+                    val queued = host.queue
+                    suspend fun queuePrompt(text: String) {
+                        sendingPrompt = true
+                        try {
+                            val seq = queueAttempt.seqFor(text)
+                            mesh.daemon.sessionAction(
+                                SessionAction.newBuilder()
+                                    .setNodeId(node)
+                                    .setSessionId(id)
+                                    .setClientId(clientId)
+                                    .setClientSeq(seq)
+                                    .setSendPrompt(
+                                        HostSendPrompt.newBuilder()
+                                            .setText(text)
+                                            .setQueue(true)
+                                            .setClearDraft(true)
+                                            .setKeys(ByteString.copyFromUtf8("\r"))
+                                            .setSubmitMode(if (canSteer) SubmitMode.SUBMIT_MODE_QUEUE else SubmitMode.SUBMIT_MODE_UNSPECIFIED)
+                                            .build(),
+                                    )
+                                    .build(),
+                            )
+                            queueAttempt.onSuccess()
+                            submitted(text)
+                        } catch (e: Throwable) {
+                            queueAttempt.onError(e)
+                            throw e
+                        } finally {
+                            sendingPrompt = false
+                        }
+                    }
                     suspend fun submitPrompt(text: String, submitMode: SubmitMode = SubmitMode.SUBMIT_MODE_UNSPECIFIED) {
+                        // An agent just woken is not at its prompt yet: its host types what is queued once it is.
+                        if (awaken() && canSessionHost) return queuePrompt(text)
                         val now = System.currentTimeMillis()
                         val msgId = ++pendingSeq
                         pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
@@ -1156,36 +1198,7 @@ internal fun SessionScreen(
                             }
                         }) else null,
                         canQueue = canSessionHost,
-                        onQueue = if (canSessionHost) ({ text ->
-                            sendingPrompt = true
-                            try {
-                                val seq = queueAttempt.seqFor(text)
-                                mesh.daemon.sessionAction(
-                                    SessionAction.newBuilder()
-                                        .setNodeId(node)
-                                        .setSessionId(id)
-                                        .setClientId(clientId)
-                                        .setClientSeq(seq)
-                                        .setSendPrompt(
-                                            HostSendPrompt.newBuilder()
-                                                .setText(text)
-                                                .setQueue(true)
-                                                .setClearDraft(true)
-                                                .setKeys(ByteString.copyFromUtf8("\r"))
-                                                .setSubmitMode(if (canSteer) SubmitMode.SUBMIT_MODE_QUEUE else SubmitMode.SUBMIT_MODE_UNSPECIFIED)
-                                                .build(),
-                                        )
-                                        .build(),
-                                )
-                                queueAttempt.onSuccess()
-                                submitted(text)
-                            } catch (e: Throwable) {
-                                queueAttempt.onError(e)
-                                throw e
-                            } finally {
-                                sendingPrompt = false
-                            }
-                        }) else null,
+                        onQueue = if (canSessionHost) ({ text -> queuePrompt(text) }) else null,
                         canSteer = canSessionHost && canSteer,
                         onSteer = if (canSessionHost && canSteer) ({ text ->
                             submitPrompt(text, SubmitMode.SUBMIT_MODE_STEER)
@@ -1406,6 +1419,36 @@ internal fun SessionScreen(
                 Toast.makeText(context, R.string.repo_trust_trusted, Toast.LENGTH_SHORT).show()
             },
         )
+    }
+}
+
+/** How long a message waits for the session it wakes, in milliseconds. */
+private const val WAKE_WITHIN = 30_000L
+
+/** RestingBanner says that a session's program does not run, and offers to start it again. */
+@Composable
+private fun RestingBanner(title: String, hint: String, action: String, enabled: Boolean = true, onAction: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        border = MakoColors.cardBorderStroke,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = onAction, enabled = enabled) {
+                Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(action)
+            }
+        }
     }
 }
 

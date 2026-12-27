@@ -43,10 +43,13 @@ func (r *mdRenderer) blockList(nodes []ast.Node) []ggui.Widget {
 			out = append(out, w)
 		}
 	}
-	for i := 0; i < len(nodes); i++ {
-		hb, ok := nodes[i].(*ast.HTMLBlock)
+	for len(nodes) > 0 {
+		span, closed := r.detailsSpan(nodes)
+		group := nodes[:span]
+		nodes = nodes[span:]
+		hb, ok := group[0].(*ast.HTMLBlock)
 		if !ok {
-			add(r.block(nodes[i]))
+			add(r.block(group[0]))
 			continue
 		}
 		s := r.htmlBlockText(hb)
@@ -56,28 +59,12 @@ func (r *mdRenderer) blockList(nodes []ast.Node) []ggui.Widget {
 			continue
 		}
 		add(r.html(s[:open[0]]))
-		head := s[open[0]:]
-		depth := len(detailsOpen.FindAllString(head, -1)) - len(detailsClose.FindAllString(head, -1))
-		var body []ast.Node
-		tail := ""
-		closed := depth <= 0
-		j := i + 1
-		for ; !closed && j < len(nodes); j++ {
-			if hb, ok := nodes[j].(*ast.HTMLBlock); ok {
-				t := r.htmlBlockText(hb)
-				depth += len(detailsOpen.FindAllString(t, -1)) - len(detailsClose.FindAllString(t, -1))
-				if depth <= 0 {
-					tail = t
-					break
-				}
-			}
-			body = append(body, nodes[j])
-		}
-		if closed {
-			j = i // nothing past the block that opens it
-		}
-		i = j
-		if closed {
+		head, body, tail := s[open[0]:], group[1:], ""
+		switch {
+		case closed && span > 1:
+			last := len(body) - 1
+			tail, body = r.htmlBlockText(body[last].(*ast.HTMLBlock)), body[:last]
+		case closed:
 			// It closes in the block that opens it.
 			if end := detailsClose.FindAllStringIndex(head, -1); len(end) > 0 {
 				last := end[len(end)-1]
@@ -87,6 +74,30 @@ func (r *mdRenderer) blockList(nodes []ast.Node) []ggui.Widget {
 		add(r.details(head, body, tail))
 	}
 	return out
+}
+
+// detailsSpan is how many of nodes, from the first, are one: a details to
+// the block that closes it, or, not closed, all of them; any other block
+// alone.
+func (r *mdRenderer) detailsSpan(nodes []ast.Node) (n int, closed bool) {
+	depth := 0
+	for i, node := range nodes {
+		if hb, ok := node.(*ast.HTMLBlock); ok {
+			s := r.htmlBlockText(hb)
+			if i == 0 {
+				open := detailsOpen.FindStringIndex(s)
+				if open == nil {
+					return 1, true
+				}
+				s = s[open[0]:]
+			}
+			depth += len(detailsOpen.FindAllString(s, -1)) - len(detailsClose.FindAllString(s, -1))
+		}
+		if depth <= 0 {
+			return i + 1, true
+		}
+	}
+	return len(nodes), false
 }
 
 // details is a fold: head is from its tag to the Markdown it holds, body

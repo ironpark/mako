@@ -5,14 +5,18 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -89,8 +93,8 @@ func TestCodexBridgeControlsSandboxedLegacyAndBootPrecedence(t *testing.T) {
 				t.Fatalf("update[%d] sandboxPolicy = %#v, want dangerFullAccess", i, sb)
 			}
 		}
-		if gotUpdates[0]["approvalPolicy"] != "on-request" || gotUpdates[1]["approvalPolicy"] != "never" {
-			t.Fatalf("approvalPolicies = (%v, %v), want (on-request, never)", gotUpdates[0]["approvalPolicy"], gotUpdates[1]["approvalPolicy"])
+		if gotUpdates[0]["approvalPolicy"] != "untrusted" || gotUpdates[1]["approvalPolicy"] != "never" {
+			t.Fatalf("approvalPolicies = (%v, %v), want (untrusted, never)", gotUpdates[0]["approvalPolicy"], gotUpdates[1]["approvalPolicy"])
 		}
 	})
 
@@ -255,6 +259,104 @@ func TestCodexBridgeControlsSandboxedLegacyAndBootPrecedence(t *testing.T) {
 	})
 }
 
+// A mode Mako puts a thread in reads back as that mode, and "Ask first"
+// asks: Codex asks before it acts under "untrusted" alone, and under
+// "on-request" never does once it has no sandbox to leave.
+func TestCodexModesReadBackAndAskFirstAsks(t *testing.T) {
+	for _, sandboxed := range []bool{false, true} {
+		for _, mode := range codexAllowedModes(sandboxed) {
+			approval, sandbox, policy, collab, ok := codexModeToSettings(mode, sandboxed, []string{"/extra"}, "gpt-6.2-sol", "high")
+			if !ok || collab == nil {
+				t.Fatalf("sandboxed=%v %s: no settings", sandboxed, mode)
+			}
+			if got := appserver.PermissionMode(approval, sandbox, collab.Mode); got != mode {
+				t.Errorf("sandboxed=%v %s: reads back as %q", sandboxed, mode, got)
+			}
+			if policy != nil && appserver.SandboxModeOf(policy.Type) != sandbox {
+				t.Errorf("sandboxed=%v %s: policy %q beside sandbox %q", sandboxed, mode, policy.Type, sandbox)
+			}
+			if mode != "default" {
+				continue
+			}
+			if approval != "untrusted" {
+				t.Errorf("sandboxed=%v: Ask first is %q, which does not ask", sandboxed, approval)
+			}
+			if !sandboxed && (policy == nil || policy.Type != "workspaceWrite" || !slices.Equal(policy.WritableRoots, []string{"/extra"})) {
+				t.Errorf("Ask first writes outside the workspace: %+v", policy)
+			}
+		}
+	}
+	for _, sandbox := range []string{"danger-full-access", "dangerFullAccess", "externalSandbox"} {
+		for _, approval := range []string{"on-request", "never", ""} {
+			if got := appserver.PermissionMode(approval, sandbox, "default"); got != "bypassPermissions" {
+				t.Errorf("%q in %s, which never asks, is called %q", approval, sandbox, got)
+			}
+		}
+	}
+}
+
+// A thread an earlier Mako put in "Ask first" runs on with settings that do
+// not ask, and is put in it again when the new daemon takes the session up;
+// one whose settings still stand for its mode is left alone.
+func TestReattachPutsAskFirstAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name, saved string
+		want        []string // the approval policies set
+	}{
+		{"old ask first", `{"mode":"default","approval":"on-request","sandbox":"danger-full-access"}`, []string{"untrusted"}},
+		{"ask first", `{"mode":"default","approval":"untrusted","sandbox":"workspace-write"}`, nil},
+		{"accept edits", `{"mode":"acceptEdits","approval":"never","sandbox":"workspace-write"}`, nil},
+		{"undelivered", `{"mode":"acceptEdits","mode_dirty":true,"approval":"on-request","sandbox":"workspace-write"}`, []string{"on-request"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var got []string
+			mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+				result := map[string]any{}
+				switch method {
+				case "thread/read", "thread/resume":
+					result["thread"] = map[string]any{"id": "th-1", "status": map[string]any{"type": "idle"}}
+				case "thread/settings/update":
+					var p struct {
+						ApprovalPolicy string
+						SandboxPolicy  struct{ Type string }
+					}
+					_ = json.Unmarshal(params, &p)
+					if p.SandboxPolicy.Type != "workspaceWrite" {
+						t.Errorf("sandbox = %q, want workspaceWrite", p.SandboxPolicy.Type)
+					}
+					mu.Lock()
+					got = append(got, p.ApprovalPolicy)
+					mu.Unlock()
+				}
+				reply(map[string]any{"id": id, "result": result})
+			})
+			s, err := session.StartHeadless(session.Spec{ID: "codex-again", NodeID: "test-node", Agent: "codex", Project: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			meta := corewire.Metadata{Codex: &corewire.CodexMeta{Transport: "ws", Addr: mock.wsURL()}}
+			b, err := newTestManager().Reattach(t.Context(), s, &protocol.SessionInfo{ConversationId: "th-1"}, meta, nil,
+				&ServerLaunchConfig{SavedOverrides: json.RawMessage(tc.saved)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("approval policies set = %q, want %q", got, tc.want)
+			}
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.modeDirty {
+				t.Fatal("the mode is still to be put")
+			}
+		})
+	}
+}
+
 func FuzzCodexSettingsNormalization(f *testing.F) {
 	f.Add([]byte(`"never"`), []byte(`{"type":"dangerFullAccess"}`), "default", "gpt-6.2-sol", "ultra")
 	f.Add([]byte(`"on-request"`), []byte(`{"type":"workspaceWrite"}`), "plan", "gpt-5.5", "high")
@@ -265,7 +367,7 @@ func FuzzCodexSettingsNormalization(f *testing.F) {
 	f.Fuzz(func(t *testing.T, rawApproval, rawSandbox []byte, collabMode, model, effort string) {
 		approval := ParseApproval(rawApproval)
 		sb := NormalizeSandbox(rawSandbox)
-		pm := PermissionMode(approval, sb, collabMode)
+		pm := appserver.PermissionMode(approval, sb, collabMode)
 		switch pm {
 		case "", "plan", "bypassPermissions", "acceptEdits", "readOnly", "default":
 		default:
@@ -285,7 +387,60 @@ func FuzzCodexSettingsNormalization(f *testing.F) {
 		u := &protocol.Usage{}
 		ApplyThreadMetadata(u, model, effort, rawApproval, rawSandbox, collab)
 		if u.GetPermissionMode() != pm {
-			t.Fatalf("ApplyThreadMetadata PermissionMode=%q != PermissionMode=%q", u.GetPermissionMode(), pm)
+			t.Fatalf("ApplyThreadMetadata PermissionMode=%q != appserver.PermissionMode=%q", u.GetPermissionMode(), pm)
 		}
 	})
+}
+
+// A thread longer than a connection takes for one message is reattached with
+// the turn it is in, and that turn can be stopped.
+func TestLongThreadReattachesAndAborts(t *testing.T) {
+	var interrupted atomic.Value
+	var mock *mockCodexWSServer
+	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+		result := map[string]any{}
+		switch method {
+		case "thread/read", "thread/resume":
+			thread := map[string]any{"id": "th-long", "status": map[string]any{"type": "active"}}
+			var p appserver.ThreadReadParams
+			_ = json.Unmarshal(params, &p)
+			if p.IncludeTurns {
+				thread["turns"] = []map[string]any{{"id": "turn-now", "status": "inProgress", "items": strings.Repeat("a", 17<<20)}}
+			}
+			result["thread"] = thread
+		case "thread/turns/list":
+			result["data"] = []map[string]any{{"id": "turn-now", "status": "inProgress"}, {"id": "turn-old", "status": "completed"}}
+		case "turn/interrupt":
+			var p appserver.TurnInterruptParams
+			_ = json.Unmarshal(params, &p)
+			interrupted.Store(p.TurnID)
+			go mock.sendNotification(t, "turn/completed", map[string]any{
+				"threadId": "th-long", "turn": map[string]any{"id": p.TurnID, "status": "interrupted"},
+			})
+		}
+		reply(map[string]any{"id": id, "result": result})
+	})
+	s, err := session.StartHeadless(session.Spec{ID: "codex-long", NodeID: "test-node", Agent: "codex", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := newTestManager()
+	meta := corewire.Metadata{Codex: &corewire.CodexMeta{Transport: "ws", Addr: mock.wsURL()}}
+	b, err := m.Reattach(t.Context(), s, &protocol.SessionInfo{ConversationId: "th-long"}, meta, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	b.mu.Lock()
+	got := b.activeTurnID
+	b.activeTurnID = "" // as when its turn/started was missed
+	b.mu.Unlock()
+	if got != "turn-now" {
+		t.Fatalf("active turn after reattach = %q", got)
+	}
+	res := m.AbortTurn(t.Context(), s, b, AbortOptions{GracePeriod: 5 * time.Second})
+	if !res.Aborted || res.ForcedRestart || interrupted.Load() != "turn-now" {
+		t.Fatalf("abort = %+v, interrupted %v", res, interrupted.Load())
+	}
 }

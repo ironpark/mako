@@ -62,12 +62,23 @@ func (h pageHost) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
 	if render == nil {
 		return nil
 	}
+	return h.drawn(lang, render, src)
+}
+
+// SVG is the picture an <svg> written in the page draws.
+func (h pageHost) SVG(src string) *ggui.StateValue[mdview.Image] {
+	return h.drawn("svg", func(src string, _ bool) ([]byte, error) { return []byte(src), nil }, src)
+}
+
+// drawn is the picture render makes of src, a source of the given kind, in
+// the window's theme.
+func (h pageHost) drawn(kind string, render renderDiagram, src string) *ggui.StateValue[mdview.Image] {
 	dark := signal.Get(h.m.dark)
 	m := h.m
 	// Kept by a hash of its source, not the source: a page rebuilt builds
 	// the key again for each of its diagrams.
 	sum := sha256.Sum256([]byte(src))
-	key := "diagram\x00" + lang + "\x00" + strconv.FormatBool(dark) + "\x00" + hex.EncodeToString(sum[:16])
+	key := "diagram\x00" + kind + "\x00" + strconv.FormatBool(dark) + "\x00" + hex.EncodeToString(sum[:16])
 	return m.cachedImage(key, func(done func(decodedImage, error)) {
 		go func() {
 			d, err := drawDiagram(render, src, dark)

@@ -98,3 +98,36 @@ func TestAnUnwatchedTreeIsPolled(t *testing.T) {
 		t.Fatal("asked anew, the tree is not tried again")
 	}
 }
+
+// A folder that changes while it is read is read once more after, however
+// often it changed, so that what shows is what is there.
+func TestAFolderChangedAsItIsReadIsReadAgain(t *testing.T) {
+	names := make(chan string) // of the one file each read finds
+	m, run := answeredModel(t, func(a asked) {
+		if req := a.GetListDir(); req != nil {
+			name := <-names
+			a.reply(protocol.TypeDir, &protocol.Dir{Path: req.GetPath(), Entries: []*protocol.DirEntry{{Name: name}}})
+		}
+	})
+	key := dirKey("local", "/p")
+	signal.Set(m.files.Dirs, map[string]dirListing{key: {}})
+	listing := func() dirListing { return signal.Peek(m.files.Dirs)[key] }
+	shows := func(name string) func() bool {
+		return func() bool { l := listing(); return len(l.Entries) == 1 && l.Entries[0].GetName() == name }
+	}
+	changed := func() { m.filesChanged("local", &protocol.FilesChanged{Paths: []string{"/p"}}) }
+
+	changed()
+	names <- "before" // read before the changes that follow
+	changed()
+	changed()
+	run("the read out", shows("before"))
+	if !listing().Loading {
+		t.Fatal("the folder is not read again after it changed")
+	}
+	names <- "after"
+	run("the read after", shows("after"))
+	if listing().Loading {
+		t.Fatal("two changes while it was read have it read twice after")
+	}
+}

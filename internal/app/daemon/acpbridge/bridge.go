@@ -1468,6 +1468,15 @@ func (b *Bridge) publishACPMetadata(ctx context.Context) error {
 	}
 }
 
+// requestError reads the error of a reply, whatever the agent put there.
+func requestError(raw json.RawMessage) *acpgo.RequestError {
+	var e acpgo.RequestError
+	if json.Unmarshal(raw, &e) != nil {
+		return &acpgo.RequestError{Message: string(raw)}
+	}
+	return &e
+}
+
 // Apply interactive notifications in wire order on the transport reader.
 // Reverse calls and replies still go through the SDK's concurrent dispatcher.
 // One-shot callers also need the SDK's own turn update stream.
@@ -1485,7 +1494,7 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 			ID     json.RawMessage
 		}
 		if err := json.Unmarshal(ev.Line, &msg); err != nil {
-			return false, err
+			return true, nil // the SDK reports it and reads on
 		}
 		if msg.Method == "" && len(msg.ID) > 0 && string(msg.ID) == b.promptID {
 			b.promptID = ""
@@ -1499,7 +1508,9 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 		}
 		upd, ok, err := acpproto.DecodeUpdateJSON(b.protoVersion, msg.Params)
 		if err != nil {
-			return false, err
+			// The agent and mako take one update differently; the session is
+			// as it was without it.
+			b.runtime().Logger().Warn("acp session/update not understood", "session", b.sessionID, "err", err)
 		}
 		if ok {
 			if err := b.HandleSessionUpdate(b.ctx, upd); err != nil {
@@ -1530,11 +1541,7 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 					break
 				}
 				if len(r.Error) > 0 && string(r.Error) != "null" {
-					var failure acpgo.RequestError
-					if err := json.Unmarshal(r.Error, &failure); err != nil {
-						return false, err
-					}
-					b.handlePromptError(&failure)
+					b.handlePromptError(requestError(r.Error))
 					b.requestCheckpoint()
 					break
 				}
@@ -1546,11 +1553,7 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 					go b.hooks().TurnDone(s)
 				}
 			} else if len(r.Error) > 0 && string(r.Error) != "null" {
-				var failure acpgo.RequestError
-				if err := json.Unmarshal(r.Error, &failure); err != nil {
-					return false, err
-				}
-				b.handlePromptError(&failure)
+				b.handlePromptError(requestError(r.Error))
 			}
 			b.requestCheckpoint()
 		}

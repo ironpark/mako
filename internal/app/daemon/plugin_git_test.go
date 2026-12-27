@@ -84,7 +84,7 @@ func TestDaemonGitHostAllowed(t *testing.T) {
 			},
 		},
 	}
-	if !d.workspace.edit(delta) {
+	if changed, err := d.workspace.edit(delta); err != nil || !changed {
 		t.Fatal("workspace edit had no effect")
 	}
 	d.syncWorkspaceProjects()
@@ -388,12 +388,13 @@ func TestDaemonGitHostPeerStatusHidesWorktreesOutsideScope(t *testing.T) {
 	remoteID := p.server.config().NodeID
 	allow := func(id, dir string) {
 		t.Helper()
-		if !p.phone.workspace.edit(&protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{
+		changed, err := p.phone.workspace.edit(&protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{
 			id: {CreatedAt: mark(), Name: &protocol.StringReg{Value: id}, Roots: map[string]*protocol.ProjectRootEntry{
 				"r": {CreatedAt: mark(), Locations: map[string]*protocol.ElementMeta{workspace.LocationKey(remoteID, dir): {AddedAt: mark()}}},
 			}},
-		}}) {
-			t.Fatal("workspace edit had no effect")
+		}})
+		if err != nil || !changed {
+			t.Fatal("workspace edit had no effect", err)
 		}
 		p.phone.syncWorkspaceProjects()
 	}

@@ -4,9 +4,15 @@ import (
 	"bytes"
 	"fmt"
 	"image/color"
+	"strings"
 	"testing"
 
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // A mermaid block is drawn, its text set over it; one that is not mermaid
@@ -64,5 +70,42 @@ func TestADotBlockIsDrawn(t *testing.T) {
 	d, err := drawDiagram(diagramLangs["dot"], "digraph { a -> b; b -> c }", false)
 	if err != nil || d.Drawn == nil || len(d.Drawn.Labels) != 3 {
 		t.Fatalf("drawn %v, %v", d.Drawn, err)
+	}
+}
+
+// An <svg> written in an answer is drawn off the window's goroutine, once
+// for each theme, however often the answer is built again as it streams.
+func TestAnInlineSVGIsDrawnOnceOffTheWindow(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	posted := make(chan func(), 8)
+	m.post = func(fn func()) { posted <- fn }
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 30">
+<rect width="60" height="30"/>
+</svg>`
+	host := pageHost{m: m}
+	seen := map[*ggui.StateValue[mdview.Image]]bool{}
+	for _, theme := range []string{"dark", "light"} {
+		signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = theme; return p })
+		img := host.SVG(svg)
+		if seen[img] {
+			t.Fatal("one picture for both themes")
+		}
+		seen[img] = true
+		for i := range 5 {
+			mdview.Column(host, svg+"\n\nIt goes on"+strings.Repeat(" and on", i))
+		}
+		if !signal.Peek(img).Loading {
+			t.Fatal("the SVG was drawn on the window's goroutine")
+		}
+		(<-posted)()
+		if v := signal.Peek(img); !v.Ready() || v.Size != ggui.Sz(60, 30) {
+			t.Fatalf("drawn %+v", v)
+		}
+		mdview.Column(host, svg+"\n\nDone.")
+		if n := len(m.sessions.chatImages.keys); n != len(seen) {
+			t.Fatalf("%d pictures kept, want %d", n, len(seen))
+		}
 	}
 }

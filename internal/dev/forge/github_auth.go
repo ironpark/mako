@@ -18,11 +18,12 @@ import (
 // errNoLogin is a request of a node with no GitHub login.
 var errNoLogin = errors.New("this node has no GitHub login: run gh auth login there, set GH_TOKEN, or keep a token for github.com in git's credentials")
 
-// How long a found login is kept; none is looked for again sooner, as
-// one may be given at any time.
+// How long a found login is kept, and how long it may take to find; none is
+// looked for again sooner, as one may be given at any time.
 const (
 	loginTTL   = 10 * time.Minute
 	noLoginTTL = 30 * time.Second
+	loginWait  = tokenWait + 10*time.Second // git is asked last
 )
 
 var logins = &keptMap{m: map[string]kept{}}
@@ -32,12 +33,19 @@ func githubToken(ctx context.Context) (string, error) {
 	if cred, ok := gitops.GetHTTPSCredential("https://" + githubHost); ok && cred.Password != "" {
 		return cred.Password, nil
 	}
-	tok := logins.get(githubHost, func() string { return findToken(ctx) }, func(t string) time.Duration {
-		if t == "" {
-			return noLoginTTL
+	tok, err := logins.get(ctx, githubHost, loginWait, func(ctx context.Context) (string, time.Duration, error) {
+		tok, err := findToken(ctx)
+		switch {
+		case err != nil:
+			return "", 0, err
+		case tok == "":
+			return "", noLoginTTL, nil
 		}
-		return loginTTL
+		return tok, loginTTL, nil
 	})
+	if err != nil {
+		return "", err
+	}
 	if tok == "" {
 		return "", errNoLogin
 	}
@@ -54,9 +62,9 @@ func forgetGitHubToken() {
 }
 
 // findToken looks for the login where token says.
-func findToken(ctx context.Context) string {
+func findToken(ctx context.Context) (string, error) {
 	if tok := gitops.FindGitHubToken(); tok != "" {
-		return tok
+		return tok, nil
 	}
 	return token(ctx, githubHost)
 }
