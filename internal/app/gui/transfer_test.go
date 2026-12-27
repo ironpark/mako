@@ -18,7 +18,10 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // daemonApp is the window with a daemon of its own, for what goes through
@@ -334,5 +337,50 @@ func TestTransferWindowProgressUploadAndDownload(t *testing.T) {
 	mu.Unlock()
 	if lastFail.state != ggui.ProgressNone || lastFail.value != 0 {
 		t.Fatalf("cancelled upload did not clear progress: last=%+v", lastFail)
+	}
+}
+
+// A read that fails part way comes back as an empty piece with more of the
+// file to come. The download fails, and leaves no short file behind.
+func TestDownloadFailsOnAnEmptyPieceBeforeTheEnd(t *testing.T) {
+	const size = 10
+	serve := func(conn net.Conn) {
+		s := transport.NewStream(conn)
+		defer s.Close()
+		for {
+			env, err := s.Recv()
+			if err != nil {
+				return
+			}
+			switch env.Type() {
+			case protocol.TypeHello:
+				_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+					Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision},
+				})
+			case protocol.TypeReadFile:
+				req, _ := protocol.Body[*protocol.ReadFile](env)
+				f := &protocol.File{Path: req.GetPath(), Size: size, Truncated: true}
+				if req.GetOffset() == 0 {
+					f.Data = []byte("hello")
+				}
+				_ = s.Send(protocol.TypeFile, env.GetId(), f)
+			}
+		}
+	}
+	c, err := client.DialFunc(t.Context(), func(context.Context) (net.Conn, error) {
+		near, far := net.Pipe()
+		go serve(far)
+		return near, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	to := filepath.Join(t.TempDir(), "got")
+	if err := downloadFile(t.Context(), c, "there", "/f", to, &transfer{}); err == nil {
+		t.Error("a download cut short succeeded")
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Errorf("a short file was left behind: %v", err)
 	}
 }

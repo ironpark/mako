@@ -421,7 +421,8 @@ func downloadFile(ctx context.Context, c *client.Client, node, from, to string, 
 }
 
 // readPieces reads the file at from on node a piece at a time, handing
-// each to got with where in the file it goes, until its end.
+// each to got with where in the file it goes, until its end. An empty piece
+// short of the end is a read that failed there.
 func readPieces(ctx context.Context, c *client.Client, node, from string, got func(off int64, p []byte) error) error {
 	for off := int64(0); ; {
 		piece, err := c.ReadFile(ctx, &protocol.ReadFile{NodeId: node, Path: from, Offset: off, Raw: true, Max: stageChunk})
@@ -429,6 +430,9 @@ func readPieces(ctx context.Context, c *client.Client, node, from string, got fu
 			return err
 		}
 		if len(piece.GetData()) == 0 {
+			if piece.GetTruncated() {
+				return fmt.Errorf("reading %s stopped at byte %d of %d", from, off, piece.GetSize())
+			}
 			return nil
 		}
 		if err := got(off, piece.GetData()); err != nil {

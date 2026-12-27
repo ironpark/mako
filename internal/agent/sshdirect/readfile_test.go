@@ -3,7 +3,9 @@ package sshdirect
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -71,5 +73,44 @@ func TestReadFileUnreadable(t *testing.T) {
 		if err == nil {
 			t.Errorf("reading an unreadable file at %d succeeded", offset)
 		}
+	}
+}
+
+// A file removed once the read has begun is still read whole: the script
+// holds it open, rather than checking it and opening it again.
+func TestReadFileRemovedMeanwhile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	useFakeSSH(t)
+	tail, err := exec.LookPath("tail")
+	if err != nil {
+		t.Skip("no tail")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f")
+	if err := os.WriteFile(path, []byte("hello, world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := fmt.Sprintf("#!/bin/sh\nrm -f '%s'\nexec '%s' \"$@\"\n", path, tail)
+	if err := os.WriteFile(filepath.Join(bin, "tail"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	got, err := ReadFile(context.Background(), config.SSHHost{ID: "h", Host: "fake.local"}, "", "",
+		&protocol.ReadFile{Path: path, Offset: 7, Raw: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.GetData()) != "world" {
+		t.Errorf("read %q, want %q", got.GetData(), "world")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the file was not removed during the read: %v", err)
 	}
 }

@@ -196,12 +196,13 @@ fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME
 	if req.GetRaw() || req.GetImage() {
 		readCount = limit
 	}
-	// tail seeks to the offset in a regular file. The pipeline's status is
-	// head's, so an unreadable file is told of before it.
+	// GNU tail seeks to the offset in a regular file; BusyBox's reads up to it.
+	// The pipeline's status is head's, so the shell opens the file before it:
+	// one that cannot be opened is an error, not an empty read.
 	readScript := fmt.Sprintf(`_p=%s
 %s
-if [ ! -r "$_p" ]; then echo "cannot read: $_p" >&2; exit 1; fi
-tail -c +%d "$_p" | head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset+1, readCount)
+exec <"$_p" || exit 1
+tail -c +%d | head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset+1, readCount)
 
 	data, err := sshremote.RunSSH(ctx, h, controlPath, readScript)
 	if err != nil {
