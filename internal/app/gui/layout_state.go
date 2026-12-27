@@ -351,11 +351,6 @@ func (l *layoutState) endDrag() {
 	signal.Set(l.TabHint, tabHint{})
 }
 
-// setStackDragging sets whether a right-panel / stack tab is being dragged.
-func (l *layoutState) setStackDragging(on bool) {
-	signal.Set(l.StackDragging, on)
-}
-
 // holdChip records key as the currently held project chip.
 func (l *layoutState) holdChip(key string) {
 	signal.Set(l.ChipHeld, key)

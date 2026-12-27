@@ -516,20 +516,6 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 	state.composerFocus.Focus()
 }
 
-func itoa(n int) string {
-	if n <= 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
-}
-
 // sideChatPanel renders the lightweight collapsible right-hand side chat panel
 // for session id inside Chat. Its conversation never touches or pollutes the
 // main session history, and every answer offers Copy and Send to composer.

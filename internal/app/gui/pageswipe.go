@@ -106,12 +106,11 @@ func (s *pageSwipe) areaOverWeb(m *model, child ggui.Widget) ggui.Widget {
 func (s *pageSwipe) areaOverWebIn(m *model, win *ggui.Window, visible ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 	return ggui.Component(func(build ggui.Build) ggui.Widget {
 		if win != nil {
-			if focused := win.Focused(); focused != nil {
-				build.Effect(func(read ggui.Read) ggui.Cleanup {
-					s.winFocused.Store(read.Get(focused))
-					return nil
-				})
-			}
+			focused := win.Focused()
+			build.Effect(func(read ggui.Read) ggui.Cleanup {
+				s.winFocused.Store(read.Get(focused))
+				return nil
+			})
 			if visible != nil {
 				build.Effect(func(read ggui.Read) ggui.Cleanup {
 					if !read.Get(visible) {
