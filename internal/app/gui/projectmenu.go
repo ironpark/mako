@@ -746,11 +746,7 @@ func addFolderForm(m *model) ggui.Widget {
 				return l
 			}
 			return addFolderNodeLabel(m.sessions.peekNodes(), signal.Peek(m.settings.SSHHosts), id)
-		}).BindDisabled(a.AddBusy).Name(T("Node")).
-			// ggui caps a list laid over its field at its own height, less a
-			// rounding error at some scales, and then draws a scroll arrow
-			// over the last node, the only one there may be.
-			AlignItemWithTrigger(false)
+		}).BindDisabled(a.AddBusy).Name(T("Node"))
 	})
 	browse := browseButton(a.AddPath, func(d platform.Dialogs) (string, error) {
 		return d.PickFolder(platform.FileDialog{Title: T("Add folder"), Directory: signal.Peek(a.AddPath)})
