@@ -6,8 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -43,8 +41,8 @@ func TestOlderPageMeetsALatestThatMovedOn(t *testing.T) {
 			start, end, digest := 10, 15, uint64(1)
 			gaps := 0
 			page := make(chan struct{})
-			m, run := answeredModel(t, func(env *protocol.Envelope, reply func(protocol.Type, proto.Message)) {
-				r := env.GetReadChat()
+			m, run := answeredModel(t, func(a asked) {
+				r := a.GetReadChat()
 				if r == nil {
 					return
 				}
@@ -58,26 +56,26 @@ func TestOlderPageMeetsALatestThatMovedOn(t *testing.T) {
 				}
 				if r.GetBefore() > 0 && r.GetAfter() == 0 {
 					<-page
-					reply(protocol.TypeChat, chat(5, int(r.GetBefore())))
+					a.reply(protocol.TypeChat, chat(5, int(r.GetBefore())))
 					return
 				}
 				mu.Lock()
 				defer mu.Unlock()
 				if r.GetAfter() > 0 {
 					if gaps++; gapFails && gaps == 1 {
-						reply(protocol.TypeError, &protocol.Error{Message: "the node is busy"})
+						a.reply(protocol.TypeError, &protocol.Error{Message: "the node is busy"})
 						return
 					}
-					reply(protocol.TypeChat, chat(int(r.GetAfter()), int(r.GetBefore())))
+					a.reply(protocol.TypeChat, chat(int(r.GetAfter()), int(r.GetBefore())))
 					return
 				}
 				if r.GetSeen() == digest {
-					reply(protocol.TypeChat, &protocol.Chat{Supported: true, Unchanged: true})
+					a.reply(protocol.TypeChat, &protocol.Chat{Supported: true, Unchanged: true})
 					return
 				}
 				c := chat(start, end)
 				c.Digest = digest
-				reply(protocol.TypeChat, c)
+				a.reply(protocol.TypeChat, c)
 			})
 			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning}})
 			st := m.chatState("s")

@@ -16,11 +16,18 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// asked is a request a fake daemon was asked, to reply to or to hang up on.
+type asked struct {
+	*protocol.Envelope
+	reply  func(protocol.Type, proto.Message)
+	hangUp func()
+}
+
 // answeredModel is a window linked to a daemon that answers each request
 // by answer, called on a goroutine of its own so that it may hold a reply
 // back. The test's goroutine is the UI's: run runs what the window hands
 // it until done holds.
-func answeredModel(t *testing.T, answer func(env *protocol.Envelope, reply func(protocol.Type, proto.Message))) (m *model, run func(what string, done func() bool)) {
+func answeredModel(t *testing.T, answer func(asked)) (m *model, run func(what string, done func() bool)) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket fake daemon test runs on unix")
@@ -64,7 +71,7 @@ func answeredModel(t *testing.T, answer func(env *protocol.Envelope, reply func(
 						reply(protocol.TypeWelcome, &protocol.Welcome{Node: self})
 						continue
 					}
-					go answer(env, reply)
+					go answer(asked{env, reply, func() { _ = c.Close() }})
 				}
 			}()
 		}

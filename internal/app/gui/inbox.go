@@ -2,14 +2,12 @@ package gui
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"image/color"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -213,77 +211,36 @@ func (m *model) pruneInboxDrafts(sessions []*protocol.SessionInfo) {
 	m.overlays.pruneInboxDrafts(sessions)
 }
 
-// sendInboxQuickReply sends txt directly to session id via daemon RPC without
-// touching the session's composer draft or attached files, working even for
-// unattached sessions. Falls back to conn.sendText only when unlinked.
+// sendInboxQuickReply delivers txt to session id as its composer would a
+// message, attached here or not, but leaves the composer's draft and files
+// alone, and gives a reply the session did not take back to the card.
 func (m *model) sendInboxQuickReply(id, txt string) {
 	txt = strings.TrimSpace(txt)
 	if txt == "" {
 		return
 	}
-	s, ok := m.session(id)
-	if !ok {
-		return
-	}
-	conn := m.sessions.connOf(id)
-	var enter []byte
-	if conn != nil {
-		enter = conn.Enter()
-	}
-	if len(enter) == 0 {
-		enter = []byte{'\r'}
-	}
-	if !m.link.isLinked() {
-		if conn == nil {
-			return
+	state := m.chatState(id)
+	refused := func(err error) {
+		dropPending(state, txt)
+		if reply := m.inboxReplyState(id); signal.Peek(reply) == "" {
+			signal.Set(reply, txt)
 		}
-		if err := conn.SendText(txt); err != nil {
-			m.connErr(err)
-			return
-		}
-		m.notePending(id, txt)
-		return
+		m.connErr(err)
 	}
 	m.notePending(id, txt)
-	nodeID := m.remoteID(s.GetNodeId())
-	prev, done := submitAfter(id)
-	run := func() (struct{}, error) {
-		defer submitDone(id, done)
-		<-prev
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		c, err := m.link.client(ctx)
-		if err != nil {
-			return struct{}{}, err
-		}
-		_, err = c.Send(ctx, &protocol.Send{
-			NodeId:    nodeID,
-			SessionId: id,
-			Text:      txt,
-			Keys:      enter,
-		})
-		return struct{}{}, err
-	}
-	finish := func(_ struct{}, err error) {
-		if err != nil {
-			if conn != nil && conn.SendText(txt) == nil {
-				return
+	if err := m.deliver(id, m.sessions.connOf(id), delivery{
+		text: txt,
+		sent: func(bool) { m.link.pollNow() },
+		uncertain: func(err error) {
+			state.host.setSendNote(deliveryUncertain(err))
+			if m.toaster != nil {
+				m.toaster.Push(ui.Toast(deliveryUncertain(err), "").Destructive())
 			}
-			state := m.chatState(id)
-			signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == txt }))
-			m.connErr(err)
-			return
-		}
-		m.link.pollNow()
+		},
+		refused: refused,
+	}); err != nil {
+		refused(err)
 	}
-	if post := m.post; post != nil {
-		go func() {
-			res, err := run()
-			post(func() { finish(res, err) })
-		}()
-		return
-	}
-	signal.Async(run, finish)
 }
 
 // openInboxSession navigates from Needs You to session id (optionally switching
@@ -754,8 +711,8 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				if txt == "" {
 					return
 				}
-				m.sendInboxQuickReply(id, txt)
 				m.clearInboxReply(id)
+				m.sendInboxQuickReply(id, txt)
 				m.markSessionSeen(id)
 			}
 			rows = append(rows, widget.Row(
