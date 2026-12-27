@@ -981,7 +981,11 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 		case <-changed:
 			changed = s.Changed()
 			h.refreshOnChange(ctx, s)
-		case l := <-feed:
+		case l, ok := <-feed:
+			if !ok {
+				feed = nil // s ended, and is forgotten: s.Done is next
+				continue
+			}
 			if l.GetLogged() {
 				h.refreshChat(ctx, s)
 			}
