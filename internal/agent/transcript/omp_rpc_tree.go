@@ -159,10 +159,16 @@ func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) 
 			Parent string          `json:"parentId"`
 			Leaf   json.RawMessage `json:"activeLeafId"`
 		}
-		if err := json.Unmarshal(line, &entry); err != nil {
-			return fmt.Errorf("read OMP tree entry at byte %d: %w", j.end, err)
-		}
 		length := int64(len(line))
+		leaf := ""
+		err = json.Unmarshal(line, &entry)
+		if err == nil && entry.Leaf != nil {
+			err = json.Unmarshal(entry.Leaf, &leaf)
+		}
+		if err != nil {
+			j.end += length // no entry, as one OMP was writing when it stopped
+			continue
+		}
 		if entry.ID != "" && entry.Type != "session" && entry.Type != "title" {
 			j.entries[entry.ID] = ompRecord{
 				parent: entry.Parent, start: j.end, size: length,
@@ -170,10 +176,7 @@ func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) 
 			}
 			j.leaf = entry.ID
 			if entry.Leaf != nil {
-				j.leaf = ""
-				if err := json.Unmarshal(entry.Leaf, &j.leaf); err != nil {
-					return fmt.Errorf("read active OMP leaf: %w", err)
-				}
+				j.leaf = leaf
 			}
 			if j.leaf == entry.ID {
 				j.lastOwnLeaf = entry.ID
@@ -190,6 +193,10 @@ func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span
 	var length int64
 	for id, n := leaf, 0; id != ""; n++ {
 		e, exists := j.entries[id]
+		if !exists && n > 0 {
+			r.truncated = true // the journal lost it, and what came before
+			break
+		}
 		if !exists {
 			return window{}, fmt.Errorf("missing OMP transcript entry %q", id)
 		}
@@ -271,13 +278,14 @@ func ReadFullOMPBranchSequential(ctx context.Context, info *protocol.SessionInfo
 	if leaf == "" {
 		leaf = j.activeLeaf()
 	}
-	branch, err := j.collectBranch(leaf)
+	branch, cut, err := j.collectBranch(leaf)
 	if err != nil {
 		return SequentialSegment{}, err
 	}
 
 	dec := a.NewDecoder()
 	fold := newBranchFold(a, info.GetConversationId(), anchor)
+	fold.truncated = cut
 	if fold.stop {
 		return fold.finish()
 	}
@@ -332,12 +340,12 @@ func readAllOMPBranchWithLimits(info *protocol.SessionInfo, path, leaf string, m
 	if leaf == "" {
 		leaf = j.activeLeaf()
 	}
-	branch, err := j.collectBranch(leaf)
+	branch, cut, err := j.collectBranch(leaf)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(branch) == 0 {
-		return nil, false, nil
+		return nil, cut, nil
 	}
 
 	if maxBytes <= 0 {
@@ -413,7 +421,7 @@ func readAllOMPBranchWithLimits(info *protocol.SessionInfo, path, leaf string, m
 			truncated = true
 		}
 	}
-	return messages, truncated, nil
+	return messages, truncated || cut, nil
 }
 
 func (j *ompJournal) activeLeaf() string {
@@ -424,15 +432,21 @@ func (j *ompJournal) activeLeaf() string {
 	return leaf
 }
 
-func (j *ompJournal) collectBranch(leaf string) ([]ompRecord, error) {
-	var branch []ompRecord
+// collectBranch is the visible entries of the branch ending at leaf, oldest
+// first. cut says that the journal lost an entry of it, a line torn as OMP
+// wrote it, and with it what came before: the branch is what follows.
+func (j *ompJournal) collectBranch(leaf string) (branch []ompRecord, cut bool, err error) {
 	for id, n := leaf, 0; id != ""; n++ {
 		e, exists := j.entries[id]
+		if !exists && n > 0 {
+			cut = true
+			break
+		}
 		if !exists {
-			return nil, fmt.Errorf("missing OMP transcript entry %q", id)
+			return nil, false, fmt.Errorf("missing OMP transcript entry %q", id)
 		}
 		if n >= len(j.entries) {
-			return nil, errors.New("cycle in OMP transcript tree")
+			return nil, false, errors.New("cycle in OMP transcript tree")
 		}
 		id = e.parent
 		if !e.visible {
@@ -441,7 +455,7 @@ func (j *ompJournal) collectBranch(leaf string) ([]ompRecord, error) {
 		branch = append(branch, e)
 	}
 	slices.Reverse(branch)
-	return branch, nil
+	return branch, cut, nil
 }
 
 func decodeOMPBranchRecords(f *os.File, a agent.Logs, records []ompRecord, stopAtSecondUser bool) (messages []*protocol.ChatMessage, truncated bool, stopIdx int, sawSecondUser bool, err error) {
