@@ -236,7 +236,8 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 	id := docTabID("local", "/p/Cargo.lock")
 	signal.Set(m.layout.Docs, maps.Clone(map[string]docInfo{id: {Node: "local", Path: "/p/Cargo.lock"}}))
 
-	colors := m.docColors(id)
+	docColors := m.docColors(id)
+	colors := func(text string, pal skin.Palette) []styleSpan { return docColors(text, 0, len(text), pal) }
 	text := "name = \"mako\" # hi\n"
 	colors(text, skin.Dark)
 	select {

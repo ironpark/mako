@@ -48,7 +48,7 @@ type Editor struct {
 	text        *ggui.StateValue[string]
 	input       *widget.TextInputWidget
 	readOnly    bool
-	colors      func(text string, pal skin.Palette) []StyleSpan // may be nil
+	colors      ColorFunc // may be nil
 	autoFocus   bool
 	pendingLine int
 	tabSize     int
@@ -103,6 +103,11 @@ type StyleSpan struct {
 	Start, End int
 	Color      color.Color
 }
+
+// ColorFunc is the spans that colour text under a palette, in order and
+// apart. The bytes [from, to) are what shows: a span outside them may be
+// left out.
+type ColorFunc func(text string, from, to int, pal skin.Palette) []StyleSpan
 
 const (
 	editorPad         = 8  // above the first line and left of the text
@@ -410,7 +415,7 @@ func (e *Editor) Publish() {
 func (e *Editor) ReadOnly(v bool) *Editor { e.readOnly = v; return e }
 
 // Colors sets what colours the text.
-func (e *Editor) Colors(fn func(text string, pal skin.Palette) []StyleSpan) *Editor {
+func (e *Editor) Colors(fn ColorFunc) *Editor {
 	e.colors = fn
 	return e
 }
@@ -622,7 +627,8 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	var spans []StyleSpan
 	if e.colors != nil {
-		spans = e.colors(text, e.pal)
+		_, to := lineSpan(rpe, text, last)
+		spans = e.colors(text, rpe.LineStart(max(first, 0)), to, e.pal)
 	}
 	passiveBg, activeBg := findHighlightColors(e.pal)
 	mi := 0
