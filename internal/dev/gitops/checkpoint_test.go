@@ -410,3 +410,47 @@ func TestRestoreCaseOnlyRename(t *testing.T) {
 		t.Fatalf("Foo.txt = %q", got)
 	}
 }
+
+// An edit in the same tick as the index was written, to content of the same
+// size, is one only the index's own time tells git to look for. Snapshots of
+// the work tree have it, as git status does.
+func TestSnapshotsHaveEditMadeAsTheIndexWasWritten(t *testing.T) {
+	root, git := initPromoteTestRepo(t, "")
+	git("config", "core.trustctime", "false") // the one time a test cannot set
+	then := time.Now().Add(-time.Minute).Truncate(time.Second)
+	save := func(text string) {
+		t.Helper()
+		writeFiles(t, root, map[string]string{"tracked.txt": text})
+		if err := os.Chtimes(filepath.Join(root, "tracked.txt"), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("bbbb\n")
+	git("add", "tracked.txt")
+	if err := os.Chtimes(filepath.Join(root, ".git", "index"), then, then); err != nil {
+		t.Fatal(err)
+	}
+	save("cccc\n")
+
+	cp := turn(t, root, "abc123", "p")
+	diffTree, err := WorktreeSnapshotTree(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promoteTree, err := captureWorkTreeSHA(t.Context(), root, filepath.Join(root, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tree := range map[string]string{"checkpoint": cp.Commit, "diff": diffTree, "promotion": promoteTree} {
+		if got, err := gitOut(t.Context(), root, nil, "show", tree+":tracked.txt"); err != nil || string(got) != "cccc\n" {
+			t.Errorf("%s snapshot has %q, %v; the file is %q", name, got, err, "cccc\n")
+		}
+	}
+	save("dddd\n")
+	if _, err := RestoreSnapshot(t.Context(), root, cp.Commit); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, root, "tracked.txt"); got != "cccc\n" {
+		t.Errorf("rewound to %q, want the edit back", got)
+	}
+}

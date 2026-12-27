@@ -215,7 +215,7 @@ func captureCommit(ctx context.Context, root, gitDir string, cp Checkpoint) (Che
 	defer done()
 	// The real index, copied, tells git which files are as they were, which
 	// it then need not read again.
-	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return CheckpointEntry{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	env := checkpointEnv(index)
@@ -336,13 +336,20 @@ func publishCheckpoint(ctx context.Context, root, gitDir, sid string, e Checkpoi
 // short is a commit's hash as a message names it.
 func short(hash string) string { return hash[:min(len(hash), 12)] }
 
-// copyFile copies the file at from to a new file at to.
-func copyFile(from, to string) error {
+// copyIndex copies the index at from to a new file at to, with its
+// modification time: git takes a file no older than the index to have
+// changed since, even if its size and time are those recorded, and by the
+// time of the copy none would be.
+func copyIndex(from, to string) error {
 	src, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
 	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -351,7 +358,10 @@ func copyFile(from, to string) error {
 		_ = dst.Close()
 		return err
 	}
-	return dst.Close()
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return os.Chtimes(to, time.Time{}, info.ModTime())
 }
 
 // sessionRefPart is a session's ID as an element of a ref, "" for none:
@@ -925,7 +935,7 @@ func WorktreeSnapshotTree(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	defer done()
-	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("snapshot index: %w", err)
 	}
 	env := checkpointEnv(index)

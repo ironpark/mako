@@ -327,7 +327,7 @@ func captureWorkTreeSHA(ctx context.Context, root, gitDir string) (string, error
 		return "", err
 	}
 	defer done()
-	if err := copyFile(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("copy index: %w", err)
 	}
 	env := checkpointEnv(index)
