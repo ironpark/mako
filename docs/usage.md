@@ -1508,7 +1508,7 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 
 #### Sandbox, Dry-Run, and Trust
 
-Scripts execute in a sandboxed QuickJS runtime (5s CPU budget, 64 MiB heap, 5m
+Scripts execute in a sandboxed QuickJS runtime (10s CPU budget, 128 MiB heap, 5m
 wall timeout for host calls). Plain meta prompts (text and bare argument/built-in
 placeholders only) run in pure Go without QuickJS and need no trust approval.
 Project-scoped meta prompts containing scripts, expressions, control flow, or
