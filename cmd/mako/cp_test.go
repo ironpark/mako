@@ -957,12 +957,13 @@ func FuzzJoinRemotePath(f *testing.F) {
 	f.Add(`C:\Users\alice`, `docs\report.pdf`)
 	f.Add(`\\srv\share`, "a/b")
 	f.Add("/", `a\b:c`)
+	f.Add("/", "file.txt")
 	f.Fuzz(func(t *testing.T, base, rel string) {
 		_ = joinRemotePath(base, rel)
 		_, _ = splitRemoteParentBase(base)
 		// What an entry of a folder is joined to it as is taken apart again.
 		eng := &cpEngine{}
-		for _, dir := range []string{"/", "/srv/x", `C:\srv`} {
+		for _, dir := range []string{"/", "/srv/x", `C:\srv`, `\\srv\share`} {
 			if !plainEntryName(rel) || !eng.canHold(cpEndpoint{Remote: true}, dir, rel) {
 				continue
 			}

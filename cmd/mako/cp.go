@@ -561,6 +561,9 @@ func splitRemoteParentBase(p string) (parent, base string) {
 		return strings.ToUpper(norm) + "/", ""
 	}
 	dir := path.Dir(norm)
+	if strings.HasPrefix(norm, "//") {
+		dir = "/" + path.Dir(norm[1:]) // a share, which path would clean to a folder
+	}
 	b := path.Base(norm)
 	if b == "." || b == "/" {
 		b = ""
