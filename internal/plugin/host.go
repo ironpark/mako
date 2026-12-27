@@ -256,7 +256,11 @@ func (h *host) SecretsSetSecret(_ context.Context, req *hostapi.SetSecretRequest
 	if err := checkSecret("a secret", req.GetValue()); err != nil {
 		return nil, err
 	}
-	if !h.p.stores.vault.has(key) && len(h.p.stores.vault.list(vaultSecret)) >= maxSecrets {
+	names, err := h.p.stores.vault.list(vaultSecret)
+	if err != nil {
+		return nil, err
+	}
+	if !contains(names, req.GetName()) && len(names) >= maxSecrets {
 		return nil, fmt.Errorf("the plugin keeps %d secrets, its most", maxSecrets)
 	}
 	if err := h.p.stores.vault.set(key, req.GetValue()); err != nil {
@@ -281,7 +285,11 @@ func (h *host) SecretsListSecrets(context.Context, *hostapi.ListSecretsRequest) 
 	if ok, retry := h.p.rates.secrets.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called secrets more than %d times a minute", secretsPerMinute))
 	}
-	return &hostapi.ListSecretsResponse{Names: h.p.stores.vault.list(vaultSecret)}, nil
+	names, err := h.p.stores.vault.list(vaultSecret)
+	if err != nil {
+		return nil, err
+	}
+	return &hostapi.ListSecretsResponse{Names: names}, nil
 }
 
 func (h *host) checkDBRate() error {

@@ -664,7 +664,11 @@ func (p *plugin) info() *protocol.PluginInfo {
 		out.Tools = append(out.Tools, &protocol.PluginTool{Id: tl.ID, Description: tl.Description, Scope: tl.Scope})
 	}
 	for _, s := range man.Settings {
-		out.Settings = append(out.Settings, p.stores.settings.forFront(s))
+		set, err := p.stores.settings.forFront(s)
+		if err != nil && out.Error == "" {
+			out.Error = protocol.Printable("its settings were not read: " + err.Error())
+		}
+		out.Settings = append(out.Settings, set)
 	}
 	if len(p.logs) > 0 {
 		out.Logs = append([]*protocol.PluginLog(nil), p.logs...)

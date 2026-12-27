@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -106,6 +107,11 @@ func TestFileSecretsMoveIntoTheKeychain(t *testing.T) {
 	r := startRigIn(t, base, Config{Limits: testLimits, Keychain: kc})
 	r.write("sec", secretSetting("sec"))
 	r.state("sec", protocol.PluginReady)
+	// They move on the plugin's actor, as it is loaded.
+	p, _ := r.m.plugin("sec")
+	if err := p.do(context.Background(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	service := keychainService(r.data, "sec")
 	if v, err := kc.Get(service, "setting:token"); err != nil || v != "old" {
 		t.Fatalf("the setting moved as %q, %v", v, err)
