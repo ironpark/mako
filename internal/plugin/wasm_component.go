@@ -28,12 +28,13 @@ import (
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
+// wasmEpochTick is how often the epoch advances while a call that is over its
+// time has yet to stop.
 const wasmEpochTick = 10 * time.Millisecond
 
 // sharedWasmEngine is the process's shared Wasmtime engine with component
-// model and epoch interruption enabled. A single background ticker advances
-// the epoch periodically; each in-flight call also bumps the epoch immediately
-// when its budget/context cancels.
+// model and epoch interruption enabled. Its epoch advances only to stop a
+// call: see armWasmBudget.
 var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 	if err := wasmrt.LoadError(); err != nil {
 		return nil, fmt.Errorf("wasmtime unavailable: %w", err)
@@ -42,15 +43,7 @@ var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 	cfg.SetWasmComponentModel(true)
 	cfg.SetEpochInterruption(true)
 	cfg.SetMaxWasmStack(DefaultLimits.Stack)
-	eng := wasmtime.NewEngineWithConfig(cfg)
-	go func() {
-		t := time.NewTicker(wasmEpochTick)
-		defer t.Stop()
-		for range t.C {
-			eng.IncrementEpoch()
-		}
-	}()
-	return eng, nil
+	return wasmtime.NewEngineWithConfig(cfg), nil
 })
 
 // startWasmRuntime compiles (or loads from cache) and instantiates a .wasm
@@ -469,15 +462,30 @@ func newSandboxedWasmStore(engine *wasmtime.Engine, lim Limits, getCtx func() co
 	return store
 }
 
-func armWasmBudget(ctx context.Context, engine *wasmtime.Engine, store *wasmtime.Store) func() {
+// armWasmBudget stops the call about to enter store once ctx is done, until
+// disarmed as the call returns. The epoch is the engine's, so that a store
+// looks at its context for another's call too; one that looked just before
+// its own was done sets its deadline past the epoch that told it so, and
+// needs the next.
+func armWasmBudget(ctx context.Context, engine *wasmtime.Engine, store *wasmtime.Store) (disarm func()) {
 	store.SetEpochDeadline(1)
-	if ctx == nil {
-		return func() {}
-	}
+	returned := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		engine.IncrementEpoch()
+		t := time.NewTicker(wasmEpochTick)
+		defer t.Stop()
+		for {
+			engine.IncrementEpoch()
+			select {
+			case <-returned:
+				return
+			case <-t.C:
+			}
+		}
 	})
-	return func() { stop() }
+	return func() {
+		stop()
+		close(returned)
+	}
 }
 
 func classifyWasmErr(ctx context.Context, err error) error {
