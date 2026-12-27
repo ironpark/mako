@@ -3,7 +3,9 @@ package gitops
 import (
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +220,120 @@ func TestStatusCountsAFileAgainOnlyWhenItChanged(t *testing.T) {
 	}
 	if a, r := counted(); a != 2 || r != 1 {
 		t.Fatalf("changed: +%d -%d, want +2 -1", a, r)
+	}
+}
+
+// However many files changed, a poll reads again only those that changed
+// since the last, whichever list of the changes it is of, and one list does
+// not cost another its counts. Files are told apart by size and time, so one
+// rewritten with both kept shows its old count for as long as it is not read.
+func TestStatusKeepsTheCountsOfEveryFile(t *testing.T) {
+	root, git := cliRepo(t)
+	git("commit", "-q", "--allow-empty", "-m", "first")
+	git("branch", "base")
+	const files = 4200
+	at := time.Now().Add(-time.Hour)
+	fill := func(body string) {
+		for i := range files {
+			name := filepath.Join(root, "new", strconv.Itoa(i%40), strconv.Itoa(i)+".txt")
+			if i < 40 {
+				if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(name, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	lists := map[string]func() (*protocol.GitChanges, error){
+		"uncommitted": func() (*protocol.GitChanges, error) { return Status(t.Context(), root) },
+		"branch":      func() (*protocol.GitChanges, error) { return BaseStatus(t.Context(), root, "base") },
+	}
+	check := func(lines int64) {
+		t.Helper()
+		for name, read := range lists {
+			st, err := read()
+			if err != nil || len(st.GetFiles()) != files {
+				t.Fatalf("%s: %d files, %v", name, len(st.GetFiles()), err)
+			}
+			again := 0
+			for _, f := range st.GetFiles() {
+				if f.GetAdded() != lines {
+					again++
+				}
+			}
+			if again > 0 {
+				t.Errorf("%s: %d files do not count %d lines", name, again, lines)
+			}
+		}
+	}
+	fill("a\nb\n")
+	check(2)
+	fill("abc\n")
+	check(2)
+	at = at.Add(time.Minute)
+	fill("abc\n")
+	check(1)
+}
+
+// The counts kept are of the lists read last, and of the files they last had.
+func TestCountCacheKeepsWhatWasReadLast(t *testing.T) {
+	var c countCache
+	key := func(p string) countKey { return countKey{path: p, cur: true} }
+	for i := range mostCounted + 1 {
+		r := c.recall(strconv.Itoa(i), 1)
+		r.put(key("a"), counted{added: i})
+		c.keep(strconv.Itoa(i), r)
+		again := c.recall("0", 1)
+		again.get(key("a"))
+		c.keep("0", again)
+	}
+	if _, ok := c.recall("1", 0).get(key("a")); ok || len(c.lists) != mostCounted {
+		t.Errorf("%d lists, the oldest among them: %v", len(c.lists), ok)
+	}
+	if v, ok := c.recall("0", 0).get(key("a")); !ok || v.added != 0 {
+		t.Errorf("the list read again and again is gone: %v %v", v, ok)
+	}
+	r := c.recall("0", 0)
+	r.put(key("b"), counted{})
+	c.keep("0", r)
+	if _, ok := c.recall("0", 0).get(key("a")); ok {
+		t.Error("the count of a file no longer listed is kept")
+	}
+	c.keep("0", c.recall("0", 0))
+	if len(c.lists) != len(c.used) || len(c.lists) != mostCounted-1 {
+		t.Errorf("%d lists and %d names", len(c.lists), len(c.used))
+	}
+}
+
+func BenchmarkStatusAgain(b *testing.B) {
+	for _, n := range []int{4000, 4200, 8000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			root := b.TempDir()
+			if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
+				b.Fatalf("git init: %v: %s", err, out)
+			}
+			body := []byte(strings.Repeat("a line of text\n", 200))
+			for i := range n {
+				if err := os.WriteFile(filepath.Join(root, strconv.Itoa(i)+".txt"), body, 0o600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			read := func() {
+				if _, err := Status(b.Context(), root); err != nil {
+					b.Fatal(err)
+				}
+			}
+			read()
+			b.ReportAllocs()
+			for b.Loop() {
+				read()
+			}
+		})
 	}
 }
 

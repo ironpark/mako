@@ -85,6 +85,7 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 	if out.Operation = Operation(ctx, out.GetRoot()); out.Operation != "" {
 		unmerged = conflicted(ctx, out.GetRoot())
 	}
+	known := counts.recall(out.GetRoot(), len(st))
 	// HEAD's tree is read for a file whose lines are not counted already.
 	var tree *object.Tree
 	treeRead := false
@@ -102,24 +103,25 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 		if unmerged[f.GetPath()] {
 			f.Status = protocol.GitConflicted
 		}
-		head, known := heads[p]
-		key := countKey{path: full, head: head, cur: curOK}
+		head, asGit := heads[p] // none from go-git, nor for a conflict
+		key := countKey{path: f.GetPath(), head: head, cur: curOK}
 		if curOK {
 			key.size, key.mod = info.Size(), info.ModTime().UnixNano()
 		}
-		c, ok := counts.get(key)
-		if !known || !ok {
+		c, ok := known.get(key)
+		if !asGit || !ok {
 			if !treeRead {
 				tree, treeRead = headTree(repo), true
 			}
 			c = countFile(tree, cmp.Or(f.GetFrom(), f.GetPath()), out.GetRoot(), f.GetPath())
-			if known {
-				counts.put(key, c)
+			if asGit {
+				known.put(key, c)
 			}
 		}
 		f.Binary, f.Added, f.Removed = c.binary, int64(c.added), int64(c.removed)
 		out.Files = append(out.Files, f)
 	}
+	counts.keep(out.GetRoot(), known)
 	slices.SortFunc(out.Files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return out, nil
 }
@@ -141,7 +143,7 @@ func countFile(tree *object.Tree, from, root, p string) counted {
 // HEAD has the same object for it and the disk the same size and time.
 var counts countCache
 
-// countKey is what a file's count depends on: its path on the disk, the
+// countKey is what a file's count depends on: its path in the work tree, the
 // object HEAD has for it, "" or zeros for none, and the file on the disk.
 type countKey struct {
 	path, head string
@@ -154,30 +156,60 @@ type counted struct {
 	binary         bool
 }
 
+// countCache keeps the counts of each list of changes as it was last read,
+// however long, and of no file it no longer has: a list by the work tree it is
+// of, and what else tells it from the tree's others.
 type countCache struct {
-	sync.Mutex
-	m map[countKey]counted
+	mu    sync.Mutex
+	lists map[string]map[countKey]counted // never changed once kept
+	used  []string                        // the lists' names, the last read last
 }
 
-func (c *countCache) get(k countKey) (counted, bool) {
-	c.Lock()
-	defer c.Unlock()
-	v, ok := c.m[k]
+// mostCounted is how many lists are kept: those not read for longest go.
+const mostCounted = 32
+
+// countRead is one reading of a list: the counts it had before, and those of
+// the files it has now.
+type countRead struct {
+	before, now map[countKey]counted
+}
+
+// recall begins a reading of the list named name, of about n files.
+func (c *countCache) recall(name string, n int) countRead {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return countRead{before: c.lists[name], now: make(map[countKey]counted, n)}
+}
+
+// keep has the list named name be as r read it.
+func (c *countCache) keep(name string, r countRead) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used = slices.DeleteFunc(c.used, func(u string) bool { return u == name })
+	if len(r.now) == 0 {
+		delete(c.lists, name)
+		return
+	}
+	if c.lists == nil {
+		c.lists = make(map[string]map[countKey]counted)
+	}
+	c.lists[name] = r.now
+	if c.used = append(c.used, name); len(c.used) > mostCounted {
+		delete(c.lists, c.used[0])
+		c.used = c.used[1:]
+	}
+}
+
+// get is the count a file had at k, which it then still has.
+func (r countRead) get(k countKey) (counted, bool) {
+	v, ok := r.before[k]
+	if ok {
+		r.now[k] = v
+	}
 	return v, ok
 }
 
-// put keeps a count, starting afresh past mostCounts: an entry outlives
-// its file's next change, and nothing else removes it.
-func (c *countCache) put(k countKey, v counted) {
-	c.Lock()
-	defer c.Unlock()
-	if c.m == nil || len(c.m) >= mostCounts {
-		c.m = make(map[countKey]counted)
-	}
-	c.m[k] = v
-}
-
-const mostCounts = 4096
+func (r countRead) put(k countKey, v counted) { r.now[k] = v }
 
 // status is the work tree's status, its branch's upstream and, by path,
 // the object HEAD has for each changed file. git reports them when it is

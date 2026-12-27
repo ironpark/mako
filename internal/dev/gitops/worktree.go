@@ -696,16 +696,20 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 	if err == nil {
 		if rootHandle, rerr := os.OpenRoot(top); rerr == nil {
 			defer rootHandle.Close()
+			// A list of its own beside Status's, which has other files too.
+			list := strings.Join([]string{top, "untracked", pathPrefix}, "\x00")
+			known := counts.recall(list, 0)
+			defer func() { counts.keep(list, known) }()
 			var dropped map[int]bool
 			for p := range strings.SplitSeq(string(untracked), "\x00") {
 				if p == "" {
 					continue
 				}
-				cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
-				if !ok {
-					continue
-				}
 				if idx, dup := byPath[p]; dup {
+					cur, eligible, ok := readEligibleUntrackedInRoot(rootHandle, p)
+					if !ok {
+						continue
+					}
 					if files[idx].GetStatus() == protocol.GitDeleted {
 						// Path existed at merge-base, was removed from the index,
 						// and recreated untracked on disk: reconcile against mb.
@@ -728,12 +732,13 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 					}
 					continue
 				}
-				if !eligible {
+				added, ok := countUntracked(rootHandle, p, known)
+				if !ok {
 					// Keep oversized/binary/non-regular untracked files consistent
 					// with search eligibility so Branch status and search agree.
 					continue
 				}
-				f := &protocol.GitFile{Path: p, Status: protocol.GitAdded, Added: int64(lineCount(cur))}
+				f := &protocol.GitFile{Path: p, Status: protocol.GitAdded, Added: int64(added)}
 				byPath[p] = len(files)
 				files = append(files, f)
 			}
@@ -750,6 +755,26 @@ func BaseStatusIn(ctx context.Context, root, base, pathPrefix string) (*protocol
 	}
 	slices.SortFunc(files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
 	return &protocol.GitChanges{Root: top, Branch: Branch(top), Files: files}, nil
+}
+
+// countUntracked is the lines of an untracked file, or false for one that is
+// gone or not eligible: read only when it is not as known last had it.
+func countUntracked(r *os.Root, p string, known countRead) (int, bool) {
+	info, err := r.Lstat(filepath.FromSlash(p))
+	if err != nil {
+		return 0, false
+	}
+	key := countKey{path: p, cur: true, size: info.Size(), mod: info.ModTime().UnixNano()}
+	c, ok := known.get(key)
+	if !ok {
+		text, eligible, ok := readEligibleUntrackedInRoot(r, p)
+		if !ok {
+			return 0, false
+		}
+		c = counted{added: lineCount(text), binary: !eligible}
+		known.put(key, c)
+	}
+	return c.added, !c.binary
 }
 
 // readEligibleUntrackedInRoot applies the shared untracked eligibility policy
