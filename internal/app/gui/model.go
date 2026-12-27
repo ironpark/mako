@@ -500,7 +500,7 @@ func (m *model) attach(id string) {
 		c, err := m.link.client(ctx)
 		var conn *termConn
 		if err == nil {
-			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
+			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) }, clipboardWriter(post))
 		}
 		post(func() {
 			m.sessions.setDialing(id, false)

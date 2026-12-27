@@ -134,7 +134,9 @@ type Conn struct {
 	sizer *View
 
 	progress activity.Progress // what the program says of its work
-	copied   *string           // what the program last put on the clipboard, until the view takes it
+	// copied takes text the program puts on the clipboard, nil for nowhere.
+	// It is set before read runs, and posts UI work without acquiring mu.
+	copied func(text string)
 
 	// unread is the bytes of mouse reports, the wheel's and the pointer's
 	// moves, sent since the program last printed; wheelAt is when the
@@ -152,25 +154,37 @@ type Conn struct {
 
 // Dial attaches to a session and starts reading its stream.
 // goos is the system of the session's node, "" for one not known.
-// tap, if not nil, records what it receives.
-func Dial(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap StreamTap, wake func(), titleChanged func()) (*Conn, error) {
+// tap, if not nil, records what it receives. copied takes what the program
+// puts on the clipboard, as it does so, whether or not a view shows the
+// terminal.
+func Dial(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap StreamTap, wake func(), titleChanged func(), copied func(text string)) (*Conn, error) {
 	att, err := c.AttachStream(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: info.GetNodeId(), Replay: true})
 	if err != nil {
 		return nil, err
 	}
-	t, err := New(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
+	t, err := open(info.GetId(), att, uint16(info.GetCols()), uint16(info.GetRows()), wake, titleChanged)
 	if err != nil {
 		_ = att.Close()
 		return nil, err
 	}
-	t.mu.Lock()
-	t.nodeOS, t.tap = goos, tap
-	t.mu.Unlock()
+	t.nodeOS, t.tap, t.copied = goos, tap, copied
+	go t.read()
 	return t, nil
 }
 
 // New starts reading an attached link into a fresh terminal.
 func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*Conn, error) {
+	t, err := open(id, link, cols, rows, wake, titleChanged...)
+	if err != nil {
+		return nil, err
+	}
+	go t.read()
+	return t, nil
+}
+
+// open is a fresh terminal on an attached link, which read is yet to
+// follow.
+func open(id string, link SessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*Conn, error) {
 	cols, rows = max(cols, 2), max(rows, 2)
 	vt, err := gostty.New(cols, rows,
 		gostty.WithTerminalOptions(gostty.WithScrollbackMaxLines(10000)),
@@ -199,18 +213,20 @@ func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChang
 		t.titleChanged = titleChanged[0]
 	}
 	// A program that selects text itself, as claude does with the mouse,
-	// copies it with OSC 52. The request is served on the UI thread, where
-	// the clipboard is; one asking to read the clipboard is refused.
+	// copies it with OSC 52, as the daemon does what an agent's hook copies.
+	// It is handed over at once, not when the terminal is next painted: the
+	// tab may be hidden, and by the time it is shown the clipboard may hold
+	// what the user copied since. One asking to read the clipboard is
+	// refused.
 	vt.Stream().OnClipboardWriteRequest(func(req *gostty.ClipboardRequest) {
-		if text, ok := clipboardText(req); ok {
-			t.copied = &text // under mu, which feeding holds
+		if text, ok := clipboardText(req); ok && t.copied != nil {
+			t.copied(text)
 		}
 		req.Allow(false)
 	})
 	t.mu.Lock()
 	t.applyOptionsLocked(defaultTermOptions())
 	t.mu.Unlock()
-	go t.read()
 	return t, nil
 }
 
@@ -1597,19 +1613,6 @@ func clipboardText(req *gostty.ClipboardRequest) (string, bool) {
 		return string(req.ContentData(i)), true
 	}
 	return "", false
-}
-
-// takeCopied hands over what the program put on the clipboard since the
-// last call.
-func (t *Conn) takeCopied() (string, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.copied == nil {
-		return "", false
-	}
-	text := *t.copied
-	t.copied = nil
-	return text, true
 }
 
 // busy reports whether the program says it is at work.
