@@ -552,10 +552,14 @@ func inRepoWithin[T any](ctx context.Context, root string, timeout time.Duration
 }
 
 // opTimeout is how long a git or forge operation op is given: a stack's
-// moves, one after another, longer than one.
+// moves, one after another, or a multi-megabyte attachment upload over a
+// slower uplink, take longer than one ordinary call.
 func opTimeout(op string) time.Duration {
-	if op == protocol.GitOpRestack || op == protocol.ForgeOpMergeStack {
+	switch op {
+	case protocol.GitOpRestack, protocol.ForgeOpMergeStack:
 		return gitops.StackTimeout
+	case protocol.ForgeOpAttach:
+		return 5 * time.Minute
 	}
 	return gitTimeout
 }
@@ -920,6 +924,9 @@ func (d *Daemon) handleGitHubRun(ctx context.Context, stream *transport.Stream, 
 
 func (d *Daemon) forgeRunLocal(ctx context.Context, r *protocol.ForgeRun) (*protocol.GitResult, error) {
 	return inRepoWithin(ctx, r.GetRoot(), opTimeout(r.GetOp()), func(ctx context.Context) (*protocol.GitResult, error) {
+		if op := r.GetOp(); op == protocol.ForgeOpAttach || op == protocol.ForgeOpAttachText {
+			return d.attachFilesLocal(ctx, r, op == protocol.ForgeOpAttach)
+		}
 		out, err := forge.Run(ctx, r)
 		res := &protocol.GitResult{Output: out}
 		if err == nil && r.GetOp() == protocol.ForgeOpDiff && r.GetMax() > 0 {

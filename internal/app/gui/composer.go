@@ -218,12 +218,8 @@ func (m *model) sendPromptWithMode(id string, state *chatState, draft, prompt st
 	if !m.canSubmit(id) {
 		return
 	}
-	if s, _ := m.session(id); isCloudTarget(s.GetAgent()) && len(signal.Peek(state.attached)) > 0 {
-		state.host.setSendNote(T("Files can't be attached to a cloud session."))
-		return
-	}
 	files := state.takeFiles()
-	m.withMarks(id, state, files, func(out outgoing) {
+	m.withMarks(id, state, files, m.withCloudFiles(id, state, files, func(out outgoing) {
 		if !m.canSubmit(id) {
 			state.putBack(files)
 			return
@@ -240,7 +236,7 @@ func (m *model) sendPromptWithMode(id string, state *chatState, draft, prompt st
 		}
 		m.notePending(id, msg.text)
 		m.finishComposerPrompt(id, state, draft, msg.text)
-	})
+	}))
 }
 
 // canSubmit reports whether there is a way to session id for a message.

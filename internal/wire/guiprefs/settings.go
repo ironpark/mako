@@ -40,7 +40,10 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	ReturnToLatest bool `json:"return_to_latest,omitempty"`
 	// ToolImages shows the images tools give back, as a screenshot, in chat
 	// without opening their calls.
-	ToolImages           bool `json:"tool_images"`
+	ToolImages bool `json:"tool_images"`
+	// CloudFiles lets pictures and larger files attached to a cloud session
+	// go on a branch of its repository, when that is private.
+	CloudFiles           bool `json:"cloud_files"`
 	CompactChat          bool `json:"compact_chat,omitempty"`
 	AlwaysShowScrollbars bool `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the

@@ -76,7 +76,8 @@ type chatState struct {
 	// session's node, shown over its text and sent after it.
 	attached *ggui.StateValue[[]string]
 	// marks are what is drawn on the images attached, and sendingMarks is
-	// set while the copies of those being sent are made.
+	// set while the copies of those being sent are made, or its files are
+	// put where a cloud session can read them.
 	marks        imageMarks
 	sendingMarks bool
 	// dropOver is whether files are held over the chat, to be attached.

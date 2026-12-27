@@ -175,10 +175,6 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 	if len(files) == 0 {
 		return
 	}
-	if isCloudTarget(signal.Peek(l.Form).Agent) {
-		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
-		return
-	}
 	l.pasting++
 	m.keepScreenshots(files, func(kept []string, failed bool) {
 		l.pasting--
@@ -204,10 +200,6 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 // and does not start without it when it cannot be written.
 func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
 	if signal.Peek(l.Starting) {
-		return
-	}
-	if isCloudTarget(signal.Peek(l.Form).Agent) {
-		signal.Set(l.Err, T("Files can't be attached to a cloud session."))
 		return
 	}
 	l.pasting++
@@ -500,7 +492,13 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	cloudNote := ggui.If(ggui.Map(onNode, func(on bool) bool { return !on }), func() ggui.Widget {
-		return widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.")).Size(12))).Pad(0, 6)
+		attached := ggui.Derived(func(read ggui.Read) bool { return len(read.Get(l.Form).Attached) > 0 && read.Get(m.Prefs).CloudFiles })
+		return widget.Column(
+			widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.")).Size(12))).Pad(0, 6),
+			ggui.If(attached, func() ggui.Widget {
+				return widget.Box(muted(widget.Text(T("Attached pictures and larger files go on a temporary branch of the private repository, for a day.")).Size(12))).Pad(0, 6)
+			}),
+		)
 	})
 	errLine := reveal(hasErr, func() ggui.Widget {
 		return widget.Box(widget.TextOf(l.Err).Size(12).Color(skin.DotDown)).Pad(0, 6)
