@@ -42,6 +42,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -681,7 +682,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 // serve takes front-ends' connections on the socket, one request stream
 // to a connection.
 func (d *Daemon) serve(ctx context.Context) {
-	transport.AcceptLoop(ctx, d.ln, d.log, func(conn net.Conn) {
+	accept.Loop(ctx, d.ln, d.log, func(conn net.Conn) {
 		go d.serveRequests(ctx, transport.NewStream(conn), false, "stream")
 	})
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -277,7 +278,7 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
 	})
-	go transport.AcceptLoop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentCLI(ctx, conn) })
+	go accept.Loop(ctx, ln, d.log, func(conn net.Conn) { go d.serveAgentCLI(ctx, conn) })
 	return nil
 }
 

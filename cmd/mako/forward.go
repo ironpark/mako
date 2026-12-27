@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -1111,13 +1113,9 @@ func bindLocalForwardEndpoint(ep forwardEndpoint) (ln net.Listener, addr string,
 }
 
 func serveLocalForwardListener(ctx context.Context, ln net.Listener, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration, out *forwardOutput) {
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
+	accept.Loop(ctx, ln, slog.Default(), func(conn net.Conn) {
 		go handleLocalForwardConn(ctx, conn, cm, nodeID, remoteEp, allowReconnect, backoffBase, out)
-	}
+	})
 }
 
 func handleLocalForwardConn(ctx context.Context, localConn net.Conn, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration, out *forwardOutput) {

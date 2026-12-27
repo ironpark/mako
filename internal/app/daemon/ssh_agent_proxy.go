@@ -14,8 +14,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
+	"github.com/ironpark/mako/internal/sys/accept"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 const (
@@ -62,7 +62,7 @@ func newSSHAgentProxy(ag agent.ExtendedAgent, maxConns int, idleTimeout time.Dur
 }
 
 func (p *sshAgentProxy) serve(ctx context.Context, ln net.Listener, log *slog.Logger) {
-	transport.AcceptLoop(ctx, ln, log, func(conn net.Conn) {
+	accept.Loop(ctx, ln, log, func(conn net.Conn) {
 		select {
 		case p.sem <- struct{}{}:
 		default:
