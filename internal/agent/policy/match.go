@@ -187,9 +187,9 @@ func readCall(call Call) subjects {
 	switch call.Kind {
 	case protocol.ToolShell:
 		line := strings.TrimSpace(str(in, "command"))
-		cmds, simple := shellCommands(line)
+		cmds, bare, simple := shellCommands(line)
 		s.allow, s.ok = cmds, simple
-		s.deny = append(present(line), cmds...)
+		s.deny = slices.Concat(present(line), cmds, bare)
 		// A command line run elsewhere is not the one a rule vouched for
 		// in the session's project. Only add cwd as a shell deny subject when
 		// the tool args explicitly supplied Cwd; otherwise use call.WorkDir
