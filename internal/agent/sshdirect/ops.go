@@ -196,13 +196,12 @@ fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME
 	if req.GetRaw() || req.GetImage() {
 		readCount = limit
 	}
+	// tail seeks to the offset in a regular file. The pipeline's status is
+	// head's, so an unreadable file is told of before it.
 	readScript := fmt.Sprintf(`_p=%s
 %s
-if [ %d -gt 0 ]; then
-  dd if="$_p" bs=1 skip=%d count=%d 2>/dev/null
-else
-  head -c %d "$_p"
-fi`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset, offset, readCount, readCount)
+if [ ! -r "$_p" ]; then echo "cannot read: $_p" >&2; exit 1; fi
+tail -c +%d "$_p" | head -c %d`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `"$HOME"`), offset+1, readCount)
 
 	data, err := sshremote.RunSSH(ctx, h, controlPath, readScript)
 	if err != nil {
