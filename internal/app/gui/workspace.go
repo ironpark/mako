@@ -437,6 +437,14 @@ func (m *model) sharedSpaceList(p spaceList) spaceList {
 			out.PinnedProjects = nil
 		}
 	}
+	if len(p.Archived) > 0 {
+		out.Archived = slices.DeleteFunc(slices.Clone(p.Archived), m.isSSHTab)
+	}
+	if len(p.ArchivedProjects) > 0 {
+		out.ArchivedProjects = slices.DeleteFunc(slices.Clone(p.ArchivedProjects), func(sc scopeKey) bool {
+			return isSSHWorkspaceKey(sc.Section) || isSSHWorkspaceKey(sc.Root)
+		})
+	}
 	return out
 }
 
@@ -466,6 +474,16 @@ func (m *model) preserveLocalSSHSpaceEntries(incoming, prev spaceList) spaceList
 	for _, sc := range prev.PinnedProjects {
 		if (isSSHWorkspaceKey(sc.Section) || isSSHWorkspaceKey(sc.Root)) && !slices.Contains(out.PinnedProjects, sc) {
 			out.PinnedProjects = append(out.PinnedProjects, sc)
+		}
+	}
+	for _, id := range prev.Archived {
+		if m.isSSHTab(id) && !slices.Contains(out.Archived, id) {
+			out.Archived = append(out.Archived, id)
+		}
+	}
+	for _, sc := range prev.ArchivedProjects {
+		if (isSSHWorkspaceKey(sc.Section) || isSSHWorkspaceKey(sc.Root)) && !slices.Contains(out.ArchivedProjects, sc) {
+			out.ArchivedProjects = append(out.ArchivedProjects, sc)
 		}
 	}
 	if len(prev.Projects) > 0 && len(out.Projects) > 0 {
@@ -734,6 +752,7 @@ func (m *model) leaveWorkspace() {
 	m.clearSecretDrafts()
 	clear(m.plugins.icons)
 	m.chatSearch.leaveDaemon()
+	m.chatArchive.hide()
 	m.overlays.closeRename()
 	m.resetExternalTabAdoption()
 	m.sessions.clearTransientLifecycle()

@@ -76,6 +76,9 @@ type chatState struct {
 	// attached are the files the draft goes with, by their paths on the
 	// session's node, shown over its text and sent after it.
 	attached *ggui.StateValue[[]string]
+	// archived is whether the chat was put in the archive, from when on the
+	// files attached stay, tab or none, until they are sent.
+	archived bool
 	// marks are what is drawn on the images attached, and sendingMarks is
 	// set while the copies of those being sent are made, or its files are
 	// put where a cloud session can read them.

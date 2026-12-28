@@ -436,14 +436,18 @@ func sanitizeWorkspaceDelta(delta, existing *protocol.WorkspaceState, isSSHSessi
 			delete(delta.Looks, key)
 		}
 	}
-	for key, meta := range delta.GetPinnedSessions() {
-		if isHiddenSession(key) && meta.GetAddedAt() != nil {
-			delete(delta.PinnedSessions, key)
+	for _, sessions := range []map[string]*protocol.ElementMeta{delta.GetPinnedSessions(), delta.GetArchivedSessions()} {
+		for key, meta := range sessions {
+			if isHiddenSession(key) && meta.GetAddedAt() != nil {
+				delete(sessions, key)
+			}
 		}
 	}
-	for key, meta := range delta.GetPinnedProjects() {
-		if isSSHKey(key) && meta.GetAddedAt() != nil {
-			delete(delta.PinnedProjects, key)
+	for _, projects := range []map[string]*protocol.ElementMeta{delta.GetPinnedProjects(), delta.GetArchivedProjects()} {
+		for key, meta := range projects {
+			if isSSHKey(key) && meta.GetAddedAt() != nil {
+				delete(projects, key)
+			}
 		}
 	}
 	for _, sp := range delta.GetSpaces() {
@@ -629,33 +633,37 @@ func normalizeWorkspaceState(st *protocol.WorkspaceState, clock *crdt.Clock, now
 			}
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(st.GetPinnedSessions())) {
-		if isSSHWorkspaceKey(key) {
-			delete(st.PinnedSessions, key)
-			changed = true
-			continue
-		}
-		if isHiddenSession(key) {
-			meta := st.PinnedSessions[key]
-			if meta == nil {
+	for _, sessions := range []map[string]*protocol.ElementMeta{st.GetPinnedSessions(), st.GetArchivedSessions()} {
+		for _, key := range slices.Sorted(maps.Keys(sessions)) {
+			if isSSHWorkspaceKey(key) {
+				delete(sessions, key)
+				changed = true
 				continue
 			}
-			em := crdt.ElementMeta{
-				AddedAt:   crdtwire.ToHLC(meta.GetAddedAt()),
-				RemovedAt: crdtwire.ToHLC(meta.GetRemovedAt()),
-			}
-			if em.Active(key) {
-				if h := stamp(); h != nil {
-					meta.RemovedAt = h
+			if isHiddenSession(key) {
+				meta := sessions[key]
+				if meta == nil {
+					continue
 				}
-				changed = true
+				em := crdt.ElementMeta{
+					AddedAt:   crdtwire.ToHLC(meta.GetAddedAt()),
+					RemovedAt: crdtwire.ToHLC(meta.GetRemovedAt()),
+				}
+				if em.Active(key) {
+					if h := stamp(); h != nil {
+						meta.RemovedAt = h
+					}
+					changed = true
+				}
 			}
 		}
 	}
-	for key := range st.GetPinnedProjects() {
-		if isSSHKey(key) {
-			delete(st.PinnedProjects, key)
-			changed = true
+	for _, projects := range []map[string]*protocol.ElementMeta{st.GetPinnedProjects(), st.GetArchivedProjects()} {
+		for key := range projects {
+			if isSSHKey(key) {
+				delete(projects, key)
+				changed = true
+			}
 		}
 	}
 	for _, sp := range st.GetSpaces() {

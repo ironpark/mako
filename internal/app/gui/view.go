@@ -223,6 +223,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// body is the space by from the one shown: 0 that one, and -1 and 1
 	// those beside, there only while a swipe moves the sidebar. Each is
 	// made for a space, so its scrolls are that space's.
+	agentsAt := new(ggui.Rect)
 	body := func(by int) ggui.Widget {
 		space := ggui.Derived(func(read ggui.Read) int {
 			p := m.spaces()
@@ -235,7 +236,11 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 			if i < 0 {
 				return widget.EmptyBox()
 			}
-			return surface.Widget(&sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agentsPanel(m, st, i), split: m.chrome.SidebarSplit})
+			agents := agentsPanel(m, st, i)
+			if by == 0 {
+				agents = notedRect(agents, agentsAt)
+			}
+			return surface.Widget(&sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agents, split: m.chrome.SidebarSplit})
 		})
 	}
 	defaultBody := widget.Stack(
@@ -245,12 +250,13 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// Two fingers down over the pages pull the search of the chats out
 	// from above them.
 	menuAt := new(ggui.Rect)
-	pages := widget.Column(
+	// Two fingers up over the agents pull the archive up over the foot.
+	pages := newArchivePull(m.chatArchive, widget.Column(
 		notedRect(sidebarPluginMenu(m, m.chrome.SidebarPage), menuAt),
 		// The spaces' dots stay put over the foot of the agents as a
 		// swipe moves the sidebar under them.
 		widget.Expanded(defaultBody),
-	).Stretch()
+	).Stretch(), agentsAt, func() *widget.ScrollController { return m.chrome.agentScrolls[signal.Untrack(m.spaces).Space] })
 	column := widget.Column(
 		widget.Expanded(newSearchPull(m.chatSearch, widget.Column(header, hline()).Stretch(), pages, menuAt,
 			func() *widget.ScrollController { return m.chrome.menuScroll })),

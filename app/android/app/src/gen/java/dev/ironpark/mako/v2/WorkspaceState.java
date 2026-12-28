@@ -1032,6 +1032,240 @@ dev.ironpark.mako.v2.LayoutEntry defaultValue) {
     return internalGetMutableWindowLayouts();
   }
 
+  public static final int ARCHIVED_PROJECTS_FIELD_NUMBER = 12;
+  private static final class ArchivedProjectsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, dev.ironpark.mako.v2.ElementMeta> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, dev.ironpark.mako.v2.ElementMeta>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.MESSAGE,
+                dev.ironpark.mako.v2.ElementMeta.getDefaultInstance());
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, dev.ironpark.mako.v2.ElementMeta> archivedProjects_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetArchivedProjects() {
+    return archivedProjects_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetMutableArchivedProjects() {
+    if (!archivedProjects_.isMutable()) {
+      archivedProjects_ = archivedProjects_.mutableCopy();
+    }
+    return archivedProjects_;
+  }
+  @java.lang.Override
+
+  public int getArchivedProjectsCount() {
+    return internalGetArchivedProjects().size();
+  }
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsArchivedProjects(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetArchivedProjects().containsKey(key);
+  }
+  /**
+   * Use {@link #getArchivedProjectsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedProjects() {
+    return getArchivedProjectsMap();
+  }
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedProjectsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetArchivedProjects());
+  }
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetArchivedProjects();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  @java.lang.Override
+
+  public dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetArchivedProjects();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  private java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getMutableArchivedProjectsMap() {
+    return internalGetMutableArchivedProjects();
+  }
+
+  public static final int ARCHIVED_SESSIONS_FIELD_NUMBER = 13;
+  private static final class ArchivedSessionsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, dev.ironpark.mako.v2.ElementMeta> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, dev.ironpark.mako.v2.ElementMeta>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.MESSAGE,
+                dev.ironpark.mako.v2.ElementMeta.getDefaultInstance());
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, dev.ironpark.mako.v2.ElementMeta> archivedSessions_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetArchivedSessions() {
+    return archivedSessions_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  internalGetMutableArchivedSessions() {
+    if (!archivedSessions_.isMutable()) {
+      archivedSessions_ = archivedSessions_.mutableCopy();
+    }
+    return archivedSessions_;
+  }
+  @java.lang.Override
+
+  public int getArchivedSessionsCount() {
+    return internalGetArchivedSessions().size();
+  }
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsArchivedSessions(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetArchivedSessions().containsKey(key);
+  }
+  /**
+   * Use {@link #getArchivedSessionsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedSessions() {
+    return getArchivedSessionsMap();
+  }
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedSessionsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetArchivedSessions());
+  }
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetArchivedSessions();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  @java.lang.Override
+
+  public dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+        internalGetArchivedSessions();
+    dev.ironpark.mako.v2.ElementMeta v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  private java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getMutableArchivedSessionsMap() {
+    return internalGetMutableArchivedSessions();
+  }
+
   public static dev.ironpark.mako.v2.WorkspaceState parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2220,6 +2454,262 @@ dev.ironpark.mako.v2.LayoutEntry defaultValue) {
       return this;
     }
 
+    @java.lang.Override
+
+    public int getArchivedProjectsCount() {
+      return instance.getArchivedProjectsMap().size();
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsArchivedProjects(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getArchivedProjectsMap().containsKey(key);
+    }
+
+    public Builder clearArchivedProjects() {
+      copyOnWrite();
+      instance.getMutableArchivedProjectsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+
+    public Builder removeArchivedProjects(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableArchivedProjectsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getArchivedProjectsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedProjects() {
+      return getArchivedProjectsMap();
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedProjectsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getArchivedProjectsMap());
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrDefault(
+        java.lang.String key,
+        /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getArchivedProjectsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    @java.lang.Override
+
+    public dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getArchivedProjectsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    public Builder putArchivedProjects(
+        java.lang.String key,
+        dev.ironpark.mako.v2.ElementMeta value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableArchivedProjectsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * "section&#92;x00root" -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+     */
+    public Builder putAllArchivedProjects(
+        java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> values) {
+      copyOnWrite();
+      instance.getMutableArchivedProjectsMap().putAll(values);
+      return this;
+    }
+
+    @java.lang.Override
+
+    public int getArchivedSessionsCount() {
+      return instance.getArchivedSessionsMap().size();
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsArchivedSessions(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getArchivedSessionsMap().containsKey(key);
+    }
+
+    public Builder clearArchivedSessions() {
+      copyOnWrite();
+      instance.getMutableArchivedSessionsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+
+    public Builder removeArchivedSessions(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableArchivedSessionsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getArchivedSessionsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedSessions() {
+      return getArchivedSessionsMap();
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> getArchivedSessionsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getArchivedSessionsMap());
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrDefault(
+        java.lang.String key,
+        /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getArchivedSessionsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    @java.lang.Override
+
+    public dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> map =
+          instance.getArchivedSessionsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    public Builder putArchivedSessions(
+        java.lang.String key,
+        dev.ironpark.mako.v2.ElementMeta value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableArchivedSessionsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * sessionID -&gt; set
+     * </pre>
+     *
+     * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+     */
+    public Builder putAllArchivedSessions(
+        java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta> values) {
+      copyOnWrite();
+      instance.getMutableArchivedSessionsMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.WorkspaceState)
   }
   @java.lang.Override
@@ -2255,10 +2745,14 @@ dev.ironpark.mako.v2.LayoutEntry defaultValue) {
             "defaultSpace_",
             "windowLayouts_",
             WindowLayoutsDefaultEntryHolder.defaultEntry,
+            "archivedProjects_",
+            ArchivedProjectsDefaultEntryHolder.defaultEntry,
+            "archivedSessions_",
+            ArchivedSessionsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\n\u0000\u0001\u0002\u000b\n\b\u0000\u0000\u0002\u1009\u0000\u00032\u00042" +
-              "\u00052\u00062\u00072\b2\t2\n\u1009\u0001\u000b2";
+              "\u0000\f\u0000\u0001\u0002\r\f\n\u0000\u0000\u0002\u1009\u0000\u00032\u00042\u0005" +
+              "2\u00062\u00072\b2\t2\n\u1009\u0001\u000b2\f2\r2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

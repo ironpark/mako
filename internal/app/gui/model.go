@@ -136,10 +136,11 @@ type model struct {
 	// chrome_state.go. UI goroutine only.
 	chrome *chromeState
 
-	pickers    *pickerState // the command palette and quick open; see pickers.go
-	chatSearch *chatSearch  // the sidebar's, pulled down over its pages; see chatsearch.go
-	appearance *ggui.StateValue[windowAppearance]
-	toaster    *toaster // notices over the window, such as a dropped file sent
+	pickers     *pickerState // the command palette and quick open; see pickers.go
+	chatSearch  *chatSearch  // the sidebar's, pulled down over its pages; see chatsearch.go
+	chatArchive *chatArchive // the sidebar's, pulled up over its foot; see archive.go
+	appearance  *ggui.StateValue[windowAppearance]
+	toaster     *toaster // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
@@ -314,6 +315,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.persist = newPersister(func() func(func()) { return m.post })
 	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
 	m.chatSearch = newChatSearch(m)
+	m.chatArchive = newChatArchive(m)
 	return m
 }
 
@@ -592,6 +594,12 @@ func (m *model) forgetClosedTabs() {
 func (m *model) forgetTabs(gone func(id string) bool) {
 	if ft := signal.Peek(m.overlays.FindTab); ft != "" && gone(ft) {
 		m.clearFindForTab(ft)
+	}
+	// Archived here or in another window, before its tab closes.
+	for _, id := range signal.Peek(m.Spaces).Archived {
+		if state := m.sessions.chats[id]; state != nil {
+			state.archived = true
+		}
 	}
 	m.sessions.forgetTabs(gone)
 }

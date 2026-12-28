@@ -501,6 +501,17 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
+- **Archive chats for later.** ⌘⇧E (Ctrl+Shift+E on Linux and Windows)
+  archives the chat you are in; **Archive** in the menu of a chat, a project
+  or a project's folder does the same for it. It leaves the sidebar and its
+  tab closes, but nothing is stopped or deleted. On a Mac trackpad, and on
+  Linux under Wayland, a swipe up with two fingers over the agents at the
+  bottom of the sidebar, at the end of their list, brings out the archive;
+  **Show archive** in the command palette does everywhere. It lists what each
+  space has archived. Click a chat there to move it out of the archive, rename
+  it or delete it. A swipe down over the archive, or Esc, puts it away. An
+  archived project comes back by itself when you start a chat in it. Change
+  the key in **Settings ▸ Shortcuts**.
 - **Search every chat.** ⌘⇧K (Ctrl+Shift+K on Linux and Windows), or
   **Search chats** in the command palette, brings out a search field at the
   top of the sidebar, with the sidebar still under it. On a Mac trackpad, and

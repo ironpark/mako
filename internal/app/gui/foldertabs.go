@@ -51,20 +51,35 @@ func (k scopeKey) severalFolders(defs []project) (project, bool) {
 
 // folderShown is the scope whose tabs show in space for k: k, or for a
 // project of several folders, the one of them shown there, else the first
-// with tabs open, or with sessions.
+// with tabs open, or with sessions. One archived is none of them while
+// another is not.
 func (m *model) folderShown(space string, k scopeKey) scopeKey {
 	p, ok := k.severalFolders(m.projectsNow())
 	if !ok {
 		return k
 	}
 	of := func(r projectRoot) scopeKey { return scopeKey{Section: p.ID, Root: rootKey(r)} }
-	if cur, ok := contextScope(m.ws.contexts[space]); ok && slices.ContainsFunc(p.Roots, func(r projectRoot) bool { return of(r) == cur }) {
+	set := m.spacesNow()
+	roots := slices.DeleteFunc(slices.Clone(p.Roots), func(r projectRoot) bool {
+		if !slices.Contains(set.ArchivedProjects, of(r)) {
+			return false
+		}
+		where := m.whereabouts()
+		return !slices.ContainsFunc(m.sessions.peekList(), func(s *protocol.SessionInfo) bool {
+			return !m.archived(s.GetId()) && sessionScope(set.Projects, s) == of(r) &&
+				(space == set.spaceID(allSpace) || space == set.spaceID(where.of(s)))
+		})
+	})
+	if len(roots) == 0 {
+		roots = p.Roots
+	}
+	if cur, ok := contextScope(m.ws.contexts[space]); ok && slices.ContainsFunc(roots, func(r projectRoot) bool { return of(r) == cur }) {
 		return cur
 	}
 	tabs := func(k scopeKey) bool {
 		return !empty(m.peekLayoutForKey(layoutKey(space, k.context())))
 	}
-	for _, r := range p.Roots {
+	for _, r := range roots {
 		if tabs(of(r)) {
 			return of(r)
 		}
@@ -72,12 +87,12 @@ func (m *model) folderShown(space string, k scopeKey) scopeKey {
 	if tabs(k) {
 		return k // not known yet to be of which
 	}
-	for _, r := range p.Roots {
+	for _, r := range roots {
 		if slices.ContainsFunc(m.sessions.peekList(), func(s *protocol.SessionInfo) bool { return sessionScope(m.projectsNow(), s) == of(r) }) {
 			return of(r)
 		}
 	}
-	return of(p.Roots[0])
+	return of(roots[0])
 }
 
 // contextKeys are the keys of every set of tabs held, in order.

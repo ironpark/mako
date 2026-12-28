@@ -1211,7 +1211,7 @@ func (s *sessionViewState) clearProjectsPush(node string) { delete(s.projectsSen
 
 // forgetTabs releases every per-tab terminal, chat (closing side panels),
 // launch form, usage overlay, redial timer, chat-mode override, and attachment
-// entry matching gone.
+// entry matching gone, but a chat archived with files not sent yet.
 func (s *sessionViewState) forgetTabs(gone func(id string) bool) {
 	for id := range s.conns {
 		if gone(id) {
@@ -1220,6 +1220,9 @@ func (s *sessionViewState) forgetTabs(gone func(id string) bool) {
 	}
 	maps.DeleteFunc(s.chats, func(id string, st *chatState) bool {
 		if !gone(id) {
+			return false
+		}
+		if _, ok := s.find(id); ok && st != nil && st.archived && len(signal.Peek(st.attached)) > 0 {
 			return false
 		}
 		if st != nil && st.side != nil {

@@ -2027,17 +2027,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				}).Ghost().Pad(6, 8, 6, 6).Radius(7).Name(name)
 				rows = append(rows, sectionDrop(m, selectedRow(btn, scope == key), grp))
 				if grp.multiRoot() {
-					var shown []int
-					for j, r := range grp.Def.Roots {
-						if rootHasMachine(grp, j, r, machine) {
-							shown = append(shown, j)
-						}
-					}
-					if len(shown) == 0 {
-						for j := range grp.Def.Roots {
-							shown = append(shown, j)
-						}
-					}
+					shown := m.shownRoots(grp, machine)
 					for n, j := range shown {
 						root := grp.Def.Roots[j]
 						rKey := scopeKey{Section: grp.Key, Root: rootKey(root)}
@@ -2078,9 +2068,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			return widget.EmptyBox()
 		}
 		groups := m.spaceSections(st, idx)
-		scope := signal.Get(sw.scope)
 		v := signal.Get(st.view)
 		l := m.spaceWindowAgents(st, sw, idx)
+		scope := l.scope
 		ids := l.ids()
 		launches := m.spaceWindowLaunches(sw)
 		listed := m.listedRows(l, launches)
