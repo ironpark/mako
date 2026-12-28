@@ -2121,18 +2121,15 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			if !v.Compact {
 				titleText.Weight(ggui.WeightMedium)
 			}
-			line := []ggui.Widget{
-				widget.Expanded(ui.OverflowTooltip(titleText)),
-			}
 			tag := agentTagOf(m, l, sess, nodes)
+			line := []ggui.Widget{
+				widget.Expanded(foldedTeam(m, ui.OverflowTooltip(titleText), tag.Folded)),
+			}
 			ask := signal.Get(m.overlays.Renaming)
 			editing := ask.inRowOf(sw.spaceID, sid)
 			if editing {
 				line = []ggui.Widget{widget.Expanded(renameField(m, ask, v.Compact))}
 			} else {
-				if len(tag.Folded) > 0 {
-					line = append(line, foldedTeamMarks(m, tag.Folded))
-				}
 				if left := jobLeftText(m, sid); left != nil {
 					line = append(line, left)
 				}
@@ -2158,7 +2155,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
-			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
+			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), tag.side()).Radius(8).Name(label).Key(rowKey)
 			row := rowProgress(m, sid, "space", tag.InTeam, btn)
 			if sid == activeTab {
 				return widget.Box(row).Fill(skin.SidebarSel).Radius(8)

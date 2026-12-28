@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -112,10 +113,35 @@ func TestATeamFoldsInTheSidebar(t *testing.T) {
 	if !okBee || !okCat || ant.Origin.Y >= bee.Origin.Y || bee.Origin.Y >= cat.Origin.Y {
 		t.Fatalf("ant at %v, bee at %v, cat at %v", ant, bee, cat)
 	}
-	for _, r := range []ggui.Rect{bee, cat} {
-		if r.Origin.X != ant.Origin.X || r.Size.W != ant.Size.W || math.Abs(r.Size.H-ant.Size.H) > .01 {
-			t.Fatalf("the rows do not line up: ant %v, bee %v, cat %v", ant, bee, cat)
+	if math.Abs(ant.Size.H-cat.Size.H) > .01 || math.Abs(bee.Size.H-cat.Size.H) > .01 || ant.Origin.X != bee.Origin.X || ant.Origin.X != cat.Origin.X+teamFrameSide {
+		t.Fatalf("the rows do not line up: ant %v, bee %v, cat %v", ant, bee, cat)
+	}
+	// Their card takes from the rows' margins: what is in them is in line.
+	drawn := map[string]float64{} // where each text starts
+	p.OnInspect(func(f *inspect.Frame) {
+		f.DescribeAll()
+		clear(drawn)
+		for _, n := range f.Nodes {
+			if n.Name == "Text" {
+				drawn[n.Label] = n.Rect.Origin.X
+			}
 		}
+	})
+	p.Frame()
+	at := func(text string) float64 {
+		t.Helper()
+		x, ok := drawn[text]
+		if !ok {
+			t.Fatalf("no %s in the list:\n%s", text, p.Semantics())
+		}
+		return x
+	}
+	labels := agentSlotLabels(signal.Peek(m.Prefs), nil)
+	if a, c := at("ant"), at("cat"); math.Abs(a-c) > .01 {
+		t.Fatalf("ant's name is at %v and cat's at %v", a, c)
+	}
+	if a, c := at(labels[1]), at(labels[3]); math.Abs(a-c) > .01 {
+		t.Fatalf("bee's shortcut is at %v and cat's at %v", a, c)
 	}
 	goes("cmd+2", "bee000000")
 	goes("cmd+4", "cat000000")
@@ -124,6 +150,9 @@ func TestATeamFoldsInTheSidebar(t *testing.T) {
 	p.Frame()
 	if _, ok := row("bee"); ok {
 		t.Fatalf("bee has a row in a folded team:\n%s", p.Semantics())
+	}
+	if _, ok := drawn["+2"]; !ok {
+		t.Fatalf("the folded team does not say how many it hides: %v", drawn)
 	}
 	goes("cmd+2", "cat000000")
 	if signal.Untrack(func() bool { return m.showsAgentRow("", "bee000000") }) {

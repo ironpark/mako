@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"image/color"
 	"maps"
 	"slices"
@@ -12,7 +13,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The agents an agent spawned through Mako are listed under it, as its team:
@@ -133,34 +133,95 @@ func (m *model) foldTeam(lead string, fold bool) {
 	})
 }
 
-// foldedTeamMarks says in a lead's row how the agents hidden in its team are.
-func foldedTeamMarks(m *model, ids []string) ggui.Widget {
-	var kids []*protocol.SessionInfo
-	for _, id := range ids {
-		if s, ok := sessionIn(m.sessions.peekList(), id); ok {
-			kids = append(kids, s)
+// teamColor is the color of what the agents ids, hidden in a folded team, are
+// at: one that waits on the user before those at work.
+func teamColor(m *model, ids []string) color.Color {
+	status := signal.Get(ggui.Derived(func(ggui.Read) agentStatus {
+		m.sessions.unread()
+		most := agentIdle
+		for _, s := range m.sessions.list() {
+			if slices.Contains(ids, s.GetId()) {
+				most = min(most, m.statusOf(s))
+			}
 		}
+		return most
+	}))
+	if status == agentWaiting || status == agentWorking {
+		return statusColor(status)
 	}
-	return familyMarks(m, kids)
+	return skin.Muted
+}
+
+// foldedTeam is a row's title and how many agents its folded team hides.
+func foldedTeam(m *model, title ggui.Widget, hidden []string) ggui.Widget {
+	if len(hidden) == 0 {
+		return title
+	}
+	count := ggui.Reactive(func() ggui.Widget {
+		return widget.Text(fmt.Sprintf("+%d", len(hidden))).Size(11).Weight(ggui.WeightSemibold).Color(teamColor(m, hidden)).NoWrap()
+	})
+	return surface.Widget(&countedTitle{title: title, count: count})
+}
+
+// countedTitle has a count right after a title, left out where the title would
+// have less than countedTitleMin beside it.
+type countedTitle struct {
+	title, count ggui.Widget
+	at           ggui.Size // the title's
+	beside       ggui.Size // the count's, zero when left out
+}
+
+const (
+	countedTitleMin = 40.0
+	countedTitleGap = 6.0
+)
+
+func (t *countedTitle) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	loose := ggui.Constraints{MaxW: c.MaxW, MaxH: c.MaxH}
+	t.beside = ggui.MeasureWidget(t.count, loose, env)
+	if room := c.MaxW - t.beside.W - countedTitleGap; room >= countedTitleMin {
+		loose.MaxW = room
+	} else {
+		t.beside = ggui.Size{}
+	}
+	t.at = ggui.MeasureWidget(t.title, loose, env)
+	return c.Constrain(ggui.Sz(t.at.W+countedTitleGap+t.beside.W, max(t.at.H, t.beside.H)))
+}
+
+func (t *countedTitle) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	middle := func(x float64, size ggui.Size) ggui.Rect {
+		return ggui.Rct(r.Origin.Add(ggui.Pt(x, (r.Size.H-size.H)/2)), size)
+	}
+	dst.Paint(t.title, middle(0, t.at))
+	if t.beside.W > 0 {
+		dst.Paint(t.count, middle(t.at.W+countedTitleGap, t.beside))
+	}
 }
 
 // teamToggleKey is the identity of the chevron in the row of key.
 type teamToggleKey struct{ row agentRowKey }
 
-// teamLeadRow is row, a team lead's, with the chevron that folds its team in
-// the margin before its icon, so that what is in it lines up with the rows
-// around it.
-func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, folded bool) ggui.Widget {
+// teamLeadRow is row, a team lead's, with the chevron that folds its team, or
+// opens it over the agents hidden, in the margin before its icon, so that what
+// is in the row lines up with those around it.
+func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, hidden []string) ggui.Widget {
+	folded := len(hidden) > 0
 	label := pick(folded, T("Expand team"), T("Collapse team"))
-	chevron := ui.ButtonWith(widget.Center(icon(pick(folded, "chevron-right", "chevron-down")).Size(10).Color(skin.Muted)),
-		func(ggui.UI) { m.foldTeam(key.id, !folded) }).Ghost().Pad(0).Radius(4).Name(label).Key(teamToggleKey{key})
-	return surface.Widget(&teamLead{row: row, chevron: ui.Tooltip(chevron, label)})
+	face := ggui.Reactive(func() ggui.Widget {
+		return widget.Center(icon(pick(folded, "chevron-right", "chevron-down")).Size(10).Color(teamColor(m, hidden)))
+	})
+	chevron := ui.ButtonWith(face, func(ggui.UI) { m.foldTeam(key.id, !folded) }).
+		Ghost().Pad(0).Radius(4).Name(label).Key(teamToggleKey{key})
+	return surface.Widget(&teamLead{row: row, chevron: ui.Tooltip(chevron, label), out: pick(folded, 0, teamFrameSide)})
 }
 
 // teamChevronWidth is how much of a row's start its chevron takes.
 const teamChevronWidth = 13.0
 
-type teamLead struct{ row, chevron ggui.Widget }
+type teamLead struct {
+	row, chevron ggui.Widget
+	out          float64 // how far before the row the chevron starts, on the team's card
+}
 
 func (t *teamLead) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	size := ggui.MeasureWidget(t.row, c, env)
@@ -170,7 +231,7 @@ func (t *teamLead) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (t *teamLead) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(t.row, r)
-	dst.Paint(t.chevron, ggui.Rct(r.Origin, ggui.Sz(teamChevronWidth, r.Size.H)))
+	dst.Paint(t.chevron, ggui.Rct(r.Origin.Sub(ggui.Pt(t.out, 0)), ggui.Sz(teamChevronWidth, r.Size.H)))
 }
 
 // teamRows is an open team: its lead's row over those of its agents, kids.
@@ -187,28 +248,27 @@ func teamRows(lead, kids ggui.Widget, team []string, folds []rowFold) ggui.Widge
 	return surface.Widget(&teamFrame{child: widget.Column(lead, rule, kids).Stretch()})
 }
 
-// teamFrame is a card behind a team's rows. It reaches into the margins of the
-// list, so that the rows in it line up with those around it.
+// teamFrame is a card with a team's rows on it, as wide as any other row: what
+// it takes at their sides agentTag.side leaves out of their margins.
 type teamFrame struct {
 	child      ggui.Widget
 	fill, line color.Color
 }
 
 const (
-	teamFrameSide = 3.0 // how far the card reaches past the rows' sides
-	teamFrameEnd  = 3.0 // the room over and under the rows
+	teamFrameSide   = 3.0
+	teamFrameRadius = 8 + teamFrameSide
 )
 
 func (f *teamFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.fill, f.line = ggui.ResolveColor(skin.Surface2, env), ggui.ResolveColor(skin.BorderAccent, env)
+	c.MinW, c.MaxW = max(c.MinW-2*teamFrameSide, 0), c.MaxW-2*teamFrameSide
 	size := ggui.MeasureWidget(f.child, c, env)
-	size.H += 2 * teamFrameEnd
-	return size
+	return ggui.Sz(size.W+2*teamFrameSide, size.H+2*teamFrameSide)
 }
 
 func (f *teamFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	card := ggui.Rct(r.Origin.Sub(ggui.Pt(teamFrameSide, 0)), ggui.Sz(r.Size.W+2*teamFrameSide, r.Size.H))
-	dst.FillRoundRect(card, 8+teamFrameSide, f.fill)
-	dst.StrokeRoundRect(card, 8+teamFrameSide, 1, f.line)
-	dst.Paint(f.child, ggui.Rct(r.Origin.Add(ggui.Pt(0, teamFrameEnd)), ggui.Sz(r.Size.W, r.Size.H-2*teamFrameEnd)))
+	dst.FillRoundRect(r, teamFrameRadius, f.fill)
+	dst.StrokeRoundRect(r, teamFrameRadius, 1, f.line)
+	dst.Paint(f.child, ggui.Rct(r.Origin.Add(ggui.Pt(teamFrameSide, teamFrameSide)), ggui.Sz(r.Size.W-2*teamFrameSide, r.Size.H-2*teamFrameSide)))
 }

@@ -645,7 +645,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			case !l.leading(id):
 				in = append(in, row(id, key))
 			default:
-				lead := teamLeadRow(m, row(id, key), key, l.folded[id])
+				lead := teamLeadRow(m, row(id, key), key, l.foldedUnder(id))
 				if len(team) == 1 {
 					in = append(in, lead)
 					continue
@@ -796,12 +796,17 @@ type agentTag struct {
 	OS     string
 	Here   bool     // the machine is this one
 	InTeam bool     // it is under the agent that leads its team
+	InCard bool     // it is a row of an open team, whose card has some of its margin
 	Folded []string // the agents of its own team, while that is folded
 }
+
+// side is the margin in the row, before its icon and after its end.
+func (t agentTag) side() float64 { return pick(t.InCard, agentRowSide-teamFrameSide, agentRowSide) }
 
 // agentTagOf is session s's tag in list l.
 func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protocol.Node) agentTag {
 	t := agentTag{InTeam: l.leads[s.GetId()] != "", Folded: l.foldedUnder(s.GetId())}
+	t.InCard = t.InTeam || l.leading(s.GetId()) && len(t.Folded) == 0
 	if l.by != agentGroupFolder {
 		t.Where = l.where[s.GetId()]
 	}
@@ -827,7 +832,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 		titleText.Weight(ggui.WeightMedium)
 	}
 	head := []ggui.Widget{
-		widget.Expanded(titleText),
+		widget.Expanded(foldedTeam(m, titleText, tag.Folded)),
 	}
 	if compact {
 		switch {
@@ -839,9 +844,6 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 				widget.Shrinkable(widget.Text(tag.Host).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 			).Gap(3).Align(widget.AlignCenter)).MaxWidth(90)))
 		}
-	}
-	if len(tag.Folded) > 0 {
-		head = append(head, foldedTeamMarks(m, tag.Folded))
 	}
 	printed := ggui.Map(m.sessions.Printed, func(p map[string]time.Time) time.Time { return p[id] })
 	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
@@ -886,7 +888,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if editing {
 		return renamingRow(content, pick(compact, 5.0, 8.0))
 	}
-	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
+	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), tag.side()).Radius(8).Name(label).Key(rowKey)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
 	w = rowProgress(m, id, "sidebar", tag.InTeam, w)
 	if selected {
@@ -900,6 +902,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 const (
 	rowButtonSize   = 19.0
 	agentRowButtons = 2
+	agentRowSide    = 10.0 // the margin at either side in a row
 )
 
 // rowEnd is a row's end with room for its buttons kept while they are hidden,

@@ -241,7 +241,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			p = ggui.ProbeBuilder(func() ggui.Widget {
 				if sidebarOnly {
 					sidebarPreview(m)
-					return ggui.Provide(ggui.ReducedMotionKey, true, sidebar(m))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(sidebar(m)))
 				}
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
@@ -250,7 +250,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand()))
 				}
 				if chatOnly {
-					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Box(chatPreview(m)).Fill(skin.Surface0)))
 				}
 				if annotatePath != "" {
 					return annotatePreview(m, annotateState, annotatePath)
