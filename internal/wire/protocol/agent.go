@@ -36,8 +36,17 @@ func (n *Node) DialAddrs() []string {
 const Revision = RevisionSessionParent
 
 // RevisionSessionParent adds SetSessionParent, the user putting an agent in
-// another's team, and SessionInfo.joined. 105 is another change's.
-const RevisionSessionParent = 107
+// another's team, and SessionInfo.joined.
+const RevisionSessionParent = 110
+
+// RevisionAgentWork adds SessionInfo.agent_work, the pull requests of an
+// agent's work and whether its session can be deleted.
+const RevisionAgentWork = 109
+
+// RevisionUnlogged adds SessionInfo.unlogged and turn, and Send.if_logged and
+// turn, to stop an agent only on the turn meant, and once its log has what it
+// was told.
+const RevisionUnlogged = 108
 
 // RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
 // MetaPrompts.read_error, and has a daemon fill in the branch and repo

@@ -2994,13 +2994,95 @@ public  final class SessionInfo extends
     bitField0_ = (bitField0_ & ~0x00004000);
   }
 
+  public static final int AGENT_WORK_FIELD_NUMBER = 53;
+  private dev.ironpark.mako.v2.AgentWork agentWork_;
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   */
+  @java.lang.Override
+  public boolean hasAgentWork() {
+    return ((bitField0_ & 0x00008000) != 0);
+  }
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AgentWork getAgentWork() {
+    return agentWork_ == null ? dev.ironpark.mako.v2.AgentWork.getDefaultInstance() : agentWork_;
+  }
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   */
+  private void setAgentWork(dev.ironpark.mako.v2.AgentWork value) {
+    java.util.Objects.requireNonNull(value);
+    agentWork_ = value;
+    bitField0_ |= 0x00008000;
+  }
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeAgentWork(dev.ironpark.mako.v2.AgentWork value) {
+    java.util.Objects.requireNonNull(value);
+    if (agentWork_ != null &&
+        agentWork_ != dev.ironpark.mako.v2.AgentWork.getDefaultInstance()) {
+      agentWork_ =
+        dev.ironpark.mako.v2.AgentWork.newBuilder(agentWork_).mergeFrom(value).buildPartial();
+    } else {
+      agentWork_ = value;
+    }
+    bitField0_ |= 0x00008000;
+  }
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   */
+  private void clearAgentWork() {
+    agentWork_ = null;
+    bitField0_ = (bitField0_ & ~0x00008000);
+  }
+
   public static final int JOINED_FIELD_NUMBER = 54;
   private boolean joined_;
   /**
    * <pre>
    * joined says that the user put the session in the team of
    * parent_session_id, which did not spawn it: it is not deleted with its
-   * lead, as one spawned is (revision 107).
+   * lead, as one spawned is (revision 110).
    * </pre>
    *
    * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -3014,7 +3096,7 @@ public  final class SessionInfo extends
    * <pre>
    * joined says that the user put the session in the team of
    * parent_session_id, which did not spawn it: it is not deleted with its
-   * lead, as one spawned is (revision 107).
+   * lead, as one spawned is (revision 110).
    * </pre>
    *
    * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -3028,7 +3110,7 @@ public  final class SessionInfo extends
    * <pre>
    * joined says that the user put the session in the team of
    * parent_session_id, which did not spawn it: it is not deleted with its
-   * lead, as one spawned is (revision 107).
+   * lead, as one spawned is (revision 110).
    * </pre>
    *
    * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -3036,6 +3118,91 @@ public  final class SessionInfo extends
   private void clearJoined() {
 
     joined_ = false;
+  }
+
+  public static final int UNLOGGED_FIELD_NUMBER = 55;
+  private boolean unlogged_;
+  /**
+   * <pre>
+   * unlogged says that the agent was told something its log does not have
+   * yet, and which it would lose, stopped now (revision 108).
+   * </pre>
+   *
+   * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+   * @return The unlogged.
+   */
+  @java.lang.Override
+  public boolean getUnlogged() {
+    return unlogged_;
+  }
+  /**
+   * <pre>
+   * unlogged says that the agent was told something its log does not have
+   * yet, and which it would lose, stopped now (revision 108).
+   * </pre>
+   *
+   * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+   * @param value The unlogged to set.
+   */
+  private void setUnlogged(boolean value) {
+    
+    unlogged_ = value;
+  }
+  /**
+   * <pre>
+   * unlogged says that the agent was told something its log does not have
+   * yet, and which it would lose, stopped now (revision 108).
+   * </pre>
+   *
+   * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+   */
+  private void clearUnlogged() {
+
+    unlogged_ = false;
+  }
+
+  public static final int TURN_FIELD_NUMBER = 56;
+  private long turn_;
+  /**
+   * <pre>
+   * turn names the turn the agent itself is on, 0 for none: one that has ended
+   * its own is on none, though the status says that its subagents still work
+   * (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 56 [json_name = "turn"];</code>
+   * @return The turn.
+   */
+  @java.lang.Override
+  public long getTurn() {
+    return turn_;
+  }
+  /**
+   * <pre>
+   * turn names the turn the agent itself is on, 0 for none: one that has ended
+   * its own is on none, though the status says that its subagents still work
+   * (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 56 [json_name = "turn"];</code>
+   * @param value The turn to set.
+   */
+  private void setTurn(long value) {
+    
+    turn_ = value;
+  }
+  /**
+   * <pre>
+   * turn names the turn the agent itself is on, 0 for none: one that has ended
+   * its own is on none, though the status says that its subagents still work
+   * (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 56 [json_name = "turn"];</code>
+   */
+  private void clearTurn() {
+
+    turn_ = 0L;
   }
 
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
@@ -6228,9 +6395,98 @@ public  final class SessionInfo extends
 
     /**
      * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    @java.lang.Override
+    public boolean hasAgentWork() {
+      return instance.hasAgentWork();
+    }
+    /**
+     * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AgentWork getAgentWork() {
+      return instance.getAgentWork();
+    }
+    /**
+     * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    public Builder setAgentWork(dev.ironpark.mako.v2.AgentWork value) {
+      copyOnWrite();
+      instance.setAgentWork(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    public Builder setAgentWork(
+        dev.ironpark.mako.v2.AgentWork.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAgentWork(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    public Builder mergeAgentWork(dev.ironpark.mako.v2.AgentWork value) {
+      copyOnWrite();
+      instance.mergeAgentWork(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_work is what became of the agent's work, which tells whether the
+     * session can be deleted; unset until its agent told of any, and with nothing
+     * in it when it has since not said that all is done. Kept with the saved
+     * session (revision 109).
+     * </pre>
+     *
+     * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+     */
+    public Builder clearAgentWork() {  copyOnWrite();
+      instance.clearAgentWork();
+      return this;
+    }
+
+    /**
+     * <pre>
      * joined says that the user put the session in the team of
      * parent_session_id, which did not spawn it: it is not deleted with its
-     * lead, as one spawned is (revision 107).
+     * lead, as one spawned is (revision 110).
      * </pre>
      *
      * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -6244,7 +6500,7 @@ public  final class SessionInfo extends
      * <pre>
      * joined says that the user put the session in the team of
      * parent_session_id, which did not spawn it: it is not deleted with its
-     * lead, as one spawned is (revision 107).
+     * lead, as one spawned is (revision 110).
      * </pre>
      *
      * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -6260,7 +6516,7 @@ public  final class SessionInfo extends
      * <pre>
      * joined says that the user put the session in the team of
      * parent_session_id, which did not spawn it: it is not deleted with its
-     * lead, as one spawned is (revision 107).
+     * lead, as one spawned is (revision 110).
      * </pre>
      *
      * <code>bool joined = 54 [json_name = "joined"];</code>
@@ -6269,6 +6525,95 @@ public  final class SessionInfo extends
     public Builder clearJoined() {
       copyOnWrite();
       instance.clearJoined();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * unlogged says that the agent was told something its log does not have
+     * yet, and which it would lose, stopped now (revision 108).
+     * </pre>
+     *
+     * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+     * @return The unlogged.
+     */
+    @java.lang.Override
+    public boolean getUnlogged() {
+      return instance.getUnlogged();
+    }
+    /**
+     * <pre>
+     * unlogged says that the agent was told something its log does not have
+     * yet, and which it would lose, stopped now (revision 108).
+     * </pre>
+     *
+     * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+     * @param value The unlogged to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUnlogged(boolean value) {
+      copyOnWrite();
+      instance.setUnlogged(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * unlogged says that the agent was told something its log does not have
+     * yet, and which it would lose, stopped now (revision 108).
+     * </pre>
+     *
+     * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUnlogged() {
+      copyOnWrite();
+      instance.clearUnlogged();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * turn names the turn the agent itself is on, 0 for none: one that has ended
+     * its own is on none, though the status says that its subagents still work
+     * (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 56 [json_name = "turn"];</code>
+     * @return The turn.
+     */
+    @java.lang.Override
+    public long getTurn() {
+      return instance.getTurn();
+    }
+    /**
+     * <pre>
+     * turn names the turn the agent itself is on, 0 for none: one that has ended
+     * its own is on none, though the status says that its subagents still work
+     * (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 56 [json_name = "turn"];</code>
+     * @param value The turn to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTurn(long value) {
+      copyOnWrite();
+      instance.setTurn(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * turn names the turn the agent itself is on, 0 for none: one that has ended
+     * its own is on none, though the status says that its subagents still work
+     * (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 56 [json_name = "turn"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTurn() {
+      copyOnWrite();
+      instance.clearTurn();
       return this;
     }
 
@@ -6342,17 +6687,20 @@ public  final class SessionInfo extends
             "ompQueueCount_",
             "ompQueueRevision_",
             "jobProgress_",
+            "agentWork_",
             "joined_",
+            "unlogged_",
+            "turn_",
           };
           java.lang.String info =
-              "\u00005\u0000\u0001\u000165\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u00008\u0000\u0001\u000188\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
               "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r0\u0007" +
-              "1\u02082\u000b3\u00034\u1009\u000e6\u0007";
+              "1\u02082\u000b3\u00034\u1009\u000e5\u1009\u000f6\u00077\u00078\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

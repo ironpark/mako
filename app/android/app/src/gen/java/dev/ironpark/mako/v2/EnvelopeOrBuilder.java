@@ -3084,7 +3084,7 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
-   * Which agent leads a session's, set by the user (revision 107).
+   * Which agent leads a session's, set by the user (revision 110).
    * </pre>
    *
    * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
@@ -3093,7 +3093,7 @@ public interface EnvelopeOrBuilder extends
   boolean hasSetSessionParent();
   /**
    * <pre>
-   * Which agent leads a session's, set by the user (revision 107).
+   * Which agent leads a session's, set by the user (revision 110).
    * </pre>
    *
    * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>

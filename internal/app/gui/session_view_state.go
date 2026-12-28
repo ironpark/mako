@@ -33,8 +33,9 @@ type sessionViewState struct {
 	Conn     *ggui.StateValue[connState]
 	Nodes    *ggui.StateValue[[]*protocol.Node]
 	Sessions *ggui.StateValue[[]*protocol.SessionInfo]
-	byID     *ggui.DerivedValue[map[string]*protocol.SessionInfo] // Sessions by ID; see follow
-	Agents   *ggui.StateValue[[]string]                           // what this node can launch, as agent:profile targets
+	byID     *ggui.DerivedValue[map[string]*protocol.SessionInfo]   // Sessions by ID; see follow
+	byParent *ggui.DerivedValue[map[string][]*protocol.SessionInfo] // Sessions by the ID of the one that started them; see goWith
+	Agents   *ggui.StateValue[[]string]                             // what this node can launch, as agent:profile targets
 
 	// Attachment, in-place resume, titles, unread attention, notices, and times.
 	Attached *ggui.StateValue[[]string]        // tabs whose terminal is connected
@@ -48,6 +49,9 @@ type sessionViewState struct {
 	// toastedNotices tracks the latest session Notice (by session start time
 	// and seq) already surfaced as a toast in this window.
 	toastedNotices map[string]toastedNotice
+	// Logged are the sessions whose agent has all it was told in its log, so
+	// that it finds that again, started anew.
+	Logged *ggui.StateValue[map[string]bool]
 	// Printed is when each session last said something, to the minute, kept
 	// apart from Sessions so a busy program does not redraw every list of them;
 	// Minute moves on each minute, so the times shown age.
@@ -131,6 +135,15 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 			}
 			return known
 		}).WithEqual(maps.Equal),
+		byParent: ggui.Map(sessions, func(list []*protocol.SessionInfo) map[string][]*protocol.SessionInfo {
+			started := map[string][]*protocol.SessionInfo{}
+			for _, info := range list {
+				if parent := info.GetParentSessionId(); parent != "" {
+					started[parent] = append(started[parent], info)
+				}
+			}
+			return started
+		}).WithEqual(func(a, b map[string][]*protocol.SessionInfo) bool { return maps.EqualFunc(a, b, slices.Equal) }),
 		killing:         map[string]*killing{},
 		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
 		Agents:          ggui.State(targets).WithEqual(slices.Equal),
@@ -140,6 +153,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Unread:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		seeing:          map[string]uint64{},
 		toastedNotices:  map[string]toastedNotice{},
+		Logged:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
 		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
 		FoldedTeams:     ggui.State(map[string]bool{}).WithEqual(maps.Equal),

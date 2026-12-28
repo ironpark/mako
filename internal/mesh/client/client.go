@@ -734,7 +734,7 @@ func (c *Client) OMPAction(ctx context.Context, req *protocol.OMPAction) (*proto
 }
 
 // SetSessionParent puts a session's agent in the team of another on its
-// node, or with no parent takes it out of the one it is in (revision 107).
+// node, or with no parent takes it out of the one it is in (revision 110).
 func (c *Client) SetSessionParent(ctx context.Context, req *protocol.SetSessionParent) (*protocol.SessionInfo, error) {
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSetSessionParent, req)
 }

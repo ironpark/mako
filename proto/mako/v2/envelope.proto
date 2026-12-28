@@ -396,7 +396,7 @@ message Envelope {
     ForgeBranchStatus forge_branch_status = 304;
     ForgeBranchStatusResult forge_branch_status_result = 305;
 
-    // Which agent leads a session's, set by the user (revision 107).
+    // Which agent leads a session's, set by the user (revision 110).
     SetSessionParent set_session_parent = 306;
   }
 }

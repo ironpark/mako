@@ -649,7 +649,7 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 				return true
 			}
 		}
-		go d.deliverCodexOrInitialPrompt(s, b, notice)
+		d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, notice) })
 		return true
 	}
 	if d.projectAgents.peer(id) != nil {
@@ -657,7 +657,7 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 			return true
 		}
 	}
-	go d.deliverInitialPrompt(s, notice)
+	d.prompting.during(s, func() { d.deliverInitialPrompt(s, notice) })
 	return true
 }
 

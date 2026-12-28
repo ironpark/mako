@@ -63,6 +63,9 @@ type peerDelivery struct {
 	// turn ends, and later ones must not overtake them in a hook's reply.
 	handed time.Time
 	typed  *typedMessages
+	// held is until when none go out: the agent's turn was stopped for a
+	// move, after which it is to take that up again first.
+	held time.Time
 	// refused is the last message an offer of went untaken. It is typed.
 	refused uint64
 	// offered reads the log for the offer of messages through scanned.

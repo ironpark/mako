@@ -349,6 +349,7 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	for _, info := range out {
 		live[info.GetId()] = true
 	}
+	unkept := d.unkept.all() // before the records, which may have them by now
 	records := d.storeSessions().AllRecords()
 	byID := make(map[string]*sessionstore.Record, len(records))
 	for _, rec := range records {
@@ -360,6 +361,9 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	for _, info := range out {
 		if rec := byID[info.GetId()]; rec != nil {
 			rec.Def.Lead(info)
+			m := rec.Meta
+			workAfter(&m, unkept[rec.ID])
+			info.AgentWork = agentWork(m)
 		} else if rp, ok := d.storeSessions().RunPersist(info.GetId()); ok {
 			rp.Launch.Lead(info)
 		}
@@ -606,7 +610,7 @@ func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) er
 		_, err := d.requireACPBridge(s.ID())
 		return err
 	}
-	go d.deliverInitialPrompt(s, prompt)
+	d.prompting.during(s, func() { d.deliverInitialPrompt(s, prompt) })
 	return nil
 }
 
@@ -617,7 +621,43 @@ const (
 	initialPromptQuiet      = 1500 * time.Millisecond
 	initialPromptShellQuiet = 400 * time.Millisecond
 	initialPromptTimeout    = 2 * time.Minute
+	initialPromptBegins     = 10 * time.Second // for the agent to begin a turn with a prompt typed
+	initialPromptTaken      = 2 * time.Second  // for the agent to show that it is on a prompt typed
 )
+
+// prompting are the sessions with a prompt to be typed once their agent is
+// ready for it, or just typed: no conversation has it yet.
+type prompting struct {
+	mu       sync.Mutex
+	sessions map[*session.Session]int
+}
+
+// during runs deliver, which types a prompt to s, on its own, with s among them
+// until initialPromptTaken after.
+func (p *prompting) during(s *session.Session, deliver func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sessions == nil {
+		p.sessions = map[*session.Session]int{}
+	}
+	p.sessions[s]++
+	go func() {
+		deliver()
+		time.AfterFunc(initialPromptTaken, func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.sessions[s]--; p.sessions[s] == 0 {
+				delete(p.sessions, s)
+			}
+		})
+	}()
+}
+
+func (p *prompting) has(s *session.Session) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sessions[s] > 0
+}
 
 func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 	var ctxDone <-chan struct{}
@@ -630,9 +670,7 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 	defer tick.Stop()
 	for {
 		if d.initialPromptReady(s, time.Now()) {
-			if err := s.Send(prompt, []byte{'\r'}); err != nil {
-				d.log.Warn("initial prompt: not typed", "session", s.ID(), "err", err)
-			}
+			d.typePrompt(s, prompt)
 			return
 		}
 		select {
@@ -646,6 +684,44 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 		case <-tick.C:
 		}
 	}
+}
+
+// typePrompt types prompt to s and logs whether a turn began with it, once one
+// has, as its agent's hooks say. It is never typed again: the agent may have it
+// still.
+func (d *Daemon) typePrompt(s *session.Session, prompt string) {
+	typed := time.Now()
+	if err := s.Send(prompt, []byte{'\r'}); err != nil {
+		d.log.Warn("first prompt: not typed", "session", s.ID(), "err", err)
+		return
+	}
+	d.log.Info("first prompt: typed", "session", s.ID())
+	if agentreg.Caps(s.Agent())&protocol.CapHooks == 0 {
+		return
+	}
+	var ctxDone <-chan struct{}
+	if d.ctx != nil {
+		ctxDone = d.ctx.Done()
+	}
+	tick := time.NewTicker(initialPromptPoll)
+	defer tick.Stop()
+	for idle := typed; time.Since(idle) < initialPromptBegins; {
+		if d.turns.beganWith(s.ID(), typed.UnixNano(), prompt) {
+			d.log.Info("first prompt: a turn began with it", "session", s.ID())
+			return
+		}
+		select {
+		case <-s.Done():
+			return
+		case <-ctxDone:
+			return
+		case <-tick.C:
+		}
+		if st := s.Info().GetStatus(); protocol.AtWork(st) || st == protocol.AgentWaiting {
+			idle = time.Now() // on another, which the agent takes it after
+		}
+	}
+	d.log.Warn("first prompt: typed, but no turn began with it", "session", s.ID())
 }
 
 func (d *Daemon) initialPromptReady(s *session.Session, now time.Time) bool {

@@ -381,10 +381,10 @@ func TestOnlyAFinishedRowIsDone(t *testing.T) {
 	}{
 		"part way":         {protocol.AgentWorking, 1, false, nil, rowShare{Of: 0.25}},
 		"wrapping up":      {protocol.AgentWorking, 4, false, nil, rowShare{Of: 1}},
-		"finished":         {protocol.AgentDone, 4, false, nil, rowShare{Of: 1, Done: true}},
+		"finished":         {protocol.AgentDone, 4, false, nil, rowShare{Of: 1, Stage: rowDone}},
 		"waiting":          {protocol.AgentWaiting, 4, false, nil, rowShare{Of: 1}},
-		"in a team":        {protocol.AgentDone, 1, true, nil, rowShare{Of: 1, Done: true}},
-		"tells no status":  {"", 4, false, nil, rowShare{Of: 1, Done: true}},
+		"in a team":        {protocol.AgentDone, 1, true, nil, rowShare{Of: 1, Stage: rowDone}},
+		"tells no status":  {"", 4, false, nil, rowShare{Of: 1, Stage: rowDone}},
 		"failed":           {protocol.AgentError, 4, false, nil, rowShare{Of: 1}},
 		"signed out":       {protocol.AgentDone, 4, false, &protocol.AuthError{}, rowShare{Of: 1}},
 		"team signed out":  {protocol.AgentDone, 1, true, &protocol.AuthError{}, rowShare{Of: 1}},
@@ -429,8 +429,137 @@ func TestADoneRowAgreesWithItsDot(t *testing.T) {
 			next := []*protocol.SessionInfo{c.s}
 			m.noteStatus(next)
 			signal.Set(m.sessions.Sessions, next)
-			if got := rowShareOf(m, c.s.Id, keepDone); got.Done != c.done[i] {
+			if got := rowShareOf(m, c.s.Id, keepDone); (got.Stage == rowDone) != c.done[i] {
 				t.Errorf("%s, keepDone %v: %+v beside dot %v, want done %v", name, keepDone, got, m.dotOf(c.s), c.done[i])
+			}
+		}
+	}
+}
+
+// The row of an agent whose work is merged says so, looked at or not, until
+// the agent is at work again; one pull request left open holds it back.
+func TestARowWithItsWorkMergedCanGo(t *testing.T) {
+	prs := func(states ...string) *protocol.AgentWork {
+		w := &protocol.AgentWork{}
+		for _, state := range states {
+			w.PullRequests = append(w.PullRequests, &protocol.AgentPullRequest{State: state})
+		}
+		return w
+	}
+	waved := func(w *protocol.AgentWork) *protocol.AgentWork { w.CanClose = true; return w }
+	for name, c := range map[string]struct {
+		state, status string
+		work          *protocol.AgentWork
+		want          rowShare
+	}{
+		"merged":              {protocol.StateRunning, protocol.AgentIdle, prs("merged"), rowShare{Of: 1, Stage: rowMerged}},
+		"closed":              {protocol.StateRunning, protocol.AgentIdle, prs("closed"), rowShare{Of: 1, Stage: rowMerged}},
+		"stopped":             {protocol.StateStopped, "", prs("merged"), rowShare{Of: 1, Stage: rowMerged}},
+		"one open":            {protocol.StateRunning, protocol.AgentIdle, prs("merged", "open"), rowShare{}},
+		"not read yet":        {protocol.StateRunning, protocol.AgentIdle, prs(""), rowShare{}},
+		"open, said to close": {protocol.StateRunning, protocol.AgentIdle, waved(prs("open")), rowShare{}},
+		"said to close":       {protocol.StateRunning, protocol.AgentIdle, waved(prs()), rowShare{Of: 1, Stage: rowMerged}},
+		"at work again":       {protocol.StateRunning, protocol.AgentWorking, prs("merged"), rowShare{}},
+		"waits on the user":   {protocol.StateRunning, protocol.AgentWaiting, prs("merged"), rowShare{}},
+		"told nothing":        {protocol.StateRunning, protocol.AgentIdle, nil, rowShare{}},
+	} {
+		m := newShortcutsTestModel(t)
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "ant000000", NodeId: "n1", Agent: "claude", State: c.state, Status: c.status, AgentWork: c.work}})
+		if got := rowShareOf(m, "ant000000", false); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// What is deleted with a session, or stops with it, keeps it from going too.
+func TestARowWaitsForWhatGoesWithIt(t *testing.T) {
+	merged := &protocol.AgentWork{PullRequests: []*protocol.AgentPullRequest{{State: "merged"}}}
+	open := &protocol.AgentWork{PullRequests: []*protocol.AgentPullRequest{{State: "open"}}}
+	child := func(state, status string, work *protocol.AgentWork) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: "child", NodeId: "n1", ParentSessionId: "parent", State: state, Status: status, AgentWork: work}
+	}
+	elsewhere := child(protocol.StateRunning, protocol.AgentWorking, nil)
+	elsewhere.NodeId, elsewhere.ParentNodeId = "n2", "n1"
+	another := child(protocol.StateRunning, protocol.AgentWorking, nil)
+	another.ParentSessionId = ""
+	partWay := child(protocol.StateRunning, protocol.AgentDone, nil)
+	partWay.JobProgress = &protocol.JobProgress{Done: 1, Total: 3}
+	signedOut := child(protocol.StateRunning, protocol.AgentDone, merged)
+	signedOut.AuthError = &protocol.AuthError{Summary: "signed out"}
+	for name, c := range map[string]struct {
+		state string
+		tasks []*protocol.BackgroundTask
+		other *protocol.SessionInfo
+		want  bool
+	}{
+		"nothing":                         {protocol.StateRunning, nil, nil, true},
+		"a command that ended":            {protocol.StateRunning, []*protocol.BackgroundTask{{}}, nil, true},
+		"a command that runs":             {protocol.StateRunning, []*protocol.BackgroundTask{{Running: true}}, nil, false},
+		"an agent at rest":                {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, nil), true},
+		"an agent at work":                {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentWorking, nil), false},
+		"an agent at work, once stopped":  {protocol.StateStopped, nil, child(protocol.StateRunning, protocol.AgentWorking, nil), false},
+		"an agent at work elsewhere":      {protocol.StateRunning, nil, elsewhere, false},
+		"an agent that waits on the user": {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentWaiting, nil), false},
+		"an agent with work open":         {protocol.StateRunning, nil, child(protocol.StateStopped, "", open), false},
+		"an agent with its work merged":   {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, merged), true},
+		"an agent with steps left":        {protocol.StateRunning, nil, partWay, false},
+		"an agent that failed":            {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentError, nil), false},
+		"an agent that failed, merged":    {protocol.StateRunning, nil, child(protocol.StateStopped, protocol.AgentError, merged), false},
+		"an agent signed out":             {protocol.StateRunning, nil, signedOut, false},
+		"an agent that can close":         {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, &protocol.AgentWork{CanClose: true}), true},
+		"an agent that told of more":      {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, &protocol.AgentWork{}), false},
+		"an agent it did not start":       {protocol.StateRunning, nil, another, true},
+	} {
+		m := newShortcutsTestModel(t)
+		list := []*protocol.SessionInfo{{Id: "parent", NodeId: "n1", State: c.state, Tasks: c.tasks, AgentWork: merged}}
+		if c.other != nil {
+			list = append(list, c.other)
+		}
+		signal.Set(m.sessions.Sessions, list)
+		if got := rowShareOf(m, "parent", false).Stage == rowMerged; got != c.want {
+			t.Errorf("%s: can go: %v, want %v", name, got, c.want)
+		}
+		if c.other == nil || c.other.ParentSessionId == "" {
+			continue
+		}
+		// As much holds for one that an agent at rest started in turn.
+		between := child(protocol.StateRunning, protocol.AgentDone, nil)
+		between.Id = "between"
+		c.other.ParentSessionId, c.other.ParentNodeId = between.Id, between.NodeId
+		signal.Set(m.sessions.Sessions, append(list, between))
+		if got := rowShareOf(m, "parent", false).Stage == rowMerged; got != c.want {
+			t.Errorf("%s, started by another: can go: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A row says that its job is finished, or that its session can be deleted,
+// only when its dot is at rest.
+func TestARowThatIsNotAtRestIsNotDone(t *testing.T) {
+	for name, edit := range map[string]func(*protocol.SessionInfo){
+		"failed":             func(s *protocol.SessionInfo) { s.Status = protocol.AgentError },
+		"failed and stopped": func(s *protocol.SessionInfo) { s.State, s.Status = protocol.StateStopped, protocol.AgentError },
+		"signed out and stopped": func(s *protocol.SessionInfo) {
+			s.State, s.Status, s.AuthError = protocol.StateStopped, "", &protocol.AuthError{Summary: "signed out"}
+		},
+		"signed out": func(s *protocol.SessionInfo) {
+			s.Status, s.AuthError = protocol.AgentDone, &protocol.AuthError{Summary: "signed out"}
+		},
+		"busy, tells no status":  func(s *protocol.SessionInfo) { s.Status, s.Busy = "", true },
+		"busy, said it was idle": func(s *protocol.SessionInfo) { s.Status, s.Busy = protocol.AgentIdle, true },
+	} {
+		for _, work := range []*protocol.AgentWork{nil, {CanClose: true}, {PullRequests: []*protocol.AgentPullRequest{{State: protocol.PullRequestMerged}}}} {
+			for _, keepDone := range []bool{false, true} {
+				m := newShortcutsTestModel(t)
+				s := &protocol.SessionInfo{Id: "ant000000", NodeId: "n1", Agent: "claude", State: protocol.StateRunning, StateSeq: 2, AttentionSeq: 2, AgentWork: work,
+					JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(m.sessions.peekMinute())}}
+				edit(s)
+				next := []*protocol.SessionInfo{s}
+				m.noteStatus(next)
+				signal.Set(m.sessions.Sessions, next)
+				if got := rowShareOf(m, s.Id, keepDone); got.Stage != rowAtWork {
+					t.Errorf("%s, work %v, keepDone %v: %+v", name, work, keepDone, got)
+				}
 			}
 		}
 	}
@@ -459,6 +588,9 @@ func TestTheDoneColourFollowsTheFill(t *testing.T) {
 		if got := done(c.fill, c.done); got != c.want {
 			t.Errorf("fill %q, done %q: %v, want %v", c.fill, c.done, got, c.want)
 		}
+	}
+	if got := rowMergedColor("#6aa7ff", "#a993ff", ""); got != skin.Hex(0xa993ff) {
+		t.Errorf("a merged row with no colour of its own is in %v, want the done one", got)
 	}
 }
 

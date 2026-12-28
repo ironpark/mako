@@ -359,7 +359,54 @@ func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream
 	return fmt.Errorf("unknown session %q", req.GetSessionId())
 }
 
-func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
+// holdMessages keeps the messages of other agents from s until it is on its way
+// to where it moves, or release says that it does not move after all. One being
+// delivered goes through first, as it may begin a turn.
+func (d *Daemon) holdMessages(s *session.Session) (release func()) {
+	peer := d.projectAgents.peer(s.ID())
+	if peer == nil {
+		return func() {}
+	}
+	hold := func(until time.Time) {
+		peer.delivery.mu.Lock()
+		defer peer.delivery.mu.Unlock()
+		peer.delivery.held = until
+	}
+	hold(time.Now().Add(deliveryMove))
+	return func() { hold(time.Time{}) }
+}
+
+// checkStop is why turn of s may not be stopped now for a move: the user is
+// asked something in it, it is over, or its log lacks something.
+func (d *Daemon) checkStop(ctx context.Context, s *session.Session, turn uint64) error {
+	if err := d.checkLogged(ctx, s, true); err != nil {
+		return err
+	}
+	info := s.Info()
+	if tasked(s) && info.GetLastMessage() == nil {
+		return errTaskUnfound
+	}
+	if info.GetStatus() == protocol.AgentWaiting || info.GetApproval() != nil || info.GetDialog() != nil {
+		return &protocol.CodedError{Code: protocol.CodeConflict, Message: "the agent waits for the user"}
+	}
+	if on := s.Turn(); on == 0 || on != turn {
+		return &protocol.CodedError{Code: protocol.CodeConflict, Message: "the agent is not on that turn any more"}
+	}
+	return nil
+}
+
+func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) (err error) {
+	if r.GetIfLogged() {
+		release := d.holdMessages(s)
+		defer func() {
+			if err != nil && !protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
+				release()
+			}
+		}()
+		if err := d.checkStop(ctx, s, r.GetTurn()); err != nil {
+			return err
+		}
+	}
 	text := r.GetText()
 	keys := r.GetKeys()
 	keyNames := r.GetKeyNames()

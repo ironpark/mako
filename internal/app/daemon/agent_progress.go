@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,10 @@ type reportProgressArgs struct {
 	Done  int `json:"done" jsonschema:"Steps finished so far, 0 when starting. Never more than total."`
 	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000. Use 100 to give done as a percentage."`
 	// MinutesLeft is 0 when the agent gives no estimate.
-	MinutesLeft float64 `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
+	MinutesLeft      float64  `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
+	PullRequests     []string `json:"pull_requests,omitempty" jsonschema:"Addresses of the GitHub pull requests you opened or took over for this work, as https://github.com/owner/repo/pull/1. Mako keeps them and follows whether they are merged, so once for each job that works on it is enough."`
+	DropPullRequests []string `json:"drop_pull_requests,omitempty" jsonschema:"Addresses you gave in pull_requests by mistake, as with a mistyped name, or that are no longer of your work. Mako stops following them."`
+	CanClose         bool     `json:"can_close,omitempty" jsonschema:"With done equal to total only: true when the user can delete this session, as nothing is unsaved, unpushed or waiting for an answer. Leave it out while a pull request of yours is open: mako tells by itself once it is merged."`
 }
 
 // UnmarshalJSON requires explicit non-null integer done and total fields so
@@ -32,7 +36,10 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 		Done  *int `json:"done"`
 		Total *int `json:"total"`
 		// Without an estimate, omitted or null, the pace tells.
-		MinutesLeft float64 `json:"minutes_left"`
+		MinutesLeft      float64  `json:"minutes_left"`
+		PullRequests     []string `json:"pull_requests"`
+		DropPullRequests []string `json:"drop_pull_requests"`
+		CanClose         bool     `json:"can_close"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -45,7 +52,7 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 	if raw.Total == nil {
 		return errors.New("total is required")
 	}
-	a.Done, a.Total, a.MinutesLeft = *raw.Done, *raw.Total, raw.MinutesLeft
+	*a = reportProgressArgs{Done: *raw.Done, Total: *raw.Total, MinutesLeft: raw.MinutesLeft, PullRequests: raw.PullRequests, DropPullRequests: raw.DropPullRequests, CanClose: raw.CanClose}
 	return nil
 }
 
@@ -69,6 +76,17 @@ func (d *Daemon) reportAgentProgress(peer *agentPeer, in reportProgressArgs) (re
 	if !(in.MinutesLeft >= 0 && in.MinutesLeft <= maxProgressMinutes) {
 		return reportProgressResult{}, fmt.Errorf("minutes_left must be 0 to %d", maxProgressMinutes)
 	}
-	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now())
+	var early error
+	if in.CanClose && in.Done < in.Total {
+		in.CanClose, early = false, errors.New("the progress is kept, but not can_close: it is for a finished job, with done equal to total")
+	}
+	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now(),
+		func(conversation string) { err = d.noteAgentWork(s.ID(), conversation, in) })
+	if err != nil {
+		err = fmt.Errorf("the progress is kept, but not pull_requests and can_close: %w", err)
+	}
+	if err = cmp.Or(err, early); err != nil {
+		return reportProgressResult{}, err
+	}
 	return reportProgressResult{Done: in.Done, Total: in.Total}, nil
 }

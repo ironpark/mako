@@ -31,6 +31,14 @@ type LogStatus interface {
 	StatusEvent(line []byte) (protocol.AgentStatus, time.Time)
 }
 
+// LogQueue is a driver whose log records the messages its agent queues while
+// it is on a turn, before it comes to them.
+type LogQueue interface {
+	// QueuedPrompt is the message a line of the log says was queued, "" for
+	// a line that says none.
+	QueuedPrompt(line []byte) (text string, at time.Time)
+}
+
 // LogAuthEvent describes a provider authentication failure or recovery
 // observed on a single line of an agent's native conversation log.
 type LogAuthEvent struct {

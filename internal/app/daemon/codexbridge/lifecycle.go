@@ -757,6 +757,7 @@ func (m *Manager) PrepareWithCore(
 
 		bridge.mu.Lock()
 		bridge.tid = threadID
+		bridge.holdQueueLocked()
 		bridge.pendingPath = threadPath
 		bridge.subscribed = true
 		bridge.applyBootSnapshotLocked(snap)
@@ -1102,6 +1103,7 @@ func (m *Manager) Reattach(
 
 	bridge.mu.Lock()
 	bridge.tid = threadID
+	bridge.holdQueueLocked()
 	bridge.pendingPath = threadPath
 	bridge.subscribed = subscribed
 	bridge.applyBootSnapshotLocked(snap)
@@ -1627,6 +1629,7 @@ func (m *Manager) ForceRestart(s *session.Session, b *Bridge) (bool, error) {
 		b.modeDirty = false
 		if outcome.ResumedThread && outcome.ThreadID != "" {
 			b.tid = outcome.ThreadID
+			b.holdQueueLocked()
 			b.subscribed = true
 			if outcome.ThreadPath != "" {
 				b.pendingPath = outcome.ThreadPath

@@ -217,10 +217,45 @@ message SessionInfo {
   // current job; unset when it told of none, or once the session has ended
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
+  // agent_work is what became of the agent's work, which tells whether the
+  // session can be deleted; unset until its agent told of any, and with nothing
+  // in it when it has since not said that all is done. Kept with the saved
+  // session (revision 109).
+  AgentWork agent_work = 53;
   // joined says that the user put the session in the team of
   // parent_session_id, which did not spawn it: it is not deleted with its
-  // lead, as one spawned is (revision 107).
+  // lead, as one spawned is (revision 110).
   bool joined = 54;
+  // unlogged says that the agent was told something its log does not have
+  // yet, and which it would lose, stopped now (revision 108).
+  bool unlogged = 55;
+  // turn names the turn the agent itself is on, 0 for none: one that has ended
+  // its own is on none, though the status says that its subagents still work
+  // (revision 108).
+  uint64 turn = 56;
+}
+
+// AgentWork is what became of an agent's work (revision 109).
+message AgentWork {
+  // pull_requests are those the agent said it opened or took over.
+  repeated AgentPullRequest pull_requests = 1;
+  // can_close says that the agent has nothing left that is unsaved or waits
+  // for the user.
+  bool can_close = 2;
+  // unfinished says that the agent's last report had steps left or was not
+  // taken, or, with pull requests, that a turn since has not ended, as one cut
+  // short by a crash.
+  // Unlike job_progress it is kept once the session has ended.
+  bool unfinished = 3;
+}
+
+// AgentPullRequest is a pull request of an agent's work (revision 109).
+message AgentPullRequest {
+  // url is the pull request's address.
+  string url = 1;
+  // state is what its forge last said, open, merged or closed, "" before it
+  // was read.
+  string state = 2;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).
@@ -521,7 +556,7 @@ message RenameSession {
 // left are each told in a message. It is the user's to ask, from a front-end: no agent's
 // or plugin's tool does, and one through AHP is refused. So is a session in
 // its own team, at any depth, and a lead in a stricter sandbox than the
-// session's. The reply is its SessionInfo (revision 107).
+// session's. The reply is its SessionInfo (revision 110).
 message SetSessionParent {
   string node_id = 1;
   string session_id = 2;
@@ -629,6 +664,14 @@ message Send {
   // "toggle_transcript", "background_tasks", "artifact_review") resolved
   // against the session's active keymap and terminal keyboard modes (revision 88).
   string tui_action = 8;
+  // if_logged sends nothing, and fails as busy, unless the agent's log has
+  // the conversation with all the agent was told: to stop a session that is to
+  // go on elsewhere from that log (revision 108).
+  bool if_logged = 9;
+  // turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+  // agent is not on that one any more, nothing is sent, and it fails as a
+  // conflict (revision 108).
+  uint64 turn = 10;
 }
 
 // CaptureSession dumps a session's terminal screen and scrollback in plain

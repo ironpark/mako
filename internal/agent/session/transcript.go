@@ -45,6 +45,10 @@ func (s *Session) SetConversation(id, path string) {
 		s.held, s.question = heldTurn{}, openQuestion{}
 		s.childHooks, s.childLogs = nil, nil
 		s.lastMessage = time.Time{}
+		if prev != "" { // else the one its turns so far were in
+			s.given = nil
+			s.convTurns = s.pub.turns
+		}
 		// Only clear on a switch between two bound conversations (e.g. /clear,
 		// /resume, or thread switch). Initial binding from "" -> id must not
 		// wipe an auth error reported on the session's first turn before the
@@ -67,6 +71,9 @@ func (s *Session) SetConversation(id, path string) {
 		if prev != "" && s.jobProgress != nil {
 			s.jobProgress = nil
 			changed = true
+		}
+		if prev != "" {
+			s.workLocked(WorkMoved)
 		}
 		if changed && s.state != protocol.StateExited {
 			s.changedLocked()

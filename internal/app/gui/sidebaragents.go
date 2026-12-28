@@ -921,7 +921,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 		}
 	}
 	printed := ggui.Map(m.sessions.Printed, func(p map[string]time.Time) time.Time { return p[id] })
-	head = append(head, moveMark(m, id), ggui.Reactive(func() ggui.Widget {
+	head = append(head, ggui.Reactive(func() ggui.Widget {
 		m.sessions.minute()
 		if left := jobLeftText(m, id); left != nil {
 			return left

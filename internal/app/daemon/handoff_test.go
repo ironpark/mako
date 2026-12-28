@@ -848,6 +848,9 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 				"id":     id,
 				"result": map[string]any{"queuedSubmission": map[string]any{"id": "q-handoff"}},
 			})
+			reply(map[string]any{"method": "item/started", "params": map[string]any{"threadId": p.ThreadID, "turnId": "t", "item": map[string]any{
+				"type": "userMessage", "id": "m", "clientId": p.ClientUserMessageID, "content": p.Input,
+			}}})
 		}
 	})
 
@@ -876,7 +879,7 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 	exited := make(chan struct{})
 	b := codexbridge.NewBridge(t.Context(), s.ID(), wsClient, nil, exited, nil)
 	t.Cleanup(b.Close)
-	d.codexMgr().Register(s.ID(), b)
+	d.codexMgr().Attach(s, b)
 
 	handoffPrompt := "# Handoff Context\nLarge handoff prompt delivered via Codex app-server."
 	done := make(chan struct{})

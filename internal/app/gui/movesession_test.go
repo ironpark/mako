@@ -538,8 +538,8 @@ func TestMoveDroppedOnItsOwnGroupStays(t *testing.T) {
 		m.moveSession(bee.GetId(), sessionGroup{Key: dirKey("local", "/w/dest"), NodeID: "local", Project: "/w/dest"})
 		p.Frame()
 		to := sidebarRowAt(t, p, "ant")
-		if y := sidebarRowAt(t, p, "bee").Y; onHeading { // over the upper of the two
-			to.Y = min(to.Y, y) - 30
+		if onHeading { // ant is alone in it while bee waits
+			to.Y -= 30
 		} else {
 			to.Y += 20
 		}
@@ -720,6 +720,259 @@ func TestMoveEdgeCases(t *testing.T) {
 		})
 		if got := m.peekLayoutForKey(keyA).group(ref.GroupID); got == nil || got.Active != "ant" {
 			t.Fatalf("detached pane lost ant after project move: %+v", got)
+		}
+	})
+}
+
+// A session at work is listed where it goes as soon as it is dropped there,
+// and stays listed there while the daemon refuses it, but its folder and tabs
+// are the old ones until it has moved.
+func TestMoveAtWorkShowsAtOnce(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	bee := idleIn("bee", "/w/from")
+	bee.Status = protocol.AgentWorking
+	m, p, asked, answers := moveRig(t, bee, idleIn("ant", "/w/from"), idleIn("cat", "/w/dest"))
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "one", Projects: []string{from}}, {ID: "two", Projects: []string{dest}}}})
+	m.setSpace(1)
+	m.selectSession("bee")
+	was := signal.Peek(m.Spaces).Spaces
+	in := func(space int) string {
+		for _, g := range m.spaceSections(newSidebarState(m), space) {
+			if s, ok := sessionIn(g.Sessions, "bee"); ok {
+				return s.GetProject()
+			}
+		}
+		return ""
+	}
+	m.setSpace(2)
+	m.moveSession("bee", sessionGroup{Key: dest, NodeID: "local", Project: "/w/dest"})
+	check := func(when string) {
+		t.Helper()
+		if in(1) != "" || in(2) != "/w/dest" {
+			t.Fatalf("%s it is listed in %q and %q", when, in(1), in(2))
+		}
+		if s, _ := m.session("bee"); s.GetProject() != "/w/from" || !reflect.DeepEqual(signal.Peek(m.Spaces).Spaces, was) {
+			t.Fatalf("%s it is in %q already, with spaces %+v", when, s.GetProject(), signal.Peek(m.Spaces).Spaces)
+		}
+		if mv := m.moveOf("bee").ahead(); mv == nil || mv.dir != "/w/dest" {
+			t.Fatalf("%s it is not marked as waiting: %+v", when, mv)
+		}
+	}
+	check("at work")
+	if len(asked) != 0 {
+		t.Fatal("moved while at work")
+	}
+
+	// Its tab opens with its new project picked, which stays picked.
+	m.setScope(scopeKey{Section: dest})
+	m.selectSession("bee")
+	if got := m.scopeIn(2); got.Section != dest {
+		t.Fatalf("picked, the sidebar goes to %+v", got)
+	}
+
+	now := time.Now().Add(time.Hour)
+	m.editSession("bee", func(s *protocol.SessionInfo) { s.Status = protocol.AgentIdle })
+	m.checkMoves(now)
+	m.checkMoves(now.Add(moveSettle))
+	probeUntil(t, p, "the request", func() bool { return len(asked) == 1 })
+	answers <- errMoveBusy
+	probeUntil(t, p, "the refusal", func() bool { return m.moveOf("bee").state == moveWaiting })
+	check("refused")
+
+	// Dropped on where it is listed, it still goes there; dropped back, not.
+	shown := sessionGroup{Key: dest, NodeID: "local", Project: "/w/dest", Sessions: []*protocol.SessionInfo{bee}}
+	m.moveSession("bee", shown)
+	check("dropped on its new group")
+	m.setSpace(1)
+	m.moveSession("bee", sessionGroup{Key: from, NodeID: "local", Project: "/w/from"})
+	if m.moveOf("bee") != nil || in(1) != "/w/from" || in(2) != "" || !reflect.DeepEqual(signal.Peek(m.Spaces).Spaces, was) {
+		t.Fatalf("dropped back it is listed in %q and %q, with %+v left", in(1), in(2), m.moveOf("bee"))
+	}
+}
+
+// Picking the project a session waits to leave does not bring up that session,
+// which would take the sidebar to where it goes.
+func TestScopeLeavesOutSessionsMovingAway(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	bee := idleIn("bee", "/w/from")
+	bee.Status = protocol.AgentWorking
+	m, _, _, _ := moveRig(t, bee, idleIn("ant", "/w/from"), idleIn("cat", "/w/dest"))
+	m.moveSession("bee", sessionGroup{Key: dest, NodeID: "local", Project: "/w/dest"})
+	for _, tt := range []struct{ section, tab string }{{from, "ant"}, {dest, "cat"}} {
+		m.setScope(scopeKey{Section: tt.section})
+		if got := m.layout.peekActiveTab(); got != tt.tab || m.scopeIn(m.spacesNow().Space).Section != tt.section {
+			t.Fatalf("picking %s shows %q with %+v picked", tt.section, got, m.scopeIn(m.spacesNow().Space))
+		}
+	}
+}
+
+// Move now stops the turn a session is on, moves it once that has ended, and
+// has it carry on there. It is not offered where stopping the turn would not
+// be enough, and one on a turn of its own again was not stopped for the move.
+func TestMoveNow(t *testing.T) {
+	useEnglish(t)
+	dest := sessionGroup{Key: dirKey("local", "/w/dest"), NodeID: "local", Project: "/w/dest"}
+	for _, tt := range []struct {
+		name          string
+		again, refuse bool
+		note          bool
+	}{
+		{name: "carries on", note: true},
+		{name: "refused at first", refuse: true, note: true},
+		{name: "asked something else since", again: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stops := make(chan *protocol.Send, 4)
+			asked := make(chan *protocol.SwitchSessionAgent, 4)
+			refuse := tt.refuse
+			m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+				switch env.Type() {
+				case protocol.TypeSend:
+					req, _ := protocol.Body[*protocol.Send](env)
+					stops <- req
+					return s.Send(protocol.TypeSessionInfo, env.GetId(), idleIn(req.GetSessionId(), "/w/from")) == nil
+				case protocol.TypeSwitchSessionAgent:
+					req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+					defer func() { asked <- req }()
+					if refuse {
+						refuse = false
+						return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "busy", Code: protocol.CodeBusy}) == nil
+					}
+					return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+						Session: idleIn(req.GetSessionId(), req.GetProject()),
+					}) == nil
+				}
+				return false
+			})
+			bee, sub := idleIn("bee", "/w/from"), idleIn("sub", "/w/from")
+			bee.Status, sub.Status = protocol.AgentWorking, protocol.AgentWorking
+			bee.Turn = 1
+			sub.ParentSessionId = "bee"
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{bee, sub})
+			signal.Set(m.sessions.Logged, map[string]bool{"bee": true})
+			p := newShortcutsProbe(t, m)
+			m.post = p.Post
+			t.Cleanup(func() { m.post = nil })
+			probeUntil(t, p, "the daemon", m.link.isLinked)
+			status := func(id string, st protocol.AgentStatus) {
+				m.editSession(id, func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
+			}
+
+			if m.canMoveNow("bee") {
+				t.Fatal("offered without a move")
+			}
+			m.moveSession("bee", dest)
+			if m.canMoveNow("bee") {
+				t.Fatal("offered though an agent it started is at work too")
+			}
+			m.moveNow(m.moveOf("bee"))
+			status("sub", protocol.AgentIdle)
+			status("bee", protocol.AgentWaiting)
+			if m.canMoveNow("bee") {
+				t.Fatal("offered though it waits for the user")
+			}
+			status("bee", protocol.AgentWorking)
+			if !m.canMoveNow("bee") || len(stops) != 0 {
+				t.Fatalf("offered %v, stopped %d times", m.canMoveNow("bee"), len(stops))
+			}
+			m.moveSession("bee", dest) // again, for its notice
+			p.Frame()
+			button, ok := p.FindRole(ggui.RoleButton, "Move now")
+			if !ok {
+				t.Fatalf("no button:\n%s", p.Semantics().String())
+			}
+			p.Click(button.Rect.Origin.Add(ggui.Pt(button.Rect.Size.W/2, button.Rect.Size.H/2)))
+			probeUntil(t, p, "the turn stopped", func() bool { return len(stops) == 1 })
+			if req := <-stops; req.GetSessionId() != "bee" || len(req.GetKeys()) == 0 {
+				t.Fatalf("sent %+v", req)
+			}
+
+			now := time.Now().Add(time.Hour)
+			check := func() { now = now.Add(2 * time.Minute); m.checkMoves(now); p.Frame() }
+			check()
+			if len(asked) != 0 {
+				t.Fatal("moved before the turn ended")
+			}
+			status("bee", protocol.AgentIdle)
+			check()
+			if tt.again {
+				status("bee", protocol.AgentWorking)
+				check()
+				status("bee", protocol.AgentIdle)
+				check()
+			}
+			check()
+			probeUntil(t, p, "the request", func() bool { return len(asked) == 1 })
+			if tt.refuse {
+				probeUntil(t, p, "the refusal", func() bool { return m.moveOf("bee").state == moveWaiting })
+				<-asked
+				check()
+				check()
+				probeUntil(t, p, "the second request", func() bool { return len(asked) == 1 })
+			}
+			req := <-asked
+			if want := pick(tt.note, carryOnNote("/w/from", "/w/dest"), ""); req.GetProject() != "/w/dest" || req.GetNote() != want {
+				t.Fatalf("asked for %q with note %q, want %q", req.GetProject(), req.GetNote(), want)
+			}
+		})
+	}
+}
+
+// Clicked as the agent finishes, Move now stops nothing. Once a turn was
+// stopped, a move that is taken back is not made, and one that fails says that
+// the agent was stopped, as it does not go on by itself.
+func TestMoveNowComesToNothing(t *testing.T) {
+	dest := sessionGroup{Key: dirKey("local", "/w/dest"), NodeID: "local", Project: "/w/dest"}
+	start := func(t *testing.T) (m *model, p *ggui.Probe, asked chan string, answers chan error, status func(protocol.AgentStatus), check func()) {
+		bee := idleIn("bee", "/w/from")
+		bee.Status, bee.Turn = protocol.AgentWorking, 1
+		m, p, asked, answers = moveRig(t, bee)
+		status = func(st protocol.AgentStatus) {
+			m.editSession("bee", func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
+		}
+		now := time.Now().Add(time.Hour)
+		check = func() { now = now.Add(2 * time.Minute); m.checkMoves(now); p.Frame() }
+		m.moveSession("bee", dest)
+		return
+	}
+	t.Run("finished by itself", func(t *testing.T) {
+		m, p, asked, answers, status, check := start(t)
+		status(protocol.AgentIdle)
+		m.moveNow(m.moveOf("bee"))
+		if mv := m.moveOf("bee"); mv.stopping {
+			t.Fatal("stopped an agent that was done")
+		}
+		check()
+		check()
+		answers <- nil
+		probeUntil(t, p, "the move", func() bool { s, _ := m.session("bee"); return s.GetProject() == "/w/dest" })
+		if len(asked) != 1 {
+			t.Fatalf("%d requests", len(asked))
+		}
+	})
+	t.Run("taken back", func(t *testing.T) {
+		m, _, asked, _, status, check := start(t)
+		m.moveOf("bee").stopping = true
+		status(protocol.AgentIdle)
+		check()
+		m.cancelMove("bee")
+		check()
+		check()
+		if m.moveOf("bee") != nil || len(asked) != 0 || shownIn(m, "bee") != "/w/from" {
+			t.Fatalf("%d requests, listed in %q", len(asked), shownIn(m, "bee"))
+		}
+	})
+	t.Run("fails", func(t *testing.T) {
+		m, p, _, answers, status, check := start(t)
+		m.moveOf("bee").stopping = true
+		status(protocol.AgentIdle)
+		check()
+		check()
+		answers <- errors.New("no such folder")
+		probeUntil(t, p, "the failure", func() bool { return m.moveOf("bee") == nil })
+		p.Frame()
+		if got := p.Semantics().String(); !strings.Contains(got, "Its turn was stopped") || shownIn(m, "bee") != "/w/from" {
+			t.Fatalf("listed in %q, saying:\n%s", shownIn(m, "bee"), got)
 		}
 	})
 }

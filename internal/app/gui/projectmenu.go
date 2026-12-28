@@ -92,8 +92,9 @@ func projectMenu(m *model, g sessionGroup, name string) []ui.MenuEntry {
 		items = append(items, ui.MenuItem(T("Ungroup folders"), func(ggui.UI) { m.ungroup(g) }))
 	}
 	// A section with no sessions, in any space, has nothing to bring it
-	// back once it leaves, so its menu can drop it.
-	if len(g.Sessions) == 0 && g.Elsewhere == 0 {
+	// back once it leaves, so its menu can drop it. One that waits to move
+	// out of it still works there.
+	if _, leaving := m.movers([]sessionGroup{g}); len(g.Sessions) == 0 && g.Elsewhere == 0 && !leaving {
 		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) { m.removeSection(g) }))
 	}
 	return append(items, projectSpaceItems(m, g, name)...)
@@ -211,8 +212,30 @@ func (m *model) moveWithUndo(to, name string, sections []string, sessions []*pro
 	if i < 0 {
 		return
 	}
+	type change struct{ was, is folderMove }
+	ahead := map[*folderMove]change{} // where sessions on the move were to go, and now are
+	for _, mv := range signal.Peek(m.sessions.Moves) {
+		if mv = mv.shown(); mv != nil {
+			ahead[mv] = change{was: *mv}
+		}
+	}
 	m.moveTo(to, sections, sessions)
-	undo := m.undoMove(before, sections)
+	for mv, c := range ahead {
+		c.is = *mv
+		ahead[mv] = c
+	}
+	// One put elsewhere since stays there.
+	same := func(a, b *folderMove) bool { return a.space == b.space && a.section == b.section && a.from == b.from }
+	putBack := m.undoMove(before, sections)
+	undo := func() {
+		for mv, c := range ahead {
+			if cur, was := m.moveOf(mv.id), c.was; cur.shown() == mv && same(mv, &c.is) {
+				mv.space, mv.section, mv.owners, mv.from = was.space, was.section, was.owners, was.from
+				m.setMove(cur.id, cur)
+			}
+		}
+		putBack()
+	}
 	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
 }
 

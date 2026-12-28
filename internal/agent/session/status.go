@@ -56,6 +56,22 @@ type published struct {
 	inTurn bool   // at work since the last turn ended
 }
 
+// turnLocked works out whether the agent itself is on a turn, whatever its
+// subagents do, and names one that begins by when. One that waits for the user
+// amid a turn is on that still. It reports whether that changed.
+func (s *Session) turnLocked(now time.Time) bool {
+	own, _ := s.deriveLocked(now, false)
+	switch on := protocol.AtWork(own) || own == protocol.AgentWaiting && s.turn != 0; {
+	case on == (s.turn != 0):
+		return false
+	case on:
+		s.turn = uint64(now.UnixNano())
+	default:
+		s.turn = 0
+	}
+	return true
+}
+
 // timeTick is how often a running session's status is recomputed for
 // what time alone changes.
 const timeTick = time.Second
@@ -110,6 +126,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		s.progTracker.Reset()
 		s.progStatus = nil
 	}
+	turned := s.turnLocked(now)
 	status, at := s.deriveLocked(now, true)
 	approval := s.approval.GetId()
 	authErr := s.authError
@@ -121,6 +138,9 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	p := &s.pub
 	if status == p.status && approval == p.approval && authErrorEqual(authErr, p.authError) && programStatusEqual(progStatus, p.programStatus) {
 		p.at = at // renewed evidence of the same: no change to tell
+		if turned {
+			s.changedLocked()
+		}
 		return
 	}
 	prev, prevApproval, prevAuthErr, prevProg := p.status, p.approval, p.authError, p.programStatus
@@ -138,6 +158,9 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		if j := s.jobProgress; !p.inTurn && j != nil && j.GetDone() >= j.GetTotal() {
 			s.jobProgress = nil
 		}
+		if !p.inTurn && !s.progSuppressAttention { // not one a replay shows again
+			s.workLocked(WorkBegan)
+		}
 		p.inTurn = true
 		if p.seen >= p.attention {
 			s.notice = nil
@@ -145,6 +168,12 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	case status != protocol.AgentWaiting && p.inTurn:
 		p.turns++
 		p.inTurn = false
+	}
+	// Idle is also what is left of a turn that was canceled, or of the
+	// conversation, except where only the screen or the program tells: there
+	// it ends the turn they told of, not one cut short before.
+	if !s.progSuppressAttention && status != prev && (status == protocol.AgentDone || status == protocol.AgentIdle && s.status == "" && s.workBegun) {
+		s.workLocked(WorkEnded)
 	}
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
 	progAttention := !s.progSuppressAttention && !s.hasAgentDriverLocked() && s.isProgramAttentionChangeLocked(progStatus, prevProg, now)

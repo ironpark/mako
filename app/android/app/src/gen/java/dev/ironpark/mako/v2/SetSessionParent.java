@@ -14,7 +14,7 @@ package dev.ironpark.mako.v2;
  * left are each told in a message. It is the user's to ask, from a front-end: no agent's
  * or plugin's tool does, and one through AHP is refused. So is a session in
  * its own team, at any depth, and a lead in a stricter sandbox than the
- * session's. The reply is its SessionInfo (revision 107).
+ * session's. The reply is its SessionInfo (revision 110).
  * </pre>
  *
  * Protobuf type {@code mako.v2.SetSessionParent}
@@ -263,7 +263,7 @@ public  final class SetSessionParent extends
    * left are each told in a message. It is the user's to ask, from a front-end: no agent's
    * or plugin's tool does, and one through AHP is refused. So is a session in
    * its own team, at any depth, and a lead in a stricter sandbox than the
-   * session's. The reply is its SessionInfo (revision 107).
+   * session's. The reply is its SessionInfo (revision 110).
    * </pre>
    *
    * Protobuf type {@code mako.v2.SetSessionParent}

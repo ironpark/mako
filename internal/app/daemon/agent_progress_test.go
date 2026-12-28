@@ -61,7 +61,7 @@ func TestAgentsReportTheirProgress(t *testing.T) {
 		t.Fatalf("progress after done=0 = %v, want 0 of 5", p)
 	}
 	sess.SetConversation("next", "")
-	sess.ReportJobProgress(1, 3, 0, protocol.TimeOf(p.GetAt()))
+	sess.ReportJobProgress(1, 3, 0, protocol.TimeOf(p.GetAt()), nil)
 	sess.SetConversation("another", "")
 	if p := sess.Info().GetJobProgress(); p != nil {
 		t.Fatalf("progress outlived its conversation: %v", p)

@@ -60,6 +60,29 @@ func (q *queued) message() json.RawMessage {
 	return msg
 }
 
+// QueuedPrompt is the message a queue-operation record adds to the queue, as
+// it reads once Claude comes to it. A background task's notice is none.
+func (a *Agent) QueuedPrompt(line []byte) (string, time.Time) {
+	if !bytes.Contains(line, []byte(`"queue-operation"`)) {
+		return "", time.Time{}
+	}
+	var r struct {
+		record
+		Operation string          `json:"operation"`
+		Content   json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(line, &r) != nil || r.Type != "queue-operation" || r.Operation != "enqueue" || r.Sidechain {
+		return "", time.Time{}
+	}
+	taken, _ := json.Marshal(record{Type: "attachment", Attachment: &queued{Type: "queued_command", Prompt: r.Content}})
+	for _, m := range a.NewDecoder().Line(taken) {
+		if m.GetRole() == "user" {
+			return m.GetText(), r.Timestamp
+		}
+	}
+	return "", time.Time{}
+}
+
 // pluginPrompt is the unwrapped prompt Claude Code attaches alongside a
 // plugin-submitted turn whose message text is wrapped in
 // "The <name> plugin sent a message: ...".

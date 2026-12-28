@@ -3525,7 +3525,7 @@ type Envelope_ForgeBranchStatusResult struct {
 }
 
 type Envelope_SetSessionParent struct {
-	// Which agent leads a session's, set by the user (revision 107).
+	// Which agent leads a session's, set by the user (revision 110).
 	SetSessionParent *SetSessionParent `protobuf:"bytes,306,opt,name=set_session_parent,json=setSessionParent,proto3,oneof"`
 }
 

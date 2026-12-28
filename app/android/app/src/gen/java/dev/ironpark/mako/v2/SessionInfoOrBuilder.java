@@ -825,13 +825,61 @@ public interface SessionInfoOrBuilder extends
 
   /**
    * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return Whether the agentWork field is set.
+   */
+  boolean hasAgentWork();
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return The agentWork.
+   */
+  dev.ironpark.mako.v2.AgentWork getAgentWork();
+
+  /**
+   * <pre>
    * joined says that the user put the session in the team of
    * parent_session_id, which did not spawn it: it is not deleted with its
-   * lead, as one spawned is (revision 107).
+   * lead, as one spawned is (revision 110).
    * </pre>
    *
    * <code>bool joined = 54 [json_name = "joined"];</code>
    * @return The joined.
    */
   boolean getJoined();
+
+  /**
+   * <pre>
+   * unlogged says that the agent was told something its log does not have
+   * yet, and which it would lose, stopped now (revision 108).
+   * </pre>
+   *
+   * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
+   * @return The unlogged.
+   */
+  boolean getUnlogged();
+
+  /**
+   * <pre>
+   * turn names the turn the agent itself is on, 0 for none: one that has ended
+   * its own is on none, though the status says that its subagents still work
+   * (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 56 [json_name = "turn"];</code>
+   * @return The turn.
+   */
+  long getTurn();
 }
