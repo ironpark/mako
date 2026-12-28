@@ -696,6 +696,25 @@ func TestTabsFollowTheListsTeams(t *testing.T) {
 	}
 }
 
+// A lead put in the archive leaves the agents it had folded away in the list,
+// and folds them away again once it is taken out.
+func TestAnArchivedLeadHidesNoAgent(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	signal.Set(m.sessions.Sessions, teamSessions())
+	m.foldTeam("ant000000", true)
+	st := newSidebarState(m)
+	for _, c := range []struct {
+		archived bool
+		want     []string
+	}{{false, []string{"ant", "cat"}}, {true, []string{"bee", "cat", "dog"}}, {false, []string{"ant", "cat"}}} {
+		m.setArchived(c.archived, []string{"ant000000"}, nil)
+		l := signal.Untrack(func() agentList { return m.listAgents(st, 0, agentView{Group: agentGroupNone, Sort: agentSortName}) })
+		if got := namesOf(l.rows()); !slices.Equal(got, c.want) {
+			t.Errorf("archived %v: the rows are %v, want %v", c.archived, got, c.want)
+		}
+	}
+}
+
 // An open team hides none, so the color of its chevron follows no session.
 func TestAnOpenTeamsColorFollowsNoSession(t *testing.T) {
 	if got := teamColor(&model{}, nil); got != skin.Muted { // it has no sessions to ask
