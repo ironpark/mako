@@ -8,7 +8,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -278,4 +280,24 @@ func TestMoveNowDoesNotWaitOutARefusal(t *testing.T) {
 		t.Fatal("no note")
 	}
 	r.answers <- nil
+}
+
+// A session set to be sandboxed while it waits cannot move any more, so its
+// turn is not stopped for that.
+func TestMoveNowIsNotOfferedOnceItCannotMove(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	r.m.moveSession("bee", folder("/w/dest"))
+	if !r.m.canMoveNow("bee") {
+		t.Fatal("not offered at first")
+	}
+	if r.m.cfg == nil {
+		r.m.cfg = &config.Config{}
+	}
+	r.m.cfg.Agents = map[string]agentspec.Agent{"claude": {Sandbox: agentspec.SandboxWorkspace}}
+	if s, _ := r.m.session("bee"); r.m.cannotMove(s) == "" {
+		t.Fatal("it can move still")
+	}
+	if r.m.canMoveNow("bee") {
+		t.Fatal("offers to stop its turn")
+	}
 }
