@@ -53,17 +53,6 @@ func shortUnixRunDir(t *testing.T, prefix string) string {
 	return dir
 }
 
-// writeExecutableScript writes an executable POSIX shell script to path.
-func writeExecutableScript(t *testing.T, path, body string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // parityToolRunnerResult captures the output and real side-effect status of
 // running a tool command gated by `mako-core hook` / `helper.RunHook`.
 type parityToolRunnerResult struct {

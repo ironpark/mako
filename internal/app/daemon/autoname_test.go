@@ -30,18 +30,6 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-func isolateAutoNameTestEnv(t *testing.T) {
-	t.Helper()
-	home := t.TempDir()
-	makoHome := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("MAKO_HOME", makoHome)
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-}
-
 func TestAutoNameSessionsOptInDeterministicAndTextModelRefinement(t *testing.T) {
 	isolateAutoNameTestEnv(t)
 

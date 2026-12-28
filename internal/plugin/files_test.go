@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -60,10 +59,8 @@ func project(t *testing.T) (root, outside string) {
 			t.Fatal(err)
 		}
 	}
-	if runtime.GOOS != "windows" {
-		if err := syscall.Mkfifo(filepath.Join(root, "fifo"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := makeFIFO(filepath.Join(root, "fifo")); err != nil {
+		t.Fatal(err)
 	}
 	return root, outside
 }
