@@ -19,6 +19,7 @@ import (
 // Each says how many calls it has made and its latest, and a read of an
 // unchanged session log still follows them while one runs.
 func TestSubagentsAreFollowedInTheirOwnLogs(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "projects", "p")
 	path := filepath.Join(dir, "c.jsonl")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -101,6 +102,7 @@ func TestSubagentsAreFollowedInTheirOwnLogs(t *testing.T) {
 // not there yet, is found on a later read, and one whose meta changes is
 // read again.
 func TestSubagentsStartedLaterAreFound(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "projects", "p")
 	path := filepath.Join(dir, "c.jsonl")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -132,6 +134,7 @@ func TestSubagentsStartedLaterAreFound(t *testing.T) {
 // read of its own does: its messages, the whole conversation's usage and
 // the subagents its calls started, from scans the cache keeps.
 func TestCachedPagesReadAsAReadOfTheirOwn(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "projects", "p")
 	path := filepath.Join(dir, "c.jsonl")
 	var body strings.Builder

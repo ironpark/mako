@@ -91,6 +91,7 @@ func serveZedArchive(t *testing.T, id string, payload []byte) (*httptest.Server,
 }
 
 func TestZedStoreTier1(t *testing.T) {
+	t.Parallel()
 	validArchive := buildTarGz(t, func(tw *tar.Writer) {
 		writeTarReg(t, tw, "extension.toml", zedZigManifest)
 		writeTarReg(t, tw, "languages/zig/config.toml", `name = "Zig"
@@ -290,6 +291,7 @@ func buildPAXNegativeSizeTarGz(t *testing.T) []byte {
 }
 
 func TestZedStoreTier2SecurityB12(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("B12_negative_tar_size_raw_base256", func(t *testing.T) {

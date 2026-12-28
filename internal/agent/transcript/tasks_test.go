@@ -11,6 +11,7 @@ import (
 // A task starts from its call, ends once, and the list keeps those running
 // with the last few that ended.
 func TestBackgroundTasksKeepTheRunningAndTheLatest(t *testing.T) {
+	t.Parallel()
 	var b backgroundTasks
 	at := time.Unix(1000, 0)
 	for i := range keptTasks + 3 {

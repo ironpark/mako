@@ -14,6 +14,7 @@ import (
 )
 
 func TestPluginsInspect(t *testing.T) {
+	t.Parallel()
 	want := &protocol.PluginInspection{
 		Plugin:        &protocol.PluginInfo{Id: "demo", State: protocol.PluginRunning, InstallId: 9007199254740993, AuthEpoch: 2},
 		Mailbox:       &protocol.PluginMailboxStats{QueuedGuaranteed: 2, QueuedOrdered: 1, QueuedMerged: 3, BrokenHandlers: 1},
@@ -70,6 +71,7 @@ func TestPluginsInspect(t *testing.T) {
 }
 
 func TestPluginsLegacyDiagnostic(t *testing.T) {
+	t.Parallel()
 	info := &protocol.PluginInfo{Id: "old", State: "failed", LegacyApi: &protocol.PluginLegacyApi{Got: 1, Want: 2, MigrationHint: "See docs/plugins.md#migrating-from-api-v1-to-api-v2"}}
 	list := &protocol.Plugins{Plugins: []*protocol.PluginInfo{info}}
 	snapshot := &protocol.PluginInspection{Plugin: info, Mailbox: &protocol.PluginMailboxStats{}}

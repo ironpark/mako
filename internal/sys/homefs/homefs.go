@@ -350,7 +350,7 @@ func Write(path string, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := fsutil.Sync(f); err != nil {
 		return err
 	}
 	if err := f.Close(); err != nil {

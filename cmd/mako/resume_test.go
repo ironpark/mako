@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestParseResumeArgs(t *testing.T) {
+	t.Parallel()
 	id, attach, err := parseResumeArgs([]string{"abc123"})
 	if err != nil || id != "abc123" || attach {
 		t.Fatalf("got (%q, %v, %v), want (abc123, false, nil)", id, attach, err)

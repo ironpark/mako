@@ -24,6 +24,7 @@ func (u *useAwareHost) UseWithHost(ctx context.Context, name string, args map[st
 }
 
 func TestDryRunHostNilBase(t *testing.T) {
+	t.Parallel()
 	src := "```js run\n" +
 		"const agents = await mako.agents();\n" +
 		"const st = await mako.git.status();\n" +
@@ -70,6 +71,7 @@ func TestDryRunHostNilBase(t *testing.T) {
 }
 
 func TestDryRunHostDelegatesReadOnlyAndStubsSideEffects(t *testing.T) {
+	t.Parallel()
 	base := &fakeHost{
 		gitStatus: GitStatus{Branch: "main", Clean: true},
 		fsFiles:   map[string]string{"go.mod": "module example"},
@@ -118,6 +120,7 @@ func TestDryRunHostDelegatesReadOnlyAndStubsSideEffects(t *testing.T) {
 }
 
 func TestDryRunHostPropagatesThroughUseHostAware(t *testing.T) {
+	t.Parallel()
 	child, err := Parse("child", []byte("---\nargs:\n  - name: item\n---\nChild:{{item}}:{{await mako.ask('child-q')}}"))
 	if err != nil {
 		t.Fatalf("Parse child: %v", err)
@@ -187,6 +190,7 @@ func (h *blockingReadHost) Status(ctx context.Context, message string) {
 }
 
 func TestDryRunHostDeterministicInvocationOrder(t *testing.T) {
+	t.Parallel()
 	base := &blockingReadHost{
 		fakeHost: &fakeHost{
 			gitStatus:   GitStatus{Branch: "feat/order", Clean: true},
@@ -268,6 +272,7 @@ func TestDryRunHostDeterministicInvocationOrder(t *testing.T) {
 }
 
 func TestDryRunHostUseCycleAndDepthEnforcement(t *testing.T) {
+	t.Parallel()
 	t.Run("indirect cycle a -> b -> a caught via DryRunHost", func(t *testing.T) {
 		a, err := Parse("a", []byte("```js run\nmako.status('run-a');\n```\n{@use b}"))
 		if err != nil {

@@ -48,6 +48,7 @@ func (h *barrierHost) Ask(ctx context.Context, req AskRequest) (AskResult, error
 }
 
 func TestMetaPromptAsyncConcurrentHostCalls(t *testing.T) {
+	t.Parallel()
 	src := "```js\nconst [a, b] = await Promise.all([mako.ask('one'), mako.ask('two')]);\nreturn a + '|' + b;\n```\n"
 	m, err := Parse("parallel", []byte(src))
 	if err != nil {
@@ -161,6 +162,7 @@ func TestMetaPromptCacheDir(t *testing.T) {
 }
 
 func TestMetaPromptPrecompiledProgramConcurrentReuse(t *testing.T) {
+	t.Parallel()
 	src := `---
 args:
   - name: n
@@ -198,6 +200,7 @@ Literal {{.NotJS}} and val={{n * 3}}`
 }
 
 func TestMetaPromptTypeScriptBlocks(t *testing.T) {
+	t.Parallel()
 	t.Run("shared ts run const and async without globalThis", func(t *testing.T) {
 		src := `---
 args:

@@ -7,6 +7,7 @@ import (
 )
 
 func TestEditorKeys(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, in, text string
 		key            key
@@ -35,6 +36,7 @@ func TestEditorKeys(t *testing.T) {
 }
 
 func TestEditorLine(t *testing.T) {
+	t.Parallel()
 	e := editor{text: []rune("abcdef")}
 	if got := e.line(3); got != "def" {
 		t.Errorf("long: %q", got)
@@ -75,6 +77,7 @@ func FuzzEditorSplits(f *testing.F) {
 }
 
 func TestEditorSplitCRLFPaste(t *testing.T) {
+	t.Parallel()
 	var e editor
 	if k, _ := e.feed([]byte(pasteStart + "one\r")); k != keyNone {
 		t.Fatalf("unexpected key %d", k)

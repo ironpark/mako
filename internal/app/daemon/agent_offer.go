@@ -19,7 +19,7 @@ import (
 // neither typed nor offered again. One offer is out at a time, so messages
 // arrive in the order they were sent, and it is on disk before the hook has
 // its reply, so a daemon started anew knows of it.
-const (
+var (
 	// offerBudget is how long a hook may have been served and still be
 	// given messages: the agent stops listening to a slow one.
 	offerBudget = time.Second
@@ -31,9 +31,10 @@ const (
 	// offerUnread is how long it must have been there for messages to count
 	// as uncertain when its log cannot be read.
 	offerUnread = 10 * time.Second
-	// offerHead is how much of an offer's text is kept to know it by.
-	offerHead = 1 << 10
 )
+
+// offerHead is how much of an offer's text is kept to know it by.
+const offerHead = 1 << 10
 
 // messageOffer is the messages of an inbox a hook's reply held.
 type messageOffer struct {

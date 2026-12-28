@@ -15,6 +15,7 @@ import (
 )
 
 func TestResetSoftAndMixedAndRejectsHard(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -99,6 +100,7 @@ func TestResetSoftAndMixedAndRejectsHard(t *testing.T) {
 }
 
 func TestResolveConflictOursAndTheirs(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -196,6 +198,7 @@ func TestResolveConflictOursAndTheirs(t *testing.T) {
 }
 
 func TestForcePushWithLeaseAndDefaultBranchProtection(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -326,6 +329,7 @@ func TestForcePushWithLeaseAndDefaultBranchProtection(t *testing.T) {
 }
 
 func TestStashWithPathsAndShowCommitStashRef(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -437,6 +441,7 @@ func TestStashWithPathsAndShowCommitStashRef(t *testing.T) {
 }
 
 func TestListWorktrees(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -591,6 +596,7 @@ func TestWorktreeListingOnGitWithoutZ(t *testing.T) {
 
 // A branch a tag shares its name with is pushed as itself, not as heads/<b>.
 func TestForcePushBranchSharingATagsName(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := t.Context()
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -649,6 +655,7 @@ func formatWorktreeList(entries []*protocol.GitWorktreeListEntry) []byte {
 }
 
 func TestParseWorktreeListCapsAndMarksMain(t *testing.T) {
+	t.Parallel()
 	var entries []*protocol.GitWorktreeListEntry
 	for i := range MaxWorktreeList + 6 {
 		entries = append(entries, &protocol.GitWorktreeListEntry{Path: "/wt/" + strings.Repeat("x", i+1), Head: "abc1234", Branch: "b"})

@@ -234,6 +234,7 @@ func TestUserStatusLine_NoRegistry(t *testing.T) {
 }
 
 func TestWhatAClipboardToolCopies(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		tool string
 		args []string

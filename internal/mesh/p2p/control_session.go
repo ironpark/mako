@@ -365,6 +365,24 @@ func (s *ctrlSession) close() {
 	})
 }
 
+// leave closes the session of a host about to close once the peer has heard
+// of it, which it shows by closing its own end. A close only queues what tells
+// the peer, and the router that is to send it closes next: lost with it, the
+// peer would take the host to be there until its read deadline.
+func (s *ctrlSession) leave() {
+	defer s.close()
+	c, ok := s.conn.(interface{ CloseWrite() error })
+	if !ok || c.CloseWrite() != nil {
+		return
+	}
+	timer := time.NewTimer(goodbyeTimeout)
+	defer timer.Stop()
+	select {
+	case <-s.closed: // by its reader, at the end of what the peer sends
+	case <-timer.C:
+	}
+}
+
 func (h *Host) runControlSession(sess *ctrlSession) {
 	defer h.sessionWG.Done()
 	if sess.lastTrafficNano.Load() == 0 {

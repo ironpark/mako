@@ -666,7 +666,7 @@ func writeRootFile(root *os.Root, relSlash string, data []byte, perm fs.FileMode
 	if perm != 0o600 {
 		_ = f.Chmod(perm)
 	}
-	if err := f.Sync(); err != nil {
+	if err := fsutil.Sync(f); err != nil {
 		return err
 	}
 	if err := f.Close(); err != nil {

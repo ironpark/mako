@@ -7,6 +7,7 @@ import (
 )
 
 func TestBranchReadsHEAD(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	if b := Branch(root); b != "main" {
 		t.Fatalf("unborn branch %q", b)
@@ -40,6 +41,7 @@ func TestBranchReadsHEAD(t *testing.T) {
 // Repo names one folder for a repository's subfolders and its linked work
 // trees: the main work tree.
 func TestRepoIsTheMainWorkTree(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "-A")
@@ -89,6 +91,7 @@ func TestRepoIsTheMainWorkTree(t *testing.T) {
 // folder its own, so nothing checked by the repository's root, such as its
 // trusted commands, is taken for it.
 func TestRepoTakesOnlyAWorktreeItsRepositoryLists(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "-A")
@@ -141,6 +144,7 @@ func TestRepoTakesOnlyAWorktreeItsRepositoryLists(t *testing.T) {
 
 // A repository is named the same however its remote reaches it.
 func TestTheRemoteNamesTheRepository(t *testing.T) {
+	t.Parallel()
 	for url, want := range map[string]string{
 		"git@github.com:ironpark/ultrasync.git":            "github.com/ironpark/ultrasync",
 		"https://github.com/IronPark/UltraSync":            "github.com/ironpark/ultrasync",
@@ -158,6 +162,7 @@ func TestTheRemoteNamesTheRepository(t *testing.T) {
 }
 
 func TestOwnerOfTheOriginRemote(t *testing.T) {
+	t.Parallel()
 	for url, want := range map[string]string{
 		"git@github.com:ironpark/mako.git":                 "github.com/ironpark",
 		"ssh://git@git.ironpark.dev/ironpark/mako.git":     "git.ironpark.dev/ironpark",

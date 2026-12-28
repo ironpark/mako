@@ -46,6 +46,7 @@ func shortCLISockDir(t *testing.T) string {
 }
 
 func TestParseForwardSpecAllCombinations(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		raw         string
@@ -1194,6 +1195,7 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 }
 
 func TestCLIRound2WildcardSelfLoopBoundsAndDirectSSHHostForward(t *testing.T) {
+	t.Parallel()
 	// 1. wouldSelfLoopOnLocalNode treats 0.0.0.0 and :: wildcard bind addresses as overlapping loopback.
 	for _, raw := range []string{
 		"0.0.0.0:8080:localhost:8080",

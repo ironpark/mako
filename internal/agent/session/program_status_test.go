@@ -20,6 +20,7 @@ func b64Enc(s string) string {
 }
 
 func TestProgramStatusLifecycleOnPlainShell(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{
 		ID:      "prog-shell",
 		Agent:   "shell",
@@ -97,6 +98,7 @@ func TestProgramStatusLifecycleOnPlainShell(t *testing.T) {
 }
 
 func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{
 		ID:      "agent-driver",
 		Agent:   "claude",
@@ -159,6 +161,7 @@ func TestProgramStatusFeatureDetectionQueryReply(t *testing.T) {
 }
 
 func TestProgramStatusClearedOnProcessExit(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{
 		ID:      "prog-exit",
 		Agent:   "shell",
@@ -191,6 +194,7 @@ func TestProgramStatusClearedOnProcessExit(t *testing.T) {
 }
 
 func TestProgramStatusConcurrentFeedInfoSnapshot(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{
 		ID:      "prog-race",
 		Agent:   "shell",
@@ -248,6 +252,7 @@ func TestProgramStatusQueryOrderedBeforeDA1InSameChunk(t *testing.T) {
 }
 
 func TestProgramStatusDuplicateConsistencyResetStaleThrottleAndReplay(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{
 		ID:      "prog-state",
 		Agent:   "shell",
@@ -324,6 +329,7 @@ func TestProgramStatusDuplicateConsistencyResetStaleThrottleAndReplay(t *testing
 }
 
 func TestProgramReportsInOneReadEmitEachStatus(t *testing.T) {
+	t.Parallel()
 	var statuses []string
 	s, err := Start(Spec{ID: "osc", Agent: "shell", Command: []string{"cat"}, OnLifecycleEvent: func(ev LifecycleEvent) {
 		if ev.Kind == LifecycleStatus {
@@ -341,6 +347,7 @@ func TestProgramReportsInOneReadEmitEachStatus(t *testing.T) {
 }
 
 func TestProgramTellsItsJob(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "prog-job", Agent: "shell", Command: []string{"/bin/sh", "-c", "sleep 10"}, Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)

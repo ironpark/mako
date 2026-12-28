@@ -19,6 +19,7 @@ import (
 // home's lock is named beside the socket of the makod in use; a home whose
 // makod is gone, or that is itself the home in use (even via symlink), is not.
 func TestEnsureRemoteMakodNamesALegacyDaemonStillRunning(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		if _, err := exec.LookPath("flock"); err != nil {
 			t.Skip("python3 or flock required to see a held lock")
@@ -121,6 +122,7 @@ func TestEnsureRemoteMakodNamesALegacyDaemonStillRunning(t *testing.T) {
 }
 
 func TestLegacyDaemonRunsScript(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		if _, err := exec.LookPath("flock"); err != nil {
 			t.Skip("python3 or flock required to see a held lock")

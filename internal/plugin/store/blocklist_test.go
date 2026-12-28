@@ -15,6 +15,7 @@ import (
 // one another registry gave: the plugin stops, says why, cannot be
 // enabled or updated, and runs again once the registry is removed.
 func TestBlocklistsApplyAcrossRegistries(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v1 := r.publish("1.makoplugin", build(t, files("victim", "1.0.0"), a))
@@ -65,6 +66,7 @@ func TestBlocklistsApplyAcrossRegistries(t *testing.T) {
 // An entry blocks by ID, by ID and version, or by publisher key; the
 // first of the node's registries to block one says why.
 func TestBlocklistEntries(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a, b := newKey(t), newKey(t)
 	v1 := r.publish("1.makoplugin", build(t, files("p", "1.0.0"), a))
@@ -118,6 +120,7 @@ func TestBlocklistEntries(t *testing.T) {
 // A registry out of reach keeps the list it gave last; a registry
 // whose index stops reading keeps it too, the error beside it.
 func TestBlocklistsOutlastOutages(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	r.index("reg", &registry.Index{Plugins: []*registry.Entry{entry("p", a, r.publish("1.makoplugin", build(t, files("p", "1.0.0"), a)))}})
@@ -145,6 +148,7 @@ func TestBlocklistsOutlastOutages(t *testing.T) {
 // store opens, stops a plugin it blocks at once: no event, command or
 // timer is needed for its runtime to close.
 func TestABlocklistLearntBySearchStopsThePlugin(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	f := files("victim", "1.0.0")

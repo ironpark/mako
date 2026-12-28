@@ -85,6 +85,7 @@ func TestGitHubListSaysOrderAndOrigin(t *testing.T) {
 }
 
 func TestGiteaListSaysOrderAndForks(t *testing.T) {
+	t.Parallel()
 	if p := pullsPath("", "open"); p != "/pulls?sort=recentupdate&state=open" {
 		t.Errorf("pulls path = %q", p)
 	}

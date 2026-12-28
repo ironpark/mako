@@ -40,6 +40,7 @@ func initTempGitRepo(t *testing.T) (string, func(args ...string) string) {
 }
 
 func TestGitStatTier1(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("status_diff_and_discard_files", func(t *testing.T) {
@@ -247,6 +248,7 @@ func TestGitStatTier2DiscardBoundariesB15(t *testing.T) {
 }
 
 func TestRopeTier1AndTier2(t *testing.T) {
+	t.Parallel()
 	t.Run("empty_and_boundary_offsets", func(t *testing.T) {
 		empty := rope.New("")
 		if empty.Len() != 0 || empty.Lines() != 1 || empty.LongestLine() != 0 || empty.String() != "" {
@@ -367,6 +369,7 @@ func TestRopeTier1AndTier2(t *testing.T) {
 }
 
 func TestFsutilWriteTier1AndTier2(t *testing.T) {
+	t.Parallel()
 	t.Run("atomic_create_overwrite_mode_and_no_temp_leftovers", func(t *testing.T) {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "state.json")

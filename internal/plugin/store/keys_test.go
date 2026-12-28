@@ -59,6 +59,7 @@ func rekey(t *testing.T, data []byte, key string) []byte {
 // writing the key otherwise, in its index and its package's signature:
 // both are refused as they are read.
 func TestAKeySpeltOtherwiseIsStillBlocked(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	evil := newKey(t)
 	canon := pack.PublicKey(evil)
@@ -88,6 +89,7 @@ func TestAKeySpeltOtherwiseIsStillBlocked(t *testing.T) {
 // the key it names: a block by the key reaches the plugin, and an update
 // signed by it is taken.
 func TestAPinSpeltOtherwiseIsTheKey(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v1 := r.publish("1.makoplugin", build(t, files("p", "1.0.0"), a))

@@ -291,6 +291,7 @@ func TestMergeStackMergesAsConfirmed(t *testing.T) {
 // TestRemoteNameIsTheForgesRepository names the remote a fork's upstream
 // pull requests are of, not origin.
 func TestRemoteNameIsTheForgesRepository(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-q"},

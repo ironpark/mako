@@ -8,8 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 )
+
+var syncOff atomic.Bool
+
+// DisableSync has Sync do nothing from then on, for tests: only a crash of the
+// whole machine tells the difference, and on macOS each takes milliseconds.
+func DisableSync() { syncOff.Store(true) }
+
+// Sync has what was written to f outlive a crash of the machine.
+func Sync(f *os.File) error {
+	if syncOff.Load() {
+		return nil
+	}
+	return f.Sync()
+}
 
 // Write replaces the file at path with data, through a file of its own
 // beside it (mode 0600) renamed over path once written and synced.
@@ -44,7 +59,7 @@ func WriteMode(path string, data []byte, perm fs.FileMode) error {
 			return err
 		}
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := Sync(tmp); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -96,7 +111,7 @@ func syncDirDurable(dir string) error {
 	if err != nil {
 		return err
 	}
-	serr := f.Sync()
+	serr := Sync(f)
 	cerr := f.Close()
 	if serr != nil {
 		if errors.Is(serr, syscall.EINVAL) || errors.Is(serr, syscall.EBADF) || errors.Is(serr, syscall.ENOSYS) || errors.Is(serr, syscall.ENOTSUP) {

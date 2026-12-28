@@ -26,6 +26,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
+
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 var hosts atomic.Uint32 // made by newHost, each a node of its own
@@ -104,6 +106,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // Trust runs one way: a host that lets another in serves it, and is not
 // served by it unless that one lets it in too.
 func TestTrustRunsOneWay(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -149,6 +152,7 @@ func TestTrustRunsOneWay(t *testing.T) {
 // A peer let out is out at once, though it never answers the introduction
 // that would tell it, and the link to it is hung up.
 func TestALetOutPeerNeedNotAnswer(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -172,6 +176,7 @@ func TestALetOutPeerNeedNotAnswer(t *testing.T) {
 
 // The streams a peer opened while it was let in are cut as it is let out.
 func TestALetOutPeersStreamsAreCut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -202,6 +207,7 @@ func TestALetOutPeersStreamsAreCut(t *testing.T) {
 // A host vouched for by an SSH key is let in where the key is, and by the
 // hosts the same key vouches for.
 func TestAnOwnersKeyVouchesForItsHosts(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -241,6 +247,7 @@ func TestAnOwnersKeyVouchesForItsHosts(t *testing.T) {
 // A key that may log in by SSH lets in the hosts it vouches for, unless
 // its line limits it.
 func TestSSHAuthorizedKeysVouch(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -284,6 +291,7 @@ func TestSSHAuthorizedKeysVouch(t *testing.T) {
 
 // A host that is not let in asks to be, and is told of being let in.
 func TestAHostAsksToBeLetIn(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
@@ -309,6 +317,7 @@ func TestAHostAsksToBeLetIn(t *testing.T) {
 
 // States go to a peer either way trust runs, and not to one with none.
 func TestStatesTravelWhereTrustRuns(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b, stranger := newHost(t), newHost(t), newHost(t)
@@ -343,6 +352,7 @@ func TestStatesTravelWhereTrustRuns(t *testing.T) {
 // Two hosts that cannot reach each other directly communicate through a
 // dedicated 1-hop IVNP relay floodfill solely by .b32.i2p address.
 func TestHostsMeetThroughARelay(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -415,6 +425,7 @@ func TestHostsMeetThroughARelay(t *testing.T) {
 // The authorized_keys file keeps lines it does not know of when a key is
 // taken out, and leaves out keys bound to a command.
 func TestAuthorizedKeysKeepTheirFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	k := NewKeys(dir)
 	_, p1, _ := ed25519.GenerateKey(rand.Reader)
@@ -444,6 +455,7 @@ func TestAuthorizedKeysKeepTheirFile(t *testing.T) {
 
 // A probe of a host's TCP port learns its peer ID and signed LAN RouterInfo.
 func TestAProbeLearnsThePeerID(t *testing.T) {
+	t.Parallel()
 	h := newHost(t)
 	tcp := h.HostPort()
 	if tcp == "" {
@@ -501,6 +513,7 @@ func TestAProbeLearnsThePeerID(t *testing.T) {
 // another device reaches, IPv4 first; overlay-only pairing links without
 // local addresses also parse cleanly.
 func TestPairingLink(t *testing.T) {
+	t.Parallel()
 	id := newHost(t).ID().String()
 	p := Pairing{ID: id, Name: "my mac", Token: NewPairToken(), Addrs: []string{
 		"127.0.0.1:4243",
@@ -532,6 +545,7 @@ func TestPairingLink(t *testing.T) {
 // An introduction that ends after its link went leaves nothing behind, and
 // on the next link a later introduction clears an earlier failure.
 func TestATrustStateGoesWithItsLink(t *testing.T) {
+	t.Parallel()
 	h := newHost(t)
 	tr := h.trust
 	p := newHost(t).ID()
@@ -613,6 +627,7 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 }
 
 func TestReconsiderDuringInFlightIntroduction(t *testing.T) {
+	t.Parallel()
 	a := newHost(t)
 	b := newHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -645,6 +660,7 @@ func TestReconsiderDuringInFlightIntroduction(t *testing.T) {
 }
 
 func TestStaleVerdictDoesNotOverwriteNewerGeneration(t *testing.T) {
+	t.Parallel()
 	tr := newHost(t).trust
 	p := newHost(t).ID()
 
@@ -680,6 +696,7 @@ func (c *closeableSigner) Close() error {
 }
 
 func TestHostCloseClosesOwnerOnce(t *testing.T) {
+	t.Parallel()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	base, err := ssh.NewSignerFromKey(priv)
 	if err != nil {
@@ -710,6 +727,7 @@ func TestHostCloseClosesOwnerOnce(t *testing.T) {
 }
 
 func TestLightParticipationTransitLimits(t *testing.T) {
+	t.Parallel()
 	ident, err := ivnp.GenerateIdentity()
 	if err != nil {
 		t.Fatalf("GenerateIdentity: %v", err)
@@ -815,6 +833,7 @@ func TestLightParticipationTransitLimits(t *testing.T) {
 // Closing the control stream must immediately cut active inbound /mako/3
 // request streams so a peer cannot keep streams alive after dropping control.
 func TestControlCloseCutsActiveInboundStreams(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -849,6 +868,7 @@ func TestControlCloseCutsActiveInboundStreams(t *testing.T) {
 }
 
 func TestStalledLANStreamFallsBackBeforeRequestDeadline(t *testing.T) {
+	t.Parallel()
 	a, b := newHost(t), newHost(t)
 	letIn(t, b, a)
 	echo(b)
@@ -877,6 +897,7 @@ func TestStalledLANStreamFallsBackBeforeRequestDeadline(t *testing.T) {
 }
 
 func TestInboundHandshakeCompletesPendingDial(t *testing.T) {
+	t.Parallel()
 	a, b := newHost(t), newHost(t)
 	if a.id > b.id {
 		a, b = b, a
@@ -921,6 +942,7 @@ func TestInboundHandshakeCompletesPendingDial(t *testing.T) {
 // A peer accepting the preferred dial retires its own session in favor of it,
 // even when that session settled first, so the dial must still complete.
 func TestPreferredDialOutlivesSettledInbound(t *testing.T) {
+	t.Parallel()
 	a, b := newHost(t), newHost(t)
 	if a.id > b.id {
 		a, b = b, a
@@ -995,6 +1017,7 @@ func TestPreferredDialOutlivesSettledInbound(t *testing.T) {
 // Simultaneous outbound dials between two mutually trusted peers resolve
 // cleanly onto a single winning control session and serve request streams.
 func TestSimultaneousDialTieBreaking(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
@@ -1033,6 +1056,7 @@ func TestSimultaneousDialTieBreaking(t *testing.T) {
 // hijack VTLS FallbackAddr on a public explicit listen; mobile clients must
 // stay outbound-only with bounded transport session caps.
 func TestMobileAndExplicitListenRouterConfig(t *testing.T) {
+	t.Parallel()
 	ident, err := ivnp.GenerateIdentity()
 	if err != nil {
 		t.Fatalf("GenerateIdentity: %v", err)
@@ -1210,6 +1234,7 @@ func TestMobileAndExplicitListenRouterConfig(t *testing.T) {
 // Flooding pending trust intros past maxPendingTrust or sending an oversized
 // control frame must disconnect the peer immediately.
 func TestControlFloodAndOversizedFrameRejected(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, attacker := newHost(t), newHost(t)
@@ -1256,6 +1281,7 @@ func TestControlFloodAndOversizedFrameRejected(t *testing.T) {
 // Revoking a peer between frameTrustReply and frameTrustFinal must never admit
 // the peer onto portMako (/mako/3) even momentarily.
 func TestRevokeDuringInFlightInboundHandshakeBlocks4243(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -1318,6 +1344,7 @@ func TestRevokeDuringInFlightInboundHandshakeBlocks4243(t *testing.T) {
 // LANOnly test hosts allow loopback and omit the production admission hook.
 // Exercise IVNP's actual import callback on an outbound-only client instead.
 func TestLANProbeAdmission(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	addr := netip.MustParseAddrPort("192.168.1.10:4243")
@@ -1360,6 +1387,7 @@ func TestLANProbeAdmission(t *testing.T) {
 // ImportLANRouterInfo must refuse loopback RouterInfo when allowLoopback is false,
 // even if the caller passes a 127.0.0.1 probedAddr hint.
 func TestImportLANRouterInfoRejectsLoopbackWhenDisallowed(t *testing.T) {
+	t.Parallel()
 	peer := newHost(t)
 	res, err := ProbeInfo(context.Background(), peer.HostPort())
 	if err != nil || len(res.RouterInfo) == 0 {
@@ -1374,6 +1402,7 @@ func TestImportLANRouterInfoRejectsLoopbackWhenDisallowed(t *testing.T) {
 
 // Sending a >1 MiB NodeState over portState from a trusted peer succeeds without tearing down portControl.
 func TestLargeStatePushDoesNotDropControlLink(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
@@ -1402,6 +1431,7 @@ func TestLargeStatePushDoesNotDropControlLink(t *testing.T) {
 }
 
 func TestParsePeerSpec(t *testing.T) {
+	t.Parallel()
 	id := newHost(t).ID()
 	if gotID, gotHint, ok := ParsePeerSpec(id.String()); !ok || gotID != id || gotHint != "" {
 		t.Fatalf("plain b32 = (%q, %q, %v)", gotID, gotHint, ok)
@@ -1745,6 +1775,7 @@ func TestPreAuthorizedPeerBypassesUnauthControlCap(t *testing.T) {
 // monotonic stateSeq across reconnects, and immediate abort of active 4245
 // streams on trust revocation and control session close.
 func TestStateStreamLifecycleRevocationAndOrdering(t *testing.T) {
+	t.Parallel()
 	t.Run("latest_wins_slot_and_host_monotonic_seq", func(t *testing.T) {
 		sess := &ctrlSession{stateNotify: make(chan struct{}, 1)}
 		sess.enqueueState(stateEnvelope{seq: 5, data: []byte("five")})
@@ -2114,6 +2145,7 @@ func TestRound3Hardening(t *testing.T) {
 }
 
 func TestShutTrustedPreservesOneWayStateConn(t *testing.T) {
+	t.Parallel()
 	h := &Host{
 		inbound:    map[PeerID]map[*Stream]struct{}{},
 		stateConns: map[PeerID]map[net.Conn]stateConnEntry{},
@@ -2188,6 +2220,7 @@ func TestShutTrustedPreservesOneWayStateConn(t *testing.T) {
 // A stream this host opened ends when the link to its peer goes, though the
 // peer, gone without a word, never resets it.
 func TestAStreamEndsWithTheLinkToItsPeer(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)
@@ -2228,3 +2261,5 @@ func TestAStreamEndsWithTheLinkToItsPeer(t *testing.T) {
 		t.Fatalf("%d streams kept after the link went", n)
 	}
 }
+
+func init() { fsutil.DisableSync() }

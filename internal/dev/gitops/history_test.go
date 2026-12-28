@@ -38,6 +38,7 @@ func cliRepo(t *testing.T) (string, func(args ...string) string) {
 }
 
 func TestLogShowAndCommitDiff(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	if h, err := Log(ctx, root, 0, ""); err != nil || len(h.GetCommits()) != 0 || h.GetCurrent() != "main" {
@@ -103,6 +104,7 @@ func TestLogShowAndCommitDiff(t *testing.T) {
 }
 
 func TestRunCommitsBranchesAndPushes(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "a\n")
@@ -168,6 +170,7 @@ func TestRunCommitsBranchesAndPushes(t *testing.T) {
 }
 
 func TestCheckoutBranchUsedByAnotherWorktree(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "main\n")
@@ -226,6 +229,7 @@ func TestCheckoutBranchUsedByAnotherWorktree(t *testing.T) {
 // A turn's checkpoint, or a restore's, leaves the history's fingerprint as
 // it was: the panel need not read the history again for it.
 func TestCheckpointsLeaveTheHistoryFingerprint(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -254,6 +258,7 @@ func TestCheckpointsLeaveTheHistoryFingerprint(t *testing.T) {
 }
 
 func TestAmendOnlyPreservesIndexAndWorkTree(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "file", "original\n")
 	git("add", ".")
@@ -290,6 +295,7 @@ func TestAmendOnlyPreservesIndexAndWorkTree(t *testing.T) {
 }
 
 func TestCommitRefusesUnmergedIndex(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "file", "base")
 	git("add", ".")

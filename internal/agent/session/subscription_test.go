@@ -16,6 +16,7 @@ func newTestSubscription() (*Session, *Subscription) {
 }
 
 func TestSubscriptionCoalescesReadyChunks(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	defer sub.Close()
 	if !sub.push([]byte("one")) || !sub.push([]byte("two")) {
@@ -28,6 +29,7 @@ func TestSubscriptionCoalescesReadyChunks(t *testing.T) {
 }
 
 func TestSubscriptionSingleChunkIsNotCopied(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	defer sub.Close()
 	chunk := []byte("one")
@@ -41,6 +43,7 @@ func TestSubscriptionSingleChunkIsNotCopied(t *testing.T) {
 }
 
 func TestSubscriptionDeliversQueuedOutputBeforeClosing(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	if !sub.push([]byte("last")) {
 		t.Fatal("push refused")
@@ -56,6 +59,7 @@ func TestSubscriptionDeliversQueuedOutputBeforeClosing(t *testing.T) {
 }
 
 func TestSubscriptionDropsWhenFarBehind(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	sub.mu.Lock()
 	sub.bytes = maxPending
@@ -69,6 +73,7 @@ func TestSubscriptionDropsWhenFarBehind(t *testing.T) {
 }
 
 func TestSubscriptionCloseWakesNext(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	done := make(chan bool, 1)
 	go func() {
@@ -88,6 +93,7 @@ func TestSubscriptionCloseWakesNext(t *testing.T) {
 }
 
 func TestSubscriptionNextHonorsContext(t *testing.T) {
+	t.Parallel()
 	_, sub := newTestSubscription()
 	defer sub.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -100,6 +106,7 @@ func TestSubscriptionNextHonorsContext(t *testing.T) {
 // A front-end attached while the program prints gets each piece of output
 // once: on the screen it starts from, or after it.
 func TestSubscribeSnapshotSplitsTheOutputOnce(t *testing.T) {
+	t.Parallel()
 	s, err := StartHeadless(Spec{ID: "s", Agent: "copilot", Project: t.TempDir(), Cols: 40, Rows: 4})
 	if err != nil {
 		t.Fatal(err)

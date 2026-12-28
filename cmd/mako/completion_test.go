@@ -15,6 +15,7 @@ import (
 )
 
 func TestCompletionGeneratesAllShells(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		arg      string
 		contains []string
@@ -132,6 +133,7 @@ func TestCompletionGeneratesAllShells(t *testing.T) {
 }
 
 func TestCompletionErrorsAndHelp(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"-h"}, {"--help"}, {"help"}} {
 		var out bytes.Buffer
 		if err := completionCmd(args, &out); err != nil {
@@ -156,6 +158,7 @@ func TestCompletionErrorsAndHelp(t *testing.T) {
 // cliCommandCatalog 1:1, and verifies global flags and key FlagSet-backed
 // subcommand flags stay in sync with their implementations.
 func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
+	t.Parallel()
 	hiddenCommands := map[string]bool{
 		"__complete": true,
 	}
@@ -425,6 +428,7 @@ func itemValues(res completionResult) []string {
 }
 
 func TestCompleteEngine(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		prev           []string
@@ -1083,6 +1087,7 @@ func TestCompleteCmdWireFormatAndZeroIO(t *testing.T) {
 }
 
 func TestParseAllowArgs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		args      []string
@@ -1253,6 +1258,7 @@ func FuzzComplete(f *testing.F) {
 }
 
 func TestCompletionScriptSyntax(t *testing.T) {
+	t.Parallel()
 	shells := []struct {
 		name string
 		bin  string
@@ -1288,6 +1294,7 @@ func TestCompletionScriptSyntax(t *testing.T) {
 }
 
 func TestCompletionE2EBashAndZsh(t *testing.T) {
+	t.Parallel()
 	binDir := t.TempDir()
 	makoBin := filepath.Join(binDir, "mako")
 	build := exec.Command("go", "build", "-o", makoBin, ".")

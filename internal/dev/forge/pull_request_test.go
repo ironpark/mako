@@ -74,6 +74,7 @@ func TestPullRequestStateTellsWhatWasTooSlow(t *testing.T) {
 }
 
 func TestPullRequestURL(t *testing.T) {
+	t.Parallel()
 	const want = "https://github.com/ironpark/mako/pull/344"
 	for _, address := range []string{want, want + "/", want + "/files", want + "?w=1#discussion_r1", " https://GitHub.com/ironpark/mako/pull/344 ", "https://github.com/IronPark/Mako/pull/344"} {
 		if got, err := PullRequestURL(address); err != nil || got != want {

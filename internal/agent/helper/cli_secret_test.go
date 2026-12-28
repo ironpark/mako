@@ -12,6 +12,7 @@ import (
 // named in it, a passphrase's or one of no kind the askpass knows are for
 // the secret; ssh's yes/no questions are neither.
 func TestAskpassPromptKind(t *testing.T) {
+	t.Parallel()
 	for prompt, want := range map[string]int{
 		"Username for 'https://github.com': ":         askpassForUser,
 		"Username for 'https://secret.example.com': ": askpassForUser,
@@ -46,6 +47,7 @@ func TestAskpassPromptKind(t *testing.T) {
 
 // --askpass-user is one line of a user name.
 func TestCheckAskpassUser(t *testing.T) {
+	t.Parallel()
 	for name, ok := range map[string]bool{
 		"alice":                  true,
 		"x-access-token":         true,
@@ -66,6 +68,7 @@ func TestCheckAskpassUser(t *testing.T) {
 // leaks secret tails across chunk splits, overlapping patterns, or base64
 // padding splits.
 func TestScrubChunkBoundaryAndOverlapping(t *testing.T) {
+	t.Parallel()
 	run := func(secrets []string, chunks []string) string {
 		var raw [][]byte
 		for _, s := range secrets {

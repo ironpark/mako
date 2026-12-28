@@ -51,6 +51,7 @@ func repo(t *testing.T, files map[string]string) string {
 }
 
 func TestStatusCountsEachChange(t *testing.T) {
+	t.Parallel()
 	root := repo(t, map[string]string{
 		"main.go":       "package main\n\nfunc main() {}\n",
 		"gone.txt":      "a\nb\n",
@@ -91,6 +92,7 @@ func TestStatusCountsEachChange(t *testing.T) {
 }
 
 func TestDiffWritesHunks(t *testing.T) {
+	t.Parallel()
 	var lines []string
 	for i := 1; i <= 20; i++ {
 		lines = append(lines, "line"+string(rune('a'+i-1)))
@@ -123,6 +125,7 @@ func TestDiffWritesHunks(t *testing.T) {
 }
 
 func TestParsePorcelain(t *testing.T) {
+	t.Parallel()
 	out := strings.Join([]string{
 		"1 .M N... 100644 100644 100644 422c 422c a file",
 		"1 D. N... 100644 000000 000000 587b 0000 b",
@@ -155,6 +158,7 @@ func TestParsePorcelain(t *testing.T) {
 // git's status and go-git's read a tree as the same changes, but for the
 // ignored folders git does not walk.
 func TestStatusMatchesGoGit(t *testing.T) {
+	t.Parallel()
 	root := repo(t, map[string]string{"a.go": "a\n", "b.go": "b\n", ".gitignore": "node_modules/\n"})
 	write(t, root, "a.go", "a\nb\n")
 	write(t, root, "src/new.go", "n\n")
@@ -195,6 +199,7 @@ func TestStatusMatchesGoGit(t *testing.T) {
 // A poll counts again a file changed since the last, and keeps the count
 // of one that did not change.
 func TestStatusCountsAFileAgainOnlyWhenItChanged(t *testing.T) {
+	t.Parallel()
 	root := repo(t, map[string]string{"a.txt": "one\n"})
 	counted := func() (int64, int64) {
 		t.Helper()
@@ -228,6 +233,7 @@ func TestStatusCountsAFileAgainOnlyWhenItChanged(t *testing.T) {
 // not cost another its counts. Files are told apart by size and time, so one
 // rewritten with both kept shows its old count for as long as it is not read.
 func TestStatusKeepsTheCountsOfEveryFile(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	git("commit", "-q", "--allow-empty", "-m", "first")
 	git("branch", "base")
@@ -282,6 +288,7 @@ func TestStatusKeepsTheCountsOfEveryFile(t *testing.T) {
 
 // The counts kept are of the lists read last, and of the files they last had.
 func TestCountCacheKeepsWhatWasReadLast(t *testing.T) {
+	t.Parallel()
 	var c countCache
 	key := func(p string) countKey { return countKey{path: p, cur: true} }
 	for i := range mostCounted + 1 {
@@ -341,6 +348,7 @@ func BenchmarkStatusAgain(b *testing.B) {
 // followed to a device that never ends; nor is a hunk discarded through
 // one.
 func TestALinkIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat("/dev/zero"); err != nil {
 		t.Skip("no /dev/zero")
 	}
@@ -358,6 +366,7 @@ func TestALinkIsNotFollowed(t *testing.T) {
 }
 
 func TestStatusAndDiffRejectCraftedGitPointers(t *testing.T) {
+	t.Parallel()
 	victim := repo(t, map[string]string{"secret.txt": "TOP_SECRET\n"})
 	victimGit := filepath.Join(victim, ".git")
 
@@ -413,6 +422,7 @@ func TestStatusAndDiffRejectCraftedGitPointers(t *testing.T) {
 // A new link is a change, whatever it points to: a file, a folder or nothing;
 // its one line is the path it holds.
 func TestStatusListsNewLinks(t *testing.T) {
+	t.Parallel()
 	root, _ := cliRepo(t)
 	write(t, root, "dir/file.txt", "one\ntwo\n")
 	for name, target := range map[string]string{"tofile": "dir/file.txt", "todir": "dir", "tonothing": "gone"} {
@@ -441,6 +451,7 @@ func TestStatusListsNewLinks(t *testing.T) {
 }
 
 func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	victimFile := filepath.Join(outside, "victim.txt")
 	if err := os.WriteFile(victimFile, []byte("keep\nchange\n"), 0o600); err != nil {

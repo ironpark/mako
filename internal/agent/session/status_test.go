@@ -28,6 +28,7 @@ func statusOf(s *Session) string {
 }
 
 func TestStatusReportsAreOrderedAndRenewWork(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
 	s.statusAt = time.Now().Add(-2 * staleWork)
@@ -53,6 +54,7 @@ func TestStatusReportsAreOrderedAndRenewWork(t *testing.T) {
 }
 
 func TestStaleWorkDoesNotReviveOnRedraw(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, status: protocol.AgentWorking, statusAt: time.Now().Add(-2 * staleWork)}
 	if statusOf(s) != protocol.AgentIdle {
 		t.Fatal("stale work remained active")
@@ -64,6 +66,7 @@ func TestStaleWorkDoesNotReviveOnRedraw(t *testing.T) {
 }
 
 func TestProgressRemovalEndsAnInterruptedTurn(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "interrupt", Command: []string{"/bin/cat"}, Cols: 40, Rows: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +94,7 @@ func TestProgressRemovalEndsAnInterruptedTurn(t *testing.T) {
 }
 
 func TestCompletionWaitsForEveryChild(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, conversationID: "c"}
 	base := time.Now().UnixNano()
 	child := func(conversation, id string, running bool, seq int64) {
@@ -139,6 +143,7 @@ func TestCompletionWaitsForEveryChild(t *testing.T) {
 }
 
 func TestAbandonedApprovalCannotOverwriteANewerTurn(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWaiting, 10)
 	changed, ok := s.BeginApproval(10, &protocol.Approval{Id: "old"})
@@ -168,6 +173,7 @@ func TestAbandonedApprovalCannotOverwriteANewerTurn(t *testing.T) {
 }
 
 func TestLogStatusCannotReplaceANewerPromptOrConversation(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning, started: now, conversationID: "c"}
 	s.ReportStatus(protocol.AgentWorking, now.Add(time.Second).UnixNano())
@@ -186,6 +192,7 @@ func TestLogStatusCannotReplaceANewerPromptOrConversation(t *testing.T) {
 // this process did, was the last process's: it is stopped. The tasks go
 // with the session's end.
 func TestBackgroundTasksOfAnEarlierProcessAreStopped(t *testing.T) {
+	t.Parallel()
 	started := time.Unix(1000, 0)
 	s := &Session{state: protocol.StateRunning, conversationID: "c", started: started}
 	s.ReportTasks("c", []*protocol.BackgroundTask{{Id: "old", Running: true, Started: 900}, {Id: "new", Running: true, Started: 1100}})
@@ -203,6 +210,7 @@ func TestBackgroundTasksOfAnEarlierProcessAreStopped(t *testing.T) {
 // Work gone quiet ends as time passes, announced as any change is, and
 // numbered: not only once something reads the status.
 func TestTimeAloneAnnouncesItsChanges(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
 	s.mu.Lock()
@@ -231,6 +239,7 @@ func TestTimeAloneAnnouncesItsChanges(t *testing.T) {
 // saying a status again, or work, does not. What the user saw is the
 // session's, whichever front-end said it.
 func TestAttentionIsNumberedAndSeen(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	attention := func() (uint64, uint64) {
 		p := pubOf(s)
@@ -268,6 +277,7 @@ func TestAttentionIsNumberedAndSeen(t *testing.T) {
 }
 
 func TestHoldDetachedApprovalSurvivesTurnBoundaries(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
 	beforeAttn := pubOf(s).attention
@@ -315,6 +325,7 @@ func TestHoldDetachedApprovalSurvivesTurnBoundaries(t *testing.T) {
 // A turn ends once its subagents have: a parent done while one still
 // works has not ended its turn.
 func TestATurnEndsWithItsLastChild(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, conversationID: "c"}
 	base := time.Now().UnixNano()
 	s.ReportStatus(protocol.AgentWorking, base)
@@ -333,6 +344,7 @@ func TestATurnEndsWithItsLastChild(t *testing.T) {
 // the terminal, but never revives a turn that ended: a tool an
 // interruption left running ends after the turn.
 func TestAToolsEndNeverRevivesAnEndedTurn(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
 	if !s.ReportToolDone(20) {
@@ -353,6 +365,7 @@ func TestAToolsEndNeverRevivesAnEndedTurn(t *testing.T) {
 }
 
 func TestAuthErrorLifecycleAndOrdering(t *testing.T) {
+	t.Parallel()
 	started := time.Unix(1_700_000_000, 0)
 	s := &Session{state: protocol.StateRunning, started: started, conversationID: "conv-1"}
 
@@ -504,6 +517,7 @@ func TestAuthErrorLifecycleAndOrdering(t *testing.T) {
 }
 
 func TestMarkAttentionAdvancesSeqAndIgnoresExited(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	ch := s.Changed()
 	s.MarkAttention()
@@ -527,6 +541,7 @@ func TestMarkAttentionAdvancesSeqAndIgnoresExited(t *testing.T) {
 }
 
 func TestNoticeClearsOnSeeAndNewAttentionPreservingMonotonicSeq(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 
 	// Background notice on a running session sets seq 1 and clears once seen.
@@ -575,6 +590,7 @@ func TestNoticeClearsOnSeeAndNewAttentionPreservingMonotonicSeq(t *testing.T) {
 // A finished job's progress stays until the agent's next turn, and one that
 // is not finished goes on through it.
 func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	done := func() uint32 { return s.Info().GetJobProgress().GetDone() }
 	s.ReportStatus(protocol.AgentWorking, 10)
@@ -599,6 +615,7 @@ func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
 // A job's end is expected when its agent says, or else at its pace so far,
 // counted anew for the next job, in the time the agent was at work.
 func TestAJobsEndIsExpected(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, headless: true}
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	is := func(status protocol.AgentStatus, after time.Duration) {

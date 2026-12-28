@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -130,7 +131,11 @@ func TestComponentBytes(t *testing.T) {
 	}
 	// A data file read may bring 2 MiB: its list is made once, not grown.
 	b := make([]byte, 64<<10)
-	if n := testing.AllocsPerRun(10, func() { componentBytes(b) }); n > 5 { // other tests' goroutines count too
-		t.Fatalf("made a list in %v allocations, want 1", n)
+	fewest := math.Inf(1)
+	for range 20 { // what other tests left running allocates at times too
+		fewest = min(fewest, testing.AllocsPerRun(10, func() { componentBytes(b) }))
+	}
+	if fewest > 1 {
+		t.Fatalf("made a list in %v allocations, want 1", fewest)
 	}
 }

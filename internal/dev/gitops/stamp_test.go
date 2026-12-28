@@ -9,6 +9,7 @@ import (
 // The stamp moves with the repository's history, not with the work
 // tree's files, nor with what is staged.
 func TestStampMovesWithTheRepository(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "-A")

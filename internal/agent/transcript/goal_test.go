@@ -13,6 +13,7 @@ import (
 )
 
 func TestActivityTracksClaudeGoalStatusIncrementally(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	info := &protocol.SessionInfo{Agent: "claude", ConversationId: "c"}
 
@@ -53,6 +54,7 @@ func TestActivityTracksClaudeGoalStatusIncrementally(t *testing.T) {
 }
 
 func TestGoalTrackerMonotonicGuardsAndDeterministicObservedAt(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Minute)
 	t2 := t0.Add(2 * time.Minute)

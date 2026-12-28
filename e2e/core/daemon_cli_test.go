@@ -12,6 +12,7 @@ import (
 )
 
 func TestDaemonCLIOfflineChecks(t *testing.T) {
+	t.Parallel()
 	t.Run("makod_version", func(t *testing.T) {
 		env := newTestEnv(t)
 		out, errOut, code := env.runBin(makodBin, "-version")

@@ -28,6 +28,7 @@ func testSecretsEnv(t *testing.T, kc keychain.Keychain, stdin string) (secretsEn
 }
 
 func TestSecretsSetListRm(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	env, out := testSecretsEnv(t, kc, "pa$$ word\n")
 	if err := secretsCmd(env, []string{"set", "github", "me/work"}); err != nil {
@@ -69,6 +70,7 @@ func TestSecretsSetListRm(t *testing.T) {
 }
 
 func TestSecretsSetReadsTheTerminalWithoutEcho(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	env, out := testSecretsEnv(t, kc, "piped is ignored")
 	env.password = func() ([]byte, error) { return []byte("typed"), nil }
@@ -84,6 +86,7 @@ func TestSecretsSetReadsTheTerminalWithoutEcho(t *testing.T) {
 }
 
 func TestSecretsSetRefuses(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	for name, tc := range map[string]struct {
 		args  []string

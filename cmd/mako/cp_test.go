@@ -133,6 +133,7 @@ func waitMeshReachable(t *testing.T, ctx context.Context, from *testMeshNode, ta
 }
 
 func TestParseCpEndpoint(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw        string
 		wantRemote bool
@@ -442,6 +443,7 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 }
 
 func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{
 		"a.txt": true, ".env": true, "..hidden": true, "a b": true,
 		"": false, ".": false, "..": false,
@@ -505,6 +507,7 @@ func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 }
 
 func TestCpOfflineHelpAndRevisionGate(t *testing.T) {
+	t.Parallel()
 	if !cpIsOfflineArgs([]string{"-h"}) || !cpIsOfflineArgs([]string{"--help"}) {
 		t.Fatal("expected -h and --help to be recognized as offline cp args")
 	}
@@ -776,6 +779,7 @@ func TestCpKeepsNamesTheDestinationCanHold(t *testing.T) {
 // A name the destination cannot have costs that file alone, and the copy ends
 // in an error.
 func TestCpLeavesOutNamesTheDestinationCannotHold(t *testing.T) {
+	t.Parallel()
 	src, _ := oddNames(t)
 	dst := filepath.Join(t.TempDir(), "dst")
 	var out, errBuf bytes.Buffer

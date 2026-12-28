@@ -13,6 +13,7 @@ import (
 )
 
 func TestWritablePathsAndDescendants(t *testing.T) {
+	t.Parallel()
 	got := writablePaths("p12\nf3\nar\nn/read.jsonl\nf4\naw\nn/write.jsonl\np13\nf5\nau\nn/update.jsonl\nf6\na \nn/not-a-writer.jsonl\n")
 	if !maps.EqualFunc(got, map[int][]string{12: {"/write.jsonl"}, 13: {"/update.jsonl"}}, slices.Equal) {
 		t.Fatalf("paths=%v", got)
@@ -24,6 +25,7 @@ func TestWritablePathsAndDescendants(t *testing.T) {
 }
 
 func TestRecoverOldSessionRequiresOneUnclaimedConversation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	now := time.Now().UTC()
 	info := &protocol.SessionInfo{Agent: "codex", Project: "/project", StartedAt: timestamppb.New(now)}

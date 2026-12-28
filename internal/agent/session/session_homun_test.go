@@ -1166,6 +1166,7 @@ func checkSequentialInvariant(sut *sessionSUT, m sessionModel) error {
 }
 
 func TestSessionHeadlessSequentialHomun(t *testing.T) {
+	t.Parallel()
 	baseSeq := time.Now().Add(24 * time.Hour).UnixNano()
 
 	stateful.Run(t, stateful.Config[*sessionSUT, sessionModel]{
@@ -1192,6 +1193,7 @@ func TestSessionHeadlessSequentialHomun(t *testing.T) {
 }
 
 func TestSessionHeadlessRemoteDynamicCapsHomun(t *testing.T) {
+	t.Parallel()
 	baseSeq := time.Now().Add(24 * time.Hour).UnixNano()
 
 	stateful.Run(t, stateful.Config[*sessionSUT, sessionModel]{
@@ -1441,6 +1443,7 @@ func buildParallelActions(baseSeq int64) []stateful.ActionSpec[*sessionSUT, sess
 }
 
 func TestSessionHeadlessParallelLinearizabilityHomun(t *testing.T) {
+	t.Parallel()
 	baseSeq := time.Now().Add(24 * time.Hour).UnixNano()
 
 	stateful.RunParallel(t, stateful.ParallelConfig[*sessionSUT, sessionModel]{
@@ -1528,6 +1531,7 @@ func TestSessionHeadlessParallelLinearizabilityHomun(t *testing.T) {
 }
 
 func TestFinishApprovalRequiresActiveApprovalAndRunningState(t *testing.T) {
+	t.Parallel()
 	s, err := StartHeadless(Spec{
 		ID:     "finish-guard",
 		NodeID: "node-1",

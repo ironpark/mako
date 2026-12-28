@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionOSC7577AndForegroundDetection(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("foreground process argv inspection only supported on darwin/linux")
 	}
@@ -106,6 +107,7 @@ func TestSessionOSC7577AndForegroundDetection(t *testing.T) {
 }
 
 func TestSessionIdleShellClearsStaleOSC7577Hint(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("foreground process detection requires darwin or linux")
 	}

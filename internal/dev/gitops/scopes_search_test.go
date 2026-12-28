@@ -11,6 +11,7 @@ import (
 )
 
 func TestLatestTurnSnapshotHandlesUntrackedCommitsAndLargeFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 
@@ -111,6 +112,7 @@ func TestLatestTurnSnapshotHandlesUntrackedCommitsAndLargeFiles(t *testing.T) {
 }
 
 func TestCheckpointDivergenceDetectionAndUnbornRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Unborn repo (parentless root checkpoint C) must NOT error or falsely warn.
@@ -171,6 +173,7 @@ func TestCheckpointDivergenceDetectionAndUnbornRoot(t *testing.T) {
 }
 
 func TestResolveBaseBranchPrefersOriginDefaultAndSubfolderBaseStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	remote := t.TempDir()
 	gitRunTest(t, remote, "init", "--bare", "-b", "main")
@@ -250,6 +253,7 @@ func TestResolveBaseBranchPrefersOriginDefaultAndSubfolderBaseStatus(t *testing.
 }
 
 func TestSearchDiffAllFourScopes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 	mustWrite(t, filepath.Join(repo, "a.go"), "package a\nfunc original() {}\n")
@@ -335,6 +339,7 @@ func mustWrite(t *testing.T, p, content string) {
 }
 
 func TestOversizedUntrackedFileNotDeletedOnLatestTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 
@@ -382,6 +387,7 @@ func TestOversizedUntrackedFileNotDeletedOnLatestTurn(t *testing.T) {
 }
 
 func TestWorktreeSnapshotDisablesCleanFilter(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 	marker := filepath.Join(t.TempDir(), "filter-ran")
@@ -403,6 +409,7 @@ func TestWorktreeSnapshotDisablesCleanFilter(t *testing.T) {
 }
 
 func TestSingleFileDiffConfinesIntermediateSymlink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 	outside := t.TempDir()
@@ -429,6 +436,7 @@ func TestSingleFileDiffConfinesIntermediateSymlink(t *testing.T) {
 }
 
 func TestFindCheckpointRejectsOrdinaryCommitAndLiveCompareDetectsReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 	head := strings.TrimSpace(gitRunTest(t, repo, "rev-parse", "HEAD"))
@@ -477,6 +485,7 @@ func TestFindCheckpointRejectsOrdinaryCommitAndLiveCompareDetectsReset(t *testin
 }
 
 func TestSubfolderPrefixAndReconciledBranchStatusAndOversizedTrackedSearch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initScopeTestRepo(t)
 	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {

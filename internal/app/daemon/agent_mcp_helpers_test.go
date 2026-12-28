@@ -35,6 +35,7 @@ func newProjectMCPDaemon(t *testing.T, log *slog.Logger) *Daemon {
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{"claude": {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}}}}
 	d := New(cfg, log)
 	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), t.Context(), nil, "/bin/makod"
+	d.program = conversationAgent(t, d)
 	if err := d.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
 	}

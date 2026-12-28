@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseAuthorizedKeysSkipsMalformedAndRestrictedLines(t *testing.T) {
+	t.Parallel()
 	k1 := testSSHKey(t)
 	k2 := testSSHKey(t)
 	k3 := testSSHKey(t)
@@ -38,6 +39,7 @@ func TestParseAuthorizedKeysSkipsMalformedAndRestrictedLines(t *testing.T) {
 }
 
 func TestTrustOnDropOnlyFiresAfterSettledOKAndRespectsForgetQuiet(t *testing.T) {
+	t.Parallel()
 	localID := PeerID("local.b32.i2p")
 	remoteID := PeerID("remote.b32.i2p")
 	remoteKey := testSSHKey(t)

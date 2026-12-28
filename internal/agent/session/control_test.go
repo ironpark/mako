@@ -12,6 +12,7 @@ import (
 // A turn ends where work goes idle or done: by the hooks, an approval
 // answered, or the screen.
 func TestTurnsAreCounted(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.SetStatus(protocol.AgentIdle)
 	s.SetStatus(protocol.AgentWorking)
@@ -38,6 +39,7 @@ func TestTurnsAreCounted(t *testing.T) {
 // Changed closes as the status, an approval or the state changes, and not
 // for a status said again.
 func TestChangesAreAnnounced(t *testing.T) {
+	t.Parallel()
 	pokes := 0
 	s := &Session{state: protocol.StateRunning, spec: Spec{OnChange: func() { pokes++ }}}
 	closed := func(ch <-chan struct{}) bool {
@@ -89,6 +91,7 @@ func TestKeysWaitOnAPaste(t *testing.T) {
 }
 
 func TestFastModeControlsStateAndExitCleanup(t *testing.T) {
+	t.Parallel()
 	pokes := 0
 	s := &Session{
 		state: protocol.StateRunning,
@@ -171,6 +174,7 @@ func TestFastModeControlsStateAndExitCleanup(t *testing.T) {
 }
 
 func TestSetDynamicCapsAndFastModeAtomicSingleWakeup(t *testing.T) {
+	t.Parallel()
 	pokes := 0
 	s := &Session{
 		state: protocol.StateRunning,
@@ -228,6 +232,7 @@ func TestSetDynamicCapsAndFastModeAtomicSingleWakeup(t *testing.T) {
 }
 
 func TestDynamicModelsControlsConfigureAndExit(t *testing.T) {
+	t.Parallel()
 	pokes := 0
 	s := &Session{
 		state: protocol.StateRunning,
@@ -303,6 +308,7 @@ func TestDynamicModelsControlsConfigureAndExit(t *testing.T) {
 }
 
 func TestConfigureRejectsNonModelAgentWithoutPanic(t *testing.T) {
+	t.Parallel()
 	for _, agentName := range []string{"codex", "shell"} {
 		t.Run(agentName, func(t *testing.T) {
 			s := &Session{
@@ -323,6 +329,7 @@ func TestConfigureRejectsNonModelAgentWithoutPanic(t *testing.T) {
 }
 
 func TestSetDynamicControlsAndAtomicCodexDemotion(t *testing.T) {
+	t.Parallel()
 	pokes := 0
 	codexSess := &Session{
 		state: protocol.StateRunning,

@@ -26,6 +26,7 @@ import (
 
 // TestCLIDaemonHelper runs a real daemon subprocess for TestDaemonCLIAndAutostart.
 func TestCLIDaemonHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MAKO_CLI_DAEMON_HELPER") != "1" {
 		return
 	}

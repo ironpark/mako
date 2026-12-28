@@ -59,6 +59,10 @@ const peerTTL = 5 * time.Minute
 
 // Daemon serves front-ends on its Unix socket, and peers over IVNP.
 type Daemon struct {
+	// program is run in place of the process of each agent and terminal, nil
+	// but in tests.
+	program session.Program
+
 	cfgMu   sync.Mutex
 	cfgSnap atomic.Pointer[config.Config]
 	log     *slog.Logger

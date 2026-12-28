@@ -102,6 +102,7 @@ func (f fixture) spec(root string) Spec {
 }
 
 func TestProfileKeepsControlFilesOutOfReach(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	spec := f.spec(f.worktree)
 	spec.Sockets = []string{filepath.Join(f.run, "hooks.sock")}
@@ -175,6 +176,7 @@ func TestProfileKeepsControlFilesOutOfReach(t *testing.T) {
 }
 
 func TestCheckRefusesSpecsThatLeaveTheSandboxOpen(t *testing.T) {
+	t.Parallel()
 	base := shortTemp(t)
 	home := filepath.Join(base, "home")
 	project := filepath.Join(home, "project")
@@ -205,6 +207,7 @@ func TestCheckRefusesSpecsThatLeaveTheSandboxOpen(t *testing.T) {
 }
 
 func TestCommandRefusesWithoutASafeSandbox(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "darwin" {
 		t.Skip("macOS has the sandbox")
 	}
@@ -222,6 +225,7 @@ func TestCommandRefusesWithoutASafeSandbox(t *testing.T) {
 // SANDBOX_RAW_CONNECT_TCP, or binds the TCP address in SANDBOX_BIND_TCP when
 // the sandboxed tests run this test binary as their client.
 func TestHelperProcess(t *testing.T) {
+	t.Parallel()
 	if rawSpec := os.Getenv("SANDBOX_RAW_CONNECT_TCP"); rawSpec != "" {
 		isEPERM, err := rawConnectTCP(rawSpec)
 		if err != nil {
@@ -295,6 +299,7 @@ func run(t *testing.T, spec Spec, dir, script string, env ...string) error {
 }
 
 func TestSandboxedSessionWritesOnlyItsWorkspace(t *testing.T) {
+	t.Parallel()
 	canSandbox(t)
 	f := newFixture(t)
 	spec := f.spec(f.repo)
@@ -360,6 +365,7 @@ func TestSandboxedSessionWritesOnlyItsWorkspace(t *testing.T) {
 }
 
 func TestSandboxedWorktreeCommitsButKeepsItsRepository(t *testing.T) {
+	t.Parallel()
 	canSandbox(t)
 	f := newFixture(t)
 	spec := f.spec(f.worktree)
@@ -384,6 +390,7 @@ func TestSandboxedWorktreeCommitsButKeepsItsRepository(t *testing.T) {
 }
 
 func TestSandboxedSessionBlocksRenameBypass(t *testing.T) {
+	t.Parallel()
 	canSandbox(t)
 	f := newFixture(t)
 	common := filepath.Join(f.repo, ".git")
@@ -453,6 +460,7 @@ func TestSandboxedSessionBlocksRenameBypass(t *testing.T) {
 }
 
 func TestSandboxedSessionReachesOnlyItsSockets(t *testing.T) {
+	t.Parallel()
 	canSandbox(t)
 	f := newFixture(t)
 	listen := func(path string) {
@@ -506,6 +514,7 @@ func TestSandboxedSessionReachesOnlyItsSockets(t *testing.T) {
 }
 
 func TestProfileRefusesWhatItsPathsResolveTo(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -596,6 +605,7 @@ func TestProfileRefusesWhatItsPathsResolveTo(t *testing.T) {
 }
 
 func TestOwnFoldersStayWhereMakoMadeThem(t *testing.T) {
+	t.Parallel()
 	base := shortTemp(t)
 	user := filepath.Join(base, "user")
 	project := filepath.Join(base, "project")
@@ -711,6 +721,7 @@ func TestPathsCompareInAnyCaseOnMacOS(t *testing.T) {
 }
 
 func TestFormsResolveThroughTheDeepestFolderMade(t *testing.T) {
+	t.Parallel()
 	base := shortTemp(t)
 	real := filepath.Join(base, "real")
 	mustMkdir(t, real)
@@ -734,6 +745,7 @@ func TestFormsResolveThroughTheDeepestFolderMade(t *testing.T) {
 }
 
 func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	spec := f.spec(f.repo)
 
@@ -872,6 +884,7 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 // DenyPorts closes a port on every host, as for an AHP endpoint that listens
 // on an address that is not loopback.
 func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	spec := f.spec(f.repo)
 
@@ -963,6 +976,7 @@ func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
 }
 
 func TestCheckProtectedRelPath(t *testing.T) {
+	t.Parallel()
 	blocked := []string{
 		"",
 		".",

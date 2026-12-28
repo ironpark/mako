@@ -12,6 +12,7 @@ import (
 )
 
 func TestToldModeStandsOverTheLog(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, spec: Spec{ID: "told", Agent: "claude"}}
 	mode := func() string { return s.Reported().GetPermissionMode() }
 	s.SyncTranscriptUsage(&protocol.Usage{PermissionMode: "default"})
@@ -67,6 +68,7 @@ exec cat > ` + out},
 // The screen names the first mode throughout, as one that has not been drawn
 // again: the mode told is what the key is pressed by.
 func TestSetModeFollowsTheModeTold(t *testing.T) {
+	t.Parallel()
 	s, sent := claudePrompt(t)
 	modes := []string{"default", "acceptEdits", "plan", "auto"}
 	presses := func() int { return strings.Count(sent(), "\x1b[Z") }
@@ -98,6 +100,7 @@ func TestSetModeFollowsTheModeTold(t *testing.T) {
 }
 
 func TestConfigureThroughASetter(t *testing.T) {
+	t.Parallel()
 	s, sent := claudePrompt(t)
 	refused := errors.New("not in your plan")
 	via := func(setting Setting, value string) (string, error) {

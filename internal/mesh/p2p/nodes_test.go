@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,15 +35,11 @@ func link(ctx context.Context, t *testing.T, a, b *Host) {
 	})
 }
 
-// quit closes h and ends its link to a, which would wait on its silence
-// should its goodbye be lost.
+// quit closes h, which a hears of at once rather than by its silence.
 func quit(t *testing.T, a, h *Host) {
 	t.Helper()
 	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if link := a.getControl(h.ID()); link != nil {
-		link.close()
+		t.Error(err)
 	}
 	waitFor(t, "the closed host to be gone", func() bool {
 		_, ok := a.Peer(h.ID().String())
@@ -60,6 +57,7 @@ func goesBy(a, b *Host) string {
 // that one is linked, gone, or not met since a restart, and is asked nothing
 // as that node.
 func TestAStrangerDoesNotGetANodesID(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	dir := t.TempDir()
@@ -97,6 +95,7 @@ func TestAStrangerDoesNotGetANodesID(t *testing.T) {
 // A peer nobody approved holds its ID only until the node the user lets in
 // comes: the one that lost it is told of at once.
 func TestALetInNodeTakesItsIDFromAStranger(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	told := make(chan Peer, 64)
@@ -127,6 +126,7 @@ func TestALetInNodeTakesItsIDFromAStranger(t *testing.T) {
 // before with nothing done, though a stranger claims the ID of one before that
 // one is back; so do those one SSH key vouches for.
 func TestTrustedPeersOutlastTheUpgrade(t *testing.T) {
+	t.Parallel()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	signer, err := ssh.NewSignerFromKey(priv)
 	if err != nil {
@@ -183,6 +183,7 @@ func TestTrustedPeersOutlastTheUpgrade(t *testing.T) {
 // stranger that comes first is taken for it, and the server shown apart, until
 // the user chooses the server.
 func TestAOneWayServerAfterTheUpgradeIsTheFirstToCome(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	server := newHost(t)
@@ -215,6 +216,7 @@ func TestAOneWayServerAfterTheUpgradeIsTheFirstToCome(t *testing.T) {
 // A node set up anew, with another key, has its ID again once it is let in,
 // and as soon as its old self is gone.
 func TestANodeMadeAnewHasItsIDOnceLetIn(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
@@ -237,6 +239,7 @@ func TestANodeMadeAnewHasItsIDOnceLetIn(t *testing.T) {
 // it again is refused, as any host could stand in its place, and its new
 // pairing code joins it.
 func TestAServerMadeAnewIsJoinedByItsCode(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	laptop, server := newHost(t), newHost(t)
@@ -271,6 +274,7 @@ func TestAServerMadeAnewIsJoinedByItsCode(t *testing.T) {
 
 // A peer named by its peer ID in the configuration has the user's word.
 func TestAConfiguredPeerHasItsIDOverAStranger(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a, b := newHost(t), newHost(t)
@@ -284,4 +288,23 @@ func TestAConfiguredPeerHasItsIDOverAStranger(t *testing.T) {
 	if goesBy(a, b) != b.cfg.Node || goesBy(a, stranger) != "" {
 		t.Fatalf("b goes by %q, the stranger by %q", goesBy(a, b), goesBy(a, stranger))
 	}
+}
+
+// A host that closes says so to each peer before its router goes, however
+// busy the machine.
+func TestAHostsGoodbyeIsHeard(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := newHost(t)
+	var others []*Host
+	for range 3 {
+		b := newHost(t)
+		link(ctx, t, a, b)
+		others = append(others, b)
+	}
+	var closing sync.WaitGroup
+	for _, b := range others {
+		closing.Go(func() { quit(t, a, b) })
+	}
+	closing.Wait()
 }

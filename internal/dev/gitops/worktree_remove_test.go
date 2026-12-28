@@ -44,6 +44,7 @@ func bootstrapped(t *testing.T, root string, w *protocol.Worktree) {
 // nested folders and copies not ignored too, and the shared folder keeps
 // its files.
 func TestRemoveWorktreeTakesOutWhatTheBootstrapMade(t *testing.T) {
+	t.Parallel()
 	root, w := removeRepo(t, `""`)
 	bootstrapped(t, root, w)
 	if _, err := RemoveWorktree(context.Background(), w, RemoveWorktreeOptions{Trusted: trustAll}); err != nil {
@@ -61,6 +62,7 @@ func TestRemoveWorktreeTakesOutWhatTheBootstrapMade(t *testing.T) {
 // anything of it is taken out: a tracked change, a new file, or a copy
 // changed since it was made.
 func TestRemoveWorktreeRefusesChangesFirst(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(path string){
 		"tracked":     func(path string) { write(t, path, "a.txt", "changed\n") },
 		"new file":    func(path string) { write(t, path, "notes.txt", "mine\n") },
@@ -86,6 +88,7 @@ func TestRemoveWorktreeRefusesChangesFirst(t *testing.T) {
 // A failing teardown_cmd does not keep the worktree: it is removed, and
 // the output says the teardown failed and what it printed.
 func TestRemoveWorktreeAfterAFailingTeardown(t *testing.T) {
+	t.Parallel()
 	_, w := removeRepo(t, `"echo cleaning up; exit 3"`)
 	out, err := RemoveWorktree(context.Background(), w, RemoveWorktreeOptions{Trusted: trustAll})
 	if err != nil {
@@ -102,6 +105,7 @@ func TestRemoveWorktreeAfterAFailingTeardown(t *testing.T) {
 // When git still refuses the worktree, after its teardown_cmd left a file
 // in it, what the bootstrap made is put back.
 func TestRemoveWorktreeRefusedPutsTheBootstrapBack(t *testing.T) {
+	t.Parallel()
 	root, w := removeRepo(t, `"touch stray"`)
 	if _, err := RemoveWorktree(context.Background(), w, RemoveWorktreeOptions{Trusted: trustAll}); err == nil {
 		t.Fatal("removed a worktree with a stray file")
@@ -114,6 +118,7 @@ func TestRemoveWorktreeRefusedPutsTheBootstrapBack(t *testing.T) {
 // branch's name. Anything else is refused before its teardown_cmd runs or
 // anything is taken out.
 func TestRemoveWorktreeRefusesWhatGitDoesNotHave(t *testing.T) {
+	t.Parallel()
 	root, w := removeRepo(t, `"touch \"$MAKO_WORKTREE_REPO/teardown.marker\""`)
 	other, _ := bootstrapRepo(t, "", "")
 	// So that @{-1} reads as a branch: the one checked out before main.
@@ -152,6 +157,7 @@ func TestRemoveWorktreeRefusesWhatGitDoesNotHave(t *testing.T) {
 // Forced, a removal takes the worktree with its changes, and its branch
 // though not merged.
 func TestRemoveWorktreeForced(t *testing.T) {
+	t.Parallel()
 	root, w := removeRepo(t, `""`)
 	write(t, w.GetPath(), "a.txt", "changed\n")
 	write(t, w.GetPath(), "notes.txt", "mine\n")

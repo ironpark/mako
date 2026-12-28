@@ -17,6 +17,7 @@ import (
 )
 
 func TestCreatedID(t *testing.T) {
+	t.Parallel()
 	for out, want := range map[string]string{
 		"Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01Ab?from=cli&m=0\r\nResume with: claude --teleport session_01Ab":                  "session_01Ab",
 		"Created\x1b[1Ccloud\x1b[1Csession: x\r\n\x1b[2mResume with: claude --teleport cse_9z-a_1\x1b[0m":                                                         "cse_9z-a_1",
@@ -32,12 +33,14 @@ func TestCreatedID(t *testing.T) {
 }
 
 func TestAsks(t *testing.T) {
+	t.Parallel()
 	if !asks([]byte("\x1b[2mEnter\x1b[1Cto\x1b[1Cconfirm\x1b[0m")) || asks([]byte("Created cloud session: x")) {
 		t.Error("claude's question not told from its answer")
 	}
 }
 
 func TestSent(t *testing.T) {
+	t.Parallel()
 	if err := sent([]byte(`{"ok":true,"session_id":"s"}`), nil, nil); err != nil {
 		t.Error(err)
 	}
@@ -53,6 +56,7 @@ func TestSent(t *testing.T) {
 }
 
 func TestStateThatCannotBeReadIsNoFreshStart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "s1.json"), "{")
 	if _, err := loadState(dir, "s1"); err == nil {
@@ -347,6 +351,7 @@ func TestModeTheServerChangedIsTold(t *testing.T) {
 }
 
 func TestTitleIsNoRefusal(t *testing.T) {
+	t.Parallel()
 	const view = "\r\nView: https://claude.ai/code/session_1?m=0\r\n"
 	for _, out := range []string{
 		"Fix: the mode wasn't applied" + view,
@@ -439,6 +444,7 @@ func TestCopiesInAStandInForTheRepository(t *testing.T) {
 }
 
 func TestStandInStaysInItsFolder(t *testing.T) {
+	t.Parallel()
 	for _, repo := range []string{"../x", "a/../../x"} {
 		if path, err := standIn(t.Context(), t.TempDir(), repo); err == nil {
 			t.Errorf("%s made %s", repo, path)
@@ -462,6 +468,7 @@ func TestStandInIgnoresInheritedGitDir(t *testing.T) {
 }
 
 func TestPaidCopyWithoutSessionIDTripsCostGuardOnce(t *testing.T) {
+	t.Parallel()
 	bin := t.TempDir()
 	countFile := filepath.Join(t.TempDir(), "count")
 	script := "#!/bin/sh\nprintf 'x\\n' >> '" + countFile + "'\nprintf 'Run claude --teleport=session_1 from a checkout of acme/app.\\n' >&2\nprintf '{\"total_cost_usd\":0.5}'\nexit 1\n"
@@ -567,6 +574,7 @@ func TestStartCutShortIsNotRepeated(t *testing.T) {
 }
 
 func TestPaidNonStringSessionIDAndUnrelatedCopyPreserved(t *testing.T) {
+	t.Parallel()
 	cfg := t.TempDir()
 	unrelated := filepath.Join(cfg, "projects", "elsewhere", "copy1.jsonl")
 	write(t, unrelated, "keep-me")
@@ -595,6 +603,7 @@ func TestPaidNonStringSessionIDAndUnrelatedCopyPreserved(t *testing.T) {
 }
 
 func TestStaleCopyDuringAsyncSendDoesNotExpireNewEcho(t *testing.T) {
+	t.Parallel()
 	logDir := t.TempDir()
 	log, err := openChatLog(logDir, "conv1", "/w/app")
 	if err != nil {
@@ -631,3 +640,5 @@ func TestStaleCopyDuringAsyncSendDoesNotExpireNewEcho(t *testing.T) {
 		t.Fatalf("in-flight echo expired during async send: waiting=%d at=%v", len(log.waiting), r.f.at)
 	}
 }
+
+func init() { workGap, workGapMax = 100*time.Millisecond, 500*time.Millisecond }

@@ -75,7 +75,7 @@ func TestCleanStaleControlMaster(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "check cut short by the bound" {
 				old := controlOpTimeout
-				controlOpTimeout = 300 * time.Millisecond
+				controlOpTimeout = time.Second // the shell has to start in it
 				t.Cleanup(func() { controlOpTimeout = old })
 			}
 			log := fakeControlSSH(t, tc.check)
@@ -88,7 +88,7 @@ func TestCleanStaleControlMaster(t *testing.T) {
 
 			start := time.Now()
 			cleaned := CleanStaleControlMaster(t.Context(), host, ctrl)
-			if elapsed := time.Since(start); elapsed > 2*time.Second {
+			if elapsed := time.Since(start); elapsed > 4*time.Second {
 				t.Fatalf("took %v, want it bounded", elapsed)
 			}
 			if cleaned != tc.wantCleaned {

@@ -84,6 +84,7 @@ func buildTrustedCodexToml(hookBin, hooksSock string) string {
 // Hooks are on in Codex unless turned off, by either name of the switch: the
 // want of each is what codex features list says of it, of Codex 0.180.0.
 func TestCodexHookSwitchIsReadAsCodexReadsIt(t *testing.T) {
+	t.Parallel()
 	const hookBin, sock = "/opt/mako/bin/mako", "/run/mako/hooks.sock"
 	for features, want := range map[string]InstallStatus{
 		"":                                StatusInstalled,
@@ -958,6 +959,7 @@ func TestRelativeMakoHomeAndStableCoreLink(t *testing.T) {
 }
 
 func TestExternalShellHookNoOpsOutsideMako(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell guard test")
 	}
@@ -1080,6 +1082,7 @@ func FuzzMergeJSONHooks(f *testing.F) {
 // Setup and remove delete what the manifest names; a manifest naming a file
 // outside the skill is refused whole.
 func TestManagedManifestNamesOnlyFilesOfTheSkill(t *testing.T) {
+	t.Parallel()
 	for rel, ok := range map[string]bool{
 		"SKILL.md": true, "references/api.md": true,
 		"../../outside": false, "/etc/passwd": false, "a/../../b": false,

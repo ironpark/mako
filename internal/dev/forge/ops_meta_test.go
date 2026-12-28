@@ -16,6 +16,7 @@ import (
 )
 
 func TestNormalizeLabelColor(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"D73A4A":    "d73a4a",
 		"#0075ca":   "0075ca",

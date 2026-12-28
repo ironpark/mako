@@ -9,6 +9,7 @@ import (
 // Statuses set in a row hold in order however close they come: the wall
 // clock may read the same for both.
 func TestStatusesSetInARowHoldInOrder(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	for range 1000 {
 		s.SetStatus(protocol.AgentWorking)

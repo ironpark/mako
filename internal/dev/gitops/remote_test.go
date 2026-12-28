@@ -14,6 +14,7 @@ import (
 // A branch gh pr checkout set to pull a fork's pull request, from
 // refs/pull/n/head, leaves the remotes read, and its upstream too.
 func TestConfigReadsAPullRequestsUpstream(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	run("remote", "add", "origin", "https://github.com/octocat/Hello-World.git")
 	run("config", "branch.fork.remote", "origin")
@@ -36,6 +37,7 @@ func TestConfigReadsAPullRequestsUpstream(t *testing.T) {
 // its bare name, leaves the repository's status and diffs read, in its
 // main work tree and in a linked one, where go-git refuses the config.
 func TestStatusReadsARepositoryWithAPullRequestsUpstream(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -67,6 +69,7 @@ func TestStatusReadsARepositoryWithAPullRequestsUpstream(t *testing.T) {
 }
 
 func TestConfigRemote(t *testing.T) {
+	t.Parallel()
 	owner, remote := ConfigRemote([]byte("[remote \"origin\"]\n\turl = git@github.com:IronPark/Mako.git\n"))
 	if owner != "github.com/IronPark" || remote != "github.com/ironpark/mako" {
 		t.Fatalf("ConfigRemote = (%q, %q), want (github.com/IronPark, github.com/ironpark/mako)", owner, remote)
@@ -79,6 +82,7 @@ func TestConfigRemote(t *testing.T) {
 // Even when the checked-out branch itself tracks a PR ref, a tag, the local
 // repo (remote = .), or a deleted/gone upstream, Status and Diff succeed.
 func TestCheckedOutBranchWithNonBranchUpstreams(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(run func(...string) string)
@@ -140,6 +144,7 @@ func TestCheckedOutBranchWithNonBranchUpstreams(t *testing.T) {
 // Diff requires the repository root (DetectDotGit: false) and rejects
 // subdirectories with git.ErrRepositoryNotExists.
 func TestDiffRejectsSubdirectoryRoot(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "sub/file.txt", "old\n")
 	run("add", "sub/file.txt")
@@ -204,6 +209,7 @@ func TestStatusAcceptsRelativePaths(t *testing.T) {
 // A linked worktree whose commondir points to a missing path returns
 // git.ErrRepositoryIncomplete, matching go-git's PlainOpenWithOptions.
 func TestBrokenWorktreeCommonDirReturnsIncomplete(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -229,6 +235,7 @@ func TestBrokenWorktreeCommonDirReturnsIncomplete(t *testing.T) {
 
 // A .git file with extra whitespace after "gitdir:" is still resolved.
 func TestFindGitDirTrimsSpacesAfterGitdirPrefix(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -254,6 +261,7 @@ func TestFindGitDirTrimsSpacesAfterGitdirPrefix(t *testing.T) {
 // negative remote.*.fetch refspecs like ^refs/heads/ignore) are tolerated
 // while preserving valid fetch refspecs, URLs, and raw config reads.
 func TestParseConfigToleratesRebaseMergesAndNegativeFetchRefspecs(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -334,6 +342,7 @@ func TestParseConfigToleratesRebaseMergesAndNegativeFetchRefspecs(t *testing.T) 
 }
 
 func TestConfigSectionAndWorktreeConfig(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -356,6 +365,7 @@ func TestConfigSectionAndWorktreeConfig(t *testing.T) {
 }
 
 func TestRemoteTrackingRemotesFromWorktree(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -387,6 +397,7 @@ func TestRemoteTrackingRemotesFromWorktree(t *testing.T) {
 }
 
 func TestRemoteDefaultBranch(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -414,6 +425,7 @@ func TestRemoteDefaultBranch(t *testing.T) {
 }
 
 func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -664,6 +676,7 @@ func TestUntrustedGitPointersBlockedInConfigAndRefs(t *testing.T) {
 // safely handles shared handles (gitRoot == commonRoot) as well as distinct
 // linked-worktree handles.
 func TestTrustedGitDirsRetainsOpenedRoots(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "a\n")
 	run("add", "a.txt")
@@ -721,6 +734,7 @@ func TestTrustedGitDirsRetainsOpenedRoots(t *testing.T) {
 // Status names the default branch of the remote the branch tracks, or of
 // origin, as its HEAD names it: where pull requests go.
 func TestStatusNamesTheRemotesDefaultBranch(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)

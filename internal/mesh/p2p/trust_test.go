@@ -120,6 +120,7 @@ func newPipeCtrlSession(t *testing.T, remote PeerID, remoteKey ssh.PublicKey) (*
 }
 
 func TestTrustHandleTrustFinalReintroOnMidHandshakeReconsider(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		startTrusted bool
@@ -274,6 +275,7 @@ func TestTrustHandleTrustFinalReintroOnMidHandshakeReconsider(t *testing.T) {
 }
 
 func TestTrustHandleTrustFinalNoSpuriousReintroWhenUnchanged(t *testing.T) {
+	t.Parallel()
 	localID := PeerID("local.b32.i2p")
 	remoteID := PeerID("remote.b32.i2p")
 	remoteKey := testSSHKey(t)
@@ -534,6 +536,7 @@ func TestTrustWaitDoesNotRecreateDeadStateAfterForget(t *testing.T) {
 }
 
 func TestTrustSettleOneWayUsesShutTrusted(t *testing.T) {
+	t.Parallel()
 	localID := PeerID("local.b32.i2p")
 	remoteID := PeerID("remote.b32.i2p")
 	remoteKey := testSSHKey(t)

@@ -17,6 +17,7 @@ import (
 //     working once ReleaseTaskBridge hands authority back to log.
 //  4. Mismatched conversation IDs are rejected atomically under s.mu.
 func TestTaskSourceEpochGuardAndChangedWakeup(t *testing.T) {
+	t.Parallel()
 	var onChangeCalls atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:       "task-epoch-sess",
@@ -152,6 +153,7 @@ func TestTaskSourceEpochGuardAndChangedWakeup(t *testing.T) {
 //  3. SetConversation with the same conversation ID (e.g. path update) does not
 //     clear tasks or wake listeners spuriously.
 func TestTaskSetConversationHygieneAndReportBridgeTasksGuard(t *testing.T) {
+	t.Parallel()
 	var onChangeCalls atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:       "task-conv-hygiene",
@@ -248,6 +250,7 @@ func TestTaskSetConversationHygieneAndReportBridgeTasksGuard(t *testing.T) {
 }
 
 func TestTaskDynamicSessionCapMaskIncludesCapGoal(t *testing.T) {
+	t.Parallel()
 	if DynamicSessionCapMask&protocol.CapGoal == 0 {
 		t.Fatalf("DynamicSessionCapMask (%#x) does not include protocol.CapGoal (%#x)", DynamicSessionCapMask, protocol.CapGoal)
 	}

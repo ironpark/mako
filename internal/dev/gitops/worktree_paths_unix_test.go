@@ -14,6 +14,7 @@ import (
 // A FIFO among copy_paths is left out, not opened: reading one would wait
 // for a writer that never comes.
 func TestWorktreeBootstrapLeavesOutFIFOs(t *testing.T) {
+	t.Parallel()
 	root, _ := bootstrapRepo(t, "copy_paths = [\"conf\", \"pipe\"]\n", "conf/\npipe\n")
 	write(t, root, "conf/dev.json", "{}\n")
 	for _, p := range []string{filepath.Join(root, "conf", "fifo"), filepath.Join(root, "pipe")} {

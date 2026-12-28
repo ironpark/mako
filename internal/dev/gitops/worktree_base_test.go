@@ -59,6 +59,7 @@ func addAt(t *testing.T, dir string, w NewWorktree, want, base string) MadeWorkt
 // it, and gives a worktree's start, and its base, the local branch it
 // follows, unless the caller names its own start.
 func TestWorktreeBaseRef(t *testing.T) {
+	t.Parallel()
 	root, _, at := baseRepo(t, "base_ref = \"origin/main\"\n")
 	sub := filepath.Join(root, "sub", "dir")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -82,6 +83,7 @@ func TestWorktreeBaseRef(t *testing.T) {
 // folder it is made from, and records that folder's branch, even when
 // the folder is a worktree on another branch than the main one.
 func TestWorktreeStartsAtTheFoldersHead(t *testing.T) {
+	t.Parallel()
 	root, _, at := baseRepo(t, "")
 	addAt(t, root, NewWorktree{Branch: "w1"}, at["dev"], "dev")
 	other := addAt(t, root, NewWorktree{Branch: "w2", Start: "main"}, at["main"], "main")
@@ -92,6 +94,7 @@ func TestWorktreeStartsAtTheFoldersHead(t *testing.T) {
 }
 
 func TestLocalBranch(t *testing.T) {
+	t.Parallel()
 	root, run, at := baseRepo(t, "")
 	run("tag", "v1", "main")
 	run("remote", "add", "up/stream", t.TempDir())
@@ -111,6 +114,7 @@ func TestLocalBranch(t *testing.T) {
 // teardown_cmd is told of later: on a default launch, the branch dir has
 // checked out, and the caller's base when it names one.
 func TestWorktreeSetupIsToldItsBase(t *testing.T) {
+	t.Parallel()
 	root, _, at := baseRepo(t, "setup_cmd = \"printf %s \\\"$MAKO_WORKTREE_BASE\\\" > \\\"$MAKO_WORKTREE_REPO/base-$MAKO_WORKTREE_BRANCH\\\"\"\n")
 	told := func(branch string) string {
 		t.Helper()

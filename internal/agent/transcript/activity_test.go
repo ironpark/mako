@@ -13,6 +13,7 @@ import (
 )
 
 func TestActivityKeepsChildrenOutsideTheChatWindow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "c.jsonl")
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
@@ -51,6 +52,7 @@ func TestActivityKeepsChildrenOutsideTheChatWindow(t *testing.T) {
 }
 
 func TestActivityReadsCodexCancellationAndResume(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	info := &protocol.SessionInfo{Agent: "codex", ConversationId: "c"}
 	now := time.Now().UTC()
@@ -101,6 +103,7 @@ func TestActivityReadsCodexCancellationAndResume(t *testing.T) {
 }
 
 func TestActivityDatesTheLastMessage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	said, later := time.Now().UTC().Add(-time.Hour), time.Now().UTC()
 	at := func(t time.Time) string { return t.Format(time.RFC3339Nano) }
@@ -121,6 +124,7 @@ func TestActivityDatesTheLastMessage(t *testing.T) {
 
 // Antigravity dates its records by another name, and to the second.
 func TestActivityDatesWhatAntigravityLogs(t *testing.T) {
+	t.Parallel()
 	path := agy.New().LogPath(t.TempDir(), "c")
 	writeLog(t, path,
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-27T19:23:22Z","content":"<USER_REQUEST>\nRun the tests\n</USER_REQUEST>"}`+"\n"+
@@ -142,6 +146,7 @@ func TestActivityDatesWhatAntigravityLogs(t *testing.T) {
 // A log that lists the agent's skills says the commands it takes, read on
 // as the log grows; a later listing renews those it names again.
 func TestActivityReadsTheCommandsALogSays(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	listing := func(desc string, names ...string) string {
 		var content []string
@@ -177,6 +182,7 @@ func TestActivityReadsTheCommandsALogSays(t *testing.T) {
 }
 
 func TestActivityTracksAndClearsAuthErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("claude transcript auth error and recovery", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "c.jsonl")
 		info := &protocol.SessionInfo{Agent: "claude", ConversationId: "c"}

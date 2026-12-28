@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuildSessionCommandRefusesSecretReferences(t *testing.T) {
+	t.Parallel()
 	host := config.SSHHost{ID: "h1", Host: "gpu.local"}
 	agents := map[string]agentspec.Agent{
 		"codex": {

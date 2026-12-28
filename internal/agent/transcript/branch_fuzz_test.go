@@ -26,6 +26,7 @@ func claudeLine(t testing.TB, v map[string]any) string {
 }
 
 func TestReadFullSequentialZeroPostCutoffToolAndModelLeak(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "conv-leak-test.jsonl")
 
@@ -172,6 +173,7 @@ func TestReadFullSequentialZeroPostCutoffToolAndModelLeak(t *testing.T) {
 }
 
 func TestReadFullSequentialRawPromptOver32KiBAndContextCancel(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "conv-large-prompt.jsonl")
 
@@ -244,6 +246,7 @@ func TestReadFullSequentialRawPromptOver32KiBAndContextCancel(t *testing.T) {
 }
 
 func TestReadFullOMPBranchSequentialZeroPostCutoffToolLeak(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "omp-branch.jsonl")
 	lines := strings.Join([]string{

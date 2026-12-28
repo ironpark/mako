@@ -27,10 +27,8 @@ const (
 	copyTimeout = 45 * time.Second
 	failGapMax  = 30 * time.Second
 
-	// A copy is made this often while the cloud works, less often the
-	// longer nothing new comes, and now and then while it doesn't, as the
-	// user may go on with it on its page.
-	workGap, workGapMax = time.Second, 5 * time.Second
+	// A copy is made now and then while the cloud does not work, as the user
+	// may go on with it on its page.
 	restGap, restGapMax = 30 * time.Second, 10 * time.Minute
 	// lostAfter is how long a turn may bring nothing before the session is
 	// taken to have stopped without a word.
@@ -41,6 +39,10 @@ const (
 	// failuresTold is how many copies in a row fail before the chat says so.
 	failuresTold = 3
 )
+
+// A copy is made this often while the cloud works, less often the longer
+// nothing new comes. Only a test sets them.
+var workGap, workGapMax = time.Second, 5 * time.Second
 
 // errCopyCosts is a copy that had the model run: claude no longer knows the
 // command that is to do nothing.

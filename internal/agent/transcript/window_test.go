@@ -88,6 +88,7 @@ func checkWindow(t *testing.T, ops []byte) {
 }
 
 func TestWindowHoldsWhatFits(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(20) {
 		rnd := rand.New(rand.NewPCG(seed, 0))
 		ops := make([]byte, 1500)
@@ -111,6 +112,7 @@ func FuzzWindowHoldsWhatFits(f *testing.F) {
 // A session that reads many files keeps its window however long it is
 // followed: what Read's results lose of their line numbers is not counted.
 func TestCacheKeepsItsWindowAsResultsPileUp(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	info := &protocol.SessionInfo{Agent: "claude", ConversationId: "c", Project: "/p"}
 	f, err := os.Create(path)

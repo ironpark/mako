@@ -16,6 +16,7 @@ import (
 // A chat read on as its journal grows, its leaf moves and its branches
 // part is the one a first read finds.
 func TestOMPTreeReadOnIsAFirstRead(t *testing.T) {
+	t.Parallel()
 	info := &protocol.SessionInfo{Agent: "omp", ConversationId: "tree"}
 	for seed := range uint64(4) {
 		rnd := rand.New(rand.NewPCG(seed, 0))
@@ -90,6 +91,7 @@ func TestOMPTreeReadOnIsAFirstRead(t *testing.T) {
 // What a branch already showed is not read again as it grows, but is once
 // another branch is taken.
 func TestOMPTreeReadsOnlyWhatIsNew(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tree.jsonl")
 	info := &protocol.SessionInfo{Agent: "omp", ConversationId: "tree"}
 	log := `{"type":"session","id":"tree"}` + "\n"

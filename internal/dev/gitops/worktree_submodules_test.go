@@ -81,6 +81,7 @@ func removedWhole(t *testing.T, target RetireTarget) {
 }
 
 func TestRemoveCleanWorktreeWithSubmodules(t *testing.T) {
+	t.Parallel()
 	for _, force := range []bool{false, true} {
 		target, _ := submoduleWorktree(t, true)
 		w := &protocol.Worktree{Repo: target.Repo, Path: target.WorktreePath, Branch: target.Branch}
@@ -179,6 +180,7 @@ func TestRetireLooksIntoSubmodules(t *testing.T) {
 }
 
 func TestLockedWorktreeWithSubmodulesStays(t *testing.T) {
+	t.Parallel()
 	target, git := submoduleWorktree(t, true)
 	git(".", "worktree", "lock", target.WorktreePath)
 	if _, err := Retire(t.Context(), target, RetireAllow{Modified: true, Untracked: true, Ignored: true}); err == nil || !strings.Contains(err.Error(), "locked") {
@@ -188,6 +190,7 @@ func TestLockedWorktreeWithSubmodulesStays(t *testing.T) {
 }
 
 func TestRecoverRetiredWorktreeWithSubmodules(t *testing.T) {
+	t.Parallel()
 	target, git := submoduleWorktree(t, true)
 	at := quarantinePath(target.WorktreePath, target.Token)
 	if err := moveWorktree(t.Context(), target.Repo, target.WorktreePath, at); err != nil {

@@ -20,6 +20,7 @@ import (
 // updated over nor removed, and given none of what the plugin installed
 // was allowed or kept.
 func TestAFolderWrittenOverAnInstallIsADevFolder(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v1 := r.publish("1.makoplugin", build(t, files("tool", "1.0.0", "storage"), a))
@@ -73,6 +74,7 @@ func TestAFolderWrittenOverAnInstallIsADevFolder(t *testing.T) {
 // file of the system's beside the plugin's, starting with a dot, leaves
 // it the one installed.
 func TestAnInstalledFolderIsReadByItsContents(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	r.index("reg", &registry.Index{Plugins: []*registry.Entry{entry("p", a, r.publish("1.makoplugin", build(t, files("p", "1.0.0"), a)))}})
@@ -161,6 +163,7 @@ func (c *crashRig) exists(name string) bool {
 // short, the daemon starting again finds a pin naming the folder in
 // place, or none for none, and nothing staged left over.
 func TestAnInstallCutShortIsSettled(t *testing.T) {
+	t.Parallel()
 	a := newKey(t)
 	one, two := build(t, files("p", "1.0.0"), a), build(t, files("p", "2.0.0"), a)
 	pinned := func(c *crashRig) string {
@@ -242,6 +245,7 @@ func TestAnInstallCutShortIsSettled(t *testing.T) {
 // written over by hand, are forgotten as the daemon starts, and with
 // them what the plugin was allowed and kept.
 func TestAPinWithoutItsFolderIsForgotten(t *testing.T) {
+	t.Parallel()
 	a := newKey(t)
 	one := build(t, files("p", "1.0.0", "storage"), a)
 	for _, hand := range []bool{false, true} {
@@ -282,6 +286,7 @@ func TestAPinWithoutItsFolderIsForgotten(t *testing.T) {
 // An update a crash cut short before its folder was swapped is tried
 // again as an update, not refused as installed already.
 func TestAnUpdateCutShortIsRetried(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v1 := r.publish("1.makoplugin", build(t, files("p", "1.0.0"), a))
@@ -308,6 +313,7 @@ func TestAnUpdateCutShortIsRetried(t *testing.T) {
 // install of the ID by another key says so, in the listing and in what
 // the install answers, and goes ahead.
 func TestAnotherPublisherOfAnIDIsNoted(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a, b := newKey(t), newKey(t)
 	r.index("reg", &registry.Index{Plugins: []*registry.Entry{entry("p", a, r.publish("a.makoplugin", build(t, files("p", "1.0.0"), a)))}})
@@ -337,6 +343,7 @@ func TestAnotherPublisherOfAnIDIsNoted(t *testing.T) {
 // What a node remembers of publishers is bounded: the ID installed
 // longest ago goes first.
 func TestKnownPublishersAreBounded(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	k := pack.PublicKey(newKey(t))
 	for i := range maxKnown + 1 {

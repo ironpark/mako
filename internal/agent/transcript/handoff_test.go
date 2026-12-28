@@ -16,6 +16,7 @@ import (
 )
 
 func TestGroupTurnsAndBuildHandoffAllFit(t *testing.T) {
+	t.Parallel()
 	exit0 := int32(0)
 	msgs := []*protocol.ChatMessage{
 		{Role: "user", Text: "Investigate retry backoff in daemon"},
@@ -65,6 +66,7 @@ func TestGroupTurnsAndBuildHandoffAllFit(t *testing.T) {
 }
 
 func TestBuildHandoffBudgetedPreservesOriginalRecentKeyOutputsAndPointers(t *testing.T) {
+	t.Parallel()
 	exit1 := int32(1)
 	exit0 := int32(0)
 	var turns []Turn
@@ -148,6 +150,7 @@ func TestBuildHandoffBudgetedPreservesOriginalRecentKeyOutputsAndPointers(t *tes
 }
 
 func TestNormalizeHandoffBudget(t *testing.T) {
+	t.Parallel()
 	if got := NormalizeHandoffBudget(0); got != DefaultHandoffBudgetTokens {
 		t.Fatalf("NormalizeHandoffBudget(0) = %d, want %d", got, DefaultHandoffBudgetTokens)
 	}
@@ -200,6 +203,7 @@ func TestReadAllLogRejectsSandboxSymlink(t *testing.T) {
 }
 
 func TestBuildHandoffSanitizesTerminalSequences(t *testing.T) {
+	t.Parallel()
 	exit0 := int32(0)
 	turns := []Turn{
 		{
@@ -248,6 +252,7 @@ func TestBuildHandoffSanitizesTerminalSequences(t *testing.T) {
 }
 
 func TestReadAllLogLargeFilePreservesTurn1AndAlignsTailBoundary(t *testing.T) {
+	t.Parallel()
 	claude, ok := logsOf("claude")
 	if !ok {
 		t.Fatal("claude logs driver not found")
@@ -323,6 +328,7 @@ func TestReadAllLogLargeFilePreservesTurn1AndAlignsTailBoundary(t *testing.T) {
 }
 
 func TestReadAllLogMessageCapTurnBoundaryIntegrity(t *testing.T) {
+	t.Parallel()
 	claude, ok := logsOf("claude")
 	if !ok {
 		t.Fatal("claude logs driver not found")
@@ -428,6 +434,7 @@ func TestReadAllLogMessageCapTurnBoundaryIntegrity(t *testing.T) {
 }
 
 func TestBuildHandoffBudgetNeverTailClipsLatestTurnOrExtraNote(t *testing.T) {
+	t.Parallel()
 	t.Run("minimum budget with many turns and substantial ExtraNote", func(t *testing.T) {
 		exit1 := int32(1)
 		var turns []Turn
@@ -556,6 +563,7 @@ func TestBuildHandoffBudgetNeverTailClipsLatestTurnOrExtraNote(t *testing.T) {
 }
 
 func TestGroupTurnsPopulatesChronologicalParts(t *testing.T) {
+	t.Parallel()
 	exit0 := int32(0)
 	msgs := []*protocol.ChatMessage{
 		{Role: "user", Text: "Run checks and fix"},
@@ -597,6 +605,7 @@ func TestGroupTurnsPopulatesChronologicalParts(t *testing.T) {
 }
 
 func TestEstimateTokensAndClipToTokensCJK(t *testing.T) {
+	t.Parallel()
 	if got := EstimateTokens(""); got != 0 {
 		t.Fatalf("EstimateTokens(\"\") = %d, want 0", got)
 	}

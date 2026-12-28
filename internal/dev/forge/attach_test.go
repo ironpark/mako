@@ -181,6 +181,7 @@ func FuzzPlainName(f *testing.F) {
 }
 
 func TestAttachControlCodesGoOnBranchAndBackticksLinear(t *testing.T) {
+	t.Parallel()
 	if isText([]byte("colored \x1b[31mlog\x1b[0m")) {
 		t.Fatal("ANSI escape sequence should not be treated as inlineable plain text")
 	}

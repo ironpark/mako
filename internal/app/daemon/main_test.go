@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/zedhost"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // noRaceExitSleep starts a shell script line that execs this test binary as
@@ -113,6 +115,18 @@ func gateACPInitializeFromEnv() {
 	}()
 }
 
+// quicken shortens what the daemon waits for an agent, which tests of messages
+// and prompts would mostly spend waiting, and writes files without a sync.
+func quicken() {
+	fsutil.DisableSync()
+	deliverySettle, deliveryQuiet, deliveryPoll = 200*time.Millisecond, 400*time.Millisecond, 50*time.Millisecond
+	offerPoll, offerSettle, offerUnread = 50*time.Millisecond, 600*time.Millisecond, 1500*time.Millisecond
+	initialPromptPoll, initialPromptTaken = 20*time.Millisecond, 400*time.Millisecond
+	initialPromptIdleSettle, initialPromptShellQuiet = 100*time.Millisecond, 100*time.Millisecond
+	initialPromptPasteQuiet, initialPromptQuiet = 200*time.Millisecond, 400*time.Millisecond
+	session.ToldSettle = 2 * time.Second
+}
+
 // TestMain gives the tests a mako folder of their own: a daemon reads its
 // extensions, and compiles them into, the folder MAKO_HOME names, which
 // would otherwise be the user's. And a home folder of their own: a daemon
@@ -174,6 +188,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("MAKO_HOME", home)
 	os.Setenv("HOME", user)
 	os.Unsetenv("SSH_AUTH_SOCK")
+	quicken()
 	code := m.Run()
 	runTestMainCleanups()
 	os.RemoveAll(home)

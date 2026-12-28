@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,13 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
-	"google.golang.org/protobuf/proto"
 )
 
 // This subprocess emulates a native agent, holding its own log open. No API
@@ -51,6 +53,18 @@ func TestConversationAgentProcess(t *testing.T) {
 			os.Exit(0)
 		}
 	}
+	f, err := beginConversation(agent, os.Getenv("MAKO_FAKE_ROOT"), "", args)
+	if err != nil {
+		os.Exit(2)
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = io.Copy(os.Stdout, os.Stdin)
+	os.Exit(0)
+}
+
+// beginConversation has agent, started with args in folder cwd, log its
+// conversation under root.
+func beginConversation(agent, root, cwd string, args []string) (*os.File, error) {
 	id := ""
 	for i, arg := range args {
 		if (arg == "--session-id" || arg == "--resume" || arg == "resume") && i+1 < len(args) {
@@ -60,7 +74,6 @@ func TestConversationAgentProcess(t *testing.T) {
 	if id == "" {
 		id = conversationUUID()
 	}
-	root := os.Getenv("MAKO_FAKE_ROOT")
 	path := filepath.Join(root, "projects", "project", id+".jsonl")
 	if agent == "codex" {
 		path = filepath.Join(root, "sessions", "2026", "10", "26", "rollout-"+id+".jsonl")
@@ -68,20 +81,81 @@ func TestConversationAgentProcess(t *testing.T) {
 	_ = os.MkdirAll(filepath.Dir(path), 0700)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		os.Exit(2)
+		return nil, err
 	}
-	defer f.Close()
-	cwd, _ := os.Getwd()
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
 	var record any = map[string]any{"type": "user", "sessionId": id, "cwd": cwd, "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "original conversation"}}
 	if agent == "codex" {
 		record = map[string]any{"type": "session_meta", "payload": map[string]any{"id": id, "cwd": cwd, "timestamp": time.Now(), "source": "cli"}}
 	}
 	_ = json.NewEncoder(f).Encode(record)
-	_ = f.Sync()
 	capture, _ := json.Marshal(args)
 	_ = os.WriteFile(filepath.Join(root, "args.json"), capture, 0600)
-	_, _ = io.Copy(os.Stdout, os.Stdin)
-	os.Exit(0)
+	return f, nil
+}
+
+// What is typed to end a conversationAgent, as in a terminal.
+const (
+	keyEOF  = "\x04" // it exits
+	keyQuit = "\x1c" // it is killed
+)
+
+// conversationAgent is the agent of fakeAgent without a process, for tests of
+// what does not depend on one. d is told of its conversation, unless nil, as it
+// would find that itself by the files a process has open.
+func conversationAgent(t *testing.T, d *Daemon) session.Program {
+	return func(req session.SpawnRequest, in io.Reader, out io.Writer) int64 {
+		env := map[string]string{}
+		for _, kv := range req.Env {
+			k, v, _ := strings.Cut(kv, "=")
+			env[k] = v
+		}
+		if root := env["MAKO_FAKE_ROOT"]; root != "" {
+			f, err := beginConversation(env["MAKO_FAKE_AGENT"], root, req.Dir, req.Command[1:])
+			if err != nil {
+				t.Error(err)
+				return 2
+			}
+			defer func() { _ = f.Close() }()
+			if d != nil {
+				stop := make(chan struct{})
+				defer close(stop)
+				go tellConversation(d, req.SessionID, env["MAKO_FAKE_AGENT"], f.Name(), stop)
+			}
+		}
+		_, _ = io.WriteString(out, "ready\x1b[?2004h") // that it takes pasted text
+		for buf := make([]byte, 4<<10); ; {
+			n, err := in.Read(buf)
+			switch {
+			case err != nil || bytes.Contains(buf[:n], []byte(keyEOF)):
+				return 0
+			case bytes.Contains(buf[:n], []byte(keyQuit)):
+				return -1
+			}
+			_, _ = out.Write(buf[:n])
+		}
+	}
+}
+
+// tellConversation binds session id of d, once it runs, to the log at path.
+func tellConversation(d *Daemon, id, agent, path string, stop <-chan struct{}) {
+	for {
+		if s, ok := d.sessions.get(id); ok {
+			if s.TranscriptPath() != "" {
+				return
+			}
+			if conversation, _, err := transcript.Identify(agent, s.Info().GetProject(), []string{path}); err == nil && conversation != "" {
+				_ = d.bindConversation(s, conversation, path)
+			}
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 func fakeAgent(t *testing.T, agent string) (string, string) {
@@ -92,7 +166,9 @@ func fakeAgent(t *testing.T, agent string) (string, string) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(t.TempDir(), agent)
-	body := "#!/bin/sh\n" + noRaceExitSleep + "exec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run=TestConversationAgentProcess -- \"$@\"\n"
+	// What the daemon asks of the program is answered without the test binary,
+	// which takes a while to start.
+	body := "#!/bin/sh\nfor arg; do case $arg in --help) echo --no-daemon; exit;; --version) echo 1.5.25; exit;; esac; done\n" + noRaceExitSleep + "exec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run=TestConversationAgentProcess -- \"$@\"\n"
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}

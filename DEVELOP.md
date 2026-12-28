@@ -62,6 +62,7 @@ Dock badge goes through the Objective-C runtime.
 | `make app` | `bin/mako.app`, the desktop app bundled for macOS by `ggui build` from `ggui.toml` and signed ad hoc |
 | `make dev` | Runs the desktop app with `ggui dev`, rebuilding and restarting it whenever its code changes |
 | `make test` | `go test ./...` |
+| `make test-fast` | every test, each package's in several processes at once; `ARGS="-race ./internal/app/daemon"` for flags and packages |
 | `make vet` | Runs `make gui-vet`, vets Go packages including e2e, and compiles the e2e tests |
 | `make gui-vet` | Runs `ggui vet --tests ./...` |
 | `make fmt` | `gofmt` over the tree |
@@ -665,7 +666,7 @@ in the packages' own variables, as `internal/app/daemon`'s `testRegistries`.
 
 ## IVNP roadmap
 
-Mako embeds `gosuda.org/ivnp v0.15.0` (`internal/mesh/p2p`). Alongside the core
+Mako embeds `gosuda.org/ivnp` (`internal/mesh/p2p`). Alongside the core
 `lan` + `ivnp_net` + optional `i2p` stack and self-hosted dedicated meshes
 (`p2p.mesh`, `internal/mesh/p2p/mesh.go`: `ivnp.NewDedicatedNetwork` with
 `ivnp.WithPeerAdmission`; see [docs/usage.md](docs/usage.md#dedicated-meshes)),

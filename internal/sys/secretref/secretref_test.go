@@ -16,6 +16,7 @@ import (
 )
 
 func TestIsRefMatchesWholeValuesOnly(t *testing.T) {
+	t.Parallel()
 	for v, want := range map[string]bool{
 		"op://vault/item/field":       true,
 		"keychain://svc/acct":         true,
@@ -52,6 +53,7 @@ func TestIsRefMatchesWholeValuesOnly(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	good := []string{
 		"op://vault/item/field",
 		"op://vault/item/section/field",
@@ -95,6 +97,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseRefusesReservedServices(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		"keychain://mako%20plugin%20okf%20(abcd)/secret:tok",
 		"keychain://mako%20providers%20(1234)/openai",
@@ -114,6 +117,7 @@ func TestParseRefusesReservedServices(t *testing.T) {
 }
 
 func TestErrorsNeverHoldTheReferencedItem(t *testing.T) {
+	t.Parallel()
 	_, err := Parse("op://vault/topsecret-item")
 	if err == nil || strings.Contains(err.Error(), "topsecret-item") {
 		t.Fatalf("error names the item: %v", err)
@@ -121,6 +125,7 @@ func TestErrorsNeverHoldTheReferencedItem(t *testing.T) {
 }
 
 func TestResolveKeychain(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	if err := kc.Set("svc", "acct", "pa$$word $HOME"); err != nil {
 		t.Fatal(err)
@@ -159,6 +164,7 @@ func TestResolveKeychainNeverFallsBackToAFile(t *testing.T) {
 }
 
 func TestResolveCachesBriefly(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	_ = kc.Set("svc", "acct", "v1")
 	now := time.Unix(1000, 0)
@@ -230,6 +236,7 @@ func calls(t *testing.T, log string) []string {
 }
 
 func TestResolveOp(t *testing.T) {
+	t.Parallel()
 	program, log := fakeOp(t, "s3cr$et $PATH", false, 0)
 	r := &Resolver{Op: program}
 	got, err := r.Resolve(t.Context(), "op://Private/GitHub/token")
@@ -246,6 +253,7 @@ func TestResolveOp(t *testing.T) {
 }
 
 func TestResolveOpFailureKeepsNoValue(t *testing.T) {
+	t.Parallel()
 	program, _ := fakeOp(t, "unused", true, 0)
 	r := &Resolver{Op: program}
 	_, err := r.Resolve(t.Context(), "op://Private/GitHub/token")
@@ -261,6 +269,7 @@ func TestResolveOpFailureKeepsNoValue(t *testing.T) {
 }
 
 func TestResolveOpSingleFlight(t *testing.T) {
+	t.Parallel()
 	program, log := fakeOp(t, "shared", false, 300*time.Millisecond)
 	r := &Resolver{Op: program}
 	var wg sync.WaitGroup
@@ -287,6 +296,7 @@ func TestResolveOpSingleFlight(t *testing.T) {
 }
 
 func TestResolveWaiterGivesUpAlone(t *testing.T) {
+	t.Parallel()
 	program, _ := fakeOp(t, "late", false, 300*time.Millisecond)
 	r := &Resolver{Op: program}
 	first := make(chan error, 1)

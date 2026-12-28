@@ -13,6 +13,7 @@ import (
 )
 
 func TestOMPRPCTreeChatAcrossNavigationAndAppend(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	const header = "{\"type\":\"session\",\"id\":\"tree\"}\n"
 	const root = "{\"type\":\"message\",\"id\":\"a\",\"parentId\":null,\"message\":{\"role\":\"user\",\"content\":\"question\"}}\n"
@@ -61,6 +62,7 @@ func TestOMPRPCTreeChatAcrossNavigationAndAppend(t *testing.T) {
 }
 
 func TestReadAllOMPBranchActiveOnlyAndErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "branch.jsonl")
 	lines := strings.Join([]string{
@@ -164,6 +166,7 @@ func TestReadAllOMPBranchActiveOnlyAndErrors(t *testing.T) {
 }
 
 func TestReadAllOMPBranchHandoffLimitsPreserveFirstTurn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "large.jsonl")
 	var sb strings.Builder

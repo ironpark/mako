@@ -11,6 +11,7 @@ import (
 )
 
 func TestLayoutDocTier1(t *testing.T) {
+	t.Parallel()
 	cat := layoutdoc.BuiltinCatalog()
 	def := layoutdoc.Default()
 	rawDef, err := json.Marshal(def)
@@ -103,6 +104,7 @@ func TestLayoutDocTier1(t *testing.T) {
 }
 
 func TestLayoutDocTier2SelectPanicsB8(t *testing.T) {
+	t.Parallel()
 	cat := layoutdoc.BuiltinCatalog()
 
 	safeApply := func(t *testing.T, d *layoutdoc.Doc, ops []layoutdoc.Op) (*layoutdoc.Doc, error) {
@@ -167,6 +169,7 @@ func TestLayoutDocTier2SelectPanicsB8(t *testing.T) {
 }
 
 func TestUIBlockTier1(t *testing.T) {
+	t.Parallel()
 	richJSON := `{
 		"kind": "column",
 		"gap": 8,
@@ -288,6 +291,7 @@ func TestUIBlockTier1(t *testing.T) {
 }
 
 func TestUIBlockTier2SpoofingB20(t *testing.T) {
+	t.Parallel()
 	spoofs := []struct {
 		name  string
 		token string

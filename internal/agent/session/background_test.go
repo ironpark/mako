@@ -15,6 +15,7 @@ func publishedStatus(s *Session) protocol.AgentStatus {
 }
 
 func TestBackgroundOverOnlyOnceNothingFollows(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for name, c := range map[string]struct {
 		after func(s *Session)

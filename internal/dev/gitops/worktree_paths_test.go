@@ -11,6 +11,7 @@ import (
 // A config's paths may not name a .git in any case or spelling a
 // case-insensitive file system or Windows reads as one.
 func TestWorktreeConfigPathsRefuseDotGit(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{".git", ".GIT/hooks", "sub/.Git/config", ".git./hooks", ".git /x", "a/../.git"} {
 		if _, err := cleanWorktreeRelPath(p); err == nil {
 			t.Errorf("%q taken", p)
@@ -55,6 +56,7 @@ func addRefused(t *testing.T, root string, run func(args ...string) string, star
 // A symlink that leads nowhere is refused rather than taken for a path in
 // the repository, as is one that leads out of it.
 func TestWorktreeBootstrapRefusesDanglingAndEscapingSymlinks(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	write(t, outside, "secret", "s\n")
 	for name, tc := range map[string]struct{ config, link, target, want string }{
@@ -83,6 +85,7 @@ func TestWorktreeBootstrapRefusesDanglingAndEscapingSymlinks(t *testing.T) {
 // linking or copying it would hand the worktree the main repository's
 // hooks and config.
 func TestWorktreeBootstrapRefusesSymlinksToDotGitOrTheRoot(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ config, link, target, want string }{
 		"shared to .git":   {`shared_paths = ["gl"]`, "gl", ".git", "outside the repository"},
 		"shared to root":   {`shared_paths = ["self"]`, "self", ".", "outside the repository"},
@@ -105,6 +108,7 @@ func TestWorktreeBootstrapRefusesSymlinksToDotGitOrTheRoot(t *testing.T) {
 // A symlink the checked-out branch has on the way to a path is refused, so
 // nothing is linked or copied through it to outside the worktree.
 func TestWorktreeBootstrapRefusesSymlinksInTheWorktree(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	for name, config := range map[string]string{
 		"copy":   `copy_paths = ["conf/secret.env"]`,
@@ -134,6 +138,7 @@ func TestWorktreeBootstrapRefusesSymlinksInTheWorktree(t *testing.T) {
 // What copy_paths copies keeps its relative symlinks that stay in the
 // repository's files.
 func TestWorktreeBootstrapCopiesInnerSymlinks(t *testing.T) {
+	t.Parallel()
 	root, _ := bootstrapRepo(t, "copy_paths = [\"conf\"]\n", "conf/\n")
 	write(t, root, "conf/dev.json", "{}\n")
 	if err := os.Symlink("dev.json", filepath.Join(root, "conf", "current.json")); err != nil {
@@ -157,6 +162,7 @@ func TestWorktreeBootstrapCopiesInnerSymlinks(t *testing.T) {
 // leads to a link out of the repository is refused, and one that leads
 // nowhere is left out.
 func TestWorktreeBootstrapFollowsNestedSymlinks(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	write(t, outside, "secret", "s\n")
 	t.Run("chained out", func(t *testing.T) {
@@ -196,6 +202,7 @@ func TestWorktreeBootstrapFollowsNestedSymlinks(t *testing.T) {
 // A .git inside a copied folder, as a repository checked out in it has,
 // is left out: git would run its config and hooks in the worktree.
 func TestWorktreeBootstrapLeavesOutNestedGit(t *testing.T) {
+	t.Parallel()
 	root, _ := bootstrapRepo(t, "copy_paths = [\"vendor\"]\n", "vendor/\n")
 	write(t, root, "vendor/lib/a.txt", "a\n")
 	write(t, root, "vendor/lib/.git/config", "[core]\n\tfsmonitor = touch pwned\n")
@@ -219,6 +226,7 @@ func TestWorktreeBootstrapLeavesOutNestedGit(t *testing.T) {
 // On Windows, where hooks run under cmd, a branch or base with what cmd
 // reads as its own is refused before a hook names it as %NAME%.
 func TestCmdSafe(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"a&calc", "x|y", "p%PATH%", "b^c", "q\"r", "w!x!", "(z)", "l<m", "n>o", "a\nb", "a\rb"} {
 		if err := cmdSafe("main", v); err == nil {
 			t.Errorf("%q taken", v)

@@ -13,6 +13,7 @@ import (
 // mako run says when the repository of its session has hooks the user
 // does not trust, and the command that trusts them on the node it ran on.
 func TestRepoHooksNotice(t *testing.T) {
+	t.Parallel()
 	var asked []*protocol.RepoTrust
 	answer := func(info *protocol.RepoTrustInfo, err error) repoTrustAsker {
 		return func(_ context.Context, r *protocol.RepoTrust) (*protocol.RepoTrustInfo, error) {

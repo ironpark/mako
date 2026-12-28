@@ -12,6 +12,7 @@ import (
 
 // ReadSandboxedFile refuses a FIFO rather than blocking forever waiting for a writer.
 func TestReadSandboxedFileRefusesFIFO(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600); err != nil {
 		t.Skip("no FIFOs:", err)
@@ -43,6 +44,7 @@ func TestReadSandboxedFileRefusesFIFO(t *testing.T) {
 // openSandboxedRegular uses O_NONBLOCK on Unix so even a TOCTOU swap to a FIFO
 // right after Lstat never blocks waiting for a writer.
 func TestOpenSandboxedRegularNonBlockingFIFO(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600); err != nil {
 		t.Skip("no FIFOs:", err)

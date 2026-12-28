@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // Sandboxed per-scope private file storage for plugins under
@@ -303,7 +304,7 @@ func (s *datafsStore) write(scopeKey, rawPath, text string, rawData []byte, make
 	}
 	_, err = f.Write(data)
 	if err == nil {
-		err = f.Sync()
+		err = fsutil.Sync(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

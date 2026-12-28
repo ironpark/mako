@@ -14,6 +14,7 @@ import (
 // one introduction at a time, and one more follows with what it says now: a
 // peer hangs up on a host that starts more than it finishes.
 func TestReconsiderIntroducesOneAtATime(t *testing.T) {
+	t.Parallel()
 	remoteID, remoteKey := PeerID("remote.b32.i2p"), testSSHKey(t)
 	fh := newFakeTrustHost(t, "local.b32.i2p")
 	tr := newTrust(NewKeys(t.TempDir()), NewSSHKeys(""), intro{Node: "local", Name: "0"}, nil, slog.New(slog.DiscardHandler))
@@ -69,6 +70,7 @@ func TestReconsiderIntroducesOneAtATime(t *testing.T) {
 
 // Keys changing in a burst leave a peer's link and its streams be.
 func TestABurstOfReconsiderKeepsTheLink(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	server, laptop := newHost(t), newHost(t)

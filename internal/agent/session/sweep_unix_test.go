@@ -15,6 +15,7 @@ import (
 // Closing a session ends what its agent left running, however it hid from
 // the hang-up.
 func TestClosingEndsWhatTheAgentStarted(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "sweep", Command: []string{"sh", "-c", "nohup sleep 60 >/dev/null 2>&1 & sleep 60"}})
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestClosingEndsWhatTheAgentStarted(t *testing.T) {
 // macOS revokes the terminal as its leader exits, so there only Linux's
 // case is not.
 func TestAnAgentEndsThoughItLeftTheTerminalHeld(t *testing.T) {
+	t.Parallel()
 	ready := filepath.Join(t.TempDir(), "ready")
 	script := `(trap '' HUP; unset MAKO_SCOPE
 if command -v setsid >/dev/null; then exec setsid sh -c "touch '` + ready + `'; exec sleep 8"; fi
@@ -73,6 +75,7 @@ while [ ! -e '` + ready + `' ]; do sleep 0.05; done; printf bye; exit 3`
 }
 
 func TestHasEntry(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		block string
 		has   bool

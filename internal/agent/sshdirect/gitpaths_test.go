@@ -118,6 +118,7 @@ func TestGitPathsVerbatim(t *testing.T) {
 
 // TestGitGrepPathsVerbatim searches as a host without ripgrep does.
 func TestGitGrepPathsVerbatim(t *testing.T) {
+	t.Parallel()
 	repo := initSSHRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "한글: 문서.md"), []byte("one\na: needle\n"), 0o644); err != nil {
 		t.Fatal(err)

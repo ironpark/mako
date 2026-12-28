@@ -32,6 +32,7 @@ func sent[T proto.Message](t *testing.T, m T, err error) T {
 // A source file in an older encoding shows its changes, and a hunk of them is
 // discarded to the bytes HEAD has.
 func TestDiffOfTextThatIsNotUTF8(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	old := "int a;\n// \xc7\xd1\xb1\xdb\nint b;\n" // CP949
 	write(t, root, "k.c", old)
@@ -56,6 +57,7 @@ func TestDiffOfTextThatIsNotUTF8(t *testing.T) {
 // is asked of the path it is listed under is done to it. The file is made in
 // the index alone, for a disk that takes no such name.
 func TestPathThatIsNotUTF8(t *testing.T) {
+	t.Parallel()
 	const name = "dir/\xc7\xd1\xb1\xdb.txt"
 	root, git := cliRepo(t)
 	git("commit", "-q", "--allow-empty", "-m", "first")
@@ -97,6 +99,7 @@ func TestPathThatIsNotUTF8(t *testing.T) {
 // A commit in an encoding it does not name, as other programs than git write
 // one, is in the history with the rest.
 func TestHistoryWithACommitThatIsNotUTF8(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	git("commit", "-q", "--allow-empty", "-m", "first")
 	raw := filepath.Join(t.TempDir(), "commit")

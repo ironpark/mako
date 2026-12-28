@@ -17,6 +17,7 @@ import (
 // A turn's end the screen only suggests is confirmed before it is taken;
 // one it shows outright, or work, is taken at once.
 func TestTheScreensTurnEndIsConfirmed(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	w := &screenWatch{state: detect.Working, at: now}
 	gone := detect.Rule{}
@@ -50,6 +51,7 @@ func TestTheScreensTurnEndIsConfirmed(t *testing.T) {
 // waiting, and keeps messages from being typed into it; one older than
 // them does not.
 func TestADialogOnScreenWaits(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning, status: protocol.AgentWorking, statusAt: now}
 	s.screen = &screenWatch{scanned: true, state: detect.Blocked, visible: true, at: now.Add(time.Second)}
@@ -77,6 +79,7 @@ func TestADialogOnScreenWaits(t *testing.T) {
 // An agent no hook reported on is what its screen shows, and at its
 // prompt when that shows one.
 func TestAnUnheardAgentIsWhatItsScreenShows(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.screen = &screenWatch{scanned: true, state: detect.Working, at: time.Now()}
 	if ok, _ := s.AtPrompt(); statusOf(s) != protocol.AgentWorking || ok {
@@ -95,6 +98,7 @@ func TestAnUnheardAgentIsWhatItsScreenShows(t *testing.T) {
 // The screen ends a turn the hooks left at work once it has shown the
 // prompt, since they last said work, for screenSettle.
 func TestThePromptOnScreenEndsAnUnreportedTurn(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning, status: protocol.AgentWorking, statusAt: now}
 	s.screen = &screenWatch{scanned: true, state: detect.Idle, visible: true, at: now.Add(time.Second)}
@@ -122,6 +126,7 @@ func TestThePromptOnScreenEndsAnUnreportedTurn(t *testing.T) {
 // prompt given while that settled starts the next turn, though its hook
 // comes in after.
 func TestAPromptGivenAsTheScreenSettlesStartsATurn(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning, status: protocol.AgentWorking, statusAt: now}
 	shown := now.Add(time.Second)
@@ -141,6 +146,7 @@ func TestAPromptGivenAsTheScreenSettlesStartsATurn(t *testing.T) {
 // Work the screen shows outright, for a while since the hooks said the
 // turn ended, is a turn they did not tell of; a glimpse of it is not.
 func TestWorkOnScreenOutweighsAnEndedTurn(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning, status: protocol.AgentDone, statusAt: now}
 	s.screen = &screenWatch{scanned: true, state: detect.Working, visible: true, at: now.Add(time.Second)}
@@ -160,6 +166,7 @@ func TestWorkOnScreenOutweighsAnEndedTurn(t *testing.T) {
 // A question dialog answered via KeyedAnswers does not also populate
 // ScreenDialog, while non-question dialogs (such as permissions) still do.
 func TestKeyedQuestionSuppressesScreenDialog(t *testing.T) {
+	t.Parallel()
 	term, err := gostty.New(120, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +195,7 @@ func TestKeyedQuestionSuppressesScreenDialog(t *testing.T) {
 }
 
 func TestEncodeKeysEncodesSpace(t *testing.T) {
+	t.Parallel()
 	term, err := gostty.New(80, 24)
 	if err != nil {
 		t.Fatal(err)
