@@ -205,6 +205,10 @@ func (x sessionIndex) familyPlace(root *layoutNode, id string) (*tabGroup, int) 
 	return at, i + 1
 }
 
+// familyDotGap parts the dots of familyMarks so that the halos of two at
+// work, which reach past each dot, stay clear of each other.
+const familyDotGap = 2*haloReach + 1
+
 // familyMarks are a tab's marks of the agents shown in it beside its own:
 // a dot for each, as a tab's own dot says how its agent is, the one
 // asking the user first, three at most and then how many more.
@@ -230,7 +234,7 @@ func familyMarks(m *model, kids []*protocol.SessionInfo) ggui.Widget {
 	if n := len(kids) - 3; n > 0 {
 		dots = append(dots, widget.Text("+"+strconv.Itoa(n)).Size(10.5).Color(skin.Muted).NoWrap())
 	}
-	return widget.Box(widget.Row(dots...).Gap(3).Align(widget.AlignCenter)).Pad(0, 5).Height(15).Radius(7.5).Border(1, skin.BorderAccent)
+	return widget.Box(widget.Row(dots...).Gap(familyDotGap).Align(widget.AlignCenter)).Pad(0, 5).Height(15).Radius(7.5).Border(1, skin.BorderAccent)
 }
 
 // familyMarksWidth is about how wide familyMarks draws for n agents.
@@ -238,7 +242,7 @@ func familyMarksWidth(n int) float64 {
 	if n == 0 {
 		return 0
 	}
-	w := float64(min(n, 3))*(dotSize+3) + 10 + 6
+	w := float64(min(n, 3))*(dotSize+familyDotGap) + 10 + 6
 	if n > 3 {
 		w += 20
 	}

@@ -46,9 +46,7 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 		return dotError
 	case s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting:
 		return dotWaiting
-	// Work its terminal reports, as the daemon read it: not as this
-	// window's own terminal did, which a window without it would not show.
-	case protocol.AtWork(s.GetStatus()) || ((s.GetStatus() == "" || s.GetStatus() == protocol.AgentIdle) && s.GetBusy()):
+	case busy(s):
 		return dotWorking
 	case m.sessions.isUnread(s.GetId()):
 		return dotDone
@@ -59,6 +57,13 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 // failed reports whether s's agent stopped on an error rather than finished.
 func failed(s *protocol.SessionInfo) bool {
 	return s.GetAuthError() != nil || s.GetStatus() == protocol.AgentError
+}
+
+// busy reports whether s's agent is at work, by its status or by what its
+// terminal reports, as the daemon read it: not as this window's own terminal
+// did, which a window without it would not show.
+func busy(s *protocol.SessionInfo) bool {
+	return protocol.AtWork(s.GetStatus()) || ((s.GetStatus() == "" || s.GetStatus() == protocol.AgentIdle) && s.GetBusy())
 }
 
 // dotFor follows a session's dot as the polls and the terminal change it.
