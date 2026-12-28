@@ -54,6 +54,7 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 	}).WithEqual(slices.Equal[[]string])
 	drag := newCapsuleDrag()
 	return ggui.View(team, func(ids []string) ggui.Widget {
+		drag.keep(ids)
 		if len(ids) == 0 {
 			return widget.EmptyBox()
 		}

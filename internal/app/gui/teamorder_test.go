@@ -258,3 +258,30 @@ func TestACapsuleDropsWhereItIsLetGo(t *testing.T) {
 	settleCapsules(p)
 	checkCapsules(t, p, "cat let go where it was", "bee", "ant", "cat")
 }
+
+// A capsule held as its agent goes away is not held once the agent is back,
+// whether others were in the row meanwhile or none.
+func TestACapsuleBackInTheRowIsNotHeld(t *testing.T) {
+	for name, meanwhile := range map[string][]string{"others stay": {"bee", "cat"}, "none stays": nil} {
+		t.Run(name, func(t *testing.T) {
+			m, p := newTeamProbe(t, 900, "ant", "bee", "cat")
+			cat := capsuleAt(t, p, "cat").Center()
+			liftCapsule(p, capsuleAt(t, p, "ant").Center(), cat)
+			setTeam(m, meanwhile...)
+			p.Frame()
+			setTeam(m, "ant", "bee", "cat")
+			p.Frame()
+			p.Move(cat.Add(ggui.Pt(-4, 0)))
+			settleCapsules(p)
+			checkCapsules(t, p, "ant back", "ant", "bee", "cat")
+			p.Release(cat)
+			settleCapsules(p)
+			checkCapsules(t, p, "let go", "ant", "bee", "cat")
+			if got := signal.Peek(m.Prefs).AgentOrder; len(got) != 0 {
+				t.Fatalf("the drag kept the order %v", got)
+			}
+			dragRow(t, p, capsuleAt(t, p, "ant").Center(), cat)
+			checkCapsules(t, p, "dragged again", "bee", "cat", "ant")
+		})
+	}
+}

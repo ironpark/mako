@@ -58,6 +58,14 @@ func newCapsuleDrag() *capsuleDrag {
 	return &capsuleDrag{shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
 }
 
+// keep ends the drag of a capsule that is not among ids, the row's agents:
+// one that comes back is not held anymore.
+func (d *capsuleDrag) keep(ids []string) {
+	if !slices.Contains(ids, d.id) {
+		d.id = ""
+	}
+}
+
 // capsuleKey is the identity of agent id's capsule in the row drag is of,
 // so that focus follows it as it moves.
 type capsuleKey struct {
@@ -82,9 +90,7 @@ func (s *capsuleStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.at = r
 	from := slices.Index(s.ids, d.id)
 	var lifted ggui.Rect
-	if from < 0 {
-		d.id = "" // the agent went away mid-drag
-	} else {
+	if from >= 0 {
 		lifted, d.to = s.lifted(dst, r), s.nearest()
 	}
 	if d.settle {
@@ -249,15 +255,16 @@ type capsuleSource struct {
 	id    string
 }
 
-func (c *capsuleSource) DragValue() any { return capsuleKey{drag: c.strip.drag, id: c.id} }
+// DragValue is asked for once, as the drag starts: DragMoved does not start
+// one that capsuleDrag.keep ended.
+func (c *capsuleSource) DragValue() any {
+	d := c.strip.drag
+	d.id, d.last = c.id, ggui.FrameTime()
+	return capsuleKey{drag: d, id: c.id}
+}
 
 func (c *capsuleSource) DragMoved(at, grab ggui.Point) {
-	d := c.strip.drag
-	if d.id == "" {
-		d.id, d.grab, d.last = c.id, grab, ggui.FrameTime()
-		d.to = slices.Index(c.strip.ids, c.id)
-	}
-	d.at = at
+	c.strip.drag.at, c.strip.drag.grab = at, grab
 }
 
 func (c *capsuleSource) DragEnded(bool) {
