@@ -33,19 +33,51 @@ func hideArchived(groups []sessionGroup, l spaceList) []sessionGroup {
 	if len(l.Archived) == 0 && len(l.ArchivedProjects) == 0 {
 		return groups
 	}
-	hidden := make(map[string]bool, len(l.Archived))
-	for _, id := range l.Archived {
-		hidden[id] = true
+	var hidden map[string]bool
+	if len(l.Archived) > 0 {
+		hidden = make(map[string]bool, len(l.Archived))
+		for _, id := range l.Archived {
+			hidden[id] = true
+		}
 	}
-	out := make([]sessionGroup, 0, len(groups))
-	for _, g := range groups {
-		all := len(g.Sessions)
-		g.Sessions = slices.DeleteFunc(slices.Clone(g.Sessions), func(s *protocol.SessionInfo) bool { return hidden[s.GetId()] })
-		g.Elsewhere += all - len(g.Sessions)
-		if len(g.Sessions) == 0 && (g.KeptIn != "" || slices.Contains(l.ArchivedProjects, scopeKey{Section: g.Key})) {
+	var out []sessionGroup
+	for idx, g := range groups {
+		changed := false
+		if len(hidden) > 0 && len(g.Sessions) > 0 {
+			for si, s := range g.Sessions {
+				if !hidden[s.GetId()] {
+					continue
+				}
+				filtered := make([]*protocol.SessionInfo, si, len(g.Sessions)-1)
+				copy(filtered, g.Sessions[:si])
+				for _, rest := range g.Sessions[si+1:] {
+					if !hidden[rest.GetId()] {
+						filtered = append(filtered, rest)
+					}
+				}
+				g.Elsewhere += len(g.Sessions) - len(filtered)
+				g.Sessions = filtered
+				changed = true
+				break
+			}
+		}
+		drop := len(g.Sessions) == 0 && (g.KeptIn != "" || slices.Contains(l.ArchivedProjects, scopeKey{Section: g.Key}))
+		if !changed && !drop {
+			if out != nil {
+				out = append(out, g)
+			}
 			continue
 		}
-		out = append(out, g)
+		if out == nil {
+			out = make([]sessionGroup, idx, len(groups))
+			copy(out, groups[:idx])
+		}
+		if !drop {
+			out = append(out, g)
+		}
+	}
+	if out == nil {
+		return groups
 	}
 	return out
 }
@@ -137,7 +169,7 @@ func (m *model) shownScope(space string, k scopeKey) scopeKey {
 func (m *model) shownScopes(p spaceSet) func(l spaceList, space string, k scopeKey) scopeKey {
 	sections := sync.OnceValues(func() (whereabouts, []sessionGroup) {
 		all := m.sectionsNow(p.spaceList, m.sessions.peekList())
-		return whereaboutsIn(p, all, m.sessions.rememberedParents()), all
+		return whereaboutsInState(p, all, m.sessions.subagentParents, true), all
 	})
 	return func(l spaceList, space string, k scopeKey) scopeKey {
 		i, _, ok := spaceIndexInSet(p, space)

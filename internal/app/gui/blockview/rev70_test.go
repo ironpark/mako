@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -60,6 +62,71 @@ func TestLogNodeRenderFilterAndCopy(t *testing.T) {
 		p.Click(filter.Rect.Center())
 		p.Text("step 42")
 		p.Frame()
+	}
+}
+
+func TestLogKVCodeNodesUseZeroLayersAndOffloadFilterCaret(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	img := ggfx.NewImage(520, 340)
+	defer img.Deallocate()
+	for name, tree := range map[string]*protocol.UiNode{
+		"log": {
+			Id: "root", Kind: "log", Text: "Build", MaxHeight: 200,
+			LogLines: []*protocol.UiLogLine{{Id: "1", Text: "ok"}},
+		},
+		"kv": {
+			Id: "root", Kind: "kv", Text: "Meta", Variant: "striped",
+			KvItems: []*protocol.UiKVItem{
+				{Key: "A", Value: "1"},
+				{Key: "B", Value: "2"},
+			},
+		},
+		"code": {
+			Id: "root", Kind: "code", Language: "go", Text: "package main\n",
+		},
+	} {
+		p := NewUiTreeProbe(tree, nil, ggui.Sz(520, 340))
+		p.Draw(img)
+		if got := p.Layers(); got != 0 {
+			p.Close()
+			t.Fatalf("%s node used %d offscreen layers, want 0", name, got)
+		}
+		p.Close()
+	}
+
+	logTree := &protocol.UiNode{
+		Id: "root", Kind: "log", Text: "Build", MaxHeight: 200,
+		LogLines: []*protocol.UiLogLine{{Id: "1", Text: "ok"}},
+	}
+	form := newBlockForm()
+	wp := ggui.NewWindowProbe(func() ggui.Widget {
+		form.redraw()
+		return newTreeView(nil, "plugin:p/b", "", form, logTree).Node(logTree, false)
+	}, ggui.Sz(520, 340))
+	defer wp.Close()
+	wp.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true, ResidentSprites: true})
+	var layers []ggui.MotionLayer
+	wp.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = slices.Clone(l); return true })
+	wp.Step(0)
+	filter, ok := wp.Find("Filter log")
+	if !ok {
+		t.Fatal("missing Filter log input")
+	}
+	wp.Click(filter.Rect.Center())
+	// Advance past the TextField focus-ring transition; the blinking caret
+	// stays offloaded in the compositor and asks for zero frames.
+	var fr ggui.WindowFrame
+	for range 20 {
+		now = now.Add(16 * time.Millisecond)
+		fr = wp.Step(16 * time.Millisecond)
+	}
+	if len(layers) == 0 {
+		t.Fatal("Filter log caret did not offload to compositor")
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded Filter log caret requested Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
 )
 
 // An agent edited in the config file is launched as edited, and the node
@@ -423,5 +424,226 @@ func BenchmarkWelcome(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		d.selfWithAgents(false, d.recentAgentInfo(false))
+	}
+}
+
+func TestAgentInfoCacheHitsAndInvalidations(t *testing.T) {
+	home := t.TempDir()
+	codexHome := filepath.Join(home, ".codex")
+	claudeDir := filepath.Join(home, ".claude")
+	agyCfgDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	for _, dir := range []string{codexHome, claudeDir, agyCfgDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("MAKO_HOME", filepath.Join(home, ".mako"))
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+
+	codexCfg := filepath.Join(codexHome, "config.toml")
+	claudeCfg := filepath.Join(claudeDir, "settings.json")
+	agyCfg := filepath.Join(agyCfgDir, "settings.json")
+	if err := os.WriteFile(codexCfg, []byte("model = \"gpt-5.4\"\nmodel_reasoning_effort = \"high\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeCfg, []byte(`{"model":"claude-sonnet-4-6","effortLevel":"medium"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agyCfg, []byte(`{"model":"gemini-3-pro","effort":"high"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	on := true
+	cfg := config.Default()
+	cfg.NodeID = "n-cache"
+	cfg.IsolateHome = false
+	cfg.Agents = map[string]agentspec.Agent{
+		"codex":  {Command: []string{"codex"}, Enabled: &on},
+		"claude": {Command: []string{"claude"}, Enabled: &on},
+		"agy":    {Command: []string{"agy"}, Enabled: &on},
+	}
+	d := New(cfg, nil)
+
+	reads := func() int {
+		d.agentInfoSeen.mu.Lock()
+		defer d.agentInfoSeen.mu.Unlock()
+		return d.agentInfoSeen.reads
+	}
+	find := func(infos []*protocol.AgentInfo, name string) *protocol.AgentInfo {
+		t.Helper()
+		i := slices.IndexFunc(infos, func(a *protocol.AgentInfo) bool { return a.GetName() == name })
+		if i < 0 {
+			t.Fatalf("agent %q missing from %+v", name, infos)
+		}
+		return infos[i]
+	}
+
+	// First call populates cache; repeated Self, listNodes, and state calls reuse snapshot.
+	first := d.Self().GetAgents()
+	if got := find(first, "codex"); got.GetModel() != "gpt-5.4" || got.GetEffort() != "high" {
+		t.Fatalf("initial codex = (%q, %q), want (gpt-5.4, high)", got.GetModel(), got.GetEffort())
+	}
+	if got := find(first, "claude"); got.GetModel() != "claude-sonnet-4-6" || got.GetEffort() != "medium" {
+		t.Fatalf("initial claude = (%q, %q), want (claude-sonnet-4-6, medium)", got.GetModel(), got.GetEffort())
+	}
+	if got := find(first, "agy"); got.GetModel() != "gemini-3-pro" || got.GetEffort() != "high" {
+		t.Fatalf("initial agy = (%q, %q), want (gemini-3-pro, high)", got.GetModel(), got.GetEffort())
+	}
+	if got := reads(); got != 1 {
+		t.Fatalf("reads after initial Self() = %d, want 1", got)
+	}
+
+	for range 10 {
+		if find(d.Self().GetAgents(), "codex") != find(first, "codex") {
+			t.Fatal("Self() unexpectedly recomputed cached AgentInfo")
+		}
+		if find(d.listNodes(false)[0].GetAgents(), "codex") != find(first, "codex") {
+			t.Fatal("listNodes() unexpectedly recomputed cached AgentInfo")
+		}
+		if find(d.state().GetNode().GetAgents(), "codex") != find(first, "codex") {
+			t.Fatal("watchState state() unexpectedly recomputed cached AgentInfo")
+		}
+	}
+	if got := reads(); got != 1 {
+		t.Fatalf("reads after repeated Self/listNodes/state = %d, want 1", got)
+	}
+
+	// Editing codex config.toml immediately invalidates the daemon cache without waiting for TTL.
+	later := time.Now().Add(2 * time.Second)
+	if err := os.WriteFile(codexCfg, []byte("model = \"gpt-6.2\"\nmodel_reasoning_effort = \"xhigh\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(codexCfg, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(d.Self().GetAgents(), "codex"); got.GetModel() != "gpt-6.2" || got.GetEffort() != "xhigh" {
+		t.Fatalf("codex after config.toml edit = (%q, %q), want (gpt-6.2, xhigh)", got.GetModel(), got.GetEffort())
+	}
+	if got := reads(); got != 2 {
+		t.Fatalf("reads after codex config.toml edit = %d, want 2", got)
+	}
+
+	// Editing claude settings.json immediately invalidates cache.
+	later = later.Add(2 * time.Second)
+	if err := os.WriteFile(claudeCfg, []byte(`{"model":"claude-opus-4-6","effortLevel":"max"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(claudeCfg, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(d.Self().GetAgents(), "claude"); got.GetModel() != "claude-opus-4-6" || got.GetEffort() != "max" {
+		t.Fatalf("claude after settings.json edit = (%q, %q), want (claude-opus-4-6, max)", got.GetModel(), got.GetEffort())
+	}
+	if got := reads(); got != 3 {
+		t.Fatalf("reads after claude settings.json edit = %d, want 3", got)
+	}
+
+	// Editing agy settings.json immediately invalidates cache.
+	later = later.Add(2 * time.Second)
+	if err := os.WriteFile(agyCfg, []byte(`{"model":"gemini-4-neon","effort":"low"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(agyCfg, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(d.Self().GetAgents(), "agy"); got.GetModel() != "gemini-4-neon" || got.GetEffort() != "low" {
+		t.Fatalf("agy after settings.json edit = (%q, %q), want (gemini-4-neon, low)", got.GetModel(), got.GetEffort())
+	}
+	if got := reads(); got != 4 {
+		t.Fatalf("reads after agy settings.json edit = %d, want 4", got)
+	}
+
+	// Config mutation via updateConfigFile immediately invalidates cache.
+	if err := d.updateConfigFile(func(c *config.Config) {
+		a := c.Agents["codex"]
+		a.Model = "override-model"
+		c.Agents["codex"] = a
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(d.Self().GetAgents(), "codex"); got.GetModel() != "override-model" {
+		t.Fatalf("codex after updateConfigFile = %q, want override-model", got.GetModel())
+	}
+	if got := reads(); got != 5 {
+		t.Fatalf("reads after updateConfigFile = %d, want 5", got)
+	}
+
+	// Agent sync conflicts apply dynamically without mutating cached protos or re-reading.
+	d.agentSync.mu.Lock()
+	d.agentSync.conflicts = map[string]syncstate.AgentSyncConflict{
+		"codex": {Kind: syncstate.ConflictProtocol, Summary: "protocol mismatch"},
+	}
+	d.agentSync.mu.Unlock()
+	if got := find(d.Self().GetAgents(), "codex").GetSyncConflict(); got != "protocol mismatch" {
+		t.Fatalf("local Self() SyncConflict = %q, want protocol mismatch", got)
+	}
+	if got := find(d.selfForCaller(true).GetAgents(), "codex").GetSyncConflict(); got != "" {
+		t.Fatalf("peer selfForCaller(true) leaked SyncConflict = %q", got)
+	}
+	d.agentSync.mu.Lock()
+	d.agentSync.conflicts = nil
+	d.agentSync.mu.Unlock()
+	if got := find(d.Self().GetAgents(), "codex").GetSyncConflict(); got != "" {
+		t.Fatalf("cleared SyncConflict leaked into cached proto: %q", got)
+	}
+	if got := reads(); got != 5 {
+		t.Fatalf("reads changed during sync conflict checks: %d, want 5", got)
+	}
+
+	// Changing PATH invalidates the cache immediately.
+	t.Setenv("PATH", t.TempDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_ = d.Self()
+	if got := reads(); got != 6 {
+		t.Fatalf("reads after PATH change = %d, want 6", got)
+	}
+
+	// TTL expiry refreshes snapshot.
+	d.agentInfoSeen.mu.Lock()
+	d.agentInfoSeen.at = time.Now().Add(-agentInfoFresh)
+	d.agentInfoSeen.mu.Unlock()
+	_ = d.Self()
+	if got := reads(); got != 7 {
+		t.Fatalf("reads after TTL expiry = %d, want 7", got)
+	}
+
+	// Concurrent Self / listNodes / state / recentAgentInfo / config updates stay race-free.
+	var wg sync.WaitGroup
+	for g := range 6 {
+		wg.Go(func() {
+			for i := range 30 {
+				switch g % 3 {
+				case 0:
+					_ = d.Self()
+					_ = d.listNodes(false)
+				case 1:
+					_ = d.state()
+					_ = d.recentAgentInfo(true)
+				case 2:
+					if i%5 == 0 {
+						_ = d.updateConfigFile(func(c *config.Config) {
+							a := c.Agents["codex"]
+							a.Model = fmt.Sprintf("gpt-race-%d", i)
+							c.Agents["codex"] = a
+						})
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func BenchmarkSelfForCaller(b *testing.B) {
+	home := b.TempDir()
+	b.Setenv("HOME", home)
+	b.Setenv("MAKO_HOME", filepath.Join(home, ".mako"))
+	d := New(config.Default(), nil)
+	// Warm the cache.
+	_ = d.selfForCaller(false)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = d.selfForCaller(false)
 	}
 }

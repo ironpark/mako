@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -1545,4 +1546,444 @@ func TestReaderQueriesAndCaptureShutdown(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestCachedMarshalConsistencyAndNoOpRunSetExec(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	nodeID := `node-"special"\<1>&日本語`
+	s := New(nodeID, testLogger())
+	if _, err := s.Load(dir, nodeID); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	var writes atomic.Int32
+	var failNext atomic.Bool
+	s.SetWriteFunc(func(path string, data []byte) error {
+		if failNext.Load() {
+			return errors.New("injected disk failure")
+		}
+		writes.Add(1)
+		return os.WriteFile(path, data, 0o600)
+	})
+
+	verifyDiskMatchesMemory := func(label string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, V2Filename))
+		if err != nil {
+			t.Fatalf("%s: read v2: %v", label, err)
+		}
+		parsed, err := ParseFileV2(raw, nodeID)
+		if err != nil {
+			t.Fatalf("%s: ParseFileV2: %v\nraw=%s", label, err, raw)
+		}
+		wantRecs, wantRuns := s.SnapshotClone()
+		wantBytes, err := marshalFileV2(nodeID, wantRecs, wantRuns)
+		if err != nil {
+			t.Fatalf("%s: direct marshalFileV2: %v", label, err)
+		}
+		wantParsed, err := ParseFileV2(wantBytes, nodeID)
+		if err != nil {
+			t.Fatalf("%s: parse direct marshal: %v", label, err)
+		}
+		if len(parsed.Records) != len(wantParsed.Records) || len(parsed.Runs) != len(wantParsed.Runs) {
+			t.Fatalf("%s: count mismatch disk=(%d recs,%d runs) want=(%d recs,%d runs)",
+				label, len(parsed.Records), len(parsed.Runs), len(wantParsed.Records), len(wantParsed.Runs))
+		}
+		for id, wr := range wantParsed.Records {
+			gr, ok := parsed.Records[id]
+			if !ok {
+				t.Fatalf("%s: missing record %q on disk", label, id)
+			}
+			gb, _ := json.Marshal(gr)
+			wb, _ := json.Marshal(wr)
+			if !bytes.Equal(gb, wb) {
+				t.Fatalf("%s: record %q mismatch\ndisk: %s\nwant: %s", label, id, gb, wb)
+			}
+		}
+		for id, wr := range wantParsed.Runs {
+			gr, ok := parsed.Runs[id]
+			if !ok {
+				t.Fatalf("%s: missing run %q on disk", label, id)
+			}
+			gb, _ := json.Marshal(gr)
+			wb, _ := json.Marshal(wr)
+			if !bytes.Equal(gb, wb) {
+				t.Fatalf("%s: run %q mismatch\ndisk: %s\nwant: %s", label, id, gb, wb)
+			}
+		}
+	}
+
+	ids := []string{"sess-a", `sess-"b"\`, "sess-日本語"}
+	runs := map[string]*Run{}
+	for i, id := range ids {
+		lease, err := s.AcquireLease(context.Background(), id, LeaseStart)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var run *Run
+		if err := s.Commit(func(tx *Tx) error {
+			var err error
+			run, err = tx.BeginRun(lease, Definition{
+				NodeID:  nodeID,
+				Agent:   "codex",
+				Sandbox: "workspace",
+				Request: &protocol.OpenSession{Agent: "codex", Project: "/repo/" + id, NodeId: nodeID},
+			}, Place{Project: "/repo/" + id, ExtraDirs: []string{"/extra"}}, ExecState{RunID: fmt.Sprintf("run-%d", i)})
+			if err != nil {
+				return err
+			}
+			_, err = tx.CommitRun(lease, run, CommitRunOpts{
+				Def: Definition{
+					NodeID:  nodeID,
+					Agent:   "codex",
+					Sandbox: "workspace",
+					Request: &protocol.OpenSession{Agent: "codex", Project: "/repo/" + id, NodeId: nodeID},
+				},
+				InitialMeta: Meta{Name: fmt.Sprintf("Session %d", i)},
+				Place:       Place{Project: "/repo/" + id, Worktree: &protocol.Worktree{Repo: "/repo", Path: "/repo/" + id, Branch: "main"}},
+				Provider: ProviderState{
+					Controls: &protocol.AgentControls{
+						Models: []string{"gpt-5", "gpt-5-mini"},
+						ModelCatalog: []*protocol.AgentModel{
+							{Id: "gpt-5", Name: "GPT-5"},
+						},
+					},
+					FastMode: true,
+				},
+				Exec: ExecState{RunID: fmt.Sprintf("run-%d", i), CodexOverrides: json.RawMessage(`{"model":"gpt-5"}`)},
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		lease.Release()
+		runs[id] = run
+	}
+	verifyDiskMatchesMemory("after seed")
+
+	// No-op RunSetExec on an already-persisted Run must skip disk write completely.
+	beforeWrites := writes.Load()
+	if ok, err := s.RunSetExec(runs["sess-a"], func(ex *ExecState) {
+		ex.CodexOverrides = json.RawMessage(`{"model":"gpt-5"}`)
+	}); !ok || err != nil {
+		t.Fatalf("no-op RunSetExec: ok=%v err=%v", ok, err)
+	}
+	if writes.Load() != beforeWrites {
+		t.Fatalf("no-op RunSetExec wrote to disk (%d -> %d)", beforeWrites, writes.Load())
+	}
+
+	// Real RunSetExec update writes to disk and updates run cache cleanly.
+	if ok, err := s.RunSetExec(runs["sess-a"], func(ex *ExecState) {
+		ex.CodexOverrides = json.RawMessage(`{"model":"gpt-5-mini"}`)
+	}); !ok || err != nil {
+		t.Fatalf("changed RunSetExec: ok=%v err=%v", ok, err)
+	}
+	if writes.Load() != beforeWrites+1 {
+		t.Fatalf("changed RunSetExec did not write once (%d -> %d)", beforeWrites, writes.Load())
+	}
+	verifyDiskMatchesMemory("after changed RunSetExec")
+
+	// Failed Commit must not corrupt memory or poison the JSON cache.
+	failNext.Store(true)
+	if _, err := s.SetName("sess-a", "failed-name"); err == nil {
+		t.Fatal("expected injected failure")
+	}
+	failNext.Store(false)
+	if _, err := s.SetName(`sess-"b"\`, "updated-b"); err != nil {
+		t.Fatalf("SetName after failed commit: %v", err)
+	}
+	verifyDiskMatchesMemory("after failed commit + next commit")
+
+	// Concurrent SetCheckpoint during Commit disk write must NOT be lost due to
+	// pre-merge pointer caching when Flush runs afterward.
+	var injectedOnce atomic.Bool
+	cpDone := make(chan struct{})
+	s.SetWriteFunc(func(path string, data []byte) error {
+		if injectedOnce.CompareAndSwap(false, true) {
+			beforeGen := s.StagedGen()
+			go func() {
+				defer close(cpDone)
+				if !s.SetCheckpoint("sess-a", TurnCheckpoint{Commit: "abc123", Seq: 9, Captured: true}) {
+					t.Error("concurrent SetCheckpoint returned false")
+				}
+			}()
+			for s.StagedGen() == beforeGen {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		writes.Add(1)
+		return os.WriteFile(path, data, 0o600)
+	})
+	if _, err := s.SetName("sess-a", "renamed-with-concurrent-cp"); err != nil {
+		t.Fatalf("SetName with concurrent checkpoint: %v", err)
+	}
+	<-cpDone
+	if err := s.Flush(); err != nil {
+		t.Fatalf("Flush after concurrent checkpoint: %v", err)
+	}
+	verifyDiskMatchesMemory("after concurrent checkpoint merge + flush")
+
+	// External Update mutating a record in place must still invalidate cache via externalUpdateGen.
+	s.Update(func(records map[string]*Record) bool {
+		records["sess-a"].Meta.Title = "via-external-update"
+		return true
+	})
+	verifyDiskMatchesMemory("after external Update in-place mutation")
+
+	// ReattachRun marks run unpersisted so an empty RunSetExec persists it.
+	rp := runs["sess-a"].Persist()
+	reattached := s.ReattachRun("sess-a", rp, nil)
+	beforeWrites = writes.Load()
+	if ok, err := s.RunSetExec(reattached, func(*ExecState) {}); !ok || err != nil {
+		t.Fatalf("RunSetExec after ReattachRun: ok=%v err=%v", ok, err)
+	}
+	if writes.Load() != beforeWrites+1 {
+		t.Fatalf("RunSetExec after ReattachRun skipped disk write (%d -> %d)", beforeWrites, writes.Load())
+	}
+	verifyDiskMatchesMemory("after ReattachRun persist")
+}
+
+func TestCOWReadSnapshotsRaceAndIsolation(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newTempStore(t, "node-cow")
+	for i := range 20 {
+		id := fmt.Sprintf("s-%02d", i)
+		lease, err := s.AcquireLease(context.Background(), id, LeaseStart)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(func(tx *Tx) error {
+			_, err := tx.SeedRecord(lease, Record{
+				ID:    id,
+				Def:   Definition{NodeID: "node-cow", Agent: "claude", Request: &protocol.OpenSession{Agent: "claude", Project: "/p/" + id}},
+				Meta:  Meta{Name: "initial-" + id},
+				Place: Place{Project: "/p/" + id},
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		lease.Release()
+	}
+
+	// Mutating the slice returned by AllRecords must not corrupt the cached sorted slice.
+	recs := s.AllRecords()
+	if len(recs) != 20 || recs[0].ID != "s-00" || recs[19].ID != "s-19" {
+		t.Fatalf("unexpected initial AllRecords: len=%d", len(recs))
+	}
+	firstSnap := recs[0]
+	recs[0] = nil
+	recs2 := s.AllRecords()
+	if recs2[0] == nil || recs2[0].ID != "s-00" {
+		t.Fatal("mutating returned AllRecords slice corrupted Store cache")
+	}
+
+	// Updating s-00 must not mutate the previously returned snapshot pointer.
+	if _, err := s.SetName("s-00", "renamed-s-00"); err != nil {
+		t.Fatal(err)
+	}
+	if firstSnap.Meta.Name != "initial-s-00" {
+		t.Fatalf("earlier COW snapshot mutated: got %q, want initial-s-00", firstSnap.Meta.Name)
+	}
+	latest, ok := s.Get("s-00")
+	if !ok || latest.Meta.Name != "renamed-s-00" {
+		t.Fatalf("latest Get(s-00) = %+v, ok=%v", latest, ok)
+	}
+
+	// Hammer concurrent readers and writers under -race.
+	var wg sync.WaitGroup
+	for r := range 4 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := range 50 {
+				id := fmt.Sprintf("s-%02d", (worker+i)%20)
+				if rec, ok := s.Get(id); ok {
+					_ = SynthesizeStoppedInfo(rec, "node-cow")
+				}
+				all := s.AllRecords()
+				for j := 1; j < len(all); j++ {
+					if all[j-1].ID >= all[j].ID {
+						t.Errorf("AllRecords not strictly sorted: %q >= %q", all[j-1].ID, all[j].ID)
+						return
+					}
+				}
+				_, _ = s.Info(id, nil)
+			}
+		}(r)
+	}
+	for w := range 2 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := range 25 {
+				id := fmt.Sprintf("s-%02d", (worker*10+i)%20)
+				_, _ = s.SetName(id, fmt.Sprintf("w%d-n%d", worker, i))
+				s.SetCheckpoint(id, TurnCheckpoint{Commit: fmt.Sprintf("c%d", i), Seq: uint64(i + 1), Captured: true})
+			}
+		}(w)
+	}
+	wg.Wait()
+}
+
+func makeBenchStore(b *testing.B, n int) *Store {
+	b.Helper()
+	dir := b.TempDir()
+	s := New("node-bench", testLogger())
+	if _, err := s.Load(dir, "node-bench"); err != nil {
+		b.Fatal(err)
+	}
+	// Use a no-op writeFn to isolate serialization + store overhead from OS fsync latency.
+	s.SetWriteFunc(func(string, []byte) error { return nil })
+	catalog := make([]*protocol.AgentModel, 12)
+	for i := range catalog {
+		catalog[i] = &protocol.AgentModel{
+			Id:      fmt.Sprintf("model-%02d", i),
+			Name:    fmt.Sprintf("Model Display Name %02d", i),
+			Efforts: []string{"low", "medium", "high"},
+		}
+	}
+	for i := range n {
+		id := fmt.Sprintf("sess-%03d", i)
+		lease, err := s.AcquireLease(context.Background(), id, LeaseStart)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.Commit(func(tx *Tx) error {
+			run, err := tx.BeginRun(lease, Definition{
+				NodeID:  "node-bench",
+				Agent:   "codex",
+				Sandbox: "workspace",
+				Request: &protocol.OpenSession{
+					Agent:   "codex",
+					Project: "/Users/dev/work/project-" + id,
+					NodeId:  "node-bench",
+					Worktree: &protocol.Worktree{
+						Repo:   "/Users/dev/work/repo",
+						Path:   "/Users/dev/work/project-" + id,
+						Branch: "feat/" + id,
+					},
+				},
+			}, Place{Project: "/Users/dev/work/project-" + id}, ExecState{RunID: "run-" + id})
+			if err != nil {
+				return err
+			}
+			_, err = tx.CommitRun(lease, run, CommitRunOpts{
+				Def: Definition{
+					NodeID:  "node-bench",
+					Agent:   "codex",
+					Sandbox: "workspace",
+					Request: &protocol.OpenSession{
+						Agent:   "codex",
+						Project: "/Users/dev/work/project-" + id,
+						NodeId:  "node-bench",
+					},
+				},
+				InitialMeta: Meta{Name: "Session " + id},
+				Place: Place{
+					Project:  "/Users/dev/work/project-" + id,
+					Worktree: &protocol.Worktree{Repo: "/Users/dev/work/repo", Path: "/Users/dev/work/project-" + id, Branch: "feat/" + id},
+				},
+				Provider: ProviderState{
+					Controls: &protocol.AgentControls{
+						Modes:        []string{"default", "auto", "plan"},
+						Models:       []string{"model-00", "model-01"},
+						ModelCatalog: catalog,
+					},
+					Goal:     &protocol.GoalStatus{Text: "Optimize memory allocations"},
+					FastMode: true,
+					Turns:    10,
+				},
+				Exec: ExecState{RunID: "run-" + id},
+			})
+			return err
+		}); err != nil {
+			b.Fatal(err)
+		}
+		lease.Release()
+	}
+	return s
+}
+
+func BenchmarkReaderAllRecords50(b *testing.B) {
+	s := makeBenchStore(b, 50)
+	_ = s.AllRecords()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		recs := s.AllRecords()
+		if len(recs) != 50 {
+			b.Fatal(len(recs))
+		}
+	}
+}
+
+func BenchmarkReaderGet50(b *testing.B) {
+	s := makeBenchStore(b, 50)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		rec, ok := s.Get("sess-025")
+		if !ok || rec.ID != "sess-025" {
+			b.Fatal("missing")
+		}
+	}
+}
+
+func BenchmarkCommitSingleOf50(b *testing.B) {
+	s := makeBenchStore(b, 50)
+	// Warm the per-record/per-run JSON cache.
+	if _, err := s.SetName("sess-000", "warm"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		if _, err := s.SetName("sess-000", fmt.Sprintf("name-%d", i)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkMarshalFileV2Cached50(b *testing.B) {
+	s := makeBenchStore(b, 50)
+	s.commitMu.Lock()
+	defer s.commitMu.Unlock()
+
+	s.mu.RLock()
+	recs := make(map[string]*Record, len(s.records))
+	for id, rec := range s.records {
+		recs[id] = rec
+	}
+	runs := make(map[string]RunPersist, len(s.runs))
+	runTokens := make(map[string]uint64, len(s.runs))
+	for id, r := range s.runs {
+		runs[id] = r.persist
+		runTokens[id] = r.persistToken
+	}
+	extGen := s.externalUpdateGen
+	s.mu.RUnlock()
+
+	// Warm cache.
+	_, pending, err := s.marshalFileV2CachedLocked("node-bench", recs, runs, runTokens, extGen)
+	if err != nil {
+		b.Fatal(err)
+	}
+	s.applyMarshalCacheLocked(pending, recs, runs)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		next := *recs["sess-000"]
+		next.Meta.Name = fmt.Sprintf("name-%d", i)
+		recs["sess-000"] = &next
+		_, pending, err := s.marshalFileV2CachedLocked("node-bench", recs, runs, runTokens, extGen)
+		if err != nil {
+			b.Fatal(err)
+		}
+		s.applyMarshalCacheLocked(pending, recs, runs)
+	}
 }

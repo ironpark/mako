@@ -138,7 +138,11 @@ type definitionJSON struct {
 func (d Definition) MarshalJSON() ([]byte, error) {
 	var rawReq json.RawMessage
 	if d.Request != nil {
-		b, err := protoMarshal.Marshal(stripRequestEnv(d.Request))
+		req := d.Request
+		if len(req.GetEnv()) > 0 {
+			req = stripRequestEnv(req)
+		}
+		b, err := protoMarshal.Marshal(req)
 		if err != nil {
 			return nil, fmt.Errorf("marshal definition.request: %w", err)
 		}
@@ -313,7 +317,7 @@ func (p Place) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(placeJSON{
 		Project:        p.Project,
-		ExtraDirs:      slices.Clone(p.ExtraDirs),
+		ExtraDirs:      p.ExtraDirs,
 		Worktree:       rawWT,
 		PromotionToken: p.PromotionToken,
 	})
@@ -653,6 +657,21 @@ func (e ExecState) Clone() ExecState {
 	return e
 }
 
+func execStateEqual(a, b ExecState) bool {
+	if a.RunID != b.RunID || a.CodexRunID != b.CodexRunID || a.AgentPID != b.AgentPID {
+		return false
+	}
+	if (a.ACP == nil) != (b.ACP == nil) {
+		return false
+	}
+	if a.ACP != nil && *a.ACP != *b.ACP {
+		return false
+	}
+	return bytes.Equal(a.ACPInit, b.ACPInit) &&
+		slices.Equal(a.ExemptADBPorts, b.ExemptADBPorts) &&
+		bytes.Equal(a.CodexOverrides, b.CodexOverrides)
+}
+
 // DialsEndpoint reports whether this run reaches its agent at an ACP endpoint
 // it dials with no core of its own.
 func (e ExecState) DialsEndpoint() bool {
@@ -699,9 +718,13 @@ type AgentNames struct {
 // AbortRun). Its pointer identity serves as the capability witness for Run*
 // runtime callbacks. All mutable fields are guarded by Store.mu.
 type Run struct {
-	store     *Store
-	sessionID string
-	persist   RunPersist
+	store        *Store
+	sessionID    string
+	persist      RunPersist
+	persistToken uint64
+	// unpersisted marks an in-memory run installed by ReattachRun that has not
+	// yet been written to sessions.v2.json.
+	unpersisted bool
 
 	// restarting is a restart in place under way: the run is PhaseStarting
 	// again, but its Record is committed. It is written holding Store.commitMu

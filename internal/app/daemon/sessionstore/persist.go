@@ -627,6 +627,11 @@ func (s *Store) Load(dir, nodeID string) (*LoadResult, error) {
 }
 
 func (s *Store) installLoadedLocked(v2Path, nodeID string, f *FileV2) {
+	s.recordJSONCache = nil
+	s.runJSONCache = nil
+	s.cachedExternalGen = 0
+	s.marshalBuf.Reset()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.path = v2Path
@@ -638,11 +643,14 @@ func (s *Store) installLoadedLocked(v2Path, nodeID string, f *FileV2) {
 	s.runs = make(map[string]*Run, len(f.Runs))
 	for id, rp := range f.Runs {
 		s.runs[id] = &Run{
-			store:     s,
-			sessionID: id,
-			persist:   rp.Clone(),
+			store:        s,
+			sessionID:    id,
+			persist:      rp.Clone(),
+			persistToken: s.persistTokenSeq.Add(1),
 		}
 	}
 	s.journalGen = 0
 	s.journalWritten = 0
+	s.externalUpdateGen = 0
+	s.invalidateSortedRecordsLocked()
 }

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"image/color"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -12,10 +13,13 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -423,5 +427,103 @@ func BenchmarkAgentStatusChange(b *testing.B) {
 				p.Frame()
 			}
 		})
+	}
+}
+
+// On an opaque sidebar, agentsPanel fades overflowing lists with a direct
+// bottom gradient scrim (zero offscreen layers) so working bot avatars and
+// breathing activity dots offload cleanly to the compositor. On a transparent
+// sidebar (behind-UI backdrop), it falls back to Canvas.FadeEdges only while
+// more rows lie below the viewport.
+func TestAgentsPanelFadeLayersAndOffload(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	makeModel := func(n int) *model {
+		m := newShortcutsTestModel(t)
+		signal.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Enabled = true; return p })
+		sessions := make([]*protocol.SessionInfo, n)
+		for i := range n {
+			sessions[i] = &protocol.SessionInfo{
+				Id: fmt.Sprintf("s%07d", i), NodeId: "n1", Agent: "claude",
+				Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentWorking,
+			}
+		}
+		signal.Set(m.sessions.Sessions, sessions)
+		return m
+	}
+
+	// 1. Opaque sidebar, overflowing list with working rows across both the
+	// middle and the bottom 40px fade band: zero offscreen layers and full
+	// compositor offload (0 FPS idle).
+	m := makeModel(20)
+	img := ggfx.NewImage(300, 360)
+	defer img.Deallocate()
+	p := ggui.ProbeBuilder(func() ggui.Widget { return m.themed(agentsPanel(m, newSidebarState(m), 0)) }, ggui.Sz(300, 360))
+	p.Draw(img)
+	if got := p.Layers(); got != 0 {
+		p.Close()
+		t.Fatalf("opaque overflowing agentsPanel used %d offscreen layers, want 0", got)
+	}
+	p.Close()
+
+	wp := ggui.NewWindowProbe(func() ggui.Widget { return m.themed(agentsPanel(m, newSidebarState(m), 0)) }, ggui.Sz(300, 360))
+	defer wp.Close()
+	wp.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true, ResidentSprites: true})
+	var layers []ggui.MotionLayer
+	wp.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = slices.Clone(l); return true })
+	wp.Step(0)
+	// Advance past botavatar's seeded LoopStart intro so every visible working
+	// SVG enters its infinite compositor loop.
+	var fr ggui.WindowFrame
+	for range 120 {
+		now = now.Add(16 * time.Millisecond)
+		fr = wp.Step(16 * time.Millisecond)
+		if !fr.Next && fr.Wake.IsZero() && len(layers) >= 4 {
+			break
+		}
+	}
+	if len(layers) < 4 {
+		t.Fatalf("working avatars + activityDots in overflowing agentsPanel published %d compositor layers, want >= 4", len(layers))
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded working rows in agentsPanel still requested Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if idle := wp.Idle(16*time.Millisecond, 5*time.Second); len(idle) != 0 {
+		t.Fatalf("offloaded overflowing agentsPanel ran %d frames during 5s idle, want 0", len(idle))
+	}
+
+	// 2. Transparent sidebar (behind-UI window backdrop): zero layers when
+	// short or scrolled to bottom, one FadeEdges layer while overflowing.
+	clearSidebar := func(w ggui.Widget) ggui.Widget {
+		return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+			t := uitheme.From(env)
+			return t.SetColor(skin.Sidebar, color.RGBA{}).Apply(env)
+		}, w)
+	}
+	shortM := makeModel(2)
+	ps := ggui.ProbeBuilder(func() ggui.Widget {
+		return shortM.themed(clearSidebar(agentsPanel(shortM, newSidebarState(shortM), 0)))
+	}, ggui.Sz(300, 360))
+	ps.Draw(img)
+	if got := ps.Layers(); got != 0 {
+		ps.Close()
+		t.Fatalf("transparent short agentsPanel used %d layers, want 0", got)
+	}
+	ps.Close()
+
+	longM := makeModel(20)
+	pl := ggui.ProbeBuilder(func() ggui.Widget {
+		return longM.themed(clearSidebar(agentsPanel(longM, newSidebarState(longM), 0)))
+	}, ggui.Sz(300, 360))
+	defer pl.Close()
+	pl.Draw(img)
+	if got := pl.Layers(); got != 1 {
+		t.Fatalf("transparent overflowing agentsPanel used %d layers, want 1 FadeEdges layer", got)
+	}
+	longM.chrome.agentScrolls[0].JumpTo(longM.chrome.agentScrolls[0].MaxOffset())
+	pl.Draw(img)
+	if got := pl.Layers(); got != 0 {
+		t.Fatalf("transparent agentsPanel scrolled to bottom used %d layers, want 0", got)
 	}
 }

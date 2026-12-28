@@ -240,6 +240,10 @@ func TestMailboxDenyRegrantPurgesPending(t *testing.T) {
 	if p.enqueueMailboxEvent(ev, true, handle) {
 		t.Fatal("regrant accepted stale producer")
 	}
+	if !p.closeDenied() { // the actor's part
+		t.Fatal("the refused runtime was left up")
+	}
+	p.rt, p.running = mailboxRuntime{}, true
 	ev = sessionUpdate(TopicSessionStarted, "new", &hostapi.Session{})
 	if !p.enqueueMailboxEvent(ev, true, handle) {
 		t.Fatal("fresh event refused")

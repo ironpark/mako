@@ -47,10 +47,11 @@ func (s *Store) RunSetHint(r *Run, hint *resume.Hint) (accepted bool, changed bo
 		if cur.Restore.Hint.Equal(hint) {
 			return true, false
 		}
-		next := cur.Clone()
+		next := *cur
 		next.Restore.Hint = hint.Clone()
 		next.Restore.Rev++
-		s.records[r.sessionID] = next
+		s.records[r.sessionID] = &next
+		s.invalidateSortedRecordsLocked()
 		s.journalGen++
 		return true, true
 	default:
@@ -87,10 +88,13 @@ func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 			s.mu.Unlock()
 			return false
 		}
-		next := cur.Clone()
-		if next.Provider.applyUpdate(upd) {
-			next.Provider.Rev++
-			s.records[r.sessionID] = next
+		nextProv := cur.Provider
+		if nextProv.applyUpdate(upd) {
+			nextProv.Rev++
+			next := *cur
+			next.Provider = nextProv
+			s.records[r.sessionID] = &next
+			s.invalidateSortedRecordsLocked()
 			s.journalGen++
 			flushGen = s.journalGen
 		}
@@ -160,44 +164,45 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		if !ok || curRun != r {
 			return nil
 		}
-		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || !r.reportsToRecord(rp.Phase) {
+		phase, ok := tx.runPhase(r.sessionID)
+		if !ok || !r.reportsToRecord(phase) {
 			return nil
 		}
-		rec := tx.mutRecord(r.sessionID)
-		if rec == nil {
+		cur, ok := tx.nextRecords[r.sessionID]
+		if !ok || cur == nil {
 			return nil
 		}
 		accepted = true
-		changed := false
-		if upd.ConversationID != nil && rec.Conv.ConversationID != *upd.ConversationID {
+		changed := (upd.ConversationID != nil && cur.Conv.ConversationID != *upd.ConversationID) ||
+			(upd.TranscriptPath != nil && cur.Conv.TranscriptPath != *upd.TranscriptPath) ||
+			(upd.ACPSessionID != nil && cur.Conv.ACPSessionID != *upd.ACPSessionID) ||
+			(upd.OMPTranscriptExpected != nil && cur.Conv.OMPTranscriptExpected != *upd.OMPTranscriptExpected) ||
+			(upd.ImportedExternal != nil && cur.Conv.ImportedExternal != *upd.ImportedExternal) ||
+			(upd.ExternalHydrated != nil && cur.Conv.ExternalHydrated != *upd.ExternalHydrated)
+		if !changed {
+			return nil
+		}
+		rec := tx.mutRecord(r.sessionID)
+		if upd.ConversationID != nil {
 			rec.Conv.ConversationID = *upd.ConversationID
-			changed = true
 		}
-		if upd.TranscriptPath != nil && rec.Conv.TranscriptPath != *upd.TranscriptPath {
+		if upd.TranscriptPath != nil {
 			rec.Conv.TranscriptPath = *upd.TranscriptPath
-			changed = true
 		}
-		if upd.ACPSessionID != nil && rec.Conv.ACPSessionID != *upd.ACPSessionID {
+		if upd.ACPSessionID != nil {
 			rec.Conv.ACPSessionID = *upd.ACPSessionID
-			changed = true
 		}
-		if upd.OMPTranscriptExpected != nil && rec.Conv.OMPTranscriptExpected != *upd.OMPTranscriptExpected {
+		if upd.OMPTranscriptExpected != nil {
 			rec.Conv.OMPTranscriptExpected = *upd.OMPTranscriptExpected
-			changed = true
 		}
-		if upd.ImportedExternal != nil && rec.Conv.ImportedExternal != *upd.ImportedExternal {
+		if upd.ImportedExternal != nil {
 			rec.Conv.ImportedExternal = *upd.ImportedExternal
-			changed = true
 		}
-		if upd.ExternalHydrated != nil && rec.Conv.ExternalHydrated != *upd.ExternalHydrated {
+		if upd.ExternalHydrated != nil {
 			rec.Conv.ExternalHydrated = *upd.ExternalHydrated
-			changed = true
 		}
-		if changed {
-			rec.Rev++
-			tx.dirty = true
-		}
+		rec.Rev++
+		tx.dirty = true
 		return nil
 	})
 	return accepted, err
@@ -254,8 +259,8 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 		if !allowed {
 			return nil
 		}
-		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || !r.reportsToRecord(rp.Phase) {
+		phase, ok := tx.runPhase(r.sessionID)
+		if !ok || !r.reportsToRecord(phase) {
 			return nil
 		}
 		cur, ok := tx.nextRecords[r.sessionID]
@@ -277,7 +282,7 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 		}
 		rec.Meta.Rev++
 		rec.Rev++
-		tx.metaTouched[r.sessionID] = true
+		markFlag(&tx.metaTouched, r.sessionID)
 		tx.dirty = true
 		return nil
 	}); err != nil {
@@ -329,8 +334,8 @@ func (s *Store) RunAckHandoff(r *Run, expected string) bool {
 		if !allowed {
 			return nil
 		}
-		rp, ok := tx.RunPersist(r.sessionID)
-		if !ok || !r.reportsToRecord(rp.Phase) {
+		phase, ok := tx.runPhase(r.sessionID)
+		if !ok || !r.reportsToRecord(phase) {
 			return nil
 		}
 		cur, ok := tx.nextRecords[r.sessionID]
@@ -402,8 +407,8 @@ func (s *Store) SetTitles(id string, fn func(*Meta) bool) bool {
 // SetCheckpoint updates Record.Checkpoint if cp.Seq is >= the currently stored
 // Checkpoint.Seq (monotonic sequence guard; independent of Lease).
 func (s *Store) SetCheckpoint(id string, cp TurnCheckpoint) bool {
-	changed := false
-	s.Update(func(records map[string]*Record) bool {
+	accepted := false
+	s.updateCOW(func(records map[string]*Record) bool {
 		cur, ok := records[id]
 		if !ok {
 			return false
@@ -411,14 +416,17 @@ func (s *Store) SetCheckpoint(id string, cp TurnCheckpoint) bool {
 		if cur.Checkpoint != nil && cur.Checkpoint.Seq > cp.Seq {
 			return false
 		}
-		next := cur.Clone()
+		accepted = true
+		if cur.Checkpoint != nil && *cur.Checkpoint == cp && s.journalWritten >= s.journalGen {
+			return false
+		}
+		next := *cur
 		c := cp
 		next.Checkpoint = &c
-		records[id] = next
-		changed = true
+		records[id] = &next
 		return true
 	})
-	return changed
+	return accepted
 }
 
 // ShutdownSnapshot describes a live session's restore state captured at graceful
@@ -441,7 +449,7 @@ func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 	if len(snaps) == 0 {
 		return
 	}
-	s.Update(func(records map[string]*Record) bool {
+	s.updateCOW(func(records map[string]*Record) bool {
 		if s.shuttingDown {
 			return false
 		}
@@ -455,26 +463,28 @@ func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 			if !ok {
 				continue
 			}
-			next := cur.Clone()
+			nextRestore := cur.Restore
 			changed := false
-			if !next.Restore.WasRunning {
-				next.Restore.WasRunning = true
+			if !nextRestore.WasRunning {
+				nextRestore.WasRunning = true
 				changed = true
 			}
 			if snap.RestoreCfg && snap.IsShell {
 				if snap.Hint != nil {
-					if !next.Restore.Hint.Equal(snap.Hint) {
-						next.Restore.Hint = snap.Hint.Clone()
+					if !nextRestore.Hint.Equal(snap.Hint) {
+						nextRestore.Hint = snap.Hint.Clone()
 						changed = true
 					}
-				} else if !snap.Restored && next.Restore.Hint != nil {
-					next.Restore.Hint = nil
+				} else if !snap.Restored && nextRestore.Hint != nil {
+					nextRestore.Hint = nil
 					changed = true
 				}
 			}
 			if changed {
-				next.Restore.Rev++
-				records[snap.SessionID] = next
+				nextRestore.Rev++
+				next := *cur
+				next.Restore = nextRestore
+				records[snap.SessionID] = &next
 				anyChanged = true
 			}
 		}

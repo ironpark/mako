@@ -991,3 +991,157 @@ func TestUndoDeleteSpaceReconcilesKeptSessionTabs(t *testing.T) {
 		t.Fatalf("game unexpectedly took s2 tab: %v", held)
 	}
 }
+
+// Whereabouts lookup, memoized spaceSections, and steady-state poll helpers
+// preserve exact reactivity across session, space, and subagent-parent updates
+// while avoiding per-lookup SessionKey/map allocations.
+func TestWhereaboutsMemoizationAndSteadyStateAllocs(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	nodes := []*protocol.Node{{Id: "local", Name: "local", Source: "self"}}
+	signal.Set(m.sessions.Nodes, nodes)
+
+	// Build 54 sessions across 9 repositories and 3 spaces, including subagents.
+	sessions := make([]*protocol.SessionInfo, 0, 54)
+	for i := range 54 {
+		owner := fmt.Sprintf("github.com/org%d", i%3)
+		repo := fmt.Sprintf("/w/repo%d", i%9)
+		remote := fmt.Sprintf("%s/repo%d", owner, i%9)
+		s := &protocol.SessionInfo{
+			Id:      fmt.Sprintf("s%02d", i),
+			NodeId:  "local",
+			Agent:   "claude",
+			Project: repo,
+			Repo:    repo,
+			Owner:   owner,
+			Remote:  remote,
+			Title:   fmt.Sprintf("Task %d", i),
+			State:   protocol.StateRunning,
+		}
+		if i%6 == 5 {
+			s.ParentSessionId = fmt.Sprintf("s%02d", i-1)
+		}
+		sessions = append(sessions, s)
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	signal.Set(m.Spaces, spaceList{
+		Spaces: []space{
+			{ID: "sp1", Name: "One", Owners: []string{"github.com/org0"}, Sessions: []string{shared.SessionKey("local", "s04")}},
+			{ID: "sp2", Name: "Two", Owners: []string{"github.com/org1"}},
+			{ID: "sp3", Name: "Three", Owners: []string{"github.com/org2"}},
+		},
+	})
+	m.keepProjects(sessions)
+	m.noteSubagentParents(sessions)
+	live := map[string]bool{"local": true}
+	now := time.Now()
+	m.dropLeftoverTabs(sessions, live, now)
+	m.adoptExternalSessions(sessions, live)
+	m.syncTitles()
+
+	// Verify memoized spaceSections matches fresh whereabouts calculation and
+	// stays reactive to subagent parent updates.
+	st := newSidebarState(m)
+	for i := 0; i <= 3; i++ {
+		got := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, i) })
+		set := m.spacesNow()
+		all := m.sectionsNow(set.spaceList, sessions)
+		want := whereaboutsIn(set, all, m.sessions.rememberedParents()).groups(i, all)
+		if len(got) != len(want) {
+			t.Fatalf("space %d: got %d groups, want %d", i, len(got), len(want))
+		}
+		for j := range got {
+			if got[j].Key != want[j].Key || len(got[j].Sessions) != len(want[j].Sessions) || got[j].Elsewhere != want[j].Elsewhere || got[j].KeptIn != want[j].KeptIn {
+				t.Fatalf("space %d group %d mismatch: got=%+v want=%+v", i, j, got[j], want[j])
+			}
+		}
+	}
+
+	// s05 is a subagent of kept session s04, so s05 must be listed in space 1.
+	var wantSp1 []string
+	for _, s := range sessions {
+		if s.GetOwner() == "github.com/org0" || s.GetId() == "s04" || s.GetId() == "s05" {
+			wantSp1 = append(wantSp1, s.GetId())
+		}
+	}
+	slices.Sort(wantSp1)
+	wantListed(t, "kept subagent", m, 1, wantSp1...)
+
+	// Switching ShownSpace must NOT invalidate m.allSections or m.liveSpaceSections.
+	beforeAll := signal.Untrack(func() []sessionGroup { return signal.Get(m.allSections) })
+	beforeSp1 := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 1) })
+	m.setSpace(2)
+	afterAll := signal.Untrack(func() []sessionGroup { return signal.Get(m.allSections) })
+	afterSp1 := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 1) })
+	if len(beforeAll) == 0 || &beforeAll[0] != &afterAll[0] {
+		t.Fatal("setSpace invalidated m.allSections")
+	}
+	if len(beforeSp1) == 0 || &beforeSp1[0] != &afterSp1[0] {
+		t.Fatal("setSpace invalidated memoized spaceSections")
+	}
+
+	// Pinning a session must NOT invalidate m.allSections.
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
+		l.Pinned = []string{"s00"}
+		return l
+	})
+	afterPinAll := signal.Untrack(func() []sessionGroup { return signal.Get(m.allSections) })
+	if &beforeAll[0] != &afterPinAll[0] {
+		t.Fatal("pinning a session invalidated m.allSections")
+	}
+
+	// whereabouts.of must perform zero allocations (no SessionKey or seen-map allocs).
+	w := m.whereabouts()
+	if allocs := testing.AllocsPerRun(100, func() {
+		for _, s := range sessions {
+			_ = w.of(s)
+		}
+	}); allocs != 0 {
+		t.Fatalf("whereabouts.of across 54 sessions allocated %v allocs/run, want 0", allocs)
+	}
+
+	// Steady-state keepProjects, adoptExternalSessions, dropLeftoverTabs, and
+	// syncTitles must not allocate when inputs are unchanged.
+	checkZeroAllocs := func(name string, fn func()) {
+		t.Helper()
+		fn() // warmup
+		if allocs := testing.AllocsPerRun(50, fn); allocs != 0 {
+			t.Fatalf("%s allocated %v allocs/run in steady state, want 0", name, allocs)
+		}
+	}
+	checkZeroAllocs("keepProjects", func() { m.keepProjects(sessions) })
+	checkZeroAllocs("adoptExternalSessions", func() { m.adoptExternalSessions(sessions, live) })
+	checkZeroAllocs("dropLeftoverTabs", func() { m.dropLeftoverTabs(sessions, live, now) })
+	checkZeroAllocs("syncTitles", func() { m.sessions.syncTitles(m.titleCache, now) })
+
+	// Removing a kept parent while keeping a remembered child must stay reactive
+	// when subagentParents changes (e.g. via noteSubagentParent / clearTransientLifecycle).
+	subOnly := []*protocol.SessionInfo{{
+		Id:      "s05",
+		NodeId:  "local",
+		Agent:   "claude",
+		Project: "/w/repo5",
+		Repo:    "/w/repo5",
+		Owner:   "github.com/org2",
+		Remote:  "github.com/org2/repo5",
+		State:   protocol.StateRunning,
+	}}
+	signal.Set(m.sessions.Sessions, subOnly)
+	// s05 is still remembered as child of kept s04 -> listed in space 1 (alongside space 1's kept projects).
+	hasSession := func(groups []sessionGroup, id string) bool {
+		return slices.ContainsFunc(groups, func(g sessionGroup) bool {
+			return slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == id })
+		})
+	}
+	gotSp1 := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 1) })
+	if !hasSession(gotSp1, "s05") {
+		t.Fatalf("remembered subagent s05 missing from space 1: %+v", gotSp1)
+	}
+	// Clearing transient lifecycle drops subagentParents and must invalidate
+	// memoized liveWhereabouts / liveSpaceSections immediately.
+	m.sessions.clearTransientLifecycle()
+	gotSp1After := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 1) })
+	if hasSession(gotSp1After, "s05") {
+		t.Fatalf("space 1 kept stale s05 after clearTransientLifecycle: %+v", gotSp1After)
+	}
+}

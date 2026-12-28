@@ -133,7 +133,8 @@ func (v *treeView) logNode(n *protocol.UiNode) ggui.Widget {
 		widget.Box(filterField).Width(160),
 		copyBtn,
 	)
-	header := widget.Box(widget.Row(headParts...).Gap(6).Align(widget.AlignCenter)).Pad(4, 8).Fill(skin.Surface2)
+	header := widget.Box(widget.Row(headParts...).Gap(6).Align(widget.AlignCenter)).Pad(4, 8).Fill(skin.Surface2).
+		Corners(ggui.Corners{TopLeft: 7, TopRight: 7})
 
 	var colItems []ggui.Widget
 	colItems = append(colItems, header, hline())
@@ -143,7 +144,7 @@ func (v *treeView) logNode(n *protocol.UiNode) ggui.Widget {
 		colItems = append(colItems, body)
 	}
 	return widget.Box(widget.Column(colItems...).Stretch()).
-		Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Clip()
+		Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 }
 
 // kvNode renders a structured key-value metadata table with optional icons,
@@ -167,7 +168,16 @@ func (v *treeView) kvNode(n *protocol.UiNode) ggui.Widget {
 		if n.GetDescription() != "" {
 			hdr = append(hdr, widget.Text(n.GetDescription()).Size(11).Color(skin.Muted).NoWrap().Ellipsis())
 		}
-		rows = append(rows, widget.Box(widget.Row(hdr...).Gap(8).Align(widget.AlignCenter)).Pad(5, padH).Fill(skin.Surface2), hline())
+		headBox := widget.Box(widget.Row(hdr...).Gap(8).Align(widget.AlignCenter)).Pad(5, padH).Fill(skin.Surface2)
+		if len(items) == 0 {
+			headBox = headBox.Radius(7)
+		} else {
+			headBox = headBox.Corners(ggui.Corners{TopLeft: 7, TopRight: 7})
+		}
+		rows = append(rows, headBox)
+		if len(items) > 0 {
+			rows = append(rows, hline())
+		}
 	}
 
 	for i, it := range items {
@@ -210,6 +220,9 @@ func (v *treeView) kvNode(n *protocol.UiNode) ggui.Widget {
 		box := widget.Box(rowW).Pad(padV, padH)
 		if striped && i%2 == 1 {
 			box = box.Fill(skin.Surface1)
+			if i == len(items)-1 {
+				box = box.Corners(ggui.Corners{BottomLeft: 7, BottomRight: 7})
+			}
 		}
 		rows = append(rows, box)
 	}
@@ -217,7 +230,7 @@ func (v *treeView) kvNode(n *protocol.UiNode) ggui.Widget {
 		return widget.EmptyBox()
 	}
 	return widget.Box(widget.Column(rows...).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Clip()
+		Fill(skin.Surface0).Border(1, skin.Border).Radius(8)
 }
 
 // comboboxNode renders a searchable filterable option selector supporting up to

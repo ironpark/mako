@@ -2,10 +2,15 @@ package appserver
 
 import (
 	"cmp"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -324,6 +329,272 @@ type profileAuthOverrides struct {
 	cFlags        []string // synthesized ["-c", "k=\"v\"", ...]
 }
 
+type codexTOMLStatus uint8
+
+const (
+	codexTOMLNotExist codexTOMLStatus = iota
+	codexTOMLInvalid
+	codexTOMLOK
+)
+
+type codexProfileModelEffort struct {
+	model  string
+	effort string
+}
+
+type codexProfileAuth struct {
+	modelProvider    string
+	modelProviderBad bool
+	credStore        string
+	credStoreBad     bool
+}
+
+// parsedCodexTOML is an immutable projection of the fields Mako reads from a
+// Codex TOML config file (config.toml or <profile>.config.toml).
+type parsedCodexTOML struct {
+	model         string
+	effort        string
+	profile       string
+	profileBad    bool
+	profileValues map[string]codexProfileModelEffort
+
+	modelProvider    string
+	modelProviderBad bool
+	credStore        string
+	credStoreBad     bool
+	profileAuth      map[string]codexProfileAuth
+	hasAmbiguousAuth bool
+}
+
+type codexTOMLCacheEntry struct {
+	fi       fs.FileInfo
+	modTime  time.Time
+	size     int64
+	mode     fs.FileMode
+	loadedAt time.Time
+	status   codexTOMLStatus
+	doc      *parsedCodexTOML
+}
+
+func (e codexTOMLCacheEntry) matches(fi fs.FileInfo) bool {
+	return e.fi != nil &&
+		fi.Size() == e.size &&
+		fi.ModTime().Equal(e.modTime) &&
+		fi.Mode() == e.mode &&
+		os.SameFile(e.fi, fi)
+}
+
+const maxCodexTOMLCacheEntries = 64
+
+type codexTOMLCache struct {
+	mu      sync.RWMutex
+	entries map[string]codexTOMLCacheEntry
+	parses  atomic.Int64 // number of TOML decode operations (for tests)
+}
+
+var sharedCodexTOMLCache codexTOMLCache
+
+func canonicalCodexConfigPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+func (c *codexTOMLCache) evict(key string) {
+	c.mu.RLock()
+	_, exists := c.entries[key]
+	c.mu.RUnlock()
+	if !exists {
+		return
+	}
+	c.mu.Lock()
+	delete(c.entries, key)
+	c.mu.Unlock()
+}
+
+func (c *codexTOMLCache) store(key string, entry codexTOMLCacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]codexTOMLCacheEntry, 8)
+	}
+	if prev, ok := c.entries[key]; ok && prev.loadedAt.After(entry.loadedAt) {
+		return
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxCodexTOMLCacheEntries {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range c.entries {
+			if oldestKey == "" || v.loadedAt.Before(oldestAt) {
+				oldestKey, oldestAt = k, v.loadedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = entry
+}
+
+func (c *codexTOMLCache) load(path string) (*parsedCodexTOML, codexTOMLStatus) {
+	key := canonicalCodexConfigPath(path)
+	fi, err := os.Stat(path)
+	if err != nil {
+		c.evict(key)
+		if os.IsNotExist(err) {
+			return nil, codexTOMLNotExist
+		}
+		return nil, codexTOMLInvalid
+	}
+	if fi.IsDir() || fi.Size() > maxProfileConfigBytes {
+		c.evict(key)
+		return nil, codexTOMLInvalid
+	}
+
+	c.mu.RLock()
+	entry, hit := c.entries[key]
+	c.mu.RUnlock()
+	if hit && entry.matches(fi) {
+		return entry.doc, entry.status
+	}
+
+	started := time.Now()
+	fh, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			c.evict(key)
+			return nil, codexTOMLNotExist
+		}
+		c.store(key, codexTOMLCacheEntry{
+			fi:       fi,
+			modTime:  fi.ModTime(),
+			size:     fi.Size(),
+			mode:     fi.Mode(),
+			loadedAt: started,
+			status:   codexTOMLInvalid,
+		})
+		return nil, codexTOMLInvalid
+	}
+	readInfo, statErr := fh.Stat()
+	raw, readErr := io.ReadAll(io.LimitReader(fh, maxProfileConfigBytes+1))
+	_ = fh.Close()
+	if statErr != nil || readErr != nil || readInfo.IsDir() || readInfo.Size() > maxProfileConfigBytes || len(raw) > maxProfileConfigBytes {
+		c.evict(key)
+		return nil, codexTOMLInvalid
+	}
+
+	c.parses.Add(1)
+	var rawDoc map[string]any
+	if _, err := toml.Decode(string(raw), &rawDoc); err != nil {
+		c.store(key, codexTOMLCacheEntry{
+			fi:       readInfo,
+			modTime:  readInfo.ModTime(),
+			size:     readInfo.Size(),
+			mode:     readInfo.Mode(),
+			loadedAt: started,
+			status:   codexTOMLInvalid,
+		})
+		return nil, codexTOMLInvalid
+	}
+
+	parsed := extractParsedCodexTOML(rawDoc)
+	c.store(key, codexTOMLCacheEntry{
+		fi:       readInfo,
+		modTime:  readInfo.ModTime(),
+		size:     readInfo.Size(),
+		mode:     readInfo.Mode(),
+		loadedAt: started,
+		status:   codexTOMLOK,
+		doc:      parsed,
+	})
+	return parsed, codexTOMLOK
+}
+
+func extractParsedCodexTOML(doc map[string]any) *parsedCodexTOML {
+	p := &parsedCodexTOML{}
+	if s, ok := doc["model"].(string); ok {
+		p.model = strings.TrimSpace(s)
+	}
+	if s, ok := doc["model_reasoning_effort"].(string); ok {
+		p.effort = strings.TrimSpace(s)
+	}
+	if v, exists := doc["profile"]; exists {
+		if s, ok := v.(string); ok {
+			p.profile = strings.TrimSpace(s)
+		} else {
+			p.profileBad = true
+		}
+	}
+	if v, exists := doc["model_provider"]; exists {
+		if s, ok := v.(string); ok {
+			p.modelProvider = strings.TrimSpace(s)
+		} else {
+			p.modelProviderBad = true
+		}
+	}
+	if v, exists := doc["cli_auth_credentials_store"]; exists {
+		if s, ok := v.(string); ok {
+			p.credStore = strings.TrimSpace(s)
+		} else {
+			p.credStoreBad = true
+		}
+	}
+	for _, k := range ambiguousProfileAuthKeys {
+		if _, exists := doc[k]; exists {
+			p.hasAmbiguousAuth = true
+			break
+		}
+	}
+	if profiles, ok := doc["profiles"].(map[string]any); ok && len(profiles) > 0 {
+		for name, rawSub := range profiles {
+			sub, isMap := rawSub.(map[string]any)
+			if !isMap {
+				continue
+			}
+			var me codexProfileModelEffort
+			if s, ok := sub["model"].(string); ok {
+				me.model = strings.TrimSpace(s)
+			}
+			if s, ok := sub["model_reasoning_effort"].(string); ok {
+				me.effort = strings.TrimSpace(s)
+			}
+			if me.model != "" || me.effort != "" {
+				if p.profileValues == nil {
+					p.profileValues = make(map[string]codexProfileModelEffort, len(profiles))
+				}
+				p.profileValues[name] = me
+			}
+
+			var pa codexProfileAuth
+			hasAuth := false
+			if pv, exists := sub["model_provider"]; exists {
+				hasAuth = true
+				if s, ok := pv.(string); ok {
+					pa.modelProvider = strings.TrimSpace(s)
+				} else {
+					pa.modelProviderBad = true
+				}
+			}
+			if pv, exists := sub["cli_auth_credentials_store"]; exists {
+				hasAuth = true
+				if s, ok := pv.(string); ok {
+					pa.credStore = strings.TrimSpace(s)
+				} else {
+					pa.credStoreBad = true
+				}
+			}
+			if hasAuth {
+				if p.profileAuth == nil {
+					p.profileAuth = make(map[string]codexProfileAuth, len(profiles))
+				}
+				p.profileAuth[name] = pa
+			}
+		}
+	}
+	return p
+}
+
 func readProfileAuthOverrides(profile string, env map[string]string) (profileAuthOverrides, bool) {
 	if profile == "" || strings.ContainsAny(profile, "/\\\x00") || profile == "." || profile == ".." || strings.Contains(profile, "..") {
 		return profileAuthOverrides{}, false
@@ -332,47 +603,27 @@ func readProfileAuthOverrides(profile string, env map[string]string) (profileAut
 	if homeDir == "" {
 		return profileAuthOverrides{}, false
 	}
-	path := filepath.Join(homeDir, profile+".config.toml")
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() > maxProfileConfigBytes {
+	doc, status := sharedCodexTOMLCache.load(filepath.Join(homeDir, profile+".config.toml"))
+	if status != codexTOMLOK || doc.hasAmbiguousAuth || doc.modelProviderBad || doc.credStoreBad {
 		return profileAuthOverrides{}, false
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return profileAuthOverrides{}, false
-	}
-	var doc map[string]any
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
-		return profileAuthOverrides{}, false
-	}
-	for _, k := range ambiguousProfileAuthKeys {
-		if _, exists := doc[k]; exists {
-			return profileAuthOverrides{}, false
-		}
 	}
 
 	var out profileAuthOverrides
-	if v, exists := doc["model_provider"]; exists {
-		s, ok := v.(string)
-		if !ok {
-			return profileAuthOverrides{}, false
-		}
-		if s = strings.TrimSpace(s); s != "" {
-			out.modelProvider = s
-			out.cFlags = append(out.cFlags, "-c", "model_provider="+tomlString(s))
-		}
+	if doc.modelProvider != "" {
+		out.modelProvider = doc.modelProvider
+		out.cFlags = append(out.cFlags, "-c", "model_provider="+tomlString(doc.modelProvider))
 	}
-	if v, exists := doc["cli_auth_credentials_store"]; exists {
-		s, ok := v.(string)
-		if !ok {
-			return profileAuthOverrides{}, false
-		}
-		if s = strings.TrimSpace(s); s != "" {
-			out.credStore = s
-			out.cFlags = append(out.cFlags, "-c", "cli_auth_credentials_store="+tomlString(s))
-		}
+	if doc.credStore != "" {
+		out.credStore = doc.credStore
+		out.cFlags = append(out.cFlags, "-c", "cli_auth_credentials_store="+tomlString(doc.credStore))
 	}
 	return out, true
+}
+
+// HomeDir resolves Codex's effective CODEX_HOME directory from env (falling
+// back to ~/.codex), or "" when no home directory can be determined.
+func HomeDir(env map[string]string) string {
+	return codexHomeFromEnv(env)
 }
 
 func codexHomeFromEnv(env map[string]string) string {
@@ -498,70 +749,67 @@ func ReadHomeConfigAuth(env map[string]string) (modelProvider, credStore string,
 	if homeDir == "" {
 		return "", "", true
 	}
-	path := filepath.Join(homeDir, "config.toml")
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", "", true
-		}
+	doc, status := sharedCodexTOMLCache.load(filepath.Join(homeDir, "config.toml"))
+	switch status {
+	case codexTOMLNotExist:
+		return "", "", true
+	case codexTOMLInvalid:
 		return "", "", false
 	}
-	if info.IsDir() || info.Size() > maxProfileConfigBytes {
+	if doc.modelProviderBad || doc.credStoreBad || doc.profileBad {
 		return "", "", false
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", false
-	}
-	var doc map[string]any
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
-		return "", "", false
-	}
-	if v, exists := doc["model_provider"]; exists {
-		s, isStr := v.(string)
-		if !isStr {
-			return "", "", false
-		}
-		modelProvider = strings.TrimSpace(s)
-	}
-	if v, exists := doc["cli_auth_credentials_store"]; exists {
-		s, isStr := v.(string)
-		if !isStr {
-			return "", "", false
-		}
-		credStore = strings.TrimSpace(s)
-	}
-	if v, exists := doc["profile"]; exists {
-		profName, isStr := v.(string)
-		if !isStr {
-			return "", "", false
-		}
-		if profName = strings.TrimSpace(profName); profName != "" {
-			if profiles, hasProfiles := doc["profiles"].(map[string]any); hasProfiles {
-				if sub, hasSub := profiles[profName].(map[string]any); hasSub {
-					if pv, exists := sub["model_provider"]; exists {
-						s, isStr := pv.(string)
-						if !isStr {
-							return "", "", false
-						}
-						if s = strings.TrimSpace(s); s != "" {
-							modelProvider = s
-						}
-					}
-					if pv, exists := sub["cli_auth_credentials_store"]; exists {
-						s, isStr := pv.(string)
-						if !isStr {
-							return "", "", false
-						}
-						if s = strings.TrimSpace(s); s != "" {
-							credStore = s
-						}
-					}
-				}
+	modelProvider = doc.modelProvider
+	credStore = doc.credStore
+	if doc.profile != "" {
+		if sub, hasSub := doc.profileAuth[doc.profile]; hasSub {
+			if sub.modelProviderBad || sub.credStoreBad {
+				return "", "", false
+			}
+			if sub.modelProvider != "" {
+				modelProvider = sub.modelProvider
+			}
+			if sub.credStore != "" {
+				credStore = sub.credStore
 			}
 		}
 	}
 	return modelProvider, credStore, true
+}
+
+func validCodexProfileName(name string) bool {
+	return name != "" && !strings.ContainsAny(name, `/\`) && name != "." && name != ".."
+}
+
+// ConfigModelEffortPaths returns the Codex TOML file paths consulted by
+// ReadConfigModelEffort for command and env (empty when CLI flags already
+// supply both model and effort or no CODEX_HOME can be resolved).
+func ConfigModelEffortPaths(command []string, env map[string]string) []string {
+	var cliProfile string
+	if len(command) > 1 {
+		split := SplitRemoteLaunch(command)
+		if strings.TrimSpace(split.Model) != "" && strings.TrimSpace(split.Effort) != "" {
+			return nil
+		}
+		if !split.ProfileInvalid {
+			cliProfile = strings.TrimSpace(split.Profile)
+		}
+	}
+	homeDir := codexHomeFromEnv(env)
+	if homeDir == "" {
+		return nil
+	}
+	cfgPath := filepath.Join(homeDir, "config.toml")
+	profName := cliProfile
+	if profName == "" {
+		if doc, status := sharedCodexTOMLCache.load(cfgPath); status == codexTOMLOK {
+			profName = doc.profile
+		}
+	}
+	if validCodexProfileName(profName) {
+		return []string{cfgPath, filepath.Join(homeDir, profName+".config.toml")}
+	}
+	return []string{cfgPath}
 }
 
 // ReadConfigModelEffort resolves Codex's effective default model and reasoning
@@ -584,56 +832,42 @@ func ReadConfigModelEffort(command []string, env map[string]string) (model, effo
 	if homeDir == "" {
 		return model, effort
 	}
-	readTOML := func(path string) map[string]any {
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() || info.Size() > maxProfileConfigBytes {
-			return nil
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		var doc map[string]any
-		if _, err := toml.Decode(string(raw), &doc); err != nil {
-			return nil
-		}
-		return doc
-	}
-	applyTable := func(tbl map[string]any) {
-		if tbl == nil {
-			return
-		}
-		if model == "" {
-			if s, ok := tbl["model"].(string); ok {
-				model = strings.TrimSpace(s)
-			}
-		}
-		if effort == "" {
-			if s, ok := tbl["model_reasoning_effort"].(string); ok {
-				effort = strings.TrimSpace(s)
-			}
-		}
-	}
-	doc := readTOML(filepath.Join(homeDir, "config.toml"))
+	doc, status := sharedCodexTOMLCache.load(filepath.Join(homeDir, "config.toml"))
+	hasDoc := status == codexTOMLOK
 	profName := cliProfile
-	if profName == "" && doc != nil {
-		if s, ok := doc["profile"].(string); ok {
-			profName = strings.TrimSpace(s)
-		}
+	if profName == "" && hasDoc {
+		profName = doc.profile
 	}
-	if profName != "" && !strings.ContainsAny(profName, `/\`) && profName != "." && profName != ".." {
-		if doc != nil {
-			if profiles, ok := doc["profiles"].(map[string]any); ok {
-				if sub, ok := profiles[profName].(map[string]any); ok {
-					applyTable(sub)
+	if validCodexProfileName(profName) {
+		if hasDoc {
+			if sub, ok := doc.profileValues[profName]; ok {
+				if model == "" {
+					model = sub.model
+				}
+				if effort == "" {
+					effort = sub.effort
 				}
 			}
 		}
 		if model == "" || effort == "" {
-			applyTable(readTOML(filepath.Join(homeDir, profName+".config.toml")))
+			if pdoc, pstatus := sharedCodexTOMLCache.load(filepath.Join(homeDir, profName+".config.toml")); pstatus == codexTOMLOK {
+				if model == "" {
+					model = pdoc.model
+				}
+				if effort == "" {
+					effort = pdoc.effort
+				}
+			}
 		}
 	}
-	applyTable(doc)
+	if hasDoc {
+		if model == "" {
+			model = doc.model
+		}
+		if effort == "" {
+			effort = doc.effort
+		}
+	}
 	return model, effort
 }
 

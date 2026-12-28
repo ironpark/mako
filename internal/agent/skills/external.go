@@ -537,22 +537,11 @@ func effectiveMakoSkillFiles(env map[string]string) (map[string][]byte, error) {
 	} else {
 		overridesDir, _ = OverridesDir()
 	}
-	var makoSkill *Skill
-	for _, sk := range EffectiveFrom(overridesDir) {
-		if sk.Name == "mako" {
-			cp := sk
-			makoSkill = &cp
-			break
-		}
-	}
-	if makoSkill == nil {
+	entry, ok := loadBuiltinCatalog().byName["mako"]
+	if !ok {
 		return nil, fmt.Errorf("built-in skill %q not found", "mako")
 	}
-	out := make(map[string][]byte, len(makoSkill.Files))
-	for _, f := range makoSkill.Files {
-		out[f.Path] = ensureManagedContent(f.Content)
-	}
-	return out, nil
+	return effectiveDesiredFiles(entry, overridesDir), nil
 }
 
 // validateManifestRelPath enforces strict relative path safety for keys inside

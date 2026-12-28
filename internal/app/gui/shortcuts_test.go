@@ -23,17 +23,28 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// waitForFiles has the test's folder removed only once m, closed by then, writes
+// no more files to it.
+func waitForFiles(t *testing.T, m *model) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, w := range m.fileWriters() {
+			w.wait()
+		}
+	})
+}
+
 func newShortcutsTestModel(t *testing.T) *model {
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1", Name: "test", Agents: agentspec.Defaults()}, "")
-	t.Cleanup(func() { m.prefsWriter.wait() })
+	waitForFiles(t, m)
 	return m
 }
 
 func newShortcutsProbe(t *testing.T, m *model) *ggui.Probe {
 	t.Helper()
-	t.Cleanup(m.launches.writer.wait) // once closed, before its folder goes
+	waitForFiles(t, m)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
 	p.Setup(func() { setup(m) })
 	shortcuts(p, m)
@@ -1914,7 +1925,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 
 func newShortcutsWindowProbe(t *testing.T, m *model) *ggui.WindowProbe {
 	t.Helper()
-	t.Cleanup(m.launches.writer.wait) // once closed, before its folder goes
+	waitForFiles(t, m)
 	wp := ggui.NewWindowProbe(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
 	wp.Window().Setup(func() { setup(m) })
 	shortcuts(wp.Window(), m)

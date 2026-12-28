@@ -134,3 +134,53 @@ func TestSpaceOfSession(t *testing.T) {
 		}
 	}
 }
+
+func TestKeptSessionsNearestDeepChainCyclesAndAllocs(t *testing.T) {
+	// Deep chain (> 8 hops) spills past stack buffer into seenMap without error.
+	parents := SessionParents{}
+	for i := 1; i <= 14; i++ {
+		parents[SessionKey("n", fmt.Sprintf("s%d", i))] = SessionKey("n", fmt.Sprintf("s%d", i-1))
+	}
+	rootKey := SessionKey("n", "s0")
+	leafKey := SessionKey("n", "s14")
+	kept := KeptSessions{rootKey: 2}
+	if near, ok := kept.Nearest(leafKey, parents); !ok || near != rootKey {
+		t.Fatalf("deep chain Nearest = (%q, %v), want (%q, true)", near, ok, rootKey)
+	}
+	if at, ok := kept.Space(leafKey, parents); !ok || at != 2 {
+		t.Fatalf("deep chain Space = (%d, %v), want (2, true)", at, ok)
+	}
+
+	// Cycle deeper than the 8-slot stack buffer must terminate cleanly.
+	cyclic := SessionParents{}
+	for i := 1; i <= 12; i++ {
+		cyclic[SessionKey("n", fmt.Sprintf("c%d", i))] = SessionKey("n", fmt.Sprintf("c%d", i-1))
+	}
+	cyclic[SessionKey("n", "c0")] = SessionKey("n", "c12")
+	if near, ok := kept.Nearest(SessionKey("n", "c12"), cyclic); ok || near != "" {
+		t.Fatalf("deep cycle Nearest = (%q, %v), want (\"\", false)", near, ok)
+	}
+
+	// Empty Placement.Kept returns nil without allocating.
+	empty := Placement{Spaces: []SpacePlaces{{ID: "a"}, {ID: "b"}}}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if k := empty.Kept(); len(k) != 0 {
+			t.Fatal("expected empty kept map")
+		}
+	}); allocs != 0 {
+		t.Fatalf("empty Placement.Kept allocated %v allocs/run, want 0", allocs)
+	}
+
+	// Shallow chain lookup (<= 8 hops) and direct hits must not allocate.
+	shallowKey := SessionKey("n", "s4")
+	if allocs := testing.AllocsPerRun(100, func() {
+		if at, ok := kept.Space(shallowKey, parents); !ok || at != 2 {
+			t.Fatalf("shallow Space = (%d, %v), want (2, true)", at, ok)
+		}
+		if _, ok := KeptSessions(nil).Space(shallowKey, parents); ok {
+			t.Fatal("nil KeptSessions matched")
+		}
+	}); allocs != 0 {
+		t.Fatalf("KeptSessions.Space allocated %v allocs/run, want 0", allocs)
+	}
+}

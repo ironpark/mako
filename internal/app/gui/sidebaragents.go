@@ -3,14 +3,17 @@ package gui
 import (
 	"cmp"
 	"fmt"
+	"image"
 	"image/color"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
@@ -431,12 +434,123 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, opened, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
-	// (sidebar), staying put as a swipe moves the list. Keep the fade height
-	// strictly under reveal.foot (44) so rows at rest stay in FadeEdges's
-	// clear middle and keep compositor offload active.
-	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll), 0, 0, 40, 0)
+	// (sidebar), staying put as a swipe moves the list. Fade only when more
+	// rows lie below the viewport; on an opaque sidebar paint a bottom gradient
+	// scrim instead of wrapping the whole list in an offscreen FadeEdges layer,
+	// so avatars and activity dots keep compositor offload active and zero
+	// full-height offscreen textures are allocated.
+	spaceCol := ggui.Derived(func(ggui.Read) color.Color {
+		sp, _ := m.spaces().spaceOf(i)
+		return sp.color()
+	})
+	sc := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll)
+	body := surface.Widget(&agentListFade{child: sc, scroll: scroll, space: spaceCol, fade: agentListFadeHeight})
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
+
+// agentListFadeHeight stays strictly under rowReveal.foot (44) so rows at rest
+// at the foot of the list sit above the fade band.
+const agentListFadeHeight = 40.0
+
+// agentListFade softens the bottom edge of the agents scroll list whenever more
+// content lies below the viewport. When the sidebar background is opaque (no
+// behind-UI window backdrop), it paints a bottom smoothstep scrim directly over
+// the scrolled content with zero offscreen layers and without occluding
+// compositor-offloaded avatars/dots; when transparent (behind-UI backdrop), it
+// falls back to Canvas.FadeEdges so the backdrop shows through.
+type agentListFade struct {
+	child  ggui.Widget
+	scroll *widget.ScrollController
+	space  ggui.Readable[color.Color]
+	fade   float64
+
+	opaque bool
+	gutter float64
+	bg     color.NRGBA
+}
+
+func (f *agentListFade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	base := color.NRGBAModel.Convert(skin.Sidebar.Resolve(env)).(color.NRGBA)
+	f.opaque = base.A == 0xff
+	style := env.ScrollStyle()
+	// skin.Scroll always supplies a non-nil scrollbar color (&content.ink), so
+	// its Gutter() always reserves this lane width.
+	f.gutter = max(10, max(style.Thickness, style.HoverThickness)+2*style.Margin)
+	if f.opaque {
+		bg := base
+		if f.space != nil {
+			if accent := signal.Get(f.space); accent != nil {
+				bg = blendSidebarBottomWash(base, color.NRGBAModel.Convert(accent).(color.NRGBA))
+			}
+		}
+		f.bg = bg
+	}
+	return ggui.MeasureWidget(f.child, c, env)
+}
+
+func (f *agentListFade) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !f.opaque {
+		trail := min(f.fade, max(f.scroll.MaxOffset()-f.scroll.Offset(), 0))
+		if trail <= 0 {
+			dst.Paint(f.child, r)
+			return
+		}
+		dst.FadeEdges(r, false, 0, trail, func(dst *ggui.Canvas) {
+			dst.Paint(f.child, r)
+		})
+		return
+	}
+	dst.Paint(f.child, r)
+	if dst == nil || dst.Image == nil {
+		return
+	}
+	trail := min(f.fade, max(f.scroll.MaxOffset()-f.scroll.Offset(), 0))
+	if trail <= 0 || r.Size.W <= f.gutter || r.Size.H <= 0 {
+		return
+	}
+	trail = min(trail, r.Size.H)
+	strip := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-trail), ggui.Sz(r.Size.W-f.gutter, trail))
+	clip := dst.Clip(strip)
+	if clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
+		return
+	}
+	ramp := bottomScrimRampImage()
+	var op ggfx.DrawImageOptions
+	op.Filter = ggfx.FilterLinear
+	op.ColorScale.ScaleWithColor(f.bg)
+	op.GeoM.Scale(strip.Size.W, strip.Size.H/float64(ramp.Bounds().Dy()))
+	op.GeoM.Concat(clip.Geo(strip.Origin))
+	clip.Image.DrawImage(ramp, &op)
+}
+
+// blendSidebarBottomWash blends the bottom stop of spaceWash(accent) over an
+// opaque sidebar base colour.
+func blendSidebarBottomWash(base, accent color.NRGBA) color.NRGBA {
+	if accent.A == 0 {
+		return base
+	}
+	// Matches spaceWash(accent) at t = 1.0: alpha = (accent.A/255) * 0.13 * 0.12.
+	a := float64(accent.A) / 255 * 0.13 * 0.12
+	mix := func(b, s uint8) uint8 {
+		return uint8(math.Round(float64(b)*(1-a) + float64(s)*a))
+	}
+	return color.NRGBA{R: mix(base.R, accent.R), G: mix(base.G, accent.G), B: mix(base.B, accent.B), A: 0xff}
+}
+
+// bottomScrimRampImage is a shared 1x64 premultiplied white smoothstep ramp
+// (3t² - 2t³, top transparent to bottom opaque) tinted at draw time to match
+// the sidebar's bottom colour without allocating offscreen layers.
+var bottomScrimRampImage = sync.OnceValue(func() *ggfx.Image {
+	const h = 64
+	px := image.NewRGBA(image.Rect(0, 0, 1, h))
+	for y := range h {
+		t := float64(y) / (h - 1)
+		s := t * t * (3 - 2*t)
+		v := uint8(math.Round(s * 255))
+		px.SetRGBA(0, y, color.RGBA{R: v, G: v, B: v, A: v})
+	}
+	return ggfx.NewImageFromImage(px)
+})
 
 // agentsHeading is the agents' title, how many are listed, the sort and
 // the view, and a button to start one in the scope.

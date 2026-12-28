@@ -1,14 +1,18 @@
 package sessionstore
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/resume"
@@ -16,6 +20,35 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
+
+type cachedRecordJSON struct {
+	rec *Record
+	raw []byte
+}
+
+type cachedRunJSON struct {
+	token uint64
+	raw   []byte
+}
+
+type pendingRecCacheEntry struct {
+	id  string
+	rec *Record
+	raw []byte
+}
+
+type pendingRunCacheEntry struct {
+	id    string
+	token uint64
+	raw   []byte
+}
+
+type pendingMarshalCache struct {
+	externalGen uint64
+	resetRecs   bool
+	recs        []pendingRecCacheEntry
+	runs        []pendingRunCacheEntry
+}
 
 // Store encapsulates all node-local session state behind typed aspect APIs.
 //
@@ -34,6 +67,9 @@ type Store struct {
 	leases  map[string]*leaseSlot
 	homes   map[string]*homeGate
 
+	sortedRecords   atomic.Pointer[[]*Record]
+	persistTokenSeq atomic.Uint64
+
 	homeTokenSeq uint64
 	shuttingDown bool
 
@@ -41,8 +77,19 @@ type Store struct {
 	nodeID string
 	log    *slog.Logger
 
-	journalGen     uint64
-	journalWritten uint64
+	journalGen        uint64
+	journalWritten    uint64
+	externalUpdateGen uint64
+
+	// Serialization caches guarded strictly by commitMu.
+	recordJSONCache   map[string]cachedRecordJSON
+	runJSONCache      map[string]cachedRunJSON
+	cachedExternalGen uint64
+	marshalBuf        bytes.Buffer
+	recordKeys        []string
+	runKeys           []string
+	recordRawScratch  [][]byte
+	runRawScratch     [][]byte
 
 	// writeFn atomically writes path; defaults to fsutil.Write when nil.
 	writeFn func(path string, data []byte) error
@@ -86,9 +133,13 @@ func (s *Store) BindPath(path, nodeID string) {
 	s.mu.Unlock()
 }
 
+func (s *Store) invalidateSortedRecordsLocked() {
+	s.sortedRecords.Store(nil)
+}
+
 func (s *Store) writeFile(path string, data []byte) error {
 	if s.writeFn != nil {
-		return s.writeFn(path, data)
+		return s.writeFn(path, bytes.Clone(data))
 	}
 	return fsutil.Write(path, data)
 }
@@ -103,6 +154,8 @@ func (s *Store) logger() *slog.Logger {
 type runBaseSnap struct {
 	run            *Run
 	persist        RunPersist
+	persistToken   uint64
+	unpersisted    bool
 	stagedGen      uint64
 	stagedConv     *Conversation
 	stagedHint     HintSlot
@@ -111,11 +164,20 @@ type runBaseSnap struct {
 }
 
 type runUpdate struct {
-	run        *Run
-	persist    RunPersist
-	commitLive bool
-	sess       *session.Session
-	baseGen    uint64
+	run          *Run
+	persist      RunPersist
+	persistToken uint64
+	commitLive   bool
+	sess         *session.Session
+	baseGen      uint64
+}
+
+func markFlag(m *map[string]bool, id string) {
+	if *m == nil {
+		*m = map[string]bool{id: true}
+		return
+	}
+	(*m)[id] = true
 }
 
 // Tx represents a copy-on-write mutation transaction executed inside Store.Commit.
@@ -134,21 +196,56 @@ type Tx struct {
 	providerTouched   map[string]bool
 	restoreTouched    map[string]bool
 
-	baseRuns     map[string]runBaseSnap
-	nextPersists map[string]RunPersist
-	newRuns      map[string]*Run
-	updatedRuns  map[string]runUpdate
-	deletedRuns  map[string]bool
+	baseRuns          map[string]runBaseSnap
+	nextPersists      map[string]RunPersist
+	nextPersistTokens map[string]uint64
+	newRuns           map[string]*Run
+	updatedRuns       map[string]runUpdate
+	deletedRuns       map[string]bool
 
 	dirty bool
+}
+
+func (tx *Tx) setNewRun(id string, r *Run) {
+	if tx.newRuns == nil {
+		tx.newRuns = map[string]*Run{}
+	}
+	tx.newRuns[id] = r
+}
+
+func (tx *Tx) setUpdatedRun(id string, u runUpdate) {
+	if tx.updatedRuns == nil {
+		tx.updatedRuns = map[string]runUpdate{}
+	}
+	tx.updatedRuns[id] = u
+}
+
+func (tx *Tx) setPersist(id string, rp RunPersist, tok uint64) {
+	if tx.nextPersists == nil {
+		tx.nextPersists = map[string]RunPersist{}
+	}
+	if tx.nextPersistTokens == nil {
+		tx.nextPersistTokens = map[string]uint64{}
+	}
+	tx.nextPersists[id] = rp
+	tx.nextPersistTokens[id] = tok
+}
+
+func (tx *Tx) runPhase(id string) (RunPhase, bool) {
+	rp, ok := tx.nextPersists[id]
+	if !ok {
+		return "", false
+	}
+	return rp.Phase, true
 }
 
 func (tx *Tx) mutRecord(id string) *Record {
 	if rec, ok := tx.nextRecords[id]; ok {
 		if !tx.touchedRecords[id] {
-			rec = rec.Clone()
+			cp := *rec
+			rec = &cp
 			tx.nextRecords[id] = rec
-			tx.touchedRecords[id] = true
+			markFlag(&tx.touchedRecords, id)
 		}
 		return rec
 	}
@@ -245,14 +342,16 @@ func (tx *Tx) BeginRun(lease *Lease, launch Definition, place Place, exec ExecSt
 		Place:     place.Clone(),
 		Exec:      exec.Clone(),
 	}
+	tok := tx.store.persistTokenSeq.Add(1)
 	r := &Run{
-		store:     tx.store,
-		sessionID: id,
-		persist:   rp.Clone(),
+		store:        tx.store,
+		sessionID:    id,
+		persist:      rp,
+		persistToken: tok,
 	}
 	delete(tx.deletedRuns, id)
-	tx.newRuns[id] = r
-	tx.nextPersists[id] = rp
+	tx.setNewRun(id, r)
+	tx.setPersist(id, rp, tok)
 	tx.dirty = true
 	return r, nil
 }
@@ -308,7 +407,8 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	prev := tx.nextRecords[id]
 	var rec *Record
 	if prev != nil {
-		rec = prev.Clone()
+		cp := *prev
+		rec = &cp
 	} else {
 		rec = &Record{ID: id}
 	}
@@ -446,28 +546,33 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	rec.Rev++
 
 	tx.nextRecords[id] = rec
-	tx.touchedRecords[id] = true
+	markFlag(&tx.touchedRecords, id)
 	delete(tx.deletedRecords, id)
-	tx.providerTouched[id] = true
-	tx.restoreTouched[id] = true
+	markFlag(&tx.providerTouched, id)
+	markFlag(&tx.restoreTouched, id)
 
-	nextRP := tx.nextPersists[id].Clone()
-	nextRP.Phase = PhaseLive
-	nextRP.Launch = rec.Def.Clone()
-	nextRP.Place = rec.Place.Clone()
-	nextRP.Exec = opts.Exec.Clone()
-	tx.nextPersists[id] = nextRP
+	nextRP := RunPersist{
+		SessionID: id,
+		Phase:     PhaseLive,
+		Launch:    rec.Def.Clone(),
+		Place:     rec.Place.Clone(),
+		Exec:      opts.Exec.Clone(),
+	}
+	tok := tx.store.persistTokenSeq.Add(1)
+	tx.setPersist(id, nextRP, tok)
 	if isNew {
-		r.persist = nextRP.Clone()
+		r.persist = nextRP
+		r.persistToken = tok
 		r.sess = opts.Session
 	} else {
-		tx.updatedRuns[id] = runUpdate{
-			run:        r,
-			persist:    nextRP,
-			commitLive: true,
-			sess:       opts.Session,
-			baseGen:    baseSnap.stagedGen,
-		}
+		tx.setUpdatedRun(id, runUpdate{
+			run:          r,
+			persist:      nextRP,
+			persistToken: tok,
+			commitLive:   true,
+			sess:         opts.Session,
+			baseGen:      baseSnap.stagedGen,
+		})
 	}
 	tx.dirty = true
 	return rec.Clone(), nil
@@ -491,6 +596,7 @@ func (tx *Tx) AbortRun(lease *Lease, r *Run) error {
 	if nr, ok := tx.newRuns[id]; ok && nr == r {
 		delete(tx.newRuns, id)
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		tx.dirty = true
 		return nil
 	}
@@ -499,8 +605,9 @@ func (tx *Tx) AbortRun(lease *Lease, r *Run) error {
 			return nil
 		}
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		delete(tx.updatedRuns, id)
-		tx.deletedRuns[id] = true
+		markFlag(&tx.deletedRuns, id)
 		tx.dirty = true
 	}
 	return nil
@@ -545,8 +652,9 @@ func (tx *Tx) EndRun(id string, r *Run, lease *Lease, opts EndRunOpts) error {
 	if _, ok := tx.nextPersists[id]; ok {
 		delete(tx.newRuns, id)
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		delete(tx.updatedRuns, id)
-		tx.deletedRuns[id] = true
+		markFlag(&tx.deletedRuns, id)
 		tx.dirty = true
 	}
 
@@ -562,14 +670,14 @@ func (tx *Tx) EndRun(id string, r *Run, lease *Lease, opts EndRunOpts) error {
 		}
 		if opts.ClearRestore {
 			if rec.Restore.Clear() {
-				tx.restoreTouched[id] = true
+				markFlag(&tx.restoreTouched, id)
 				changed = true
 			}
 		} else if opts.SetWasRunning != nil {
 			if rec.Restore.WasRunning != *opts.SetWasRunning {
 				rec.Restore.WasRunning = *opts.SetWasRunning
 				rec.Restore.Rev++
-				tx.restoreTouched[id] = true
+				markFlag(&tx.restoreTouched, id)
 				changed = true
 			}
 		}
@@ -590,11 +698,13 @@ func (tx *Tx) MarkStopping(lease *Lease, clearRestore bool) error {
 	id := lease.SessionID()
 	if rp, ok := tx.nextPersists[id]; ok {
 		rp.Phase = PhaseStopping
-		tx.nextPersists[id] = rp
+		tok := tx.store.persistTokenSeq.Add(1)
+		tx.setPersist(id, rp, tok)
 		if nr, isNew := tx.newRuns[id]; isNew {
-			nr.persist = rp.Clone()
+			nr.persist = rp
+			nr.persistToken = tok
 		} else if b, ok := tx.baseRuns[id]; ok {
-			tx.updatedRuns[id] = runUpdate{run: b.run, persist: rp}
+			tx.setUpdatedRun(id, runUpdate{run: b.run, persist: rp, persistToken: tok})
 		}
 		tx.dirty = true
 	}
@@ -602,7 +712,7 @@ func (tx *Tx) MarkStopping(lease *Lease, clearRestore bool) error {
 		if rec := tx.mutRecord(id); rec != nil {
 			if rec.Restore.Clear() {
 				rec.Rev++
-				tx.restoreTouched[id] = true
+				markFlag(&tx.restoreTouched, id)
 				tx.dirty = true
 			}
 		}
@@ -619,11 +729,13 @@ func (tx *Tx) MarkClosing(lease *Lease) error {
 	id := lease.SessionID()
 	if rp, ok := tx.nextPersists[id]; ok {
 		rp.Phase = PhaseClosing
-		tx.nextPersists[id] = rp
+		tok := tx.store.persistTokenSeq.Add(1)
+		tx.setPersist(id, rp, tok)
 		if nr, isNew := tx.newRuns[id]; isNew {
-			nr.persist = rp.Clone()
+			nr.persist = rp
+			nr.persistToken = tok
 		} else if b, ok := tx.baseRuns[id]; ok {
-			tx.updatedRuns[id] = runUpdate{run: b.run, persist: rp}
+			tx.setUpdatedRun(id, runUpdate{run: b.run, persist: rp, persistToken: tok})
 		}
 		tx.dirty = true
 		return nil
@@ -636,10 +748,11 @@ func (tx *Tx) MarkClosing(lease *Lease) error {
 			Launch:    rec.Def.Clone(),
 			Place:     rec.Place.Clone(),
 		}
-		r := &Run{store: tx.store, sessionID: id, persist: rp.Clone()}
+		tok := tx.store.persistTokenSeq.Add(1)
+		r := &Run{store: tx.store, sessionID: id, persist: rp, persistToken: tok}
 		delete(tx.deletedRuns, id)
-		tx.newRuns[id] = r
-		tx.nextPersists[id] = rp
+		tx.setNewRun(id, r)
+		tx.setPersist(id, rp, tok)
 		tx.dirty = true
 	}
 	return nil
@@ -658,15 +771,16 @@ func (tx *Tx) DeleteSession(lease *Lease) error {
 	}
 	if _, ok := tx.nextRecords[id]; ok {
 		delete(tx.nextRecords, id)
-		tx.touchedRecords[id] = true
-		tx.deletedRecords[id] = true
+		markFlag(&tx.touchedRecords, id)
+		markFlag(&tx.deletedRecords, id)
 		tx.dirty = true
 	}
 	if _, ok := tx.nextPersists[id]; ok {
 		delete(tx.newRuns, id)
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		delete(tx.updatedRuns, id)
-		tx.deletedRuns[id] = true
+		markFlag(&tx.deletedRuns, id)
 		tx.dirty = true
 	}
 	return nil
@@ -699,7 +813,7 @@ func (tx *Tx) Move(lease *Lease, opts MoveOpts) (*Record, error) {
 		rec = opts.SeedIfMissing.Clone()
 		rec.ID = id
 		tx.nextRecords[id] = rec
-		tx.touchedRecords[id] = true
+		markFlag(&tx.touchedRecords, id)
 		delete(tx.deletedRecords, id)
 	}
 	if opts.ExpectedProject != "" && rec.Place.Project != "" && rec.Place.Project != opts.ExpectedProject {
@@ -751,7 +865,7 @@ func (tx *Tx) CommitSwitch(lease *Lease, opts SwitchOpts) (*Record, error) {
 		rec = opts.SeedIfMissing.Clone()
 		rec.ID = id
 		tx.nextRecords[id] = rec
-		tx.touchedRecords[id] = true
+		markFlag(&tx.touchedRecords, id)
 		delete(tx.deletedRecords, id)
 	}
 	nextDef := opts.Def.Clone()
@@ -798,12 +912,12 @@ func (tx *Tx) SeedRecord(lease *Lease, rec Record) (*Record, error) {
 		cp.Rev = 1
 	}
 	tx.nextRecords[id] = cp
-	tx.touchedRecords[id] = true
+	markFlag(&tx.touchedRecords, id)
 	delete(tx.deletedRecords, id)
-	tx.metaTouched[id] = true
-	tx.providerTouched[id] = true
-	tx.restoreTouched[id] = true
-	tx.checkpointTouched[id] = true
+	markFlag(&tx.metaTouched, id)
+	markFlag(&tx.providerTouched, id)
+	markFlag(&tx.restoreTouched, id)
+	markFlag(&tx.checkpointTouched, id)
 	tx.dirty = true
 	return cp.Clone(), nil
 }
@@ -821,7 +935,7 @@ func (tx *Tx) SetName(id, name string) (*Record, error) {
 	rec.Meta.UserNamed = true
 	rec.Meta.Rev++
 	rec.Rev++
-	tx.metaTouched[id] = true
+	markFlag(&tx.metaTouched, id)
 	tx.dirty = true
 	return rec.Clone(), nil
 }
@@ -835,6 +949,9 @@ func (tx *Tx) UpdateMeta(id string, fn func(*Meta) bool) (*Record, bool, error) 
 		return nil, false, fmt.Errorf("unknown session %q", id)
 	}
 	meta := cur.Meta
+	if len(meta.FormerNames) > 0 {
+		meta.FormerNames = slices.Clone(meta.FormerNames)
+	}
 	if !fn(&meta) {
 		return cur.Clone(), false, nil
 	}
@@ -843,7 +960,7 @@ func (tx *Tx) UpdateMeta(id string, fn func(*Meta) bool) (*Record, bool, error) 
 	meta.Rev = rec.Meta.Rev + 1
 	rec.Meta = meta
 	rec.Rev++
-	tx.metaTouched[id] = true
+	markFlag(&tx.metaTouched, id)
 	tx.dirty = true
 	return rec.Clone(), true, nil
 }
@@ -888,19 +1005,35 @@ func (tx *Tx) RunSetPhaseAndExec(r *Run, phase RunPhase, fn func(*ExecState)) (b
 	if !ok || cur != r {
 		return false, nil
 	}
-	rp := tx.nextPersists[id].Clone()
+	prevRP := tx.nextPersists[id]
+	nextExec := prevRP.Exec.Clone()
+	nextPhase := prevRP.Phase
 	if phase != "" {
-		rp.Phase = phase
+		nextPhase = phase
 	}
 	if fn != nil {
-		fn(&rp.Exec)
+		fn(&nextExec)
 	}
-	rp.Exec.ExemptADBPorts = normalizePorts(rp.Exec.ExemptADBPorts)
-	tx.nextPersists[id] = rp
+	nextExec.ExemptADBPorts = normalizePorts(nextExec.ExemptADBPorts)
+
+	unpersisted := false
+	if b, hasBase := tx.baseRuns[id]; hasBase && b.run == r {
+		unpersisted = b.unpersisted
+	}
+	if !unpersisted && nextPhase == prevRP.Phase && execStateEqual(nextExec, prevRP.Exec) {
+		return true, nil
+	}
+
+	rp := prevRP
+	rp.Phase = nextPhase
+	rp.Exec = nextExec
+	tok := tx.store.persistTokenSeq.Add(1)
+	tx.setPersist(id, rp, tok)
 	if nr, isNew := tx.newRuns[id]; isNew && nr == r {
-		nr.persist = rp.Clone()
+		nr.persist = rp
+		nr.persistToken = tok
 	} else {
-		tx.updatedRuns[id] = runUpdate{run: r, persist: rp}
+		tx.setUpdatedRun(id, runUpdate{run: r, persist: rp, persistToken: tok})
 	}
 	tx.dirty = true
 	return true, nil
@@ -909,10 +1042,14 @@ func (tx *Tx) RunSetPhaseAndExec(r *Run, phase RunPhase, fn func(*ExecState)) (b
 // RunSetExitCode durably persists Record.Last.ExitCode while a boot reattach
 // controller is still alive before REAP.
 func (tx *Tx) RunSetExitCode(id string, exitCode int64) error {
-	rec := tx.mutRecord(id)
-	if rec == nil {
+	cur := tx.nextRecords[id]
+	if cur == nil {
 		return nil
 	}
+	if cur.Last.ExitCode != nil && *cur.Last.ExitCode == exitCode {
+		return nil
+	}
+	rec := tx.mutRecord(id)
 	rec.Last.ExitCode = &exitCode
 	rec.Rev++
 	tx.dirty = true
@@ -930,31 +1067,39 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	path := s.path
 	nodeID := s.nodeID
 	snapJournalGen := s.journalGen
+	externalGen := s.externalUpdateGen
 
-	baseRecords := make(map[string]*Record, len(s.records))
-	nextRecords := make(map[string]*Record, len(s.records))
-	for id, rec := range s.records {
-		baseRecords[id] = rec
-		nextRecords[id] = rec
-	}
+	baseRecords := maps.Clone(s.records)
+	nextRecords := maps.Clone(s.records)
 
-	baseRuns := make(map[string]runBaseSnap, len(s.runs))
-	nextPersists := make(map[string]RunPersist, len(s.runs))
-	for id, r := range s.runs {
-		snap := runBaseSnap{
-			run:            r,
-			persist:        r.persist.Clone(),
-			stagedGen:      r.stagedGen,
-			stagedHint:     r.stagedHint.Clone(),
-			stagedProvider: r.stagedProvider,
-			stagedNames:    r.stagedNames,
+	var baseRuns map[string]runBaseSnap
+	var nextPersists map[string]RunPersist
+	var nextPersistTokens map[string]uint64
+	if len(s.runs) > 0 {
+		baseRuns = make(map[string]runBaseSnap, len(s.runs))
+		nextPersists = make(map[string]RunPersist, len(s.runs))
+		nextPersistTokens = make(map[string]uint64, len(s.runs))
+		for id, r := range s.runs {
+			snap := runBaseSnap{
+				run:          r,
+				persist:      r.persist,
+				persistToken: r.persistToken,
+				unpersisted:  r.unpersisted,
+				stagedGen:    r.stagedGen,
+			}
+			if r.stagesReportsLocked() {
+				snap.stagedHint = r.stagedHint.Clone()
+				snap.stagedProvider = r.stagedProvider
+				snap.stagedNames = r.stagedNames
+				if r.stagedConv != nil {
+					c := r.stagedConv.Clone()
+					snap.stagedConv = &c
+				}
+			}
+			baseRuns[id] = snap
+			nextPersists[id] = r.persist
+			nextPersistTokens[id] = r.persistToken
 		}
-		if r.stagedConv != nil {
-			c := r.stagedConv.Clone()
-			snap.stagedConv = &c
-		}
-		baseRuns[id] = snap
-		nextPersists[id] = snap.persist.Clone()
 	}
 	s.mu.RUnlock()
 
@@ -962,17 +1107,9 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		store:             s,
 		baseRecords:       baseRecords,
 		nextRecords:       nextRecords,
-		touchedRecords:    map[string]bool{},
-		deletedRecords:    map[string]bool{},
-		metaTouched:       map[string]bool{},
-		checkpointTouched: map[string]bool{},
-		providerTouched:   map[string]bool{},
-		restoreTouched:    map[string]bool{},
 		baseRuns:          baseRuns,
 		nextPersists:      nextPersists,
-		newRuns:           map[string]*Run{},
-		updatedRuns:       map[string]runUpdate{},
-		deletedRuns:       map[string]bool{},
+		nextPersistTokens: nextPersistTokens,
 	}
 
 	if err := fn(tx); err != nil {
@@ -987,7 +1124,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 
 	// Write COW snapshot to disk OUTSIDE Store.mu (Invariant I4).
 	if path != "" {
-		data, err := marshalFileV2(nodeID, tx.nextRecords, tx.nextPersists)
+		data, pending, err := s.marshalFileV2CachedLocked(nodeID, tx.nextRecords, tx.nextPersists, tx.nextPersistTokens, externalGen)
 		if err != nil {
 			s.commitMu.Unlock()
 			return err
@@ -996,6 +1133,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			s.commitMu.Unlock()
 			return err
 		}
+		s.applyMarshalCacheLocked(pending, tx.nextRecords, tx.nextPersists)
 	}
 
 	// Disk write succeeded: swap pointers into memory under short Store.mu.Lock,
@@ -1009,6 +1147,14 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			continue
 		}
 		nextRec := tx.nextRecords[id]
+		copiedForMerge := false
+		ensureMergeCopy := func() {
+			if !copiedForMerge {
+				cp := *nextRec
+				nextRec = &cp
+				copiedForMerge = true
+			}
+		}
 		cur := s.records[id]
 		base := tx.baseRecords[id]
 		if cur != nil {
@@ -1022,6 +1168,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			}
 			// Preserve concurrent independent Meta updates (rename/title).
 			if !tx.metaTouched[id] && cur.Meta.Rev > baseMetaRev {
+				ensureMergeCopy()
 				nextRec.Meta = cur.Meta
 			}
 			// Preserve concurrent independent Checkpoint updates (including equal-Seq
@@ -1029,16 +1176,19 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			if !tx.checkpointTouched[id] && cur.Checkpoint != nil {
 				if baseCP == nil || cur.Checkpoint.Seq > baseCP.Seq ||
 					(cur.Checkpoint.Seq == baseCP.Seq && *cur.Checkpoint != *baseCP) {
+					ensureMergeCopy()
 					cp := *cur.Checkpoint
 					nextRec.Checkpoint = &cp
 				}
 			}
 			// Preserve concurrent live Provider updates when Tx did not own Provider.
 			if !tx.providerTouched[id] && cur.Provider.Rev > baseProvRev {
+				ensureMergeCopy()
 				nextRec.Provider = cur.Provider.Clone()
 			}
 			// Preserve concurrent live Restore updates when Tx did not own Restore.
 			if !tx.restoreTouched[id] && cur.Restore.Rev > baseRestRev {
+				ensureMergeCopy()
 				nextRec.Restore = cur.Restore.Clone()
 			}
 		}
@@ -1046,6 +1196,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		// Fold any late-arriving Run* staged callbacks that occurred while
 		// CommitRun was flushing to disk (while Run was still PhaseStarting).
 		if upd, ok := tx.updatedRuns[id]; ok && upd.commitLive && upd.run != nil && upd.run.stagedGen != upd.baseGen {
+			ensureMergeCopy()
 			r := upd.run
 			if r.stagedHint.Set {
 				nextRec.Restore.Hint = r.stagedHint.Hint.Clone()
@@ -1092,6 +1243,9 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 
 		s.records[id] = nextRec
 	}
+	if len(tx.touchedRecords) > 0 {
+		s.invalidateSortedRecordsLocked()
+	}
 
 	for id := range tx.deletedRuns {
 		if r := s.runs[id]; r != nil && r.exec != nil {
@@ -1110,7 +1264,11 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			} else if upd.run.persist.Phase == PhaseLive {
 				upd.run.restarting = true
 			}
-			upd.run.persist = upd.persist.Clone()
+			upd.run.persist = upd.persist
+			upd.run.persistToken = upd.persistToken
+			if path != "" {
+				upd.run.unpersisted = false
+			}
 			if upd.commitLive {
 				upd.run.sess = upd.sess
 				upd.run.stagedConv = nil
@@ -1133,7 +1291,19 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		}
 	}
 	for id, r := range tx.newRuns {
+		if path != "" {
+			r.unpersisted = false
+		}
 		s.runs[id] = r
+	}
+	if path != "" {
+		for id, base := range tx.baseRuns {
+			if base.unpersisted {
+				if cur := s.runs[id]; cur == base.run && cur.persistToken == base.persistToken {
+					cur.unpersisted = false
+				}
+			}
+		}
 	}
 
 	if s.journalGen == snapJournalGen {
@@ -1154,8 +1324,20 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 
 // Update runs fn under Store.mu.Lock for fast independent/live aspect updates,
 // then coalesces and writes the latest generation to disk off Store.mu.
+// Records stored in records are immutable COW snapshots; callers should clone
+// a record before modifying and replacing it in records.
 func (s *Store) Update(fn func(records map[string]*Record) bool) {
 	gen := s.StageUpdate(fn)
+	if gen == 0 {
+		return
+	}
+	if err := s.flushJournal(gen); err != nil {
+		s.logger().Warn("sessions: launch history not saved", "path", s.Path(), "err", err)
+	}
+}
+
+func (s *Store) updateCOW(fn func(records map[string]*Record) bool) {
+	gen := s.stageUpdateCOW(fn)
 	if gen == 0 {
 		return
 	}
@@ -1174,6 +1356,22 @@ func (s *Store) StageUpdate(fn func(records map[string]*Record) bool) uint64 {
 		s.mu.Unlock()
 		return 0
 	}
+	s.externalUpdateGen++
+	s.invalidateSortedRecordsLocked()
+	s.journalGen++
+	gen := s.journalGen
+	s.mu.Unlock()
+	return gen
+}
+
+func (s *Store) stageUpdateCOW(fn func(records map[string]*Record) bool) uint64 {
+	s.mu.Lock()
+	changed := fn(s.records)
+	if !changed {
+		s.mu.Unlock()
+		return 0
+	}
+	s.invalidateSortedRecordsLocked()
 	s.journalGen++
 	gen := s.journalGen
 	s.mu.Unlock()
@@ -1211,29 +1409,226 @@ func (s *Store) flushJournal(target uint64) error {
 	path := s.path
 	nodeID := s.nodeID
 	snapGen := s.journalGen
-	recs := make(map[string]*Record, len(s.records))
-	for id, rec := range s.records {
-		recs[id] = rec.Clone()
-	}
-	runs := make(map[string]RunPersist, len(s.runs))
-	for id, r := range s.runs {
-		runs[id] = r.persist.Clone()
+	externalGen := s.externalUpdateGen
+	recs := maps.Clone(s.records)
+	var runs map[string]RunPersist
+	var runTokens map[string]uint64
+	if len(s.runs) > 0 {
+		runs = make(map[string]RunPersist, len(s.runs))
+		runTokens = make(map[string]uint64, len(s.runs))
+		for id, r := range s.runs {
+			runs[id] = r.persist
+			runTokens[id] = r.persistToken
+		}
 	}
 	s.mu.RUnlock()
 
-	data, err := marshalFileV2(nodeID, recs, runs)
+	data, pending, err := s.marshalFileV2CachedLocked(nodeID, recs, runs, runTokens, externalGen)
 	if err != nil {
 		return err
 	}
 	if err := s.writeFile(path, data); err != nil {
 		return err
 	}
+	s.applyMarshalCacheLocked(pending, recs, runs)
 
 	s.mu.Lock()
 	if snapGen > s.journalWritten {
 		s.journalWritten = snapGen
 	}
+	for id, tok := range runTokens {
+		if cur := s.runs[id]; cur != nil && cur.persistToken == tok {
+			cur.unpersisted = false
+		}
+	}
 	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) marshalFileV2CachedLocked(
+	nodeID string,
+	records map[string]*Record,
+	runs map[string]RunPersist,
+	runTokens map[string]uint64,
+	externalGen uint64,
+) ([]byte, pendingMarshalCache, error) {
+	resetRecs := externalGen != s.cachedExternalGen
+	pending := pendingMarshalCache{
+		externalGen: externalGen,
+		resetRecs:   resetRecs,
+	}
+
+	s.recordKeys = s.recordKeys[:0]
+	recRaw := s.recordRawScratch[:0]
+	s.runKeys = s.runKeys[:0]
+	runRaw := s.runRawScratch[:0]
+	defer func() {
+		clear(s.recordKeys)
+		s.recordKeys = s.recordKeys[:0]
+		clear(recRaw)
+		s.recordRawScratch = recRaw[:0]
+		clear(s.runKeys)
+		s.runKeys = s.runKeys[:0]
+		clear(runRaw)
+		s.runRawScratch = runRaw[:0]
+	}()
+
+	for id := range records {
+		s.recordKeys = append(s.recordKeys, id)
+	}
+	slices.Sort(s.recordKeys)
+
+	estBytes := 64 + len(nodeID)
+	for _, id := range s.recordKeys {
+		rec := records[id]
+		var raw []byte
+		if !resetRecs {
+			if entry, ok := s.recordJSONCache[id]; ok && entry.rec == rec {
+				raw = entry.raw
+			}
+		}
+		if raw == nil {
+			var err error
+			raw, err = json.Marshal(rec)
+			if err != nil {
+				return nil, pendingMarshalCache{}, err
+			}
+			pending.recs = append(pending.recs, pendingRecCacheEntry{id: id, rec: rec, raw: raw})
+		}
+		recRaw = append(recRaw, raw)
+		estBytes += len(id) + len(raw) + 4
+	}
+
+	if len(runs) > 0 {
+		for id := range runs {
+			s.runKeys = append(s.runKeys, id)
+		}
+		slices.Sort(s.runKeys)
+		estBytes += 12
+		for _, id := range s.runKeys {
+			tok := runTokens[id]
+			var raw []byte
+			if tok != 0 {
+				if entry, ok := s.runJSONCache[id]; ok && entry.token == tok {
+					raw = entry.raw
+				}
+			}
+			if raw == nil {
+				var err error
+				raw, err = json.Marshal(runs[id])
+				if err != nil {
+					return nil, pendingMarshalCache{}, err
+				}
+				pending.runs = append(pending.runs, pendingRunCacheEntry{id: id, token: tok, raw: raw})
+			}
+			runRaw = append(runRaw, raw)
+			estBytes += len(id) + len(raw) + 4
+		}
+	}
+
+	if s.marshalBuf.Cap() > 8<<20 {
+		s.marshalBuf = bytes.Buffer{}
+	}
+	buf := &s.marshalBuf
+	buf.Reset()
+	buf.Grow(estBytes)
+
+	var numBuf [24]byte
+	buf.WriteString(`{"version":`)
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(FormatVersion), 10))
+	buf.WriteString(`,"node_id":`)
+	if err := writeJSONString(buf, nodeID); err != nil {
+		return nil, pendingMarshalCache{}, err
+	}
+	buf.WriteString(`,"records":{`)
+	for i, id := range s.recordKeys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		if err := writeJSONString(buf, id); err != nil {
+			return nil, pendingMarshalCache{}, err
+		}
+		buf.WriteByte(':')
+		buf.Write(recRaw[i])
+	}
+	buf.WriteByte('}')
+	if len(s.runKeys) > 0 {
+		buf.WriteString(`,"runs":{`)
+		for i, id := range s.runKeys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := writeJSONString(buf, id); err != nil {
+				return nil, pendingMarshalCache{}, err
+			}
+			buf.WriteByte(':')
+			buf.Write(runRaw[i])
+		}
+		buf.WriteByte('}')
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), pending, nil
+}
+
+func (s *Store) applyMarshalCacheLocked(pending pendingMarshalCache, records map[string]*Record, runs map[string]RunPersist) {
+	if pending.resetRecs {
+		clear(s.recordJSONCache)
+		s.cachedExternalGen = pending.externalGen
+	}
+	if len(records) == 0 {
+		clear(s.recordJSONCache)
+	} else {
+		if s.recordJSONCache == nil {
+			s.recordJSONCache = make(map[string]cachedRecordJSON, len(records))
+		}
+		for _, p := range pending.recs {
+			s.recordJSONCache[p.id] = cachedRecordJSON{rec: p.rec, raw: p.raw}
+		}
+		if len(s.recordJSONCache) > len(records) {
+			for id := range s.recordJSONCache {
+				if _, ok := records[id]; !ok {
+					delete(s.recordJSONCache, id)
+				}
+			}
+		}
+	}
+
+	if len(runs) == 0 {
+		clear(s.runJSONCache)
+	} else {
+		if s.runJSONCache == nil {
+			s.runJSONCache = make(map[string]cachedRunJSON, len(runs))
+		}
+		for _, p := range pending.runs {
+			if p.token != 0 {
+				s.runJSONCache[p.id] = cachedRunJSON{token: p.token, raw: p.raw}
+			}
+		}
+		if len(s.runJSONCache) > len(runs) {
+			for id := range s.runJSONCache {
+				if _, ok := runs[id]; !ok {
+					delete(s.runJSONCache, id)
+				}
+			}
+		}
+	}
+}
+
+func writeJSONString(buf *bytes.Buffer, s string) error {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			b, err := json.Marshal(s)
+			if err != nil {
+				return err
+			}
+			buf.Write(b)
+			return nil
+		}
+	}
+	buf.WriteByte('"')
+	buf.WriteString(s)
+	buf.WriteByte('"')
 	return nil
 }
 
@@ -1246,7 +1641,7 @@ func marshalFileV2(nodeID string, records map[string]*Record, runs map[string]Ru
 	if len(runs) > 0 {
 		f.Runs = runs
 	}
-	return json.MarshalIndent(f, "", "  ")
+	return json.Marshal(f)
 }
 
 // ReattachRun installs a recovered Run (and optional live Session) into the
@@ -1254,10 +1649,13 @@ func marshalFileV2(nodeID string, records map[string]*Record, runs map[string]Ru
 func (s *Store) ReattachRun(id string, rp RunPersist, live *session.Session) *Run {
 	cp := rp.Clone()
 	cp.SessionID = id
+	tok := s.persistTokenSeq.Add(1)
 	var cancel context.CancelCauseFunc
 	s.mu.Lock()
 	if r, ok := s.runs[id]; ok {
 		r.persist = cp
+		r.persistToken = tok
+		r.unpersisted = true
 		r.sess = live
 		r.endedOnTransportLoss = false
 		if (cp.Phase == PhaseStopping || cp.Phase == PhaseClosing) && r.exec != nil {
@@ -1272,10 +1670,12 @@ func (s *Store) ReattachRun(id string, rp RunPersist, live *session.Session) *Ru
 		return r
 	}
 	r := &Run{
-		store:     s,
-		sessionID: id,
-		persist:   cp,
-		sess:      live,
+		store:        s,
+		sessionID:    id,
+		persist:      cp,
+		persistToken: tok,
+		unpersisted:  true,
+		sess:         live,
 	}
 	s.runs[id] = r
 	s.mu.Unlock()

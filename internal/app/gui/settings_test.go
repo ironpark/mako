@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -2518,5 +2520,49 @@ func TestSettingsNavSelectedFillsRow(t *testing.T) {
 	chosen, other := mustFind(t, p, ggui.RoleButton, T("Models & API keys")), mustFind(t, p, ggui.RoleButton, T("Permissions"))
 	if chosen.Size != other.Size {
 		t.Fatalf("the page shown is %v, the others %v", chosen.Size, other.Size)
+	}
+}
+
+// settingsBody rounds its left and right panels directly instead of using
+// Box.Clip() over the entire 1320x860 dialog, avoiding an ~18 MB offscreen
+// layer and letting the focused Search settings caret offload to the compositor.
+func TestSettingsDialogOffloadsCaretWithoutClipLayer(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
+	defer m.shutdown()
+	m.openSettings("general")
+	// Also show saveBar to ensure its rounded bottom-right fill uses zero layers.
+	signal.Set(m.settings.HostNote, "Saved")
+
+	img := ggfx.NewImage(1400, 900)
+	defer img.Deallocate()
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
+	}, ggui.Sz(1400, 900))
+	defer p.Close()
+	for range 3 {
+		p.Draw(img)
+	}
+	if got := p.Layers(); got != 0 {
+		t.Fatalf("settingsDialog used %d offscreen layers, want 0", got)
+	}
+
+	wp := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
+	}, ggui.Sz(1400, 900))
+	defer wp.Close()
+	wp.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true, ResidentSprites: true})
+	var layers []ggui.MotionLayer
+	wp.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = slices.Clone(l); return true })
+	wp.Step(0)
+	now = now.Add(16 * time.Millisecond)
+	fr := wp.Step(16 * time.Millisecond)
+	if len(layers) == 0 {
+		t.Fatal("focused Search settings caret did not offload to compositor")
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded settings caret still asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
 	}
 }

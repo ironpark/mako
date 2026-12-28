@@ -19,33 +19,102 @@ import (
 
 // Where sessions are ----------------------------------------------------------
 
+// sessionRef identifies a session by node and ID without allocating a
+// NUL-joined SessionKey string.
+type sessionRef struct {
+	node string
+	id   string
+}
+
+func refOf(s *protocol.SessionInfo) sessionRef {
+	return sessionRef{node: s.GetNodeId(), id: s.GetId()}
+}
+
+func parseSessionRef(key string) sessionRef {
+	node, id, _ := shared.SplitLocation(key)
+	return sessionRef{node: node, id: id}
+}
+
 // whereabouts are the spaces of every section and session, as of the
 // sessions they were made of. Making them goes over every session, so make
 // them once for many questions.
 type whereabouts struct {
-	set     spaceSet
-	pl      shared.Placement
-	kept    shared.KeptSessions
-	parents shared.SessionParents
-	homes   map[string]int // the space of each section, by its ID
-	moving  map[string]int // the space each session on the move is listed in, by SessionKey
+	set          spaceSet
+	pl           shared.Placement
+	kept         map[sessionRef]int
+	parents      map[sessionRef]sessionRef
+	homes        map[string]int     // the space of each section, by its ID
+	moving       map[sessionRef]int // the space each session on the move is listed in
+	fromProjects bool               // groups were built by groupProjects with set.Projects
 }
 
 // whereaboutsIn are the whereabouts in the spaces of set of groups, the
 // sections of every session, whose sessions' parents remembered adds those
 // not listed any more to.
 func whereaboutsIn(set spaceSet, groups []sessionGroup, remembered shared.SessionParents) whereabouts {
-	pl := set.placement()
-	w := whereabouts{set: set, pl: pl, kept: pl.Kept(), parents: maps.Clone(remembered), homes: make(map[string]int, len(groups))}
-	if w.parents == nil {
-		w.parents = shared.SessionParents{}
+	return newWhereabouts(set, groups, false, func(parents *map[sessionRef]sessionRef) {
+		if len(remembered) == 0 {
+			return
+		}
+		m := make(map[sessionRef]sessionRef, len(remembered))
+		for k, v := range remembered {
+			m[parseSessionRef(k)] = parseSessionRef(v)
+		}
+		*parents = m
+	})
+}
+
+// whereaboutsInState builds whereabouts directly from subagentParents without
+// allocating intermediate SessionKey strings.
+func whereaboutsInState(set spaceSet, groups []sessionGroup, remembered map[string]subagentParent, fromProjects bool) whereabouts {
+	return newWhereabouts(set, groups, fromProjects, func(parents *map[sessionRef]sessionRef) {
+		if len(remembered) == 0 {
+			return
+		}
+		m := make(map[sessionRef]sessionRef, len(remembered))
+		for id, p := range remembered {
+			m[sessionRef{node: p.nodeID, id: id}] = sessionRef{node: p.parentNodeID, id: p.parentID}
+		}
+		*parents = m
+	})
+}
+
+func newWhereabouts(set spaceSet, groups []sessionGroup, fromProjects bool, seedParents func(*map[sessionRef]sessionRef)) whereabouts {
+	w := whereabouts{set: set, fromProjects: fromProjects}
+	if len(set.Spaces) == 0 {
+		return w
 	}
+	w.pl = set.placement()
+	totalKept := 0
+	for _, sp := range set.Spaces {
+		totalKept += len(sp.Sessions)
+	}
+	if totalKept > 0 {
+		w.kept = make(map[sessionRef]int, totalKept)
+		for i, sp := range set.Spaces {
+			for _, key := range sp.Sessions {
+				ref := parseSessionRef(key)
+				if _, ok := w.kept[ref]; !ok {
+					w.kept[ref] = i
+				}
+			}
+		}
+		if seedParents != nil {
+			seedParents(&w.parents)
+		}
+	}
+	w.homes = make(map[string]int, len(groups))
 	for _, g := range groups {
-		at, _ := pl.Section(g.Key, groupOwners(g))
+		at, _ := w.pl.Section(g.Key, groupOwners(g))
 		w.homes[g.Key] = at + 1
-		for _, s := range g.Sessions {
-			if id := s.GetParentSessionId(); id != "" {
-				w.parents[shared.KeyOf(s)] = shared.SessionKey(cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id)
+		if len(w.kept) > 0 {
+			for _, s := range g.Sessions {
+				if id := s.GetParentSessionId(); id != "" {
+					if w.parents == nil {
+						w.parents = map[sessionRef]sessionRef{}
+					}
+					w.parents[refOf(s)] = sessionRef{node: cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id: id}
+				}
 			}
 		}
 	}
@@ -53,12 +122,17 @@ func whereaboutsIn(set spaceSet, groups []sessionGroup, remembered shared.Sessio
 }
 
 // whereabouts are those of the sessions listed.
-func (m *model) whereabouts() whereabouts { return m.whereaboutsOf(m.sessions.peekList()) }
+func (m *model) whereabouts() whereabouts {
+	if m.liveWhereabouts != nil {
+		return signal.Peek(m.liveWhereabouts)
+	}
+	return m.whereaboutsOf(m.sessions.peekList())
+}
 
 // whereaboutsOf is whereabouts of sessions in place of those listed.
 func (m *model) whereaboutsOf(sessions []*protocol.SessionInfo) whereabouts {
 	set := m.spacesNow()
-	return whereaboutsIn(set, m.sectionsNow(set.spaceList, sessions), m.sessions.rememberedParents())
+	return whereaboutsInState(set, m.sectionsNow(set.spaceList, sessions), m.sessions.subagentParents, true)
 }
 
 // sectionsNow are the sections of sessions, and of the folders kept, as l
@@ -70,22 +144,94 @@ func (m *model) sectionsNow(l spaceList, sessions []*protocol.SessionInfo) []ses
 // with is w with the sessions of moving listed in the spaces it has them in,
 // as previewMoves gives them. Those they spawned stay where they are.
 func (w whereabouts) with(moving map[string]string) whereabouts {
-	w.moving = make(map[string]int, len(moving))
+	if len(moving) == 0 {
+		w.moving = nil
+		return w
+	}
+	w.moving = make(map[sessionRef]int, len(moving))
 	for key, space := range moving {
 		if at := spaceIndex(w.set.Spaces, space); at >= 0 {
-			w.moving[key] = at + 1
+			w.moving[parseSessionRef(key)] = at + 1
 		}
 	}
 	return w
 }
 
+func (w whereabouts) keptNearest(ref sessionRef) (sessionRef, bool) {
+	if len(w.kept) == 0 || ref == (sessionRef{}) {
+		return sessionRef{}, false
+	}
+	if _, ok := w.kept[ref]; ok {
+		return ref, true
+	}
+	if len(w.parents) == 0 {
+		return sessionRef{}, false
+	}
+	var seenBuf [8]sessionRef
+	seenBuf[0] = ref
+	seenLen := 1
+	var seenMap map[sessionRef]bool
+	for ref = w.parents[ref]; ref != (sessionRef{}); ref = w.parents[ref] {
+		if seenMap != nil {
+			if seenMap[ref] {
+				return sessionRef{}, false
+			}
+			seenMap[ref] = true
+		} else {
+			for i := range seenLen {
+				if seenBuf[i] == ref {
+					return sessionRef{}, false
+				}
+			}
+			if seenLen < len(seenBuf) {
+				seenBuf[seenLen] = ref
+				seenLen++
+			} else {
+				seenMap = make(map[sessionRef]bool, seenLen+1)
+				for i := range seenLen {
+					seenMap[seenBuf[i]] = true
+				}
+				seenMap[ref] = true
+			}
+		}
+		if _, ok := w.kept[ref]; ok {
+			return ref, true
+		}
+	}
+	return sessionRef{}, false
+}
+
+func (w whereabouts) keptSpace(ref sessionRef) (int, bool) {
+	near, ok := w.keptNearest(ref)
+	if !ok {
+		return 0, false
+	}
+	return w.kept[near], true
+}
+
 // of is the index of the space that lists session s.
 func (w whereabouts) of(s *protocol.SessionInfo) int {
-	if at, ok := w.moving[shared.KeyOf(s)]; ok {
+	ref := refOf(s)
+	if at, ok := w.moving[ref]; ok {
 		return at
 	}
-	if i, ok := w.kept.Space(shared.KeyOf(s), w.parents); ok {
+	if i, ok := w.keptSpace(ref); ok {
 		return i + 1
+	}
+	return w.home(s)
+}
+
+// ofInGroup is w.of(s) for a session already placed in group g whose home is home.
+func (w whereabouts) ofInGroup(s *protocol.SessionInfo, g sessionGroup, home int) int {
+	ref := refOf(s)
+	if at, ok := w.moving[ref]; ok {
+		return at
+	}
+	if i, ok := w.keptSpace(ref); ok {
+		return i + 1
+	}
+	if w.fromProjects && (g.Def != nil || s.GetRemote() == g.Remote) {
+		return home
 	}
 	return w.home(s)
 }
@@ -93,8 +239,10 @@ func (w whereabouts) of(s *protocol.SessionInfo) int {
 // unkept is the index of the space that would list session s if none kept
 // it itself: that of the session that spawned it, or of its section.
 func (w whereabouts) unkept(s *protocol.SessionInfo) int {
-	if i, ok := w.kept.Space(w.parents[shared.KeyOf(s)], w.parents); ok {
-		return i + 1
+	if len(w.kept) > 0 {
+		if i, ok := w.keptSpace(w.parents[refOf(s)]); ok {
+			return i + 1
+		}
 	}
 	return w.home(s)
 }
@@ -102,18 +250,93 @@ func (w whereabouts) unkept(s *protocol.SessionInfo) int {
 // keeps reports whether a space keeps session s, itself or with the one
 // that spawned it.
 func (w whereabouts) keeps(s *protocol.SessionInfo) bool {
-	_, ok := w.kept.Nearest(shared.KeyOf(s), w.parents)
+	_, ok := w.keptNearest(refOf(s))
 	return ok
 }
 
 // home is the index of the space the section of session s is in.
 func (w whereabouts) home(s *protocol.SessionInfo) int {
-	sec := sectionID(w.set.Projects, s)
+	if len(w.pl.Spaces) == 0 {
+		return allSpace
+	}
+	if len(w.set.Projects) > 0 {
+		if pl := placeSession(w.set.Projects, s); pl.At >= 0 {
+			sec := w.set.Projects[pl.At].ID
+			if at, ok := w.homes[sec]; ok {
+				return at
+			}
+			at, _ := w.pl.Section(sec, []string{s.GetOwner()})
+			return at + 1
+		}
+	}
+	node, dir, remote := s.GetNodeId(), projectOf(s), s.GetRemote()
+	if at, ok := w.lookupImplicitHome(node, dir, remote); ok {
+		return at
+	}
+	sec := sectionKey(w.set.Projects, implicitKey(node, dir, remote))
 	if at, ok := w.homes[sec]; ok {
 		return at
 	}
 	at, _ := w.pl.Section(sec, []string{s.GetOwner()})
 	return at + 1
+}
+
+// lookupImplicitHome looks up an implicit section key ("repo:<remote>" or
+// "<node>\x00<dir>", with optional "free:" prefix) in w.homes using a stack
+// buffer so normal lookups perform zero heap allocations.
+func (w whereabouts) lookupImplicitHome(node, dir, remote string) (int, bool) {
+	if len(w.homes) == 0 {
+		return 0, false
+	}
+	var buf [256]byte
+	var key []byte
+	if remote != "" {
+		const prefix = "repo:"
+		if n := len(prefix) + len(remote); n <= len(buf) {
+			copy(buf[:], prefix)
+			copy(buf[len(prefix):n], remote)
+			key = buf[:n]
+		}
+	} else if n := len(node) + 1 + len(dir); n <= len(buf) {
+		copy(buf[:], node)
+		buf[len(node)] = 0
+		copy(buf[len(node)+1:n], dir)
+		key = buf[:n]
+	}
+	if key == nil {
+		return 0, false
+	}
+	if len(w.set.Projects) > 0 {
+		collides := false
+		for i := range w.set.Projects {
+			if len(w.set.Projects[i].ID) == len(key) && w.set.Projects[i].ID == string(key) {
+				collides = true
+				break
+			}
+		}
+		if collides {
+			n := len(freePrefix) + len(key)
+			if n > len(buf) {
+				return 0, false
+			}
+			copy(buf[len(freePrefix):n], key)
+			copy(buf[:len(freePrefix)], freePrefix)
+			key = buf[:n]
+		}
+	}
+	at, ok := w.homes[string(key)]
+	return at, ok
+}
+
+// hasMismatchedRemote reports whether an implicit group holds a session whose
+// remote differs from the group's remote.
+func hasMismatchedRemote(g sessionGroup) bool {
+	for _, s := range g.Sessions {
+		if s.GetRemote() != g.Remote {
+			return true
+		}
+	}
+	return false
 }
 
 // groups are the sections of groups space i shows, each with the sessions
@@ -123,21 +346,88 @@ func (w whereabouts) groups(i int, groups []sessionGroup) []sessionGroup {
 	if !ok {
 		return groups
 	}
-	var out []sessionGroup
-	for _, g := range groups {
-		all := g.Sessions
-		g.Owners = groupOwners(g) // of the sessions left out too
-		g.Sessions = slices.DeleteFunc(slices.Clone(all), func(s *protocol.SessionInfo) bool { return w.of(s) != i })
-		g.Elsewhere = len(all) - len(g.Sessions)
-		if w.homes[g.Key] != i {
-			if len(g.Sessions) == 0 {
+	if len(w.kept) == 0 && len(w.moving) == 0 && w.fromProjects {
+		out := make([]sessionGroup, 0, len(groups))
+		for _, g := range groups {
+			home := w.homes[g.Key]
+			if g.Def == nil && hasMismatchedRemote(g) {
+				if filtered, keep := w.filterGroup(i, sp.ID, g, home); keep {
+					out = append(out, filtered)
+				}
 				continue
 			}
-			g.KeptIn = sp.ID
+			if home != i {
+				continue
+			}
+			g.Owners = groupOwners(g)
+			g.Elsewhere = 0
+			g.KeptIn = ""
+			out = append(out, g)
 		}
-		out = append(out, g)
+		return out
+	}
+	out := make([]sessionGroup, 0, len(groups))
+	for _, g := range groups {
+		if filtered, keep := w.filterGroup(i, sp.ID, g, w.homes[g.Key]); keep {
+			out = append(out, filtered)
+		}
 	}
 	return out
+}
+
+func (w whereabouts) filterGroup(i int, spID string, g sessionGroup, home int) (sessionGroup, bool) {
+	inHome := home == i
+	all := g.Sessions
+	if len(all) == 0 {
+		if !inHome {
+			return sessionGroup{}, false
+		}
+		g.Owners = groupOwners(g)
+		g.Elsewhere = 0
+		g.KeptIn = ""
+		return g, true
+	}
+	if inHome {
+		var filtered []*protocol.SessionInfo
+		for idx, s := range all {
+			if w.ofInGroup(s, g, home) != i {
+				filtered = make([]*protocol.SessionInfo, idx, len(all)-1)
+				copy(filtered, all[:idx])
+				for _, rest := range all[idx+1:] {
+					if w.ofInGroup(rest, g, home) == i {
+						filtered = append(filtered, rest)
+					}
+				}
+				break
+			}
+		}
+		g.Owners = groupOwners(g) // of the sessions left out too
+		if filtered != nil {
+			g.Elsewhere = len(all) - len(filtered)
+			g.Sessions = filtered
+		} else {
+			g.Elsewhere = 0
+		}
+		g.KeptIn = ""
+		return g, true
+	}
+	var filtered []*protocol.SessionInfo
+	for _, s := range all {
+		if w.ofInGroup(s, g, home) == i {
+			if filtered == nil {
+				filtered = make([]*protocol.SessionInfo, 0, 1)
+			}
+			filtered = append(filtered, s)
+		}
+	}
+	if len(filtered) == 0 {
+		return sessionGroup{}, false
+	}
+	g.Owners = groupOwners(g) // of the sessions left out too
+	g.Elsewhere = len(all) - len(filtered)
+	g.Sessions = filtered
+	g.KeptIn = spID
+	return g, true
 }
 
 // Moving between spaces -------------------------------------------------------
@@ -168,10 +458,10 @@ func (m *model) movingTabs(sessions []*protocol.SessionInfo, edit func()) {
 func (m *model) moving(to string, sections []string, sessions []*protocol.SessionInfo) func([]space) []space {
 	l := signal.Peek(m.Spaces)
 	all := m.withSessions(sessions)
-	groups, remembered := m.sectionsNow(l, all), m.sessions.rememberedParents()
+	groups := m.sectionsNow(l, all)
 	in := func(spaces []space) whereabouts {
 		l.Spaces = spaces
-		return whereaboutsIn(spaceSet{spaceList: l}, groups, remembered)
+		return whereaboutsInState(spaceSet{spaceList: l}, groups, m.sessions.subagentParents, true)
 	}
 	return func(spaces []space) []space {
 		at := spaceIndex(spaces, to)
@@ -212,15 +502,16 @@ func (m *model) moving(to string, sections []string, sessions []*protocol.Sessio
 // spaces was has them in.
 func (m *model) holdSpawned(s *protocol.SessionInfo, was whereabouts, edit func([]space) []space) func([]space) []space {
 	l, sessions := signal.Peek(m.Spaces), m.sessions.peekList()
-	groups, remembered := m.sectionsNow(l, sessions), m.sessions.rememberedParents()
+	groups := m.sectionsNow(l, sessions)
+	parents := parentMap(m.sessions.subagentParents, sessions, was.parents)
 	return func(spaces []space) []space {
 		spaces = edit(spaces)
 		now := func() whereabouts {
 			l.Spaces = spaces
-			return whereaboutsIn(spaceSet{spaceList: l}, groups, remembered)
+			return whereaboutsInState(spaceSet{spaceList: l}, groups, m.sessions.subagentParents, true)
 		}
 		// Those nearest to s first, as one held holds those below it.
-		for _, o := range spawnedBy(s, sessions, was.parents) {
+		for _, o := range spawnedBy(s, sessions, parents) {
 			key, at := shared.KeyOf(o), was.of(o)-1
 			if directSSH(o) || at < 0 || at >= len(spaces) || now().of(o) == at+1 {
 				continue
@@ -236,26 +527,50 @@ func (m *model) holdSpawned(s *protocol.SessionInfo, was whereabouts, edit func(
 	}
 }
 
+func parentMap(remembered map[string]subagentParent, sessions []*protocol.SessionInfo, extra map[sessionRef]sessionRef) map[sessionRef]sessionRef {
+	var parents map[sessionRef]sessionRef
+	if n := len(remembered) + len(extra); n > 0 {
+		parents = make(map[sessionRef]sessionRef, n)
+		for id, p := range remembered {
+			parents[sessionRef{node: p.nodeID, id: id}] = sessionRef{node: p.parentNodeID, id: p.parentID}
+		}
+		maps.Copy(parents, extra)
+	}
+	for _, s := range sessions {
+		if id := s.GetParentSessionId(); id != "" {
+			if parents == nil {
+				parents = map[sessionRef]sessionRef{}
+			}
+			parents[refOf(s)] = sessionRef{node: cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id: id}
+		}
+	}
+	return parents
+}
+
 // spawnedBy are those of sessions that s spawned, as parents says, and those
 // they did, the nearest to s first.
-func spawnedBy(s *protocol.SessionInfo, sessions []*protocol.SessionInfo, parents shared.SessionParents) []*protocol.SessionInfo {
-	top, depth := shared.KeyOf(s), map[string]int{}
+func spawnedBy(s *protocol.SessionInfo, sessions []*protocol.SessionInfo, parents map[sessionRef]sessionRef) []*protocol.SessionInfo {
+	top := refOf(s)
+	if len(parents) == 0 || s == nil || top == (sessionRef{}) {
+		return nil
+	}
+	depth := map[sessionRef]int{}
 	var out []*protocol.SessionInfo
 	for _, o := range sessions {
-		key := shared.KeyOf(o)
-		n, seen := 0, map[string]bool{}
-		at := key
-		for ; at != "" && at != top && !seen[at]; at = parents[at] {
+		ref := refOf(o)
+		n, seen := 0, map[sessionRef]bool{}
+		at := ref
+		for ; at != (sessionRef{}) && at != top && !seen[at]; at = parents[at] {
 			seen[at] = true
 			n++
 		}
-		if at == top && key != top {
-			depth[key] = n
+		if at == top && ref != top {
+			depth[ref] = n
 			out = append(out, o)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *protocol.SessionInfo) int {
-		return cmp.Compare(depth[shared.KeyOf(a)], depth[shared.KeyOf(b)])
+		return cmp.Compare(depth[refOf(a)], depth[refOf(b)])
 	})
 	return out
 }
@@ -263,13 +578,17 @@ func spawnedBy(s *protocol.SessionInfo, sessions []*protocol.SessionInfo, parent
 // dropRedundant takes out of spaces, whose whereabouts w are, the sessions
 // of the sections of IDs sections that are where they are kept without it.
 func dropRedundant(w whereabouts, spaces []space, sessions []*protocol.SessionInfo, sections []string) []space {
+	if len(w.kept) == 0 {
+		return spaces
+	}
 	for _, s := range sessions {
-		key := shared.KeyOf(s)
-		i, ok := w.kept[key]
+		ref := refOf(s)
+		i, ok := w.kept[ref]
 		if !ok || i+1 != w.unkept(s) || !slices.Contains(sections, sectionID(w.set.Projects, s)) {
 			continue
 		}
-		delete(w.kept, key)
+		delete(w.kept, ref)
+		key := shared.KeyOf(s)
 		for j := range spaces {
 			spaces[j].Sessions = slices.DeleteFunc(spaces[j].Sessions, func(k string) bool { return k == key })
 		}
@@ -281,10 +600,10 @@ func dropRedundant(w whereabouts, spaces []space, sessions []*protocol.SessionIn
 // put in another space, leave redundant.
 func (m *model) settleSections(sections ...string) {
 	l, sessions := signal.Peek(m.Spaces), m.sessions.peekList()
-	groups, remembered := m.sectionsNow(l, sessions), m.sessions.rememberedParents()
+	groups := m.sectionsNow(l, sessions)
 	m.updateSpaces(func(spaces []space) []space {
 		l.Spaces = spaces
-		return dropRedundant(whereaboutsIn(spaceSet{spaceList: l}, groups, remembered), spaces, sessions, sections)
+		return dropRedundant(whereaboutsInState(spaceSet{spaceList: l}, groups, m.sessions.subagentParents, true), spaces, sessions, sections)
 	})
 }
 
@@ -504,8 +823,20 @@ func (m *model) showOpened(o origin, info *protocol.SessionInfo) {
 // back, as its node does, and only the kept one says where it belongs. UI
 // goroutine.
 func (m *model) tidyKeptSessions(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
-	kept := m.spacesNow().placement().Kept()
+	set := m.spacesNow()
+	hasKept := false
+	for _, sp := range set.Spaces {
+		if len(sp.Sessions) > 0 {
+			hasKept = true
+			break
+		}
+	}
 	missing := m.sessions.keptMissing
+	if !hasKept {
+		clear(missing)
+		return
+	}
+	kept := set.placement().Kept()
 	if len(kept) == 0 {
 		clear(missing)
 		return

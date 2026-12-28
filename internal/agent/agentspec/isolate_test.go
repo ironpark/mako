@@ -572,3 +572,183 @@ func TestLinkUserKeychainsKeepsWhatAlreadyReachesThem(t *testing.T) {
 		t.Fatalf("the user's Keychains, named in another case, was replaced: %v %v", info, err)
 	}
 }
+
+func TestIsolatedHomeEnvCacheAndInvalidation(t *testing.T) {
+	realHome := t.TempDir()
+	makoHome := t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("MAKO_HOME", makoHome)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("BASH_ENV", "")
+
+	if err := os.WriteFile(filepath.Join(realHome, ".gitconfig"), []byte("[user]\nname = Test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := os.MkdirAll(filepath.Join(realHome, "Library", "Keychains"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Non-agy agent (codex): ensures once, then hits cache without re-ensuring.
+	before := sharedIsoHomeCache.ensures.Load()
+	codexEnv, err := IsolatedHomeEnv("codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCodex := filepath.Join(makoHome, "home", "codex")
+	if codexEnv["CODEX_HOME"] != wantCodex {
+		t.Fatalf("CODEX_HOME = %q, want %q", codexEnv["CODEX_HOME"], wantCodex)
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - before; got != 1 {
+		t.Fatalf("codex initial ensures = %d, want 1", got)
+	}
+	// Mutating caller's returned map must not poison subsequent calls.
+	codexEnv["CODEX_HOME"] = "/mutated"
+	for range 10 {
+		got := IsolatedHomeEnvForAgent("codex", true, nil)
+		if got["CODEX_HOME"] != wantCodex {
+			t.Fatalf("cached CODEX_HOME = %q, want %q", got["CODEX_HOME"], wantCodex)
+		}
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - before; got != 1 {
+		t.Fatalf("codex ensures across 10 cached calls = %d, want 1", got)
+	}
+
+	// Removing codex isolated home invalidates cache and recreates it immediately.
+	if err := os.RemoveAll(wantCodex); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IsolatedHomeEnv("codex", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wantCodex); err != nil {
+		t.Fatalf("codex isolated home was not recreated after removal: %v", err)
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - before; got != 2 {
+		t.Fatalf("codex ensures after removal = %d, want 2", got)
+	}
+
+	// 2. agy isolated home: ensures once, hits cache, and invalidates on disk edits.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	beforeAgy := sharedIsoHomeCache.ensures.Load()
+	agyEnv, err := IsolatedHomeEnv("agy", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAgy := filepath.Join(makoHome, "home", "agy")
+	if agyEnv["HOME"] != wantAgy {
+		t.Fatalf("agy HOME = %q, want %q", agyEnv["HOME"], wantAgy)
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - beforeAgy; got != 1 {
+		t.Fatalf("agy initial ensures = %d, want 1", got)
+	}
+	// Repeated calls with varying existing ZDOTDIR/BASH_ENV hit cache while
+	// still reflecting each caller's ZDOTDIR/BASH_ENV accurately.
+	for i := range 10 {
+		existing := map[string]string{"ZDOTDIR": filepath.Join(realHome, "z"), "BASH_ENV": filepath.Join(realHome, "b")}
+		if i%2 == 0 {
+			existing = nil
+		}
+		env, err := IsolatedHomeEnv("agy", existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env["HOME"] != wantAgy {
+			t.Fatalf("cached agy HOME = %q, want %q", env["HOME"], wantAgy)
+		}
+		if existing != nil && (env[userZdotdirVar] != existing["ZDOTDIR"] || env[userBashEnvVar] != existing["BASH_ENV"]) {
+			t.Fatalf("cached agy env dropped existing shell vars: %+v", env)
+		}
+		if existing == nil && (env[userZdotdirVar] != "" || env[userBashEnvVar] != "") {
+			t.Fatalf("cached agy env leaked shell vars: %+v", env)
+		}
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - beforeAgy; got != 1 {
+		t.Fatalf("agy ensures across 10 cached calls = %d, want 1", got)
+	}
+
+	// Removing .gitconfig from realHome invalidates cache and cleans up dangling symlink.
+	if err := os.Remove(filepath.Join(realHome, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IsolatedHomeEnv("agy", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(wantAgy, ".gitconfig")); !os.IsNotExist(err) {
+		t.Fatalf("dangling .gitconfig symlink remained after realHome removal: %v", err)
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - beforeAgy; got != 2 {
+		t.Fatalf("agy ensures after .gitconfig removal = %d, want 2", got)
+	}
+
+	// Tampering with .agy-shell/.zshenv invalidates cache and restores managed content.
+	zshenvPath := filepath.Join(makoHome, "home", ".agy-shell", ".zshenv")
+	if err := os.WriteFile(zshenvPath, []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IsolatedHomeEnv("agy", nil); err != nil {
+		t.Fatal(err)
+	}
+	gotZsh, err := os.ReadFile(zshenvPath)
+	if err != nil || string(gotZsh) != agyZshenv {
+		t.Fatalf(".zshenv was not restored after tampering: %q (%v)", gotZsh, err)
+	}
+	if got := sharedIsoHomeCache.ensures.Load() - beforeAgy; got != 3 {
+		t.Fatalf("agy ensures after .zshenv tamper = %d, want 3", got)
+	}
+
+	// Planting a non-allowlisted symlink inside agy's isolated home invalidates cache and purges it.
+	if err := os.Symlink(realHome, filepath.Join(wantAgy, ".ssh")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IsolatedHomeEnv("agy", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(wantAgy, ".ssh")); !os.IsNotExist(err) {
+		t.Fatalf("planted .ssh symlink was not purged: %v", err)
+	}
+
+	// Concurrent reads across agents remain race-free.
+	var wg sync.WaitGroup
+	for _, agentName := range []string{"codex", "claude", "agy"} {
+		wg.Go(func() {
+			for range 50 {
+				env := IsolatedHomeEnvForAgent(agentName, true, nil)
+				if len(env) == 0 {
+					t.Errorf("empty isolated env for %s", agentName)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func BenchmarkIsolatedHomeEnvForAgent(b *testing.B) {
+	realHome := b.TempDir()
+	makoHome := b.TempDir()
+	b.Setenv("HOME", realHome)
+	b.Setenv("MAKO_HOME", makoHome)
+	if err := os.WriteFile(filepath.Join(realHome, ".gitconfig"), []byte("[user]\nname = Bench\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	for _, name := range []string{"codex", "claude", "agy"} {
+		if name == "agy" && runtime.GOOS == "windows" {
+			continue
+		}
+		b.Run(name, func(b *testing.B) {
+			// Warm cache.
+			_ = IsolatedHomeEnvForAgent(name, true, nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				env := IsolatedHomeEnvForAgent(name, true, nil)
+				if len(env) == 0 {
+					b.Fatal("empty env")
+				}
+			}
+		})
+	}
+}

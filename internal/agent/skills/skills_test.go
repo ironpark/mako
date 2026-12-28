@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 )
 
 func TestBuiltinSkillsHaveFrontmatterFoldersAndMarker(t *testing.T) {
@@ -334,5 +335,195 @@ func TestOpenCodeSkillsFollowXDGConfigHome(t *testing.T) {
 	want = filepath.Join(sessionXDG, "opencode", "skills")
 	if got := AgentSkillsDirs("opencode", map[string]string{"HOME": home, "XDG_CONFIG_HOME": sessionXDG}); len(got) != 1 || got[0] != want {
 		t.Fatalf("session XDG_CONFIG_HOME: dirs = %v, want [%s]", got, want)
+	}
+}
+
+func TestBuiltinCacheImmutabilityAndLookup(t *testing.T) {
+	pristine := Builtin()
+	if len(pristine) == 0 {
+		t.Fatal("expected built-in skills")
+	}
+	wantName := pristine[0].Name
+	wantDesc := pristine[0].Description
+	wantRoot := bytes.Clone(pristine[0].Content)
+	wantFileCount := len(pristine[0].Files)
+	wantSubPath := pristine[0].Files[1].Path
+	wantSubContent := bytes.Clone(pristine[0].Files[1].Content)
+
+	// Verify O(1) lookup and path normalization on BuiltinByName / BuiltinFile.
+	if _, ok := BuiltinByName("does-not-exist"); ok {
+		t.Fatal("expected unknown skill lookup to return false")
+	}
+	for _, rel := range []string{"", ".", "SKILL.md", "./SKILL.md"} {
+		f, ok := BuiltinFile(wantName, rel)
+		if !ok || f.Path != "SKILL.md" || !bytes.Equal(f.Content, wantRoot) {
+			t.Fatalf("BuiltinFile(%q, %q) = (%q, %v), want SKILL.md", wantName, rel, f.Path, ok)
+		}
+	}
+	backslashPath := "./" + strings.ReplaceAll(wantSubPath, "/", `\`)
+	if f, ok := BuiltinFile(wantName, backslashPath); !ok || f.Path != wantSubPath || !bytes.Equal(f.Content, wantSubContent) {
+		t.Fatalf("BuiltinFile(%q, %q) = (%q, %v), want %q", wantName, backslashPath, f.Path, ok, wantSubPath)
+	}
+	if _, ok := BuiltinFile(wantName, "nonexistent.md"); ok {
+		t.Fatal("expected nonexistent BuiltinFile to return false")
+	}
+	if _, ok := BuiltinFile("does-not-exist", "SKILL.md"); ok {
+		t.Fatal("expected unknown skill BuiltinFile to return false")
+	}
+
+	// Mutate every returned slice and byte buffer across all public entry points.
+	mutList := Builtin()
+	mutList[0].Name = "mutated"
+	mutList[0].Description = "mutated"
+	mutList[0].Content[0] ^= 0xff
+	mutList[0].Files[0].Path = "mutated"
+	mutList[0].Files[0].Content[0] ^= 0xff
+	mutList[0].Files[1].Content[0] ^= 0xff
+	mutList[0].Files = nil
+
+	mutSk, ok := BuiltinByName(wantName)
+	if !ok {
+		t.Fatalf("BuiltinByName(%q) failed", wantName)
+	}
+	mutSk.Content[0] ^= 0xff
+	mutSk.Files[0].Content[0] ^= 0xff
+	mutSk.Files[1].Content[0] ^= 0xff
+
+	mutFile, ok := BuiltinFile(wantName, wantSubPath)
+	if !ok {
+		t.Fatalf("BuiltinFile(%q, %q) failed", wantName, wantSubPath)
+	}
+	mutFile.Content[0] ^= 0xff
+
+	mutNames := Names()
+	mutNames[0] = "mutated"
+
+	mutEff := EffectiveFrom("")
+	mutEff[0].Content[0] ^= 0xff
+	mutEff[0].Files[0].Content[0] ^= 0xff
+	mutEff[0].Files[1].Content[0] ^= 0xff
+
+	// Verify the cached built-in catalog remained completely untouched.
+	after := Builtin()
+	if len(after) != len(pristine) || after[0].Name != wantName || after[0].Description != wantDesc {
+		t.Fatalf("cached skill metadata mutated: %+v", after[0])
+	}
+	if !bytes.Equal(after[0].Content, wantRoot) {
+		t.Fatal("cached SKILL.md Content mutated")
+	}
+	if len(after[0].Files) != wantFileCount || after[0].Files[0].Path != "SKILL.md" || !bytes.Equal(after[0].Files[0].Content, wantRoot) {
+		t.Fatal("cached Files[0] mutated")
+	}
+	if after[0].Files[1].Path != wantSubPath || !bytes.Equal(after[0].Files[1].Content, wantSubContent) {
+		t.Fatalf("cached Files[1] (%s) mutated", wantSubPath)
+	}
+	if gotNames := Names(); !slices.Equal(gotNames, []string{wantName}) {
+		t.Fatalf("Names() mutated: got %v, want [%s]", gotNames, wantName)
+	}
+
+	// Verify unknown built-in lookup (as done for LegacyBuiltinNames in
+	// SyncFromOverridesDir) performs zero allocations.
+	if allocs := testing.AllocsPerRun(100, func() {
+		if _, ok := BuiltinByName("mako-plugin"); ok {
+			t.Fatal("unexpected legacy builtin match")
+		}
+	}); allocs != 0 {
+		t.Errorf("BuiltinByName(miss) allocated %v times, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if loadBuiltinCatalog().hasFile(wantName, "SKILL.md") != true {
+			t.Fatal("expected hasFile hit")
+		}
+	}); allocs != 0 {
+		t.Errorf("hasFile(hit) allocated %v times, want 0", allocs)
+	}
+}
+
+func TestBuildBuiltinCatalogFilteringAndSorting(t *testing.T) {
+	fsys := fstest.MapFS{
+		"builtin/z-skill/SKILL.md":    {Data: []byte("---\nname: z-skill\ndescription: Z desc\n---\nbody\n")},
+		"builtin/z-skill/.hidden.md":  {Data: []byte("hidden")},
+		"builtin/z-skill/sub/b.md":    {Data: []byte("b")},
+		"builtin/z-skill/sub/a.md":    {Data: []byte("a")},
+		"builtin/a-skill/SKILL.md":    {Data: []byte("---\nname: a-skill\ndescription: A desc\n---\n" + ManagedMarker + "\n")},
+		"builtin/no-root/other.md":    {Data: []byte("ignored without SKILL.md")},
+		"builtin/empty-root/SKILL.md": {Data: nil},
+		"builtin/stray-file.txt":      {Data: []byte("ignored")},
+	}
+	cat := buildBuiltinCatalog(fsys)
+	if !slices.Equal(cat.names, []string{"a-skill", "z-skill"}) {
+		t.Fatalf("names = %v, want [a-skill z-skill]", cat.names)
+	}
+	z := cat.byName["z-skill"]
+	var gotPaths []string
+	for _, f := range z.skill.Files {
+		gotPaths = append(gotPaths, f.Path)
+	}
+	if !slices.Equal(gotPaths, []string{"SKILL.md", "sub/a.md", "sub/b.md"}) {
+		t.Fatalf("z-skill files = %v, want [SKILL.md sub/a.md sub/b.md]", gotPaths)
+	}
+	if !bytes.Contains(z.files[0].managedContent, managedMarkerBytes) {
+		t.Fatal("expected precomputed managedContent to include ManagedMarker")
+	}
+}
+
+func TestBuiltinConcurrentAccessAndMutation(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	wantRoot, ok := BuiltinFile("mako", "SKILL.md")
+	if !ok {
+		t.Fatal("missing built-in mako/SKILL.md")
+	}
+
+	const goroutines = 16
+	const iters = 32
+	var wg sync.WaitGroup
+	errs := make(chan string, goroutines)
+	for range goroutines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iters {
+				list := Builtin()
+				if len(list) == 0 || !bytes.Equal(list[0].Content, wantRoot.Content) {
+					errs <- "Builtin() content mismatch"
+					return
+				}
+				list[0].Content[0] ^= 0xff
+				list[0].Files[0].Content[0] ^= 0xff
+
+				sk, ok := BuiltinByName("mako")
+				if !ok || !bytes.Equal(sk.Content, wantRoot.Content) {
+					errs <- "BuiltinByName() content mismatch"
+					return
+				}
+				sk.Content[0] ^= 0xff
+
+				f, ok := BuiltinFile("mako", "SKILL.md")
+				if !ok || !bytes.Equal(f.Content, wantRoot.Content) {
+					errs <- "BuiltinFile() content mismatch"
+					return
+				}
+				f.Content[0] ^= 0xff
+
+				names := Names()
+				if len(names) == 0 || names[0] != "mako" {
+					errs <- "Names() mismatch"
+					return
+				}
+				names[0] = "corrupted"
+
+				eff, ok := EffectiveByName("mako")
+				if !ok || !bytes.Equal(eff.Content, wantRoot.Content) {
+					errs <- "EffectiveByName() content mismatch"
+					return
+				}
+				eff.Content[0] ^= 0xff
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatal(msg)
 	}
 }

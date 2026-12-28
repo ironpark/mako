@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
@@ -712,5 +713,61 @@ func TestRowProgressScopesDoNotThrashBetweenSidebarAndTeam(t *testing.T) {
 		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
 			t.Fatalf("expected settled sidebar+team rows to skip frames, got %v", fr.Painted)
 		}
+	}
+}
+
+// Partially-filled rows render with direct SDF rounded gradients (zero offscreen
+// ClipRoundRect layers) and zero steady-state allocations in rowFill.Paint for
+// both untimed and timed creeping rows.
+func TestRowFillPartialUsesZeroLayersAndZeroSteadyStateAllocs(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	// 1. Partially-filled row must allocate zero offscreen layers.
+	img := ggfx.NewImage(200, 40)
+	defer img.Deallocate()
+	p := ggui.NewProbe(surface.Widget(&rowFill{
+		child:  widget.EmptyBox().Size(200, 40),
+		id:     "a",
+		scope:  "sidebar",
+		anchor: ggui.Anchor{ID: rowFillID{scope: "sidebar", session: "a"}},
+		fill:   rowFillColor(""),
+		done:   rowFillColor(""),
+		share:  func() rowShare { return rowShare{Of: 0.45} },
+	}), ggui.Sz(200, 40))
+	defer p.Close()
+	p.Draw(img)
+	if got := p.Layers(); got != 0 {
+		t.Fatalf("partial rowFill used %d offscreen layers, want 0", got)
+	}
+
+	// 2. Steady-state paints (both untimed and timed with unchanged Creeps)
+	// must not box time.Time or rebuild gradients on every frame.
+	for name, rs := range map[string]rowShare{
+		"untimed": {Of: 0.45},
+		"creeping": {
+			Of:     0.45,
+			Creeps: now.Add(-time.Minute),
+			Next:   rowCreepEvery,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &rowFill{
+				child:  widget.EmptyBox().Size(200, 40),
+				id:     "a",
+				scope:  "sidebar",
+				anchor: ggui.Anchor{ID: rowFillID{scope: "sidebar", session: "a"}},
+				fill:   rowFillColor(""),
+				done:   rowFillColor(""),
+				share:  func() rowShare { return rs },
+			}
+			pr := ggui.NewProbe(surface.Widget(f), ggui.Sz(200, 40))
+			defer pr.Close()
+			pr.Frame()
+			pr.Frame()
+			if allocs := testing.AllocsPerRun(50, func() { pr.Frame() }); allocs > 2 {
+				t.Fatalf("%s steady-state rowFill frame allocated %.1f allocs/run, want <= 2", name, allocs)
+			}
+		})
 	}
 }

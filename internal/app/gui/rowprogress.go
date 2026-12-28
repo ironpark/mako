@@ -50,7 +50,7 @@ const (
 var (
 	rowFillSlot    = ggui.NewSlot[*ggui.Motion]("agent row progress")
 	rowStageSlot   = ggui.NewSlot[*ggui.Motion]("agent row stage")
-	rowCreepSlot   = ggui.NewSlot[time.Time]("agent row creep")
+	rowCreepSlot   = ggui.NewSlot[*time.Time]("agent row creep")
 	rowFillPainted func(id string, share float64) // test hook, nil in production
 )
 
@@ -203,7 +203,17 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 	signal.Get(ggui.Derived(func(read ggui.Read) bool {
 		return m.canGo(read.Get(m.sessions.byID)[id], read.Get(m.sessions.byParent))
 	}))
-	return surface.Widget(&rowFill{child: child, id: id, scope: scope, fill: rowFillColor(p.Color), done: rowDoneColor(p.Color, p.Done), merged: rowMergedColor(p.Color, p.Done, p.Merged), share: func() rowShare { return rowShareOf(m, id, keepDone) }})
+	return surface.Widget(&rowFill{
+		child:    child,
+		m:        m,
+		id:       id,
+		scope:    scope,
+		keepDone: keepDone,
+		anchor:   ggui.Anchor{ID: rowFillID{scope: scope, session: id}},
+		fill:     rowFillColor(p.Color),
+		done:     rowDoneColor(p.Color, p.Done),
+		merged:   rowMergedColor(p.Color, p.Done, p.Merged),
+	})
 }
 
 // rowShareOf is how far the row of session id is filled now.
@@ -338,20 +348,39 @@ func fillColorPicker(m *model, name, unset string, fallback func(prefs) color.Co
 }
 
 type rowFill struct {
-	child  ggui.Widget
-	id     string
-	scope  string
-	fill   color.Color
-	done   color.Color // what fill turns to once the job is finished
-	merged color.Color // and once the session can be deleted
-	share  func() rowShare
-	tints  [3]color.Color // fill, done and merged in the theme of the window, let through, by rowStage
-	motion time.Duration
+	child    ggui.Widget
+	m        *model
+	id       string
+	scope    string
+	keepDone bool
+	anchor   ggui.Anchor
+	fill     color.Color
+	done     color.Color // what fill turns to once the job is finished
+	merged   color.Color // and once the session can be deleted
+	share    func() rowShare
+	tints    [3]color.Color // fill, done and merged in the theme of the window, let through, by rowStage
+	motion   time.Duration
+
+	// Cached partial-fill gradient so steady-state frames avoid cloning stops.
+	gradTint  color.Color
+	gradSolid float64
+	gradEnd   float64
+	grad      ggui.Gradient
 
 	painted func(share float64) // for tests, nil otherwise
 }
 
+func (f *rowFill) currentShare() rowShare {
+	if f.share != nil {
+		return f.share()
+	}
+	return rowShareOf(f.m, f.id, f.keepDone)
+}
+
 func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if f.anchor.ID == nil {
+		f.anchor = ggui.Anchor{ID: rowFillID{scope: f.scope, session: f.id}}
+	}
 	f.tints = [3]color.Color{
 		rowAtWork: dotColor(ggui.ResolveColor(f.fill, env), rowFillOpacity),
 		rowDone:   dotColor(ggui.ResolveColor(f.done, env), rowDoneOpacity),
@@ -362,16 +391,27 @@ func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	to, at, glide := f.share(), ggui.Anchor{ID: rowFillID{scope: f.scope, session: f.id}}, f.motion
+	if f.anchor.ID == nil {
+		f.anchor = ggui.Anchor{ID: rowFillID{scope: f.scope, session: f.id}}
+	}
+	to, at, glide := f.currentShare(), f.anchor, f.motion
 	if !to.Creeps.IsZero() {
 		ggui.WakeAt(ggui.FrameTime().Add(to.Next))
 		// A step of the creep is too small to need a glide, and one each
-		// time would paint a dozen frames for it.
-		if from, ok := dst.Retained(at, rowCreepSlot); ok && from.Equal(to.Creeps) && !f.gliding(dst, at) {
-			glide = 0
+		// time would paint a dozen frames for it. Reuse the retained *time.Time
+		// pointer when unchanged so dst.Retain never boxes time.Time per paint.
+		if prev, ok := dst.Retained(at, rowCreepSlot); ok && prev != nil && prev.Equal(to.Creeps) {
+			if !f.gliding(dst, at) {
+				glide = 0
+			}
+			dst.Retain(at, rowCreepSlot, prev)
+		} else {
+			t := to.Creeps
+			dst.Retain(at, rowCreepSlot, &t)
 		}
+	} else if prev, ok := dst.Retained(at, rowCreepSlot); ok && prev != nil {
+		dst.Retain(at, rowCreepSlot, nil)
 	}
-	dst.Retain(at, rowCreepSlot, to.Creeps)
 	share := dst.Ease(at, rowFillSlot, to.Of, glide)
 	stage := dst.Ease(at, rowStageSlot, float64(to.Stage), f.motion)
 	from := min(int(stage), len(f.tints)-2)
@@ -385,15 +425,20 @@ func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	switch w := r.Size.W * share; {
 	case w >= r.Size.W:
 		dst.FillRoundRect(r, rowFillRadius, tint)
-	case w > 0:
+	case w > 0 && r.Size.W > 0:
 		edge := min(rowFillEdge, w/2)
-		g := ggui.LinearGradient(0,
-			ggui.GradientStop{Offset: 0, Color: tint},
-			ggui.GradientStop{Offset: 1 - edge/w, Color: tint},
-			ggui.GradientStop{Offset: 1, Color: dotColor(tint, 0)})
-		dst.ClipRoundRect(r, rowFillRadius, func(dst *ggui.Canvas) {
-			dst.FillGradientRect(ggui.Rct(r.Origin, ggui.Sz(w, r.Size.H)), g)
-		})
+		solidEnd := (w - edge) / r.Size.W
+		fadeEnd := w / r.Size.W
+		if f.grad.IsZero() || f.gradTint != tint || f.gradSolid != solidEnd || f.gradEnd != fadeEnd {
+			f.gradTint, f.gradSolid, f.gradEnd = tint, solidEnd, fadeEnd
+			f.grad = ggui.LinearGradient(0,
+				ggui.GradientStop{Offset: 0, Color: tint},
+				ggui.GradientStop{Offset: solidEnd, Color: tint},
+				ggui.GradientStop{Offset: fadeEnd, Color: dotColor(tint, 0)})
+		}
+		// Scissor-clip to the fill width around a direct SDF rounded gradient
+		// fill instead of opening a ClipRoundRect offscreen layer every frame.
+		dst.Clip(ggui.Rct(r.Origin, ggui.Sz(w, r.Size.H))).FillGradientRoundRect(r, rowFillRadius, f.grad)
 	}
 	dst.Paint(f.child, r)
 }

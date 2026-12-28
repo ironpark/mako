@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,10 @@ import (
 const maxAgentMessage = 32 << 10
 const maxAgentInbox = 256
 const maxAgentHistory = 200 // per project, independently of inbox acknowledgement
+const maxTotalAgentHistory = 500
+const maxAgentHistoryBytes = 512 << 10
+const maxAgentHistoryAge = 7 * 24 * time.Hour
+const agentMessagesFlushDebounce = 150 * time.Millisecond
 const agentMessageFileVersion = 2
 
 type agentMessageRecord struct {
@@ -188,10 +194,22 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	return s[len(prefix):], true
 }
 
+type cachedAgentHistoryJSON struct {
+	rec agentMessageRecord
+	raw []byte
+	gen uint64
+}
+
 // Messages are kept until explicitly acknowledged. Reconnecting a tool
 // client or restarting the daemon must not silently consume a message.
 type agentMessages struct {
-	writeMu   sync.Mutex // serializes disk writes; lock order: writeMu -> mu
+	writeMu sync.Mutex // serializes disk writes; lock order: writeMu -> mu
+	// Serialization caches guarded strictly by writeMu.
+	encodeBuf         bytes.Buffer
+	historyJSON       map[uint64]cachedAgentHistoryJSON
+	historyCacheGen   uint64
+	historyRawScratch [][]byte
+
 	mu        sync.Mutex
 	path      string
 	data      messageFile
@@ -229,8 +247,12 @@ func (m *agentMessages) start(ctx context.Context) {
 	m.stopCh = make(chan struct{})
 	m.doneCh = make(chan struct{})
 	m.stopOnce = sync.Once{}
+	needFlush := m.dirty
 	m.mu.Unlock()
 	go m.flushLoop(ctx)
+	if needFlush {
+		m.signalFlush()
+	}
 }
 
 func (m *agentMessages) close() error {
@@ -258,7 +280,7 @@ func (m *agentMessages) flushLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
-		timer := time.NewTimer(15 * time.Millisecond)
+		timer := time.NewTimer(agentMessagesFlushDebounce)
 		select {
 		case <-timer.C:
 		case <-m.stopCh:
@@ -283,11 +305,11 @@ func (m *agentMessages) flush() error {
 		return nil
 	}
 	path := m.path
-	snap := m.copyLocked()
+	snap := m.flushSnapshotLocked()
 	targetGen := m.gen
 	m.mu.Unlock()
 
-	data, err := json.Marshal(snap)
+	data, err := m.marshalMessageFileLocked(snap)
 	if err != nil {
 		return err
 	}
@@ -300,6 +322,115 @@ func (m *agentMessages) flush() error {
 	}
 	m.mu.Unlock()
 	return nil
+}
+
+// marshalMessageFileLocked encodes snap into m.encodeBuf reusing cached JSON
+// for unchanged history records. Caller must hold m.writeMu.
+func (m *agentMessages) marshalMessageFileLocked(snap messageFile) ([]byte, error) {
+	m.historyCacheGen++
+	gen := m.historyCacheGen
+
+	rawHist := m.historyRawScratch[:0]
+	defer func() {
+		clear(rawHist)
+		m.historyRawScratch = rawHist[:0]
+	}()
+	histBytes := 0
+	if len(snap.History) > 0 {
+		if m.historyJSON == nil {
+			m.historyJSON = make(map[uint64]cachedAgentHistoryJSON, len(snap.History))
+		}
+		for _, rec := range snap.History {
+			var raw []byte
+			if rec.Message.ID != 0 {
+				if entry, ok := m.historyJSON[rec.Message.ID]; ok && entry.rec == rec {
+					raw = entry.raw
+					entry.gen = gen
+					m.historyJSON[rec.Message.ID] = entry
+				}
+			}
+			if raw == nil {
+				var err error
+				raw, err = json.Marshal(rec)
+				if err != nil {
+					return nil, err
+				}
+				if rec.Message.ID != 0 {
+					m.historyJSON[rec.Message.ID] = cachedAgentHistoryJSON{rec: rec, raw: raw, gen: gen}
+				}
+			}
+			rawHist = append(rawHist, raw)
+			histBytes += len(raw) + 1
+		}
+		if len(m.historyJSON) > len(snap.History) {
+			for id, entry := range m.historyJSON {
+				if entry.gen != gen {
+					delete(m.historyJSON, id)
+				}
+			}
+		}
+	} else if len(m.historyJSON) > 0 {
+		clear(m.historyJSON)
+	}
+
+	if m.encodeBuf.Cap() > 4*maxAgentHistoryBytes {
+		m.encodeBuf = bytes.Buffer{}
+	}
+	buf := &m.encodeBuf
+	buf.Reset()
+	buf.Grow(histBytes + 256)
+
+	var numBuf [24]byte
+	buf.WriteByte('{')
+	if snap.Version != 0 {
+		buf.WriteString(`"version":`)
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(snap.Version), 10))
+		buf.WriteByte(',')
+	}
+	buf.WriteString(`"next_id":`)
+	buf.Write(strconv.AppendUint(numBuf[:0], snap.Next, 10))
+	buf.WriteString(`,"inboxes":`)
+	if len(snap.Inboxes) == 0 {
+		if snap.Inboxes == nil {
+			buf.WriteString("null")
+		} else {
+			buf.WriteString("{}")
+		}
+	} else {
+		rawInboxes, err := json.Marshal(snap.Inboxes)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(rawInboxes)
+	}
+	if len(rawHist) > 0 {
+		buf.WriteString(`,"history":[`)
+		for i, raw := range rawHist {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			buf.Write(raw)
+		}
+		buf.WriteByte(']')
+	}
+	if len(snap.Offers) > 0 {
+		rawOffers, err := json.Marshal(snap.Offers)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString(`,"offers":`)
+		buf.Write(rawOffers)
+	}
+	if len(snap.Contacts) > 0 {
+		rawContacts, err := json.Marshal(snap.Contacts)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString(`,"contacts":`)
+		buf.Write(rawContacts)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 func (m *agentMessages) notifyChangedLocked() {
@@ -346,7 +477,7 @@ func (m *agentMessages) mutate(build func() (next messageFile, changed bool, err
 	m.mu.Unlock()
 
 	if path != "" {
-		data, err := json.Marshal(next)
+		data, err := m.marshalMessageFileLocked(next)
 		if err != nil {
 			return err
 		}
@@ -364,19 +495,34 @@ func (m *agentMessages) mutate(build func() (next messageFile, changed bool, err
 }
 
 func (m *agentMessages) load(dir string) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.path = filepath.Join(dir, "agent-messages.json")
+	m.historyJSON = nil
+	m.historyRawScratch = nil
+	m.encodeBuf.Reset()
+	m.data = messageFile{}
+	m.dirty = false
 	data, err := os.ReadFile(m.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err == nil {
+	loadedFromDisk := err == nil
+	if loadedFromDisk {
 		if err := json.Unmarshal(data, &m.data); err != nil {
 			return err
 		}
 	}
-	if len(m.data.History) == 0 {
+	pruned := false
+	for id, msgs := range m.data.Inboxes {
+		if len(msgs) == 0 {
+			delete(m.data.Inboxes, id)
+			pruned = true
+		}
+	}
+	if len(m.data.History) == 0 && len(m.data.Inboxes) > 0 {
 		for _, inbox := range m.data.Inboxes {
 			for _, msg := range inbox {
 				m.data.History = append(m.data.History, agentMessageRecord{Message: msg, State: "pending"})
@@ -391,14 +537,38 @@ func (m *agentMessages) load(dir string) error {
 			}
 			return 0
 		})
-		m.data.History = trimAgentHistory(m.data.History)
 	}
 	if m.data.Contacts == nil { // of a daemon that kept none
 		for _, r := range m.data.History {
 			m.data.addContact(r.Message)
 		}
 	}
+	if trimmed, didTrim := trimAgentHistoryAt(m.data.History, time.Now().UTC()); didTrim {
+		m.data.History = trimmed
+		pruned = true
+	}
+	if loadedFromDisk && pruned {
+		m.gen++
+		m.dirty = true
+	}
 	return nil
+}
+
+func (m *agentMessages) flushSnapshotLocked() messageFile {
+	inboxes := maps.Clone(m.data.Inboxes)
+	if inboxes == nil {
+		inboxes = map[string][]agentMessage{}
+	}
+	// m.data.History is copy-on-write (never mutated in place), so sharing the
+	// slice header avoids cloning the entire history on every flush.
+	return messageFile{
+		Version:  m.data.Version,
+		Next:     m.data.Next,
+		Inboxes:  inboxes,
+		History:  m.data.History,
+		Offers:   maps.Clone(m.data.Offers),
+		Contacts: maps.Clone(m.data.Contacts),
+	}
 }
 
 func (m *agentMessages) copyLocked() messageFile {
@@ -410,17 +580,50 @@ func (m *agentMessages) copyLocked() messageFile {
 }
 
 func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
-	counts := map[string]int{}
-	kept := make([]agentMessageRecord, 0, len(history))
-	for _, record := range slices.Backward(history) {
+	trimmed, _ := trimAgentHistoryAt(history, time.Now().UTC())
+	return trimmed
+}
 
-		if counts[record.Project] < maxAgentHistory {
-			kept = append(kept, record)
-			counts[record.Project]++
+// trimAgentHistoryAt bounds retained history by per-project count, global
+// count, settled text byte budget, and settled message age while NEVER
+// dropping pending records via age, global count, or byte caps (and never
+// touching delivery inboxes).
+func trimAgentHistoryAt(history []agentMessageRecord, now time.Time) ([]agentMessageRecord, bool) {
+	if len(history) == 0 {
+		return history, false
+	}
+	counts := map[string]int{}
+	totalCount := 0
+	settledKept := 0
+	settledBytes := 0
+	kept := make([]agentMessageRecord, 0, min(len(history), maxTotalAgentHistory))
+	for _, record := range slices.Backward(history) {
+		if counts[record.Project] >= maxAgentHistory {
+			continue
 		}
+		if record.State != "pending" {
+			if !now.IsZero() && !record.Message.Created.IsZero() && now.Sub(record.Message.Created) > maxAgentHistoryAge {
+				continue
+			}
+			if totalCount >= maxTotalAgentHistory {
+				continue
+			}
+			msgBytes := len(record.Message.Text)
+			if settledKept > 0 && settledBytes+msgBytes > maxAgentHistoryBytes {
+				continue
+			}
+			settledBytes += msgBytes
+			settledKept++
+		}
+		kept = append(kept, record)
+		counts[record.Project]++
+		totalCount++
+	}
+	if len(kept) == len(history) {
+		return history, false
 	}
 	slices.Reverse(kept)
-	return kept
+	return kept, true
 }
 
 func (m *agentMessages) send(from, to, text, project string) (agentMessage, error) {
@@ -570,6 +773,7 @@ func (m *agentMessages) remove(id string) error {
 				next.History[i].State = "removed"
 			}
 		}
+		next.History = trimAgentHistory(next.History)
 		return next, true, nil
 	})
 }
@@ -579,6 +783,25 @@ func (m *agentMessages) ackMessages(id string, ack uint64) error {
 		if ack > m.data.Next {
 			return messageFile{}, false, errors.New("ack_through is beyond the latest message")
 		}
+		inbox, hasInboxKey := m.data.Inboxes[id]
+		inboxChanged := hasInboxKey && len(inbox) == 0
+		for _, msg := range inbox {
+			if msg.ID <= ack {
+				inboxChanged = true
+				break
+			}
+		}
+		historyChanged := false
+		for i := range m.data.History {
+			r := &m.data.History[i]
+			if r.Message.To == id && r.Message.ID <= ack && r.State == "pending" {
+				historyChanged = true
+				break
+			}
+		}
+		if !inboxChanged && !historyChanged {
+			return messageFile{}, false, nil
+		}
 		next := m.copyLocked()
 		var kept []agentMessage
 		for _, msg := range next.Inboxes[id] {
@@ -586,12 +809,17 @@ func (m *agentMessages) ackMessages(id string, ack uint64) error {
 				kept = append(kept, msg)
 			}
 		}
-		next.Inboxes[id] = kept
+		if len(kept) == 0 {
+			delete(next.Inboxes, id)
+		} else {
+			next.Inboxes[id] = kept
+		}
 		for i := range next.History {
 			if next.History[i].Message.To == id && next.History[i].Message.ID <= ack && next.History[i].State == "pending" {
 				next.History[i].State = "acknowledged"
 			}
 		}
+		next.History = trimAgentHistory(next.History)
 		return next, true, nil
 	})
 }
@@ -843,20 +1071,26 @@ func (m *agentMessages) settle(id string, through uint64, state string) error {
 // settle takes the messages through out of id's inbox, recorded as state, and
 // reports whether there were any. f is a copy (copyLocked).
 func (f *messageFile) settle(id string, through uint64, state string) bool {
+	inbox := f.Inboxes[id]
 	var kept []agentMessage
-	for _, msg := range f.Inboxes[id] {
+	for _, msg := range inbox {
 		if msg.ID > through {
 			kept = append(kept, msg)
 		}
 	}
-	if len(kept) == len(f.Inboxes[id]) {
+	if len(kept) == len(inbox) {
 		return false
 	}
-	f.Inboxes[id] = kept
+	if len(kept) == 0 {
+		delete(f.Inboxes, id)
+	} else {
+		f.Inboxes[id] = kept
+	}
 	for i := range f.History {
 		if r := &f.History[i]; r.Message.To == id && r.Message.ID <= through && r.State == "pending" {
 			r.State = state
 		}
 	}
+	f.History = trimAgentHistory(f.History)
 	return true
 }

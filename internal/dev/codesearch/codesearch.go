@@ -109,12 +109,15 @@ type PoolConfig struct {
 type poolEntry struct {
 	idx      *ggrep.Index
 	lastUsed time.Time
+	refs     int  // the searches that use idx
+	evicted  bool // to be closed by the last of those
 }
 
 type inflightOpen struct {
-	done chan struct{}
-	idx  *ggrep.Index
-	err  error
+	done    chan struct{}
+	waiters int // each has a ref of entry once done
+	entry   *poolEntry
+	err     error
 }
 
 // Pool manages persistent, mmap-backed ggrep.Index instances across project
@@ -389,7 +392,7 @@ func (p *Pool) searchWithIndex(
 	maxMatches int,
 ) (Result, bool, error) {
 	for attempt := range 2 {
-		idx, err := p.getOrOpen(ctx, realRoot)
+		e, err := p.acquire(ctx, realRoot)
 		if err != nil {
 			if ctx.Err() != nil {
 				return Result{}, false, ctx.Err()
@@ -397,11 +400,12 @@ func (p *Pool) searchWithIndex(
 			// Fall back to direct uncached ggrep if the on-disk index cannot be opened.
 			return Result{}, false, nil
 		}
-		if idx == nil {
+		if e == nil {
 			return Result{}, false, nil
 		}
 		col := newCollector(realRoot, filesOnly, maxMatches)
-		err = idx.SearchEngine(ctx, eng, subpaths, col.emit)
+		err = e.idx.SearchEngine(ctx, eng, subpaths, col.emit)
+		p.release(e)
 		if err == nil {
 			return col.result(true), true, nil
 		}
@@ -409,7 +413,7 @@ func (p *Pool) searchWithIndex(
 			return Result{}, false, nil
 		}
 		if errors.Is(err, ggrep.ErrIndexClosed) && attempt == 0 {
-			p.evictIfSame(realRoot, idx)
+			p.dropIfSame(realRoot, e)
 			continue
 		}
 		if ctx.Err() != nil {
@@ -443,7 +447,10 @@ func searchDirect(
 	return col.result(false), nil
 }
 
-func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, error) {
+// acquire is the index of realRoot, opened if it is not, to be given back with
+// release: one evicted meanwhile stays open until then. It is nil once the
+// pool is closed.
+func (p *Pool) acquire(ctx context.Context, realRoot string) (*poolEntry, error) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -451,18 +458,26 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 	}
 	if e, ok := p.entries[realRoot]; ok {
 		e.lastUsed = time.Now()
-		idx := e.idx
+		e.refs++
 		p.mu.Unlock()
-		return idx, nil
+		return e, nil
 	}
 	if call, ok := p.opening[realRoot]; ok {
+		call.waiters++
 		p.mu.Unlock()
 		select {
 		case <-call.done:
-			return call.idx, call.err
+			return call.entry, call.err
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
+		p.mu.Lock()
+		call.waiters--
+		e := call.entry
+		p.mu.Unlock()
+		if e != nil {
+			p.release(e)
+		}
+		return nil, ctx.Err()
 	}
 	call := &inflightOpen{done: make(chan struct{})}
 	p.opening[realRoot] = call
@@ -483,6 +498,7 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 	idx, err := ggrep.OpenIndex(openCtx, realRoot, openOpts...)
 	cancel()
 
+	var entry *poolEntry
 	var evicted *ggrep.Index
 	p.mu.Lock()
 	delete(p.opening, realRoot)
@@ -495,10 +511,10 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 		}
 		return nil, nil
 	}
-	call.idx = idx
 	call.err = err
 	if err == nil && idx != nil {
-		p.entries[realRoot] = &poolEntry{idx: idx, lastUsed: time.Now()}
+		entry = &poolEntry{idx: idx, lastUsed: time.Now(), refs: 1 + call.waiters}
+		call.entry, p.entries[realRoot] = entry, entry
 		if len(p.entries) > p.maxOpen {
 			var oldestKey string
 			var oldestTime time.Time
@@ -512,7 +528,10 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 				}
 			}
 			if oldestKey != "" {
-				evicted = p.entries[oldestKey].idx
+				oldest := p.entries[oldestKey]
+				if oldest.evicted = true; oldest.refs == 0 {
+					evicted = oldest.idx
+				}
 				delete(p.entries, oldestKey)
 			}
 		}
@@ -529,14 +548,28 @@ func (p *Pool) getOrOpen(ctx context.Context, realRoot string) (*ggrep.Index, er
 		p.dropGone(cacheDir)
 	}
 	if ctx.Err() != nil {
+		if entry != nil {
+			p.release(entry)
+		}
 		return nil, ctx.Err()
 	}
-	return idx, err
+	return entry, err
 }
 
-func (p *Pool) evictIfSame(realRoot string, idx *ggrep.Index) {
+// release gives back what acquire returned.
+func (p *Pool) release(e *poolEntry) {
 	p.mu.Lock()
-	if e := p.entries[realRoot]; e != nil && e.idx == idx {
+	e.refs--
+	last := e.evicted && e.refs == 0
+	p.mu.Unlock()
+	if last {
+		_ = e.idx.Close()
+	}
+}
+
+func (p *Pool) dropIfSame(realRoot string, e *poolEntry) {
+	p.mu.Lock()
+	if p.entries[realRoot] == e {
 		delete(p.entries, realRoot)
 	}
 	p.mu.Unlock()

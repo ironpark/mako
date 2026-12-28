@@ -177,3 +177,21 @@ func TestALeadsTintFollowsOnlyThoseThatGoWithIt(t *testing.T) {
 		})
 	}
 }
+
+// An agent kept in a space only with its lead is listed there no more once it
+// is known to have left the team.
+func TestAnAgentOutOfItsTeamLeavesItsLeadsSpace(t *testing.T) {
+	lead, member := idleIn("lead", "/w/a"), under(idleIn("member", "/w/b"), "lead")
+	r := newTeamRig(t, lead, member)
+	signal.Set(r.Spaces, spaceList{Spaces: []space{{ID: "first"}, {ID: "kept", Sessions: []string{shared.KeyOf(lead)}}}})
+	r.sessions.noteSubagentParent(member)
+	r.editSession("member", func(s *protocol.SessionInfo) { s.ParentSessionId = "" })
+	left, _ := r.session("member")
+	if got := r.whereabouts().of(left); got != 2 {
+		t.Fatalf("remembered under its lead the agent is in space %d, want 2", got)
+	}
+	r.sessions.noteSubagentParent(left)
+	if got := r.whereabouts().of(left); got != 1 {
+		t.Errorf("out of the team the agent is in space %d, want 1", got)
+	}
+}

@@ -85,7 +85,14 @@ type KeptSessions map[string]int
 
 // Kept are the sessions the spaces keep; the first space to list one has it.
 func (p Placement) Kept() KeptSessions {
-	kept := KeptSessions{}
+	total := 0
+	for _, sp := range p.Spaces {
+		total += len(sp.Sessions)
+	}
+	if total == 0 {
+		return nil
+	}
+	kept := make(KeptSessions, total)
 	for i, sp := range p.Spaces {
 		for _, key := range sp.Sessions {
 			if _, ok := kept[key]; !ok {
@@ -108,11 +115,45 @@ func (k KeptSessions) Space(key string, parents SessionParents) (i int, ok bool)
 // the nearest of those that spawned it, as parents says. A parent that has
 // ended counts still, for as long as it is kept.
 func (k KeptSessions) Nearest(key string, parents SessionParents) (near string, ok bool) {
-	for seen := map[string]bool{}; key != "" && !seen[key]; key = parents[key] {
+	if len(k) == 0 || key == "" {
+		return "", false
+	}
+	if _, ok := k[key]; ok {
+		return key, true
+	}
+	if len(parents) == 0 {
+		return "", false
+	}
+	var seenBuf [8]string
+	seenBuf[0] = key
+	seenLen := 1
+	var seenMap map[string]bool
+	for key = parents[key]; key != ""; key = parents[key] {
+		if seenMap != nil {
+			if seenMap[key] {
+				return "", false
+			}
+			seenMap[key] = true
+		} else {
+			for i := range seenLen {
+				if seenBuf[i] == key {
+					return "", false
+				}
+			}
+			if seenLen < len(seenBuf) {
+				seenBuf[seenLen] = key
+				seenLen++
+			} else {
+				seenMap = make(map[string]bool, seenLen+1)
+				for i := range seenLen {
+					seenMap[seenBuf[i]] = true
+				}
+				seenMap[key] = true
+			}
+		}
 		if _, ok := k[key]; ok {
 			return key, true
 		}
-		seen[key] = true
 	}
 	return "", false
 }
@@ -123,9 +164,12 @@ type SessionParents map[string]string
 
 // ParentsOf are the parents sessions say they have.
 func ParentsOf(sessions []*protocol.SessionInfo) SessionParents {
-	parents := SessionParents{}
+	var parents SessionParents
 	for _, s := range sessions {
 		if id := s.GetParentSessionId(); id != "" {
+			if parents == nil {
+				parents = SessionParents{}
+			}
 			parents[KeyOf(s)] = SessionKey(cmp.Or(s.GetParentNodeId(), s.GetNodeId()), id)
 		}
 	}

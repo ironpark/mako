@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -710,13 +709,12 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 	// A daemon's workspace only grows, as states merge into it: joined
 	// with the last the window took, one the poll asked for before the
 	// answer to an edit, and brings after it, changes nothing.
-	joined := proto.CloneOf(m.ws.state)
-	if joined == nil {
-		joined = &protocol.WorkspaceState{}
+	first := m.ws.state == nil
+	if first {
+		m.ws.state = &protocol.WorkspaceState{}
 	}
-	shared.Merge(joined, st, nil, math.MaxInt64)
-	m.ws.state = joined
-	m.importLayoutFile(joined)
+	changed := shared.Merge(m.ws.state, st, nil, math.MaxInt64)
+	m.importLayoutFile(m.ws.state)
 	if m.ws.old == nil && shared.Empty(st) && !bytes.Equal(m.ws.base, emptyDoc) {
 		// A daemon that holds nothing has lost what the window has, or
 		// never had it: it is given whole, counted, so that whatever the
@@ -730,7 +728,10 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 		m.giveEdit()
 		return
 	}
-	view := shared.View(joined)
+	if !first && !changed && m.ws.applied != nil {
+		return
+	}
+	view := shared.View(m.ws.state)
 	if bytes.Equal(view, m.ws.applied) {
 		return
 	}

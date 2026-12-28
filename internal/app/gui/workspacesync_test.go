@@ -36,7 +36,8 @@ type fakeDaemon struct {
 	given []*protocol.Workspace // what windows gave it, as they gave it
 	hold  bool
 	held  []func()
-	home  string // the configuration directory of its node's windows
+	home  string        // the configuration directory of its node's windows
+	files []*fileWriter // that write the windows' workspace.json, there for the next one
 }
 
 // nodeHomes are the configuration directories windowOn made for the nodes
@@ -142,7 +143,11 @@ func windowOn(t *testing.T, d *fakeDaemon, prep ...func(*model)) (*model, *ggui.
 		}
 		t.Setenv("MAKO_HOME", d.home)
 	}
+	for _, w := range d.files {
+		w.wait()
+	}
 	m := newModel(config.Default(), "")
+	d.files = append(d.files, &m.ws.writer)
 	m.post = func(func()) {} // no daemon but d: what the link would answer is dropped
 	m.ws.give = d.give
 	for _, f := range prep {
