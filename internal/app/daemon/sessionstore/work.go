@@ -77,7 +77,7 @@ func (tx *Tx) leaveWork() {
 		was := next.Meta
 		if next.Meta.LeaveWork(); !next.Meta.SameWork(was) {
 			next.Meta.Rev++
-			tx.metaTouched[id] = true
+			markFlag(&tx.metaTouched, id)
 		}
 	}
 }
