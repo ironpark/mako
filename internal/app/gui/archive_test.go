@@ -959,6 +959,7 @@ func TestAPickStaysAsTheWindowStarts(t *testing.T) {
 	m.setScope(k)
 	p.Frame()
 	m.saveWorkspace()
+	m.ws.writer.wait() // for the next window to read
 	p.Frame()
 
 	next, q := windowOn(t, d, func(m *model) {
