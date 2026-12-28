@@ -345,6 +345,45 @@ func TestResolveYoloAndOverrides(t *testing.T) {
 	}
 }
 
+// A cloud session has modes but no YOLO, which counts as nothing chosen and
+// never becomes another mode.
+func TestCloudPermissionModes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mako-cloud"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	yes := true
+	for _, c := range []struct {
+		agent   Agent
+		profile string
+		opts    ResolveOptions
+		want    []string
+	}{
+		{agent: Agent{}},
+		{agent: Agent{Permission: "auto"}, want: []string{"--permission-mode", "auto"}},
+		{agent: Agent{Permission: "acceptEdits"}, want: []string{"--permission-mode", "acceptEdits"}},
+		{agent: Agent{Permission: "auto", Profiles: []Profile{{Name: "p", Permission: "plan"}}}, profile: "p", want: []string{"--permission-mode", "plan"}},
+		{agent: Agent{Permission: "auto", Profiles: []Profile{{Name: "p", Permission: PermissionYOLO}}}, profile: "p"},
+		{agent: Agent{Permission: PermissionYOLO}},
+		{agent: Agent{Yolo: true}},
+		{agent: Agent{Permission: "bypassPermissions"}},
+		{agent: Agent{}, opts: ResolveOptions{Yolo: &yes}},
+		{agent: Agent{Permission: "auto"}, opts: ResolveOptions{Yolo: &yes}, want: []string{"--permission-mode", "auto"}},
+	} {
+		l, err := ResolveWith("claude-cloud", c.profile, nil, nil, c.opts, map[string]Agent{"claude-cloud": c.agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := l.Command[1:]; !slices.Equal(got, c.want) {
+			t.Errorf("%+v started with %q, want %q", c.agent, got, c.want)
+		}
+		if c.agent.EffectiveYolo("claude-cloud") {
+			t.Errorf("%+v said to be YOLO", c.agent)
+		}
+	}
+}
+
 func TestResolveAgentDefaultsAndPermissionModes(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"claude", "codex", "agy"} {

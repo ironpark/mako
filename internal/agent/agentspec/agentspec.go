@@ -322,7 +322,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	if !a.Confinable(profile) {
 		return Launch{}, fmt.Errorf("agent %q: %w", Target(name, profile), ErrSandboxEndpoint)
 	}
-	if opts.Yolo != nil {
+	if opts.Yolo != nil && (launchCfg == nil || launchCaps.Yolo) {
 		if *opts.Yolo {
 			effectivePerm = PermissionYOLO
 		} else if effectivePerm == PermissionYOLO {

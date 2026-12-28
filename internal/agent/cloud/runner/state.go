@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/ironpark/mako/internal/sys/textutil"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -29,6 +30,9 @@ type state struct {
 
 	// Asked is set once the session has been asked to tell its progress.
 	Asked bool `json:"asked_progress,omitempty"`
+	// Mode is the permission mode the session was created in, until a copy
+	// of it shows whether it is.
+	Mode string `json:"permission_mode,omitempty"`
 
 	path string // "" keeps it nowhere
 }
@@ -81,6 +85,30 @@ var (
 	createdTeleport = regexp.MustCompile(`--teleport\s*((?:session|cse)_[A-Za-z0-9_-]+)`)
 	createdLink     = regexp.MustCompile(`claude\.ai/code/((?:session|cse)_[A-Za-z0-9_-]+)`)
 )
+
+// What claude prints of a permission mode, without its spaces, which may be
+// cursor moves: that it is about one at all, and that a session it created
+// is in another. The session's title, which the task gives it, is left out.
+var (
+	aboutMode    = regexp.MustCompile(`permission-?mode|automode`)
+	otherMode    = regexp.MustCompile(`didnotapply|wasn.tapplied|couldnotberequested|notamodeacloudsession`)
+	createdTitle = regexp.MustCompile(`createdcloudsession.*?claude\.ai/code/`)
+	spaces       = regexp.MustCompile(`\s+`)
+)
+
+func withoutSpaces(output []byte) string {
+	return strings.ToLower(spaces.ReplaceAllString(textutil.StripANSI(string(output)), ""))
+}
+
+// namesMode reports whether claude, which created no session, gave the
+// permission mode as the reason.
+func namesMode(output []byte) bool { return aboutMode.MatchString(withoutSpaces(output)) }
+
+// startedInOtherMode reports whether claude said that the session it created
+// is not in the permission mode asked for.
+func startedInOtherMode(output []byte) bool {
+	return otherMode.MatchString(createdTitle.ReplaceAllString(withoutSpaces(output), ""))
+}
 
 // createdID is the ID in what claude printed, "" for none.
 func createdID(output []byte) string {
