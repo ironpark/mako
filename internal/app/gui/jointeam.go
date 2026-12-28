@@ -85,6 +85,10 @@ func (m *model) setTeam(id, lead string, then func()) {
 		land(nil)
 		moving := m.moveOf(id)
 		then()
+		restoreAim := func() {}
+		if lead != "" {
+			restoreAim = m.landIn(id, lead)
+		}
 		made := m.moveOf(id) // the move the drop asked for, if one is new
 		if made == moving {
 			made = nil
@@ -93,8 +97,9 @@ func (m *model) setTeam(id, lead string, then func()) {
 		m.toastIn(window, ui.Toast(title, "").Action(T("Undo"), signal.Action(func() {
 			m.askTeam(id, prev, window, func(land func(edit func([]space) []space)) {
 				if made != nil && made.state == moveWaiting {
-					m.dropMove(made)
+					m.takeBack(made)
 				}
+				restoreAim()
 				m.restorePlaces(was, now)
 				land(func(spaces []space) []space { return restoreSessions(spaces, was.spaces, now.spaces) })
 			})
@@ -198,7 +203,7 @@ func (m *model) holdTeam(id string, was whereabouts) func([]space) []space {
 	from := was.of(s)
 	to := from
 	if lead := family.parent(s); lead != nil {
-		to = was.of(lead)
+		to = spaceIndex(was.set.Spaces, m.listedSpace(was, lead)) + 1
 	}
 	return func(spaces []space) []space {
 		at := func(o *protocol.SessionInfo) int {
@@ -332,36 +337,56 @@ func (t *teamDrops) place(id, after, before string) {
 	t.m.arrangeAgents(l.withFolded(slices.Insert(rows, to, block...)))
 }
 
-// followProject moves agent id, now in the team of lead, to its lead's project
-// if the agents are grouped by project, where it would not be on the lead's card
-// otherwise.
+// followProject moves agent id, now in the team of lead, to its lead's project,
+// or the one that waits to move to, if the agents are grouped by project, where
+// it would not be on the lead's card otherwise.
 func (m *model) followProject(id, lead string) {
 	if signal.Peek(m.Prefs).AgentGroup != agentGroupFolder {
 		return
 	}
-	sections := m.sections()
+	sections := signal.Untrack(func() []sessionGroup {
+		sessions, _ := m.previewMoves(m.sessions.peekList())
+		return m.sectionsNow(signal.Peek(m.Spaces), sessions)
+	})
 	i := slices.IndexFunc(sections, func(g sessionGroup) bool { _, ok := sessionIn(g.Sessions, lead); return ok })
 	if i < 0 {
 		return
 	}
 	m.moveSession(id, sections[i])
-	m.landIn(id, lead)
 }
 
-// landIn has the move of agent id, if there is one, end in the space of agent
-// lead.
-func (m *model) landIn(id, lead string) {
-	mv := m.moveOf(id)
+// landIn has the move of agent id, if there is one, end in the space agent lead
+// is listed in. What it returns has it end where it did before, unless it was
+// put elsewhere since.
+func (m *model) landIn(id, lead string) (restore func()) {
+	mv := m.moveOf(id).shown()
 	to, ok := m.session(lead)
-	if mv == nil || !ok || mv.state == moveSettled {
-		return
+	if mv == nil || !ok {
+		return func() {}
 	}
-	if mv.next != nil {
-		mv.next.space = m.spaceOfSession(to)
-	} else {
-		mv.space = m.spaceOfSession(to)
+	was := *mv
+	w := m.whereabouts()
+	mv.space = m.listedSpace(w, to)
+	if at, _ := w.set.placeOf(mv.section, mv.owners); w.set.spaceID(at) != mv.space {
+		mv.section, mv.owners = "", nil // the lead is kept apart from it
 	}
-	m.setMove(id, mv)
+	is := *mv
+	m.setMove(id, m.moveOf(id))
+	return func() {
+		if cur := m.moveOf(id); cur.shown() == mv && mv.space == is.space && mv.section == is.section && mv.from == is.from {
+			mv.space, mv.section, mv.owners, mv.from = was.space, was.section, was.owners, was.from
+			m.setMove(id, cur)
+		}
+	}
+}
+
+// listedSpace is the ID of the space of w that the sidebar lists session s in:
+// where it goes, while it is on the move.
+func (m *model) listedSpace(w whereabouts, s *protocol.SessionInfo) string {
+	if mv := m.moveOf(s.GetId()).shown(); mv != nil {
+		return mv.spaceAhead(w, s)
+	}
+	return w.set.spaceID(w.of(s))
 }
 
 // teamDropRows is child, a group's rows, each of which is of one of teams, with
