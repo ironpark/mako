@@ -673,7 +673,8 @@ func TestNewSessionFindsMetaPromptAddedSince(t *testing.T) {
 }
 
 // Clearing a comparison that kept a meta prompt from being called reads what
-// its argument completes with, in the folder picked meanwhile.
+// its argument completes with, in the folder picked meanwhile: a watch of the
+// prompt runs at every change to the form it is a field of.
 func TestNewSessionCompletesOnceComparisonCleared(t *testing.T) {
 	prompts := []*protocol.MetaPromptInfo{{Name: "codexonly", Scope: "user", Mode: "prompt", Agents: []string{"codex"}, Args: []*protocol.MetaPromptArg{{Name: "file", Type: "file"}}}}
 	_, _, l, p, _, _ := launchPromptsProbe(t, newSession{Agent: "codex", Project: "/work/a"}, prompts, promptOutput("no"))
