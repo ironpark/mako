@@ -437,6 +437,7 @@ func TestALinkedNodeNotLetInIsNotKnownToBeOutdated(t *testing.T) {
 // A node that reads another's pairing code is let in at once, keeps the
 // address it reached it at, and the code is used up.
 func TestANodeJoinsByPairingCode(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir()) // the peers it keeps are of the settings
 	server, phone := meshDaemon(t, "server"), meshDaemon(t, "phone")
 	addSession(t, server, "on-server")
 	fromPhone, fromServer := dialDaemon(t, phone), dialDaemon(t, server)

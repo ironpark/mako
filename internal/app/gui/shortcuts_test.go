@@ -2251,4 +2251,9 @@ func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 	}
 }
 
-func init() { fsutil.DisableSync() }
+func init() {
+	fsutil.DisableSync()
+	// A window sets the language for all, and would leave the tests after it
+	// in that of whose machine this is.
+	i18n.System = func() string { return "en" }
+}
