@@ -92,8 +92,9 @@ func projectMenu(m *model, g sessionGroup, name string) []ui.MenuEntry {
 		items = append(items, ui.MenuItem(T("Ungroup folders"), func(ggui.UI) { m.ungroup(g) }))
 	}
 	// A section with no sessions, in any space, has nothing to bring it
-	// back once it leaves, so its menu can drop it.
-	if len(g.Sessions) == 0 && g.Elsewhere == 0 {
+	// back once it leaves, so its menu can drop it. One that waits to move
+	// out of it still works there.
+	if _, leaving := m.movers([]sessionGroup{g}); len(g.Sessions) == 0 && g.Elsewhere == 0 && !leaving {
 		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) { m.removeSection(g) }))
 	}
 	return append(items, projectSpaceItems(m, g, name)...)

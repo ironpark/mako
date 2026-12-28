@@ -515,6 +515,31 @@ func (m *model) shownScope(defs []project, s *protocol.SessionInfo) scopeKey {
 	return sessionScope(defs, shown[0])
 }
 
+// movers are the IDs of the sessions listed in groups that still work
+// elsewhere, and whether one that still works in groups is not listed there.
+func (m *model) movers(groups []sessionGroup) (coming []string, leaving bool) {
+	defs := m.projectsNow()
+	for id, mv := range signal.Peek(m.sessions.Moves) {
+		s, ok := m.session(id)
+		if !ok || mv.shown() == nil {
+			continue
+		}
+		at := sectionID(defs, s)
+		works := slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.Key == at })
+		listed := slices.ContainsFunc(groups, func(g sessionGroup) bool {
+			_, ok := sessionIn(g.Sessions, id)
+			return ok
+		})
+		switch {
+		case listed && !works:
+			coming = append(coming, id)
+		case works && !listed:
+			leaving = true
+		}
+	}
+	return coming, leaving
+}
+
 // keepMoving puts the sessions on the move in sessions, those of a poll begun
 // at start, as the window has them: while the daemon moves one it lists it
 // stopped, or not at all, and a poll begun before has it where it was.

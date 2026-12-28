@@ -2,10 +2,12 @@ package gui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -364,5 +366,58 @@ func TestAMoveFollowsItsProjectsSpace(t *testing.T) {
 				t.Errorf("moved, it is in space %d, its project in %d", in("bee"), in("cat"))
 			}
 		})
+	}
+}
+
+// menuOf is what a context menu of entries reads as, opened.
+func menuOf(t *testing.T, entries func() []ui.MenuEntry) string {
+	t.Helper()
+	p := ggui.ProbeBuilder(func() ggui.Widget { return ui.ContextMenuFunc(widget.Text("it"), entries) }, ggui.Sz(500, 600))
+	defer p.Close()
+	p.Frame()
+	p.ClickButton(ggui.Pt(10, 10), ggui.MouseButtonRight)
+	for range 3 {
+		p.Frame()
+	}
+	return p.Semantics().String()
+}
+
+// What takes a project or an owner off the sidebar, or ends its sessions, goes
+// by where they work, not by where they are listed while they wait to move.
+func TestRemovalGoesByWhereSessionsWork(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	const remove, end = "Remove from sidebar", "End all sessions…"
+	r := newStopRig(t, workingBee())
+	signal.Update(r.m.Prefs, func(p prefs) prefs {
+		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "local", Path: "/w/from"}}, {fileRoot: fileRoot{Node: "local", Path: "/w/dest"}}}
+		return p
+	})
+	menus := func(key string) (project, owner string) {
+		t.Helper()
+		for _, g := range r.m.spaceSections(newSidebarState(r.m), 0) {
+			if g.Key == key {
+				return menuOf(t, func() []ui.MenuEntry { return projectMenu(r.m, g, "it") }),
+					menuOf(t, func() []ui.MenuEntry { return ownerMenu(r.m, ownerSection{Groups: []sessionGroup{g}}, "it") })
+			}
+		}
+		t.Fatalf("no section %s", key)
+		return "", ""
+	}
+	if project, owner := menus(dest); !strings.Contains(project, remove) || !strings.Contains(owner, remove) {
+		t.Fatalf("an empty project cannot be removed:\n%s\n%s", project, owner)
+	}
+	r.m.moveSession("bee", folder("/w/dest"))
+	for _, key := range []string{from, dest} {
+		project, owner := menus(key)
+		if strings.Contains(project, remove) || strings.Contains(owner, remove) {
+			t.Errorf("%s can be removed while bee waits to move:\n%s\n%s", key, project, owner)
+		}
+		if strings.Contains(owner, end) {
+			t.Errorf("%s offers to end bee:\n%s", key, owner)
+		}
+	}
+	r.m.cancelMove("bee")
+	if _, owner := menus(from); !strings.Contains(owner, remove) || !strings.Contains(owner, end) {
+		t.Errorf("staying, bee cannot be ended with its owner:\n%s", owner)
 	}
 }
