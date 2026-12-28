@@ -65,6 +65,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	}
 	if under != nil && under.state != moveSending {
 		before = *under
+		if under.state == moveSettled && onTurn(s) { // it has its note
+			before.stopping, before.stopped = false, false
+		}
 		m.dropMove(under)
 		under = nil
 	}
@@ -370,7 +373,7 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 	if now, ok := m.session(mv.id); ok {
 		next.from = m.spaceOfSession(now)
 	}
-	next.moved = mv.moved
+	next.moved, next.stopping, next.stopped = mv.moved, mv.stopping, mv.stopped
 	m.setMove(mv.id, next)
 	m.checkMoves(time.Now())
 }
@@ -540,10 +543,13 @@ func (m *model) checkMovesIn(d time.Duration) {
 // waited is not started again for it.
 func (m *model) checkMoves(now time.Time) {
 	for id, mv := range signal.Peek(m.sessions.Moves) {
+		s, ok := m.session(id)
+		if ok && mv.state == moveSettled && onTurn(s) { // it has its note
+			mv.stopping, mv.stopped = false, false
+		}
 		if mv.state != moveWaiting {
 			continue
 		}
-		s, ok := m.session(id)
 		if !ok {
 			m.setMove(id, nil)
 			continue

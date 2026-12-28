@@ -174,3 +174,65 @@ func TestMoveNowThatDidNotStop(t *testing.T) {
 		})
 	}
 }
+
+// Dropped elsewhere while the daemon moves it, a stopped agent is told to carry
+// on by its next move, whatever came of the first: moved again at once, it may
+// not have been told yet.
+func TestCarryOnNoteOutlivesARedirect(t *testing.T) {
+	for name, answer := range map[string]error{"busy": errMoveBusy, "failed": errors.New("no such folder"), "moved": nil} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t, workingBee())
+			r.m.moveSession("bee", folder("/w/dest"))
+			r.stopped <- nil
+			r.m.moveNow(r.m.moveOf("bee"))
+			r.status(protocol.AgentIdle)
+			r.check()
+			r.check()
+			if r.request(t).GetNote() == "" {
+				t.Fatal("no note at first")
+			}
+			r.m.moveSession("bee", folder("/w/other"))
+			r.answers <- answer
+			probeUntil(t, r.p, "the answer", func() bool { return r.m.moveOf("bee").dir == "/w/other" })
+			r.check()
+			r.check()
+			if req := r.request(t); req.GetProject() != "/w/other" || req.GetNote() == "" {
+				t.Fatalf("moved to %q with note %q", req.GetProject(), req.GetNote())
+			}
+		})
+	}
+}
+
+// One that has begun a turn since it moved was told, and is not told again.
+func TestCarryOnNoteIsSentOnce(t *testing.T) {
+	for name, polled := range map[string]bool{"on that turn still": false, "done with it": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t, workingBee())
+			r.m.moveSession("bee", folder("/w/dest"))
+			r.stopped <- nil
+			r.m.moveNow(r.m.moveOf("bee"))
+			r.status(protocol.AgentIdle)
+			r.check()
+			r.check()
+			if r.request(t).GetNote() == "" {
+				t.Fatal("no note at first")
+			}
+			r.answers <- nil
+			probeUntil(t, r.p, "the move", func() bool { mv := r.m.moveOf("bee"); return mv != nil && mv.state == moveSettled })
+			r.status(protocol.AgentWorking)
+			if polled {
+				r.check()
+				r.status(protocol.AgentIdle)
+			}
+			r.m.moveSession("bee", folder("/w/other"))
+			r.status(protocol.AgentIdle)
+			if !polled {
+				r.check()
+				r.check()
+			}
+			if req := r.request(t); req.GetProject() != "/w/other" || req.GetNote() != "" {
+				t.Fatalf("moved to %q with note %q", req.GetProject(), req.GetNote())
+			}
+		})
+	}
+}
