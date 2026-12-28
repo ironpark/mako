@@ -729,3 +729,43 @@ func TestNewSessionTakesFilesWhileMetaPromptRuns(t *testing.T) {
 		})
 	}
 }
+
+// A question withdrawn while its answer is under way does not come back when
+// that fails: it would block others for a tab that is gone. A trust given is
+// told, and runs nothing.
+func TestNewSessionTrustWithdrawnWhileAnswered(t *testing.T) {
+	for _, how := range []string{"trust fails", "trust given", "reload"} {
+		t.Run(how, func(t *testing.T) {
+			asked, answer := make(chan struct{}, 1), make(chan struct{})
+			m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+				if env.Type() != protocol.TypeRepoTrust {
+					return false
+				}
+				asked <- struct{}{}
+				<-answer
+				if how == "trust fails" {
+					_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "busy"})
+				} else {
+					_ = s.Send(protocol.TypeRepoTrustInfo, env.GetId(), &protocol.RepoTrustInfo{Files: []*protocol.TrustedFile{{Root: "/work/a", Path: "a.md"}}})
+				}
+				return true
+			})
+			p := probed(t, m)
+			id, l := m.newLaunch(newSession{NodeID: "local", Agent: "claude"})
+			ran := false
+			m.askMetaPromptTrust(l.Prompts, "", "automate", &protocol.TrustedFile{Root: "/work/a", Path: "a.md"}, func() { ran = true })
+			if how == "reload" {
+				m.reloadRepoFile()
+			} else {
+				m.trustRepoFile()
+			}
+			<-asked
+			m.closeLaunch(id)
+			close(answer)
+			probeUntil(t, p, "the answer taken", func() bool { return !signal.Peek(m.overlays.RepoTrust).Busy })
+			if ask := signal.Peek(m.overlays.RepoTrust); ask.File != nil || ran {
+				t.Fatalf("asks again of %v, ran %v", ask.File, ran)
+			}
+		})
+	}
+}

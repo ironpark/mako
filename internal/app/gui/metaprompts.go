@@ -1193,14 +1193,21 @@ func (menu *metaPromptMenu) cancel() bool {
 }
 
 // withdrawTrust closes the trust dialog if it asks for this menu's run,
-// reporting whether it did. An answer under way is not taken back.
+// reporting whether it did. An answer under way is not taken back: the dialog
+// goes once it is there, whatever it is, and nothing runs.
 func (menu *metaPromptMenu) withdrawTrust() bool {
 	trust := menu.trust
 	menu.trust = nil
 	if trust == nil {
 		return false
 	}
-	if ask := signal.Peek(trust); ask.For != menu || ask.Busy {
+	ask := signal.Peek(trust)
+	if ask.For != menu {
+		return false
+	}
+	if ask.Busy {
+		ask.Withdrawn, ask.OnTrusted = true, nil
+		signal.Set(trust, ask)
 		return false
 	}
 	signal.Set(trust, repoTrustAsk{})

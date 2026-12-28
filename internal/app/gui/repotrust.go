@@ -42,6 +42,9 @@ type repoTrustAsk struct {
 	// For is the meta prompt menu whose run OnTrusted goes on with, nil for
 	// none.
 	For *metaPromptMenu
+	// Withdrawn is nobody waiting for the answer under way any more: a
+	// failure is not shown, as it would ask again.
+	Withdrawn bool
 	// Busy is a request about the file under way. The dialog stays open
 	// for its answer, whatever closes it otherwise: a trust sent is not
 	// taken back by closing it.
@@ -112,6 +115,10 @@ func (m *model) trustRepoFile() {
 		if cur.File != a.File {
 			return // another asked since
 		}
+		if err != nil && cur.Withdrawn {
+			signal.Set(m.overlays.RepoTrust, repoTrustAsk{})
+			return
+		}
 		if err != nil {
 			cur.Busy = false
 			if protocol.HasCode(err, protocol.CodeChanged) {
@@ -149,6 +156,8 @@ func (m *model) reloadRepoFile() {
 		}
 		cur.Busy = false
 		switch {
+		case cur.Withdrawn:
+			cur = repoTrustAsk{}
 		case err != nil:
 			cur.Err = err.Error()
 		case f.GetTrusted(): // trusted as it reads now, from elsewhere
