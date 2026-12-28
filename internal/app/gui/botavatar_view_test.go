@@ -263,7 +263,7 @@ func TestTeamCapsuleOffloadsAvatarAndDockFrameWithoutLayerClip(t *testing.T) {
 	signal.Set(m.usageState("kid").usage, &protocol.Usage{Context: 40000, Window: 100000})
 
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Box(teamCapsule(m, "parent", "kid")).Width(280)
+		return widget.Box(teamCapsule(m, "parent", "kid", capsuleKey{id: "kid"})).Width(280)
 	}, ggui.Sz(320, 100))
 	defer p.Close()
 
