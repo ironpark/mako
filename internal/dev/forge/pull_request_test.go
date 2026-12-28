@@ -88,6 +88,7 @@ func TestPullRequestURL(t *testing.T) {
 		"https://github.com/o/r/issues/1", "https://github.com/o/r/pull/0", "https://github.com/o/r/pull/-1", "https://github.com/o/r/pull/x", "https://github.com/o/r/pull", "https://github.com//r/pull/1",
 		"https://github.com/o/%FF/pull/1", "https://github.com/a%3Fb/r/pull/1", "https://github.com/o/a%23b/pull/1", "https://github.com/o/r%0A/pull/1", "https://github.com/저/r/pull/1",
 		"https://github.com/o/../pull/1", "https://github.com/o/./pull/1", "https://github.com/o.o/r/pull/1",
+		"https://github.com/o/r/pull/1/../2", "https://github.com/o/r/pull/1/..", "https://github.com/o/r/pull/1/./files", "https://github.com/o/r/pull/1/%2e%2E/2", "https://github.com/o/r/pull/1/files%2F..%2f..%2F2", "https://github.com/o/r/pull/1/%2e",
 		"https://github.com/" + strings.Repeat("o", 40) + "/r/pull/1", "https://github.com/o/" + strings.Repeat("r", 101) + "/pull/1",
 	} {
 		if got, err := PullRequestURL(address); err == nil {

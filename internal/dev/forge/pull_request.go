@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -35,7 +36,11 @@ func pullRequestOf(address string) (*github, int64, error) {
 		return nil, 0, bad
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 4 || parts[2] != "pull" || !ownerName.MatchString(parts[0]) || !repoName.MatchString(parts[1]) || parts[1] == "." || parts[1] == ".." {
+	// With . or .. in it, a browser takes the address for another one.
+	if slices.Contains(parts, ".") || slices.Contains(parts, "..") {
+		return nil, 0, bad
+	}
+	if len(parts) < 4 || parts[2] != "pull" || !ownerName.MatchString(parts[0]) || !repoName.MatchString(parts[1]) {
 		return nil, 0, bad
 	}
 	n, err := strconv.ParseInt(parts[3], 10, 32)
