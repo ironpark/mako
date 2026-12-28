@@ -282,6 +282,27 @@ func TestStepsLeftOutliveTheSession(t *testing.T) {
 	}
 }
 
+// What GitHub said of a pull request before a report named it again is not
+// what became of it: the agent may just have opened it again.
+func TestAStateReadBeforeAReportIsNotKept(t *testing.T) {
+	a := newWorkAgent(t)
+	report := reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}}
+	a.report(report)
+	if err := a.d.readPullRequests(t.Context(), allPullRequests, func(context.Context, string) (string, error) {
+		a.report(report)
+		return "closed", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if protocol.WorkSettled(a.info()) {
+		t.Errorf("can be deleted: %v", a.info().GetAgentWork())
+	}
+	a.become("closed")
+	if !protocol.WorkSettled(a.info()) {
+		t.Errorf("held back once read again: %v", a.info().GetAgentWork())
+	}
+}
+
 // A turn cut short may leave behind what no report told of, also once its
 // pull request is merged. One that came to its end does not.
 func TestATurnCutShortHoldsBack(t *testing.T) {
@@ -605,7 +626,7 @@ func TestARoundDoesNotOverwriteALaterReport(t *testing.T) {
 		return true
 	})
 	if err := a.d.readPullRequests(t.Context(), openPullRequests, func(context.Context, string) (string, error) {
-		a.report(reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{testPR, second}})
+		a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
 		return "closed", nil
 	}); err != nil {
 		t.Fatal(err)

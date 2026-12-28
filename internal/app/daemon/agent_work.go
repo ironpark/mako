@@ -105,6 +105,9 @@ func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs
 		if named && pr.ForgeState == protocol.PullRequestClosed {
 			pr.ForgeState, unread = "", true // it may be open again
 		}
+		if named {
+			pr.Named++
+		}
 		pr.Earlier = !named && (pr.Earlier || in.Done == 0)
 		prs = append(prs, pr)
 	}
@@ -265,7 +268,7 @@ func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, r
 		var next []sessionstore.PullRequest
 		for _, pr := range m.PullRequests {
 			if !slices.ContainsFunc(asked.PullRequests, func(was sessionstore.PullRequest) bool {
-				return was.URL == pr.URL && was.ForgeState == pr.ForgeState
+				return was.URL == pr.URL && was.ForgeState == pr.ForgeState && was.Named == pr.Named
 			}) {
 				next = append(next, pr)
 				continue
