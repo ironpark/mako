@@ -433,6 +433,34 @@ func TestARowWithItsWorkMergedCanGo(t *testing.T) {
 	}
 }
 
+// A row says that its job is finished, or that its session can be deleted,
+// only when its dot is at rest.
+func TestARowThatIsNotAtRestIsNotDone(t *testing.T) {
+	for name, edit := range map[string]func(*protocol.SessionInfo){
+		"failed": func(s *protocol.SessionInfo) { s.Status = protocol.AgentError },
+		"signed out": func(s *protocol.SessionInfo) {
+			s.Status, s.AuthError = protocol.AgentDone, &protocol.AuthError{Summary: "signed out"}
+		},
+		"busy, tells no status":  func(s *protocol.SessionInfo) { s.Status, s.Busy = "", true },
+		"busy, said it was idle": func(s *protocol.SessionInfo) { s.Status, s.Busy = protocol.AgentIdle, true },
+	} {
+		for _, work := range []*protocol.AgentWork{nil, {CanClose: true}, {PullRequests: []*protocol.AgentPullRequest{{State: protocol.PullRequestMerged}}}} {
+			for _, keepDone := range []bool{false, true} {
+				m := newShortcutsTestModel(t)
+				s := &protocol.SessionInfo{Id: "ant000000", NodeId: "n1", Agent: "claude", State: protocol.StateRunning, StateSeq: 2, AttentionSeq: 2, AgentWork: work,
+					JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(m.sessions.peekMinute())}}
+				edit(s)
+				next := []*protocol.SessionInfo{s}
+				m.noteStatus(next)
+				signal.Set(m.sessions.Sessions, next)
+				if got := rowShareOf(m, s.Id, keepDone); got.Stage != rowAtWork {
+					t.Errorf("%s, work %v, keepDone %v: %+v", name, work, keepDone, got)
+				}
+			}
+		}
+	}
+}
+
 // A finished row keeps the fill's colour until one of its own is picked.
 func TestTheDoneColourFollowsTheFill(t *testing.T) {
 	m := newShortcutsTestModel(t)
