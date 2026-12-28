@@ -151,6 +151,7 @@ func (p *plugin) watchedLocked() bool {
 // blocked, refused or disabled since it started runs nothing more, and
 // its runtime is closed (without the save that would run its code).
 func (p *plugin) ensure() error {
+	p.closeDenied()
 	state, why := p.state()
 	if state == protocol.PluginBlocked {
 		p.cancelPending(cancelBlock)

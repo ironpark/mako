@@ -642,7 +642,10 @@ func TestPluginDenyVsGrantInterleaving(t *testing.T) {
 			t.Fatalf("drain actor: %v", err)
 		}
 		if !r.runtimeUp("dg") {
-			t.Fatal("granted plugin runtime was torn down after PluginDeny -> PluginGrant")
+			t.Fatal("no runtime of the granted plugin after PluginDeny -> PluginGrant")
+		}
+		if got := strings.Count(r.logs.String(), "plugin started"); got != 2 {
+			t.Fatalf("the plugin started %d times, want again after it was refused", got)
 		}
 		r.state("dg", protocol.PluginRunning)
 	})

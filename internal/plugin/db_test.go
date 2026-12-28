@@ -183,7 +183,6 @@ func TestDBBoundsOutliveAnInterruptedStatement(t *testing.T) {
 	ctx := context.Background()
 	store := newTestDBStore(t, defaultDBQuota)
 	mustExec(t, store, "", "CREATE TABLE t (v)")
-	store.timeout = 100 * time.Millisecond
 	const settings = "SELECT (SELECT * FROM pragma_trusted_schema), (SELECT * FROM pragma_foreign_keys), (SELECT * FROM pragma_max_page_count) <= 4096"
 	read := func() string {
 		res, err := store.query(ctx, "", settings, nil)
@@ -195,9 +194,12 @@ func TestDBBoundsOutliveAnInterruptedStatement(t *testing.T) {
 	if got := read(); got != "[0,1,1]" {
 		t.Fatalf("a new database: %s", got)
 	}
+	long := store.timeout
+	store.timeout = 100 * time.Millisecond
 	if _, err := store.query(ctx, "", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT COUNT(*) FROM c", nil); err == nil {
 		t.Fatal("an endless query ended")
 	}
+	store.timeout = long // to open the database anew takes a while on a busy machine
 	if got := read(); got != "[0,1,1]" {
 		t.Fatalf("after an interrupted query: %s", got)
 	}

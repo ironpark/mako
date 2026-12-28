@@ -142,7 +142,7 @@ func setup(m *model) {
 	setupWorkspace(m)
 	m.restoreBrowserTabs()
 	m.restoreLaunches()
-	for _, w := range []*fileWriter{m.prefsWriter, &m.ws.writer, m.web.writer, &m.launches.writer, m.titleCache.writer} {
+	for _, w := range m.fileWriters() {
 		m.tellUnread(w)
 	}
 	signal.Watch(m.Spaces, func(spaceList) { m.suspendGonePages() })

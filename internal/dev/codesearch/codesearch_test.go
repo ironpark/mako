@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/ironpark/ggrep"
 )
 
 func initTestRepo(t *testing.T) string {
@@ -387,4 +389,43 @@ func FuzzClipLineAndMatchPath(f *testing.F) {
 			}
 		}
 	})
+}
+
+// An index in use is not closed for another to be opened in its place, only once
+// the last search that uses it is through.
+func TestAnIndexInUseOutlivesItsEviction(t *testing.T) {
+	pool := NewPool(PoolConfig{CacheDir: filepath.Join(t.TempDir(), "cache"), MaxOpen: 1})
+	defer pool.Close()
+	open := func() *poolEntry {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "f.go"), []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		real, err := resolveRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := pool.acquire(t.Context(), real)
+		if err != nil || e == nil {
+			t.Fatalf("open: %v, %v", e, err)
+		}
+		return e
+	}
+	search := func(e *poolEntry) error {
+		_, err := e.idx.Search(t.Context(), "package")
+		return err
+	}
+	first := open()
+	pool.release(open())
+	if !first.evicted {
+		t.Fatal("the first was not evicted")
+	}
+	if err := search(first); err != nil {
+		t.Fatalf("evicted while in use: %v", err)
+	}
+	pool.release(first)
+	if err := search(first); !errors.Is(err, ggrep.ErrIndexClosed) {
+		t.Fatalf("left open once it was given back: %v", err)
+	}
 }
