@@ -168,3 +168,33 @@ func TestParsedIconsAreThoseListed(t *testing.T) {
 		t.Errorf("%d parsed icons outlive the daemon they came from", n)
 	}
 }
+
+func TestAStackTabKeepsNoRoomForAnIconTurnedOff(t *testing.T) {
+	stack := &layoutdoc.Node{ID: "details", Kind: layoutdoc.KindStack, Children: []*layoutdoc.Node{{ID: "player", Kind: layoutdoc.KindBlock, Block: "plugin:music/player"}}}
+	m := newShortcutsTestModel(t)
+	show := func(icon string) {
+		p := musicPlugin(map[string]string{"disc-logo": iconSVG(9), noIcon: iconSVG(5)})
+		p.Blocks[1].Icon = icon
+		m.setPlugins([]*protocol.PluginInfo{p})
+	}
+	show("disc-logo")
+	p, drawn := iconProbe(t, m, func() ggui.Widget {
+		return stackTabs(m, stack, ggui.State(0), func(int) {}, []string{"Player"}, nil)
+	})
+	width := func() float64 {
+		p.Frame()
+		n, ok := p.Find("Player")
+		if !ok {
+			t.Fatal("the tab is not shown")
+		}
+		return n.Rect.Size.W
+	}
+	with := width()
+	show(noIcon)
+	if got := with - width(); got != 17 {
+		t.Errorf("the tab is %v narrower without its icon, want the icon's 12 and its gap's 5", got)
+	}
+	if drawn(iconSVG(5)) {
+		t.Error("an icon turned off is drawn")
+	}
+}

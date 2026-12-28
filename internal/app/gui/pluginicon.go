@@ -88,6 +88,16 @@ func declaredIcon(list []*protocol.PluginInfo, block string) string {
 	return "package"
 }
 
+// noIcon is the icon a block names to have none, and no room kept for one.
+const noIcon = "none"
+
+// withoutIcon tells whether block asks for no icon, following the listing.
+func withoutIcon(m *model, block string) ggui.Readable[bool] {
+	return ggui.Derived(func(read ggui.Read) bool {
+		return declaredIcon(read.Get(m.plugins.List), block) == noIcon
+	})
+}
+
 // pluginIn is the plugin of the ID in list, nil for none.
 func pluginIn(list []*protocol.PluginInfo, id string) *protocol.PluginInfo {
 	for _, p := range list {

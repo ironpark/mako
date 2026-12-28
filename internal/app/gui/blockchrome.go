@@ -247,12 +247,13 @@ func soloHeaderIn(m *model, sw *spaceWindowState, stackNode, child *layoutdoc.No
 			titleInTools = ggui.Const(bv.TitleInTools)
 		}
 
+		bare := withoutIcon(m, child.Block)
 		handle := ggui.Reactive(func() ggui.Widget {
 			label := blockLabel(m, def, child.Block)
 			hideTitle := signal.Get(titleInTools)
 			parts := []ggui.Widget{surface.Widget(&gripDots{visible: hovered})}
 			if !hideTitle {
-				if def != nil && def.Icon != "" {
+				if def != nil && def.Icon != "" && !signal.Get(bare) {
 					parts = append(parts, soloHeaderIcon(m, def))
 				}
 				parts = append(parts, widget.Text(label).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis())
