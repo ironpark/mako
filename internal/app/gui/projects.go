@@ -790,7 +790,7 @@ func (m *model) removeRoot(g sessionGroup, i int) {
 // putBackRoots puts the roots of snapshot at indexes pick (all roots when pick
 // is empty), minus folders another project has now, back into snapshot's
 // project at index i, and reports whether any were restored. A project gone
-// since comes back with only the restored roots.
+// since comes back with only the restored roots. An archived one stays archived.
 func (m *model) putBackRoots(snapshot project, i int, pick ...int) bool {
 	defs := m.projectsNow()
 	var p project
@@ -829,15 +829,28 @@ func (m *model) putBackRoots(snapshot project, i int, pick ...int) bool {
 		existing[j] = true
 	}
 	i = min(i, len(p.Roots))
+	var back []projectRoot
 	for _, c := range free {
 		if !joinRoot(p.Roots, existing, snapshot.Roots, c.idx, c.root) {
 			p.Roots = slices.Insert(p.Roots, i, c.root)
 			existing = slices.Insert(existing, i, false)
+			back = append(back, c.root)
 			i++
 		}
 	}
 	m.changeProjects("", nil, func(l spaceList) spaceList {
 		l.Projects = setProject(l.Projects, p)
+		// One archived by itself meanwhile, or before it left, stays so.
+		l.ArchivedProjects = rekeyed(l.ArchivedProjects, func(k scopeKey) scopeKey {
+			folder, own := k.folder(defs)
+			if folder == nil || own {
+				return k
+			}
+			if j := slices.IndexFunc(back, folder.same); j >= 0 {
+				return scopeKey{Section: p.ID, Root: rootKey(back[j])}
+			}
+			return k
+		})
 		return l
 	})
 	return true

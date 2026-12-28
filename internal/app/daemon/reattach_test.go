@@ -89,6 +89,37 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 	}
 }
 
+// A session whose deletion a crash cut short is deleted as the daemon starts,
+// and leaves the archive then.
+func TestReattachFinishesADeletionOfAnArchivedSession(t *testing.T) {
+	run := t.TempDir()
+	d := New(&config.Config{NodeID: "test"}, nil)
+	d.storeSessions().BindPath(filepath.Join(run, "sessions.v2.json"), d.config().NodeID)
+	if _, err := d.workspace.load(run, d.config().NodeID); err != nil {
+		t.Fatal(err)
+	}
+	seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:  "s",
+		Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
+	}, sessionstore.PhaseClosing, sessionstore.ExecState{})
+	asked := &protocol.HLC{Logical: 1}
+	if _, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{"s": {AddedAt: asked}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(run, "cores"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := d.reattachCores(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if d.storeSessions().HasRecord("s") {
+		t.Fatal("it is not deleted")
+	}
+	if d.archivedAs("s") != nil {
+		t.Error("it is still archived")
+	}
+}
+
 func TestReattachOrphanClose(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{}, nil)

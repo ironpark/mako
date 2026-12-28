@@ -90,12 +90,11 @@ func (m *model) takeClosed(c *closedSession) bool {
 	return true
 }
 
-// toastRemoved is noteRemoved with a notice that offers the undo as well.
+// toastRemoved is noteRemoved with a notice that offers the undo as well, over
+// the window the user is in.
 func (m *model) toastRemoved(notice string, restore func() bool) (undo func()) {
 	undo = m.noteRemoved(restore)
-	if m.toaster != nil {
-		m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), signal.Action(undo)))
-	}
+	m.toast(ui.Toast(notice, "").Action(T("Undo"), signal.Action(undo)))
 	return undo
 }
 

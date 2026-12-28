@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -901,5 +903,249 @@ func TestAChatOutOfTheArchiveCloses(t *testing.T) {
 		if got := m.sessions.attachedFiles(); len(got) != 0 {
 			t.Errorf("closed by another window %v, it keeps %q", byAnother, got)
 		}
+	}
+}
+
+// A project archived earlier shows for a chat started in it since. Picked, it
+// stays so while that chat is not known, as at a start or with its node away,
+// whatever else is archived then, and with a new session's tab shown too.
+func TestAPickStaysWhileItsChatsAreNotKnown(t *testing.T) {
+	m, a, _ := twoFolders(t)
+	k := scopeKey{Section: dirKey("local", "/w/c")}
+	m.keepProjectFolder("local", "/w/c", "")
+	c := &protocol.SessionInfo{Id: "c", NodeId: "local", Agent: "claude", Project: "/w/c", State: protocol.StateRunning}
+	known := append(slices.Clone(m.sessions.peekList()), c)
+	m.archive("c", nil, []scopeKey{k})
+	signal.Set(m.sessions.Sessions, known)
+	m.setScope(k)
+	sw := m.openSpaceWindow(allSpaceID)
+	m.spaceWindowSetScope(sw, k)
+	check := func(when string, want scopeKey) {
+		t.Helper()
+		if got := m.chrome.peekScope().scopeKey; got != want {
+			t.Errorf("%s, picked is %+v", when, got)
+		}
+		if got := signal.Peek(sw.scope); got != want {
+			t.Errorf("%s, picked in the Space window is %+v", when, got)
+		}
+		if got := m.chrome.lastScopes[allSpaceID]; got != want {
+			t.Errorf("%s, written down is %+v", when, got)
+		}
+	}
+	signal.Set(m.sessions.Sessions, nil)
+	check("with no chat known", k)
+	unsent, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/c"})
+	m.syncScopeToTab(unsent, true)
+	m.syncSpaceWindowScope(sw, unsent)
+	check("with a tab of it", k)
+	m.archive("a", nil, []scopeKey{a})
+	check("with another folder archived", k)
+	signal.Set(m.sessions.Sessions, known)
+	check("known again", k)
+	m.archive("c", []string{"c"}, []scopeKey{k})
+	check("archived again", scopeKey{})
+}
+
+// So it is as the window starts: its chats come after its workspace.
+func TestAPickStaysAsTheWindowStarts(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	m, p := windowOn(t, d)
+	k := scopeKey{Section: dirKey("local", "/w/c")}
+	m.keepProjectFolder("local", "/w/c", "")
+	kept := signal.Peek(m.Prefs).Projects
+	c := []*protocol.SessionInfo{{Id: "c", NodeId: "local", Agent: "claude", Project: "/w/c", State: protocol.StateRunning}}
+	m.archive("c", nil, []scopeKey{k})
+	signal.Set(m.sessions.Sessions, c)
+	m.setScope(k)
+	p.Frame()
+	m.saveWorkspace()
+	m.ws.writer.wait() // for the next window to read
+	p.Frame()
+
+	next, q := windowOn(t, d, func(m *model) {
+		signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = kept; return p })
+	})
+	signal.Set(next.sessions.Sessions, []*protocol.SessionInfo{})
+	q.Frame()
+	signal.Set(next.sessions.Sessions, c)
+	q.Frame()
+	if got := next.chrome.peekScope().scopeKey; got != k {
+		t.Errorf("picked is %+v, want %+v", got, k)
+	}
+}
+
+// A chat archived that the daemon, having deleted it meanwhile, leaves out of
+// the archive leaves the window's too.
+func TestAnArchivedChatTheDaemonLeavesOut(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	m, p := windowOn(t, d)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "one", NodeId: "local", Agent: "claude", Project: "/w/a", State: protocol.StateRunning}})
+	m.togglePinScope(scopeKey{Section: dirKey("local", "/w/a")})
+	p.Frame()
+	m.saveWorkspace()
+	p.Frame()
+	m.ws.give = func(ws *protocol.Workspace, done func(*protocol.Workspace, error)) {
+		delete(ws.GetState().GetArchivedSessions(), "one")
+		d.give(ws, done)
+	}
+	m.toggleArchived("one")
+	m.saveWorkspace()
+	p.Frame()
+	if m.archived("one") {
+		t.Error("the window still has it archived")
+	}
+}
+
+// Undoing has a project and a folder archived before, and back only for a chat,
+// archived as they were, but not one whose project was taken out since.
+func TestUndoArchivingBringsBackWhatWasArchived(t *testing.T) {
+	for _, takenOut := range []bool{false, true} {
+		m, a, _ := twoFolders(t)
+		p, c := scopeKey{Section: "p"}, scopeKey{Section: "c"}
+		was := []scopeKey{a, p, c}
+		m.setArchived(true, nil, was)
+		m.archive("P", []string{"a", "b"}, []scopeKey{p})
+		if got := signal.Peek(m.Spaces).ArchivedProjects; !slices.Equal(got, []scopeKey{c, p}) {
+			t.Fatalf("archived are %+v", got)
+		}
+		want := was
+		if takenOut {
+			m.setArchived(false, nil, []scopeKey{p})
+			want = []scopeKey{c}
+		}
+		m.reopenClosedSession()
+		if got := signal.Peek(m.Spaces); !slices.Equal(got.ArchivedProjects, want) || len(got.Archived) != 0 {
+			t.Errorf("undone, taken out %v, archived are %+v and %v, want %+v", takenOut, got.ArchivedProjects, got.Archived, want)
+		}
+	}
+}
+
+// With some of the chats taken out by hand, undoing brings back the others, and
+// no tab closed since.
+func TestUndoArchivingLeavesTabsClosedSince(t *testing.T) {
+	m := hubAndGame(t, "one", "two", "three")
+	for _, id := range []string{"one", "two", "three"} {
+		m.selectSession(id)
+	}
+	m.selectSession("one")
+	m.archive("it", []string{"one", "two"}, nil)
+	m.unarchiveChat("one")
+	m.closeTab("one")
+	m.reopenClosedSession()
+	if got, want := m.layout.peekTabs(), []string{"two", "three"}; !slices.Equal(got, want) {
+		t.Errorf("open are %v, want %v", got, want)
+	}
+	if got := signal.Peek(m.Spaces).Archived; len(got) != 0 {
+		t.Errorf("still archived are %v", got)
+	}
+}
+
+// An archived folder taken out of its project, by itself or as the project is
+// ungrouped, is archived in it again once that is undone.
+func TestUndoTakingOutAnArchivedFolder(t *testing.T) {
+	for name, takeOut := range map[string]func(*model, sessionGroup){
+		"taken out": func(m *model, g sessionGroup) { m.removeRoot(g, 0) },
+		"ungrouped": (*model).ungroup,
+	} {
+		m, a, b := twoFolders(t)
+		m.archive("a", []string{"a"}, []scopeKey{a})
+		takeOut(m, projectGroup(m.projectsNow()[0], nil))
+		if got, want := signal.Peek(m.Spaces).ArchivedProjects, []scopeKey{{Section: dirKey("local", "/w/a")}}; !slices.Equal(got, want) {
+			t.Fatalf("%s, archived are %+v, want %+v", name, got, want)
+		}
+		m.reopenClosedSession()
+		if got := signal.Peek(m.Spaces).ArchivedProjects; !slices.Equal(got, []scopeKey{a}) {
+			t.Errorf("%s and undone, archived are %+v, want %+v", name, got, a)
+		}
+		g := projectGroup(m.projectsNow()[0], nil)
+		if got := signal.Untrack(func() []int { return m.shownRoots(g, "") }); len(got) != 1 || rootKey(g.Def.Roots[got[0]]) != b.Root {
+			t.Errorf("%s and undone, the folders shown are %v", name, got)
+		}
+	}
+}
+
+// The notice of archiving, and with it its Undo, is over the window it was
+// done in: the main one, a Space window or a detached pane.
+func TestArchivingSaysSoInItsWindow(t *testing.T) {
+	m := hubAndGame(t, "one", "two", "three")
+	m.toaster = newToaster()
+	sw := m.openSpaceWindow("hub")
+	sw.toaster = newToaster()
+	ref := paneRef{Key: sw.peekLayoutKey(), GroupID: 1}
+	pw := &paneWindow{toaster: newToaster()}
+	m.layout.paneWindows[ref] = pw
+	// focused is a window with the keyboard, never run.
+	focused := func() *ggui.Window {
+		app := ggui.New(ggui.Config{}, func() ggui.Widget { return widget.EmptyBox() })
+		t.Cleanup(app.Close)
+		return app.MainWindow()
+	}
+	shown := func() []int { return []int{m.toaster.Len(), sw.toaster.Len(), pw.toaster.Len()} }
+	for _, c := range []struct {
+		id   string
+		sw   *ggui.Window
+		pw   *ggui.Window
+		want []int
+	}{
+		{"one", nil, nil, []int{1, 0, 0}},
+		{"two", focused(), nil, []int{1, 1, 0}},
+		{"three", nil, focused(), []int{1, 1, 1}},
+	} {
+		sw.win, pw.win = c.sw, c.pw
+		m.toggleArchived(c.id)
+		if got := shown(); !slices.Equal(got, c.want) {
+			t.Errorf("%s archived, the main, Space and pane windows have %v notices, want %v", c.id, got, c.want)
+		}
+	}
+	sw.win, pw.win = nil, nil
+}
+
+// Archiving the last chat of a detached pane closes its window, so the notice
+// is over the main one.
+func TestArchivingTheLastOfAPaneWindowSaysSoInTheMainWindow(t *testing.T) {
+	m := hubAndGame(t, "one")
+	m.toaster = newToaster()
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: 99} // gone from the layout
+	pw := &paneWindow{toaster: newToaster()}
+	app := ggui.New(ggui.Config{}, func() ggui.Widget { return widget.EmptyBox() })
+	t.Cleanup(app.Close)
+	pw.win = app.MainWindow()
+	m.layout.paneWindows[ref] = pw
+	m.toggleArchived("one")
+	pw.win = nil
+	if m.toaster.Len() != 1 || pw.toaster.Len() != 0 {
+		t.Fatalf("the main window has %d notices and the closing one %d", m.toaster.Len(), pw.toaster.Len())
+	}
+}
+
+// Archiving groups the sessions once, however many spaces have a pick, and
+// taking out of the archive, or finding nothing to, not at all.
+func TestArchivingGroupsTheSessionsOnce(t *testing.T) {
+	m := noProjectModel(t)
+	l := spaceList{Archived: []string{"s0"}}
+	picks := map[string]scopeKey{}
+	for i := range 8 {
+		id := fmt.Sprintf("space%d", i)
+		l.Spaces = append(l.Spaces, space{ID: id, Name: id})
+		picks[id] = scopeKey{Section: dirKey("local", "/w/p1")}
+	}
+	signal.Set(m.Spaces, l)
+	var sessions []*protocol.SessionInfo
+	for i := range 200 {
+		sessions = append(sessions, &protocol.SessionInfo{Id: fmt.Sprintf("s%d", i), NodeId: "local", Agent: "claude", Project: fmt.Sprintf("/w/p%d", i%40), State: protocol.StateRunning})
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	allocs := func(picked map[string]scopeKey, before spaceList) float64 {
+		signal.Set(m.chrome.scopes, maps.Clone(picked))
+		m.chrome.lastScopes = maps.Clone(picked)
+		return testing.AllocsPerRun(5, func() { m.leaveArchived(before) })
+	}
+	none := spaceList{Spaces: l.Spaces}
+	one := allocs(map[string]scopeKey{"space0": picks["space0"]}, none)
+	if all := allocs(picks, none); one == 0 || all > 2*one {
+		t.Errorf("%v allocations with a pick in one space, %v with one in each of 8", one, all)
+	}
+	if same := allocs(picks, l); same > one/10 {
+		t.Errorf("%v allocations with nothing archived since, %v with a chat", same, one)
 	}
 }
