@@ -670,3 +670,24 @@ func TestNewSessionFindsMetaPromptAddedSince(t *testing.T) {
 		})
 	}
 }
+
+// Clearing a comparison that kept a meta prompt from being called reads what
+// its argument completes with, in the folder picked meanwhile.
+func TestNewSessionCompletesOnceComparisonCleared(t *testing.T) {
+	prompts := []*protocol.MetaPromptInfo{{Name: "codexonly", Scope: "user", Mode: "prompt", Agents: []string{"codex"}, Args: []*protocol.MetaPromptArg{{Name: "file", Type: "file"}}}}
+	_, _, l, p, _, _ := launchPromptsProbe(t, newSession{Agent: "codex", Project: "/work/a"}, prompts, promptOutput("no"))
+	p.Text("//codexonly ")
+	probeUntil(t, p, "the first folder's files asked for", func() bool { return l.Prompts.filesKey == "\x00/work/a" })
+	signal.Set(l.Prompts.files, map[string][]fileCandidate{"": {{name: "a.go"}}})
+	signal.Update(l.Form, func(f newSession) newSession { f.RaceTargets = []string{"claude"}; return f })
+	l.setProject("/work/b")
+	probeUntil(t, p, "the second folder's meta prompts listed", func() bool {
+		return strings.HasSuffix(l.Prompts.cacheKey, "/work/b") && l.Prompts.loaded
+	})
+	p.Frame()
+	signal.Update(l.Form, func(f newSession) newSession { f.RaceTargets = nil; return f })
+	probeUntil(t, p, "the second folder's files asked for", func() bool { return l.Prompts.filesKey == "\x00/work/b" })
+	if got := signal.Peek(l.Prompts.files); len(got) != 0 {
+		t.Fatalf("completes with %v of the folder before", got)
+	}
+}

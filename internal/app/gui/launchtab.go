@@ -475,8 +475,10 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	prompts := m.launchMetaPrompts(id, l)
 	prompts.submit = start
 	m.followMetaPrompts(prompts)
-	// Another folder or node has other meta prompts.
+	// Another folder or node has other meta prompts, and one may complete
+	// for these agents that did not for those compared before.
 	signal.Watch(where, func(launchWhere) { m.primeMetaPrompts(prompts) })
+	signal.Watch(picked, func([]string) { m.primeMetaPrompts(prompts) })
 	signal.Watch(l.Form, l.formChanged)
 	suggestion, claim, key := launchCommandMenu(m, prompts, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
