@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -192,6 +193,103 @@ func TestATeamIsDraggedAsOne(t *testing.T) {
 			check("dog dragged over bee", "cat", "ant", "dog", "bee")
 			dragRow(t, p, sidebarRowAt(t, p, "cat"), sidebarRowAt(t, p, "bee").Add(ggui.Pt(0, 34)))
 			check("cat dragged under the team", "ant", "dog", "bee", "cat")
+		})
+	}
+}
+
+// Grouped by project, each agent is under the heading of the project it works
+// in, which counts it. A team is only those of its lead's project, and one that
+// works in another has an ordinary row there. No drag among them moves an agent
+// to another project.
+func TestATeamKeepsToItsLeadsProject(t *testing.T) {
+	type groups map[string][]string
+	for name, c := range map[string]struct {
+		dirs []string // of ant, bee, cat, dog and eel; ant spawned bee and dog
+		want groups
+		drag [2]string // the first dropped above the second
+		then groups
+	}{
+		"one of a team in another project": {
+			[]string{"/w/app", "/w/app", "/w/web", "/w/web", "/w/app"},
+			groups{"app": {"ant", "bee", "eel"}, "web": {"cat", "dog"}},
+			[2]string{"dog", "cat"},
+			groups{"app": {"ant", "bee", "eel"}, "web": {"dog", "cat"}},
+		},
+		"a project with only those of a team": {
+			[]string{"/w/app", "/w/web", "/w/app", "/w/web", "/w/app"},
+			groups{"app": {"ant", "cat", "eel"}, "web": {"bee", "dog"}},
+			[2]string{"dog", "bee"},
+			groups{"app": {"ant", "cat", "eel"}, "web": {"dog", "bee"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newShortcutsTestModel(t)
+			sessions := append(teamSessions(), slotSessions("eel")...)
+			for i, dir := range c.dirs {
+				// At work, one moved to another project would wait to go.
+				sessions[i].Project, sessions[i].Agent, sessions[i].Status = dir, "claude", protocol.AgentWorking
+			}
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.Revision}})
+			signal.Set(m.sessions.Sessions, sessions)
+			m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentSort, p.AgentCompact = agentGroupFolder, agentSortName, true })
+			p := newShortcutsProbe(t, m)
+			var texts []string
+			p.OnInspect(func(f *inspect.Frame) {
+				f.DescribeAll()
+				texts = nil
+				for _, n := range f.Nodes {
+					if n.Name == "Text" {
+						texts = append(texts, n.Label)
+					}
+				}
+			})
+			check := func(when string, want groups) {
+				t.Helper()
+				p.Frame()
+				st := newSidebarState(m)
+				l := signal.Untrack(func() agentList { return m.listAgents(st, 0, signal.Peek(st.view)) })
+				got := groups{}
+				for _, g := range l.groups {
+					name := l.where[g.IDs[0]]
+					got[name] = append(got[name], namesOf(g.IDs)...)
+				}
+				if !maps.EqualFunc(got, want, slices.Equal) {
+					t.Errorf("%s: listed %v, want %v", when, got, want)
+				}
+				for i, s := range sessions {
+					lead := ""
+					if s.GetParentSessionId() != "" && c.dirs[i] == c.dirs[0] {
+						lead = "ant000000"
+					}
+					if l.leads[s.GetId()] != lead {
+						t.Errorf("%s: %s is under %q, want %q", when, s.GetName(), l.leads[s.GetId()], lead)
+					}
+				}
+				for name, in := range want {
+					found := false
+					for i := range len(texts) - 1 {
+						found = found || texts[i] == name && texts[i+1] == fmt.Sprint(len(in))
+					}
+					if !found {
+						t.Errorf("%s: no heading of %s that counts %d: %q", when, name, len(in), texts)
+					}
+				}
+			}
+			check("open", c.want)
+			m.foldTeam("ant000000", true)
+			check("folded", c.want)
+			m.foldTeam("ant000000", false)
+			p.Frame()
+			if t.Failed() {
+				return
+			}
+			dragRow(t, p, sidebarRowAt(t, p, c.drag[0]), sidebarRowAt(t, p, c.drag[1]).Add(ggui.Pt(0, -8)))
+			check("dragged", c.then)
+			for _, s := range sessions {
+				if mv := m.moveOf(s.GetId()); mv != nil {
+					t.Errorf("%s is moved to %s by a drag in its own project", s.GetName(), mv.dir)
+				}
+			}
 		})
 	}
 }
