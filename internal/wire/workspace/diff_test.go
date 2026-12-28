@@ -121,12 +121,14 @@ func TestViewRoundTrip(t *testing.T) {
 				delete(d.Names, gone)
 				delete(d.Looks, gone)
 				d.PinnedProjects = slices.DeleteFunc(d.PinnedProjects, func(s docScope) bool { return s.Section == gone })
+				d.ArchivedProjects = slices.DeleteFunc(d.ArchivedProjects, func(s docScope) bool { return s.Section == gone })
 				for i := range d.Spaces {
 					d.Spaces[i].Projects = slices.DeleteFunc(d.Spaces[i].Projects, func(id string) bool { return id == gone })
 					d.Spaces[i].Hidden = slices.DeleteFunc(d.Spaces[i].Hidden, func(id string) bool { return id == gone })
 				}
 			}
 			d.Pinned = append(d.Pinned, "t-new")
+			d.Archived = append(d.Archived, "t-old")
 			d.NoAll = !d.NoAll
 		})
 		delta, err := Diff(n.st, View(n.st), next)
@@ -517,4 +519,90 @@ func TestASpaceCreatedAgainKeepsWhatTheWindowSays(t *testing.T) {
 	game := docSpace{ID: "game", Name: "Game", Projects: []string{"p"}, Owners: []string{"o"}, Hidden: []string{"h"}}
 	give(game)
 	give(docSpace{ID: "hub", Name: "Hub", Projects: []string{"q"}, Owners: []string{"u"}, Hidden: []string{"i"}}, game)
+}
+
+// What a window archives and takes out again reaches the other windows'
+// documents, and leaves alone what another node archived meanwhile.
+func TestDiffArchived(t *testing.T) {
+	n := newNode("n", realTime, true)
+	theirs := &protocol.WorkspaceState{}
+	add(&theirs.ArchivedSessions, "theirs")
+	add(&theirs.ArchivedProjects, "theirs\x00")
+	before := View(n.st)
+	n.edit(t, theirs)
+
+	give := func(prev []byte, archived []string, projects []docScope) document {
+		t.Helper()
+		next, _ := json.Marshal(document{Archived: archived, ArchivedProjects: projects})
+		delta, err := Diff(n.st, prev, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+		var d document
+		if err := json.Unmarshal(View(n.st), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	web, api := docScope{Section: "web"}, docScope{Section: "api", Root: "r"}
+	d := give(before, []string{"s1", "s2"}, []docScope{web, api})
+	for _, id := range []string{"theirs", "s1", "s2"} {
+		if !slices.Contains(d.Archived, id) {
+			t.Errorf("%s is not archived: %v", id, d.Archived)
+		}
+	}
+	for _, s := range []docScope{{Section: "theirs"}, web, api} {
+		if !slices.Contains(d.ArchivedProjects, s) {
+			t.Errorf("%v is not archived: %v", s, d.ArchivedProjects)
+		}
+	}
+	prev, _ := json.Marshal(document{Archived: []string{"s1", "s2"}, ArchivedProjects: []docScope{web, api}})
+	d = give(prev, []string{"s2"}, []docScope{api})
+	if slices.Contains(d.Archived, "s1") || !slices.Contains(d.Archived, "s2") || !slices.Contains(d.Archived, "theirs") {
+		t.Errorf("archived %v", d.Archived)
+	}
+	if slices.Contains(d.ArchivedProjects, web) || !slices.Contains(d.ArchivedProjects, api) || len(d.ArchivedProjects) != 2 {
+		t.Errorf("archived projects %v", d.ArchivedProjects)
+	}
+}
+
+// What is pinned or archived of a folder, whose keys hold a NUL themselves,
+// comes back from the daemon as it was given, and goes with its project.
+func TestScopesOfFoldersRoundTrip(t *testing.T) {
+	n := newNode("n", realTime, true)
+	scopes := []docScope{
+		{Section: "mac\x00/w/a"},                          // a folder the sidebar groups itself
+		{Section: "p", Root: "mac\x00/w/b"},               // a folder of a project
+		{Section: "mac\x00/w/c", Root: "mac\x00/w/c/sub"}, // and of one made of such a folder
+		{Section: "mac\x00/w/c", Root: "github.com/me/d"},
+		{Section: "mac\x00/w/c"},
+	}
+	root := func(id string) docRoot { return docRoot{ID: id, Label: id} }
+	d := document{
+		Projects:       []docProject{{ID: "p", Name: "P", Roots: []docRoot{root("r1")}}, {ID: "mac\x00/w/c", Name: "C", Roots: []docRoot{root("r2")}}},
+		PinnedProjects: scopes, ArchivedProjects: scopes,
+	}
+	give := func(next document) (got document) {
+		t.Helper()
+		body, _ := json.Marshal(next)
+		delta, err := Diff(n.st, View(n.st), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.edit(t, delta)
+		if err := json.Unmarshal(View(n.st), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := give(d)
+	if !slices.Equal(got.PinnedProjects, scopes) || !slices.Equal(got.ArchivedProjects, scopes) {
+		t.Fatalf("pinned %q\narchived %q\nwant %q", got.PinnedProjects, got.ArchivedProjects, scopes)
+	}
+	got.Projects = got.Projects[:1]
+	got = give(got)
+	if want := scopes[:2]; !slices.Equal(got.PinnedProjects, want) || !slices.Equal(got.ArchivedProjects, want) {
+		t.Fatalf("with its project deleted, pinned %q\narchived %q\nwant %q", got.PinnedProjects, got.ArchivedProjects, want)
+	}
 }

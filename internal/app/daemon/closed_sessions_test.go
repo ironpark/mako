@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // closedRig is a daemon whose claude notes each start, with its environment's
@@ -222,4 +224,59 @@ func TestCloseLogsWhetherTheSessionRan(t *testing.T) {
 			t.Errorf("exited %v: no %q in %s", exited, want, got)
 		}
 	}
+}
+
+// A session deleted leaves the archive, and is back in its place there when
+// reopened, but not if that fails. One that is not this node's stays.
+func TestADeletedSessionLeavesTheArchive(t *testing.T) {
+	d, project, _ := closedRig(t)
+	d.workspace.load(d.dir, d.config().NodeID)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, asked := s.ID(), &protocol.HLC{Logical: 1}
+	in := func(rank string) *protocol.ElementMeta {
+		return &protocol.ElementMeta{AddedAt: asked, Rank: rank, RankClock: asked}
+	}
+	if _, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{
+		id: in("b"), "another node's": in("a"), "a later one's": in("c"),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	archived := func(want ...string) {
+		t.Helper()
+		if got := workspace.ArchivedSessions(d.workspace.get(false).GetState()); !slices.Equal(got, want) {
+			t.Errorf("archived are %q, want %q", got, want)
+		}
+	}
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	archived("another node's", "a later one's")
+	if _, err := d.reopenSession(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	archived("another node's", id, "a later one's")
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	closed, _ := d.closed.get(id)
+	lease, err := d.storeSessions().AcquireLease(t.Context(), id, sessionstore.LeaseResume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedClosed(lease, closed); err != nil {
+		t.Fatal(err)
+	}
+	d.unseedClosed(lease)
+	lease.Release()
+	archived("another node's", "a later one's")
+	if _, err := d.reopenSession(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeSession(id); err != nil {
+		t.Fatal(err)
+	}
+	archived("another node's", "a later one's")
 }

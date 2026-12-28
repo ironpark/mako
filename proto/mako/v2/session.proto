@@ -218,11 +218,11 @@ message SessionInfo {
   JobProgress job_progress = 52;
   // agent_work is what became of the agent's work, which tells whether the
   // session can be deleted; unset when its agent told of none. Kept with the
-  // saved session (revision 104).
+  // saved session (revision 105).
   AgentWork agent_work = 53;
 }
 
-// AgentWork is what became of an agent's work (revision 104).
+// AgentWork is what became of an agent's work (revision 105).
 message AgentWork {
   // pull_requests are those the agent said it opened or took over.
   repeated AgentPullRequest pull_requests = 1;
@@ -231,7 +231,7 @@ message AgentWork {
   bool can_close = 2;
 }
 
-// AgentPullRequest is a pull request of an agent's work (revision 104).
+// AgentPullRequest is a pull request of an agent's work (revision 105).
 message AgentPullRequest {
   // url is the pull request's address.
   string url = 1;

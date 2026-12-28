@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -24,6 +23,9 @@ type document struct {
 	Looks          map[string]docLook `json:"looks,omitempty"`
 	PinnedProjects []docScope         `json:"pinned_projects,omitempty"`
 	Pinned         []string           `json:"pinned,omitempty"`
+	// ArchivedProjects and Archived are put away, not deleted.
+	ArchivedProjects []docScope `json:"archived_projects,omitempty"`
+	Archived         []string   `json:"archived,omitempty"`
 	// Layouts are the pane trees, by "spaceID|context", or by the space's
 	// ID alone as before spaces kept them by project.
 	Layouts  map[string]*docPane `json:"layouts,omitempty"`
@@ -97,9 +99,9 @@ func fromDocument(body []byte) (*protocol.WorkspaceState, error) {
 
 // View is st as a window's document: the spaces, projects and their roots
 // that show, in order, each with what refers to them, but what refers to
-// one that does not show; the names and looks given; the pins; and the
-// pane trees that are not deleted, of spaces that are not, each with its
-// tabs' nodes.
+// one that does not show; the names and looks given; the pins and what is
+// archived; and the pane trees that are not deleted, of spaces that are
+// not, each with its tabs' nodes.
 func View(st *protocol.WorkspaceState) []byte {
 	d := document{NoAll: st.GetNoAll().GetValue(), Default: st.GetDefaultSpace().GetValue()}
 	for _, sp := range Spaces(st) {
@@ -137,11 +139,8 @@ func View(st *protocol.WorkspaceState) []byte {
 		}
 		d.Looks[key] = docLook(l)
 	}
-	for _, key := range PinnedProjects(st) {
-		section, root, _ := strings.Cut(key, "\x00")
-		d.PinnedProjects = append(d.PinnedProjects, docScope{Section: section, Root: root})
-	}
-	d.Pinned = PinnedSessions(st)
+	d.PinnedProjects, d.Pinned = scopes(st, PinnedProjects(st)), PinnedSessions(st)
+	d.ArchivedProjects, d.Archived = scopes(st, ArchivedProjects(st)), ArchivedSessions(st)
 	// A tab's node is the first layout's to give one, by key, should two
 	// differ.
 	for _, key := range slices.Sorted(maps.Keys(st.GetLayouts())) {
@@ -175,6 +174,25 @@ func View(st *protocol.WorkspaceState) []byte {
 	}
 	body, _ := json.Marshal(d)
 	return body
+}
+
+// scopes are the sections and roots of "section\x00root" keys, and scopeKeys
+// the keys of scopes.
+func scopes(st *protocol.WorkspaceState, keys []string) []docScope {
+	var out []docScope
+	for _, key := range keys {
+		section, root := splitScope(st, key)
+		out = append(out, docScope{Section: section, Root: root})
+	}
+	return out
+}
+
+func scopeKeys(scopes []docScope) []string {
+	keys := make([]string, len(scopes))
+	for i, s := range scopes {
+		keys[i] = s.Section + "\x00" + s.Root
+	}
+	return keys
 }
 
 // folders are the folders of locations' keys.

@@ -633,7 +633,7 @@ type SessionInfo struct {
 	JobProgress *JobProgress `protobuf:"bytes,52,opt,name=job_progress,json=jobProgress,proto3" json:"job_progress,omitempty"`
 	// agent_work is what became of the agent's work, which tells whether the
 	// session can be deleted; unset when its agent told of none. Kept with the
-	// saved session (revision 104).
+	// saved session (revision 105).
 	AgentWork     *AgentWork `protobuf:"bytes,53,opt,name=agent_work,json=agentWork,proto3" json:"agent_work,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1040,7 +1040,7 @@ func (x *SessionInfo) GetAgentWork() *AgentWork {
 	return nil
 }
 
-// AgentWork is what became of an agent's work (revision 104).
+// AgentWork is what became of an agent's work (revision 105).
 type AgentWork struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// pull_requests are those the agent said it opened or took over.
@@ -1096,7 +1096,7 @@ func (x *AgentWork) GetCanClose() bool {
 	return false
 }
 
-// AgentPullRequest is a pull request of an agent's work (revision 104).
+// AgentPullRequest is a pull request of an agent's work (revision 105).
 type AgentPullRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// url is the pull request's address.

@@ -1226,9 +1226,10 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	if reopenable {
 		closed, reopenable = d.closedCopy(id, s)
 	}
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+	deleted := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
-	}); err != nil {
+	})
+	if err := deleted; err != nil {
 		d.log.Warn("closed session not deleted from the store", "session", id, "err", err)
 	} else {
 		d.log.Info("session closed", "id", id, "running", running, "undoable", reopenable)
@@ -1239,6 +1240,9 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	d.deleteSessionRequestEnv(id)
 	if live {
 		d.sessions.remove(id)
+	}
+	if deleted == nil {
+		d.unarchiveDeleted(id) // once it is listed no more, or it would show again
 	}
 
 	runSessionClose := false

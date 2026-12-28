@@ -136,10 +136,11 @@ type model struct {
 	// chrome_state.go. UI goroutine only.
 	chrome *chromeState
 
-	pickers    *pickerState // the command palette and quick open; see pickers.go
-	chatSearch *chatSearch  // the sidebar's, pulled down over its pages; see chatsearch.go
-	appearance *ggui.StateValue[windowAppearance]
-	toaster    *toaster // notices over the window, such as a dropped file sent
+	pickers     *pickerState // the command palette and quick open; see pickers.go
+	chatSearch  *chatSearch  // the sidebar's, pulled down over its pages; see chatsearch.go
+	chatArchive *chatArchive // the sidebar's, pulled up over its foot; see archive.go
+	appearance  *ggui.StateValue[windowAppearance]
+	toaster     *toaster // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
@@ -314,6 +315,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.persist = newPersister(func() func(func()) { return m.post })
 	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
 	m.chatSearch = newChatSearch(m)
+	m.chatArchive = newChatArchive(m)
 	return m
 }
 
@@ -543,6 +545,9 @@ func (m *model) closeTab(id string) {
 // terminal, with the stream and goroutine reading it, its chat and usage,
 // and its view.
 func (m *model) forgetTab(id string) {
+	if state := m.sessions.chats[id]; state != nil {
+		state.archived = false // forgetTabs asks again
+	}
 	m.forgetTabs(func(t string) bool { return t == id })
 }
 
@@ -553,6 +558,9 @@ func (m *model) forgetClosedTabs() {
 	open := map[string]bool{}
 	for _, id := range m.allTabs() {
 		open[id] = true
+		if state := m.sessions.chats[id]; state != nil {
+			state.archived = false
+		}
 	}
 	m.forgetTabs(func(id string) bool { return !open[id] })
 	// A file edited and unsaved stays, for opening it again to show the edits.
@@ -592,6 +600,12 @@ func (m *model) forgetClosedTabs() {
 func (m *model) forgetTabs(gone func(id string) bool) {
 	if ft := signal.Peek(m.overlays.FindTab); ft != "" && gone(ft) {
 		m.clearFindForTab(ft)
+	}
+	// Archived here or in another window, before its tab closes.
+	for _, id := range signal.Peek(m.Spaces).Archived {
+		if state := m.sessions.chats[id]; state != nil {
+			state.archived = true
+		}
 	}
 	m.sessions.forgetTabs(gone)
 }

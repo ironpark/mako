@@ -107,4 +107,6 @@ message WorkspaceState {
   map<string, LayoutEntry> layouts = 9;         // "spaceID|context" -> pane tree
   StringReg default_space = 10;                 // where a section nothing places goes
   map<string, LayoutEntry> window_layouts = 11; // name -> window layout document
+  map<string, ElementMeta> archived_projects = 12; // "section\x00root" -> set
+  map<string, ElementMeta> archived_sessions = 13; // sessionID -> set
 }

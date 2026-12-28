@@ -447,4 +447,116 @@ dev.ironpark.mako.v2.LayoutEntry defaultValue);
 
   dev.ironpark.mako.v2.LayoutEntry getWindowLayoutsOrThrow(
       java.lang.String key);
+
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  int getArchivedProjectsCount();
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  boolean containsArchivedProjects(
+      java.lang.String key);
+  /**
+   * Use {@link #getArchivedProjectsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getArchivedProjects();
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getArchivedProjectsMap();
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+
+  /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue);
+  /**
+   * <pre>
+   * "section&#92;x00root" -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_projects = 12 [json_name = "archivedProjects"];</code>
+   */
+
+  dev.ironpark.mako.v2.ElementMeta getArchivedProjectsOrThrow(
+      java.lang.String key);
+
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  int getArchivedSessionsCount();
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  boolean containsArchivedSessions(
+      java.lang.String key);
+  /**
+   * Use {@link #getArchivedSessionsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getArchivedSessions();
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getArchivedSessionsMap();
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+
+  /* nullable */
+dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue);
+  /**
+   * <pre>
+   * sessionID -&gt; set
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; archived_sessions = 13 [json_name = "archivedSessions"];</code>
+   */
+
+  dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrThrow(
+      java.lang.String key);
 }
