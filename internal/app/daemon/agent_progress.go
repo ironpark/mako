@@ -78,8 +78,9 @@ func (d *Daemon) reportAgentProgress(peer *agentPeer, in reportProgressArgs) (re
 	if in.CanClose && in.Done < in.Total {
 		return reportProgressResult{}, errors.New("can_close is for a finished job, with done equal to total")
 	}
-	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now())
-	if err := d.noteAgentWork(s.ID(), in); err != nil {
+	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now(),
+		func(conversation string) { err = d.noteAgentWork(s.ID(), conversation, in) })
+	if err != nil {
 		return reportProgressResult{}, fmt.Errorf("the progress is kept, but not pull_requests and can_close: %w", err)
 	}
 	return reportProgressResult{Done: in.Done, Total: in.Total}, nil

@@ -577,13 +577,13 @@ func TestAFinishedJobsProgressEndsWithTheNextTurn(t *testing.T) {
 	s := &Session{state: protocol.StateRunning}
 	done := func() uint32 { return s.Info().GetJobProgress().GetDone() }
 	s.ReportStatus(protocol.AgentWorking, 10)
-	s.ReportJobProgress(2, 3, 0, time.Now())
+	s.ReportJobProgress(2, 3, 0, time.Now(), nil)
 	s.ReportStatus(protocol.AgentDone, 20)
 	s.ReportStatus(protocol.AgentWorking, 30)
 	if done() != 2 {
 		t.Fatalf("an unfinished job's progress = %d, want 2", done())
 	}
-	s.ReportJobProgress(3, 3, 0, time.Now())
+	s.ReportJobProgress(3, 3, 0, time.Now(), nil)
 	s.ReportStatus(protocol.AgentWorking, 40)
 	s.ReportStatus(protocol.AgentDone, 50)
 	if done() != 3 {
@@ -606,7 +606,7 @@ func TestAJobsEndIsExpected(t *testing.T) {
 	}
 	report := func(after time.Duration, done, total uint32, said, want time.Duration) {
 		t.Helper()
-		s.ReportJobProgress(done, total, said, start.Add(after))
+		s.ReportJobProgress(done, total, said, start.Add(after), nil)
 		if got := time.Duration(s.jobProgress.GetLeftMs()) * time.Millisecond; got.Round(time.Second) != want {
 			t.Errorf("%d/%d after %v: %v left, want %v", done, total, after, got, want)
 		}

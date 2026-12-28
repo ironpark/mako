@@ -42,8 +42,9 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 // noteAgentWork keeps what a report tells of the work of session id's agent.
 // What was settled before says nothing of the work since, so a report leaves
 // only the settled pull requests it names. A report of nothing done begins
-// another job, to which those still open belong only once named again.
-func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
+// another job, to which those still open belong only once named again. One of
+// a conversation that the session is no longer at tells only what is open.
+func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) error {
 	told, err := pullRequestURLs(in.PullRequests)
 	if err != nil {
 		return err
@@ -55,37 +56,25 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	if len(told) == 0 && !in.CanClose && !d.storeSessions().HasRecord(id) {
 		return nil
 	}
-	var tooMany, unread bool // unread is whether one is to be read at once
-	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
-		var prs []sessionstore.PullRequest
-		for _, pr := range m.PullRequests {
-			named := slices.Contains(told, pr.URL)
-			if !named && slices.Contains(dropped, pr.URL) {
-				continue
-			}
-			if !named && protocol.PullRequestSettled(pr.ForgeState) {
-				continue
-			}
-			if named && pr.ForgeState == protocol.PullRequestClosed {
-				pr.ForgeState, unread = "", true // it may be open again
-			}
-			pr.Earlier = !named && (pr.Earlier || in.Done == 0)
-			prs = append(prs, pr)
+	var changed, tooMany, unread bool // unread is whether one is to be read at once
+	err = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		var left bool
+		if rec, ok := tx.Record(id); ok {
+			left = conversation != "" && rec.Conv.ConversationID != "" && rec.Conv.ConversationID != conversation
 		}
-		for _, url := range told {
-			if !slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url }) {
-				prs, unread = append(prs, sessionstore.PullRequest{URL: url}), true
+		var err error
+		_, changed, err = tx.UpdateMeta(id, func(m *sessionstore.Meta) bool {
+			var next sessionstore.Meta
+			if next, unread = toldWork(*m, told, dropped, in); left {
+				next.LeaveWork()
 			}
-		}
-		if tooMany = len(prs) > maxAgentPullRequest; tooMany {
-			return false
-		}
-		stepsLeft := in.Done < in.Total && len(prs) > 0
-		if slices.Equal(prs, m.PullRequests) && m.CanClose == in.CanClose && m.StepsLeft == stepsLeft {
-			return false
-		}
-		m.PullRequests, m.CanClose, m.StepsLeft = prs, in.CanClose, stepsLeft
-		return true
+			if tooMany = len(next.PullRequests) > maxAgentPullRequest; tooMany || next.SameWork(*m) {
+				return false
+			}
+			*m = next
+			return true
+		})
+		return err
 	})
 	switch {
 	case err != nil:
@@ -103,6 +92,30 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		}
 	}
 	return nil
+}
+
+// toldWork is what m has of the agent's work after a report that names the
+// pull requests told and takes back those dropped, and whether one is unread.
+func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs) (_ sessionstore.Meta, unread bool) {
+	var prs []sessionstore.PullRequest
+	for _, pr := range m.PullRequests {
+		named := slices.Contains(told, pr.URL)
+		if !named && (slices.Contains(dropped, pr.URL) || protocol.PullRequestSettled(pr.ForgeState)) {
+			continue
+		}
+		if named && pr.ForgeState == protocol.PullRequestClosed {
+			pr.ForgeState, unread = "", true // it may be open again
+		}
+		pr.Earlier = !named && (pr.Earlier || in.Done == 0)
+		prs = append(prs, pr)
+	}
+	for _, url := range told {
+		if !slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url }) {
+			prs, unread = append(prs, sessionstore.PullRequest{URL: url}), true
+		}
+	}
+	m.PullRequests, m.CanClose, m.StepsLeft = prs, in.CanClose, in.Done < in.Total && len(prs) > 0
+	return m, unread
 }
 
 var errTooManyPullRequests = fmt.Errorf("a session has at most %d pull requests: take back those you do not work on with drop_pull_requests", maxAgentPullRequest)

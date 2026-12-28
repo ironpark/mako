@@ -18,6 +18,11 @@ type PullRequest struct {
 	Earlier bool `json:"earlier,omitempty"`
 }
 
+// SameWork reports whether m and other tell the same of the agent's work.
+func (m Meta) SameWork(other Meta) bool {
+	return slices.Equal(m.PullRequests, other.PullRequests) && m.CanClose == other.CanClose && m.StepsLeft == other.StepsLeft
+}
+
 // BeginWork drops what was settled of the agent's work as it begins a turn,
 // which may never tell of what it does, and reports whether that was anything.
 func (m *Meta) BeginWork() bool {

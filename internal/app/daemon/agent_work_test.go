@@ -213,6 +213,14 @@ func TestSettledWorkIsOfTheLastJobOnly(t *testing.T) {
 			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
 			a.become("merged")
 		}, true},
+		"a report of the conversation before, kept late": {func(a workAgent) {
+			first := a.info().GetConversationId()
+			a.bind("second")
+			if err := a.d.noteAgentWork(a.sess.ID(), first, reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}, CanClose: true}); err != nil {
+				a.t.Fatal(err)
+			}
+			a.become("merged")
+		}, false},
 		"another conversation, done with the pull request too": {func(a workAgent) {
 			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
 			a.bind("second")
@@ -501,7 +509,7 @@ func TestOnlyWhatWasToldIsReadAtOnce(t *testing.T) {
 		for i := range 4 { // over most of the time until the next round
 			time.Sleep(pullRequestsEvery / 5)
 			url := fmt.Sprintf("https://github.com/o/r/pull/%d", 10+i)
-			if err := d.noteAgentWork("s", reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{old, url}}); err != nil {
+			if err := d.noteAgentWork("s", "", reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{old, url}}); err != nil {
 				t.Fatal(err)
 			}
 			seen = append(seen, url)
@@ -613,8 +621,8 @@ func TestTooManyPullRequestsDoNotHoldTheStore(t *testing.T) {
 	refused := make(chan error, 2)
 	if err := a.d.storeSessions().Commit(func(*sessionstore.Tx) error {
 		go func() {
-			refused <- a.d.noteAgentWork(a.sess.ID(), reportProgressArgs{Done: 1, Total: 1, PullRequests: many})
-			refused <- a.d.noteAgentWork(a.sess.ID(), reportProgressArgs{Done: 1, Total: 1, DropPullRequests: many})
+			refused <- a.d.noteAgentWork(a.sess.ID(), "", reportProgressArgs{Done: 1, Total: 1, PullRequests: many})
+			refused <- a.d.noteAgentWork(a.sess.ID(), "", reportProgressArgs{Done: 1, Total: 1, DropPullRequests: many})
 		}()
 		for range cap(refused) {
 			select {
