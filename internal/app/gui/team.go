@@ -22,8 +22,9 @@ import (
 // scrolls when they are more than it holds: the agent's avatar with its
 // program's glyph on it, its name, how full its context is, what it is
 // doing, and whether it waits on the user; its edge breathes while it is
-// at a turn. A capsule opens its thread at the chat's side (peerthread.go);
-// the row's menu adds a team.
+// at a turn. A capsule opens its thread at the chat's side (peerthread.go),
+// and is dragged along the row to another place (teamorder.go); the row's
+// menu adds a team.
 
 // teamOf is the agents session id had mako spawn that still run.
 func teamOf(sessions []*protocol.SessionInfo, id string) []*protocol.SessionInfo {
@@ -46,18 +47,19 @@ func waitsOnUser(s *protocol.SessionInfo) bool {
 func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 	team := ggui.Derived(func(read ggui.Read) []string {
 		var ids []string
-		for _, s := range teamOf(m.sessions.list(), id) {
+		for _, s := range m.teamInOrder(id) {
 			ids = append(ids, s.GetId())
 		}
 		return ids
 	}).WithEqual(slices.Equal[[]string])
+	drag := newCapsuleDrag()
 	return ggui.View(team, func(ids []string) ggui.Widget {
 		if len(ids) == 0 {
 			return widget.EmptyBox()
 		}
 		caps := make([]ggui.Widget, len(ids))
 		for i, kid := range ids {
-			caps[i] = teamCapsule(m, id, kid)
+			caps[i] = teamCapsule(m, id, kid, capsuleKey{drag: drag, id: kid})
 		}
 		head := widget.Row(
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
@@ -66,12 +68,13 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 			sonarButton(m, id, state),
 			teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), surface.Widget(newCapsuleRow(caps, 220, 5))).Gap(6).Stretch()
+		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), surface.Widget(newCapsuleRow(caps, 220, 5, drag, ids, m.arrangeTeam))).Gap(6).Stretch()
 	})
 }
 
-// teamCapsule is session kid of a team, as a capsule that opens it.
-func teamCapsule(m *model, parent, kid string) ggui.Widget {
+// teamCapsule is session kid of a team, as a capsule that opens it, whose
+// button has key.
+func teamCapsule(m *model, parent, kid string, key capsuleKey) ggui.Widget {
 	usage := m.usageState(kid)
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.loadUsage(kid, usage)
@@ -110,7 +113,7 @@ func teamCapsule(m *model, parent, kid string) ggui.Widget {
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius)
 	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
 	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: capsuleRadius}), func(ggui.UI) { m.openThread(parent, kid) }).
-		Ghost().Pad(0).Radius(capsuleRadius).Name(label)
+		Ghost().Pad(0).Radius(capsuleRadius).Name(label).Key(key)
 	return ui.Tooltip(button, T("Open its thread"))
 }
 
@@ -164,14 +167,16 @@ func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // capsuleRow lays capsules in one row, each as wide as the row's share of
 // the width, and no narrower than min: more than the width holds, the row
-// scrolls sideways.
+// scrolls sideways. The user drags them into another order.
 type capsuleRow struct {
 	strip  *capsuleStrip
 	scroll ggui.Widget
 }
 
-func newCapsuleRow(children []ggui.Widget, min, gap float64) *capsuleRow {
-	strip := &capsuleStrip{children: children, gap: gap, min: min}
+// newCapsuleRow is a row of children, those of ids, which calls move with ids
+// as reordered.
+func newCapsuleRow(children []ggui.Widget, min, gap float64, drag *capsuleDrag, ids []string, move func(ids []string)) *capsuleRow {
+	strip := &capsuleStrip{children: children, gap: gap, min: min, drag: drag, ids: ids, move: move}
 	return &capsuleRow{strip: strip, scroll: widget.HugX(widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16))}
 }
 
@@ -190,10 +195,15 @@ type capsuleStrip struct {
 	w        float64
 	min, gap float64
 	h        float64
+
+	drag *capsuleDrag
+	ids  []string
+	move func(ids []string)
+	env  ggui.Env
 }
 
 func (s *capsuleStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s.h = 0
+	s.env, s.h = env, 0
 	for _, child := range s.children {
 		s.h = max(s.h, ggui.MeasureWidget(child, ggui.Constraints{MaxW: s.w, MaxH: c.MaxH}, env).H)
 	}
@@ -202,10 +212,4 @@ func (s *capsuleStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	n := float64(len(s.children))
 	return ggui.Sz(n*s.w+(n-1)*s.gap, s.h)
-}
-
-func (s *capsuleStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	for i, child := range s.children {
-		dst.Paint(child, ggui.Rct(r.Origin.Add(ggui.Pt(float64(i)*(s.w+s.gap), 0)), ggui.Sz(s.w, s.h)))
-	}
 }

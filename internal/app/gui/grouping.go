@@ -289,10 +289,9 @@ func projectsOf(groups []sessionGroup) []sessionGroup {
 	return slices.DeleteFunc(slices.Clone(groups), func(g sessionGroup) bool { return g.None })
 }
 
-// looseFirst is groups with the chats in no project before the projects, as
-// they have no heading to tell them from the project above.
-func looseFirst(groups []sessionGroup) []sessionGroup {
-	slices.SortStableFunc(groups, func(a, b sessionGroup) int { return cmp.Compare(pick(a.None, 0, 1), pick(b.None, 0, 1)) })
+// looseLast is groups with the chats in no project after the projects.
+func looseLast(groups []sessionGroup) []sessionGroup {
+	slices.SortStableFunc(groups, func(a, b sessionGroup) int { return cmp.Compare(pick(a.None, 1, 0), pick(b.None, 1, 0)) })
 	return groups
 }
 

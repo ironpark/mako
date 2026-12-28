@@ -16,7 +16,7 @@ import (
 )
 
 // The new sessions not started yet, listed with the sidebar's agents: under
-// them in one list, and above the first heading in groups, unless they
+// them in one list, and below the last group in groups, unless they
 // are in one of those (launchGroup). The numbers (agentslots.go)
 // count them as listed, so that a tab opened is reached before anything is
 // asked in it. None has a place in the user's order until the user drags it
@@ -107,9 +107,8 @@ func placeRows(agents, launches, order []string) []string {
 }
 
 // groupedRows are the rows of each of l's groups, with the new sessions
-// launches among them. Those in none of the groups are at own, before the
-// first group with a heading of its own, not to look like part of the group
-// above them; own is -1 if there are none.
+// launches among them. Those in none of the groups are at own, after them all;
+// own is -1 if there are none.
 func (m *model) groupedRows(l agentList, launches []string) (rows [][]string, own int) {
 	var order []string
 	if l.sort == agentSortManual {
@@ -128,11 +127,7 @@ func (m *model) groupedRows(l agentList, launches []string) (rows [][]string, ow
 	if len(none) == 0 {
 		return rows, -1
 	}
-	own = slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && !l.loose(g) })
-	if own < 0 {
-		own = len(rows)
-	}
-	return slices.Insert(rows, own, placeRows(nil, none, order)), own
+	return append(rows, placeRows(nil, none, order)), len(rows)
 }
 
 // withLaunchGroups is l with a group, where the project tree lists it, for each

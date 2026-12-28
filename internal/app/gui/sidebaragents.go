@@ -231,7 +231,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // listAgentsOf is listAgents of sessions, folds among them, scoped to scope,
 // beside a project tree with pins at its top.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
-	groups := looseFirst(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
+	groups := looseLast(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
 	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == l.scope.Section }); at >= 0 {
@@ -306,10 +306,11 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 				}
 				return ""
 			}
-			if g := groups[sectionOf[s.GetId()]]; !g.None {
-				return g.Key
+			g := groups[sectionOf[s.GetId()]]
+			if g.None { // one group, by whichever path of the home folder
+				g = groups[slices.IndexFunc(groups, func(o sessionGroup) bool { return o.None })]
 			}
-			return groups[0].Key // looseFirst: one group, by whichever path of the home folder
+			return g.Key
 		case agentGroupMachine:
 			return s.GetNodeId()
 		case agentGroupAgent:
@@ -598,6 +599,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		})
 	}
 	groups := l.groups
+	lined := false // whether the chats in no project are above, under their line
 	for i, groupIDs := range grouped {
 		var g agentGroup
 		own := i == ownAt // the new sessions'
@@ -612,7 +614,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			continue // all folded away, with no heading to stay
 		}
 		switch {
-		case i > 0 && (loose || own && l.by != agentGroupNone && l.groups[i-1].Pinned): // apart from those pinned
+		case i > 0 && (loose || own && l.by != agentGroupNone && !lined): // apart from the group above
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -621,6 +623,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			}
 			group = append(group, heading)
 		}
+		lined = lined || loose
 		name := l.by + ":" + g.Key
 		switch {
 		case g.Pinned:
