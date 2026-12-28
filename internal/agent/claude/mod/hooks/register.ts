@@ -6,11 +6,12 @@ import type { Register } from 'claude-code'
 //    subagents', as it is written (/live).
 // 2. The link: one long poll (/poll) that brings what the daemon has for the
 //    session. Messages of other agents are handed to Claude in order through
-//    $.prompt.submit, each batch acknowledged only once it went in (/messages/
-//    ack). Requests are carried out and replied to (/reply): a side question,
-//    answered by $.model.fork off the conversation, as /btw's is; a control to
-//    set; the slash commands to list. Each poll names the last message and
-//    request taken, so one cut short loses nothing and nothing comes twice.
+//    $.prompt.submit, those that came while one waited its turn as one prompt,
+//    each batch acknowledged only once it went in (/messages/ack). Requests
+//    are carried out and replied to (/reply): a side question, answered by
+//    $.model.fork off the conversation, as /btw's is; a control to set; the
+//    slash commands to list. Each poll names the last message and request
+//    taken, so one cut short loses nothing and nothing comes twice.
 // 3. How the session stands, the permission mode and whether a turn runs,
 //    told as it changes (/state) and again with every poll.
 // 4. The status bar's count of subagents, and the /mako command.
@@ -27,6 +28,10 @@ const POLL_WAIT_SECONDS = 20
 
 // Retry backoff after a transient transport error.
 const POLL_ERROR_MS = 2000
+
+// The most text handed over as one prompt, past its first message: the daemon's
+// deliveryBatch.
+const DELIVERY_BATCH = 64 << 10
 
 // Between one poll and the next.
 const POLL_GAP_MS = 50
@@ -253,6 +258,15 @@ async function setHandedOver($: any, id: number) {
   }
 }
 
+// nextDelivery is how many of the queue, from its head, go in as one prompt. A
+// submit waits until the running turn is over, and each is a turn of its own:
+// what came meanwhile, handed over one by one, would be answered one by one.
+function nextDelivery(): number {
+  let size = 0
+  const past = deliverQueue.findIndex((d, i) => (size += d.text.length) > DELIVERY_BATCH && i > 0)
+  return past < 0 ? deliverQueue.length : past
+}
+
 async function drainDeliveries($: any, creds: Creds) {
   if (delivering || waitingForTurnComplete) {
     return
@@ -260,43 +274,42 @@ async function drainDeliveries($: any, creds: Creds) {
   delivering = true
   try {
     while (!waitingForTurnComplete && deliverQueue.length > 0) {
-      const head = deliverQueue[0]
-      if (!head) {
-        break
-      }
-      if (head.summary && !head.toasted) {
-        head.toasted = true
+      const batch = deliverQueue.slice(0, nextDelivery())
+      const lastId = batch[batch.length - 1]!.lastId
+      const untold = batch.filter(d => d.summary && !d.toasted)
+      if (untold.length > 0) {
+        batch.forEach(d => (d.toasted = true))
         try {
-          $.ui.toast(head.summary)
+          $.ui.toast(untold.length === 1 ? untold[0]!.summary : `${untold[0]!.summary}, and more`)
         } catch {
           // Non-interactive surface or unavailable toast.
         }
       }
       const before = await handedOver($)
-      await setHandedOver($, head.lastId)
+      await setHandedOver($, lastId)
       let reason = ''
       try {
-        const result = await $.prompt.submit({ text: head.text })
+        const result = await $.prompt.submit({ text: batch.map(d => d.text).join('\n\n') })
         reason = result?.drop ?? ''
       } catch (err: any) {
         reason = String(err?.message ?? err ?? '')
       }
       if (!reason) {
-        deliverQueue.shift()
+        deliverQueue.splice(0, batch.length)
         // One the daemon does not hear of stays unacknowledged there, and is
         // acknowledged with the next.
-        await post($, creds, '/messages/ack', { ack_through: head.lastId })
+        await post($, creds, '/messages/ack', { ack_through: lastId })
         continue
       }
       await setHandedOver($, before)
       if (isRetryableSubmitReason(reason)) {
-        // Keep head at the front so later batches stay strictly behind it
+        // Keep the batch at the front so later batches stay strictly behind it
         // and cannot ack past an undelivered message.
         waitingForTurnComplete = true
         break
       }
       // Permanent refusal (e.g. --max-turns): drop from local queue without acking.
-      deliverQueue.shift()
+      deliverQueue.splice(0, batch.length)
     }
   } finally {
     delivering = false

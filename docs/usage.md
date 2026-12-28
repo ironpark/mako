@@ -499,7 +499,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
   list shows All; with the agents grouped, it is below the last group,
-  under a line, after the chats in no project. Grouped by
+  under a line, after the chats in no project. The list scrolls to one as it
+  opens. Grouped by
   project, a new session for the one project whose group has all the agents
   listed goes under them, in that group. It moves as they do: drag it
   among them, where the session started from it then stays, into a pane, or onto a project to start it
@@ -604,6 +605,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   scope badges, tags, and domain argument completion); Tab completes it, and
   Enter executes it on `makod` with live progress streaming. `//meta` and a
   description has the agent author one for you; `//plugin` builds a Plugin API v2 plugin.
+  A new session's first prompt calls them too: the session starts with what
+  the meta prompt makes. Changing the new session while one runs stops it.
 
 ## The Android app
 
@@ -683,6 +686,17 @@ something there.
 
 - The first message starts the session. Claude Code may first ask, in the
   session's terminal, whether to trust the folder or upload the repository.
+- **Permission mode**, under **claude cloud** in **Settings → Agents →
+  claude**, is the mode every new cloud session starts in, also one that
+  another agent spawns: Auto, Accept edits or Plan. Without one, Claude Code
+  chooses, and the session may stop to ask for approvals that show only on
+  its page. In the configuration it is
+  `{ "agents": { "claude-cloud": { "permission": "auto" } } }`, with `auto`,
+  `acceptEdits` or `plan`; a profile may have its own. Cloud sessions can't
+  bypass permissions, so `yolo` counts as none chosen. The mode is given once,
+  as the session is created: reopening it changes nothing, and you change the
+  mode of a running session on its page. If Claude Code refuses the mode, or
+  the session starts in another, the chat says so.
 - What you type after that, and what other agents send with `send_message`,
   goes to the same session. `/open` opens its page.
 - Replies come a few seconds after Claude writes them, a message at a time.
@@ -1512,7 +1526,9 @@ Allowed front matter fields are `description`, `agents`, `tags`, `mode`, and
     directly.
 
 Built-in variables available in every meta prompt: `agent`, `profile`, `model`,
-`project`, `branch`, `repo`, and `date`.
+`project`, `branch`, `repo`, and `date`. In a new session's first prompt,
+`project` is the folder picked, and `branch` its branch; with a new worktree,
+`branch` is the one typed for it, or empty when Mako names it.
 
 #### Markup, control flow, and composition
 
@@ -1602,7 +1618,9 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 - `await mako.agents(agentOrOpts?)` — lists configured agents, profiles
   (`allowMetaPrompt`), models, and effort levels (`{ nodeId, agents }`).
 - `await mako.spawn(optsOrPrompt)` — spawns a Mako sub-agent session and returns
-  `{ sessionId, agent, profile, name, project }`.
+  `{ sessionId, agent, profile, name, project }`. In a new session's first
+  prompt only `mode: workflow` can: there is no session yet for the agents of
+  a prompt to report to.
 - `await mako.ask(optsOrPrompt)` — runs a one-off non-interactive prompt
   (`{ agent, profile, target, model, effort, yolo, project, prompt, format, schema }`).
   Set `format: "json"` or `schema` for structured JSON output.

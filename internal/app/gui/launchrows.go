@@ -83,7 +83,7 @@ func (m *model) launchContext(spaceID, id string) (context string, ok bool) {
 // placeRows are the rows agents with those of launches among them: each after
 // the nearest row before it in order that is listed, and those order lacks
 // last.
-func placeRows(agents, launches, order []string) []string {
+func placeRows[T comparable](agents, launches, order []T) []T {
 	rows := slices.Clone(agents)
 	for i, id := range order {
 		if !slices.Contains(launches, id) {
@@ -247,6 +247,25 @@ func (m *model) listedRows(l agentList, launches []string) []string {
 	return slices.Concat(rows...)
 }
 
+// arrangeLaunches keeps launches, new sessions listed in none of the agents'
+// groups, in that order, beside rows, those listed in them. The places the
+// user gave some of them among the agents stay, for them to share; one with
+// none goes right before the next that has, else last.
+func (m *model) arrangeLaunches(rows, launches []string) {
+	saved := signal.Peek(m.sessions.RowOrder)
+	placed := slices.DeleteFunc(slices.Clone(launches), func(id string) bool { return !slices.Contains(saved, id) })
+	rows = mergeOrder(placeRows(rows, placed, saved), placed)
+	next := len(rows)
+	for _, id := range slices.Backward(launches) {
+		if slices.Contains(placed, id) {
+			next = slices.Index(rows, id)
+		} else {
+			rows = slices.Insert(rows, next, id)
+		}
+	}
+	m.arrangeAgents(rows)
+}
+
 // keepRowOrder keeps order, without the new sessions gone since, for as long
 // as it has one.
 func (m *model) keepRowOrder(order []string) {
@@ -309,6 +328,39 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 		m.toastIn(m.moveWindow(id), ui.Toast(movedTitle(groupName(g), g.None), ""))
 	}
 	return true
+}
+
+// launchReveal scrolls the list to a new session's row as it is opened.
+type launchReveal struct {
+	foot float64 // what covers the foot of the list
+	list *widget.ScrollController
+}
+
+// row is w, the row of the new session l, nil once closed, shown if on. Only the list
+// scrolls: a Canvas.RequestReveal is taken by the project tree above it too, if
+// that is long enough to reach as far down as the row.
+func (v *launchReveal) row(w ggui.Widget, l *launchState, on bool) ggui.Widget {
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		return ggui.MeasureWidget(w, c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.Paint(w, r)
+		if !on || l == nil || l.revealed {
+			return
+		}
+		view, ok := dst.ClipBounds()
+		if !ok || view.Size.H < r.Size.H+v.foot {
+			return // no room to show it in yet
+		}
+		l.revealed = true
+		above := r.Origin.Y - view.Origin.Y
+		below := r.Origin.Y + r.Size.H + v.foot - (view.Origin.Y + view.Size.H)
+		switch {
+		case above < 0:
+			v.list.JumpTo(v.list.Offset() + above)
+		case below > 0:
+			v.list.JumpTo(v.list.Offset() + below)
+		}
+	})
 }
 
 // launchRow is a new session's tab as agentRow has an agent: what it is, the

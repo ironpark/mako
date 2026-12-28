@@ -11,6 +11,8 @@ package dev.ironpark.mako.v2;
  * reader hangs up: a ChatLive at once, then whenever its log grows, and as
  * its agent's reply streams, what has streamed of it and is not yet in the
  * log (RevisionLiveChat).
+ * An Error ends it as the session closes, sleeps or changes its agent; a
+ * reader still there asks again.
  * </pre>
  *
  * Protobuf type {@code mako.v2.WatchChat}
@@ -276,6 +278,8 @@ public  final class WatchChat extends
    * reader hangs up: a ChatLive at once, then whenever its log grows, and as
    * its agent's reply streams, what has streamed of it and is not yet in the
    * log (RevisionLiveChat).
+   * An Error ends it as the session closes, sleeps or changes its agent; a
+   * reader still there asks again.
    * </pre>
    *
    * Protobuf type {@code mako.v2.WatchChat}

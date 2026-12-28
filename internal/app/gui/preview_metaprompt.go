@@ -51,7 +51,7 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 	}
 	asks := func() bool { return signal.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolMetaPrompt }
 	draft := func(text string) previewStep {
-		return do(func() { m.setComposerDraft(id, text); m.readMetaPrompts(id, m.chatState(id), true) })
+		return do(func() { m.setComposerDraft(id, text); m.readMetaPrompts(m.chatMetaPrompts(id, m.chatState(id)), true) })
 	}
 	saved := func() bool {
 		dir, _ := config.MetaPromptsDir()

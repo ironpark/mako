@@ -183,6 +183,7 @@ func (l agentList) withFolded(rows []string) []string {
 			} else {
 				rows = slices.Insert(rows, at, id)
 				at++
+				end++
 			}
 			end = max(end, at)
 		}
@@ -217,8 +218,12 @@ func inTeams(heads []string, teams [][]string) []string {
 	return ids
 }
 
-// foldTeam folds the team of session lead in the sidebar, or opens it.
+// foldTeam folds the team of session lead in the sidebar, or opens it. The
+// lead's node is noted at once, for a lead gone before the next poll.
 func (m *model) foldTeam(lead string, fold bool) {
+	if s, listed := sessionIn(m.sessions.peekList(), lead); listed && fold {
+		m.sessions.foldedLeads[lead] = foldedLead{node: s.GetNodeId()}
+	}
 	signal.Update(m.sessions.FoldedTeams, func(folded map[string]bool) map[string]bool {
 		next := maps.Clone(folded)
 		if next == nil {

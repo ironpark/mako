@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"maps"
@@ -65,7 +66,7 @@ type newSession struct {
 // node keeps those attached, by their whole paths, as a new worktree has
 // none of the folder's uncommitted files.
 func (f newSession) firstPrompt(files outgoing) string {
-	return strings.TrimSpace(files.message(f.Prompt, files.files, ""))
+	return strings.TrimSpace(files.message(cmp.Or(files.prompt, f.Prompt), files.files, ""))
 }
 
 // model is the GUI's state. Signals are touched on the UI goroutine only;
@@ -714,11 +715,40 @@ func (m *model) submitLaunch(id string) {
 		return
 	}
 	f := signal.Peek(l.Form)
+	if isShellTarget(f.Agent) {
+		m.startLaunch(id, l, f, f.Prompt)
+		return
+	}
+	signal.Set(l.Err, "")
+	// A prompt that calls a meta prompt starts the session with what it
+	// makes; f keeps the call, should the session not start.
+	f.Attached, f.RaceTargets = slices.Clone(f.Attached), slices.Clone(f.RaceTargets)
+	l.submitted = f
+	m.expandDraft(m.submittedMetaPrompts(id, l, f), f.Prompt, func(prompt string) {
+		m.startLaunch(id, l, f, prompt)
+	})
+}
+
+// startLaunch starts the session f, of new session's tab id, describes, with
+// prompt, what f's makes, once the files it goes with are on its node.
+func (m *model) startLaunch(id string, l *launchState, f newSession, prompt string) {
+	tooLong := func(firstArg, most int, why string) bool {
+		if len("--cloud=")+firstArg <= most {
+			return false
+		}
+		signal.Set(l.Starting, false)
+		signal.Set(l.Err, why)
+		return true
+	}
 	start := func(files outgoing) {
+		files.prompt = prompt
+		if isCloudTarget(f.Agent) && len(files.files) == 0 &&
+			tooLong(len(f.firstPrompt(files)), cloudFirstArgMax, T("The first message is too long for a cloud session.")) {
+			return
+		}
 		if isCloudTarget(f.Agent) && len(files.files) > 0 {
-			if len("--cloud=")+len(strings.TrimSpace(f.Prompt)) > cloudFirstArgMax-(2<<10) {
-				signal.Set(l.Starting, false)
-				signal.Set(l.Err, T("The first message with its attached text is too long for a cloud session."))
+			withFiles := T("The first message with its attached text is too long for a cloud session.")
+			if tooLong(len(strings.TrimSpace(prompt)), cloudFirstArgMax-(2<<10), withFiles) {
 				return
 			}
 			signal.Set(l.Err, "")
@@ -732,9 +762,7 @@ func (m *model) submitLaunch(id string) {
 					signal.Set(l.Err, Tf("Could not attach the files: %s", nodeErr(err)))
 					return
 				}
-				if len("--cloud=")+len(f.firstPrompt(files)) > cloudFirstArgMax {
-					signal.Set(l.Starting, false)
-					signal.Set(l.Err, T("The first message with its attached text is too long for a cloud session."))
+				if tooLong(len(f.firstPrompt(files)), cloudFirstArgMax, withFiles) {
 					return
 				}
 				m.startSession(id, f, files)

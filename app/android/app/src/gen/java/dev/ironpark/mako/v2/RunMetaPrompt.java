@@ -424,6 +424,50 @@ java.lang.String defaultValue) {
     dryRun_ = false;
   }
 
+  public static final int FIRST_PROMPT_FIELD_NUMBER = 9;
+  private boolean firstPrompt_;
+  /**
+   * <pre>
+   * first_prompt says the output will be a new session's first prompt. The
+   * session has not started, so agents a prompt spawned would report to none:
+   * mako.spawn is refused, but in a workflow (revision 106).
+   * </pre>
+   *
+   * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+   * @return The firstPrompt.
+   */
+  @java.lang.Override
+  public boolean getFirstPrompt() {
+    return firstPrompt_;
+  }
+  /**
+   * <pre>
+   * first_prompt says the output will be a new session's first prompt. The
+   * session has not started, so agents a prompt spawned would report to none:
+   * mako.spawn is refused, but in a workflow (revision 106).
+   * </pre>
+   *
+   * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+   * @param value The firstPrompt to set.
+   */
+  private void setFirstPrompt(boolean value) {
+    
+    firstPrompt_ = value;
+  }
+  /**
+   * <pre>
+   * first_prompt says the output will be a new session's first prompt. The
+   * session has not started, so agents a prompt spawned would report to none:
+   * mako.spawn is refused, but in a workflow (revision 106).
+   * </pre>
+   *
+   * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+   */
+  private void clearFirstPrompt() {
+
+    firstPrompt_ = false;
+  }
+
   public static dev.ironpark.mako.v2.RunMetaPrompt parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -939,6 +983,52 @@ java.lang.String defaultValue) {
       return this;
     }
 
+    /**
+     * <pre>
+     * first_prompt says the output will be a new session's first prompt. The
+     * session has not started, so agents a prompt spawned would report to none:
+     * mako.spawn is refused, but in a workflow (revision 106).
+     * </pre>
+     *
+     * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+     * @return The firstPrompt.
+     */
+    @java.lang.Override
+    public boolean getFirstPrompt() {
+      return instance.getFirstPrompt();
+    }
+    /**
+     * <pre>
+     * first_prompt says the output will be a new session's first prompt. The
+     * session has not started, so agents a prompt spawned would report to none:
+     * mako.spawn is refused, but in a workflow (revision 106).
+     * </pre>
+     *
+     * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+     * @param value The firstPrompt to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFirstPrompt(boolean value) {
+      copyOnWrite();
+      instance.setFirstPrompt(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * first_prompt says the output will be a new session's first prompt. The
+     * session has not started, so agents a prompt spawned would report to none:
+     * mako.spawn is refused, but in a workflow (revision 106).
+     * </pre>
+     *
+     * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearFirstPrompt() {
+      copyOnWrite();
+      instance.clearFirstPrompt();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.RunMetaPrompt)
   }
   @java.lang.Override
@@ -964,10 +1054,11 @@ java.lang.String defaultValue) {
             "builtins_",
             BuiltinsDefaultEntryHolder.defaultEntry,
             "dryRun_",
+            "firstPrompt_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0001\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\n\u0006\u0208\u00072\b\u0007";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0001\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\n\u0006\u0208\u00072\b\u0007\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

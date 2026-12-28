@@ -15,12 +15,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -34,8 +36,11 @@ const (
 )
 
 var (
-	errMetaPromptPeer      = errors.New("meta prompt operations are only allowed from local clients or mutually trusted peers")
-	errMetaPromptDirectSSH = errors.New("direct SSH hosts do not run a Mako daemon for meta prompts")
+	errMetaPromptPeer = errors.New("meta prompt operations are only allowed from local clients or mutually trusted peers")
+	// errMetaPromptDirectSSH has a code, for a caller to know the host has no
+	// meta prompts; one not connected may have some.
+	errMetaPromptDirectSSH error = &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "direct SSH hosts do not run a Mako daemon for meta prompts"}
+	errMetaPromptSSHDown         = errors.New("the SSH host is not connected")
 )
 
 type untrustedMetaPromptError struct {
@@ -462,24 +467,32 @@ func populateMetaPromptInfoFields(info *protocol.MetaPromptInfo, mp *metaprompt.
 	}
 }
 
-func (d *Daemon) scanProjectMetaPrompts(repoRoot string) []*resolvedMetaPrompt {
-	if repoRoot == "" {
+// unlessAbsent is err of reading a folder, nil when there is none there.
+func unlessAbsent(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil
+	}
+	return err
+}
+
+func (d *Daemon) scanProjectMetaPrompts(repoRoot string) ([]*resolvedMetaPrompt, error) {
+	if repoRoot == "" {
+		return nil, nil
 	}
 	rootFS, err := os.OpenRoot(repoRoot)
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	defer rootFS.Close()
 
 	dirFile, err := rootFS.Open(filepath.FromSlash(projectMetaPrompts))
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	entries, err := dirFile.ReadDir(-1)
 	_ = dirFile.Close()
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -515,17 +528,17 @@ func (d *Daemon) scanProjectMetaPrompts(repoRoot string) []*resolvedMetaPrompt {
 		}
 		out = append(out, res)
 	}
-	return out
+	return out, nil
 }
 
-func (d *Daemon) scanUserMetaPrompts() []*resolvedMetaPrompt {
+func (d *Daemon) scanUserMetaPrompts() ([]*resolvedMetaPrompt, error) {
 	dir := d.metaPromptsDir()
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -558,7 +571,7 @@ func (d *Daemon) scanUserMetaPrompts() []*resolvedMetaPrompt {
 		}
 		out = append(out, res)
 	}
-	return out
+	return out, nil
 }
 
 func scopePriority(s string) int {
@@ -574,10 +587,10 @@ func scopePriority(s string) int {
 
 func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.MetaPrompts, error) {
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), nil)
-	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
-
-	projList := d.scanProjectMetaPrompts(repoRoot)
-	userList := d.scanUserMetaPrompts()
+	repoRoot, rootErr := d.resolveMetaPromptRepoRoot(projectDir)
+	projList, projErr := d.scanProjectMetaPrompts(repoRoot)
+	userList, userErr := d.scanUserMetaPrompts()
+	readErr := cmp.Or(unlessAbsent(rootErr), projErr, userErr)
 	builtinMPs := metaprompt.BuiltinMetaPrompts()
 	builtinList := make([]*resolvedMetaPrompt, 0, len(builtinMPs))
 	for _, b := range builtinMPs {
@@ -621,7 +634,11 @@ func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.
 		)
 	})
 
-	return &protocol.MetaPrompts{Items: items}, nil
+	res := &protocol.MetaPrompts{Items: items}
+	if readErr != nil {
+		res.ReadError = readErr.Error()
+	}
+	return res, nil
 }
 
 type validatedMetaPromptWrite struct {
@@ -952,6 +969,19 @@ func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protoco
 
 // --- RPC Handlers ---
 
+// denyMetaPromptDirectSSH refuses a meta prompt request to an SSH host that no
+// makod is reached on.
+func (d *Daemon) denyMetaPromptDirectSSH(nodeID string) error {
+	switch {
+	case !d.isDirectSSH(nodeID):
+		return nil
+	case d.ssh.mode(strings.TrimSpace(nodeID)) == sshremote.FeatureSSHDirect:
+		return errMetaPromptDirectSSH
+	default:
+		return errMetaPromptSSHDown
+	}
+}
+
 func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stream *transport.Stream, env *protocol.Envelope,
 	fromPeer bool, replyType protocol.Type, work func(context.Context, Req) (Reply, error)) error {
 	if !d.peerAllowed(ctx, fromPeer) {
@@ -964,8 +994,8 @@ func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
-	if d.isDirectSSH(req.GetNodeId()) {
-		return errMetaPromptDirectSSH
+	if err := d.denyMetaPromptDirectSSH(req.GetNodeId()); err != nil {
+		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
@@ -1016,8 +1046,8 @@ func (d *Daemon) handleRunMetaPrompt(ctx context.Context, stream *transport.Stre
 	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), strings.TrimSpace(req.GetSessionId())); err != nil {
 		return err
 	}
-	if d.isDirectSSH(req.GetNodeId()) {
-		return errMetaPromptDirectSSH
+	if err := d.denyMetaPromptDirectSSH(req.GetNodeId()); err != nil {
+		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
@@ -1100,7 +1130,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	}
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), req.GetBuiltins())
-	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
+	repoRoot, rootErr := d.resolveMetaPromptRepoRoot(projectDir)
 
 	var (
 		mp    *metaprompt.MetaPrompt
@@ -1120,6 +1150,12 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 		mp = parsed
 		scope = metaprompt.ScopeUser
 	} else {
+		// The project's own may be in the folder that could not be read, and
+		// another of its name is not what was called.
+		if err := unlessAbsent(rootErr); err != nil {
+			stop()
+			return err
+		}
 		name := strings.TrimSpace(req.GetName())
 		resolved, err := d.resolveMetaPrompt(repoRoot, name)
 		if err != nil {
@@ -1139,6 +1175,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	}
 
 	host := d.newMetaPromptHost(req, projectDir, repoRoot, stream, envID)
+	host.mode = mp.Mode
 	var (
 		activeHost metaprompt.Host = host
 		dry        *metaprompt.DryRunHost

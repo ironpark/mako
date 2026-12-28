@@ -316,8 +316,11 @@ func (m *model) syncScopeToTab(id string, force bool) {
 	if !ok {
 		return
 	}
-	k = m.shownScope(spaceID, k)
-	if cur := signal.Peek(m.chrome.scopes)[spaceID]; cur.holds(k) {
+	cur := signal.Peek(m.chrome.scopes)[spaceID]
+	if !cur.holds(k) { // else it stays, though the chats that show it may not be known
+		k = m.shownScope(spaceID, k)
+	}
+	if cur.holds(k) {
 		k = cur
 	}
 	m.chrome.markScopeSynced(syncKey, sidebarScope{Space: spaceID, scopeKey: k})

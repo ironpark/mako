@@ -1750,7 +1750,11 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if !ok {
 		return
 	}
-	if k = m.shownScope(sw.spaceID, k); !signal.Peek(sw.scope).holds(k) {
+	cur := signal.Peek(sw.scope)
+	if cur.holds(k) {
+		return
+	}
+	if k = m.shownScope(sw.spaceID, k); !cur.holds(k) {
 		m.noteSpaceWindowScope(sw, k)
 	}
 }
@@ -2069,7 +2073,8 @@ func (m *model) spaceWindowAgents(st sidebarState, sw *spaceWindowState, i int) 
 
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
 	drags := agentDrags{}
-	reveal := &rowReveal{}
+	scroll := &widget.ScrollController{}
+	reveal, opened := &rowReveal{}, &launchReveal{list: scroll}
 	return ggui.Reactive(func() ggui.Widget {
 		m.sessions.unread()
 		set := m.spaces()
@@ -2162,9 +2167,10 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			return row
 		}, func(id string, rowKey agentRowKey) ggui.Widget {
-			return launchRow(m, id, rowKey, id == activeTab, keys[id], v.Compact, 1, func(id string) { m.spaceWindowSelectSession(sw, id) })
+			on := id == activeTab
+			return opened.row(launchRow(m, id, rowKey, on, keys[id], v.Compact, 1, func(id string) { m.spaceWindowSelectSession(sw, id) }), m.sessions.peekLaunch(id), on)
 		})
-		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8))
+		list := skin.Scroll(widget.Padding(reveal.rows(rows), 0, 8, 12, 8)).Controller(scroll)
 		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})
 }

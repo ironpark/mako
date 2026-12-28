@@ -29,6 +29,7 @@ public  final class SSHHostSpec extends
     defaultDir_ = "";
     mode_ = "";
     remoteBinary_ = "";
+    extraArgs_ = emptyProtobufList();
   }
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
@@ -477,6 +478,153 @@ public  final class SSHHostSpec extends
     checkByteStringIsUtf8(value);
     remoteBinary_ = value.toStringUtf8();
 
+  }
+
+  public static final int EXTRA_ARGS_FIELD_NUMBER = 11;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> extraArgs_;
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @return A list containing the extraArgs.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getExtraArgsList() {
+    return extraArgs_;
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @return The count of extraArgs.
+   */
+  @java.lang.Override
+  public int getExtraArgsCount() {
+    return extraArgs_.size();
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param index The index of the element to return.
+   * @return The extraArgs at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getExtraArgs(int index) {
+    return extraArgs_.get(index);
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the extraArgs at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getExtraArgsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        extraArgs_.get(index));
+  }
+  private void ensureExtraArgsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        extraArgs_;  if (!tmp.isModifiable()) {
+      extraArgs_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param index The index to set the value at.
+   * @param value The extraArgs to set.
+   */
+  private void setExtraArgs(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureExtraArgsIsMutable();
+    extraArgs_.set(index, value);
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param value The extraArgs to add.
+   */
+  private void addExtraArgs(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureExtraArgsIsMutable();
+    extraArgs_.add(value);
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param values The extraArgs to add.
+   */
+  private void addAllExtraArgs(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureExtraArgsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, extraArgs_);
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   */
+  private void clearExtraArgs() {
+    extraArgs_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param value The bytes of the extraArgs to add.
+   */
+  private void addExtraArgsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureExtraArgsIsMutable();
+    extraArgs_.add(value.toStringUtf8());
   }
 
   public static dev.ironpark.mako.v2.SSHHostSpec parseFrom(
@@ -1050,6 +1198,152 @@ public  final class SSHHostSpec extends
       return this;
     }
 
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @return A list containing the extraArgs.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getExtraArgsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getExtraArgsList());
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @return The count of extraArgs.
+     */
+    @java.lang.Override
+    public int getExtraArgsCount() {
+      return instance.getExtraArgsCount();
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param index The index of the element to return.
+     * @return The extraArgs at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getExtraArgs(int index) {
+      return instance.getExtraArgs(index);
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the extraArgs at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getExtraArgsBytes(int index) {
+      return instance.getExtraArgsBytes(index);
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param index The index to set the value at.
+     * @param value The extraArgs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExtraArgs(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setExtraArgs(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param value The extraArgs to add.
+     * @return This builder for chaining.
+     */
+    public Builder addExtraArgs(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addExtraArgs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param values The extraArgs to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllExtraArgs(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllExtraArgs(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearExtraArgs() {
+      copyOnWrite();
+      instance.clearExtraArgs();
+      return this;
+    }
+    /**
+     * <pre>
+     * extra_args are flags for ssh, used as given (revision 102). As with
+     * -o ProxyCommand, they may run a command on the daemon's machine, which
+     * whoever reaches its own socket can do anyway.
+     * </pre>
+     *
+     * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+     * @param value The bytes of the extraArgs to add.
+     * @return This builder for chaining.
+     */
+    public Builder addExtraArgsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addExtraArgsBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SSHHostSpec)
   }
   @java.lang.Override
@@ -1076,10 +1370,12 @@ public  final class SSHHostSpec extends
             "defaultDir_",
             "mode_",
             "remoteBinary_",
+            "extraArgs_",
           };
           java.lang.String info =
-              "\u0000\n\u0000\u0000\u0001\n\n\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0004\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0208\n\u0208";
+              "\u0000\u000b\u0000\u0000\u0001\u000b\u000b\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0004\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0208\n\u0208" +
+              "\u000b\u021a";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

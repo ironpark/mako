@@ -133,7 +133,7 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 		return nil
 	}
 	if _, ok := spec.ParseDraft(draft); ok {
-		return m.metaPromptItems(id, state, draft)
+		return m.metaPromptItems(m.chatMetaPrompts(id, state), draft)
 	}
 	if q := signal.Get(state.menu.files.query); q.input != nil && q.text == state.menu.files.refs.display(draft) {
 		return state.menu.files.items(state, q)
@@ -327,25 +327,32 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 		}
 		return false
 	}
-	if stepPick(state.menu.pick, len(items), ev.Key) {
-		state.menu.navigated = true
+	return pressMenu(items, state.menu.pick, &state.menu.navigated, state.menu.closed, state.draft, ev)
+}
+
+// pressMenu is ev, a plain key, pressed while a menu lists items for draft:
+// pick is the one chosen, navigated whether ↑ or ↓ chose it, and closed the
+// draft Escape closed the menu over. It reports whether it took the key.
+func pressMenu(items []menuItem, pick *ggui.StateValue[int], navigated *bool, closed, draft ggui.Binding[string], ev ggui.KeyEvent) bool {
+	if stepPick(pick, len(items), ev.Key) {
+		*navigated = true
 		return true
 	}
-	pick := min(signal.Peek(state.menu.pick), len(items)-1)
+	item := items[min(signal.Peek(pick), len(items)-1)]
 	switch ev.Key {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
-		if items[pick].passEnter && !state.menu.navigated {
+		if item.passEnter && !*navigated {
 			return false
 		}
-		items[pick].take()
+		item.take()
 	case ggui.KeyTab:
-		if complete := items[pick].complete; complete != "" {
-			m.setComposerDraft(id, complete)
+		if item.complete != "" {
+			signal.Set(draft, item.complete)
 		} else {
-			items[pick].take()
+			item.take()
 		}
 	case ggui.KeyEscape:
-		signal.Set(state.menu.closed, signal.Peek(state.draft))
+		signal.Set(closed, signal.Peek(draft))
 	default:
 		return false
 	}
@@ -411,11 +418,10 @@ func (m *model) takeCommand(id string, c *protocol.Command) {
 func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 	// A draft that begins with two slashes reads the meta prompts, one with a
 	// slash the commands, and a new query chooses its first match again.
+	prompts := m.chatMetaPrompts(id, state)
+	m.followMetaPrompts(prompts)
 	signal.Watch(state.draft, func(draft string) {
-		if _, ok := spec.ParseDraft(draft); ok {
-			m.readMetaPrompts(id, state, false)
-			m.primeMetaPromptCompletions(id, state, draft)
-		} else if _, ok := commandQuery(draft); ok {
+		if _, ok := commandQuery(draft); ok && !strings.HasPrefix(draft, "//") {
 			m.readCommands(id, state, false)
 		}
 		if signal.Peek(state.menu.closed) != draft {
@@ -423,11 +429,6 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		}
 		signal.Set(state.menu.pick, 0)
 		state.menu.navigated = false
-	})
-	signal.Watch(state.metaPrompts.entries, func(_ []metaPromptEntry) {
-		if draft := signal.Peek(state.draft); strings.HasPrefix(draft, "//") {
-			m.primeMetaPromptCompletions(id, state, draft)
-		}
 	})
 	refresh := ggui.Derived(func(read ggui.Read) bool {
 		s, _ := sessionIn(m.sessions.list(), id)
@@ -446,24 +447,29 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		if signal.Get(state.menu.files.query).input != nil {
 			return ggui.Empty()
 		}
-		var content ggui.Widget
-		if items := m.menuItems(id, state); len(items) > 0 {
-			pick := min(signal.Get(state.menu.pick), len(items)-1)
-			rows := make([]ggui.Widget, len(items))
-			for i, it := range items {
-				rows[i] = menuRow(it, i == pick)
-			}
-			rowsCol := widget.Column(rows...).Gap(2).Stretch()
-			if hint := m.metaPromptHint(id, state); hint != nil {
-				content = widget.Column(hint, hline(), rowsCol).Gap(4).Stretch()
-			} else {
-				content = rowsCol
-			}
-		} else if content = m.metaPromptHint(id, state); content == nil {
-			return widget.EmptyBox()
-		}
-		return widget.Box(menuPanel(content)).Pad(0, 0, 6, 0)
+		return menuList(m.menuItems(id, state), state.menu.pick, m.metaPromptHint(prompts))
 	})
+}
+
+// menuList shows items over a composer, the one pick chooses marked, under
+// hint; nothing without either. Reactive.
+func menuList(items []menuItem, pick ggui.Readable[int], hint ggui.Widget) ggui.Widget {
+	content := hint
+	if len(items) > 0 {
+		at := min(signal.Get(pick), len(items)-1)
+		rows := make([]ggui.Widget, len(items))
+		for i, it := range items {
+			rows[i] = menuRow(it, i == at)
+		}
+		content = widget.Column(rows...).Gap(2).Stretch()
+		if hint != nil {
+			content = widget.Column(hint, hline(), content).Gap(4).Stretch()
+		}
+	}
+	if content == nil {
+		return widget.EmptyBox()
+	}
+	return widget.Box(menuPanel(content)).Pad(0, 0, 6, 0)
 }
 
 func menuBadgeWidget(b menuBadge) ggui.Widget {

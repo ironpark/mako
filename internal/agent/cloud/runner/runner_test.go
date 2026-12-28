@@ -21,7 +21,8 @@ func TestCreatedID(t *testing.T) {
 		"Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01Ab?from=cli&m=0\r\nResume with: claude --teleport session_01Ab":                  "session_01Ab",
 		"Created\x1b[1Ccloud\x1b[1Csession: x\r\n\x1b[2mResume with: claude --teleport cse_9z-a_1\x1b[0m":                                                         "cse_9z-a_1",
 		"Created cloud session: See https://claude.ai/code/session_OLD\r\nView: https://claude.ai/code/session_NEW\r\nResume with: claude --teleport session_NEW": "session_NEW",
-		"Error: see https://claude.ai/code/session_old": "",
+		"Created cloud session: See https://claude.ai/code/session_OLD\r\n":                                                                                       "",
+		"Error: see https://claude.ai/code/session_old":                                                                                                           "",
 		"": "",
 	} {
 		if got := createdID([]byte(out)); got != want {
@@ -76,7 +77,14 @@ case "$1 $2" in
   printf 'Upload? enter to confirm\r\n'
   read -r answer
   [ "$answer" = yes ] || exit 0
-  printf 'Created cloud session: T\r\nView: https://claude.ai/code/session_1?m=0\r\n'
+  shift
+  printf '%s\n' "$*" >> "$FAKE_LOG.options"
+  if [ -n "$FAKE_REFUSES" ]; then
+    printf '%s\r\n' "$FAKE_REFUSES" >&2
+    exit 1
+  fi
+  printf 'Created cloud session: T\r\nView: https://claude.ai/code/session_1?m=0\r\n%s\r\n' "$FAKE_NOTE"
+  exit "${FAKE_EXIT:-0}"
   ;;
 "-p --cloud="*)
   printf 'send %s %s\n' "$2" "$(cat)" >> "$FAKE_LOG"
@@ -221,6 +229,146 @@ func TestOneMakoSessionIsOneCloudSession(t *testing.T) {
 	if want := "start\nstart\nsend --cloud=session_1 And\nthis\n"; string(got) != want {
 		t.Errorf("claude ran for %q, want %q", got, want)
 	}
+}
+
+// The permission mode is for creating the session: not for the messages
+// after, nor when mako restores the session with the same arguments.
+func TestPermissionModeIsGivenOnce(t *testing.T) {
+	for _, c := range []struct{ arg, want string }{
+		{"", "\n"},
+		{"--permission-mode=auto", "--permission-mode auto\n"},
+		{"--permission-mode=plan", "--permission-mode plan\n"},
+	} {
+		t.Run(c.arg, func(t *testing.T) {
+			_, log := fake(t)
+			state, args := t.TempDir(), []string{"--prompt=Fix it"}
+			if c.arg != "" {
+				args = append(args, c.arg)
+			}
+			s := open(t, state, args...)
+			s.until("state=blocked:kind=permission")
+			s.typed("yes\r")
+			s.until("https://claude.ai/code/session_1")
+			s.until(idle)
+			s.close()
+			s = open(t, state, args...)
+			s.until(idle)
+			s.typed("And this\r")
+			s.until("Sent.")
+			s.close()
+			if got, _ := os.ReadFile(log + ".options"); string(got) != c.want {
+				t.Errorf("created with %q, want %q", got, c.want)
+			}
+			if got, want := mustRead(t, log), "start\nsend --cloud=session_1 And this\n"; got != want {
+				t.Errorf("claude ran for %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestNoModeThatBypassesPermissions(t *testing.T) {
+	_, log := fake(t)
+	s := open(t, t.TempDir(), "--permission-mode=bypassPermissions", "--prompt=Fix it")
+	if code := <-s.code; code != 2 {
+		t.Errorf("exit code %d", code)
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Error("claude ran")
+	}
+}
+
+// A mode claude refuses is told of in the chat, and nothing is tried by itself.
+func TestRefusedModeIsTold(t *testing.T) {
+	const otherMode = `did not start this cloud session in the permission mode "auto"`
+	for name, c := range map[string]struct {
+		refuses, note, exit string
+		want                string
+		created             bool
+	}{
+		"by the options": {refuses: "error: option '--permission-mode <mode>' argument 'auto' is invalid.",
+			want: `Not started: Claude Code did not accept the permission mode "auto"`},
+		"by the account":        {refuses: "Error:\x1b[1Cauto\x1b[1Cmode\x1b[1Cis unavailable for your plan", want: `did not accept the permission mode "auto"`},
+		"for something else":    {refuses: "Error: Unable to create cloud session", want: `Not started in the permission mode "auto": exit status 1`},
+		"once created":          {note: "auto mode could not be requested from this machine", want: otherMode, created: true},
+		"once created, failing": {note: "The cloud session did not apply the auto permission mode", exit: "1", want: otherMode, created: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, log := fake(t)
+			t.Setenv("FAKE_REFUSES", c.refuses)
+			t.Setenv("FAKE_NOTE", c.note)
+			t.Setenv("FAKE_EXIT", c.exit)
+			write(t, log+".cloud", line(map[string]any{"type": "user", "uuid": "u1", "permissionMode": "default", "message": map[string]any{"content": "Fix it"}})+replyLine("a1", "end_turn", "Fixed."))
+			state := t.TempDir()
+			s := open(t, state, "--session-id=conv1", "--prompt=Fix it", "--permission-mode=auto")
+			s.until("state=blocked:kind=permission")
+			s.typed("yes\r")
+			untilSaid(t, home, "conv1", strings.ReplaceAll(c.want, `"`, `\"`))
+			if c.created {
+				untilSaid(t, home, "conv1", "Fixed.")
+			} else {
+				s.until(idle)
+			}
+			s.close()
+			if n := strings.Count(strings.Join(said(t, home, "conv1"), "\n"), "permission mode"); n != 1 {
+				t.Errorf("told %d times: %q", n, said(t, home, "conv1"))
+			}
+			if got := mustRead(t, log); got != "start\n" {
+				t.Errorf("claude ran for %q", got)
+			}
+			if st, err := loadState(state, "conv1"); err != nil || (st.ID != "") != c.created || st.Starting {
+				t.Errorf("remembered %+v, %v", st, err)
+			}
+		})
+	}
+}
+
+// The server may put the session in another mode without claude saying so,
+// which its first message shows, also when mako was restarted in between.
+func TestModeTheServerChangedIsTold(t *testing.T) {
+	for mode, told := range map[string]int{"auto": 0, "default": 1} {
+		t.Run(mode, func(t *testing.T) {
+			home, log := fake(t)
+			prompt := line(map[string]any{"type": "user", "uuid": "u1", "permissionMode": mode, "message": map[string]any{"content": "Fix it"}})
+			later := line(map[string]any{"type": "user", "uuid": "u2", "permissionMode": "plan", "message": map[string]any{"content": "Plan it"}})
+			write(t, log+".cloud", prompt+replyLine("a1", "end_turn", "Fixed.")+later+replyLine("a2", "end_turn", "Planned."))
+			state := t.TempDir()
+			write(t, filepath.Join(state, "conv1.json"), `{"id":"session_1","permission_mode":"auto"}`)
+			for range 2 {
+				s := open(t, state, "--session-id=conv1", "--permission-mode=auto")
+				s.until(idle)
+				untilSaid(t, home, "conv1", "Planned.")
+				s.close()
+			}
+			if got := said(t, home, "conv1"); strings.Count(strings.Join(got, "\n"), "permission mode") != told {
+				t.Errorf("the chat has %q", got)
+			}
+		})
+	}
+}
+
+func TestTitleIsNoRefusal(t *testing.T) {
+	const view = "\r\nView: https://claude.ai/code/session_1?m=0\r\n"
+	for _, out := range []string{
+		"Fix: the mode wasn't applied" + view,
+		"Fix: the mode wasn't applied\r\nResume with: claude --teleport cse_9",
+		"See https://claude.ai/code/session_0, the patch did not apply" + view,
+	} {
+		if startedInOtherMode([]byte("Created cloud session: " + out)) {
+			t.Errorf("the session's title taken for a refusal in %q", out)
+		}
+	}
+	if !startedInOtherMode([]byte("Created cloud session: T" + view + "The auto permission mode wasn’t applied.")) {
+		t.Error("a refusal missed")
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // The chat has what was sent, once, and the replies, and mako is told when

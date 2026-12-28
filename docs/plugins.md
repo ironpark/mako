@@ -126,6 +126,9 @@ window shows the block's icon: its tab, its sidebar entry and its badge.
 included. An older mako, or a name that is neither, draws a plain square. The
 `icon` of an element inside a block names bundled icons only.
 
+`icon = "none"` leaves the icon out of the block's tab in a side panel and of its
+header there, with no room kept for it.
+
 The window draws the icon in one colour, its own for the place, and takes
 only the shape from the file: whatever is opaque is drawn. **Leave the
 background transparent**; an icon on a filled background is a solid square.

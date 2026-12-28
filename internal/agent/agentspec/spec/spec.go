@@ -470,6 +470,19 @@ func (a Agent) MetaPromptAllowed() bool { return a.AllowMetaPrompt == nil || *a.
 // EffectivePermission returns the agent's resolved startup permission mode,
 // honoring explicit Permission, Yolo, and legacy YOLO flags in Args.
 func (a Agent) EffectivePermission(name string) string {
+	return a.knownPermission(name, a.permission(name))
+}
+
+// knownPermission is perm, but for YOLO on a built-in agent that has none,
+// such as Claude's cloud sessions, which counts as nothing chosen.
+func (a Agent) knownPermission(name, perm string) string {
+	if _, builtin := Builtin[name]; builtin && perm == PermissionYOLO && len(BuiltinYoloFlags[name]) == 0 && !a.IsACP() {
+		return ""
+	}
+	return perm
+}
+
+func (a Agent) permission(name string) string {
 	if perm := strings.TrimSpace(a.Permission); perm != "" {
 		if perm == PermissionDefault {
 			return ""
@@ -565,6 +578,10 @@ func (p Profile) EffectiveMetaPromptAllowed(a Agent) bool {
 // ("" for the agent's built-in default without extra flags, "yolo" for YOLO,
 // or a driver-specific mode).
 func (p Profile) EffectivePermission(name string, a Agent) string {
+	return a.knownPermission(name, p.permission(name, a))
+}
+
+func (p Profile) permission(name string, a Agent) string {
 	if perm := strings.TrimSpace(p.Permission); perm != "" {
 		if perm == PermissionDefault {
 			return ""
@@ -592,7 +609,7 @@ func (p Profile) EffectivePermission(name string, a Agent) string {
 		}
 		return ""
 	}
-	return a.EffectivePermission(name)
+	return a.permission(name)
 }
 
 // EffectiveSandbox is the sandbox the agent's own sessions run in:

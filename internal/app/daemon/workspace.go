@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/wire/crdtwire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/internal/wire/workspace"
@@ -51,6 +52,9 @@ type workspaces struct {
 	// isSSHSession, when set, identifies locally-held direct-SSH session IDs
 	// so they are never persisted into shared workspace CRDT state.
 	isSSHSession func(string) bool
+	// deleted are this node's sessions deleted since it started: an edit made
+	// before one was, here or on another node, may yet archive it.
+	deleted map[string]bool
 	// changeMu has one change at a time, from the state it is made of until
 	// it is written down and held, outside mu.
 	changeMu sync.Mutex
@@ -237,6 +241,7 @@ func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bo
 	w.mu.Lock()
 	next, now := proto.CloneOf(w.state), physNow()
 	changed := fn(next, now)
+	changed = w.unarchiveDeleted(next, now) || changed
 	compacted := workspace.Compact(next, now)
 	held := w.digest
 	w.mu.Unlock()
@@ -254,6 +259,41 @@ func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bo
 	w.state, w.digest = next, digest
 	w.mu.Unlock()
 	return true, nil
+}
+
+// noteDeleted takes session id of this node, deleted, out of the archive and
+// keeps it out, and reports whether the state changed. It is a change itself:
+// one being written down as the session is deleted may be archiving it.
+func (w *workspaces) noteDeleted(id string) (bool, error) {
+	return w.change(func(*protocol.WorkspaceState, int64) bool {
+		if w.deleted == nil {
+			w.deleted = map[string]bool{}
+		}
+		w.deleted[id] = true
+		return false // unarchiveDeleted tells
+	})
+}
+
+// noteReopened lets session id, deleted before, in the archive again.
+func (w *workspaces) noteReopened(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.deleted, id)
+}
+
+// unarchiveDeleted takes the sessions deleted here out of st's archive, and
+// reports whether there were any.
+func (w *workspaces) unarchiveDeleted(st *protocol.WorkspaceState, now int64) (changed bool) {
+	if len(w.deleted) == 0 {
+		return false
+	}
+	for _, id := range workspace.ArchivedSessions(st) {
+		if w.deleted[id] {
+			st.ArchivedSessions[id].RemovedAt = crdtwire.FromHLC(w.clock.Now(now))
+			changed = true
+		}
+	}
+	return changed
 }
 
 // scopes are this node's projects, as the state has them; ok is false

@@ -214,7 +214,14 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				}
 				return permissionOptionLabel(s)
 			}).Name(Tf("%s permission", target))
-			hint := strings.TrimSpace(T("YOLO skips every question.") + " " + m.setApart(rowDraft.ID, func(d *agentDraft) *string { return &d.Permission }))
+			about := ""
+			switch {
+			case hasYolo:
+				about = T("YOLO skips every question.")
+			case draft.Permission == agentspec.PermissionYOLO:
+				about = T("There is no YOLO here, so the agent's default is used.")
+			}
+			hint := strings.TrimSpace(about + " " + m.setApart(rowDraft.ID, func(d *agentDraft) *string { return &d.Permission }))
 			rows = append(rows, row(T("Permission mode"), hint, field(permCtrl)))
 		}
 		if isOrchestrator {

@@ -143,6 +143,7 @@ func (d *Daemon) seedClosed(lease *sessionstore.Lease, closed closedSession) err
 		return err
 	}
 	d.setSessionRequestEnv(rec.ID, closed.env)
+	d.workspace.noteReopened(rec.ID)
 	if closed.archived != nil {
 		asked := &protocol.HLC{Logical: 1}
 		d.editArchived(rec.ID, &protocol.ElementMeta{AddedAt: asked, Rank: closed.archived.GetRank(), RankClock: asked})
@@ -161,10 +162,15 @@ func (d *Daemon) archivedAs(id string) *protocol.ElementMeta {
 }
 
 // unarchiveDeleted takes session id, deleted, out of the workspace's archive.
-// Its node does, as others cannot tell it from one out of reach.
+// Its node does, as others cannot tell it from one out of reach, and keeps it
+// out if it is archived by an edit that comes later.
 func (d *Daemon) unarchiveDeleted(id string) {
-	if d.archivedAs(id) != nil {
-		d.editArchived(id, &protocol.ElementMeta{RemovedAt: &protocol.HLC{Logical: 1}})
+	changed, err := d.workspace.noteDeleted(id)
+	if err != nil {
+		d.log.Warn("the archive was not changed", "session", id, "err", err)
+	}
+	if changed {
+		d.workspaceChanged()
 	}
 }
 

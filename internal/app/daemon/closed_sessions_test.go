@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -279,4 +281,87 @@ func TestADeletedSessionLeavesTheArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	archived("another node's", "a later one's")
+}
+
+// A session archived by an edit that comes once it is deleted, from a window
+// here or another node, does not stay in the archive. Reopened, it can be
+// archived again.
+func TestADeletedSessionIsNotArchivedLater(t *testing.T) {
+	d, project, _ := closedRig(t)
+	d.workspace.load(d.dir, d.config().NodeID)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, asked := s.ID(), &protocol.HLC{Logical: 1}
+	archive := func(w *workspaces, ids ...string) {
+		t.Helper()
+		in := map[string]*protocol.ElementMeta{}
+		for i, id := range ids {
+			in[id] = &protocol.ElementMeta{AddedAt: asked, Rank: string(rune('a' + i)), RankClock: asked}
+		}
+		if _, err := w.edit(&protocol.WorkspaceState{ArchivedSessions: in}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archived := func(when string, w *workspaces, want ...string) {
+		t.Helper()
+		if got := workspace.ArchivedSessions(w.get(false).GetState()); !slices.Equal(got, want) {
+			t.Errorf("%s, archived are %q, want %q", when, got, want)
+		}
+	}
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	archive(&d.workspace, id, "another node's")
+	archived("by a window", &d.workspace, "another node's")
+
+	var peer workspaces
+	if _, err := peer.load(t.TempDir(), "peer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.merge(d.workspace.get(true)); err != nil {
+		t.Fatal(err)
+	}
+	archive(&peer, id)
+	archived("on the other node", &peer, id, "another node's")
+	if _, err := d.workspace.merge(peer.get(true)); err != nil {
+		t.Fatal(err)
+	}
+	archived("by another node", &d.workspace, "another node's")
+	if _, err := peer.merge(d.workspace.get(true)); err != nil {
+		t.Fatal(err)
+	}
+	archived("told of it, the other node", &peer, "another node's")
+
+	if _, err := d.reopenSession(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	archive(&d.workspace, id)
+	archived("reopened", &d.workspace, id, "another node's")
+}
+
+// A session deleted while an edit that archives it is being written down does
+// not stay in the archive either.
+func TestASessionDeletedAsItIsArchivedLeavesTheArchive(t *testing.T) {
+	d, _, _ := closedRig(t)
+	d.workspace.load(d.dir, d.config().NodeID)
+	asked := &protocol.HLC{Logical: 1}
+	for i := range 40 {
+		id := fmt.Sprintf("s%d", i)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{id: {AddedAt: asked, Rank: "a", RankClock: asked}}}); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			time.Sleep(time.Duration(i%8) * 50 * time.Microsecond)
+			d.unarchiveDeleted(id)
+		})
+		wg.Wait()
+		if d.archivedAs(id) != nil {
+			t.Fatalf("%s, deleted, is archived", id)
+		}
+	}
 }
