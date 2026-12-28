@@ -1,0 +1,501 @@
+package gui
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+)
+
+// teamRig is a window whose daemon puts agents in teams, refusing with what
+// refuse returns, and moves them to other folders. led and moved hear of what it
+// was asked.
+type teamRig struct {
+	*model
+	p          *ggui.Probe
+	led, moved chan string
+	refuse     func(id, lead string) error
+}
+
+func newTeamRig(t *testing.T, sessions ...*protocol.SessionInfo) *teamRig {
+	t.Helper()
+	useEnglish(t)
+	rig := &teamRig{led: make(chan string, 64), moved: make(chan string, 64)}
+	rig.model, _ = fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		switch env.Type() {
+		case protocol.TypeSetSessionParent:
+			req, _ := protocol.Body[*protocol.SetSessionParent](env)
+			rig.led <- req.GetSessionId() + "<" + req.GetParentSessionId()
+			if rig.refuse != nil {
+				if err := rig.refuse(req.GetSessionId(), req.GetParentSessionId()); err != nil {
+					return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: err.Error()}) == nil
+				}
+			}
+			return s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+				Id: req.GetSessionId(), NodeId: "local", ParentSessionId: req.GetParentSessionId(), Joined: req.GetParentSessionId() != "",
+			}) == nil
+		case protocol.TypeSwitchSessionAgent:
+			req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
+			rig.moved <- req.GetSessionId() + ">" + req.GetProject()
+			return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
+				Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), State: protocol.StateRunning, Status: protocol.AgentIdle},
+			}) == nil
+		}
+		return false
+	})
+	signal.Set(rig.sessions.Conn, connState{Self: &protocol.Node{Id: "local", Name: "local", Source: "self", Revision: protocol.Revision}})
+	signal.Set(rig.sessions.Sessions, sessions)
+	rig.noteSubagentParents(sessions)
+	rig.setAgentView(func(p *prefs) {
+		p.AgentSort, p.AgentCompact, p.AgentGroup, p.AgentOrder = agentSortManual, true, agentGroupNone, sessionIDs(sessions)
+	})
+	return rig
+}
+
+// shows opens the window.
+func (r *teamRig) shows(t *testing.T) {
+	t.Helper()
+	r.p = newShortcutsProbe(t, r.model)
+	r.post = r.p.Post
+	t.Cleanup(func() { r.post = nil })
+	for range 3 {
+		r.p.Frame()
+	}
+}
+
+// until runs the window until ok.
+func (r *teamRig) until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); r.p.Frame() {
+		if time.Now().After(end) {
+			t.Fatalf("%s: the list is %v, the teams %v", what, r.names(), r.teams())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	for range 3 {
+		r.p.Frame()
+	}
+	r.p.Advance(2 * agentEaseTime)
+	r.p.Frame()
+}
+
+// asks is what the daemon was asked for since, "" for nothing.
+func (r *teamRig) asks() string {
+	select {
+	case q := <-r.led:
+		return q
+	case <-time.After(50 * time.Millisecond):
+		return ""
+	}
+}
+
+func (r *teamRig) listed() agentList {
+	return signal.Untrack(func() agentList {
+		return r.listAgents(newSidebarState(r.model), r.spacesNow().Space, signal.Get(newSidebarState(r.model).view))
+	})
+}
+
+func (r *teamRig) names() []string { return r.listed().ids() }
+
+// teams are who leads each agent.
+func (r *teamRig) teams() map[string]string {
+	leads := map[string]string{}
+	for _, s := range r.sessions.peekList() {
+		if s.GetParentSessionId() != "" {
+			leads[s.GetId()] = s.GetParentSessionId()
+		}
+	}
+	return leads
+}
+
+func (r *teamRig) ledBy(id, lead string) func() bool {
+	return func() bool { return r.teams()[id] == lead }
+}
+
+func (r *teamRig) row(t *testing.T, name string) ggui.Point {
+	t.Helper()
+	return sidebarRowAt(t, r.p, name)
+}
+
+func (r *teamRig) want(t *testing.T, when string, rows ...string) {
+	t.Helper()
+	if got := r.names(); !slices.Equal(got, rows) {
+		t.Fatalf("%s: the list is %v, want %v", when, got, rows)
+	}
+}
+
+func under(s *protocol.SessionInfo, lead string) *protocol.SessionInfo {
+	s.ParentSessionId = lead
+	return s
+}
+
+func inFolder(ids ...string) []*protocol.SessionInfo {
+	var out []*protocol.SessionInfo
+	for _, id := range ids {
+		out = append(out, idleIn(id, "/w/a"))
+	}
+	return out
+}
+
+// An agent dropped on the middle of another's row joins it, last of its team,
+// whether that has one or not. Dropped by its edge, or between two leads, it is
+// only put in order.
+func TestAnAgentDroppedOnARowJoins(t *testing.T) {
+	r := newTeamRig(t, inFolder("ant", "bee", "cat", "dog")...)
+	r.shows(t)
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "bee"))
+	r.until(t, "dog dropped on bee, which leads none", r.ledBy("dog", "bee"))
+	r.want(t, "dog dropped on bee", "ant", "bee", "dog", "cat")
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "bee"))
+	r.until(t, "cat dropped on bee, which leads dog", r.ledBy("cat", "bee"))
+	r.want(t, "cat dropped on bee", "ant", "bee", "dog", "cat")
+	if got, _ := r.session("cat"); !got.GetJoined() {
+		t.Fatal("cat counts as spawned by bee")
+	}
+
+	r = newTeamRig(t, inFolder("ant", "bee", "cat", "dog")...)
+	r.shows(t)
+	height := r.row(t, "bee").Y - r.row(t, "ant").Y
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "bee").Add(ggui.Pt(0, height/2)))
+	r.want(t, "dog dropped between bee and cat", "ant", "bee", "dog", "cat")
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "ant").Add(ggui.Pt(0, -height/2)))
+	r.want(t, "cat dropped above ant", "cat", "ant", "bee", "dog")
+	if q := r.asks(); q != "" {
+		t.Fatalf("a drop beside the rows asked for %s", q)
+	}
+}
+
+// An agent dropped among the rows of a team's card joins there, one of another
+// lead's as well, and one of the card itself is only put in order.
+func TestAnAgentDroppedInACardJoinsInPlace(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog", "elk", "fox")
+	under(list[1], "ant")
+	under(list[2], "ant")
+	under(list[5], "elk")
+	r := newTeamRig(t, list...)
+	r.shows(t)
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "cat").Add(ggui.Pt(0, -6)))
+	r.until(t, "dog dropped over cat", r.ledBy("dog", "ant"))
+	r.want(t, "dog dropped over cat", "ant", "bee", "dog", "cat", "elk", "fox")
+	dragRow(t, r.p, r.row(t, "fox"), r.row(t, "bee").Add(ggui.Pt(0, -4)))
+	r.until(t, "fox dropped over bee", r.ledBy("fox", "ant"))
+	r.want(t, "fox dropped over bee", "ant", "fox", "bee", "dog", "cat", "elk")
+	for r.asks() != "" {
+	}
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "fox").Add(ggui.Pt(0, -6)))
+	r.want(t, "cat dragged up its card", "ant", "cat", "fox", "bee", "dog", "elk")
+	if q := r.asks(); q != "" {
+		t.Fatalf("ordering a card asked for %s", q)
+	}
+}
+
+// A folded team takes an agent on its lead's row, which counts it at once.
+func TestAFoldedTeamTakesAnAgentIn(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog")
+	under(list[1], "ant")
+	r := newTeamRig(t, list...)
+	r.foldTeam("ant", true)
+	r.shows(t)
+	if _, ok := r.p.Semantics().Find(ggui.RoleText, "+1"); !ok {
+		t.Fatalf("no +1 in\n%s", r.p.Semantics().String())
+	}
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "ant"))
+	r.until(t, "dog dropped on ant", r.ledBy("dog", "ant"))
+	r.want(t, "dog dropped on ant", "ant", "bee", "dog", "cat")
+	if got := r.listed().rows(); !slices.Equal(got, []string{"ant", "cat"}) {
+		t.Fatalf("the rows are %v", got)
+	}
+	if _, ok := r.p.Semantics().Find(ggui.RoleText, "+2"); !ok {
+		t.Fatalf("no +2 in\n%s", r.p.Semantics().String())
+	}
+}
+
+// An agent dragged out of the card leaves the team, one its lead spawned too,
+// and is where it was dropped.
+func TestAnAgentDraggedOutOfItsCardLeaves(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog", "elk")
+	under(list[1], "ant")
+	under(list[2], "ant")
+	r := newTeamRig(t, list...)
+	r.shows(t)
+	height := r.row(t, "elk").Y - r.row(t, "dog").Y
+	dragRow(t, r.p, r.row(t, "bee"), r.row(t, "dog").Add(ggui.Pt(0, height/2)))
+	r.until(t, "bee dropped between dog and elk", r.ledBy("bee", ""))
+	r.want(t, "bee dropped between dog and elk", "ant", "cat", "dog", "bee", "elk")
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "elk").Add(ggui.Pt(0, 30)))
+	r.until(t, "cat dropped under elk", r.ledBy("cat", ""))
+	r.want(t, "cat dropped under elk", "ant", "dog", "bee", "elk", "cat")
+}
+
+// An agent that joins or leaves brings its own team along, and is not to be put
+// in it, at any depth.
+func TestATeamGoesAlongAndMakesNoRing(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog", "elk")
+	under(list[2], "bee")
+	under(list[3], "cat")
+	r := newTeamRig(t, list...)
+	r.shows(t)
+	for _, to := range []string{"bee", "cat", "dog"} {
+		if r.canJoinTeam("bee", to) {
+			t.Fatalf("bee may join %s", to)
+		}
+	}
+	if r.canJoinTeam("cat", "bee") || !r.canJoinTeam("dog", "bee") {
+		t.Fatal("only one led by another may join bee")
+	}
+	dragRow(t, r.p, r.row(t, "bee"), r.row(t, "elk"))
+	r.until(t, "bee dropped on elk", r.ledBy("bee", "elk"))
+	r.want(t, "bee dropped on elk", "ant", "elk", "bee", "cat", "dog")
+	if got := r.teams(); got["cat"] != "bee" || got["dog"] != "cat" {
+		t.Fatalf("bee's team is %v", got)
+	}
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "ant").Add(ggui.Pt(0, -14)))
+	r.until(t, "cat dropped above ant", r.ledBy("cat", ""))
+	r.want(t, "cat dropped above ant", "cat", "dog", "ant", "elk", "bee")
+}
+
+// Not offered: a shell, an agent of another node or of one whose daemon is
+// older, and one an agent of another node leads.
+func TestWhoCannotJoin(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog")
+	list[1].Agent = "shell"
+	list[2].NodeId = "far"
+	list[3].ParentSessionId, list[3].ParentNodeId = "cat", "far"
+	r := newTeamRig(t, list...)
+	signal.Set(r.sessions.Nodes, []*protocol.Node{{Id: "far", Revision: protocol.Revision}})
+	for _, pair := range [][2]string{{"bee", "ant"}, {"ant", "bee"}, {"cat", "ant"}, {"ant", "cat"}, {"dog", "ant"}, {"ant", "ant"}, {"ant", "gone"}} {
+		if r.canJoinTeam(pair[0], pair[1]) {
+			t.Errorf("%s may join %s", pair[0], pair[1])
+		}
+	}
+	if r.canLeaveTeam("dog") || r.canLeaveTeam("ant") {
+		t.Error("one led from another node, or by none, may leave")
+	}
+	list = append(inFolder("ant", "bee"), idleIn("cat", "/w/a"), idleIn("dog", "/w/a"))
+	list[2].NodeId, list[3].NodeId = "far", "far"
+	signal.Set(r.sessions.Sessions, list)
+	if !r.canJoinTeam("ant", "bee") || !r.canJoinTeam("cat", "dog") {
+		t.Fatal("two of one node may not join")
+	}
+	signal.Set(r.sessions.Nodes, []*protocol.Node{{Id: "far", Revision: protocol.RevisionSessionParent - 1}})
+	if r.canJoinTeam("cat", "dog") {
+		t.Error("offered on an older node")
+	}
+}
+
+// What the daemon refuses changes nothing.
+func TestARefusedTeamChangesNothing(t *testing.T) {
+	r := newTeamRig(t, inFolder("ant", "bee", "cat")...)
+	r.refuse = func(string, string) error { return errors.New("no") }
+	r.shows(t)
+	dragRow(t, r.p, r.row(t, "cat"), r.row(t, "ant"))
+	r.until(t, "the refusal", func() bool { _, ok := r.p.Find("Could not change the team"); return ok })
+	r.want(t, "refused", "ant", "bee", "cat")
+	if len(r.teams()) != 0 {
+		t.Fatalf("the teams are %v", r.teams())
+	}
+}
+
+// Undo takes back the team and the order, and where it was in another team puts
+// it in that again.
+func TestUndoOfATeam(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog")
+	under(list[1], "ant")
+	r := newTeamRig(t, list...)
+	r.shows(t)
+	dragRow(t, r.p, r.row(t, "bee"), r.row(t, "dog"))
+	r.until(t, "bee dropped on dog", r.ledBy("bee", "dog"))
+	r.want(t, "bee dropped on dog", "ant", "cat", "dog", "bee")
+	if _, ok := r.p.Find("Added bee to the team of dog"); !ok {
+		t.Fatalf("no notice in\n%s", r.p.Semantics().String())
+	}
+	r.p.Tap("Undo")
+	r.until(t, "undone", r.ledBy("bee", "ant"))
+	r.want(t, "undone", "ant", "bee", "cat", "dog")
+	if got := []string{r.asks(), r.asks(), r.asks()}; !slices.Equal(got, []string{"bee<dog", "bee<ant", ""}) {
+		t.Fatalf("the daemon was asked for %v", got)
+	}
+}
+
+// Grouped by project, joining an agent of another project moves the agent
+// there, once it is done, and stays if that is taken back. Leaving for another
+// project's group moves it too.
+func TestJoiningAcrossProjects(t *testing.T) {
+	bee := idleIn("bee", "/w/b")
+	bee.Status = protocol.AgentWorking
+	r := newTeamRig(t, idleIn("ant", "/w/a"), idleIn("cat", "/w/a"), bee, idleIn("dog", "/w/b"))
+	r.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupFolder })
+	r.shows(t)
+	dragRow(t, r.p, r.row(t, "bee"), r.row(t, "ant"))
+	r.until(t, "bee dropped on ant", r.ledBy("bee", "ant"))
+	if mv := r.moveOf("bee"); mv == nil || mv.dir != "/w/a" || mv.state != moveWaiting {
+		t.Fatalf("bee's move is %+v", mv)
+	}
+	r.cancelMove("bee")
+	r.p.Frame()
+	if r.moveOf("bee") != nil || r.teams()["bee"] != "ant" {
+		t.Fatal("taking back the move took bee out of the team")
+	}
+
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "ant"))
+	r.until(t, "dog dropped on ant", func() bool { s, _ := r.session("dog"); return s.GetProject() == "/w/a" })
+	if got := <-r.moved; got != "dog>/w/a" || r.teams()["dog"] != "ant" {
+		t.Fatalf("dropped on ant, dog moved %s, led by %s", got, r.teams()["dog"])
+	}
+	r.want(t, "dog dropped on ant", "ant", "dog", "cat", "bee")
+	dragRow(t, r.p, r.row(t, "dog"), r.row(t, "bee").Add(ggui.Pt(0, 14)))
+	r.until(t, "dog dropped under bee", func() bool { s, _ := r.session("dog"); return s.GetProject() == "/w/b" })
+	if r.teams()["dog"] != "" {
+		t.Fatal("dog is in the team it was dragged out of")
+	}
+	r.want(t, "dog dropped under bee", "ant", "cat", "bee", "dog")
+}
+
+// A poll begun before the daemon answered has the agent where it was, and is not
+// believed.
+func TestAnOldPollKeepsTheTeam(t *testing.T) {
+	r := newTeamRig(t, inFolder("ant", "bee")...)
+	before := time.Now()
+	r.landTeam(&protocol.SessionInfo{Id: "bee", ParentSessionId: "ant", Joined: true}, r.whereabouts(), nil)
+	poll := func(start time.Time) string {
+		list := inFolder("ant", "bee")
+		r.sessions.keepLeads(list, start)
+		return list[1].GetParentSessionId()
+	}
+	if got := poll(before); got != "ant" {
+		t.Fatalf("a poll begun before has bee led by %q", got)
+	}
+	if got := poll(time.Now().Add(time.Second)); got != "" {
+		t.Fatalf("a poll begun after is overruled with %q", got)
+	}
+}
+
+// Joining a lead in another space takes the agent there, and those of its team
+// that were with it. Its project, the others in it, and those its team has
+// elsewhere, two levels down as well, stay where they are.
+func TestJoiningALeadInAnotherSpace(t *testing.T) {
+	m := hubAndGame(t, "lead", "ant", "kid<ant", "far<kid", "farther<far", "mate")
+	m.keepFor(t, "third", "far")
+	m.keepFor(t, "game", "lead")
+	wantListed(t, "before", m, 1, "ant", "kid", "mate")
+	wantListed(t, "before", m, 3, "far", "farther")
+	before := signal.Peek(m.Spaces).Spaces
+
+	m.landTeam(&protocol.SessionInfo{Id: "ant", ParentSessionId: "lead", Joined: true}, m.whereabouts(), nil)
+	wantListed(t, "joined", m, 1, "mate")
+	wantListed(t, "joined", m, 2, "ant", "kid", "lead")
+	wantListed(t, "joined", m, 3, "far", "farther")
+	if g := groupIn(t, m, 1); g.KeptIn != "" || g.Elsewhere != 5 {
+		t.Fatalf("the project went along: %+v", g)
+	}
+
+	after := signal.Peek(m.Spaces).Spaces
+	m.landTeam(&protocol.SessionInfo{Id: "ant"}, m.whereabouts(), func(spaces []space) []space { return restoreSessions(spaces, before, after) })
+	wantListed(t, "undone", m, 1, "ant", "kid", "mate")
+	wantListed(t, "undone", m, 2, "lead")
+	wantListed(t, "undone", m, 3, "far", "farther")
+
+	m.landTeam(&protocol.SessionInfo{Id: "ant", ParentSessionId: "lead", Joined: true}, m.whereabouts(), nil)
+	m.landTeam(&protocol.SessionInfo{Id: "ant"}, m.whereabouts(), nil)
+	wantListed(t, "left", m, 1, "mate")
+	wantListed(t, "left", m, 2, "ant", "kid", "lead")
+	wantListed(t, "left", m, 3, "far", "farther")
+	if m.subagentParentID("ant") != "" {
+		t.Fatal("the window remembers the lead ant left")
+	}
+}
+
+// The lead's own space may be its project's, which keeps none of its sessions.
+func TestJoiningALeadInItsProjectsSpace(t *testing.T) {
+	m := hubAndGame(t, "lead", "ant", "kid<ant", "leaf<kid")
+	m.keepFor(t, "game", "ant")
+	m.landTeam(&protocol.SessionInfo{Id: "ant", ParentSessionId: "lead", Joined: true}, m.whereabouts(), nil)
+	wantListed(t, "joined", m, 1, "ant", "kid", "lead", "leaf")
+	wantListed(t, "joined", m, 2)
+}
+
+// However agents join and leave, none is lost or listed twice, none leads
+// itself, only the one moved has another lead, and no other changes space.
+func TestTeamsLoseNoAgentAsTheyChange(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 107))
+	for round := range 40 {
+		n := 3 + r.IntN(6)
+		var ids []string
+		for i := range n {
+			id := fmt.Sprintf("s%d", i)
+			if i > 0 && r.IntN(2) == 0 {
+				id += fmt.Sprintf("<s%d", r.IntN(i))
+			}
+			ids = append(ids, id)
+		}
+		m := hubAndGame(t, ids...)
+		signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "local", Source: "self", Revision: protocol.Revision}})
+		all := sessionIDs(m.sessions.peekList())
+		for _, id := range all {
+			if r.IntN(3) == 0 {
+				m.keepFor(t, []string{"hub", "game", "third"}[r.IntN(3)], id)
+			}
+		}
+		for step := range 25 {
+			id, lead := all[r.IntN(n)], all[r.IntN(n)]
+			family := indexSessions(m.sessions.peekList())
+			if r.IntN(3) == 0 {
+				lead = ""
+				if !m.canLeaveTeam(id) {
+					continue
+				}
+			} else if !m.canJoinTeam(id, lead) {
+				if s := family.byID[id]; id != lead && s.GetParentSessionId() != lead && !slices.Contains(family.ancestors(lead), id) {
+					t.Fatalf("round %d: %s may not join %s", round, id, lead)
+				}
+				continue
+			}
+			was := m.whereabouts()
+			leads := map[string]string{}
+			for _, s := range m.sessions.peekList() {
+				leads[s.GetId()] = s.GetParentSessionId()
+			}
+			m.landTeam(&protocol.SessionInfo{Id: id, ParentSessionId: lead, Joined: lead != ""}, was, nil)
+			leads[id] = lead
+			now := m.whereabouts()
+			var listed []string
+			for i := 1; i <= 3; i++ {
+				listed = append(listed, listedIn(m, i)...)
+				signal.Set(m.sessions.FoldedTeams, map[string]bool{all[r.IntN(n)]: true})
+				l := signal.Untrack(func() agentList {
+					return m.listAgents(newSidebarState(m), i, agentView{Group: agentGroups[r.IntN(len(agentGroups))], Sort: agentSorts[r.IntN(len(agentSorts))]})
+				})
+				got := slices.Sorted(slices.Values(l.ids()))
+				if want := listedIn(m, i); !slices.Equal(got, want) {
+					t.Fatalf("round %d.%d: space %d has rows of %v, want %v", round, step, i, got, want)
+				}
+			}
+			slices.Sort(listed)
+			if !slices.Equal(listed, all) {
+				t.Fatalf("round %d.%d: %s in the team of %q lists %v", round, step, id, lead, listed)
+			}
+			after := indexSessions(m.sessions.peekList())
+			own := after.family(id)
+			for _, s := range m.sessions.peekList() {
+				if s.GetParentSessionId() != leads[s.GetId()] || slices.Contains(after.ancestors(s.GetId()), s.GetId()) {
+					t.Fatalf("round %d.%d: %s is led by %q, want %q", round, step, s.GetId(), s.GetParentSessionId(), leads[s.GetId()])
+				}
+				at := was.of(s)
+				if slices.Contains(own, s) && at == was.of(family.byID[id]) && lead != "" {
+					at = was.of(family.byID[lead])
+				}
+				if now.of(s) != at {
+					t.Fatalf("round %d.%d: %s in the team of %q put %s in space %d, want %d", round, step, id, lead, s.GetId(), now.of(s), at)
+				}
+			}
+		}
+	}
+}

@@ -306,7 +306,7 @@ func TestAgentMovedToProjectLeavesNewSessionUnplaced(t *testing.T) {
 		p.Frame()
 	}
 	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
-	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat"))
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -20))) // on its middle it would join cat
 	answers <- nil
 	probeUntil(t, p, "the move", func() bool { s, _ := m.session("bee"); return s.GetProject() == "/w/b" })
 	m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })

@@ -676,6 +676,7 @@ func (m *model) poll(ctx context.Context) {
 		sessions = m.dropKilled(sessions, pollNow)
 		sessions = m.keepOpenedAt(sessions, pollStart, pollNow, self.GetId())
 		sessions = m.keepMoving(sessions, pollStart)
+		m.sessions.keepLeads(sessions, pollStart)
 		m.noteStatus(sessions)
 		m.sessions.noteJobs(sessions, pollNow)
 		m.noteWorktreeSetupStatuses(sessions)

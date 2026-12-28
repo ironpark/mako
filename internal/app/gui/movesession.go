@@ -555,9 +555,10 @@ func moveMark(m *model, id string) ggui.Widget {
 
 // agentGroupDrop moves an agent, or a new session, dropped anywhere on w, the
 // group of project g in the agents list, to g. The group's own agents only
-// reorder, but one with a move to take back stays by it. rows are the group's
-// rows, and place puts a new session dropped foot above the group's end among them.
-func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, place func(id string, foot float64)) ggui.Widget {
+// reorder, but one with a move to take back stays by it. One of a team's card
+// in another group leaves it, as drops has it. rows are the group's rows, and
+// place puts a new session dropped foot above the group's end among them.
+func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, drops *teamDrops, place func(id string, foot float64)) ggui.Widget {
 	over := ggui.State(false)
 	return widget.DropZone(surface.Widget(&dropOutline{child: w, over: over}), func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
@@ -566,6 +567,10 @@ func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, plac
 			if m.moveLaunch(d.Value.ID, g) {
 				place(d.Value.ID, d.Size.H-d.Pos.Y)
 			}
+			return
+		}
+		if _, own := sessionIn(g.Sessions, d.Value.ID); !own && drops.leaves(d.Value.ID) {
+			drops.leave(d.Value.ID, "", "")
 			return
 		}
 		m.moveSession(d.Value.ID, g)

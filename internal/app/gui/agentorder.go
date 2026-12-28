@@ -348,23 +348,32 @@ type agentDrag struct {
 	// above and below are how far past the list's ends it still drops there.
 	above, below float64
 
-	shift   map[string]*ggui.Motion // how far each row is off its place
-	drawn   map[string]float64      // where each was last drawn, from the list's top
-	middles []float64               // how far above the list's end each row's middle is
-	settle  bool                    // rows moved: ease them from where they were drawn
-	reveal  string                  // the row the keyboard moved, to scroll into view, "" for none
+	shift  map[string]*ggui.Motion // how far each row is off its place
+	drawn  map[string]float64      // where each was last drawn, from the list's top
+	rects  []ggui.Rect             // where each row is at rest, from the list's top
+	settle bool                    // rows moved: ease them from where they were drawn
+	reveal string                  // the row the keyboard moved, to scroll into view, "" for none
 }
 
 // rowAt is the index of the row that one dropped foot above the list's end
 // goes before.
 func (d *agentDrag) rowAt(foot float64) int {
-	at := 0
-	for _, middle := range d.middles {
-		if middle > foot {
+	at, height := 0, d.height()
+	for _, row := range d.rects {
+		if height-row.Origin.Y-row.Size.H/2 > foot {
 			at++
 		}
 	}
 	return at
+}
+
+// height is how tall the list is.
+func (d *agentDrag) height() float64 {
+	if len(d.rects) == 0 {
+		return 0
+	}
+	last := d.rects[len(d.rects)-1]
+	return last.Origin.Y + last.Size.H
 }
 
 // agentRowKey is the identity of agent id's row in the list drag is of. The
@@ -446,10 +455,7 @@ func (l *agentOrderList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	focused := focusedAgentRow(dst)
 	clear(st.drawn)
-	st.middles = st.middles[:0]
-	for _, row := range l.rects {
-		st.middles = append(st.middles, r.Size.H-row.Origin.Y-row.Size.H/2)
-	}
+	st.rects = append(st.rects[:0], l.rects...)
 	for i, row := range l.rows {
 		id := l.ids[i]
 		if i == from {

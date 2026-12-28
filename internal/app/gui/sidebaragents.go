@@ -651,6 +651,8 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				}
 			}
 		}
+		drops := &teamDrops{m: m, list: l, rows: func() []string { return order(groupIDs) }}
+		kids := map[string]*agentDrag{}
 		var stays func(id string)
 		if at >= 0 { // back in its project's group, it is not to move to another
 			stays = func(id string) {
@@ -667,6 +669,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				}
 				m.moveSession(id, dest)
 			}
+			drops.stays = stays
 		}
 		arrange := func(moved []string) {
 			m.arrangeAgents(l.withFolded(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
@@ -695,6 +698,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				}
 				within := drags.of(name + ":" + id)
 				dragged[name+":"+id] = true
+				kids[id] = within
 				within.above, within.below = agentTeamSlop, agentTeamSlop
 				var rows []ggui.Widget
 				for _, kid := range team[1:] {
@@ -703,17 +707,18 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				in = append(in, teamRows(lead, agentOrderRows(m, within, team[1:], rows, movable, arrange, stays), team, folds))
 			}
 		}
-		group = append(group, agentOrderRows(m, drag, heads, in, movable, func(moved []string) {
+		list := agentOrderRows(m, drag, heads, in, movable, func(moved []string) {
 			for _, id := range moved {
 				if isLaunchTab(id) && at >= 0 {
 					signal.Set(m.launchOf(id).Placed, true)
 				}
 			}
 			arrange(inTeams(moved, teams))
-		}, stays))
+		}, stays)
+		group = append(group, surface.Widget(&teamDropRows{teamDrops: drops, child: list, drag: drag, teams: teams, kids: kids}))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
-			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
+			w = agentGroupDrop(m, w, target, groupIDs, drops, func(id string, foot float64) {
 				others := slices.DeleteFunc(order(groupIDs), func(o string) bool { return o == id })
 				to := 0
 				if len(teams) == 0 { // all folded away: after the row above

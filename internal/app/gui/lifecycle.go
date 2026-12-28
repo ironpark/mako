@@ -160,11 +160,12 @@ func midway(s *protocol.SessionInfo) bool {
 
 // hasChildren reports whether s started sessions that are still listed, on
 // its node or another (including direct-SSH children spawned from the local
-// daemon with an implicit parent node). They are closed with it, for good.
+// daemon with an implicit parent node). They are closed with it, for good, but
+// not those the user put in its team.
 func (m *model) hasChildren(s *protocol.SessionInfo) bool {
 	self := m.sessions.selfID()
 	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
-		if o.GetParentSessionId() != s.GetId() {
+		if o.GetParentSessionId() != s.GetId() || o.GetJoined() {
 			return false
 		}
 		parentNode := o.GetParentNodeId()

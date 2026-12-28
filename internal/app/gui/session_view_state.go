@@ -106,6 +106,7 @@ type sessionViewState struct {
 	offeringKey     bool                        // a text box is having its go at that shortcut
 	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
 	subagentParents map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
+	leads           map[string]ledSince         // who leads the agents the user moved between teams, until a poll begun since tells
 	keptMissing     map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
 	dialing         map[string]bool
 	redials         map[string]redial // see redialDue
@@ -161,6 +162,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		opened:          map[string]openedSession{},
 		namings:         map[string]*naming{},
 		subagentParents: map[string]subagentParent{},
+		leads:           map[string]ledSince{},
 		dialing:         map[string]bool{},
 		redials:         map[string]redial{},
 	}
@@ -745,9 +747,14 @@ func (s *sessionViewState) subagentMeta(id string) (subagentParent, bool) {
 	return meta, ok
 }
 
-// noteSubagentParent remembers parent and node metadata for a single subagent.
+// noteSubagentParent remembers parent and node metadata for a single subagent,
+// and none for a session listed without a parent.
 func (s *sessionViewState) noteSubagentParent(info *protocol.SessionInfo) {
-	if info == nil || info.GetId() == "" || info.GetParentSessionId() == "" {
+	if info == nil || info.GetId() == "" {
+		return
+	}
+	if info.GetParentSessionId() == "" {
+		delete(s.subagentParents, info.GetId()) // the user took it out of its team
 		return
 	}
 	if s.subagentParents == nil {
@@ -840,6 +847,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 		signal.Set(s.RowOrder, pruned)
 	}
 	clear(s.subagentParents)
+	clear(s.leads)
 	clear(s.keptMissing)
 }
 
