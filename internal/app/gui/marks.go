@@ -276,6 +276,9 @@ func (a attachments) detach(m *model, path string) {
 type outgoing struct {
 	files []string // in the order attached, a marked image's copy in its place
 	notes string   // what the copies are of and what their comments say
+	// prompt is what a new session starts with in place of its form's Prompt,
+	// which keeps the meta prompt call that made it; "" for Prompt itself.
+	prompt string
 }
 
 // message is text with files, those of o that go by their paths, and o's

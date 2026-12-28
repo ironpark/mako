@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
@@ -73,6 +74,81 @@ type launchState struct {
 	marks        imageMarks // what is drawn on the images attached
 	Models       launchModelState
 	Skills       launchSkillState
+	Prompts      *metaPromptMenu // the meta prompts its prompt calls
+	submitted    newSession      // the form whose prompt called one last
+}
+
+// launchMetaPrompts is new session's tab id, as a caller of meta prompts. It
+// follows where the session starts and with which agents, not the rest of
+// the form.
+func (m *model) launchMetaPrompts(id string, l *launchState) metaPromptCaller {
+	where := ggui.Derived(func(read ggui.Read) launchWhere {
+		f := read.Get(l.Form)
+		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}
+	}).WithEqual(func(a, b launchWhere) bool { return a == b })
+	compared := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).RaceTargets }).WithEqual(slices.Equal)
+	return m.launchCaller(id, l, func() newSession {
+		signal.Get(where)
+		signal.Get(compared)
+		return signal.Peek(l.Form)
+	})
+}
+
+// submittedMetaPrompts is launchMetaPrompts for f, the form as it was
+// submitted: all of a call is for f, and is dropped once the form is another,
+// or starts a session already.
+func (m *model) submittedMetaPrompts(id string, l *launchState, f newSession) metaPromptCaller {
+	by := m.launchCaller(id, l, func() newSession { return f })
+	open := by.alive
+	by.alive = func() bool {
+		return open() && !signal.Peek(l.Starting) && deepEqual(signal.Peek(l.Form), f)
+	}
+	return by
+}
+
+// launchCaller is new session's tab id, as a caller of meta prompts for form.
+func (m *model) launchCaller(id string, l *launchState, form func() newSession) metaPromptCaller {
+	prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
+	return metaPromptCaller{
+		menu: l.Prompts, draft: prompt,
+		info: func() *protocol.SessionInfo {
+			f := form()
+			agent, profile := agentspec.SplitTarget(f.Agent)
+			s := &protocol.SessionInfo{NodeId: cmp.Or(f.NodeID, signal.Get(m.sessions.Conn).Self.GetId()), Project: f.Project, Agent: agent, Profile: profile}
+			switch {
+			case len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2:
+				s.Worktree = &protocol.Worktree{} // each agent's is on a branch of its own
+			case f.Worktree:
+				s.Worktree = &protocol.Worktree{Branch: strings.TrimSpace(f.Branch)}
+			}
+			return s
+		},
+		// Agents compared get the same prompt, so it is for each of them.
+		targets: func() []string {
+			f := form()
+			return raceTargetSet(f.Agent, f.RaceTargets)
+		},
+		alive:  func() bool { return m.sessions.peekLaunch(id) == l },
+		model:  func() string { return signal.Untrack(form).Model },
+		submit: func() { m.submitLaunch(id) },
+		clear:  func() { signal.Set(prompt, "") },
+		fail:   func(_, why string) { signal.Set(l.Err, why) },
+	}
+}
+
+// formChanged stops a meta prompt called for the form as it was before f, as
+// what it makes would start another session than the tab now shows.
+func (l *launchState) formChanged(f newSession) {
+	if !deepEqual(f, l.submitted) {
+		l.stopRun()
+	}
+}
+
+// stopRun stops the meta prompt called for the form, and says so.
+func (l *launchState) stopRun() {
+	if l.Prompts.cancel() {
+		signal.Set(l.Err, T("The meta prompt was stopped, as the new session was changed. Start it again."))
+	}
 }
 
 // launchOf is the state of new session's tab id, made for one it has none
@@ -132,10 +208,16 @@ func (l *launchState) setCloud(target, local string) {
 	signal.Update(l.Form, func(f newSession) newSession { f.Worktree, f.Team = false, ""; return f })
 }
 
+// taken reports whether the session starts already, with what it goes with.
+// One whose meta prompt still runs does not: a change to it stops that.
+func (l *launchState) taken() bool {
+	return signal.Peek(l.Starting) && !signal.Peek(l.Prompts.running)
+}
+
 // attach adds the files at paths on this machine to what the first prompt
-// goes with. A session already starting has taken what it goes with.
+// goes with.
 func (l *launchState) attach(paths []string) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
 	signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, paths); return f })
@@ -158,10 +240,11 @@ func (l *launchState) attachments(m *model) attachments {
 // machine: files go with the first prompt, and a folder is where the
 // session works, when it starts on this machine.
 func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
 	signal.Set(l.Err, "")
+	refused := ""
 	var files []string
 	for _, p := range paths {
 		info, err := os.Stat(p)
@@ -171,8 +254,14 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 		case m.onThisMachine(signal.Peek(l.Form).NodeID):
 			l.setProject(p)
 		default:
-			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
+			refused = Tf("%s is a folder; only files can be sent", baseName(p))
 		}
+	}
+	if len(files) > 0 {
+		l.stopRun() // before the files are kept, or the session starts without
+	}
+	if refused != "" {
+		signal.Set(l.Err, strings.TrimSpace(signal.Peek(l.Err)+" "+refused))
 	}
 	if len(files) == 0 {
 		return
@@ -201,9 +290,10 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 // it is written to a file. A session asked to start meanwhile waits for it,
 // and does not start without it when it cannot be written.
 func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
+	l.stopRun() // before the image is written, or the session starts without
 	l.pasting++
 	m.keepImage(png, func(path string) {
 		l.pasting--
@@ -251,7 +341,7 @@ func launchView(m *model, id string) ggui.Widget {
 	).Gap(12).Align(widget.AlignCenter))
 	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
 	return dropOn(framed(page, l.dropOver), l.dropOver, func(d pathDrag) {
-		if signal.Peek(l.Starting) {
+		if l.taken() {
 			return
 		}
 		if !m.onThisMachine(d.Node) {
@@ -405,7 +495,13 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		m.submitLaunch(id)
 	}
-	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
+	prompts := m.launchMetaPrompts(id, l)
+	prompts.submit = start
+	m.followMetaPrompts(prompts)
+	// Another folder or node has other meta prompts.
+	signal.Watch(where, func(launchWhere) { m.primeMetaPrompts(prompts) })
+	signal.Watch(l.Form, l.formChanged)
+	suggestion, claim, key := launchCommandMenu(m, prompts, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
 		editor := launchField(m, prompt, sh, start, claim, key).OnPasteImage(func(png []byte) bool {
@@ -470,7 +566,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return widget.Box(m.bindKeymapTextField(
 			ui.TextField(sessionName).Placeholder(T("Session name (optional)")).Name(T("Session name")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)).Pad(0, 4)
 	})
 	// A race names each agent's branch itself, so it asks for none.
@@ -480,12 +576,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		branchField := m.bindKeymapTextField(
 			ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)
 		baseField := m.bindKeymapTextField(
 			ui.TextField(base).Placeholder(T("Base branch (HEAD)")).Name(T("Base branch")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)
 		return widget.Box(widget.Row(
 			widget.Expanded(branchField),
@@ -541,7 +637,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		errLine,
 	).Gap(6).Stretch()
 	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)
-	return surface.Widget(&lane{child: widget.Box(widget.Column(suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
+	return surface.Widget(&lane{child: widget.Box(widget.Column(metaPromptRunningBar(l.Prompts), suggestion, box).Stretch()).Pad(10, 0, 18, 0)})
 }
 
 // launchWhere is what a new session's tab picks besides its prompt: the
@@ -713,13 +809,28 @@ func (m *model) browseLaunchFolder(l *launchState) {
 	})
 }
 
-func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readable[bool], openModel func(), openSkill func(string)) (ggui.Widget, func(ggui.KeyEvent) bool, func(ggui.KeyEvent) bool) {
-	dismissed, selected := ggui.State(""), ggui.State(0)
-	signal.Watch(prompt, func(string) { signal.Set(selected, 0) })
+// launchCommandMenu lists over a new session's prompt what it begins: a
+// command, or a meta prompt and what that takes, as composerMenu does.
+func launchCommandMenu(m *model, prompts metaPromptCaller, models, skills ggui.Readable[bool], openModel func(), openSkill func(string)) (ggui.Widget, func(ggui.KeyEvent) bool, func(ggui.KeyEvent) bool) {
+	prompt := prompts.draft
+	dismissed, selected, navigated := ggui.State(""), ggui.State(0), false
+	signal.Watch(prompt, func(draft string) {
+		signal.Set(selected, 0)
+		navigated = false
+		if signal.Peek(dismissed) != draft {
+			signal.Set(dismissed, "")
+		}
+	})
 	items := ggui.Derived(func(read ggui.Read) []menuItem {
 		draft := read.Get(prompt)
+		if draft == read.Get(dismissed) {
+			return nil
+		}
+		if _, ok := spec.ParseDraft(draft); ok {
+			return m.metaPromptItems(prompts, draft)
+		}
 		query, ok := commandQuery(draft)
-		if !ok || draft == read.Get(dismissed) {
+		if !ok {
 			return nil
 		}
 		var list []menuItem
@@ -734,41 +845,20 @@ func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readabl
 		return list
 	})
 	suggestion := ggui.Reactive(func() ggui.Widget {
-		list := signal.Get(items)
-		if len(list) == 0 {
-			return widget.EmptyBox()
-		}
-		pick := min(signal.Get(selected), len(list)-1)
-		rows := make([]ggui.Widget, len(list))
-		for i, item := range list {
-			rows[i] = menuRow(item, i == pick)
-		}
-		return widget.Box(menuPanel(widget.Column(rows...).Gap(2).Stretch())).Pad(0, 0, 6, 0)
+		return menuList(signal.Get(items), selected, m.metaPromptHint(prompts))
 	})
 	claim := func(ev ggui.KeyEvent) bool {
-		return ev.Key == ggui.KeyTab && plainKey(ev) && len(signal.Peek(items)) > 0
+		return ev.Key == ggui.KeyTab && plainKey(ev) && len(signal.Peek(items)) > 0 || prompts.menu.claimsEscape(ev)
 	}
 	key := func(ev ggui.KeyEvent) bool {
-		list := signal.Peek(items)
-		if !plainKey(ev) || len(list) == 0 {
+		if !plainKey(ev) {
 			return false
 		}
-		if stepPick(selected, len(list), ev.Key) {
+		if prompts.menu.escape(ev) {
 			return true
 		}
-		switch ev.Key {
-		case ggui.KeyEscape:
-			signal.Set(dismissed, signal.Peek(prompt))
-		case ggui.KeyEnter, ggui.KeyNumpadEnter, ggui.KeyTab:
-			item := list[min(signal.Peek(selected), len(list)-1)]
-			if ev.Key != ggui.KeyTab && item.passEnter {
-				return false
-			}
-			item.take()
-		default:
-			return false
-		}
-		return true
+		list := signal.Peek(items)
+		return len(list) > 0 && pressMenu(list, selected, &navigated, dismissed, prompt, ev)
 	}
 	return suggestion, claim, key
 }

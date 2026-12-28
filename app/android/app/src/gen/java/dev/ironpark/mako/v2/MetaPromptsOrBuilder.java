@@ -23,4 +23,28 @@ public interface MetaPromptsOrBuilder extends
    * <code>repeated .mako.v2.MetaPromptInfo items = 1 [json_name = "items"];</code>
    */
   int getItemsCount();
+
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @return The readError.
+   */
+  java.lang.String getReadError();
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @return The bytes for readError.
+   */
+  com.google.protobuf.ByteString
+      getReadErrorBytes();
 }

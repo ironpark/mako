@@ -967,13 +967,22 @@ func (m *sshManager) isDirect(nodeID string) bool {
 	if !config.IsSSHNodeID(nodeID) {
 		return false
 	}
+	if _, ok := m.entry(nodeID); !ok {
+		return false
+	}
+	return m.mode(nodeID) != sshremote.FeatureSSHDaemon
+}
+
+// mode is how nodeID, an SSH host, is reached: sshremote.FeatureSSHDaemon or
+// sshremote.FeatureSSHDirect, or "" while it is not.
+func (m *sshManager) mode(nodeID string) string {
 	e, ok := m.entry(nodeID)
 	if !ok {
-		return false
+		return ""
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.activeMode != sshremote.FeatureSSHDaemon
+	return e.activeMode
 }
 
 // dialDaemon opens a hailed mako protocol stream to a daemon-mode SSH host.

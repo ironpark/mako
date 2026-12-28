@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionArchive
+const Revision = RevisionFirstMetaPrompt
+
+// RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
+// MetaPrompts.read_error, and has a daemon fill in the branch and repo
+// built-ins a caller with no session leaves out.
+const RevisionFirstMetaPrompt = 106
 
 // RevisionArchive adds WorkspaceState.archived_projects and
 // archived_sessions, which an older daemon drops from the edits given it.
