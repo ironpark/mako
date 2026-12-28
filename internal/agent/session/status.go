@@ -149,6 +149,11 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		p.turns++
 		p.inTurn = false
 	}
+	// Idle is also what is left of a turn that was canceled, or of the
+	// conversation, except where only the screen or the program tells.
+	if !s.progSuppressAttention && status != prev && (status == protocol.AgentDone || status == protocol.AgentIdle && s.status == "") {
+		s.workLocked(WorkEnded)
+	}
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
 	progAttention := !s.progSuppressAttention && !s.hasAgentDriverLocked() && s.isProgramAttentionChangeLocked(progStatus, prevProg, now)
 	if !s.progSuppressAttention {

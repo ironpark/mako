@@ -1050,7 +1050,8 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			}
 			if r.stagedConv != nil {
 				if r.stagedConv.ConversationID != "" {
-					if conversationMoved(nextRec.Conv, *r.stagedConv) && nextRec.Meta.LeaveWork() {
+					if conversationMoved(nextRec.Conv, *r.stagedConv) {
+						nextRec.Meta.LeaveWork()
 						nextRec.Meta.Rev++
 					}
 					nextRec.Conv.ConversationID = r.stagedConv.ConversationID

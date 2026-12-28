@@ -908,6 +908,7 @@ type WorkEvent int
 
 const (
 	WorkBegan WorkEvent = iota // a turn began
+	WorkEnded                  // a turn came to its end, rather than was cut short
 	WorkMoved                  // to another conversation
 )
 

@@ -20,32 +20,30 @@ type PullRequest struct {
 
 // SameWork reports whether m and other tell the same of the agent's work.
 func (m Meta) SameWork(other Meta) bool {
-	return slices.Equal(m.PullRequests, other.PullRequests) && m.CanClose == other.CanClose && m.StepsLeft == other.StepsLeft
+	return slices.Equal(m.PullRequests, other.PullRequests) && m.CanClose == other.CanClose && m.StepsLeft == other.StepsLeft && m.InTurn == other.InTurn
 }
 
 // BeginWork drops what was settled of the agent's work as it begins a turn,
-// which may never tell of what it does, and reports whether that was anything.
-func (m *Meta) BeginWork() bool {
-	settled := func(pr PullRequest) bool { return protocol.PullRequestSettled(pr.ForgeState) }
-	if !m.CanClose && !slices.ContainsFunc(m.PullRequests, settled) {
-		return false
-	}
-	m.PullRequests, m.CanClose = slices.DeleteFunc(slices.Clone(m.PullRequests), settled), false
-	return true
+// which may never tell of what it does.
+func (m *Meta) BeginWork() {
+	m.CanClose = false
+	m.PullRequests = slices.DeleteFunc(slices.Clone(m.PullRequests), func(pr PullRequest) bool {
+		return protocol.PullRequestSettled(pr.ForgeState)
+	})
+	m.InTurn = len(m.PullRequests) > 0
 }
 
-// LeaveWork is BeginWork for an agent that moves to another conversation: the
-// steps left were of the one before, as are the pull requests still open.
-func (m *Meta) LeaveWork() bool {
-	changed := m.BeginWork() || m.StepsLeft
-	m.StepsLeft = false
-	if slices.ContainsFunc(m.PullRequests, func(pr PullRequest) bool { return !pr.Earlier }) {
-		m.PullRequests, changed = slices.Clone(m.PullRequests), true
-		for i := range m.PullRequests {
-			m.PullRequests[i].Earlier = true
-		}
+// EndWork is the end of the turn that BeginWork began.
+func (m *Meta) EndWork() { m.InTurn = false }
+
+// LeaveWork is BeginWork for an agent that moves to another conversation: what
+// is left was of the one before, as are the pull requests still open.
+func (m *Meta) LeaveWork() {
+	m.BeginWork()
+	m.StepsLeft, m.InTurn = false, false
+	for i := range m.PullRequests {
+		m.PullRequests[i].Earlier = true
 	}
-	return changed
 }
 
 // conversationMoved reports whether a session with the conversation of was
@@ -63,7 +61,8 @@ func (tx *Tx) leaveWork() {
 		if base == nil || next == nil || tx.deletedRecords[id] || !conversationMoved(base.Conv, next.Conv) {
 			continue
 		}
-		if next.Meta.LeaveWork() {
+		was := next.Meta
+		if next.Meta.LeaveWork(); !next.Meta.SameWork(was) {
 			next.Meta.Rev++
 			tx.metaTouched[id] = true
 		}

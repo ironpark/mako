@@ -32,7 +32,7 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 	if len(m.PullRequests) == 0 && !m.CanClose {
 		return nil
 	}
-	w := &protocol.AgentWork{CanClose: m.CanClose, Unfinished: m.StepsLeft}
+	w := &protocol.AgentWork{CanClose: m.CanClose, Unfinished: m.StepsLeft || m.InTurn}
 	for _, pr := range m.PullRequests {
 		w.PullRequests = append(w.PullRequests, &protocol.AgentPullRequest{Url: pr.URL, State: pr.ForgeState})
 	}
@@ -113,7 +113,7 @@ func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs
 			prs, unread = append(prs, sessionstore.PullRequest{URL: url}), true
 		}
 	}
-	m.PullRequests, m.CanClose, m.StepsLeft = prs, in.CanClose, in.Done < in.Total && len(prs) > 0
+	m.PullRequests, m.CanClose, m.StepsLeft, m.InTurn = prs, in.CanClose, in.Done < in.Total && len(prs) > 0, false
 	return m, unread
 }
 
@@ -143,17 +143,23 @@ func pullRequestURLs(addresses []string) ([]string, error) {
 // after ev.
 func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
 	after := func(m *sessionstore.Meta) bool {
-		if ev == session.WorkMoved {
-			return m.LeaveWork()
+		was := *m
+		switch ev {
+		case session.WorkBegan:
+			m.BeginWork()
+		case session.WorkEnded:
+			m.EndWork()
+		case session.WorkMoved:
+			m.LeaveWork()
 		}
-		return m.BeginWork()
+		return !m.SameWork(was)
 	}
 	if rec, ok := d.storeSessions().Get(id); !ok || !after(&rec.Meta) {
 		return
 	}
 	_, changed, err := d.storeSessions().CommitMeta(id, after)
 	if err != nil {
-		d.log.Warn("could not clear what was settled of an agent's work", "session", id, "err", err)
+		d.log.Warn("could not keep what became of an agent's work", "session", id, "err", err)
 	}
 	if changed {
 		d.changes.fire(false, true)

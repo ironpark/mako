@@ -224,6 +224,9 @@ type Meta struct {
 	// StepsLeft is whether its last report was of a job not finished. It is
 	// kept only with pull requests: with none, CanClose tells.
 	StepsLeft bool `json:"steps_left,omitempty"`
+	// InTurn is whether a turn began that neither ended nor told of its work,
+	// as one cut short by a crash. It is kept as StepsLeft is.
+	InTurn bool `json:"in_turn,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.

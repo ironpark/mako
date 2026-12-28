@@ -204,8 +204,9 @@ public  final class AgentWork extends
   private boolean unfinished_;
   /**
    * <pre>
-   * unfinished says that the agent's last report had steps left. Unlike
-   * job_progress it is kept once the session has ended.
+   * unfinished says that the agent's last report had steps left or was not
+   * taken, or that a turn since has not ended, as one cut short by a crash.
+   * Unlike job_progress it is kept once the session has ended.
    * </pre>
    *
    * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
@@ -217,8 +218,9 @@ public  final class AgentWork extends
   }
   /**
    * <pre>
-   * unfinished says that the agent's last report had steps left. Unlike
-   * job_progress it is kept once the session has ended.
+   * unfinished says that the agent's last report had steps left or was not
+   * taken, or that a turn since has not ended, as one cut short by a crash.
+   * Unlike job_progress it is kept once the session has ended.
    * </pre>
    *
    * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
@@ -230,8 +232,9 @@ public  final class AgentWork extends
   }
   /**
    * <pre>
-   * unfinished says that the agent's last report had steps left. Unlike
-   * job_progress it is kept once the session has ended.
+   * unfinished says that the agent's last report had steps left or was not
+   * taken, or that a turn since has not ended, as one cut short by a crash.
+   * Unlike job_progress it is kept once the session has ended.
    * </pre>
    *
    * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
@@ -537,8 +540,9 @@ public  final class AgentWork extends
 
     /**
      * <pre>
-     * unfinished says that the agent's last report had steps left. Unlike
-     * job_progress it is kept once the session has ended.
+     * unfinished says that the agent's last report had steps left or was not
+     * taken, or that a turn since has not ended, as one cut short by a crash.
+     * Unlike job_progress it is kept once the session has ended.
      * </pre>
      *
      * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
@@ -550,8 +554,9 @@ public  final class AgentWork extends
     }
     /**
      * <pre>
-     * unfinished says that the agent's last report had steps left. Unlike
-     * job_progress it is kept once the session has ended.
+     * unfinished says that the agent's last report had steps left or was not
+     * taken, or that a turn since has not ended, as one cut short by a crash.
+     * Unlike job_progress it is kept once the session has ended.
      * </pre>
      *
      * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
@@ -565,8 +570,9 @@ public  final class AgentWork extends
     }
     /**
      * <pre>
-     * unfinished says that the agent's last report had steps left. Unlike
-     * job_progress it is kept once the session has ended.
+     * unfinished says that the agent's last report had steps left or was not
+     * taken, or that a turn since has not ended, as one cut short by a crash.
+     * Unlike job_progress it is kept once the session has ended.
      * </pre>
      *
      * <code>bool unfinished = 3 [json_name = "unfinished"];</code>

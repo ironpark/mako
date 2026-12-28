@@ -282,6 +282,43 @@ func TestStepsLeftOutliveTheSession(t *testing.T) {
 	}
 }
 
+// A turn cut short may leave behind what no report told of, also once its
+// pull request is merged. One that came to its end does not.
+func TestATurnCutShortHoldsBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		does func(a workAgent)
+		want bool
+	}{
+		"cut short":                  {func(a workAgent) {}, false},
+		"cut short, waiting":         {func(a workAgent) { a.sess.SetStatus(protocol.AgentWaiting) }, false},
+		"canceled":                   {func(a workAgent) { a.sess.SetStatus(protocol.AgentIdle) }, false},
+		"ended":                      {func(a workAgent) { a.sess.SetStatus(protocol.AgentDone) }, true},
+		"cut short once it was done": {func(a workAgent) { a.report(reportProgressArgs{Done: 2, Total: 2}) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.sess.SetStatus(protocol.AgentWorking)
+			c.does(a)
+			p, err := os.FindProcess(a.sess.PID())
+			if err == nil {
+				err = p.Kill()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-a.sess.Done()
+			a.become("merged")
+			for who, d := range map[string]*Daemon{"the daemon": a.d, "a restarted one": a.restarted()} {
+				if s := a.infoBy(d); protocol.WorkSettled(s) != c.want {
+					t.Errorf("by %s: can be deleted: %v, want %v; %v", who, !c.want, c.want, s.GetAgentWork())
+				}
+			}
+		})
+	}
+}
+
 // A closed pull request may be opened again.
 func TestAReopenedPullRequestIsOpen(t *testing.T) {
 	a := newWorkAgent(t)

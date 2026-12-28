@@ -1048,8 +1048,9 @@ type AgentWork struct {
 	// can_close says that the agent has nothing left that is unsaved or waits
 	// for the user.
 	CanClose bool `protobuf:"varint,2,opt,name=can_close,json=canClose,proto3" json:"can_close,omitempty"`
-	// unfinished says that the agent's last report had steps left. Unlike
-	// job_progress it is kept once the session has ended.
+	// unfinished says that the agent's last report had steps left or was not
+	// taken, or that a turn since has not ended, as one cut short by a crash.
+	// Unlike job_progress it is kept once the session has ended.
 	Unfinished    bool `protobuf:"varint,3,opt,name=unfinished,proto3" json:"unfinished,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

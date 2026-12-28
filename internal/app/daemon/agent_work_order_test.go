@@ -21,6 +21,7 @@ type workRule struct {
 	named     map[string]bool   // those of the job at hand
 	stepsLeft bool
 	canClose  bool
+	inTurn    bool // one that has told of nothing yet
 }
 
 func (r *workRule) forgetSettled(except []string) {
@@ -42,18 +43,18 @@ func (r *workRule) report(in reportProgressArgs) {
 			r.state[url] = "unread"
 		}
 	}
-	r.stepsLeft, r.canClose = in.Done < in.Total, in.CanClose
+	r.stepsLeft, r.canClose, r.inTurn = in.Done < in.Total, in.CanClose, false
 }
 
 func (r *workRule) begin() {
 	r.forgetSettled(nil)
-	r.canClose = false
+	r.canClose, r.inTurn = false, true
 }
 
 func (r *workRule) move() {
 	r.begin()
 	clear(r.named)
-	r.stepsLeft = false
+	r.stepsLeft, r.inTurn = false, false
 }
 
 func (r *workRule) read(states map[string]string) {
@@ -70,7 +71,7 @@ func (r *workRule) canDelete() bool {
 			return false
 		}
 	}
-	return !r.stepsLeft && (r.canClose || len(r.named) > 0)
+	return !r.stepsLeft && !r.inTurn && (r.canClose || len(r.named) > 0)
 }
 
 // Reports, turns and changes of conversation that come at once are kept in the
@@ -146,7 +147,14 @@ func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 			t.Fatal(err)
 		}
 		kept.Wait()
-		a.sess.SetStatus(protocol.AgentDone)
+		if r.IntN(4) == 0 {
+			log = append(log, "canceled")
+			a.sess.SetStatus(protocol.AgentIdle)
+		} else {
+			log = append(log, "ended")
+			rule.inTurn = false
+			a.sess.SetStatus(protocol.AgentDone)
+		}
 		check := func() {
 			got, want := protocol.WorkSettled(a.info()), rule.canDelete()
 			if got != want {
