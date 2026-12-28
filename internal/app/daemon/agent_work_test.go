@@ -136,6 +136,28 @@ func TestSettledWorkIsOfTheLastJobOnly(t *testing.T) {
 			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
 			a.turn()
 		}, false},
+		"merged during a later job, with steps left": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.sess.SetStatus(protocol.AgentWorking)
+			a.report(reportProgressArgs{Done: 1, Total: 3})
+			a.become("merged")
+			a.sess.SetStatus(protocol.AgentDone)
+		}, false},
+		"the same turn, resumed after an approval": {func(a workAgent) {
+			a.sess.SetStatus(protocol.AgentWorking)
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}, CanClose: true})
+			a.become("merged")
+			seq, _, ok := a.sess.HoldApproval(&protocol.Approval{Id: "ask", Tool: "Bash"})
+			if !ok || a.info().GetStatus() != protocol.AgentWaiting {
+				a.t.Fatalf("not held for approval: %v", a.info().GetStatus())
+			}
+			a.sess.FinishApproval(seq, "ask", protocol.AgentWorking)
+			if a.info().GetStatus() != protocol.AgentWorking {
+				a.t.Fatalf("not resumed: %v", a.info().GetStatus())
+			}
+			a.sess.SetStatus(protocol.AgentDone)
+		}, true},
 		"another conversation": {func(a workAgent) {
 			a.sess.SetConversation("first", "")
 			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
