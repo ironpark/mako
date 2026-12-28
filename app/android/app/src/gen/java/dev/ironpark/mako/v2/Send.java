@@ -535,7 +535,7 @@ public  final class Send extends
    * <pre>
    * if_logged sends nothing, and fails as busy, unless the agent's log has
    * the conversation with all the agent was told: to stop a session that is to
-   * go on elsewhere from that log (revision 105).
+   * go on elsewhere from that log (revision 108).
    * </pre>
    *
    * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
@@ -549,7 +549,7 @@ public  final class Send extends
    * <pre>
    * if_logged sends nothing, and fails as busy, unless the agent's log has
    * the conversation with all the agent was told: to stop a session that is to
-   * go on elsewhere from that log (revision 105).
+   * go on elsewhere from that log (revision 108).
    * </pre>
    *
    * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
@@ -563,7 +563,7 @@ public  final class Send extends
    * <pre>
    * if_logged sends nothing, and fails as busy, unless the agent's log has
    * the conversation with all the agent was told: to stop a session that is to
-   * go on elsewhere from that log (revision 105).
+   * go on elsewhere from that log (revision 108).
    * </pre>
    *
    * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
@@ -1195,7 +1195,7 @@ public  final class Send extends
      * <pre>
      * if_logged sends nothing, and fails as busy, unless the agent's log has
      * the conversation with all the agent was told: to stop a session that is to
-     * go on elsewhere from that log (revision 105).
+     * go on elsewhere from that log (revision 108).
      * </pre>
      *
      * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
@@ -1209,7 +1209,7 @@ public  final class Send extends
      * <pre>
      * if_logged sends nothing, and fails as busy, unless the agent's log has
      * the conversation with all the agent was told: to stop a session that is to
-     * go on elsewhere from that log (revision 105).
+     * go on elsewhere from that log (revision 108).
      * </pre>
      *
      * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
@@ -1225,7 +1225,7 @@ public  final class Send extends
      * <pre>
      * if_logged sends nothing, and fails as busy, unless the agent's log has
      * the conversation with all the agent was told: to stop a session that is to
-     * go on elsewhere from that log (revision 105).
+     * go on elsewhere from that log (revision 108).
      * </pre>
      *
      * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>

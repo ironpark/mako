@@ -37,7 +37,7 @@ const Revision = RevisionUnlogged
 
 // RevisionUnlogged adds SessionInfo.unlogged and Send.if_logged, to stop an
 // agent only once its log has what it was told.
-const RevisionUnlogged = 105
+const RevisionUnlogged = 108
 
 // RevisionArchive adds WorkspaceState.archived_projects and
 // archived_sessions, which an older daemon drops from the edits given it.

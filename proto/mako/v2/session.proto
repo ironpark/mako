@@ -217,8 +217,8 @@ message SessionInfo {
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
   // unlogged says that the agent was told something its log does not have
-  // yet, and which it would lose, stopped now (revision 105).
-  bool unlogged = 53;
+  // yet, and which it would lose, stopped now (revision 108).
+  bool unlogged = 55;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).
@@ -615,7 +615,7 @@ message Send {
   string tui_action = 8;
   // if_logged sends nothing, and fails as busy, unless the agent's log has
   // the conversation with all the agent was told: to stop a session that is to
-  // go on elsewhere from that log (revision 105).
+  // go on elsewhere from that log (revision 108).
   bool if_logged = 9;
 }
 

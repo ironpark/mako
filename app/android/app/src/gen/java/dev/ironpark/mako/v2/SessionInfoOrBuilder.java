@@ -824,10 +824,10 @@ public interface SessionInfoOrBuilder extends
   /**
    * <pre>
    * unlogged says that the agent was told something its log does not have
-   * yet, and which it would lose, stopped now (revision 105).
+   * yet, and which it would lose, stopped now (revision 108).
    * </pre>
    *
-   * <code>bool unlogged = 53 [json_name = "unlogged"];</code>
+   * <code>bool unlogged = 55 [json_name = "unlogged"];</code>
    * @return The unlogged.
    */
   boolean getUnlogged();

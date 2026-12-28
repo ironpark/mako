@@ -632,8 +632,8 @@ type SessionInfo struct {
 	// or moved to another conversation (revision 99).
 	JobProgress *JobProgress `protobuf:"bytes,52,opt,name=job_progress,json=jobProgress,proto3" json:"job_progress,omitempty"`
 	// unlogged says that the agent was told something its log does not have
-	// yet, and which it would lose, stopped now (revision 105).
-	Unlogged      bool `protobuf:"varint,53,opt,name=unlogged,proto3" json:"unlogged,omitempty"`
+	// yet, and which it would lose, stopped now (revision 108).
+	Unlogged      bool `protobuf:"varint,55,opt,name=unlogged,proto3" json:"unlogged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3087,7 +3087,7 @@ type Send struct {
 	TuiAction string `protobuf:"bytes,8,opt,name=tui_action,json=tuiAction,proto3" json:"tui_action,omitempty"`
 	// if_logged sends nothing, and fails as busy, unless the agent's log has
 	// the conversation with all the agent was told: to stop a session that is to
-	// go on elsewhere from that log (revision 105).
+	// go on elsewhere from that log (revision 108).
 	IfLogged      bool `protobuf:"varint,9,opt,name=if_logged,json=ifLogged,proto3" json:"if_logged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6272,7 +6272,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x0fomp_queue_count\x182 \x01(\rR\rompQueueCount\x12,\n" +
 	"\x12omp_queue_revision\x183 \x01(\x04R\x10ompQueueRevision\x127\n" +
 	"\fjob_progress\x184 \x01(\v2\x14.mako.v2.JobProgressR\vjobProgress\x12\x1a\n" +
-	"\bunlogged\x185 \x01(\bR\bunloggedB\f\n" +
+	"\bunlogged\x187 \x01(\bR\bunloggedB\f\n" +
 	"\n" +
 	"_exit_code\"\x99\x01\n" +
 	"\vJobProgress\x12\x12\n" +
