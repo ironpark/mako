@@ -1,9 +1,12 @@
 package gui
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -645,5 +648,49 @@ func TestCarryOnNoteAndALateUpdate(t *testing.T) {
 				t.Fatalf("told to carry on: %v, want %v", got, tt.note)
 			}
 		})
+	}
+}
+
+type logged struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// The window logs that it asked for a move with a note, not what that says,
+// and nothing of one without.
+func TestMoveLogsItsNote(t *testing.T) {
+	for _, now := range []bool{true, false} {
+		r := newStopRig(t, workingBee())
+		logs := &logged{}
+		before := log.Writer()
+		log.SetOutput(logs)
+		t.Cleanup(func() { log.SetOutput(before) })
+		r.m.moveSession("bee", folder("/w/dest"))
+		if now {
+			r.stopped <- nil
+			r.m.moveNow(r.m.moveOf("bee"))
+			probeUntil(t, r.p, "the stop", func() bool { return len(r.stops) == 1 })
+			r.settle()
+		}
+		r.status(protocol.AgentIdle)
+		r.check()
+		r.check()
+		note := r.request(t).GetNote()
+		got := logs.String()
+		if (note != "") != now || strings.Contains(got, "move session bee: asked for with a note") != now || now && strings.Contains(got, note) {
+			t.Errorf("stopped %v, note %q, logged:\n%s", now, note, got)
+		}
 	}
 }
