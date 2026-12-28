@@ -2769,7 +2769,10 @@ var catalogKo = gguii18n.Catalog{
 		"The row in the sidebar fills up as the agent finishes the steps of its job.": "에이전트가 작업 단계를 끝낼 때마다 사이드바의 행이 채워집니다.",
 		"Fill colour": "채우기 색",
 		"Pick one, or type a hex colour such as #6cc08a.": "색을 고르거나 #6cc08a 같은 16진수 색을 입력하세요.",
-		"Theme's green": "테마의 초록색",
+		"Theme's green":    "테마의 초록색",
+		"Colour when done": "완료 색",
+		"A little stronger than the fill, in the same colour or your own.": "채우기보다 조금 더 진하며, 같은 색이나 직접 고른 색을 씁니다.",
+		"Same as the fill": "채우기 색과 같게",
 
 		// UI scale & font preferences
 		"UI scale":               "UI 크기",
