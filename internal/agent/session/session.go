@@ -303,6 +303,7 @@ type Session struct {
 	// that it is run in the order it came; pendingWork is guarded by mu.
 	workMu      sync.Mutex
 	pendingWork []func()
+	workBegun   bool // WorkBegan was told, and WorkEnded not since; guarded by mu
 	// reported is what the agent's status line, bridge, screen, or Configure
 	// last said of its live state (model, effort, permission mode, fast mode,
 	// window, cost, limits); guarded by mu.
@@ -913,6 +914,7 @@ const (
 )
 
 func (s *Session) workLocked(ev WorkEvent) {
+	s.workBegun = ev == WorkBegan
 	if s.spec.OnWork != nil {
 		s.pendingWork = append(s.pendingWork, func() { s.spec.OnWork(ev) })
 	}
@@ -1161,6 +1163,11 @@ func (s *Session) reportStatusLocked(status protocol.AgentStatus, seq int64) boo
 	// evidence, but keep one completion timestamp for attention and alerts.
 	if s.status != status || status != protocol.AgentDone {
 		s.statusAt = time.Now()
+	}
+	// Work that a turn left running shows as that turn at work still, though
+	// the agent is at another now.
+	if protocol.AtWork(status) && s.pub.inTurn && (s.status == protocol.AgentDone || s.status == protocol.AgentIdle) {
+		s.workLocked(WorkBegan)
 	}
 	s.status = status
 	s.statusSeq = seq

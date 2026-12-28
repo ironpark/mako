@@ -232,4 +232,37 @@ func TestSessionTellsWhatItsAgentWorksOn(t *testing.T) {
 	expect("the same conversation")
 	s.SetConversation("second", "")
 	expect("another conversation", WorkMoved)
+	s.SetStatus(protocol.AgentWorking)
+	s.ReportSubagent("second", "child", true, time.Now().UnixNano())
+	s.SetStatus(protocol.AgentDone)
+	expect("a turn whose subagents go on", WorkBegan)
+	s.ReportPrompt(false, s.StatusWatermark()+1)
+	expect("a prompt meanwhile", WorkBegan)
+	s.SetStatus(protocol.AgentDone)
+	s.ReportSubagent("second", "child", false, time.Now().UnixNano())
+	expect("the end of both", WorkEnded)
+}
+
+// Where only the screen tells, a session that is resumed first shows a prompt
+// at rest, which is no end of the turn that was cut short before it.
+func TestAResumedScreenEndsNoTurn(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	var told []WorkEvent
+	s.spec.OnWork = func(ev WorkEvent) { told = append(told, ev) }
+	shows := func(state detect.State) {
+		s.mu.Lock()
+		s.screen = &screenWatch{state: state, visible: true, at: time.Now()}
+		s.recomputeLocked(time.Now())
+		s.unlockLifecycle(nil)
+	}
+	shows(detect.Idle)
+	if len(told) != 0 {
+		t.Errorf("at rest from the start: told %v", told)
+	}
+	shows(detect.Working)
+	shows(detect.Unknown)
+	shows(detect.Idle)
+	if want := []WorkEvent{WorkBegan, WorkEnded}; !slices.Equal(told, want) {
+		t.Errorf("a turn: told %v, want %v", told, want)
+	}
 }

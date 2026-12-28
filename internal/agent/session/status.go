@@ -150,8 +150,9 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		p.inTurn = false
 	}
 	// Idle is also what is left of a turn that was canceled, or of the
-	// conversation, except where only the screen or the program tells.
-	if !s.progSuppressAttention && status != prev && (status == protocol.AgentDone || status == protocol.AgentIdle && s.status == "") {
+	// conversation, except where only the screen or the program tells: there
+	// it ends the turn they told of, not one cut short before.
+	if !s.progSuppressAttention && status != prev && (status == protocol.AgentDone || status == protocol.AgentIdle && s.status == "" && s.workBegun) {
 		s.workLocked(WorkEnded)
 	}
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
