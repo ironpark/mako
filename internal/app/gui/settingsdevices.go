@@ -30,6 +30,10 @@ func hostSwitch(m *model, name string, f func(*hostDraft) *bool) ggui.Widget {
 // anything to save, or something is to be said of the last save. It is under
 // every page, since the draft is one, whichever page edited it.
 func saveBar(m *model) ggui.Widget {
+	return saveBarRounded(m, 0)
+}
+
+func saveBarRounded(m *model, bottomRight float64) ggui.Widget {
 	// The saved configuration is no signal; reading the note, which every
 	// save and revert writes, keeps the comparison current.
 	dirty := ggui.Derived(func(read ggui.Read) bool {
@@ -65,7 +69,11 @@ func saveBar(m *model) ggui.Widget {
 			}),
 			buttons,
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(hline(), widget.Box(bar).Pad(10, 24).Fill(skin.Surface1)).Stretch()
+		box := widget.Box(bar).Pad(10, 24).Fill(skin.Surface1)
+		if bottomRight > 0 {
+			box = box.Corners(ggui.Corners{BottomRight: bottomRight})
+		}
+		return widget.Column(hline(), box).Stretch()
 	})
 }
 

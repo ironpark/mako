@@ -16,11 +16,51 @@ type backdropOverlay struct {
 // In shader order. Normal is the canvas's ordinary source-over operation.
 var backdropModes = []string{"normal", "multiply", "screen", "overlay", "soft-light", "darken", "lighten", "difference"}
 
+// Fixed-function GPU blend states for modes that do not need to sample the
+// destination framebuffer as a shader texture, avoiding an offscreen layer.
+//
+// For premultiplied source (S_k, a_k) = opacity * (S, a_s) and destination
+// (B, a_b):
+//   - screen:   out_rgb = S_k + B*(1 - S_k),         out_a = a_k + a_b*(1 - a_k)
+//     (exact W3C screen compositing for every a_b in [0, 1])
+//   - multiply: out_rgb = S_k*B + B*(1 - a_k),       out_a = a_k + a_b*(1 - a_k)
+//     (exact W3C multiply compositing over Mako's opaque surfaces, a_b == 1)
+var (
+	backdropBlendMultiply = ggfx.Blend{
+		BlendFactorSourceRGB:        ggfx.BlendFactorDestinationColor,
+		BlendFactorDestinationRGB:   ggfx.BlendFactorOneMinusSourceAlpha,
+		BlendOperationRGB:           ggfx.BlendOperationAdd,
+		BlendFactorSourceAlpha:      ggfx.BlendFactorOne,
+		BlendFactorDestinationAlpha: ggfx.BlendFactorOneMinusSourceAlpha,
+		BlendOperationAlpha:         ggfx.BlendOperationAdd,
+	}
+	backdropBlendScreen = ggfx.Blend{
+		BlendFactorSourceRGB:        ggfx.BlendFactorOne,
+		BlendFactorDestinationRGB:   ggfx.BlendFactorOneMinusSourceColor,
+		BlendOperationRGB:           ggfx.BlendOperationAdd,
+		BlendFactorSourceAlpha:      ggfx.BlendFactorOne,
+		BlendFactorDestinationAlpha: ggfx.BlendFactorOneMinusSourceAlpha,
+		BlendOperationAlpha:         ggfx.BlendOperationAdd,
+	}
+)
+
+func overlayHardwareBlend(mode int) (ggfx.Blend, bool) {
+	switch mode {
+	case 1:
+		return backdropBlendMultiply, true
+	case 2:
+		return backdropBlendScreen, true
+	default:
+		return ggfx.Blend{}, false
+	}
+}
+
 // Paint the child once, preserving its input regions. When ready carries the
-// decoded backdrop texture, normal overlays draw directly with zero offscreen
-// layers and non-normal blends use a single clipped layer instead of nested
-// full-window src + result layers. A screen that cannot be sampled still needs
-// an intermediate layer for non-normal blends.
+// decoded backdrop texture, normal, multiply, and screen overlays draw directly
+// with zero offscreen layers (fixed-function GPU blend states) and remaining
+// shader blend modes use a single clipped layer instead of nested full-window
+// src + result layers. A screen that cannot be sampled still needs an
+// intermediate layer for shader-only blend modes.
 func paintImageOverlay(dst *ggui.Canvas, r ggui.Rect, child, picture ggui.Widget, ready *backdropReady, mode string, opacity float64) {
 	index := slices.Index(backdropModes, mode)
 	if dst == nil || dst.Image == nil || opacity <= 0 {
@@ -56,6 +96,11 @@ func paintImageOverlay(dst *ggui.Canvas, r ggui.Rect, child, picture ggui.Widget
 			dst.Paint(child, r)
 			return
 		}
+		if blend, ok := overlayHardwareBlend(index); ok {
+			dst.Paint(child, r)
+			compositeOverlayTexBlend(dst, cover, ready.tex, ready.b.Fit == "repeat", at, room, blend, opacity)
+			return
+		}
 		if !dst.Image.CanBeSource() {
 			dst.Layer(ggui.LayerOptions{Bounds: r}, func(layer *ggui.Canvas) {
 				layer.Paint(child, r)
@@ -76,6 +121,39 @@ func paintImageOverlay(dst *ggui.Canvas, r ggui.Rect, child, picture ggui.Widget
 	}
 	dst.Paint(child, r)
 	compositeOverlay(dst, r, picture, index, opacity)
+}
+
+func compositeOverlayTexBlend(dst *ggui.Canvas, cover ggui.Rect, tex *ggfx.Image, repeat bool, at, room ggui.Rect, blend ggfx.Blend, opacity float64) {
+	target := dst.Clip(cover)
+	if target.Image == nil || target.Image.Bounds().Empty() || tex == nil || opacity <= 0 {
+		return
+	}
+	srcB := tex.Bounds()
+	sw, sh := float64(srcB.Dx()), float64(srcB.Dy())
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	drawTile := func(rect ggui.Rect) {
+		if rect.Empty() || rect.Intersect(cover).Empty() {
+			return
+		}
+		var op ggfx.DrawImageOptions
+		op.Filter = ggfx.FilterLinear
+		op.Blend = blend
+		if opacity < 1 {
+			op.ColorScale.ScaleAlpha(float32(opacity))
+		}
+		op.GeoM.Scale(rect.Size.W/sw, rect.Size.H/sh)
+		op.GeoM.Concat(target.Geo(rect.Origin))
+		target.Image.DrawImage(tex, &op)
+	}
+	if !repeat {
+		drawTile(at)
+		return
+	}
+	for tile := range tiles(at, room) {
+		drawTile(tile)
+	}
 }
 
 func compositeOverlayTex(dst *ggui.Canvas, cover ggui.Rect, tex *ggfx.Image, repeat bool, at, room ggui.Rect, mode int, opacity float64) {
@@ -132,9 +210,12 @@ func drawOverlayBlendTex(out, base, src *ggfx.Image, mode int, scale float64, at
 	}
 	shader := overlayTexShader()
 	u := shader.NewUniforms()
-	u.SetSlice("base_min", []float32{float32(b.Min.X), float32(b.Min.Y)})
-	u.SetSlice("tile_min", []float32{float32(at.Origin.X * scale), float32(at.Origin.Y * scale)})
-	u.SetSlice("tile_size", []float32{float32(tileSz.W * scale), float32(tileSz.H * scale)})
+	baseMin := [2]float32{float32(b.Min.X), float32(b.Min.Y)}
+	tileMin := [2]float32{float32(at.Origin.X * scale), float32(at.Origin.Y * scale)}
+	tileSzPx := [2]float32{float32(tileSz.W * scale), float32(tileSz.H * scale)}
+	u.SetSlice("base_min", baseMin[:])
+	u.SetSlice("tile_min", tileMin[:])
+	u.SetSlice("tile_size", tileSzPx[:])
 	u.Set("mode", int32(mode))
 	u.SetBool("repeat", repeat)
 

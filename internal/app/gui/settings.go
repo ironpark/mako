@@ -95,11 +95,16 @@ func settingsBody(m *model) ggui.Widget {
 	})
 	return ggui.Reactive(func() ggui.Widget {
 		radius := signal.Get(m.appearance).theme.RadiusLg
+		// Round each side's outer corners directly instead of Clip() on the
+		// full 1320x860 dialog box: ClipRoundedInset would allocate an ~18 MB
+		// offscreen layer and block TextInput caret offload for Search and all
+		// settings fields.
 		body := widget.Box(widget.Row(
-			settingsSidebar(m),
+			settingsSidebar(m, radius),
 			vline(),
-			widget.Expanded(widget.Box(widget.Column(widget.Expanded(content), saveBar(m)).Stretch()).Fill(skin.Surface0)),
-		).Stretch()).Height(settingsDialogHeight).Radius(radius).Clip()
+			widget.Expanded(widget.Box(widget.Column(widget.Expanded(content), saveBarRounded(m, radius)).Stretch()).
+				Fill(skin.Surface0).Corners(ggui.Corners{TopRight: radius, BottomRight: radius})),
+		).Stretch()).Height(settingsDialogHeight)
 		return ggui.FromFuncs(body.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
 			dst.OnEscape(m.settingsEscape)
 			dst.Paint(body, r)

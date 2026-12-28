@@ -1,9 +1,11 @@
 package blockview
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -182,5 +184,87 @@ func TestUnderlineTabsKeepSelectionOnResize(t *testing.T) {
 		if !ok || active.Rect.Size.W < natural-0.5 || active.Rect.Origin.X < 0 || active.Rect.Origin.X+active.Rect.Size.W > width {
 			t.Fatalf("at width %v, selected tab missing or clipped: %+v, natural width %v", width, active, natural)
 		}
+	}
+}
+
+// Growing full-pane containers (c.Grow > 0 || c.Fill) skip appearing's
+// offscreen fade layer so spinners inside new plugin views offload immediately
+// without allocating a viewport-sized layer.
+func TestGrowingAppearingNodeSkipsLayerAndOffloadsSpinner(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	first := &protocol.UiNode{Id: "/", Kind: "column", Fill: true, Children: []*protocol.UiNode{
+		{Id: "/head", Kind: "text", Text: "Header"},
+	}}
+	withSpinner := &protocol.UiNode{Id: "/", Kind: "column", Fill: true, Children: []*protocol.UiNode{
+		{Id: "/head", Kind: "text", Text: "Header"},
+		{Id: "/loading", Kind: "column", Grow: 1, Children: []*protocol.UiNode{
+			{Id: "/loading/spin", Kind: "progress", Variant: "spinner", Text: "Loading…"},
+		}},
+	}}
+
+	cur := ggui.State(first)
+	form := newBlockForm()
+	build := func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			tree := signal.Get(cur)
+			form.redraw()
+			form.turn()
+			v := newTreeView(nil, "plugin:p/b", "", form, tree)
+			v.plugin = "p"
+			v.animate = true
+			return v.node(tree, false)
+		})
+	}
+
+	wp := ggui.NewWindowProbe(build, ggui.Sz(400, 500))
+	defer wp.Close()
+	wp.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true, ResidentSprites: true})
+	var layers []ggui.MotionLayer
+	wp.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = slices.Clone(l); return true })
+
+	wp.Step(0)
+	signal.Set(cur, withSpinner)
+	now = now.Add(16 * time.Millisecond)
+	fr := wp.Step(16 * time.Millisecond)
+	if len(form.appearing) != 0 {
+		t.Fatalf("growing container was wrapped in appearing: %v", form.appearing)
+	}
+	if len(layers) == 0 {
+		t.Fatal("SpinnerWidget inside growing container did not offload to compositor")
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded spinner requested Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+}
+
+// Once a non-growing node's appearFor motion has completed, appearing.Paint
+// skips its offscreen layer even if Paint runs without a fresh Layout, letting
+// nested spinners offload cleanly.
+func TestAppearingSkipsLayerOnceFinished(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	p, cur, _ := motionRig(t, colTree(lineNode("/a")))
+	img := ggfx.NewImage(400, 600)
+	defer img.Deallocate()
+
+	update(p, cur, colTree(
+		&protocol.UiNode{Id: "/busy", Kind: "progress", Variant: "spinner", Text: "Working…"},
+		lineNode("/a"),
+	))
+	// Mid-animation: 1 fade layer.
+	now = now.Add(60 * time.Millisecond)
+	p.Draw(img)
+	if got := p.Layers(); got != 1 {
+		t.Fatalf("mid-appear used %d layers, want 1", got)
+	}
+	// Past appearFor: 0 layers.
+	now = now.Add(appearFor + 50*time.Millisecond)
+	p.Draw(img)
+	if got := p.Layers(); got != 0 {
+		t.Fatalf("completed appear used %d layers, want 0", got)
 	}
 }

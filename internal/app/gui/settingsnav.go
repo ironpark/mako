@@ -162,7 +162,7 @@ func settingsShown(m *model) map[string]bool {
 }
 
 // settingsSidebar is the search over the settings' pages.
-func settingsSidebar(m *model) ggui.Widget {
+func settingsSidebar(m *model, radius float64) ggui.Widget {
 	search := widget.Box(widget.Row(
 		icon("search").Size(14).Color(skin.Muted),
 		widget.Expanded(widget.AutoFocus(widget.TextInput(m.settings.Query).Placeholder(T("Search settings")).Name(T("Search settings")).
@@ -196,7 +196,7 @@ func settingsSidebar(m *model) ggui.Widget {
 		widget.Expanded(skin.Scroll(widget.Padding(groups(false), 0, 0, 4, 8)).Gutter()),
 		hline(),
 		widget.Padding(groups(true), 8, 8),
-	).Stretch()).Width(settingsNavWidth).Fill(skin.Sidebar)
+	).Stretch()).Width(settingsNavWidth).Fill(skin.Sidebar).Corners(ggui.Corners{TopLeft: radius, BottomLeft: radius})
 }
 
 // settingsNavItem is a page's line in the sidebar, which leads to its first

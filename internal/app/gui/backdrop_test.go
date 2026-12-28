@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
@@ -242,6 +243,154 @@ func TestBackdropDirectOverlayDrawsWithSingleOrZeroLayers(t *testing.T) {
 			}
 			p.Frame()
 			p.Close()
+		}
+	}
+}
+
+func TestBackdropHardwareBlendZeroLayersAndPixelParity(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	path := filepath.Join(t.TempDir(), "overlay.png")
+	if err := writeGradient(path, color.RGBA{R: 220, G: 90, B: 40, A: 200}, color.RGBA{R: 30, G: 110, B: 230, A: 255}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify normal, multiply, and screen allocate 0 offscreen layers, while
+	// shader-only blend modes (e.g. overlay, difference) use 1 clipped layer.
+	img := ggfx.NewImage(120, 90)
+	defer img.Deallocate()
+	for _, fit := range []string{"cover", "contain", "fill", "repeat"} {
+		for _, tc := range []struct {
+			mode       string
+			wantLayers int
+		}{
+			{"normal", 0},
+			{"multiply", 0},
+			{"screen", 0},
+			{"overlay", 1},
+			{"difference", 1},
+		} {
+			signal.Update(m.Prefs, func(p prefs) prefs {
+				p.WindowBackdrop = backdrop{
+					Image:   path,
+					Opacity: 0.6,
+					Fit:     fit,
+					MarginX: 8,
+					MarginY: 6,
+					Overlay: backdropOverlay{Enabled: true, Mode: tc.mode},
+				}.normalized()
+				return p
+			})
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				return backdropped(m, windowBackdrop, widget.EmptyBox().Fill(skin.Surface0), ggui.Const(false))
+			}, ggui.Sz(120, 90))
+			if !p.WaitFor(func() bool {
+				p.Frame()
+				st := loadBackdropTexture(path, false, fit == "repeat", m.post)
+				return signal.Peek(st).done
+			}, 5*time.Second) {
+				p.Close()
+				t.Fatalf("fit=%s mode=%s: backdrop texture did not load", fit, tc.mode)
+			}
+			p.Draw(img)
+			if got := p.Layers(); got != tc.wantLayers {
+				p.Close()
+				t.Fatalf("fit=%s mode=%s: used %d offscreen layers, want %d", fit, tc.mode, got, tc.wantLayers)
+			}
+			p.Close()
+		}
+	}
+
+	// Verify algebraic equivalence of the fixed-function hardware blend equations
+	// (backdropBlendMultiply, backdropBlendScreen) against overlayTexSource +
+	// Layer(Fade: 1-opacity) across opaque/semi-transparent inputs and opacities.
+	evalFactor := func(f ggfx.BlendFactor, src, dst [4]float64, ch int) float64 {
+		switch f {
+		case ggfx.BlendFactorZero:
+			return 0
+		case ggfx.BlendFactorOne:
+			return 1
+		case ggfx.BlendFactorSourceColor:
+			return src[ch]
+		case ggfx.BlendFactorOneMinusSourceColor:
+			return 1 - src[ch]
+		case ggfx.BlendFactorSourceAlpha:
+			return src[3]
+		case ggfx.BlendFactorOneMinusSourceAlpha:
+			return 1 - src[3]
+		case ggfx.BlendFactorDestinationColor:
+			return dst[ch]
+		case ggfx.BlendFactorOneMinusDestinationColor:
+			return 1 - dst[ch]
+		default:
+			t.Fatalf("unexpected blend factor %v", f)
+			return 0
+		}
+	}
+	evalHW := func(b ggfx.Blend, src, dst [4]float64) [4]float64 {
+		var out [4]float64
+		for ch := range 3 {
+			out[ch] = evalFactor(b.BlendFactorSourceRGB, src, dst, ch)*src[ch] +
+				evalFactor(b.BlendFactorDestinationRGB, src, dst, ch)*dst[ch]
+		}
+		out[3] = evalFactor(b.BlendFactorSourceAlpha, src, dst, 3)*src[3] +
+			evalFactor(b.BlendFactorDestinationAlpha, src, dst, 3)*dst[3]
+		return out
+	}
+	evalShader := func(mode int, src, dst [4]float64, opacity float64) [4]float64 {
+		// Mirror overlayTexSource + Layer(Fade: 1-opacity) source-over.
+		var r [4]float64
+		if src[3] == 0 || dst[3] == 0 {
+			r = src
+		} else {
+			for ch := range 3 {
+				bv, sv := dst[ch]/dst[3], src[ch]/src[3]
+				var bl float64
+				if mode == 1 {
+					bl = bv * sv
+				} else {
+					bl = bv + sv - bv*sv
+				}
+				r[ch] = ((1-dst[3])*sv + dst[3]*bl) * src[3]
+			}
+			r[3] = src[3]
+		}
+		for ch := range 4 {
+			r[ch] *= opacity
+		}
+		var out [4]float64
+		for ch := range 4 {
+			out[ch] = r[ch] + (1-r[3])*dst[ch]
+		}
+		return out
+	}
+
+	for _, modeIdx := range []int{1, 2} {
+		blend, ok := overlayHardwareBlend(modeIdx)
+		if !ok {
+			t.Fatalf("mode %d expected hardware blend", modeIdx)
+		}
+		baseAlphas := []float64{1.0}
+		if modeIdx == 2 { // screen is exact even over semi-transparent/clear destinations
+			baseAlphas = []float64{0.0, 0.35, 1.0}
+		}
+		for _, ba := range baseAlphas {
+			dst := [4]float64{0.28 * ba, 0.53 * ba, 0.77 * ba, ba}
+			for _, sa := range []float64{0.0, 0.4, 1.0} {
+				src := [4]float64{0.86 * sa, 0.35 * sa, 0.16 * sa, sa}
+				for _, opacity := range []float64{0.0, 0.25, 0.6, 1.0} {
+					scaledSrc := [4]float64{src[0] * opacity, src[1] * opacity, src[2] * opacity, src[3] * opacity}
+					got := evalHW(blend, scaledSrc, dst)
+					want := evalShader(modeIdx, src, dst, opacity)
+					for ch := range 4 {
+						if diff := got[ch] - want[ch]; diff > 1e-12 || diff < -1e-12 {
+							t.Fatalf("mode=%s ba=%v sa=%v op=%v ch=%d: hw=%.6f want=%.6f",
+								backdropModes[modeIdx], ba, sa, opacity, ch, got[ch], want[ch])
+						}
+					}
+				}
+			}
 		}
 	}
 }

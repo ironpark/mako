@@ -70,16 +70,27 @@ func (f *blockForm) turn() {
 	}
 }
 
-// appear eases child in as a node new to the tree: from nothing to its
-// height, unless grows says its height is its container's to give, and
-// from clear to opaque. It is child as it is when id is not coming in.
+// appearOpaqueFloor is the opacity above which an 8-bit fade rounds to opaque
+// (255/255); skipping the offscreen layer past this avoids allocating a layer
+// for visually imperceptible tail frames and lets nested spinners offload early.
+const appearOpaqueFloor = 1 - 1.0/255.0
+
+// appear eases child in as a node new to the tree: from nothing to its height
+// and from clear to opaque. Full-pane containers whose height is given by their
+// parent (grows) show immediately instead of opening a viewport-sized offscreen
+// layer that blocks nested spinners and text carets from compositor offload.
 func (v *treeView) appear(parent, id string, child ggui.Widget, grows bool, fresh int) ggui.Widget {
 	f := v.form
-	if !v.animate || id == "" {
+	if !v.animate || id == "" || grows {
 		return child
 	}
 	m, coming := f.appearing[id]
-	if !coming {
+	if coming {
+		if _, moving := m.At(ggui.FrameTime()); !moving && m.Target() == 1 {
+			delete(f.appearing, id)
+			return child
+		}
+	} else {
 		if fresh > appearMost || !f.isNew(parent, id) {
 			return child
 		}
@@ -90,24 +101,19 @@ func (v *treeView) appear(parent, id string, child ggui.Widget, grows bool, fres
 		m.MoveTo(0, time.Time{}, 0)
 		f.appearing[id] = m
 	}
-	return surface.Widget(&appearing{child: child, motion: m, grows: grows})
+	return surface.Widget(&appearing{child: child, motion: m})
 }
 
 // appearing is a node coming in: see treeView.appear.
 type appearing struct {
 	child  ggui.Widget
 	motion *ggui.Motion
-	grows  bool
 	at     float64   // how far in the last layout had it
 	size   ggui.Size // the child's own
 }
 
 func (a *appearing) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	a.at = a.motion.Easing(ggui.EaseOut).LayoutTo(env, 1, appearFor)
-	if a.grows {
-		a.size = ggui.MeasureWidget(a.child, c, env)
-		return a.size
-	}
 	inner := c
 	inner.MinH = 0
 	a.size = ggui.MeasureWidget(a.child, inner, env)
@@ -116,7 +122,12 @@ func (a *appearing) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	at := min(max(a.at, 0), 1)
-	if at >= 1 {
+	// Re-check live motion progress so a partial paint after appearFor elapsed
+	// never keeps an offscreen layer open using a stale Layout value.
+	if live, moving := a.motion.At(ggui.FrameTime()); !moving && live >= 1 && r.Size.H >= a.size.H-0.5 {
+		at = 1
+	}
+	if at >= appearOpaqueFloor {
 		dst.Paint(a.child, r)
 		return
 	}
@@ -125,14 +136,7 @@ func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	// It drops in from a little above as it shows.
 	place := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y-4*(1-at)), ggui.Sz(r.Size.W, max(r.Size.H, a.size.H)))
-	if a.grows {
-		place.Size = r.Size
-	}
-	clip := r
-	if a.grows {
-		clip = place.Cover(r)
-	}
-	dst.Clip(clip).Layer(ggui.LayerOptions{Fade: 1 - at}, func(l *ggui.Canvas) { l.Paint(a.child, place) })
+	dst.Clip(r).Layer(ggui.LayerOptions{Fade: 1 - at, Bounds: r}, func(l *ggui.Canvas) { l.Paint(a.child, place) })
 }
 
 // tabStrip is an underlined strip of tabs whose underline slides from the

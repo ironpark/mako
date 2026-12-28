@@ -263,12 +263,13 @@ func (v *treeView) codeNode(n *protocol.UiNode) ggui.Widget {
 		headRow = append(headRow, widget.Text(lang).Font(ggui.DefaultMonoFont()).Size(11).Color(skin.Muted).NoWrap())
 	}
 	headRow = append(headRow, widget.Spacer(), copyBtn)
-	header := widget.Box(widget.Row(headRow...).Gap(6).Align(widget.AlignCenter)).Pad(3, 8).Fill(skin.Surface2)
+	header := widget.Box(widget.Row(headRow...).Gap(6).Align(widget.AlignCenter)).Pad(3, 8).Fill(skin.Surface2).
+		Corners(ggui.Corners{TopLeft: 7, TopRight: 7})
 	return widget.Box(widget.Column(
 		header,
 		hline(),
 		widget.Box(body).Pad(8, 10),
-	).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Clip()
+	).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 }
 
 func (v *treeView) progressNode(n *protocol.UiNode) ggui.Widget {
