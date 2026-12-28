@@ -236,3 +236,22 @@ func TestCarryOnNoteIsSentOnce(t *testing.T) {
 		})
 	}
 }
+
+// Move now is not offered while it stops the turn: a second stop could reach
+// the agent when it is back at its prompt, and mean something else there.
+func TestMoveNowStopsOnce(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	r.m.moveSession("bee", folder("/w/dest"))
+	r.stopped <- errors.New("not connected")
+	r.stopped <- nil
+	r.m.moveNow(r.m.moveOf("bee"))
+	offered := r.m.canMoveNow("bee")
+	r.m.moveNow(r.m.moveOf("bee"))
+	r.settle()
+	if len(r.stops) != 1 || offered {
+		t.Fatalf("stopped %d times, offered again %v", len(r.stops), offered)
+	}
+	if !r.m.canMoveNow("bee") {
+		t.Fatal("not offered again though the stop failed")
+	}
+}

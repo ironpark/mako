@@ -137,11 +137,11 @@ func (m *model) toastWaiting(mv *folderMove, why string) {
 }
 
 // canMoveNow reports whether session id waits to move for nothing but the
-// turn its agent is on, which moveNow can stop.
+// turn its agent is on, which moveNow can stop and is not stopping yet.
 func (m *model) canMoveNow(id string) bool {
 	mv := m.moveOf(id)
 	s, ok := m.session(id)
-	return ok && mv != nil && mv.state == moveWaiting && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
+	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
 }
 
 // moveNow stops the turn the session of mv is on, so that it moves without
@@ -152,9 +152,11 @@ func (m *model) moveNow(mv *folderMove) {
 		return
 	}
 	mv.stopping = true
+	m.setMove(mv.id, mv)
 	m.interruptTurn(mv.id, func() {
 		if cur := m.moveOf(mv.id); cur != nil { // which may have taken the place of mv
 			cur.stopping, cur.stopped = false, false
+			m.setMove(cur.id, cur)
 		}
 	})
 }
