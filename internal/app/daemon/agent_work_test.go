@@ -379,6 +379,42 @@ func TestARefusedRoundEnds(t *testing.T) {
 	}
 }
 
+// One that takes too long each time keeps none of the others from being read,
+// before or after it.
+func TestASlowPullRequestHoldsUpNoOther(t *testing.T) {
+	const slow, next = "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"
+	for name, late := range map[string]error{"timed out": fmt.Errorf("asking: %w", context.DeadlineExceeded), "GitHub gave up": forge.ErrTooSlow} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, slow, next}})
+			round := func(answers map[string]string) error {
+				return a.d.readPullRequests(t.Context(), allPullRequests, func(_ context.Context, url string) (string, error) {
+					if state := answers[url]; state != "" {
+						return state, nil
+					}
+					return "", late
+				})
+			}
+			if err := round(map[string]string{testPR: "merged", next: "merged"}); err != nil {
+				t.Errorf("one slow: %v", err)
+			}
+			var states []string
+			for _, pr := range a.info().GetAgentWork().GetPullRequests() {
+				states = append(states, pr.GetState())
+			}
+			if want := []string{"merged", "", "merged"}; !slices.Equal(states, want) {
+				t.Errorf("read %q, want %q", states, want)
+			}
+			if protocol.WorkSettled(a.info()) {
+				t.Error("can be deleted with one never read")
+			}
+			if err := round(nil); !errors.Is(err, late) {
+				t.Errorf("none answered: %v, want an error, so that GitHub is asked less", err)
+			}
+		})
+	}
+}
+
 // While GitHub refuses it is asked ever less, whatever the agents tell, and
 // every minute again once it answers; a closed pull request only at times.
 func TestPullRequestsAreAskedForLessWhileRefused(t *testing.T) {

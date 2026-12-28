@@ -47,6 +47,28 @@ func TestPullRequestStateTellsWhoseFaultItIs(t *testing.T) {
 	}
 }
 
+// GitHub giving up on one request is told apart from it refusing any.
+func TestPullRequestStateTellsWhatWasTooSlow(t *testing.T) {
+	if err := gitops.SetHTTPSCredential("https://"+githubHost, gitops.HTTPSCredential{Username: "x-access-token", Password: "tok"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
+	saved := hostClient.Transport
+	t.Cleanup(func() { hostClient.Transport = saved })
+	for status, want := range map[int]bool{http.StatusBadGateway: true, http.StatusGatewayTimeout: true, http.StatusForbidden: false, http.StatusServiceUnavailable: false} {
+		hostClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			res, err := jsonResponse(r, map[string]any{"message": "no"})
+			if res != nil {
+				res.StatusCode, res.Status = status, http.StatusText(status)
+			}
+			return res, err
+		})
+		if _, err := PullRequestState(t.Context(), "https://github.com/o/r/pull/1"); err == nil || errors.Is(err, ErrTooSlow) != want {
+			t.Errorf("%d: %v, want too slow %v", status, err, want)
+		}
+	}
+}
+
 func TestPullRequestURL(t *testing.T) {
 	const want = "https://github.com/ironpark/mako/pull/344"
 	for _, address := range []string{want, want + "/", want + "/files", want + "?w=1#discussion_r1", " https://GitHub.com/ironpark/mako/pull/344 ", "https://github.com/IronPark/Mako/pull/344"} {

@@ -205,11 +205,14 @@ func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Co
 // readPullRequests reads each pull request of round, once however many
 // sessions have it, and keeps what became of it. One
 // whose number does not exist is dropped, as nothing ever settles it. It
-// stops at the first GitHub gives no answer for, returning why.
+// stops at the first GitHub refuses, returning why. One that takes too long
+// is left for the next round, and is an error only when none was answered.
 func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, read func(ctx context.Context, url string) (string, error)) error {
 	records := d.storeSessions().AllRecords()
 	states, unknown := map[string]string{}, map[string]bool{}
 	refused := func() error {
+		var late error
+		answered := false
 		for _, rec := range records {
 			for _, pr := range rec.Meta.PullRequests {
 				if _, done := states[pr.URL]; done || !round.reads(pr) {
@@ -218,7 +221,11 @@ func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, r
 				asked, cancel := context.WithTimeout(ctx, pullRequestTimeout)
 				state, err := read(asked, pr.URL)
 				cancel()
+				states[pr.URL] = state
 				switch {
+				case ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, forge.ErrTooSlow)):
+					late = err
+					continue
 				case errors.Is(err, forge.ErrNoPullRequest):
 					unknown[pr.URL] = true
 				case errors.Is(err, forge.ErrPullRequestUnread):
@@ -226,10 +233,13 @@ func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, r
 				case err != nil:
 					return err
 				}
-				states[pr.URL] = state
+				answered = true
 			}
 		}
-		return nil
+		if answered {
+			return nil
+		}
+		return late
 	}()
 	// became is what m has once the round is kept, asked being what it had as
 	// the round began: what a report changed since is left for the next.

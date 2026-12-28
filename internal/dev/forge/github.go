@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -275,6 +276,10 @@ func githubResponseWith(ctx context.Context, client *http.Client, method, u, acc
 	return out, resp.Header, nil
 }
 
+// ErrTooSlow is a request that GitHub itself gave up on, which says nothing of
+// any other.
+var ErrTooSlow = errors.New("the request took GitHub too long")
+
 // githubError is what GitHub said of a request it refused.
 func githubError(resp *http.Response, out []byte) error {
 	var e struct {
@@ -299,8 +304,11 @@ func githubError(resp *http.Response, out []byte) error {
 	if len(more) > 0 {
 		msg += ": " + strings.Join(more, "; ")
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
 		return fmt.Errorf("GitHub refused this node's login (%s): %w", msg, errNoLogin)
+	case http.StatusBadGateway, http.StatusGatewayTimeout:
+		return fmt.Errorf("GitHub answered %s: %s: %w", resp.Status, msg, ErrTooSlow)
 	}
 	return fmt.Errorf("GitHub answered %s: %s", resp.Status, msg)
 }
