@@ -272,6 +272,7 @@ type Session struct {
 	convTurns        uint64    // the turns ended before the conversation began
 	lastMessage      time.Time // when the conversation last said something, as its log has it
 	given            []given   // what the agent was told and its log lacks; see told.go
+	queuedAt         time.Time // when the last of what its log says was queued was
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
 	// of the agent's last start of a conversation, and endTold says the
@@ -1498,6 +1499,7 @@ func (s *Session) ReportActivity(id string, a transcript.ActivityState) {
 		s.reportStatusLocked(a.Status, a.At.UnixNano())
 	}
 	s.lastMessage = a.Said
+	s.queueLocked(a.Queued)
 	s.settleToldLocked(a.Heard, a.Acted)
 	s.childLogs = a.Agents
 	s.recomputeLocked(time.Now())

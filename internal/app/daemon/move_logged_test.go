@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,73 @@ func TestMoveNowWaitsForTheLogOfCodex(t *testing.T) {
 				t.Fatalf("turns began with %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A message typed in the terminal while Claude Code works goes to its queue,
+// of which only its log tells. Stopped, it would not have that.
+func TestMoveNowWaitsForWhatClaudeHasQueued(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	logged(t, s, "assistant", "I am at it.")
+	queued := func(content string) {
+		t.Helper()
+		line, _ := json.Marshal(map[string]any{"type": "queue-operation", "operation": "enqueue", "timestamp": time.Now(), "sessionId": s.Info().GetConversationId(), "content": content})
+		f, err := os.OpenFile(s.TranscriptPath(), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.Write(append(line, '\n'))
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued("<task-notification>\n<task-id>b3</task-id>\n<status>completed</status>\n</task-notification>")
+	if err := stopForMove(t, d, s); err != nil {
+		t.Fatalf("a notice of its own holds it: %v", err)
+	}
+	queued("and the docs")
+	for range 2 { // however often the log is read
+		if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeBusy) {
+			t.Fatalf("stopped with a message in its queue: %v", err)
+		}
+	}
+	logged(t, s, "user", "and the docs")
+	if err := stopForMove(t, d, s); err != nil {
+		t.Fatal(err)
+	}
+	// One taken out of the queue again holds it for that turn only.
+	queued("never mind")
+	if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeBusy) {
+		t.Fatalf("stopped with a message in its queue: %v", err)
+	}
+	s.ReportTurnEnd(time.Now().UnixNano())
+	s.ReportTold("the third task", time.Now())
+	s.ReportPrompt(false, time.Now().UnixNano())
+	logged(t, s, "user", "the third task")
+	if err := stopForMove(t, d, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The prompt that tells of another conversation, as one resumed, is told in
+// that one.
+func TestMoveNowWaitsForThePromptOfAnotherConversation(t *testing.T) {
+	d, s, conv, path := slowLog(t)
+	turn(s)
+	writeTurn(t, path, conv, s.Info().GetProject())
+	d.findConversation(t.Context(), s)
+	next := conversationUUID()
+	nextPath := filepath.Join(filepath.Dir(path), next+".jsonl")
+	writeTurn(t, nextPath, next, s.Info().GetProject())
+	input, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": next, "transcript_path": nextPath, "prompt": "do this"})
+	_, _ = sendServeHookPipe(t, d, hookMessage{Token: d.hookToken(s.ID()), Session: s.ID(), Agent: "claude", Seq: time.Now().UnixNano(), Input: input})
+	waitFor(t, "the conversation", func() bool { return s.TranscriptPath() == nextPath && s.Info().GetStatus() == protocol.AgentWorking })
+	if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeBusy) {
+		t.Fatalf("stopped before its log had the message: %v", err)
+	}
+	logged(t, s, "user", "do this")
+	if err := stopForMove(t, d, s); err != nil {
+		t.Fatal(err)
 	}
 }

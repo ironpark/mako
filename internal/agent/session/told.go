@@ -59,11 +59,29 @@ func (s *Session) ReportTold(text string, at time.Time) {
 	case i >= 0 && s.given[i].text == "":
 		s.given[i].text = msg.text
 		return
-	case !msg.amid:
+	case i >= 0:
+		msg.amid = true // the turn began with one of the two, and the other waits
+	case !msg.amid && !s.pub.inTurn: // else it answers what the agent asks amid one
 		s.given = nil // what it rested without writing down is gone
 	}
 	s.given = append(s.given, msg)
 	s.given = s.given[max(0, len(s.given)-toldMax):]
+}
+
+// queueLocked records what the log says went to the agent's queue: messages
+// typed in the terminal while it was on a turn, of which nothing else tells.
+func (s *Session) queueLocked(queued []transcript.Prompt) {
+	for _, q := range queued {
+		if !q.At.After(s.queuedAt) || q.At.Before(s.started) {
+			continue
+		}
+		s.queuedAt = q.At
+		text := foldTold(q.Text)
+		if s.pub.inTurn && !slices.ContainsFunc(s.given, func(t given) bool { return t.text == text }) {
+			s.given = append(s.given, given{text: text, at: q.At, amid: true})
+			s.given = s.given[max(0, len(s.given)-toldMax):]
+		}
+	}
 }
 
 // tell is ReportTold of text typed now with keys, if they submit it. A command

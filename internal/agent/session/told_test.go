@@ -61,3 +61,39 @@ func TestToldOfOneMessageTwice(t *testing.T) {
 		}
 	}
 }
+
+// Of two messages given to an agent at rest one after the other, the turn
+// begins with one, and the other waits in the agent's queue: its word on the
+// first says nothing of that.
+func TestToldTwiceBeforeATurnBegan(t *testing.T) {
+	now := time.Now()
+	s := &Session{state: protocol.StateRunning}
+	s.ReportTold("a", now)
+	s.ReportTold("b", now.Add(100*time.Millisecond))
+	s.ReportTold("a", now.Add(200*time.Millisecond)) // as its hook says
+	s.pub.status = protocol.AgentWorking
+	s.settleToldLocked([]transcript.Prompt{{Text: "a", At: now}}, now.Add(time.Second))
+	if lacks, _ := s.Unlogged(); !lacks {
+		t.Fatal("the second is forgotten")
+	}
+	s.settleToldLocked([]transcript.Prompt{{Text: "a", At: now}, {Text: "b", At: now.Add(2 * time.Second)}}, now.Add(time.Second))
+	if lacks, _ := s.Unlogged(); lacks {
+		t.Fatalf("both are logged, but not %+v", s.given)
+	}
+}
+
+// What the user says to an agent that asks amid its turn does not take from the
+// queue what waits there for the turn to end.
+func TestToldWhileItAsks(t *testing.T) {
+	now := time.Now()
+	s := &Session{state: protocol.StateRunning}
+	s.pub.status, s.pub.inTurn = protocol.AgentWorking, true
+	s.ReportTold("queued", now)
+	s.pub.status = protocol.AgentWaiting
+	s.ReportTold("yes", now.Add(20*time.Second))
+	s.pub.status = protocol.AgentWorking
+	s.settleToldLocked(nil, now.Add(30*time.Second))
+	if len(s.given) != 1 || s.given[0].text != "queued" {
+		t.Fatalf("remembers %+v", s.given)
+	}
+}

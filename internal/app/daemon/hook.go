@@ -830,6 +830,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			if err := d.reportConversation(s, msg.Seq, ev); err != nil {
 				d.log.Warn("hooks: report dropped", "session", msg.Session, "err", err)
 			}
+			s.ReportTold(ev.Prompt, time.Unix(0, msg.Seq)) // which the one before took along
 		}
 		// Last, as the hook waits for it: the turn waits on the hook.
 		d.checkpointTurn(ctx, s, msg.Seq, ev)

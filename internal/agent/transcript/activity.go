@@ -24,6 +24,7 @@ type Activity struct {
 	at     time.Time
 	said   time.Time // when the latest prompt or reply was written
 	heard  []Prompt  // the latest prompts
+	queued []Prompt  // the latest messages its queue took, come to or not
 	acted  time.Time // when the agent last said or did something
 	tasks  backgroundTasks
 	goal   goalTracker
@@ -47,6 +48,7 @@ type ActivityState struct {
 	At     time.Time
 	Said   time.Time
 	Heard  []Prompt  // the latest prompts
+	Queued []Prompt  // the latest messages its queue took, come to or not
 	Acted  time.Time // when the agent last said or did something
 	Agents []*protocol.SubAgent
 	Tasks  []*protocol.BackgroundTask // see backgroundTasks
@@ -70,7 +72,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		a.dec, a.subs = logs.NewDecoder(), newSubAgents(logs)
 		a.calls = map[string]*protocol.ChatMessage{}
 		a.status, a.at, a.said = "", time.Time{}, time.Time{}
-		a.heard, a.acted = nil, time.Time{}
+		a.heard, a.queued, a.acted = nil, nil, time.Time{}
 		a.tasks = backgroundTasks{}
 		a.goal = goalTracker{}
 		a.commands = nil
@@ -85,6 +87,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 	goals, hasGoals := logs.(agent.LogGoals)
 	commands, hasCommands := logs.(agent.LoggedCommands)
 	authLogs, hasAuth := logs.(agent.LogAuthErrors)
+	queue, hasQueue := logs.(agent.LogQueue)
 	convID := info.GetConversationId()
 	a.tail.Read(path, reset, func(line []byte) {
 		if hasCommands {
@@ -109,6 +112,12 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		if hasStatus {
 			if status, at := events.StatusEvent(line); status != "" && !at.Before(a.at) {
 				a.status, a.at = status, at
+			}
+		}
+		if hasQueue {
+			if text, at := queue.QueuedPrompt(line); text != "" {
+				a.queued = append(a.queued, Prompt{Text: text, At: at})
+				a.queued = a.queued[max(0, len(a.queued)-heardMax):]
 			}
 		}
 		if hasAuth {
@@ -164,6 +173,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		At:            a.at,
 		Said:          a.said,
 		Heard:         slices.Clone(a.heard),
+		Queued:        slices.Clone(a.queued),
 		Acted:         a.acted,
 		Agents:        a.subs.Read(path, a.list),
 		Tasks:         a.tasks.list(),
