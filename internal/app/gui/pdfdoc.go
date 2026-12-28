@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abiriadev/ggpdf"
-	"github.com/abiriadev/ggpdf/folio"
-	"github.com/abiriadev/ggpdf/pdfview"
+	"github.com/ggstaxx/ggpdf"
+	"github.com/ggstaxx/ggpdf/folio"
+	"github.com/ggstaxx/ggpdf/pdfview"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"

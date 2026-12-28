@@ -5,11 +5,11 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/abiriadev/ggpdf v0.0.0-20261227161048-1c30e199d8e6
 	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
+	github.com/ggstaxx/ggpdf v0.0.0-20261228142356-5f3f9b8b45b2
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0

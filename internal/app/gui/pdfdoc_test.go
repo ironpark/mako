@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abiriadev/ggpdf/pdfview"
+	"github.com/ggstaxx/ggpdf/pdfview"
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/blockview"
