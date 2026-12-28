@@ -62,6 +62,8 @@ type launchState struct {
 	Starting *ggui.StateValue[bool]
 	// Placed is whether the user put it among its project's agents.
 	Placed *ggui.StateValue[bool]
+	// revealed is whether the list has scrolled to its row, once, as it opened.
+	revealed bool
 	// dropOver is whether files are held over the tab, to be attached.
 	dropOver *ggui.StateValue[bool]
 	// pasting counts the images pasted and not written yet, and

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -225,6 +226,59 @@ func TestNewSessionIsScrolledToAsItOpens(t *testing.T) {
 		if got := scroll.Offset(); got != 0 {
 			t.Fatalf("scrolled back to it, by %v", got)
 		}
+	}
+}
+
+// It scrolls to it once: not as the user comes back to its tab or its space, and
+// never the project tree above, though that reaches as far down as the row.
+func TestOnlyTheAgentsScrollToANewSessionAndOnce(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	var sessions []*protocol.SessionInfo
+	for i := range 60 {
+		sessions = append(sessions, idleIn(fmt.Sprintf("agent%02d", i), fmt.Sprintf("/w/proj%02d", i)))
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupNone, true })
+	m.newSpace("Other")
+	m.setSpace(allSpace)
+	p := newShortcutsProbe(t, m)
+	settle := func() {
+		for range 60 {
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	settle()
+	tree := func() float64 { return sidebarRowAt(t, p, "proj00").Y }
+	scroll := func() *widget.ScrollController { return m.chrome.agentScrolls[m.spacesNow().Space] }
+	top := tree()
+	var opened []string
+	for range 3 {
+		id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+		opened = append(opened, id)
+		settle()
+		if got, end := scroll().Offset(), scroll().MaxOffset(); got < end-20 {
+			t.Fatalf("scrolled by %v of %v", got, end)
+		}
+		if got := tree(); got != top {
+			t.Fatalf("the tree went from %v to %v", top, got)
+		}
+	}
+	scroll().JumpTo(0)
+	settle()
+	m.selectSession(opened[0])
+	settle()
+	if got := scroll().Offset(); got != 0 {
+		t.Fatalf("back at its tab, scrolled by %v", got)
+	}
+	m.moveSpace(1)
+	settle()
+	m.moveSpace(-1)
+	settle()
+	if got := scroll().Offset(); got > 1 {
+		t.Fatalf("back in its space, scrolled by %v", got)
 	}
 }
 

@@ -333,18 +333,32 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 // launchReveal scrolls the list to a new session's row as it is opened.
 type launchReveal struct {
 	foot float64 // what covers the foot of the list
-	last string  // the new session last scrolled to
+	list *widget.ScrollController
 }
 
-// row is w, the row of new session id, which is shown if on.
-func (v *launchReveal) row(w ggui.Widget, id string, on bool) ggui.Widget {
+// row is w, the row of the new session l, nil once closed, shown if on. Only the list
+// scrolls: a Canvas.RequestReveal is taken by the project tree above it too, if
+// that is long enough to reach as far down as the row.
+func (v *launchReveal) row(w ggui.Widget, l *launchState, on bool) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		return ggui.MeasureWidget(w, c, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(w, r)
-		if on && v.last != id {
-			v.last = id
-			dst.RequestReveal(ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+v.foot)))
+		if !on || l == nil || l.revealed {
+			return
+		}
+		view, ok := dst.ClipBounds()
+		if !ok || view.Size.H < r.Size.H+v.foot {
+			return // no room to show it in yet
+		}
+		l.revealed = true
+		above := r.Origin.Y - view.Origin.Y
+		below := r.Origin.Y + r.Size.H + v.foot - (view.Origin.Y + view.Size.H)
+		switch {
+		case above < 0:
+			v.list.JumpTo(v.list.Offset() + above)
+		case below > 0:
+			v.list.JumpTo(v.list.Offset() + below)
 		}
 	})
 }

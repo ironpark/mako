@@ -455,6 +455,35 @@ func TestAgentsDropUnderTheLastGroupAboveNewSessions(t *testing.T) {
 	}
 }
 
+// Chats in no project all folded away under a lead elsewhere are not between the
+// last project and the new sessions, so its rows take the same drop.
+func TestAgentsDropUnderTheLastGroupAboveFoldedChats(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	kid := idleIn("kid", home)
+	kid.ParentSessionId = "ant"
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/b"), idleIn("cat", "/w/b"), kid})
+	signal.Set(m.sessions.FoldedTeams, map[string]bool{"ant": true})
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	p := newShortcutsProbe(t, m)
+	m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	m.setScope(scopeKey{})
+	p.Frame()
+	for _, f := range p.FindAll(ggui.RoleButton) {
+		if f.Label == "kid" {
+			t.Fatal("kid is not folded away")
+		}
+	}
+	cat := sidebarRowAt(t, p, "cat")
+	row := cat.Y - sidebarRowAt(t, p, "bee").Y
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), cat.Add(ggui.Pt(0, row/2+agentDragSlop/2)))
+	m.setScope(scopeKey{})
+	p.Frame()
+	if bee, cat := sidebarRowAt(t, p, "bee").Y, sidebarRowAt(t, p, "cat").Y; bee <= cat {
+		t.Fatalf("bee is at %v, not below cat at %v", bee, cat)
+	}
+}
+
 // Dropped on a project with no agents, a new session is listed under that
 // project's heading, where the tree has it, as an agent moved there is. One
 // not dragged anywhere stays where it was.

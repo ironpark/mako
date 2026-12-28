@@ -406,7 +406,9 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	reveal := &rowReveal{foot: 44}
-	opened := &launchReveal{foot: reveal.foot}
+	scroll := &widget.ScrollController{}
+	m.chrome.agentScrolls[i] = scroll
+	opened := &launchReveal{foot: reveal.foot, list: scroll}
 	listed := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		known, folds := m.sessions.list(), read.Get(m.sessions.Folds)
@@ -432,8 +434,6 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	// (sidebar), staying put as a swipe moves the list. Keep the fade height
 	// strictly under reveal.foot (44) so rows at rest stay in FadeEdges's
 	// clear middle and keep compositor offload active.
-	scroll := &widget.ScrollController{}
-	m.chrome.agentScrolls[i] = scroll
 	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll), 0, 0, 40, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
@@ -574,7 +574,7 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 		return row
 	}, func(id string, key agentRowKey) ggui.Widget {
 		return ggui.View(selected(id), func(on bool) ggui.Widget {
-			return opened.row(launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession), id, on)
+			return opened.row(launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession), m.sessions.peekLaunch(id), on)
 		})
 	})
 }
@@ -644,8 +644,13 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row,
-			// or new sessions in none, which do not.
-			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1 || i+1 == ownAt, agentDragSlop, 0)
+			// or new sessions in none, which do not. Chats in no project that are
+			// all folded away are not in between.
+			next := i + 1
+			if len(groups) > 0 && !own && l.loose(groups[0]) && len(grouped[next]) == 0 {
+				next++
+			}
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(next == len(grouped) || next == ownAt, agentDragSlop, 0)
 		}
 		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
 		if own || g.Pinned || !l.byProject() {
