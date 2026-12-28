@@ -51,3 +51,15 @@ func (tx *Tx) SetParent(id, parent string) (prev string, changed bool, err error
 	tx.dirty = true
 	return prev, true, nil
 }
+
+// LedBy lists the sessions of this node that session id leads, whoever started
+// them.
+func (tx *Tx) LedBy(id string) []string {
+	var ids []string
+	for led, rec := range tx.nextRecords {
+		if rec.Def.ParentID == id && rec.Def.ParentNodeID == "" {
+			ids = append(ids, led)
+		}
+	}
+	return ids
+}

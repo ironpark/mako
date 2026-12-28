@@ -233,7 +233,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	var hasSaved bool
 	var read func(context.Context) (*protocol.Chat, error)
 	if s, ok := d.sessions.get(id); ok {
-		if !d.reachable(scope, peer.id, s.Info()) {
+		if !d.readable(scope, peer.id, s.Info()) {
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
 		liveSess, hasLive = s, true
@@ -259,7 +259,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 		if savedInfo == nil {
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
-		if !d.reachable(scope, peer.id, savedInfo) {
+		if !d.readable(scope, peer.id, savedInfo) {
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
 		info = d.withHead(savedInfo)

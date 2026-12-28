@@ -187,6 +187,17 @@ func (tx *Tx) RunPersist(id string) (RunPersist, bool) {
 	return rp.Clone(), true
 }
 
+// Sandbox is Reader.Sandbox as visible in tx.
+func (tx *Tx) Sandbox(id string) (mode string, known bool) {
+	if rp, ok := tx.nextPersists[id]; ok {
+		return rp.Launch.Sandbox, true
+	}
+	if rec := tx.nextRecords[id]; rec != nil {
+		return rec.Def.Sandbox, true
+	}
+	return "", false
+}
+
 func (tx *Tx) checkLease(l *Lease) error {
 	if l == nil || l.store != tx.store || l.id == "" {
 		return errors.New("sessionstore: missing or invalid lease")
@@ -640,6 +651,11 @@ func (tx *Tx) DeleteSession(lease *Lease) error {
 		return err
 	}
 	id := lease.SessionID()
+	for _, led := range tx.LedBy(id) {
+		if _, _, err := tx.SetParent(led, ""); err != nil {
+			return err
+		}
+	}
 	if _, ok := tx.nextRecords[id]; ok {
 		delete(tx.nextRecords, id)
 		tx.touchedRecords[id] = true

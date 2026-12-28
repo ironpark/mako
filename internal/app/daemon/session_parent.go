@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,16 +29,16 @@ var (
 // handleSetSessionParent serves the user's front-ends alone. An agent's token
 // opens the agents' own sockets, which have no such request.
 func (d *Daemon) handleSetSessionParent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	if isExternalFrontEnd(ctx) {
+		return errLeadUserOnly // before it goes to another node, as the user's
+	}
 	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.SetSessionParent) (*protocol.SessionInfo, error) {
-		if isExternalFrontEnd(ctx) {
-			return nil, errLeadUserOnly
-		}
 		return d.setSessionParent(strings.TrimSpace(r.GetSessionId()), strings.TrimSpace(r.GetParentSessionId()))
 	})
 }
 
 // setSessionParent puts session id in the team of session parent, or in none
-// with "", and tells the lead it gets and the one it leaves.
+// with "", and tells it, the lead it gets and the one it leaves.
 func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, error) {
 	ids := []string{id}
 	if parent != "" {
@@ -52,18 +53,19 @@ func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, err
 			return nil, errLeadAgents
 		}
 	}
-	if parent != "" {
-		if d.inTeamOf(parent, id) {
-			return nil, sessionstore.ErrOwnTeam
-		}
-		mine, _ := d.storeSessions().Sandbox(id)
-		if lead, _ := d.storeSessions().Sandbox(parent); sandboxTier(lead) < sandboxTier(mine) {
-			return nil, errLeadSandbox
-		}
+	if parent != "" && d.inTeamOf(parent, id) {
+		return nil, sessionstore.ErrOwnTeam
 	}
 	var prev string
 	var changed bool
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) (err error) {
+		if parent != "" {
+			mine, known := tx.Sandbox(id)
+			lead, leadKnown := tx.Sandbox(parent)
+			if !known || !leadKnown || sandboxTier(lead) < sandboxTier(mine) {
+				return errLeadSandbox
+			}
+		}
 		prev, changed, err = tx.SetParent(id, parent)
 		return err
 	}); err != nil {
@@ -74,15 +76,39 @@ func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, err
 		return nil, fmt.Errorf("%w %q", errUnknownSession, id) // deleted meanwhile
 	}
 	if changed {
-		if s, ok := d.sessions.get(id); ok {
-			d.leads.follow(d, s)
-		}
 		d.tellLead(info, prev, "The user took it out of your team.")
 		d.tellLead(info, parent, "The user put it in your team. You can message it, watch it and stop it as an agent you spawned.")
-		d.live.notifyChanged(id)
+		d.tellMember(info, prev, parent)
+		d.leadChanged(id)
 		d.pokeStatus()
 	}
 	return d.withHead(info), nil
+}
+
+// leadChanged has the lead session id has by now follow it, and its viewers see
+// the change.
+func (d *Daemon) leadChanged(id string) {
+	if s, ok := d.sessions.get(id); ok {
+		d.leads.follow(d, s)
+	}
+	d.live.notifyChanged(id)
+}
+
+// tellMember leaves Mako's note to the agent info that parent leads it now, or
+// with "" that prev does no more, whose instructions name the lead it had as
+// it started.
+func (d *Daemon) tellMember(info *protocol.SessionInfo, prev, parent string) {
+	text := "The user put you in its team. It can message you, read you and stop you. Report to it from now on, and to no other parent you were told of."
+	if parent == "" {
+		text = "The user took you out of its team. Report to the user from now on, not to it."
+	} else if d.sandboxReach(info.GetId(), parent, true) != nil {
+		text = "The user put you in its team. It can message you, read you and stop you. Your sandbox keeps you from messaging it: leave your results in your replies, where it reads them."
+	}
+	lead, ok := d.storeSessions().Info(cmp.Or(parent, prev), nil)
+	if !ok || !d.canReceiveAgentMessage(info) {
+		return
+	}
+	d.noteParent(lead, info.GetId(), text)
 }
 
 // tellLead leaves Mako's note about the agent info to lead, unless that is no
@@ -95,29 +121,25 @@ func (d *Daemon) tellLead(info *protocol.SessionInfo, lead, text string) {
 	d.noteParent(info, lead, text)
 }
 
-// outlivesLead reports whether the user put the session of rec in the team of
-// one that is deleted by now. It is back in that team if that is brought back.
-func (d *Daemon) outlivesLead(rec *sessionstore.Record) bool {
-	return rec.Def.Joined && !d.storeSessions().HasRecord(rec.Def.ParentID)
-}
-
-// leadOf is the session that leads peer's, and its node when another; "" for
-// none, or one deleted by now.
+// leadOf is the session that leads peer's, and its node when another.
 func (d *Daemon) leadOf(peer *agentPeer) (id, node string) {
 	if rec, ok := d.savedRecord(peer.id); ok {
-		if d.outlivesLead(rec) {
-			return "", ""
-		}
 		return rec.Def.ParentID, rec.Def.ParentNodeID
 	}
 	return peer.parent, peer.parentNode
 }
 
-// reachable reports whether the agent of session from, in scope, may message,
-// read and watch the one of info: it is of the same project, or the two are a
-// lead and one of its team, whose projects may differ.
+// reachable reports whether the agent of session from, in scope, may message
+// and watch the one of info: it is of the same project, or the two are a lead
+// and one of its team, whose projects may differ.
 func (d *Daemon) reachable(scope, from string, info *protocol.SessionInfo) bool {
 	return d.inProject(scope, info) || isAgent(info) && (d.leadsHere(from, info.GetId()) || d.leadsHere(info.GetId(), from))
+}
+
+// readable is reachable for what the agent of info says and prints, which one
+// of its team does not read from another project: reporting takes messages alone.
+func (d *Daemon) readable(scope, from string, info *protocol.SessionInfo) bool {
+	return d.inProject(scope, info) || isAgent(info) && d.leadsHere(from, info.GetId())
 }
 
 // leadsHere reports whether session lead leads session id, both this node's.

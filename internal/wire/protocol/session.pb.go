@@ -2676,8 +2676,8 @@ func (x *RenameSession) GetName() string {
 // SetSessionParent puts a session's agent in the team of another on the same
 // node, or, with no parent_session_id, takes it out of the one it is in,
 // spawned there or not. Its program and its conversation go on as they were,
-// and its own team comes along. The new lead and the one it left are each
-// told in a message. It is the user's to ask, from a front-end: no agent's
+// and its own team comes along. The agent, its new lead and the one it
+// left are each told in a message. It is the user's to ask, from a front-end: no agent's
 // or plugin's tool does, and one through AHP is refused. So is a session in
 // its own team, at any depth, and a lead in a stricter sandbox than the
 // session's. The reply is its SessionInfo (revision 107).

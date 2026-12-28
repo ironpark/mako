@@ -586,14 +586,14 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 		}
 		var wt *waited
 		if s, ok := d.sessions.get(wid); ok && d.reachable(scope, peer.id, s.Info()) {
-			wt = &waited{info: s.Info, changed: s.Changed}
+			wt = &waited{info: d.infoWhile(s, d.reachable, scope, peer.id), changed: s.Changed}
 		} else if d.remoteAgent(scope, wid) != nil {
 			idCopy := wid
 			wt = &waited{info: func() *protocol.SessionInfo { return d.remoteAgent(scope, idCopy) }}
 		} else {
 			return agentCLIResponse{Error: errNotInProject.Error()}
 		}
-		release := d.projectAgents.waitOn(wid)
+		release := d.projectAgents.waitOn(peer.id, wid)
 		defer release()
 		targets = append(targets, &watchedTarget{
 			id:           wid,

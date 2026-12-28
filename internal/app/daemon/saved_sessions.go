@@ -1088,9 +1088,14 @@ func (d *Daemon) closeChildrenOnExit(s *session.Session) {
 var errUnknownSession = errors.New("unknown session")
 
 func (d *Daemon) closeChildSession(id string) error {
-	err := d.closeSession(id)
+	return ignoreUnknown(d.closeSession(id))
+}
+
+// ignoreUnknown is err, or nil where a concurrent close or a failed launch
+// removed the session.
+func ignoreUnknown(err error) error {
 	if errors.Is(err, errUnknownSession) {
-		return nil // a concurrent close or a failed launch removed the child
+		return nil
 	}
 	return err
 }
@@ -1098,7 +1103,8 @@ func (d *Daemon) closeChildSession(id string) error {
 func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) error {
 	var errs []error
 	for _, child := range d.storeSessions().LocalChildren(id) {
-		if err := d.closeChildSession(child); err != nil {
+		err := ignoreUnknown(d.closeSessionOf(child, id, "", false))
+		if err != nil && !errors.Is(err, errNotLed) { // the user took it out of the team meanwhile
 			errs = append(errs, fmt.Errorf("close subagent %s: %w", child, err))
 		}
 	}
@@ -1122,6 +1128,23 @@ func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id
 func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
 
 func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
+	return d.closeSessionIf(id, reopenable, nil)
+}
+
+// closeSessionOf is closeSessionKeeping for the lead of session id, parent of
+// node, "" for this one. It is errNotLed once the session has left its team.
+func (d *Daemon) closeSessionOf(id, parent, node string, reopenable bool) error {
+	return d.closeSessionIf(id, reopenable, func(def sessionstore.Definition) error {
+		if def.ParentID != parent || def.ParentNodeID != node {
+			return errNotLed
+		}
+		return nil
+	})
+}
+
+// closeSessionIf closes session id unless allow, asked as the close begins,
+// refuses it.
+func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionstore.Definition) error) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1183,6 +1206,15 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 
 	if ok || hasRun {
 		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			if allow != nil {
+				def := rp.Launch
+				if rec, ok := tx.Record(id); ok {
+					def = rec.Def
+				}
+				if err := allow(def); err != nil {
+					return err
+				}
+			}
 			return tx.MarkClosing(lease)
 		}); err != nil {
 			return err
@@ -1220,7 +1252,9 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	if reopenable {
 		closed, reopenable = d.closedCopy(id, s)
 	}
+	var led []string
 	deleted := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		led = tx.LedBy(id)
 		return tx.DeleteSession(lease)
 	})
 	if err := deleted; err != nil {
@@ -1236,6 +1270,9 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 		d.sessions.remove(id)
 	}
 	if deleted == nil {
+		for _, one := range led {
+			d.leadChanged(one)
+		}
 		d.unarchiveDeleted(id) // once it is listed no more, or it would show again
 	}
 

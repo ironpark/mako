@@ -516,8 +516,9 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   lead started itself. **Add to team…** and **Take out of team** in an
   agent's menu and in the command palette do the same, and the notice has
   Undo. The agent keeps running, and brings its own team along. Its lead can
-  read, message and stop it as one it started, and is told that it joined or
-  left; closing the lead leaves it open. With the list grouped by project, an
+  read, message and stop it as one it started. Both are told that it joined or
+  left. Closing the lead leaves it open, in no team. In a sandbox it cannot
+  message a lead outside it, which still reads it. With the list grouped by project, an
   agent that joins a team of another project moves to that project as well.
   Both have to be on the same machine, whose Mako has to be this new, and an
   agent cannot join one with a stricter sandbox than its own.

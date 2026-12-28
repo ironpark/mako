@@ -109,9 +109,6 @@ func TestLeadsAreToldOfTheirTeamOnce(t *testing.T) {
 	if prompt := d.agentPrompt(to2); !strings.Contains(prompt, one.ID()) || !strings.Contains(prompt, "Fix the login") {
 		t.Fatalf("the note does not name the agent: %q", prompt)
 	}
-	if got := notesTo(d, one.ID()); len(got) != 0 {
-		t.Fatalf("the agent itself heard %+v", got)
-	}
 }
 
 // The turns of an agent count for the lead it has now, not the one it left.
@@ -210,6 +207,9 @@ func TestAJoinedAgentOutlivesItsLead(t *testing.T) {
 	if s, ok := d.sessions.get(joined.ID()); !ok || s.Info().GetState() != protocol.StateRunning {
 		t.Fatal("the joined agent does not run on")
 	}
+	if def := mustTestRecord(t, d, joined.ID()).Def; def.ParentID != "" || def.Joined {
+		t.Fatalf("a deleted lead still leads: %q, joined %v", def.ParentID, def.Joined)
+	}
 }
 
 func TestSetSessionParentRefuses(t *testing.T) {
@@ -298,8 +298,8 @@ func TestAnAgentsTokenChangesNoLead(t *testing.T) {
 	}
 }
 
-// A lead brought back does not go under one that joined its team while it was
-// gone: the two would lead each other.
+// A lead brought back leads none of those it led before, one of which may lead
+// the one above it by now: they would lead each other.
 func TestALeadBroughtBackMakesNoRing(t *testing.T) {
 	d, lead := projectMCPDaemon(t)
 	member := openClaude(t, d, lead.Info().GetProject())
@@ -313,7 +313,7 @@ func TestALeadBroughtBackMakesNoRing(t *testing.T) {
 	if _, err := d.reopenSession(t.Context(), lead.ID()); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{lead.ID(): "", member.ID(): lead.ID(), above.ID(): member.ID()}
+	want := map[string]string{lead.ID(): above.ID(), member.ID(): "", above.ID(): member.ID()}
 	for id, parent := range want {
 		if def := mustTestRecord(t, d, id).Def; def.ParentID != parent || def.Joined != (parent != "") {
 			t.Errorf("%s is led by %q (joined %v), want %q", id, def.ParentID, def.Joined, parent)
@@ -337,7 +337,8 @@ func TestAJoinedAgentIsOnItsOwnOnceItsLeadIsDeleted(t *testing.T) {
 	if got := d.agentInstructions(peer); strings.Contains(got, lead.ID()) || !strings.Contains(got, "mode=main") {
 		t.Errorf("the agent is told of a lead that is gone: %s", got)
 	}
-	d.noteExit(joined.Info(), lead.ID(), time.Time{})
+	_ = joined.Close()
+	d.waitSessionCleanup(joined)
 	if got := notesTo(d, lead.ID()); len(got) != 0 {
 		t.Errorf("notes wait for a deleted agent: %+v", got)
 	}
@@ -358,6 +359,220 @@ func TestHistoryHasTheMessagesOfALeadOfAnotherProject(t *testing.T) {
 		got := callProjectTool[readMessagesResult](t, c.client, "read_messages", readMessagesArgs{IncludeHistory: true})
 		if !slices.ContainsFunc(got.Messages, func(m agentMessage) bool { return m.Text == c.text }) {
 			t.Errorf("%s does not find %q in its history: %+v", who, c.text, got.Messages)
+		}
+	}
+}
+
+// The user put an agent in a sandbox in the team of one outside it: that lead
+// did not start it, so what the agent writes would have it act out there.
+func TestJoiningATeamReachesNoFurtherOutOfTheSandbox(t *testing.T) {
+	d := meshDaemon(t, "node")
+	for _, rec := range []sessionstore.Record{
+		{ID: "lead", Def: sessionstore.Definition{Agent: "claude"}},
+		{ID: "starter", Def: sessionstore.Definition{Agent: "claude"}},
+		{ID: "chat", Def: sessionstore.Definition{Agent: "claude", Sandbox: agentspec.SandboxWorkspace}},
+		{ID: "spawned", Def: sessionstore.Definition{Agent: "claude", ParentID: "starter", Sandbox: agentspec.SandboxWorkspace}},
+	} {
+		seedTestRecord(t, d, rec)
+	}
+	setParent(t, d, "chat", "lead")
+	setParent(t, d, "spawned", "lead")
+	for _, id := range []string{"chat", "spawned"} {
+		if err := d.sandboxReach(id, "lead", true); err == nil {
+			t.Errorf("%s instructs the lead outside its sandbox", id)
+		}
+	}
+	setParent(t, d, "spawned", "starter")
+	if err := d.sandboxReach("spawned", "starter", true); err != nil {
+		t.Errorf("an agent back with the one that started it does not report: %v", err)
+	}
+}
+
+// A lead that stops a chat the user put in its team leaves it to reopen. One
+// it started itself goes for good.
+func TestAStoppedChatOfTheUsersCanBeReopened(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	chat := openClaude(t, d, lead.Info().GetProject())
+	peer := d.projectAgents.peer(lead.ID())
+	own, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Prompt: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setParent(t, d, chat.ID(), lead.ID())
+	for _, id := range []string{chat.ID(), own.ID} {
+		if got, err := d.stopProjectAgent(t.Context(), peer, id); err != nil || !got.Stopped {
+			t.Fatalf("stopping %s: %+v, %v", id, got, err)
+		}
+	}
+	if _, err := d.reopenSession(t.Context(), chat.ID()); err != nil {
+		t.Errorf("the user's chat is lost: %v", err)
+	}
+	if _, err := d.reopenSession(t.Context(), own.ID); err == nil {
+		t.Error("a stopped agent of the lead's own is kept")
+	}
+}
+
+// A watch rests on the team when the two are of different projects: the lead
+// the agent left hears no more of its turns or its output.
+func TestAWatchEndsWithTheTeam(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, t.TempDir())
+	other.SetStatus(protocol.AgentWorking)
+	setParent(t, d, other.ID(), lead.ID())
+	peer := d.projectAgents.peer(lead.ID())
+	watched := make(map[string]string)
+	for until, text := range map[string]string{"turn": "", "output": "READY_TOKEN"} {
+		got, err := d.watchProjectAgent(peer, watchAgentArgs{SessionID: other.ID(), Until: until, Text: text})
+		if err != nil || got.AlreadyMatched {
+			t.Fatalf("watching until %s: %+v, %v", until, got, err)
+		}
+		watched[until] = got.WatchID
+	}
+	setParent(t, d, other.ID(), "")
+	if _, err := other.Write([]byte("READY_TOKEN\r")); err != nil {
+		t.Fatal(err)
+	}
+	other.SetStatus(protocol.AgentIdle)
+	waitForWithin(t, 5*time.Second, "the watches did not end", func() bool {
+		return !d.projectAgents.waitedOn(lead.ID(), other.ID())
+	})
+	for _, note := range notesTo(d, lead.ID()) {
+		if strings.Contains(note.Text, "turn ended") || strings.Contains(note.Text, "matched") {
+			t.Errorf("the lead it left heard %q", note.Text)
+		}
+	}
+}
+
+// Another agent's watch keeps no note from the lead, which hears nothing of
+// that watch.
+func TestALeadHearsOfAnAgentAnotherWatches(t *testing.T) {
+	d, first := projectMCPDaemon(t)
+	second := openClaude(t, d, first.Info().GetProject())
+	one := openClaude(t, d, first.Info().GetProject())
+	setParent(t, d, one.ID(), second.ID())
+	defer d.projectAgents.waitOn(first.ID(), one.ID())()
+	d.noteExit(one.Info(), second.ID(), time.Now())
+	if !slices.ContainsFunc(notesTo(d, second.ID()), func(m agentMessage) bool { return strings.Contains(m.Text, "exited") }) {
+		t.Fatal("the lead did not hear that its agent exited")
+	}
+}
+
+// An agent taken out of the team while its stop, or the close of its lead,
+// waits for it is not deleted.
+func TestAnAgentThatLeftIsNotClosedWithTheTeam(t *testing.T) {
+	for name, closes := range map[string]func(*Daemon, *agentPeer, string) error{
+		"stopped by its lead": func(d *Daemon, lead *agentPeer, id string) error {
+			_, err := d.stopProjectAgent(d.ctx, lead, id)
+			return err
+		},
+		"its lead closed": func(d *Daemon, lead *agentPeer, _ string) error { return d.closeSession(lead.id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, lead := projectMCPDaemon(t)
+			peer := d.projectAgents.peer(lead.ID())
+			own, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Prompt: "review"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := d.storeSessions().AcquireLease(t.Context(), own.ID, sessionstore.LeaseResume)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- closes(d, peer, own.ID) }()
+			time.Sleep(500 * time.Millisecond) // it waits for the lease by now
+			setParent(t, d, own.ID, "")
+			lease.Release()
+			if err := <-done; name == "its lead closed" && err != nil {
+				t.Fatal(err)
+			}
+			if !d.storeSessions().HasRecord(own.ID) {
+				t.Fatal("the agent was deleted though it had left")
+			}
+		})
+	}
+}
+
+// Over AHP a change is refused before it is passed on to another node, which
+// would take it for the user's.
+func TestAHPChangesNoLeadOnAnotherNode(t *testing.T) {
+	d := meshDaemon(t, "node")
+	ahp, err := client.DialFunc(t.Context(), func(ctx context.Context) (net.Conn, error) { return d.DialAHPConn(ctx, false) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahp.Close()
+	if _, err := ahp.SetSessionParent(t.Context(), &protocol.SetSessionParent{NodeId: "far", SessionId: "c"}); err == nil || !strings.Contains(err.Error(), "only the user") {
+		t.Fatalf("over AHP, for another node: %v", err)
+	}
+}
+
+// A lead that goes into a stricter sandbox while an agent is put in its team
+// is refused as one that was in it.
+func TestALeadSandboxedMeanwhileIsRefused(t *testing.T) {
+	d := meshDaemon(t, "node")
+	for _, id := range []string{"lead", "chat"} {
+		seedTestRecord(t, d, sessionstore.Record{ID: id, Def: sessionstore.Definition{Agent: "claude"}})
+	}
+	lease, err := d.storeSessions().AcquireLease(t.Context(), "lead", sessionstore.LeaseSwitch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	joined := make(chan error, 1)
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		go func() {
+			_, err := d.setSessionParent("chat", "lead")
+			joined <- err
+		}()
+		time.Sleep(200 * time.Millisecond) // it waits for this transaction by now
+		_, err := tx.BeginRun(lease, sessionstore.Definition{Agent: "claude", Sandbox: agentspec.SandboxWorkspace}, sessionstore.Place{}, sessionstore.ExecState{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-joined; err == nil {
+		t.Fatal("the chat joined a lead in a stricter sandbox")
+	}
+}
+
+// A lead of another project reads the agent the user gave it. The agent
+// reports to that lead, and does not read it.
+func TestAnAgentDoesNotReadALeadOfAnotherProject(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, t.TempDir())
+	setParent(t, d, other.ID(), lead.ID())
+	leads, joins := d.projectAgents.peer(lead.ID()), d.projectAgents.peer(other.ID())
+	if _, err := d.readProjectAgent(t.Context(), leads, readAgentArgs{SessionID: other.ID()}); err != nil {
+		t.Errorf("the lead does not read its agent: %v", err)
+	}
+	if _, err := d.readProjectAgent(t.Context(), joins, readAgentArgs{SessionID: lead.ID()}); err == nil {
+		t.Error("the agent reads its lead")
+	}
+	if _, err := d.watchProjectAgent(joins, watchAgentArgs{SessionID: lead.ID(), Until: "output", Text: "secret"}); err == nil {
+		t.Error("the agent matches what its lead prints")
+	}
+	if _, err := d.sendAgentMessage(t.Context(), joins, lead.ID(), "done"); err != nil {
+		t.Errorf("the agent does not report: %v", err)
+	}
+}
+
+// The agent itself is told whom it reports to from now on.
+func TestTheAgentIsToldOfItsLead(t *testing.T) {
+	d, first := projectMCPDaemon(t)
+	second := openClaude(t, d, first.Info().GetProject())
+	one := openClaude(t, d, first.Info().GetProject())
+	for _, c := range []struct{ parent, about, text string }{
+		{first.ID(), first.ID(), "put you in its team"},
+		{second.ID(), second.ID(), "put you in its team"},
+		{"", second.ID(), "took you out of its team"},
+	} {
+		before := len(notesTo(d, one.ID()))
+		setParent(t, d, one.ID(), c.parent)
+		setParent(t, d, one.ID(), c.parent)
+		got := notesTo(d, one.ID())[before:]
+		if len(got) != 1 || got[0].From != c.about || !strings.Contains(got[0].Text, c.text) {
+			t.Errorf("under %q the agent heard %+v", c.parent, got)
 		}
 	}
 }
