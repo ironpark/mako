@@ -578,7 +578,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   Enter executes it on `makod` with live progress streaming. `//meta` and a
   description has the agent author one for you; `//plugin` builds a Plugin API v2 plugin.
   A new session's first prompt calls them too: the session starts with what
-  the meta prompt makes.
+  the meta prompt makes. Changing the new session while one runs stops it.
 
 ## The Android app
 
@@ -1487,7 +1487,9 @@ Allowed front matter fields are `description`, `agents`, `tags`, `mode`, and
     directly.
 
 Built-in variables available in every meta prompt: `agent`, `profile`, `model`,
-`project`, `branch`, `repo`, and `date`.
+`project`, `branch`, `repo`, and `date`. In a new session's first prompt,
+`project` is the folder picked, and `branch` its branch; with a new worktree,
+`branch` is the one typed for it, or empty when Mako names it.
 
 #### Markup, control flow, and composition
 
@@ -1577,7 +1579,9 @@ Inside scripts and expressions, the frozen `mako` host object provides:
 - `await mako.agents(agentOrOpts?)` — lists configured agents, profiles
   (`allowMetaPrompt`), models, and effort levels (`{ nodeId, agents }`).
 - `await mako.spawn(optsOrPrompt)` — spawns a Mako sub-agent session and returns
-  `{ sessionId, agent, profile, name, project }`.
+  `{ sessionId, agent, profile, name, project }`. In a new session's first
+  prompt only `mode: workflow` can: there is no session yet for the agents of
+  a prompt to report to.
 - `await mako.ask(optsOrPrompt)` — runs a one-off non-interactive prompt
   (`{ agent, profile, target, model, effort, yolo, project, prompt, format, schema }`).
   Set `format: "json"` or `schema` for structured JSON output.

@@ -35,6 +35,11 @@ const (
 	metaPromptTurnMaxRunes = 4000
 )
 
+// errSpawnBeforeSession refuses the agents of a prompt whose session has not
+// started: with no parent, the session told to wait for them would never hear
+// of them.
+var errSpawnBeforeSession = errors.New("mako.spawn needs an open session, for the agents to report to: call this meta prompt in a session's chat, or give it mode: workflow")
+
 var metaPromptGitStatusCap = 2 << 20
 
 var (
@@ -48,6 +53,9 @@ type daemonMetaPromptHost struct {
 	// sessionless is true ONLY when req.SessionId == "". An invalid, exited,
 	// or probing non-empty sessionID is NEVER promoted to sessionless.
 	sessionless bool
+	// mode is the meta prompt's, saying what becomes of its output: a
+	// prompt's goes to a session.
+	mode metaprompt.Mode
 	// ref is the process-generation ExecRef captured at host creation time
 	// when sessionID != "". Its immutable Origin supplies the sandbox floor
 	// for Spawn/Ask/Agents, eliminating parent-record TOCTOU (#187-3).
@@ -104,6 +112,20 @@ func (d *Daemon) newMetaPromptHost(req *protocol.RunMetaPrompt, projectDir, repo
 		}
 	}
 	sessionless := sessionID == ""
+	if sessionless && workDir != "" {
+		// A caller with no session yet leaves out what only the folder says.
+		_, hasBranch := builtins["branch"]
+		_, hasRepo := builtins["repo"]
+		if !hasBranch || !hasRepo {
+			head := d.heads.of(workDir)
+			if !hasBranch {
+				builtins["branch"] = head.branch
+			}
+			if !hasRepo {
+				builtins["repo"] = head.remote
+			}
+		}
+	}
 	var (
 		ref    sessionstore.ExecRef
 		refErr error
@@ -411,6 +433,9 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 	}
 	if err := h.checkMetaPromptProfileAllowed(agentName, profile); err != nil {
 		return metaprompt.SpawnResult{}, err
+	}
+	if h.sessionless && h.mode != metaprompt.ModeWorkflow {
+		return metaprompt.SpawnResult{}, errSpawnBeforeSession
 	}
 	project := cmp.Or(strings.TrimSpace(req.Project), h.defProject)
 	openReq := &protocol.OpenSession{

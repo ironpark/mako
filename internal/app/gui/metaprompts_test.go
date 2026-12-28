@@ -751,7 +751,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	signal.Set(m.overlays.RepoTrust, repoTrustAsk{Busy: true, File: activeFile})
 
 	called := false
-	ok := m.askMetaPromptTrust("", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
+	ok := m.askMetaPromptTrust(newMetaPromptMenu(), "", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
 	p.Frame()
 	if ok {
 		t.Fatal("askMetaPromptTrust returned true while trust dialog was Busy")

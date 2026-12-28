@@ -1139,6 +1139,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	}
 
 	host := d.newMetaPromptHost(req, projectDir, repoRoot, stream, envID)
+	host.mode = mp.Mode
 	var (
 		activeHost metaprompt.Host = host
 		dry        *metaprompt.DryRunHost

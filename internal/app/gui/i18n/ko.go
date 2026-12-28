@@ -1389,7 +1389,8 @@ var catalogKo = gguii18n.Catalog{
 		// Meta Prompts (v2)
 		"//%s is not for %s": "//%s 메타 프롬프트는 %s용이 아닙니다",
 		"%s is required":     "%s 인자가 필요합니다",
-		"%q is one value more than the meta prompt takes": "%q: 메타 프롬프트가 받는 인자보다 값이 많습니다",
+		"The meta prompt was stopped, as the new session was changed. Start it again.": "새 세션 설정이 바뀌어 메타 프롬프트를 중지했습니다. 다시 시작하세요.",
+		"%q is one value more than the meta prompt takes":                              "%q: 메타 프롬프트가 받는 인자보다 값이 많습니다",
 		"%s is given twice":                "%s 인자가 두 번 주어졌습니다",
 		"%s takes %s, not %q":              "%s 인자는 %s만 받습니다 (%q)",
 		"A quote is not closed":            "따옴표가 닫히지 않았습니다",

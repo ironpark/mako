@@ -39,6 +39,9 @@ type repoTrustAsk struct {
 	OnTrusted   func() // optional callback invoked after RepoTrustAllow succeeds
 	File        *protocol.TrustedFile
 	Err         string
+	// For is the meta prompt menu whose run OnTrusted goes on with, nil for
+	// none.
+	For *metaPromptMenu
 	// Busy is a request about the file under way. The dialog stays open
 	// for its answer, whatever closes it otherwise: a trust sent is not
 	// taken back by closing it.

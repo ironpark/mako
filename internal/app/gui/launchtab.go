@@ -73,30 +73,72 @@ type launchState struct {
 	Models       launchModelState
 	Skills       launchSkillState
 	Prompts      *metaPromptMenu // the meta prompts its prompt calls
+	submitted    newSession      // the form whose prompt called one last
 }
 
-// launchMetaPrompts is new session's tab id, as a caller of meta prompts.
+// launchMetaPrompts is new session's tab id, as a caller of meta prompts. It
+// follows where the session starts and with which agents, not the rest of
+// the form.
 func (m *model) launchMetaPrompts(id string, l *launchState) metaPromptCaller {
+	where := ggui.Derived(func(read ggui.Read) launchWhere {
+		f := read.Get(l.Form)
+		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}
+	}).WithEqual(func(a, b launchWhere) bool { return a == b })
+	compared := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).RaceTargets }).WithEqual(slices.Equal)
+	return m.launchCaller(id, l, func() newSession {
+		signal.Get(where)
+		signal.Get(compared)
+		return signal.Peek(l.Form)
+	})
+}
+
+// submittedMetaPrompts is launchMetaPrompts for f, the form as it was
+// submitted: all of a call is for f, and is dropped once the form is another,
+// or starts a session already.
+func (m *model) submittedMetaPrompts(id string, l *launchState, f newSession) metaPromptCaller {
+	by := m.launchCaller(id, l, func() newSession { return f })
+	open := by.alive
+	by.alive = func() bool {
+		return open() && !signal.Peek(l.Starting) && deepEqual(signal.Peek(l.Form), f)
+	}
+	return by
+}
+
+// launchCaller is new session's tab id, as a caller of meta prompts for form.
+func (m *model) launchCaller(id string, l *launchState, form func() newSession) metaPromptCaller {
 	prompt := l.Form.Field(func(f *newSession) *string { return &f.Prompt })
 	return metaPromptCaller{
 		menu: l.Prompts, draft: prompt,
 		info: func() *protocol.SessionInfo {
-			f := signal.Get(l.Form)
+			f := form()
 			agent, profile := agentspec.SplitTarget(f.Agent)
-			return &protocol.SessionInfo{NodeId: cmp.Or(f.NodeID, signal.Get(m.sessions.Conn).Self.GetId()), Project: f.Project, Agent: agent, Profile: profile}
+			s := &protocol.SessionInfo{NodeId: cmp.Or(f.NodeID, signal.Get(m.sessions.Conn).Self.GetId()), Project: f.Project, Agent: agent, Profile: profile}
+			switch {
+			case len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2:
+				s.Worktree = &protocol.Worktree{} // each agent's is on a branch of its own
+			case f.Worktree:
+				s.Worktree = &protocol.Worktree{Branch: strings.TrimSpace(f.Branch)}
+			}
+			return s
 		},
 		// Agents compared get the same prompt, so it is for each of them.
-		takes: func(mp *spec.MetaPrompt) bool {
-			f := signal.Get(l.Form)
-			return !slices.ContainsFunc(append([]string{f.Agent}, f.RaceTargets...), func(target string) bool {
-				agent, profile := agentspec.SplitTarget(target)
-				return isShellTarget(target) || !mp.For(agent, profile)
-			})
+		targets: func() []string {
+			f := form()
+			return raceTargetSet(f.Agent, f.RaceTargets)
 		},
-		model:  func() string { return signal.Peek(l.Form).Model },
+		alive:  func() bool { return m.sessions.peekLaunch(id) == l },
+		model:  func() string { return signal.Untrack(form).Model },
 		submit: func() { m.submitLaunch(id) },
 		clear:  func() { signal.Set(prompt, "") },
 		fail:   func(_, why string) { signal.Set(l.Err, why) },
+	}
+}
+
+// formChanged stops a meta prompt called for the form as it was before f, as
+// what it makes would start another session than the tab now shows.
+func (l *launchState) formChanged(f newSession) {
+	if !deepEqual(f, l.submitted) && l.Prompts.cancel() {
+		signal.Set(l.Err, T("The meta prompt was stopped, as the new session was changed. Start it again."))
 	}
 }
 
@@ -435,6 +477,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	m.followMetaPrompts(prompts)
 	// Another folder or node has other meta prompts.
 	signal.Watch(where, func(launchWhere) { m.primeMetaPrompts(prompts) })
+	signal.Watch(l.Form, l.formChanged)
 	suggestion, claim, key := launchCommandMenu(m, prompts, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
@@ -500,7 +543,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return widget.Box(m.bindKeymapTextField(
 			ui.TextField(sessionName).Placeholder(T("Session name (optional)")).Name(T("Session name")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)).Pad(0, 4)
 	})
 	// A race names each agent's branch itself, so it asks for none.
@@ -510,12 +553,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		branchField := m.bindKeymapTextField(
 			ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)
 		baseField := m.bindKeymapTextField(
 			ui.TextField(base).Placeholder(T("Base branch (HEAD)")).Name(T("Base branch")).
 				OnSubmit(func(string) { start() }),
-			nil, nil,
+			l.Prompts.claimsEscape, l.Prompts.escape,
 		)
 		return widget.Box(widget.Row(
 			widget.Expanded(branchField),
@@ -782,17 +825,13 @@ func launchCommandMenu(m *model, prompts metaPromptCaller, models, skills ggui.R
 		return menuList(signal.Get(items), selected, m.metaPromptHint(prompts))
 	})
 	claim := func(ev ggui.KeyEvent) bool {
-		if !plainKey(ev) {
-			return false
-		}
-		return ev.Key == ggui.KeyTab && len(signal.Peek(items)) > 0 ||
-			ev.Key == ggui.KeyEscape && signal.Peek(prompts.menu.running)
+		return ev.Key == ggui.KeyTab && plainKey(ev) && len(signal.Peek(items)) > 0 || prompts.menu.claimsEscape(ev)
 	}
 	key := func(ev ggui.KeyEvent) bool {
 		if !plainKey(ev) {
 			return false
 		}
-		if ev.Key == ggui.KeyEscape && prompts.menu.cancel() {
+		if prompts.menu.escape(ev) {
 			return true
 		}
 		list := signal.Peek(items)

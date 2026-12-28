@@ -2,6 +2,7 @@ package gui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -20,11 +22,29 @@ import (
 // run, nil for never. runs is given what is asked to run.
 func launchPromptsProbe(t *testing.T, f newSession, items []*protocol.MetaPromptInfo, run func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent) (m *model, id string, l *launchState, p *ggui.Probe, runs <-chan *protocol.RunMetaPrompt, opened <-chan *protocol.OpenSession) {
 	t.Helper()
+	return launchListsProbe(t, f, func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message {
+		return &protocol.MetaPrompts{Items: items}
+	}, run)
+}
+
+// launchListsProbe is launchPromptsProbe with the lists list answers: a
+// *protocol.MetaPrompts or *protocol.Error, or nil to answer later.
+func launchListsProbe(t *testing.T, f newSession, list func(req *protocol.ListMetaPrompts, later func(proto.Message)) proto.Message, run func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent) (m *model, id string, l *launchState, p *ggui.Probe, runs <-chan *protocol.RunMetaPrompt, opened <-chan *protocol.OpenSession) {
+	t.Helper()
 	asked := make(chan *protocol.RunMetaPrompt, 4)
 	m, opened = fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		switch env.Type() {
 		case protocol.TypeListMetaPrompts:
-			_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{Items: items})
+			req, _ := protocol.Body[*protocol.ListMetaPrompts](env)
+			answer := func(res proto.Message) {
+				switch res := res.(type) {
+				case *protocol.MetaPrompts:
+					_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), res)
+				case *protocol.Error:
+					_ = s.Send(protocol.TypeError, env.GetId(), res)
+				}
+			}
+			answer(list(req, answer))
 		case protocol.TypeRunMetaPrompt:
 			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
 			asked <- req
@@ -44,12 +64,17 @@ func launchPromptsProbe(t *testing.T, f newSession, items []*protocol.MetaPrompt
 	t.Cleanup(p.Close)
 	m.post = p.Post
 	p.Frame()
-	field, ok := p.Semantics().Find(ggui.RoleTextField, T("First prompt"))
+	focusLaunchField(t, p, T("First prompt"))
+	return m, id, l, p, asked, opened
+}
+
+func focusLaunchField(t *testing.T, p *ggui.Probe, name string) {
+	t.Helper()
+	field, ok := p.Semantics().Find(ggui.RoleTextField, name)
 	if !ok {
-		t.Fatalf("no first prompt:\n%s", p.Semantics())
+		t.Fatalf("no field %q:\n%s", name, p.Semantics())
 	}
 	p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
-	return m, id, l, p, asked, opened
 }
 
 func shown(p *ggui.Probe, text string) func() bool {
@@ -66,7 +91,7 @@ func noneOpened(t *testing.T, opened <-chan *protocol.OpenSession) {
 }
 
 var launchTestPrompts = []*protocol.MetaPromptInfo{
-	{Name: "autopilot", Scope: "user", Mode: "prompt", Description: "Watch the repositories", Args: []*protocol.MetaPromptArg{{Name: "repos", Type: "string"}}},
+	{Name: "automate", Scope: "user", Mode: "prompt", Description: "Watch the repositories", Args: []*protocol.MetaPromptArg{{Name: "repos", Type: "string"}}},
 	{Name: "audit", Scope: "project", Mode: "prompt", Description: "Audit a folder", Args: []*protocol.MetaPromptArg{{Name: "folder", Type: "string", Required: true}}},
 	{Name: "codexonly", Scope: "user", Mode: "prompt", Description: "For Codex", Agents: []string{"codex"}},
 }
@@ -80,18 +105,18 @@ func promptOutput(out string) func(*protocol.RunMetaPrompt) *protocol.MetaPrompt
 // A new session's prompt lists the meta prompts for its agent, Tab completes
 // one, and Enter starts the session with what it makes.
 func TestNewSessionStartsWithMetaPrompt(t *testing.T) {
-	_, _, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/repo", Model: "opus"}, launchTestPrompts, promptOutput("Watch Mogwa."))
+	_, _, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/repo", Model: "opus"}, launchTestPrompts, promptOutput("Watch harbor."))
 	p.Text("//au")
-	probeUntil(t, p, "the meta prompts listed", shown(p, "//autopilot"))
+	probeUntil(t, p, "the meta prompts listed", shown(p, "//automate"))
 	if sem := p.Semantics().String(); !strings.Contains(sem, "//audit") || strings.Contains(sem, "//codexonly") {
 		t.Fatalf("listed other meta prompts than claude's:\n%s", sem)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Frame()
-	if got := signal.Peek(l.Form).Prompt; got != "//autopilot " {
+	if got := signal.Peek(l.Form).Prompt; got != "//automate " {
 		t.Fatalf("Tab completed to %q", got)
 	}
-	p.Text("Mogwa")
+	p.Text("harbor")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 
 	var req *protocol.OpenSession
@@ -103,11 +128,11 @@ func TestNewSessionStartsWithMetaPrompt(t *testing.T) {
 			return false
 		}
 	})
-	if want := metaPromptMark("autopilot") + "\nWatch Mogwa."; req.GetPrompt() != want {
+	if want := metaPromptMark("automate") + "\nWatch harbor."; req.GetPrompt() != want {
 		t.Fatalf("started with %q, want %q", req.GetPrompt(), want)
 	}
 	run := <-runs
-	if run.GetName() != "autopilot" || strings.TrimSpace(run.GetArgs()) != "Mogwa" || run.GetSessionId() != "" || run.GetProjectDir() != "/work/repo" {
+	if run.GetName() != "automate" || strings.TrimSpace(run.GetArgs()) != "harbor" || run.GetSessionId() != "" || run.GetProjectDir() != "/work/repo" {
 		t.Fatalf("ran %v", run)
 	}
 	if b := run.GetBuiltins(); b["agent"] != "claude" || b["profile"] != "" || b["model"] != "opus" || b["project"] != "/work/repo" {
@@ -140,7 +165,7 @@ func TestNewSessionKeepsWrongMetaPromptCall(t *testing.T) {
 func TestNewSessionCancelsRunningMetaPrompt(t *testing.T) {
 	for _, how := range []string{"escape", "close"} {
 		t.Run(how, func(t *testing.T) {
-			m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//autopilot"}, launchTestPrompts,
+			m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//automate"}, launchTestPrompts,
 				func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent { return nil })
 			m.submitLaunch(id)
 			probeUntil(t, p, "the meta prompt running", func() bool { return len(runs) == 1 })
@@ -153,7 +178,7 @@ func TestNewSessionCancelsRunningMetaPrompt(t *testing.T) {
 			} else {
 				p.Type(ggui.Mods{}, ggui.KeyEscape)
 				p.Frame()
-				if got := signal.Peek(l.Form).Prompt; got != "//autopilot" {
+				if got := signal.Peek(l.Form).Prompt; got != "//automate" {
 					t.Fatalf("Escape left the prompt %q", got)
 				}
 			}
@@ -167,7 +192,7 @@ func TestNewSessionCancelsRunningMetaPrompt(t *testing.T) {
 
 // A workflow has done its work once it ran: no session starts for it.
 func TestNewSessionWorkflowStartsNoSession(t *testing.T) {
-	m, id, l, p, _, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//autopilot"}, launchTestPrompts,
+	m, id, l, p, _, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//automate"}, launchTestPrompts,
 		func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent {
 			return &protocol.MetaPromptEvent{Done: true, Mode: "workflow", Output: "Done."}
 		})
@@ -181,10 +206,10 @@ func TestNewSessionWorkflowStartsNoSession(t *testing.T) {
 
 // A session that does not start leaves the call in its tab, not what it made.
 func TestNewSessionKeepsMetaPromptCallWhenRefused(t *testing.T) {
-	m, id, l, p, _, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/" + refusedProject, Prompt: "//autopilot"}, launchTestPrompts, promptOutput("Watch."))
+	m, id, l, p, _, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/" + refusedProject, Prompt: "//automate"}, launchTestPrompts, promptOutput("Watch."))
 	m.submitLaunch(id)
 	probeUntil(t, p, "the refusal told", func() bool { return strings.Contains(signal.Peek(l.Err), "refused") })
-	if got := signal.Peek(l.Form).Prompt; got != "//autopilot" || signal.Peek(l.Starting) {
+	if got := signal.Peek(l.Form).Prompt; got != "//automate" || signal.Peek(l.Starting) {
 		t.Fatalf("prompt %q, starting %v", got, signal.Peek(l.Starting))
 	}
 	if req := <-opened; !strings.HasSuffix(req.GetPrompt(), "\nWatch.") {
@@ -228,7 +253,7 @@ func TestNewSessionMetaPromptOnDaemon(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "look.md"), []byte("---\nargs:\n  - {name: at, type: string, required: true}\n---\nLook at {{at}} in {{project}} as {{agent}}.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "look.md"), []byte("---\nargs:\n  - {name: at, type: string, required: true}\n---\nLook at {{at}} in {{project}} as {{agent}}, on {{branch}} of {{repo}}.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	d, cfg := startTestMetaDaemon(t, nil)
@@ -236,14 +261,342 @@ func TestNewSessionMetaPromptOnDaemon(t *testing.T) {
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
-	id, l := m.sessions.nextLaunch(newSession{Agent: "claude", Project: repo})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return ggui.Empty() }, ggui.Sz(100, 100))
-	defer p.Close()
-	m.post = p.Post
-	var got string
-	m.expandDraft(m.launchMetaPrompts(id, l), "//look docs", func(prompt string) { got = prompt })
-	probeUntil(t, p, "the meta prompt ran", func() bool { return got != "" || signal.Peek(l.Err) != "" })
-	if want := metaPromptMark("look") + "\nLook at docs in " + repo + " as claude."; strings.TrimSpace(got) != want {
-		t.Fatalf("made %q (%s), want %q", got, signal.Peek(l.Err), want)
+	gitIn(t, repo, "remote", "add", "origin", "https://example.com/acme/app.git")
+	for _, tc := range []struct {
+		name, on string
+		form     newSession
+	}{
+		{"in the folder", "on main", newSession{}},
+		{"on a new branch", "on agent/look", newSession{Worktree: true, Branch: "agent/look"}},
+		{"on a branch the node names", "on ", newSession{Worktree: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.form.Agent, tc.form.Project = "claude", repo
+			id, l := m.sessions.nextLaunch(tc.form)
+			p := ggui.ProbeBuilder(func() ggui.Widget { return ggui.Empty() }, ggui.Sz(100, 100))
+			defer p.Close()
+			m.post = p.Post
+			var got string
+			m.expandDraft(m.launchMetaPrompts(id, l), "//look docs", func(prompt string) { got = prompt })
+			probeUntil(t, p, "the meta prompt ran", func() bool { return got != "" || signal.Peek(l.Err) != "" })
+			if want := metaPromptMark("look") + "\nLook at docs in " + repo + " as claude, " + tc.on + " of example.com/acme/app."; strings.TrimSpace(got) != want {
+				t.Fatalf("made %q (%s), want %q", got, signal.Peek(l.Err), want)
+			}
+		})
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// noneRun fails if a meta prompt is run, or a session started, in the next
+// frames.
+func noneRun(t *testing.T, p *ggui.Probe, runs <-chan *protocol.RunMetaPrompt, opened <-chan *protocol.OpenSession) {
+	t.Helper()
+	for range 10 {
+		p.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case run := <-runs:
+		t.Fatalf("ran //%s in %q", run.GetName(), run.GetProjectDir())
+	default:
+	}
+	noneOpened(t, opened)
+}
+
+// A form changed while its meta prompt is looked up or runs stops it: nothing
+// runs in the folder picked since, and no session starts from the form as it
+// was.
+func TestNewSessionChangedWhileMetaPromptRuns(t *testing.T) {
+	list := &protocol.MetaPrompts{Items: launchTestPrompts}
+	t.Run("looked up", func(t *testing.T) {
+		held := make(chan func(), 1)
+		_, _, l, p, runs, opened := launchListsProbe(t, newSession{Agent: "claude", Project: "/work/a", Prompt: "//automate"},
+			func(req *protocol.ListMetaPrompts, later func(proto.Message)) proto.Message {
+				if req.GetProjectDir() == "/work/a" {
+					held <- func() { later(list) }
+					return nil
+				}
+				return list
+			}, promptOutput("Watch."))
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		answer := <-held
+		l.setProject("/work/b")
+		p.Frame()
+		answer()
+		noneRun(t, p, runs, opened)
+		if signal.Peek(l.Starting) || signal.Peek(l.Err) == "" || signal.Peek(l.Form).Prompt != "//automate" {
+			t.Fatalf("starting %v, told %q, prompt %q", signal.Peek(l.Starting), signal.Peek(l.Err), signal.Peek(l.Form).Prompt)
+		}
+	})
+	t.Run("running", func(t *testing.T) {
+		answer := make(chan struct{})
+		_, _, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/a", Prompt: "//automate"}, launchTestPrompts,
+			func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent {
+				<-answer
+				return &protocol.MetaPromptEvent{Done: true, Mode: "prompt", Output: "Watch."}
+			})
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		probeUntil(t, p, "the meta prompt running", func() bool { return len(runs) == 1 })
+		<-runs
+		p.Text(" harbor")
+		p.Frame()
+		if signal.Peek(l.Starting) || signal.Peek(l.Prompts.running) {
+			t.Error("the meta prompt still runs for the form as it was")
+		}
+		close(answer)
+		noneRun(t, p, runs, opened)
+	})
+}
+
+// A folder picked has its own meta prompts: those of the one before are
+// neither listed nor taken for what a call there means.
+func TestNewSessionFolderHasItsOwnMetaPrompts(t *testing.T) {
+	inA := &protocol.MetaPrompts{Items: []*protocol.MetaPromptInfo{{Name: "olda", Scope: "project", Mode: "prompt"}}}
+	inB := &protocol.MetaPrompts{Items: []*protocol.MetaPromptInfo{{Name: "newb", Scope: "project", Mode: "prompt"}}}
+	for _, first := range []string{"slow", "failed"} {
+		t.Run(first, func(t *testing.T) {
+			asked, held := 0, make(chan func(), 1)
+			m, id, l, p, runs, opened := launchListsProbe(t, newSession{Agent: "claude", Project: "/work/a"},
+				func(req *protocol.ListMetaPrompts, later func(proto.Message)) proto.Message {
+					if req.GetProjectDir() != "/work/b" {
+						return inA
+					}
+					if asked++; asked > 1 {
+						return inB
+					}
+					if first == "failed" {
+						return &protocol.Error{Message: "busy"}
+					}
+					held <- func() { later(inB) }
+					return nil
+				}, promptOutput("New."))
+			p.Text("//")
+			probeUntil(t, p, "the first folder's listed", shown(p, "//olda"))
+			l.setProject("/work/b")
+			p.Frame()
+			if got := signal.Peek(l.Prompts.entries); len(got) != 0 {
+				t.Errorf("still lists //%s of the folder before", got[0].mp.Name)
+			}
+			answer := func() {}
+			if first == "slow" {
+				answer = <-held
+			} else {
+				probeUntil(t, p, "the second folder's list failed", func() bool { return !l.Prompts.loading })
+			}
+			signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "//newb"; return f })
+			m.submitLaunch(id)
+			answer()
+			req := nextOpen(t, p, opened)
+			if want := metaPromptMark("newb") + "\nNew."; req.GetPrompt() != want {
+				t.Fatalf("started with %q, want %q", req.GetPrompt(), want)
+			}
+			if run := <-runs; run.GetProjectDir() != "/work/b" {
+				t.Fatalf("ran in %q", run.GetProjectDir())
+			}
+		})
+	}
+}
+
+// The home folder has no branches or files to complete with, and keeps none
+// of the project left.
+func TestNewSessionHomeKeepsNoCompletions(t *testing.T) {
+	m, id, l, _, _, _ := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/a"}, launchTestPrompts, promptOutput("no"))
+	by := m.launchMetaPrompts(id, l)
+	m.readMetaPromptBranches(by)
+	m.readMetaPromptFiles(by, "")
+	signal.Set(l.Prompts.branches, []string{"feat"})
+	signal.Set(l.Prompts.files, map[string][]fileCandidate{"": {{name: "a.go"}}})
+	signal.Update(l.Form, func(f newSession) newSession { f.Project = ""; return f })
+	m.readMetaPromptBranches(by)
+	m.readMetaPromptFiles(by, "")
+	if b, f := signal.Peek(l.Prompts.branches), signal.Peek(l.Prompts.files); len(b) != 0 || len(f) != 0 {
+		t.Fatalf("completes with branches %v and files %v of the project left", b, f)
+	}
+}
+
+// A meta prompt whose file is to be trusted runs once it is, unless its tab
+// was closed or changed: the question goes then, and trusting runs nothing.
+func TestNewSessionMetaPromptAwaitingTrust(t *testing.T) {
+	for _, meanwhile := range []string{"", "close", "change"} {
+		t.Run(pick(meanwhile == "", "trust", meanwhile), func(t *testing.T) {
+			trusted := false
+			m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/a", Prompt: "//automate"}, launchTestPrompts,
+				func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent {
+					if !trusted {
+						trusted = true
+						return &protocol.MetaPromptEvent{Done: true, UntrustedFile: &protocol.TrustedFile{Root: "/work/a", Path: ".mako/meta-prompts/automate.md"}}
+					}
+					return &protocol.MetaPromptEvent{Done: true, Mode: "prompt", Output: "Watch."}
+				})
+			m.submitLaunch(id)
+			probeUntil(t, p, "the trust asked", func() bool { return signal.Peek(m.overlays.RepoTrust).File != nil })
+			<-runs
+			ask := signal.Peek(m.overlays.RepoTrust)
+			switch meanwhile {
+			case "close":
+				m.closeLaunch(id)
+			case "change":
+				l.setProject("/work/b")
+			}
+			p.Frame()
+			if gone := signal.Peek(m.overlays.RepoTrust).File == nil; gone != (meanwhile != "") {
+				t.Errorf("the question gone: %v", gone)
+			}
+			ask.OnTrusted()
+			if meanwhile != "" {
+				noneRun(t, p, runs, opened)
+				return
+			}
+			probeUntil(t, p, "the session started", func() bool { return len(opened) == 1 })
+		})
+	}
+}
+
+// Escape cancels a run from each field that Enter starts one from.
+func TestNewSessionEscapeInEveryField(t *testing.T) {
+	for _, field := range []string{"Session name", "Branch", "Base branch"} {
+		t.Run(field, func(t *testing.T) {
+			_, _, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//automate", Name: "x", Worktree: true}, launchTestPrompts,
+				func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent { return nil })
+			focusLaunchField(t, p, T(field))
+			p.Type(ggui.Mods{}, ggui.KeyEnter)
+			probeUntil(t, p, "the meta prompt running", func() bool { return len(runs) == 1 })
+			p.Frame()
+			p.Type(ggui.Mods{}, ggui.KeyEscape)
+			p.Frame()
+			if signal.Peek(l.Prompts.running) || signal.Peek(l.Starting) {
+				t.Fatal("Escape left the meta prompt running")
+			}
+			noneOpened(t, opened)
+		})
+	}
+}
+
+// The call stays what a new session is known by: a tab opened again for one
+// that did not start has it, and so has a race, whose winner's commit is
+// named after it. The agents get what it made.
+func TestNewSessionIsKnownByItsMetaPromptCall(t *testing.T) {
+	for _, race := range []bool{false, true} {
+		t.Run(pick(race, "race", "session"), func(t *testing.T) {
+			f := newSession{Agent: "claude", Project: "/work/" + refusedProject, Prompt: "//automate"}
+			asked := 1
+			if race {
+				f.RaceTargets, asked = []string{"codex"}, 2
+			}
+			m, id, _, p, _, opened := launchPromptsProbe(t, f, launchTestPrompts, promptOutput("Watch."))
+			m.toaster = newToaster()
+			m.submitLaunch(id)
+			for range asked {
+				if req := nextOpen(t, p, opened); req.GetPrompt() != metaPromptMark("automate")+"\nWatch." {
+					t.Fatalf("started with %q", req.GetPrompt())
+				}
+			}
+			if race {
+				if got := raceCommitMessage("codex", signal.Peek(m.Races.Groups)[0].Prompt); got != "Race winner codex: //automate" {
+					t.Errorf("the winner is committed as %q", got)
+				}
+			}
+			m.closeLaunch(id)
+			var again *launchState
+			probeUntil(t, p, "the tab opened again", func() bool {
+				for _, tab := range m.layout.peekTabs() {
+					if l := m.sessions.peekLaunch(tab); l != nil && signal.Peek(l.Err) != "" {
+						again = l
+					}
+				}
+				return again != nil
+			})
+			if got := signal.Peek(again.Form).Prompt; got != "//automate" {
+				t.Fatalf("the tab opened again has %q", got)
+			}
+		})
+	}
+}
+
+// A meta prompt refused for an agent compared names that agent.
+func TestNewSessionNamesTheAgentNotServed(t *testing.T) {
+	m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "codex", RaceTargets: []string{"claude"}, Prompt: "//codexonly"}, launchTestPrompts, promptOutput("no"))
+	m.submitLaunch(id)
+	probeUntil(t, p, "the refusal told", func() bool { return signal.Peek(l.Err) != "" })
+	if got, want := signal.Peek(l.Err), Tf("//%s is not for %s", "codexonly", "claude"); got != want {
+		t.Fatalf("told %q, want %q", got, want)
+	}
+	noneRun(t, p, runs, opened)
+}
+
+// The list follows where the session starts and its agents, not its name,
+// and a shell's asks for none.
+func TestNewSessionMetaPromptListFollowsItsTarget(t *testing.T) {
+	lists := make(chan struct{}, 8)
+	m, id, l, p, _, _ := launchListsProbe(t, newSession{Agent: "shell"}, func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message {
+		lists <- struct{}{}
+		return &protocol.MetaPrompts{Items: launchTestPrompts}
+	}, promptOutput("no"))
+	focusLaunchField(t, p, T("First prompt"))
+	p.Text("//au")
+	for range 10 {
+		p.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(lists) > 0 {
+		t.Error("a shell's prompt asked for the meta prompts")
+	}
+
+	l.setAgent("codex")
+	signal.Set(l.Prompts.entries, []metaPromptEntry{metaPromptFromInfo(launchTestPrompts[2])})
+	by, made := m.launchMetaPrompts(id, l), 0
+	items := signal.Derived(func() int { made++; return len(m.metaPromptItems(by, "//")) })
+	if signal.Peek(items) != 1 {
+		t.Fatal("codex is not offered its meta prompt")
+	}
+	signal.Update(l.Form, func(f newSession) newSession { f.Name, f.Branch = "x", "y"; return f })
+	if signal.Peek(items); made != 1 {
+		t.Errorf("a name typed made the list %d times", made)
+	}
+	signal.Update(l.Form, func(f newSession) newSession { f.RaceTargets = []string{"claude"}; return f })
+	if signal.Peek(items) != 0 {
+		t.Error("codex compared with claude is still offered codex's")
+	}
+}
+
+// A call whose meta prompts can't be listed, as on an SSH host without makod,
+// starts no session with its text: the tab keeps it and says why. Only a
+// daemon too old to have any takes it as text.
+func TestNewSessionKeepsCallWhenListFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  *protocol.Error
+		sent bool
+	}{
+		{"failed", &protocol.Error{Message: "direct SSH hosts do not run a Mako daemon for meta prompts"}, false},
+		{"too old", &protocol.Error{Message: "unknown request", Code: protocol.CodeUnsupported}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, id, l, p, runs, opened := launchListsProbe(t, newSession{Agent: "claude", Prompt: "//automate harbor"},
+				func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message { return tc.err }, promptOutput("no"))
+			m.submitLaunch(id)
+			if tc.sent {
+				if req := nextOpen(t, p, opened); req.GetPrompt() != "//automate harbor" {
+					t.Fatalf("started with %q", req.GetPrompt())
+				}
+				return
+			}
+			for range 20 {
+				p.Frame()
+				time.Sleep(10 * time.Millisecond)
+			}
+			noneRun(t, p, runs, opened)
+			if got := signal.Peek(l.Err); !strings.Contains(got, tc.err.GetMessage()) || signal.Peek(l.Starting) || signal.Peek(l.Form).Prompt != "//automate harbor" {
+				t.Fatalf("told %q, starting %v, prompt %q", got, signal.Peek(l.Starting), signal.Peek(l.Form).Prompt)
+			}
+		})
 	}
 }

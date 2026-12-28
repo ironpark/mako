@@ -1255,3 +1255,61 @@ func TestMetaPromptsGitHostTruncationHandling(t *testing.T) {
 		t.Fatalf("expected git.status truncation error, got %v", err)
 	}
 }
+
+// Before a session starts, a prompt can't spawn agents, which would report to
+// none; a workflow, whose agents are nobody's, can.
+func TestMetaPromptSpawnBeforeSession(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	d, c := startTestMetaPromptDaemon(t, func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{"waiter": {Command: []string{"sleep", "60"}}}
+	})
+	run := func(mode string) (*protocol.MetaPromptEvent, error) {
+		return c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{
+			ProjectDir: repo,
+			Name:       "workers",
+			Source:     []byte("---\nmode: " + mode + "\n---\n```js\nawait mako.spawn({ agent: 'waiter' });\nreturn 'Wait for them.';\n```\n"),
+		}, nil)
+	}
+	if ev, err := run("prompt"); err == nil || !strings.Contains(err.Error(), "needs an open session") {
+		t.Errorf("a prompt spawned %v: %v", ev.GetSpawned(), err)
+	}
+	if n := len(d.sessions.list()); n != 0 {
+		t.Errorf("%d agents started for a prompt", n)
+	}
+	ev, err := run("workflow")
+	if err != nil || len(ev.GetSpawned()) != 1 {
+		t.Fatalf("a workflow spawned %v: %v", ev.GetSpawned(), err)
+	}
+}
+
+// The branch and the repository a caller leaves out are the folder's; one it
+// gives, even empty, stays.
+func TestMetaPromptBuiltinsOfFolder(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	cmd := exec.Command("git", "remote", "add", "origin", "https://example.com/acme/app.git")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git remote: %v\n%s", err, out)
+	}
+	_, c := startTestMetaPromptDaemon(t, nil)
+	for _, tc := range []struct {
+		given map[string]string
+		want  string
+	}{
+		{nil, "main of example.com/acme/app"},
+		{map[string]string{"branch": ""}, " of example.com/acme/app"},
+		{map[string]string{"branch": "agent/x", "repo": "r"}, "agent/x of r"},
+	} {
+		ev, err := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{
+			ProjectDir: repo, Name: "where", Builtins: tc.given,
+			Source: []byte("```js\nreturn `${vars.branch} of ${vars.repo}|${(await mako.session.info()).branch ?? ''}`;\n```\n"),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		branch, _, _ := strings.Cut(tc.want, " of ")
+		if got := ev.GetOutput(); got != tc.want+"|"+branch {
+			t.Errorf("given %v: %q, want %q", tc.given, got, tc.want)
+		}
+	}
+}
