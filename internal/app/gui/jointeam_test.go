@@ -210,7 +210,7 @@ func TestATeamIsOutlinedWhileADropWouldJoinIt(t *testing.T) {
 	r.p = ggui.ProbeBuilder(func() ggui.Widget {
 		st := newSidebarState(r.model)
 		l := r.listAgents(st, allSpace, signal.Get(st.view))
-		return widget.Padding(agentRows(r.model, signal.Get(st.view), l, nil, nil, &rowReveal{}, drags), 120, 0, 0, 0)
+		return widget.Padding(agentRows(r.model, signal.Get(st.view), l, nil, nil, &rowReveal{}, &launchReveal{}, drags), 120, 0, 0, 0)
 	}, ggui.Sz(190, 600))
 	t.Cleanup(r.p.Close)
 	r.p.Frame()

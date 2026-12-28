@@ -664,7 +664,7 @@ func TestMetaPromptHintRespectsAgentAndProfile(t *testing.T) {
 		signal.Set(st.metaPrompts.entries, loaded)
 		signal.Set(st.draft, tc.draft)
 		got := signal.Untrack(func() ggui.Widget {
-			return m.metaPromptHint(tc.sessionID, st)
+			return m.metaPromptHint(m.chatMetaPrompts(tc.sessionID, st))
 		})
 		if (got != nil) != tc.wantHint {
 			t.Errorf("session=%s draft=%q: metaPromptHint != nil is %v, want %v", tc.sessionID, tc.draft, got != nil, tc.wantHint)
@@ -751,7 +751,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	signal.Set(m.overlays.RepoTrust, repoTrustAsk{Busy: true, File: activeFile})
 
 	called := false
-	ok := m.askMetaPromptTrust("", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
+	ok := m.askMetaPromptTrust(newMetaPromptMenu(), "", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
 	p.Frame()
 	if ok {
 		t.Fatal("askMetaPromptTrust returned true while trust dialog was Busy")
@@ -836,7 +836,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	state := m.chatState("s")
 
 	// Start run #1 (blocks on server).
-	m.runMetaPromptOnDaemon("s", state, "//first", spec.Call{Name: "first"}, func(string) {
+	m.runMetaPromptOnDaemon(m.chatMetaPrompts("s", state), "//first", spec.Call{Name: "first"}, func(string) {
 		t.Error("superseded run #1 must not invoke send")
 	})
 	select {
@@ -846,7 +846,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	}
 
 	// Simulate OnTrusted re-run starting run #2 while run #1 is still in flight.
-	m.runMetaPromptOnDaemon("s", state, "//second", spec.Call{Name: "second"}, func(out string) {
+	m.runMetaPromptOnDaemon(m.chatMetaPrompts("s", state), "//second", spec.Call{Name: "second"}, func(out string) {
 		secondDone <- out
 	})
 
@@ -980,7 +980,7 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 	// 1. Silent workflow (empty output, 0 spawned sessions): clears draft + toasts completion.
 	m.setComposerDraft("s", "//silentwf")
 	sent := ""
-	m.completeMetaPromptRun("s", state, "//silentwf", "silentwf", string(spec.ModeWorkflow), "   \n", nil, func(out string) {
+	m.completeMetaPromptRun(m.chatMetaPrompts("s", state), "//silentwf", "silentwf", string(spec.ModeWorkflow), "   \n", nil, func(out string) {
 		sent = out
 	})
 	p.Frame()
@@ -996,7 +996,7 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 
 	// 2. Empty prompt output (whitespace only, 0 spawned sessions): does NOT send a blank turn.
 	m.setComposerDraft("s", "//empty")
-	m.completeMetaPromptRun("s", state, "//empty", "empty", string(spec.ModePrompt), " \t\n ", nil, func(out string) {
+	m.completeMetaPromptRun(m.chatMetaPrompts("s", state), "//empty", "empty", string(spec.ModePrompt), " \t\n ", nil, func(out string) {
 		sent = out
 	})
 	p.Frame()

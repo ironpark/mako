@@ -38,7 +38,9 @@ type record struct {
 	Timestamp string `json:"timestamp"`
 	Meta      bool   `json:"isMeta"`
 	Sidechain bool   `json:"isSidechain"`
-	Message   struct {
+	// PermissionMode is, on a message of the user's, the mode it was sent in.
+	PermissionMode string `json:"permissionMode"`
+	Message        struct {
 		Model      string          `json:"model"`
 		StopReason string          `json:"stop_reason"`
 		Content    json.RawMessage `json:"content"`

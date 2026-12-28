@@ -48,6 +48,7 @@ var (
 	errLayoutReverted = errors.New("the user did not keep the window layout, and it was reverted")
 	errLayoutChanged  = errors.New("the document changed since it was read; read it again with get_layout")
 	errLayoutNoUndo   = errors.New("this node has no earlier version of the document to go back to")
+	errLayoutGone     = errors.New("the layout change was answered or withdrawn")
 )
 
 // windowLayouts is the node's side of the window layout documents.
@@ -340,7 +341,7 @@ func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 	s := w.stage
 	if s == nil || s.pb.GetId() != id {
 		w.mu.Unlock()
-		return errors.New("the layout change was answered or withdrawn")
+		return errLayoutGone
 	}
 	phase := s.pb.GetPhase()
 	w.mu.Unlock()
@@ -361,12 +362,25 @@ func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 		return nil
 	}
 	if reply != nil {
-		select {
-		case err := <-reply:
-			return err
-		case <-s.finished:
-			return nil
-		}
+		return awaitReply(reply, s.finished, errLayoutGone)
 	}
 	return nil
+}
+
+// awaitReply waits for what came of an answer given to a goroutine that
+// replies to one it takes, and closes finished as it ends. One that ended
+// without a reply never took the answer: that is withdrawn.
+func awaitReply(reply <-chan error, finished <-chan struct{}, withdrawn error) error {
+	select {
+	case err := <-reply:
+		return err
+	case <-finished:
+	}
+	// It may have replied and ended before this looked, with both ready.
+	select {
+	case err := <-reply:
+		return err
+	default:
+		return withdrawn
+	}
 }

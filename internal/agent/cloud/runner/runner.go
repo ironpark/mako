@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -71,6 +72,14 @@ func Run(args []string, in, out *os.File) int {
 	prompt := fs.String(strings.TrimLeft(agentcli.CloudPromptFlag, "-"), "", "the cloud session's first message")
 	noContext := fs.Bool(strings.TrimLeft(agentcli.CloudNoContextFlag, "-"), false, "leave your CLAUDE.md and memory out of the first message")
 	conversation := fs.String(strings.TrimLeft(agentcli.CloudSessionFlag, "-"), "", "the ID mako knows the conversation by")
+	var mode string
+	fs.Func(strings.TrimLeft(agentcli.CloudPermissionFlag, "-"), "the permission mode the cloud session is created in", func(v string) error {
+		if v != "" && !slices.Contains(agentcli.CloudPermissionModes, v) {
+			return errors.New("must be one of " + strings.Join(agentcli.CloudPermissionModes, ", "))
+		}
+		mode = v
+		return nil
+	})
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -98,7 +107,7 @@ func Run(args []string, in, out *os.File) int {
 	if st.Project != "" && project != "" && filepath.Clean(st.Project) != filepath.Clean(project) {
 		// The session moved to a different folder/repository; start fresh
 		// rather than sending messages to a cloud clone of the old repo.
-		st.ID, st.Starting, st.FollowOff, st.Asked, st.Project = "", false, false, false, project
+		st.ID, st.Starting, st.FollowOff, st.Asked, st.Mode, st.Project = "", false, false, false, "", project
 	}
 	log, err := openChatLog(filepath.Join(home, filepath.FromSlash(agentcli.CloudLogs)), *conversation, project)
 	if err != nil {
@@ -120,7 +129,7 @@ func Run(args []string, in, out *os.File) int {
 
 	r := &runner{
 		ctx: ctx, cancel: cancel,
-		in: in, out: out, claude: claude, st: st, noContext: *noContext,
+		in: in, out: out, claude: claude, st: st, noContext: *noContext, mode: mode,
 		input: make(chan []byte), sends: make(chan sendResult, 1),
 		home: home, project: project, dir: filepath.Join(args[0], "copies"),
 		configDir: cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")),
@@ -159,6 +168,7 @@ type runner struct {
 	claude    string
 	st        *state
 	noContext bool
+	mode      string // the permission mode to create a session in, "" for claude's own
 	// input is what is typed, which claude gets while it runs in the
 	// terminal and the editor otherwise.
 	input chan []byte
@@ -497,36 +507,68 @@ func (r *runner) start(task string) {
 	if r.asks(task) && len("--cloud=")+len(progressNote)+len(msg) <= maxArgBytes {
 		msg, asked = progressNote+msg, true
 	}
-	id, err := r.create(msg)
+	id, output, err := r.create(msg)
 	if id == "" && r.ctx.Err() != nil {
 		// Interrupted by SIGTERM/SIGHUP before claude finished: keep
 		// Starting=true on disk because the cloud session may have been made.
 		return
 	}
 	r.st.ID, r.st.Starting, r.st.Asked = id, false, asked && id != ""
+	refused := r.mode != "" && err == nil && startedInOtherMode(output)
+	r.st.Mode = ""
+	if err == nil && !refused {
+		r.st.Mode = r.mode
+	}
 	if serr := r.st.save(); serr != nil {
 		r.say("%sThis cloud session could not be remembered: %v%s", red, serr, reset)
 	}
 	if err != nil {
-		r.failed(uuid, "Not started: "+err.Error()+". Send a message to try again.")
+		r.failed(uuid, r.notStarted(output, err))
 		r.rest()
 		return
 	}
 	r.showSession()
+	if refused {
+		r.tellOtherMode(r.mode)
+	}
 	r.sent()
 }
 
+// notStarted says why claude, having printed output, created no session.
+func (r *runner) notStarted(output []byte, err error) string {
+	var exit *exec.ExitError
+	if r.mode != "" && errors.As(err, &exit) {
+		if namesMode(output) {
+			return fmt.Sprintf("Not started: Claude Code did not accept the permission mode %q, so choose another for claude cloud in Settings ▸ Agents and start a new session.", r.mode)
+		}
+		return fmt.Sprintf("Not started in the permission mode %q: %v. Send a message to try again.", r.mode, err)
+	}
+	return "Not started: " + err.Error() + ". Send a message to try again."
+}
+
+// tellOtherMode says that the session runs, but not in mode.
+func (r *runner) tellOtherMode(mode string) {
+	text := fmt.Sprintf("Claude Code did not start this cloud session in the permission mode %q; see or change its mode on ", mode)
+	r.say("%s%s%s%s", red, text, r.st.url(), reset)
+	r.tell(text + "[claude.ai](" + r.st.url() + ").")
+}
+
 // create runs claude in a terminal of its own, shown in this one, as it may
-// ask whether to trust the folder or upload the repository.
-func (r *runner) create(msg string) (string, error) {
-	cmd := exec.Command(r.claude, "--cloud="+msg)
+// ask whether to trust the folder or upload the repository. It returns the
+// session's ID, "" with an error for none, and the last of what claude printed.
+func (r *runner) create(msg string) (string, []byte, error) {
+	args := []string{"--cloud=" + msg}
+	if r.mode != "" {
+		args = append(args, "--permission-mode", r.mode)
+	}
+	cmd := exec.Command(r.claude, args...)
 	size, err := pty.GetsizeFull(r.out)
 	if err != nil {
 		size = &pty.Winsize{Cols: 80, Rows: 24}
 	}
 	tty, err := pty.StartWithSize(cmd, size)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer tty.Close()
 
@@ -603,12 +645,12 @@ func (r *runner) create(msg string) (string, error) {
 	err = cmd.Wait()
 	// claude leaves the terminal as a shell has it.
 	fmt.Fprint(r.out, "\x1b[?2004h\x1b[?25h\r\n")
-	if err == nil {
-		if id := createdID(tail); id != "" {
-			return id, nil
-		}
+	// A session claude names is there, even when claude then failed, as over
+	// its mode: taken for none, the next message would start a second one.
+	if id := createdID(tail); id != "" {
+		return id, tail, nil
 	}
-	return "", cmp.Or(err, errNotStarted)
+	return "", tail, cmp.Or(err, errNotStarted)
 }
 
 // question is the line below what claude asks. Its spaces may be cursor

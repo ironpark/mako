@@ -20,6 +20,7 @@ public  final class MetaPrompts extends
     MetaPromptsOrBuilder {
   private MetaPrompts() {
     items_ = emptyProtobufList();
+    readError_ = "";
   }
   public static final int ITEMS_FIELD_NUMBER = 1;
   private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.MetaPromptInfo> items_;
@@ -113,6 +114,83 @@ public  final class MetaPrompts extends
   private void removeItems(int index) {
     ensureItemsIsMutable();
     items_.remove(index);
+  }
+
+  public static final int READ_ERROR_FIELD_NUMBER = 3;
+  private java.lang.String readError_;
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @return The readError.
+   */
+  @java.lang.Override
+  public java.lang.String getReadError() {
+    return readError_;
+  }
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @return The bytes for readError.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getReadErrorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(readError_);
+  }
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @param value The readError to set.
+   */
+  private void setReadError(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    readError_ = value;
+  }
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   */
+  private void clearReadError() {
+
+    readError_ = getDefaultInstance().getReadError();
+  }
+  /**
+   * <pre>
+   * read_error is why the user's or the project's folder of meta prompts could
+   * not be read, which leaves its own out of items; "" when each was, or is
+   * not there (revision 106).
+   * </pre>
+   *
+   * <code>string read_error = 3 [json_name = "readError"];</code>
+   * @param value The bytes for readError to set.
+   */
+  private void setReadErrorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    readError_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.MetaPrompts parseFrom(
@@ -318,6 +396,85 @@ public  final class MetaPrompts extends
       return this;
     }
 
+    /**
+     * <pre>
+     * read_error is why the user's or the project's folder of meta prompts could
+     * not be read, which leaves its own out of items; "" when each was, or is
+     * not there (revision 106).
+     * </pre>
+     *
+     * <code>string read_error = 3 [json_name = "readError"];</code>
+     * @return The readError.
+     */
+    @java.lang.Override
+    public java.lang.String getReadError() {
+      return instance.getReadError();
+    }
+    /**
+     * <pre>
+     * read_error is why the user's or the project's folder of meta prompts could
+     * not be read, which leaves its own out of items; "" when each was, or is
+     * not there (revision 106).
+     * </pre>
+     *
+     * <code>string read_error = 3 [json_name = "readError"];</code>
+     * @return The bytes for readError.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getReadErrorBytes() {
+      return instance.getReadErrorBytes();
+    }
+    /**
+     * <pre>
+     * read_error is why the user's or the project's folder of meta prompts could
+     * not be read, which leaves its own out of items; "" when each was, or is
+     * not there (revision 106).
+     * </pre>
+     *
+     * <code>string read_error = 3 [json_name = "readError"];</code>
+     * @param value The readError to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReadError(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setReadError(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * read_error is why the user's or the project's folder of meta prompts could
+     * not be read, which leaves its own out of items; "" when each was, or is
+     * not there (revision 106).
+     * </pre>
+     *
+     * <code>string read_error = 3 [json_name = "readError"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReadError() {
+      copyOnWrite();
+      instance.clearReadError();
+      return this;
+    }
+    /**
+     * <pre>
+     * read_error is why the user's or the project's folder of meta prompts could
+     * not be read, which leaves its own out of items; "" when each was, or is
+     * not there (revision 106).
+     * </pre>
+     *
+     * <code>string read_error = 3 [json_name = "readError"];</code>
+     * @param value The bytes for readError to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReadErrorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setReadErrorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.MetaPrompts)
   }
   @java.lang.Override
@@ -336,9 +493,11 @@ public  final class MetaPrompts extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "items_",
             dev.ironpark.mako.v2.MetaPromptInfo.class,
+            "readError_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0001\u0000\u0001\u001b";
+              "\u0000\u0002\u0000\u0000\u0001\u0003\u0002\u0000\u0001\u0000\u0001\u001b\u0003\u0208" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

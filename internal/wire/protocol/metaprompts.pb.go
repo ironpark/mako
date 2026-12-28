@@ -368,8 +368,12 @@ func (x *ListMetaPrompts) GetIncludeShadowed() bool {
 
 // MetaPrompts answers ListMetaPrompts (revision 79).
 type MetaPrompts struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Items []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// read_error is why the user's or the project's folder of meta prompts could
+	// not be read, which leaves its own out of items; "" when each was, or is
+	// not there (revision 106).
+	ReadError     string `protobuf:"bytes,3,opt,name=read_error,json=readError,proto3" json:"read_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -409,6 +413,13 @@ func (x *MetaPrompts) GetItems() []*MetaPromptInfo {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *MetaPrompts) GetReadError() string {
+	if x != nil {
+		return x.ReadError
+	}
+	return ""
 }
 
 // SaveMetaPrompt validates and atomically writes a user or project meta prompt
@@ -675,15 +686,19 @@ func (x *MetaPromptDeleted) GetScope() string {
 // RunMetaPrompt executes a meta prompt (including sandboxed JS and mako.* host
 // calls) on a node, streaming MetaPromptEvent frames until done=true (revision 79).
 type RunMetaPrompt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	ProjectDir    string                 `protobuf:"bytes,3,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	Name          string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	Source        []byte                 `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"` // unsaved preview source; empty loads from resolved storage
-	Args          string                 `protobuf:"bytes,6,opt,name=args,proto3" json:"args,omitempty"`
-	Builtins      map[string]string      `protobuf:"bytes,7,rep,name=builtins,proto3" json:"builtins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	DryRun        bool                   `protobuf:"varint,8,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	NodeId     string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId  string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ProjectDir string                 `protobuf:"bytes,3,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	Name       string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	Source     []byte                 `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"` // unsaved preview source; empty loads from resolved storage
+	Args       string                 `protobuf:"bytes,6,opt,name=args,proto3" json:"args,omitempty"`
+	Builtins   map[string]string      `protobuf:"bytes,7,rep,name=builtins,proto3" json:"builtins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	DryRun     bool                   `protobuf:"varint,8,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// first_prompt says the output will be a new session's first prompt. The
+	// session has not started, so agents a prompt spawned would report to none:
+	// mako.spawn is refused, but in a workflow (revision 106).
+	FirstPrompt   bool `protobuf:"varint,9,opt,name=first_prompt,json=firstPrompt,proto3" json:"first_prompt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -770,6 +785,13 @@ func (x *RunMetaPrompt) GetBuiltins() map[string]string {
 func (x *RunMetaPrompt) GetDryRun() bool {
 	if x != nil {
 		return x.DryRun
+	}
+	return false
+}
+
+func (x *RunMetaPrompt) GetFirstPrompt() bool {
+	if x != nil {
+		return x.FirstPrompt
 	}
 	return false
 }
@@ -981,9 +1003,11 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\vproject_dir\x18\x03 \x01(\tR\n" +
 	"projectDir\x12'\n" +
 	"\x0finclude_content\x18\x04 \x01(\bR\x0eincludeContent\x12)\n" +
-	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowedJ\x04\b\x06\x10\aR\x11include_migration\"S\n" +
+	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowedJ\x04\b\x06\x10\aR\x11include_migration\"r\n" +
 	"\vMetaPrompts\x12-\n" +
-	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05itemsJ\x04\b\x02\x10\x03R\x0fmigration_items\"\xc7\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05items\x12\x1d\n" +
+	"\n" +
+	"read_error\x18\x03 \x01(\tR\treadErrorJ\x04\b\x02\x10\x03R\x0fmigration_items\"\xc7\x01\n" +
 	"\x0eSaveMetaPrompt\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vproject_dir\x18\x02 \x01(\tR\n" +
@@ -1004,7 +1028,7 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\"=\n" +
 	"\x11MetaPromptDeleted\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05scope\x18\x02 \x01(\tR\x05scope\"\xc0\x02\n" +
+	"\x05scope\x18\x02 \x01(\tR\x05scope\"\xe3\x02\n" +
 	"\rRunMetaPrompt\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1015,7 +1039,8 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\x06source\x18\x05 \x01(\fR\x06source\x12\x12\n" +
 	"\x04args\x18\x06 \x01(\tR\x04args\x12@\n" +
 	"\bbuiltins\x18\a \x03(\v2$.mako.v2.RunMetaPrompt.BuiltinsEntryR\bbuiltins\x12\x17\n" +
-	"\adry_run\x18\b \x01(\bR\x06dryRun\x1a;\n" +
+	"\adry_run\x18\b \x01(\bR\x06dryRun\x12!\n" +
+	"\ffirst_prompt\x18\t \x01(\bR\vfirstPrompt\x1a;\n" +
 	"\rBuiltinsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"~\n" +

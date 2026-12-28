@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -129,6 +130,7 @@ func (r *runner) take(c copied) {
 	f.readFailed = false
 	f.failures = 0
 	conversation := conversationOf(c.records)
+	r.checkMode(conversation)
 	added, err := f.log.add(conversation)
 	if err != nil {
 		r.say("%sCould not keep the conversation: %v%s", red, err, reset)
@@ -187,6 +189,27 @@ func (r *runner) take(c copied) {
 		r.follow(first)
 	} else {
 		r.follow(min(max(f.gap, first)*3/2, most))
+	}
+}
+
+// checkMode says so when the first message that tells its permission mode was
+// not in the one the session was created in: the server may choose another
+// without claude hearing of it.
+func (r *runner) checkMode(conversation []record) {
+	if r.st.Mode == "" {
+		return
+	}
+	i := slices.IndexFunc(conversation, func(rec record) bool { return rec.Type == "user" && rec.PermissionMode != "" })
+	if i < 0 {
+		return
+	}
+	asked := r.st.Mode
+	r.st.Mode = ""
+	if err := r.st.save(); err != nil {
+		r.say("%sThis cloud session could not be remembered: %v%s", red, err, reset)
+	}
+	if conversation[i].PermissionMode != asked {
+		r.tellOtherMode(asked)
 	}
 }
 

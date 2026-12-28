@@ -3,6 +3,7 @@ package gui
 import (
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -80,6 +81,7 @@ func (m *model) shownRoots(g sessionGroup, machine string) []int {
 // setArchived puts chats and projects in the archive, the latest last, or
 // takes them out.
 func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
+	before := signal.Peek(m.Spaces)
 	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Archived = without(l.Archived, ids)
 		l.ArchivedProjects = without(l.ArchivedProjects, projects)
@@ -89,20 +91,34 @@ func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
 		}
 		return l
 	})
-	m.leaveArchived()
+	m.leaveArchived(before)
 }
 
 // leaveArchived has what is picked in each space, in the Space windows too, be
-// what the sidebar still shows of it, as things are archived, here or in
-// another window, or the last chat of a project archived before is gone.
-func (m *model) leaveArchived() {
-	m.chrome.moveScopes(m.shownScope)
+// what the sidebar still shows of it, now that things not archived before are,
+// here or in another window. A pick that before hid already stays: the chats
+// that show a project archived earlier may not be known, as at a start or with
+// their node away.
+func (m *model) leaveArchived(before spaceList) {
+	set := m.spacesNow()
+	if !anyNew(set.Archived, before.Archived) && !anyNew(set.ArchivedProjects, before.ArchivedProjects) {
+		return
+	}
+	shown := m.shownScopes(set)
+	left := func(space string, k scopeKey) scopeKey {
+		if shown(before, space, k) != k {
+			return k
+		}
+		return shown(set.spaceList, space, k)
+	}
+	m.chrome.moveScopes(left)
 	for _, sw := range m.layout.spaceWindows {
 		if sw == nil {
 			continue
 		}
-		if k := signal.Peek(sw.scope); m.shownScope(sw.spaceID, k) != k {
-			m.noteSpaceWindowScope(sw, m.shownScope(sw.spaceID, k))
+		k := signal.Peek(sw.scope)
+		if to := left(sw.spaceID, k); to != k {
+			m.noteSpaceWindowScope(sw, to)
 		}
 	}
 }
@@ -112,27 +128,48 @@ func (m *model) leaveArchived() {
 // itself, as its sessions may not be known yet.
 func (m *model) shownScope(space string, k scopeKey) scopeKey {
 	p := m.spacesNow()
-	i, _, ok := spaceIndexInSet(p, space)
-	if !ok || k.Section == "" || len(p.Archived) == 0 && len(p.ArchivedProjects) == 0 {
-		return k
-	}
-	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
-	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all)
-	picked := func(g sessionGroup) bool { return !g.None && g.Key == k.Section }
-	if !slices.ContainsFunc(groups, picked) {
-		return k
-	}
-	shown := hideArchived(groups, p.spaceList)
-	at := slices.IndexFunc(shown, picked)
-	if at < 0 {
-		return scopeKey{}
-	}
-	if g := shown[at]; g.Def != nil {
-		if j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(p.ArchivedProjects, g, j) {
-			return scopeKey{Section: k.Section}
+	return m.shownScopes(p)(p.spaceList, space, k)
+}
+
+// shownScopes is shownScope in the spaces p, with the archive of l. It groups
+// the sessions once for however many scopes it is asked of, and not for one
+// nothing archived can hide.
+func (m *model) shownScopes(p spaceSet) func(l spaceList, space string, k scopeKey) scopeKey {
+	sections := sync.OnceValues(func() (whereabouts, []sessionGroup) {
+		all := m.sectionsNow(p.spaceList, m.sessions.peekList())
+		return whereaboutsIn(p, all, m.sessions.rememberedParents()), all
+	})
+	return func(l spaceList, space string, k scopeKey) scopeKey {
+		i, _, ok := spaceIndexInSet(p, space)
+		if !ok || k.Section == "" || len(l.Archived) == 0 && len(l.ArchivedProjects) == 0 {
+			return k
 		}
+		where, all := sections()
+		at := slices.IndexFunc(all, func(g sessionGroup) bool { return !g.None && g.Key == k.Section })
+		if at < 0 {
+			return k
+		}
+		picked := where.groups(i, all[at:at+1])
+		if len(picked) == 0 {
+			return k
+		}
+		shown := hideArchived(picked, l)
+		if len(shown) == 0 {
+			return scopeKey{}
+		}
+		if g := shown[0]; g.Def != nil {
+			if j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(l.ArchivedProjects, g, j) {
+				return scopeKey{Section: k.Section}
+			}
+		}
+		return k
 	}
-	return k
+}
+
+// anyNew reports whether list has any that before has not. Most often they are
+// the same, as every change of the workspace asks.
+func anyNew[T comparable](list, before []T) bool {
+	return !slices.Equal(list, before) && slices.ContainsFunc(list, func(v T) bool { return !slices.Contains(before, v) })
 }
 
 // without is a copy of list with none of drop in it.
@@ -148,8 +185,9 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 		m.toast(ui.Toast(T("Could not archive"), T("Restart the daemon with this version of mako to archive chats.")))
 		return
 	}
-	shown := m.layout.peekActiveTab()
-	m.dropReturned(ids, projects)
+	shown, before := m.layout.peekActiveTab(), signal.Peek(m.Spaces).ArchivedProjects
+	returned := m.returned(ids, projects)
+	m.setArchived(false, nil, returned)
 	m.setArchived(true, ids, projects)
 	var panes []closedFrom
 	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
@@ -162,24 +200,38 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 	}
 	m.toastRemoved(Tf("Archived %s", name), func() bool {
 		l := signal.Peek(m.Spaces)
-		if len(without(ids, l.Archived)) == len(ids) && len(without(projects, l.ArchivedProjects)) == len(projects) {
-			return false // all taken out meanwhile
+		// Only the chats not taken out meanwhile, whose tabs are the user's.
+		chats := without(ids, without(ids, l.Archived))
+		if len(chats) == 0 && len(without(projects, l.ArchivedProjects)) == len(projects) {
+			return false
 		}
-		m.setArchived(false, ids, projects)
-		m.putBackTabs(ids, panes)
-		if _, ok := m.session(shown); ok && slices.Contains(ids, shown) {
+		// Archived until then too, shown for a chat alone, they are again, but
+		// for those taken out meanwhile, or whose project was.
+		var again []scopeKey
+		for _, k := range before {
+			in := slices.Contains(l.ArchivedProjects, k)
+			if slices.Contains(projects, k) && in || slices.Contains(returned, k) && !in && slices.Contains(l.ArchivedProjects, scopeKey{Section: k.Section}) {
+				again = append(again, k)
+			}
+		}
+		m.setArchived(false, chats, projects)
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
+			l.ArchivedProjects = placeRows(l.ArchivedProjects, again, before)
+			return l
+		})
+		m.putBackTabs(chats, panes)
+		if _, ok := m.session(shown); ok && slices.Contains(chats, shown) {
 			m.openInboxSession(nil, shown, false)
 		}
 		return true
 	})
 }
 
-// dropReturned takes the folders of projects out of the archive that one of
-// the chats ids, about to be archived, had brought back: they are archived with
-// their project now, not by themselves.
-func (m *model) dropReturned(ids []string, projects []scopeKey) {
+// returned are the folders of projects in the archive that one of the chats
+// ids, about to be archived, had brought back: they are archived with their
+// project now, not by themselves.
+func (m *model) returned(ids []string, projects []scopeKey) (back []scopeKey) {
 	defs := m.projectsNow()
-	var back []scopeKey
 	for _, id := range ids {
 		if s, ok := m.session(id); ok {
 			if in := sessionScope(defs, s); in.Root != "" && slices.Contains(projects, scopeKey{Section: in.Section}) {
@@ -187,7 +239,7 @@ func (m *model) dropReturned(ids []string, projects []scopeKey) {
 			}
 		}
 	}
-	m.setArchived(false, nil, back)
+	return back
 }
 
 // closedFrom is a pane of the layout of key as it was before tabs of it closed.

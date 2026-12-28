@@ -67,7 +67,7 @@ test('takes a message off the poll, submits it and acknowledges it', async ($, o
   expect(mako.to('/poll').map(b => b.after_message)).toEqual([0, 7])
 })
 
-test('a message refused after an interrupt goes in at the end of the next turn, those behind it after it', async ($, on) => {
+test('a message refused after an interrupt goes in at the end of the next turn, those behind it with it', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, TEST_ENV)
   const submitted: string[] = []
@@ -94,8 +94,47 @@ test('a message refused after an interrupt goes in at the end of the next turn, 
 
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 10, isAborted: false, reason: 'answer' } as any)
   await clock.settle()
-  expect(submitted).toEqual(['msg-1', 'msg-2'])
-  expect(acked()).toEqual([1, 2])
+  expect(submitted).toEqual(['msg-1\n\nmsg-2'])
+  expect(acked()).toEqual([2])
+})
+
+test('messages that come while one waits its turn go in as one prompt, up to a size', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, TEST_ENV)
+  const submitted: string[] = []
+  const turns: (() => void)[] = []
+  on('prompt.submit', async (_$, e) => {
+    submitted.push(e.text)
+    await new Promise<void>(resolve => turns.push(resolve))
+    return { text: e.text }
+  })
+  const long = 'x'.repeat(64 << 10)
+  const mako = daemon(on, [
+    { message: { last_id: 1, prompt: 'msg-1', summary: 'one' } },
+    { message: { last_id: 2, prompt: 'msg-2', summary: 'two' } },
+    { message: { last_id: 4, prompt: 'msg-3\n\nmsg-4', summary: '2 Mako messages' } },
+    { message: { last_id: 5, prompt: long, summary: 'long' } },
+  ])
+  const acked = () => mako.to('/messages/ack').map(b => b.ack_through)
+
+  await $.session.start(START)
+  await clock.advance(100)
+  for (let i = 0; i < 4; i++) {
+    await clock.advance(60)
+  }
+  expect(submitted).toEqual(['msg-1'])
+  expect(acked()).toEqual([])
+
+  turns[0]!()
+  await clock.settle()
+  expect(submitted.slice(1)).toEqual(['msg-2\n\nmsg-3\n\nmsg-4'])
+  turns[1]!()
+  await clock.settle()
+  expect(submitted.slice(2)).toEqual([long])
+  turns[2]!()
+  await clock.settle()
+  expect(acked()).toEqual([1, 4, 5])
+  expect(mako.toasts).toEqual(['one', 'two, and more', 'long'])
 })
 
 test('/mako command returns display-only project status', async ($, on) => {

@@ -2,11 +2,15 @@ package gui
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -152,6 +156,129 @@ func TestNewSessionIsListedBelowTheLastGroup(t *testing.T) {
 				t.Fatalf("it is drawn at %v, not below the last agent at %v", row.Y, last.Y)
 			}
 		})
+	}
+}
+
+// One line sets what is in no project apart from the last project: over the
+// chats, with none between them and the new sessions, or else over those.
+func TestOneLineIsBelowTheProjects(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("kit", home)})
+	p := newShortcutsProbe(t, m)
+	m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	m.setScope(scopeKey{})
+	p.Frame()
+	gap := func(above, below string) float64 {
+		t.Helper()
+		return math.Round(sidebarRowAt(t, p, below).Y - sidebarRowAt(t, p, above).Y)
+	}
+	rows, line := gap("ant", "bee"), gap("bee", "kit")
+	if line < rows+10 {
+		t.Fatalf("the chats in no project are %v under the last project, its own rows %v apart", line, rows)
+	}
+	if got := gap("kit", "New session"); got != rows {
+		t.Fatalf("the new session is %v under the chats in no project, want %v", got, rows)
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("cat", "/w/b")})
+	p.Frame()
+	if got := gap("cat", "New session"); got != line {
+		t.Fatalf("with no such chats the new session is %v under the last project, want %v", got, line)
+	}
+}
+
+// A new session opened below the end of a long list is scrolled to, once: the
+// user can scroll away from it.
+func TestNewSessionIsScrolledToAsItOpens(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	var sessions []*protocol.SessionInfo
+	for i := range 40 {
+		sessions = append(sessions, idleIn(fmt.Sprintf("agent%02d", i), pick(i%2 == 0, "/w/a", home)))
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+	p := newShortcutsProbe(t, m)
+	settle := func() {
+		for range 60 {
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	settle()
+	scroll := m.chrome.agentScrolls[m.spacesNow().Space]
+	if scroll.Offset() != 0 || scroll.MaxOffset() < 200 {
+		t.Fatalf("at first scrolled by %v of %v", scroll.Offset(), scroll.MaxOffset())
+	}
+	for range 2 {
+		m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+		settle()
+		if got, end := scroll.Offset(), scroll.MaxOffset(); got < end-20 {
+			t.Fatalf("scrolled by %v of %v", got, end)
+		}
+		scroll.JumpTo(0)
+		settle()
+		signal.Update(m.sessions.Sessions, func(s []*protocol.SessionInfo) []*protocol.SessionInfo { return s[1:] })
+		settle()
+		if got := scroll.Offset(); got != 0 {
+			t.Fatalf("scrolled back to it, by %v", got)
+		}
+	}
+}
+
+// It scrolls to it once: not as the user comes back to its tab or its space, and
+// never the project tree above, though that reaches as far down as the row.
+func TestOnlyTheAgentsScrollToANewSessionAndOnce(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	var sessions []*protocol.SessionInfo
+	for i := range 60 {
+		sessions = append(sessions, idleIn(fmt.Sprintf("agent%02d", i), fmt.Sprintf("/w/proj%02d", i)))
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupNone, true })
+	m.newSpace("Other")
+	m.setSpace(allSpace)
+	p := newShortcutsProbe(t, m)
+	settle := func() {
+		for range 60 {
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	settle()
+	tree := func() float64 { return sidebarRowAt(t, p, "proj00").Y }
+	scroll := func() *widget.ScrollController { return m.chrome.agentScrolls[m.spacesNow().Space] }
+	top := tree()
+	var opened []string
+	for range 3 {
+		id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+		opened = append(opened, id)
+		settle()
+		if got, end := scroll().Offset(), scroll().MaxOffset(); got < end-20 {
+			t.Fatalf("scrolled by %v of %v", got, end)
+		}
+		if got := tree(); got != top {
+			t.Fatalf("the tree went from %v to %v", top, got)
+		}
+	}
+	scroll().JumpTo(0)
+	settle()
+	m.selectSession(opened[0])
+	settle()
+	if got := scroll().Offset(); got != 0 {
+		t.Fatalf("back at its tab, scrolled by %v", got)
+	}
+	m.moveSpace(1)
+	settle()
+	m.moveSpace(-1)
+	settle()
+	if got := scroll().Offset(); got > 1 {
+		t.Fatalf("back in its space, scrolled by %v", got)
 	}
 }
 

@@ -11,6 +11,7 @@ package cloud
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -34,6 +35,8 @@ var (
 	_ agent.Logs      = (*Agent)(nil)
 	_ agent.Servers   = (*Agent)(nil)
 	_ agent.Unwatched = (*Agent)(nil)
+
+	_ agent.LaunchConfigurer = (*Agent)(nil)
 )
 
 // New is the driver of Claude Code's cloud sessions.
@@ -44,6 +47,7 @@ func New() *Agent {
 		Flags: agent.Flags{
 			PinFlag: agentcli.CloudSessionFlag, ResumeFlags: []string{agentcli.CloudSessionFlag},
 			Inputs: []string{agentcli.CloudPromptFlag},
+			Values: []string{agentcli.CloudPermissionFlag},
 		},
 		claude: claude.New(),
 	}
@@ -62,6 +66,23 @@ func (a *Agent) Info() agent.Info {
 // text may start with a dash.
 func (*Agent) PromptArgs(text string) []string {
 	return []string{agentcli.CloudPromptFlag + "=" + text}
+}
+
+// LaunchCapabilities are the permission modes a cloud session can start in.
+// Claude Code has no way to bypass permissions there, so there is no YOLO.
+func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{PermissionModes: slices.Clone(agentcli.CloudPermissionModes)}
+}
+
+func (*Agent) NormalizeModelEffort(model, effort string) (string, string) { return model, effort }
+
+// ConfigureLaunch passes the permission mode on. The program uses it only as
+// it creates the cloud session, so a resumed launch may keep it.
+func (*Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if slices.Contains(agentcli.CloudPermissionModes, opts.Permission) {
+		l.Command = append(slices.Clone(l.Command), agentcli.CloudPermissionFlag, opts.Permission)
+	}
+	return opts.RequestArgs
 }
 
 func (*Agent) Place() agent.Place {

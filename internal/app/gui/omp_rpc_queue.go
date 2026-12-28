@@ -56,7 +56,7 @@ func (m *model) steerOMPQueue(id string, state *chatState) {
 	if signal.Peek(state.ompSteering) || state.sendingMarks || (strings.TrimSpace(draft) == "" && len(attached) == 0) {
 		return
 	}
-	m.expandDraft(id, state, draft, func(prompt string) {
+	m.expandDraft(m.chatMetaPrompts(id, state), draft, func(prompt string) {
 		steerable := func() bool {
 			s, _ := m.session(id)
 			return m.ompRPCControls(id) && s.GetStatus() == protocol.AgentWorking && !signal.Peek(state.ompSteering)

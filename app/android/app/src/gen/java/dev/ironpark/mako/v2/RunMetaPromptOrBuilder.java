@@ -121,4 +121,16 @@ java.lang.String defaultValue);
    * @return The dryRun.
    */
   boolean getDryRun();
+
+  /**
+   * <pre>
+   * first_prompt says the output will be a new session's first prompt. The
+   * session has not started, so agents a prompt spawned would report to none:
+   * mako.spawn is refused, but in a workflow (revision 106).
+   * </pre>
+   *
+   * <code>bool first_prompt = 9 [json_name = "firstPrompt"];</code>
+   * @return The firstPrompt.
+   */
+  boolean getFirstPrompt();
 }
