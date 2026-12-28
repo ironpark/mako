@@ -152,7 +152,7 @@ func TestDirectACPSubprocessAndFallbackProbeCleanGrandchildren(t *testing.T) {
 	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
-			RunDir:    filepath.Join(makoHome, "run"),
+			RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 		},
 	})
 	b := mgr.NewBridge(BridgeOptions{
@@ -227,7 +227,7 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
-			RunDir:    filepath.Join(makoHome, "run"),
+			RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 		},
 	})
 	b := mgr.NewBridge(BridgeOptions{
@@ -405,7 +405,7 @@ func TestDirectACPSubprocessEarlyExitWithInheritedStderrDoesNotDeadlock(t *testi
 			mgr := newTestManager(t, ManagerConfig{
 				StaticRuntime: bridgehost.RuntimeConfig{
 					ConfigDir: makoHome,
-					RunDir:    filepath.Join(makoHome, "run"),
+					RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 				},
 			})
 			b := mgr.NewBridge(BridgeOptions{

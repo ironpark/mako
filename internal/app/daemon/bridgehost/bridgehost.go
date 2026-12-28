@@ -39,18 +39,17 @@ type RuntimeConfig struct {
 	Lifetime context.Context
 	// Log is the daemon's logger.
 	Log *slog.Logger
-	// RunDir is the daemon's private run folder ("" when unavailable).
-	RunDir string
-	// RunDirErr is why RunDir is unavailable, if it is.
-	RunDirErr error
+	// RunDir makes the daemon's private run folder, if it is not there, and
+	// returns its path: reading the configuration alone touches no disk. Nil
+	// for none.
+	RunDir func() (string, error)
 	// ConfigDir is the daemon's configuration folder ("" when unavailable).
 	ConfigDir string
 	// ConfigDirErr is why ConfigDir is unavailable, if it is.
 	ConfigDirErr error
-	// StageRoot is the daemon's attachment staging folder ("" when unavailable).
-	StageRoot string
-	// StageRootErr is why StageRoot is unavailable, if it is.
-	StageRootErr error
+	// StageRoot returns the daemon's attachment staging folder, which may be in
+	// RunDir. Nil for none.
+	StageRoot func() (string, error)
 	// CoreBinary is the path to the mako-core helper binary ("" when disabled).
 	CoreBinary string
 	// CoreBuildHash is the daemon's build hash passed to mako-core.
@@ -63,12 +62,12 @@ type RuntimeConfig struct {
 	MaxDetachedLogBytes int64
 }
 
-// GetRunDir returns c.RunDir and c.RunDirErr.
+// GetRunDir is c.RunDir(), "" for none.
 func (c RuntimeConfig) GetRunDir() (string, error) {
-	if c.RunDirErr != nil {
-		return "", c.RunDirErr
+	if c.RunDir == nil {
+		return "", nil
 	}
-	return c.RunDir, nil
+	return c.RunDir()
 }
 
 // GetConfigDir returns c.ConfigDir and c.ConfigDirErr.
@@ -79,12 +78,12 @@ func (c RuntimeConfig) GetConfigDir() (string, error) {
 	return c.ConfigDir, nil
 }
 
-// GetStageRoot returns c.StageRoot and c.StageRootErr.
+// GetStageRoot is c.StageRoot(), "" for none.
 func (c RuntimeConfig) GetStageRoot() (string, error) {
-	if c.StageRootErr != nil {
-		return "", c.StageRootErr
+	if c.StageRoot == nil {
+		return "", nil
 	}
-	return c.StageRoot, nil
+	return c.StageRoot()
 }
 
 // LifetimeOr is c.Lifetime, or fallback when the daemon has not started.

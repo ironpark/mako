@@ -660,7 +660,7 @@ func (m *Manager) PrepareWithCore(
 	}
 
 	rt := m.runtime()
-	runDir, err := rt.RunDir, rt.RunDirErr
+	runDir, err := rt.GetRunDir()
 	if err == nil && runDir == "" {
 		err = errors.New("empty run dir")
 	}

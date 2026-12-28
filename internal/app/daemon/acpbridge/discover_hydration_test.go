@@ -175,7 +175,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 			Sandboxer: sbox,
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir:   makoHome,
-				RunDir:      filepath.Join(makoHome, "run"),
+				RunDir:      func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 				Confinement: noopTestConfinement{},
 			},
 		})
@@ -223,7 +223,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		mgr.listProbeTimeout = 150 * time.Millisecond
@@ -258,7 +258,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "probe-coalesce"}
@@ -319,7 +319,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 			StaticRuntime: bridgehost.RuntimeConfig{
 				Lifetime:  lifeCtx,
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "probe-shutdown-cancel"}
@@ -374,7 +374,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		b := mgr.NewBridge(BridgeOptions{
@@ -469,7 +469,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		b := mgr.NewBridge(BridgeOptions{
@@ -523,7 +523,7 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 		mgr := newTestManager(t, ManagerConfig{
 			StaticRuntime: bridgehost.RuntimeConfig{
 				ConfigDir: makoHome,
-				RunDir:    filepath.Join(makoHome, "run"),
+				RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 			},
 		})
 		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "hydrate-flag-gate"}
@@ -618,7 +618,7 @@ func TestObserveStdioSkipsUpdatesItCannotRead(t *testing.T) {
 	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
-			RunDir:    filepath.Join(makoHome, "run"),
+			RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 		},
 	})
 	sess, err := session.StartHeadless(session.Spec{

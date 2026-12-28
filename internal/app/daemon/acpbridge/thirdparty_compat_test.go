@@ -277,7 +277,7 @@ func TestThirdPartyACPCLIWireCompatibility(t *testing.T) {
 				},
 				StaticRuntime: bridgehost.RuntimeConfig{
 					ConfigDir: makoHome,
-					RunDir:    filepath.Join(makoHome, "run"),
+					RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 				},
 			})
 
@@ -387,7 +387,7 @@ func TestThirdPartyACPSessionListDiscovery(t *testing.T) {
 	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: makoHome,
-			RunDir:    filepath.Join(makoHome, "run"),
+			RunDir:    func() (string, error) { return filepath.Join(makoHome, "run"), nil },
 		},
 	})
 

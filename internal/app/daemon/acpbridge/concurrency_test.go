@@ -21,7 +21,7 @@ func TestBridgeCollapsedLockDomainsConcurrentRace(t *testing.T) {
 	mgr := newTestManager(t, ManagerConfig{
 		StaticRuntime: bridgehost.RuntimeConfig{
 			ConfigDir: t.TempDir(),
-			RunDir:    t.TempDir(),
+			RunDir:    func() (string, error) { return t.TempDir(), nil },
 		},
 	})
 	b := mgr.NewBridge(BridgeOptions{

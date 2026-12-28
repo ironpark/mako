@@ -11,20 +11,17 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// bridgeRuntime snapshots the daemon-wide values a bridge runtime reads.
+// bridgeRuntime snapshots the daemon-wide values a bridge runtime reads. It
+// makes no folder: a bridge that ends reads them too, when those may be going.
 func (d *Daemon) bridgeRuntime() bridgehost.RuntimeConfig {
-	run, runErr := d.runDir()
 	cfgDir, cfgErr := d.configDir()
-	stage, stageErr := d.stageRoot()
 	return bridgehost.RuntimeConfig{
 		Lifetime:            d.ctx,
 		Log:                 d.log,
-		RunDir:              run,
-		RunDirErr:           runErr,
+		RunDir:              d.runDir,
 		ConfigDir:           cfgDir,
 		ConfigDirErr:        cfgErr,
-		StageRoot:           stage,
-		StageRootErr:        stageErr,
+		StageRoot:           d.stageRoot,
 		CoreBinary:          d.coreBinary,
 		CoreBuildHash:       d.coreBuildHash,
 		IsolateHome:         d.isolateHome(),
