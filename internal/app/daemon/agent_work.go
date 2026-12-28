@@ -89,7 +89,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	case err != nil:
 		return err
 	case tooMany:
-		return fmt.Errorf("a session has at most %d pull requests: take back those you do not work on with drop_pull_requests", maxAgentPullRequest)
+		return errTooManyPullRequests
 	case !changed:
 		return nil
 	}
@@ -103,13 +103,22 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	return nil
 }
 
-// pullRequestURLs are the pull requests that addresses are of.
+var errTooManyPullRequests = fmt.Errorf("a session has at most %d pull requests: take back those you do not work on with drop_pull_requests", maxAgentPullRequest)
+
+// pullRequestURLs are the pull requests that addresses are of, each once and
+// no more than a session has.
 func pullRequestURLs(addresses []string) ([]string, error) {
 	var urls []string
 	for _, address := range addresses {
 		url, err := forge.PullRequestURL(address)
 		if err != nil {
 			return nil, err
+		}
+		if slices.Contains(urls, url) {
+			continue
+		}
+		if len(urls) == maxAgentPullRequest {
+			return nil, errTooManyPullRequests
 		}
 		urls = append(urls, url)
 	}

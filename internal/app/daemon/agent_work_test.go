@@ -391,6 +391,41 @@ func TestAgentWorkIsTheSessionsChange(t *testing.T) {
 	}
 }
 
+// A report of too many is refused before the store is held for it.
+func TestTooManyPullRequestsDoNotHoldTheStore(t *testing.T) {
+	a := newWorkAgent(t)
+	many := make([]string, 2000)
+	for i := range many {
+		many[i] = fmt.Sprintf("https://github.com/o/r/pull/%d", i+1)
+	}
+	same := slices.Repeat([]string{testPR}, maxAgentPullRequest+1)
+	refused := make(chan error, 2)
+	if err := a.d.storeSessions().Commit(func(*sessionstore.Tx) error {
+		go func() {
+			refused <- a.d.noteAgentWork(a.sess.ID(), reportProgressArgs{Done: 1, Total: 1, PullRequests: many})
+			refused <- a.d.noteAgentWork(a.sess.ID(), reportProgressArgs{Done: 1, Total: 1, DropPullRequests: many})
+		}()
+		for range cap(refused) {
+			select {
+			case err := <-refused:
+				if err == nil {
+					t.Error("too many were taken")
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("waits for the store")
+				return nil
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: same})
+	if prs := a.info().GetAgentWork().GetPullRequests(); len(prs) != 1 {
+		t.Errorf("one named many times: %v", prs)
+	}
+}
+
 // What mako cannot follow does not cost the agent its progress.
 func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 	many := make([]string, maxAgentPullRequest+1)
