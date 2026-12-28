@@ -3,6 +3,7 @@ package gui
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -174,13 +175,19 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 			p := newShortcutsProbe(t, m)
 			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
 			m.setScope(scopeKey{})
-			for range 3 {
-				p.Frame()
+			// Fit the whole list. Picking up a clipped last row scrolls the
+			// target away from the point dragRow measured before the drag.
+			p.Resize(ggui.Sz(1280, 1000))
+			if !p.Settle(time.Second) {
+				t.Fatal("the sidebar did not settle")
 			}
 			if got, want := signal.Untrack(m.slotTabs), []string{ant, bee, cat, id}; !slices.Equal(got, want) {
 				t.Fatalf("at first the rows are %q, want %q", got, want)
 			}
 			dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, c.on).Add(ggui.Pt(0, c.off)))
+			if !signal.Peek(l.Placed) {
+				t.Fatal("the project group did not take the drop")
+			}
 			m.setScope(scopeKey{})
 			p.Frame()
 			if got, want := signal.Untrack(m.slotTabs), c.want(id); !slices.Equal(got, want) {
