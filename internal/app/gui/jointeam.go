@@ -287,18 +287,9 @@ func (t *teamDrops) join(id string, team []string, at int) {
 		} else if kids := team[1:]; at < len(kids) {
 			t.place(id, "", kids[at])
 		} else {
-			t.place(id, kids[len(kids)-1], "")
+			t.place(id, team[len(team)-1], "")
 		}
-		if !t.list.byProject() {
-			return
-		}
-		if g, ok := t.projectOf(lead); ok {
-			if own, ok := t.projectOf(id); ok && projectKey(own) == projectKey(g) {
-				g = own
-			}
-			t.m.moveSession(id, g)
-			t.m.landIn(id, lead)
-		}
+		t.m.followProject(id, lead)
 	})
 }
 
@@ -313,15 +304,6 @@ func (t *teamDrops) leave(id, after, before string) {
 			t.stays(id)
 		}
 	})
-}
-
-// projectOf is the project of the list that has agent id.
-func (t *teamDrops) projectOf(id string) (sessionGroup, bool) {
-	i := slices.IndexFunc(t.list.sections, func(g sessionGroup) bool { _, ok := sessionIn(g.Sessions, id); return ok })
-	if i < 0 {
-		return sessionGroup{}, false
-	}
-	return t.list.sections[i], true
 }
 
 // place puts agent id, with those of its own team listed with it, before the
@@ -344,6 +326,22 @@ func (t *teamDrops) place(id, after, before string) {
 	l := t.list
 	l.gone = append(slices.Clone(l.gone), block...)
 	t.m.arrangeAgents(l.withFolded(slices.Insert(rows, to, block...)))
+}
+
+// followProject moves agent id, now in the team of lead, to its lead's project
+// if the agents are grouped by project, where it would not be on the lead's card
+// otherwise.
+func (m *model) followProject(id, lead string) {
+	if signal.Peek(m.Prefs).AgentGroup != agentGroupFolder {
+		return
+	}
+	sections := m.sections()
+	i := slices.IndexFunc(sections, func(g sessionGroup) bool { _, ok := sessionIn(g.Sessions, lead); return ok })
+	if i < 0 {
+		return
+	}
+	m.moveSession(id, sections[i])
+	m.landIn(id, lead)
 }
 
 // landIn has the move of agent id, if there is one, end in the space of agent

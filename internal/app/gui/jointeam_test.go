@@ -438,7 +438,11 @@ func TestJoiningAcrossProjects(t *testing.T) {
 	if r.teams()["dog"] != "" {
 		t.Fatal("dog is in the team it was dragged out of")
 	}
-	r.want(t, "dog dropped under bee", "ant", "cat", "dog", "bee")
+	r.want(t, "dog dropped under bee", "ant", "cat", "bee", "dog")
+
+	r.joinTeam("dog", "ant") // as the menu does
+	r.until(t, "dog put with ant", func() bool { s, _ := r.session("dog"); return s.GetProject() == "/w/a" && r.teams()["dog"] == "ant" })
+	r.want(t, "dog put with ant", "ant", "dog", "cat", "bee")
 }
 
 // A poll begun before the daemon answered has the agent where it was, and is not

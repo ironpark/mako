@@ -514,7 +514,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   Undo. The agent keeps running, and brings its own team along. Its lead can
   read, message and stop it as one it started, and is told that it joined or
   left; closing the lead leaves it open. With the list grouped by project, an
-  agent dropped on a team of another project moves to that project as well.
+  agent that joins a team of another project moves to that project as well.
   Both have to be on the same machine, whose Mako has to be this new, and an
   agent cannot join one with a stricter sandbox than its own.
 - **Archive chats for later.** ⌘⇧E (Ctrl+Shift+E on Linux and Windows)

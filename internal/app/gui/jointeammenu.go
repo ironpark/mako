@@ -108,7 +108,10 @@ func (m *model) leadRows(p *teamPick, q string) []pickRow {
 
 // joinTeam puts agent id in the team of lead, last of it.
 func (m *model) joinTeam(id, lead string) {
-	m.setTeam(id, lead, func() { m.placeLast(id, lead) })
+	m.setTeam(id, lead, func() {
+		m.placeLast(id, lead)
+		m.followProject(id, lead)
+	})
 }
 
 // leaveTeam takes agent id out of its team.
