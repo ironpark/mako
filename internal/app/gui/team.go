@@ -52,15 +52,34 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 		}
 		return ids
 	}).WithEqual(slices.Equal[[]string])
+	// Another order of the same agents lays out the capsules there are, for
+	// each reads its agent's usage as it is built.
+	members := ggui.Derived(func(read ggui.Read) []string {
+		return slices.Sorted(slices.Values(read.Get(team)))
+	}).WithEqual(slices.Equal[[]string])
 	drag := newCapsuleDrag()
-	return ggui.View(team, func(ids []string) ggui.Widget {
+	return ggui.View(members, func(ids []string) ggui.Widget {
+		drag.keep(ids)
 		if len(ids) == 0 {
 			return widget.EmptyBox()
 		}
-		caps := make([]ggui.Widget, len(ids))
-		for i, kid := range ids {
-			caps[i] = teamCapsule(m, id, kid, capsuleKey{drag: drag, id: kid})
+		caps := make(map[string]ggui.Widget, len(ids))
+		for _, kid := range ids {
+			caps[kid] = teamCapsule(m, id, kid, capsuleKey{drag: drag, id: kid})
 		}
+		row := ggui.View(team, func(order []string) ggui.Widget {
+			var children []ggui.Widget
+			var kids []string
+			for _, kid := range order {
+				if c := caps[kid]; c != nil { // one new to the team has none until members follows
+					children, kids = append(children, c), append(kids, kid)
+				}
+			}
+			if len(kids) == 0 {
+				return widget.EmptyBox()
+			}
+			return surface.Widget(newCapsuleRow(children, 220, 5, drag, kids, m.arrangeTeam))
+		})
 		head := widget.Row(
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
 			muted(widget.Text(pick(len(ids) == 1, T("1 agent through mako"), Tf("%d agents through mako", len(ids)))).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
@@ -68,7 +87,7 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 			sonarButton(m, id, state),
 			teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), surface.Widget(newCapsuleRow(caps, 220, 5, drag, ids, m.arrangeTeam))).Gap(6).Stretch()
+		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), row).Gap(6).Stretch()
 	})
 }
 
@@ -111,9 +130,11 @@ func teamCapsule(m *model, parent, kid string, key capsuleKey) ggui.Widget {
 		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share, radius: capsuleRadius - 1})
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius)
-	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
+	label := ggui.Derived(func(read ggui.Read) string {
+		return sessionTitle(cmp.Or(read.Get(sess), &protocol.SessionInfo{Id: kid}), read.Get(title))
+	})
 	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: capsuleRadius}), func(ggui.UI) { m.openThread(parent, kid) }).
-		Ghost().Pad(0).Radius(capsuleRadius).Name(label).Key(key)
+		Ghost().Pad(0).Radius(capsuleRadius).BindName(label).Key(key)
 	return ui.Tooltip(button, T("Open its thread"))
 }
 
@@ -167,26 +188,46 @@ func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // capsuleRow lays capsules in one row, each as wide as the row's share of
 // the width, and no narrower than min: more than the width holds, the row
-// scrolls sideways. The user drags them into another order.
+// scrolls sideways, also by a plain wheel. The user drags them into another
+// order.
 type capsuleRow struct {
 	strip  *capsuleStrip
-	scroll ggui.Widget
+	scroll *widget.ScrollWidget
+	hug    ggui.Widget // scroll, no wider than the capsules
 }
 
 // newCapsuleRow is a row of children, those of ids, which calls move with ids
 // as reordered.
 func newCapsuleRow(children []ggui.Widget, min, gap float64, drag *capsuleDrag, ids []string, move func(ids []string)) *capsuleRow {
 	strip := &capsuleStrip{children: children, gap: gap, min: min, drag: drag, ids: ids, move: move}
-	return &capsuleRow{strip: strip, scroll: widget.HugX(widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16))}
+	scroll := widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16)
+	return &capsuleRow{strip: strip, scroll: scroll, hug: widget.HugX(scroll)}
 }
 
 func (r *capsuleRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n := float64(len(r.strip.children))
 	r.strip.w = max(r.strip.min, (c.MaxW-r.strip.gap*(n-1))/n)
-	return ggui.MeasureWidget(r.scroll, c, env)
+	return ggui.MeasureWidget(r.hug, c, env)
 }
 
-func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) { dst.Paint(r.scroll, rect) }
+func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
+	dst.HitPointer(rect, r)
+	dst.Paint(r.hug, rect)
+}
+
+// HandlePointer turns the row by a wheel turned up or down, which its Scroll
+// leaves: that one takes a wheel only with Shift held. A trackpad scrolls
+// sideways by itself. A wheel turned with another key held is not the row's,
+// as ggui leaves one with Shift and that key.
+func (r *capsuleRow) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind != ggui.PointerScroll || ev.ScrollPixels || ev.Scroll.X != 0 || ev.Scroll.Y == 0 || ev.Mods.Ctrl || ev.Mods.Alt || ev.Mods.Meta {
+		return false
+	}
+	// How far the platform scrolls for the notches is in ScrollBy, which goes
+	// by Scroll only for one in pixels.
+	ev.Scroll, ev.ScrollPixels = ggui.Pt(ev.ScrollBy().Y, 0), true
+	return r.scroll.HandlePointer(ev)
+}
 
 // capsuleStrip is the row a capsuleRow scrolls: its children w wide each,
 // as tall as the tallest.
@@ -195,6 +236,8 @@ type capsuleStrip struct {
 	w        float64
 	min, gap float64
 	h        float64
+	at       ggui.Rect // where it was last painted
+	shown    ggui.Rect // what showed of that
 
 	drag *capsuleDrag
 	ids  []string
