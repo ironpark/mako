@@ -970,3 +970,25 @@ func TestAPickStaysAsTheWindowStarts(t *testing.T) {
 		t.Errorf("picked is %+v, want %+v", got, k)
 	}
 }
+
+// A chat archived that the daemon, having deleted it meanwhile, leaves out of
+// the archive leaves the window's too.
+func TestAnArchivedChatTheDaemonLeavesOut(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	m, p := windowOn(t, d)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "one", NodeId: "local", Agent: "claude", Project: "/w/a", State: protocol.StateRunning}})
+	m.togglePinScope(scopeKey{Section: dirKey("local", "/w/a")})
+	p.Frame()
+	m.saveWorkspace()
+	p.Frame()
+	m.ws.give = func(ws *protocol.Workspace, done func(*protocol.Workspace, error)) {
+		delete(ws.GetState().GetArchivedSessions(), "one")
+		d.give(ws, done)
+	}
+	m.toggleArchived("one")
+	m.saveWorkspace()
+	p.Frame()
+	if m.archived("one") {
+		t.Error("the window still has it archived")
+	}
+}

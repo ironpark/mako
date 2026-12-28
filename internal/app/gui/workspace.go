@@ -650,6 +650,9 @@ func (m *model) giveEdit() {
 			askAgain(&m.link.wsStale, true, err)
 			return
 		}
+		// Shown though it is as before the edit: the daemon may have left out
+		// some of it, as a chat archived that was deleted meanwhile.
+		m.ws.applied = nil
 		m.takeWorkspace(ws)
 		m.writeWorkspace()
 	})
