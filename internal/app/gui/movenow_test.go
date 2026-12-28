@@ -255,3 +255,27 @@ func TestMoveNowStopsOnce(t *testing.T) {
 		t.Fatal("not offered again though the stop failed")
 	}
 }
+
+// Move now moves the session as soon as its turn is over, though the daemon has
+// refused the move before: the agent stands still until then.
+func TestMoveNowDoesNotWaitOutARefusal(t *testing.T) {
+	r := newStopRig(t, idleIn("bee", "/w/from"))
+	r.m.moveSession("bee", folder("/w/dest"))
+	r.request(t)
+	r.answers <- errMoveBusy
+	probeUntil(t, r.p, "the refusal", func() bool { return r.m.moveOf("bee").refusals == 1 })
+	r.status(protocol.AgentWorking)
+	r.stopped <- nil
+	r.m.moveNow(r.m.moveOf("bee"))
+	r.status(protocol.AgentIdle)
+	now := time.Now()
+	r.m.checkMoves(now)
+	r.m.checkMoves(now.Add(moveSettle))
+	if mv := r.m.moveOf("bee"); mv.state != moveSending {
+		t.Fatalf("waits until %v more", mv.notBefore.Sub(now))
+	}
+	if r.request(t).GetNote() == "" {
+		t.Fatal("no note")
+	}
+	r.answers <- nil
+}

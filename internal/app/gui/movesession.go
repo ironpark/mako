@@ -151,7 +151,7 @@ func (m *model) moveNow(mv *folderMove) {
 	if mv == nil || m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
 		return
 	}
-	mv.stopping = true
+	mv.stopping, mv.notBefore, mv.refusals = true, time.Time{}, 0
 	m.setMove(mv.id, mv)
 	m.interruptTurn(mv.id, func() {
 		if cur := m.moveOf(mv.id); cur != nil { // which may have taken the place of mv
