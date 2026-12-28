@@ -349,6 +349,7 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	for _, info := range out {
 		live[info.GetId()] = true
 	}
+	unkept := d.unkept.all() // before the records, which may have them by now
 	records := d.storeSessions().AllRecords()
 	byID := make(map[string]*sessionstore.Record, len(records))
 	for _, rec := range records {
@@ -361,7 +362,9 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 		if rec := byID[info.GetId()]; rec != nil {
 			info.ParentSessionId = rec.Def.ParentID
 			info.ParentNodeId = rec.Def.ParentNodeID
-			info.AgentWork = agentWork(d.unkept.after(rec))
+			m := rec.Meta
+			workAfter(&m, unkept[rec.ID])
+			info.AgentWork = agentWork(m)
 		} else if rp, ok := d.storeSessions().RunPersist(info.GetId()); ok {
 			info.ParentSessionId = rp.Launch.ParentID
 			info.ParentNodeId = rp.Launch.ParentNodeID

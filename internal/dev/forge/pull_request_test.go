@@ -36,6 +36,10 @@ func TestPullRequestStateTellsWhoseFaultItIs(t *testing.T) {
 		"not said what is not found": {answer: failing(failure{"type": "NOT_FOUND", "message": "no"}), unread: true},
 		"forbidden":                  {answer: failing(failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
 		"forbidden, so not found":    {answer: failing(noNumber, failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
+		"no answer for it":           {answer: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": nil}}}, unread: true},
+		"a state not known":          {answer: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"state": "DRAFTED"}}}}, unread: true},
+		"failed on it":               {answer: failing(failure{"type": "INTERNAL", "path": []any{"repository", "pullRequest"}, "message": "no"}), unread: true},
+		"failed altogether":          {answer: failing(failure{"type": "INTERNAL", "message": "no"})},
 		"rate limit":                 {answer: failing(failure{"type": "RATE_LIMITED", "message": "no"})},
 		"rate limit, and not found":  {answer: failing(noNumber, failure{"type": "RATE_LIMITED", "message": "no"})},
 	} {
@@ -89,6 +93,7 @@ func TestPullRequestURL(t *testing.T) {
 		"https://github.com/o/%FF/pull/1", "https://github.com/a%3Fb/r/pull/1", "https://github.com/o/a%23b/pull/1", "https://github.com/o/r%0A/pull/1", "https://github.com/저/r/pull/1",
 		"https://github.com/o/../pull/1", "https://github.com/o/./pull/1", "https://github.com/o.o/r/pull/1",
 		"https://github.com/o/r/pull/1/../2", "https://github.com/o/r/pull/1/..", "https://github.com/o/r/pull/1/./files", "https://github.com/o/r/pull/1/%2e%2E/2", "https://github.com/o/r/pull/1/files%2F..%2f..%2F2", "https://github.com/o/r/pull/1/%2e",
+		`https://github.com/o/r/pull/1/..\2`, `https://github.com/o/r/pull/1\..\2`, "https://github.com/o/r/pull/1/..%5C2",
 		"https://github.com/" + strings.Repeat("o", 40) + "/r/pull/1", "https://github.com/o/" + strings.Repeat("r", 101) + "/pull/1",
 	} {
 		if got, err := PullRequestURL(address); err == nil {

@@ -217,6 +217,14 @@ func (e graphqlErrors) only(kind string, path ...any) bool {
 	return !slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type != kind || !slices.Equal(one.Path, path) })
 }
 
+// about reports whether each of e is about field of the query, or that the login
+// may not see something, rather than of GitHub itself.
+func (e graphqlErrors) about(field string) bool {
+	return !slices.ContainsFunc(e, func(one graphqlError) bool {
+		return one.Type != "NOT_FOUND" && one.Type != "FORBIDDEN" && (len(one.Path) == 0 || one.Path[0] != field)
+	})
+}
+
 func (e graphqlErrors) has(kind string) bool {
 	return slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type == kind })
 }

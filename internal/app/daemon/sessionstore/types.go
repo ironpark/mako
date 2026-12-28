@@ -238,7 +238,7 @@ const maxFormerNames = 16
 
 // IsZero reports whether m says nothing of its session.
 func (m Meta) IsZero() bool {
-	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose && m.Told == 0
+	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose && !m.StepsLeft && !m.InTurn && m.Told == 0
 }
 
 // noteRename keeps prev among m's former names when m has another name now.

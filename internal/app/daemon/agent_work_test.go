@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -487,6 +488,16 @@ func TestAPullRequestJustOpenedIsKept(t *testing.T) {
 		t.Error("not asked for in the next round")
 	}
 	read(openPullRequests, forge.ErrNoPullRequest) // the first time in a row
+
+	// Named once more, as it is there now, it is asked for at once, and what
+	// was said of it before does not count.
+	a = newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, opened}})
+	read(toldPullRequests, forge.ErrNoPullRequest)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, opened}})
+	if !read(toldPullRequests, forge.ErrNoPullRequest) {
+		t.Error("not asked for as it is named again")
+	}
 }
 
 // One the login cannot see may be open: it holds the session back, and is
@@ -563,6 +574,86 @@ func TestATurnThatIsNotSavedHoldsBack(t *testing.T) {
 				t.Errorf("can be deleted: %v, as saved %v, want %v", got, saved(a), c.want)
 			}
 		})
+	}
+}
+
+// While what a turn changed is being saved, the session is not listed as before
+// it: that would offer to delete it.
+func TestATurnBeingSavedHoldsBack(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+	a.d.storeSessions().SetWriteFunc(func(string, []byte) error { return errors.New("no space left") })
+	a.turn()
+	for _, late := range []error{errors.New("still none"), nil} {
+		writes := 0
+		a.d.storeSessions().SetWriteFunc(func(string, []byte) error {
+			if writes++; protocol.WorkSettled(a.info()) {
+				t.Errorf("can be deleted while its turn is saved: %v", a.info().GetAgentWork())
+			}
+			return late
+		})
+		a.d.keepWork(a.sess.ID())
+		if writes == 0 || protocol.WorkSettled(a.info()) {
+			t.Errorf("saved %d times, answered %v: %v", writes, late, a.info().GetAgentWork())
+		}
+	}
+}
+
+// A turn that begins while an earlier one is saved again is not lost with it.
+func TestATurnBegunAsAnotherIsSavedHoldsBack(t *testing.T) {
+	a := newWorkAgent(t)
+	id := a.sess.ID()
+	for range 300 {
+		if err := a.d.noteAgentWork(id, "", reportProgressArgs{Done: 1, Total: 1, CanClose: true}); err != nil {
+			t.Fatal(err)
+		}
+		a.d.unkept.add(id, session.WorkEnded)
+		var both sync.WaitGroup
+		both.Go(func() { a.d.keepWork(id) })
+		both.Go(func() { a.d.agentWorkOn(id, session.WorkBegan) })
+		both.Wait()
+		if protocol.WorkSettled(a.info()) {
+			t.Fatalf("can be deleted: %v", a.info().GetAgentWork())
+		}
+	}
+}
+
+// A report that cannot be saved leaves nothing of the one before that would
+// let the session go: it may have told of what is left.
+func TestAReportThatIsNotSavedHoldsBack(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+	a.d.storeSessions().SetWriteFunc(func(string, []byte) error { return errors.New("no space left") })
+	if a.try(reportProgressArgs{Done: 2, Total: 2, PullRequests: []string{testPR}}) == nil {
+		t.Fatal("the agent is not told that its report was not saved")
+	}
+	if protocol.WorkSettled(a.info()) {
+		t.Fatalf("not saved: can be deleted: %v", a.info().GetAgentWork())
+	}
+	a.d.storeSessions().SetWriteFunc(nil)
+	a.become("merged")
+	if by := a.infoBy(a.restarted()); protocol.WorkSettled(a.info()) || protocol.WorkSettled(by) {
+		t.Fatalf("can be deleted: %v, as saved %v", a.info().GetAgentWork(), by.GetAgentWork())
+	}
+	a.report(reportProgressArgs{Done: 2, Total: 2, CanClose: true})
+	if by := a.infoBy(a.restarted()); !protocol.WorkSettled(a.info()) || !protocol.WorkSettled(by) {
+		t.Fatalf("held back: %v, as saved %v", a.info().GetAgentWork(), by.GetAgentWork())
+	}
+}
+
+// A report that begins another job begins it also when its pull requests are
+// refused: the one of the job before says nothing of it.
+func TestARefusedReportBeginsAnotherJob(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+	a.become("open")
+	if a.try(reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{"https://gitlab.com/o/r/-/merge_requests/1"}}) == nil {
+		t.Fatal("taken")
+	}
+	a.report(reportProgressArgs{Done: 1, Total: 1})
+	a.become("merged")
+	if protocol.WorkSettled(a.info()) {
+		t.Errorf("can be deleted: %v", a.info().GetAgentWork())
 	}
 }
 

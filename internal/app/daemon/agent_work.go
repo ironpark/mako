@@ -46,8 +46,8 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 // only the settled pull requests it names. A report of nothing done begins
 // another job, to which those still open belong only once named again. One of
 // a conversation that the session is no longer at tells only what is open.
-// Of one that names what mako cannot follow, only that something is left is
-// kept, until the agent reports again.
+// Of one that names what mako cannot follow, or that cannot be saved, only that
+// something is left is kept, until the agent reports again.
 func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) error {
 	told, refused := pullRequestURLs(in.PullRequests)
 	dropped, err := pullRequestURLs(in.DropPullRequests)
@@ -56,9 +56,10 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 		return refused
 	}
 	var changed, unread bool // unread is whether one is to be read at once
-	var due []session.WorkEvent
+	d.unkept.saving.Lock()
+	defer d.unkept.saving.Unlock()
+	due := d.unkept.due(id)
 	err = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		due = d.unkept.take(id)
 		var left bool
 		if rec, ok := tx.Record(id); ok {
 			left = conversation != "" && rec.Conv.ConversationID != "" && rec.Conv.ConversationID != conversation
@@ -74,7 +75,10 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 			}
 			if refused != nil {
 				next, unread = was, false
-				next.CanClose, next.StepsLeft, next.Told = false, true, max(was.Told, 1)
+				if in.Done == 0 { // the job it begins is another all the same
+					next, _ = toldWork(was, nil, nil, in)
+				}
+				holdBack(&next)
 			}
 			if left {
 				next.LeaveWork()
@@ -88,10 +92,12 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 		return err
 	})
 	if err != nil {
-		changed = false
-		d.unkept.add(id, due, nil)
+		unread = false
+		d.unkept.add(id, reportUnkept)
+	} else {
+		d.unkept.drop(id, due)
 	}
-	if changed {
+	if changed || err != nil {
 		d.changes.fire(false, true)
 	}
 	if changed && unread {
@@ -119,7 +125,8 @@ func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs
 			pr.ForgeState, unread = "", true // it may be open again
 		}
 		if named {
-			pr.Named = m.Told
+			unread = unread || pr.Missing // it may have been opened since
+			pr.Named, pr.Missing = m.Told, false
 		}
 		pr.Earlier = !named && (pr.Earlier || in.Done == 0)
 		prs = append(prs, pr)
@@ -158,7 +165,7 @@ func pullRequestURLs(addresses []string) ([]string, error) {
 // agentWorkOn keeps of what was told of session id's work what still holds
 // after ev.
 func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
-	d.unkept.add(id, nil, []session.WorkEvent{ev})
+	d.unkept.add(id, ev)
 	d.keepWork(id)
 }
 
@@ -166,84 +173,108 @@ func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
 // What cannot be saved holds all the same, and is tried again before anything
 // else is kept of the work, and with each round of reading pull requests.
 func (d *Daemon) keepWork(id string) {
-	rec, ok := d.storeSessions().Get(id)
-	if !ok || d.unkept.after(rec).SameWork(rec.Meta) {
-		d.unkept.take(id)
+	d.unkept.saving.Lock()
+	defer d.unkept.saving.Unlock()
+	due := d.unkept.due(id)
+	if len(due) == 0 {
 		return
 	}
-	var due []session.WorkEvent
-	_, _, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
+	if !d.storeSessions().HasRecord(id) {
+		d.unkept.drop(id, due)
+		return
+	}
+	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
 		was := *m
-		due = d.unkept.take(id)
 		workAfter(m, due)
 		return !m.SameWork(was)
 	})
 	if err != nil {
-		d.unkept.add(id, due, nil)
 		d.log.Warn("could not keep what became of an agent's work", "session", id, "err", err)
+	} else {
+		d.unkept.drop(id, due)
 	}
-	d.changes.fire(false, true)
+	if changed || err != nil {
+		d.changes.fire(false, true)
+	}
+}
+
+// reportUnkept is, among the events of an agent's work, a report of it that was
+// not saved.
+const reportUnkept session.WorkEvent = -1
+
+// holdBack makes of m that something is left of the agent's work that mako does
+// not know, until the agent reports again.
+func holdBack(m *sessionstore.Meta) {
+	m.CanClose, m.StepsLeft, m.Told = false, true, max(m.Told, 1)
 }
 
 // workAfter makes of m what still holds of the agent's work after events.
-func workAfter(m *sessionstore.Meta, events []session.WorkEvent) {
+func workAfter(m *sessionstore.Meta, events []unkeptEvent) {
 	for _, ev := range events {
-		switch ev {
+		switch ev.WorkEvent {
 		case session.WorkBegan:
 			m.BeginWork()
 		case session.WorkEnded:
 			m.EndWork()
 		case session.WorkMoved:
 			m.LeaveWork()
+		case reportUnkept:
+			holdBack(m)
 		}
 	}
 }
 
 // unkeptWork has the events of agents' work that are not saved yet, by session.
+// They are there until they have been, so that a list made meanwhile has them.
 type unkeptWork struct {
-	mu sync.Mutex
-	of map[string][]session.WorkEvent
+	saving sync.Mutex // held from reading what is due until it is dropped
+	mu     sync.Mutex
+	last   uint64
+	of     map[string][]unkeptEvent
 }
 
-// add puts events before and after those of session id. Only the last of each
-// kind is kept, as it does all that those before it did.
-func (u *unkeptWork) add(id string, before, after []session.WorkEvent) {
+type unkeptEvent struct {
+	session.WorkEvent
+	seq uint64
+}
+
+// add puts ev after those of session id. Only the last of each kind is kept, as
+// it does all that those before it did.
+func (u *unkeptWork) add(id string, ev session.WorkEvent) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	var events []session.WorkEvent
-	for _, ev := range slices.Concat(before, u.of[id], after) {
-		events = append(slices.DeleteFunc(events, func(was session.WorkEvent) bool { return was == ev }), ev)
+	if u.of == nil {
+		u.of = map[string][]unkeptEvent{}
 	}
-	if len(events) == 0 {
+	u.last++
+	others := slices.DeleteFunc(slices.Clone(u.of[id]), func(was unkeptEvent) bool { return was.WorkEvent == ev })
+	u.of[id] = append(others, unkeptEvent{ev, u.last})
+}
+
+func (u *unkeptWork) due(id string) []unkeptEvent {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.of[id]
+}
+
+// drop takes away those of session id that are saved, and none added since.
+func (u *unkeptWork) drop(id string, saved []unkeptEvent) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	left := slices.DeleteFunc(slices.Clone(u.of[id]), func(ev unkeptEvent) bool { return slices.Contains(saved, ev) })
+	if len(left) == 0 {
+		delete(u.of, id)
 		return
 	}
-	if u.of == nil {
-		u.of = map[string][]session.WorkEvent{}
-	}
-	u.of[id] = events
+	u.of[id] = left
 }
 
-func (u *unkeptWork) take(id string) []session.WorkEvent {
+// all are the events by session. Read before the records they are of, they
+// may have been saved in those, but none is missing from both.
+func (u *unkeptWork) all() map[string][]unkeptEvent {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	events := u.of[id]
-	delete(u.of, id)
-	return events
-}
-
-func (u *unkeptWork) sessions() []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return slices.Collect(maps.Keys(u.of))
-}
-
-// after is what rec has of its session with the events that are not saved.
-func (u *unkeptWork) after(rec *sessionstore.Record) sessionstore.Meta {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	m := rec.Meta
-	workAfter(&m, u.of[rec.ID])
-	return m
+	return maps.Clone(u.of)
 }
 
 // pullRequestRound is which pull requests are read in a round.
@@ -307,7 +338,7 @@ func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Co
 // takes too long is left for the next round, and is an error only when none
 // was answered.
 func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, read func(ctx context.Context, url string) (string, error)) error {
-	for _, id := range d.unkept.sessions() {
+	for id := range d.unkept.all() {
 		d.keepWork(id)
 	}
 	records := d.storeSessions().AllRecords()

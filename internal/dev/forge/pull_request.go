@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // What GitHub allows in the names of owners and repositories. A company's
@@ -36,8 +38,9 @@ func pullRequestOf(address string) (*github, int64, error) {
 		return nil, 0, bad
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	// With . or .. in it, a browser takes the address for another one.
-	if slices.Contains(parts, ".") || slices.Contains(parts, "..") {
+	// With . or .. in it, a browser takes the address for another one, and it
+	// takes \ for /.
+	if slices.Contains(parts, ".") || slices.Contains(parts, "..") || strings.Contains(u.Path, `\`) {
 		return nil, 0, bad
 	}
 	if len(parts) < 4 || parts[2] != "pull" || !ownerName.MatchString(parts[0]) || !repoName.MatchString(parts[1]) {
@@ -82,9 +85,17 @@ func PullRequestState(ctx context.Context, address string) (string, error) {
 			return "", err
 		case refused.only("NOT_FOUND", "repository", "pullRequest"):
 			return "", fmt.Errorf("%w: %w", ErrNoPullRequest, err)
-		default:
+		case refused.about("repository"):
 			return "", fmt.Errorf("%w: %w", ErrPullRequestUnread, err)
 		}
 	}
-	return strings.ToLower(data.Repository.PullRequest.State), err
+	if err != nil {
+		return "", err
+	}
+	switch state := strings.ToLower(data.Repository.PullRequest.State); state {
+	case protocol.PullRequestOpen, protocol.PullRequestMerged, protocol.PullRequestClosed:
+		return state, nil
+	default:
+		return "", fmt.Errorf("%w: its state is %q", ErrPullRequestUnread, state)
+	}
 }
