@@ -744,6 +744,22 @@ func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 	}
 }
 
+// can_close before the job is done is not taken, but the rest of the report is.
+func TestAnEarlyCanCloseCostsNoSteps(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+	if a.try(reportProgressArgs{Done: 2, Total: 4, PullRequests: []string{testPR}, CanClose: true}) == nil {
+		t.Error("the agent is not told that can_close is not taken")
+	}
+	s := a.info()
+	if p := s.GetJobProgress(); p.GetDone() != 2 || p.GetTotal() != 4 {
+		t.Errorf("progress %v", p)
+	}
+	if w := s.GetAgentWork(); w.GetCanClose() || !w.GetUnfinished() || len(w.GetPullRequests()) != 1 {
+		t.Errorf("work %v", w)
+	}
+}
+
 // A pull request that mako cannot follow may be open, so its session is not
 // one that can be deleted, for the others or as said before, until the agent
 // reports again.
