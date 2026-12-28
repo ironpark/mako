@@ -95,7 +95,35 @@ func (m *model) scopeLocation() (node, dir string, ok bool) {
 	if cur.Section == "" || cur.Space != p.spaceID(p.Space) {
 		return "", "", false
 	}
-	return m.scopeKeyLocation(cur.scopeKey, p)
+	return m.scopeKeyLocation(m.listedScope(p.Space, cur.scopeKey), p)
+}
+
+// listedScope is scope k, picked in space i, as far as the sidebar still lists
+// it: with what is picked archived, its project, or every agent.
+func (m *model) listedScope(i int, k scopeKey) scopeKey {
+	p := m.spaces()
+	if k.Section == "" || len(p.Archived) == 0 && len(p.ArchivedProjects) == 0 {
+		return k
+	}
+	all := signal.Get(m.allSections)
+	groups := hideArchived(whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all), p.spaceList)
+	k, _ = scopeAmong(groups, p.ArchivedProjects, k)
+	return k
+}
+
+// scopeAmong is scope k as far as groups, a space's, list it, with the index of
+// its section, -1 for none. A folder among archived has no row to be picked in.
+func scopeAmong(groups []sessionGroup, archived []scopeKey, k scopeKey) (scopeKey, int) {
+	at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == k.Section })
+	if at < 0 {
+		return scopeKey{}, at
+	}
+	if d := groups[at].Def; d != nil {
+		if j := slices.IndexFunc(d.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(archived, groups[at], j) {
+			k.Root = ""
+		}
+	}
+	return k, at
 }
 
 func (m *model) scopeKeyLocation(cur scopeKey, p spaceSet) (node, dir string, ok bool) {

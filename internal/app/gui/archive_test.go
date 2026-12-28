@@ -655,3 +655,32 @@ func TestUndoArchivingBringsBackItsTabs(t *testing.T) {
 		t.Errorf("in the other space %v, want %v, and %q shows", g.Tabs, wantOther, g.Active)
 	}
 }
+
+// With the project picked archived, its folder is not where a new chat starts,
+// and the chats not sent yet of the others are listed with their agents.
+func TestArchivingTheProjectPicked(t *testing.T) {
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning}
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{in("a", "/w/a"), in("b", "/w/b")})
+	a, b := scopeKey{Section: dirKey("local", "/w/a")}, scopeKey{Section: dirKey("local", "/w/b")}
+	m.setScope(b)
+	unsent, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/b"})
+	m.setScope(a)
+	launches := func() []string { return signal.Untrack(func() []string { return m.spaceLaunches(0, "") }) }
+	if _, dir, _ := m.scopeLocation(); dir != "/w/a" || len(launches()) != 0 {
+		t.Fatalf("picked, a new chat starts in %q, and %v are listed", dir, launches())
+	}
+	m.archive("a", []string{"a"}, []scopeKey{a})
+	if _, dir, ok := m.scopeLocation(); ok {
+		t.Errorf("a new chat starts in %q", dir)
+	}
+	if got := launches(); !slices.Equal(got, []string{unsent}) {
+		t.Errorf("the new sessions listed are %v", got)
+	}
+	sw := &spaceWindowState{spaceID: m.spacesNow().spaceID(0), scope: ggui.State(a), context: ggui.State(a.context())}
+	if got := signal.Untrack(func() []string { return m.spaceWindowLaunches(sw) }); !slices.Equal(got, []string{unsent}) {
+		t.Errorf("a Space window lists the new sessions %v", got)
+	}
+}
