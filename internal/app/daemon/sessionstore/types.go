@@ -227,6 +227,9 @@ type Meta struct {
 	// InTurn is whether a turn began that neither ended nor told of its work,
 	// as one cut short by a crash. It is kept as StepsLeft is.
 	InTurn bool `json:"in_turn,omitempty"`
+	// Told counts the reports that named pull requests, and the first one of
+	// any: 0 is an agent that never told of its work. It only ever grows.
+	Told int `json:"told,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.
@@ -234,7 +237,7 @@ const maxFormerNames = 16
 
 // IsZero reports whether m says nothing of its session.
 func (m Meta) IsZero() bool {
-	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose
+	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose && m.Told == 0
 }
 
 // noteRename keeps prev among m's former names when m has another name now.

@@ -24,6 +24,7 @@ type workRule struct {
 	stepsLeft bool
 	canClose  bool
 	inTurn    bool // one that has told of nothing yet
+	told      bool // of anything, ever
 }
 
 func (r *workRule) forgetSettled(except []string) {
@@ -45,7 +46,7 @@ func (r *workRule) report(in reportProgressArgs) {
 			r.state[url] = "unread"
 		}
 	}
-	r.stepsLeft, r.canClose, r.inTurn = in.Done < in.Total, in.CanClose, false
+	r.stepsLeft, r.canClose, r.inTurn, r.told = in.Done < in.Total, in.CanClose, false, true
 }
 
 func (r *workRule) begin() {
@@ -76,13 +77,17 @@ func (r *workRule) canDelete() bool {
 	return !r.stepsLeft && !r.inTurn && (r.canClose || len(r.named) > 0)
 }
 
+// holdsBack is whether the session that started this one waits for it: for all
+// it was told of but that it can be deleted.
+func (r *workRule) holdsBack() bool { return r.told && !r.canDelete() }
+
 // workSeedEnv gives TestWorkIsKeptInTheOrderItCame the seed of a run to repeat.
 const workSeedEnv = "MAKO_TEST_WORK_SEED"
 
 // Reports, turns and changes of conversation that come at once are kept in the
 // order the session took them, so that none of them brings back what another
-// has cleared: the session can be deleted when the rule says so, and never
-// otherwise.
+// has cleared: the session can be deleted, or go with the one that started it,
+// when the rule says so, and never otherwise.
 func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 	seed := uint64(time.Now().UnixNano())
 	if given := os.Getenv(workSeedEnv); given != "" {
@@ -98,7 +103,7 @@ func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 	}()
 	r := rand.New(rand.NewPCG(seed, 0))
 	urls := []string{"https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"}
-	var deletable, not int
+	var deletable, not, holds int
 	var a workAgent
 	var rule *workRule
 	var log []string
@@ -183,6 +188,14 @@ func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 			} else {
 				not++
 			}
+			held := protocol.WorkOf(a.info()) == protocol.WorkLeft
+			if held != rule.holdsBack() {
+				t.Fatalf("seed %d, step %d: holds back the session that started it: %v, want %v, after\n%q\nthe rule: %+v\nthe session: %v",
+					seed, step, held, rule.holdsBack(), log, *rule, a.info())
+			}
+			if held {
+				holds++
+			}
 		}
 		check()
 		if r.IntN(2) == 0 {
@@ -200,7 +213,7 @@ func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 			check()
 		}
 	}
-	if deletable == 0 || not == 0 {
-		t.Errorf("could be deleted %d times and not %d times: the test tells nothing", deletable, not)
+	if deletable == 0 || not == 0 || holds == 0 {
+		t.Errorf("could be deleted %d times and not %d times, and held another back %d times: the test tells nothing", deletable, not, holds)
 	}
 }

@@ -16,8 +16,8 @@ type PullRequest struct {
 	// conversation, without naming it again: that it is merged says nothing
 	// of what the agent did since.
 	Earlier bool `json:"earlier,omitempty"`
-	// Named counts the reports that named it, so that what was read of it
-	// before the last of them is not taken for what became of it since.
+	// Named is Meta.Told as a report last named it, so that what was read of
+	// it before is not taken for what became of it since.
 	Named int `json:"named,omitempty"`
 	// Missing is whether GitHub knew no such number the last time, as it may
 	// for a moment after the pull request was opened.
@@ -26,7 +26,7 @@ type PullRequest struct {
 
 // SameWork reports whether m and other tell the same of the agent's work.
 func (m Meta) SameWork(other Meta) bool {
-	return slices.Equal(m.PullRequests, other.PullRequests) && m.CanClose == other.CanClose && m.StepsLeft == other.StepsLeft && m.InTurn == other.InTurn
+	return slices.Equal(m.PullRequests, other.PullRequests) && m.CanClose == other.CanClose && m.StepsLeft == other.StepsLeft && m.InTurn == other.InTurn && m.Told == other.Told
 }
 
 // BeginWork drops what was settled of the agent's work as it begins a turn,

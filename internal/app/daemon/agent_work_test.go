@@ -308,6 +308,75 @@ func TestAStateReadBeforeAReportIsNotKept(t *testing.T) {
 	}
 }
 
+// As much holds for one taken back and named anew while it was read, also when
+// that is as often as before.
+func TestAStateReadBeforeItWasTakenBackIsNotKept(t *testing.T) {
+	a := newWorkAgent(t)
+	report := reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}}
+	a.report(report)
+	for _, state := range []string{"", "closed"} {
+		if err := a.d.readPullRequests(t.Context(), allPullRequests, func(context.Context, string) (string, error) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, DropPullRequests: []string{testPR}})
+			a.report(report)
+			return "closed", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if protocol.WorkSettled(a.info()) {
+			t.Errorf("once %q: can be deleted: %v", state, a.info().GetAgentWork())
+		}
+		a.become("closed")
+	}
+}
+
+// An agent that once told of its work, and then not that all is done, may
+// leave something behind with the session that started it, as one that never
+// told of any is not known to.
+func TestAnAgentThatToldOfWorkIsNotUntold(t *testing.T) {
+	for name, c := range map[string]struct {
+		does func(a workAgent)
+		want protocol.WorkReason
+	}{
+		"told nothing": {func(a workAgent) { a.turn() }, protocol.WorkUntold},
+		"steps left":   {func(a workAgent) { a.report(reportProgressArgs{Done: 1, Total: 3}) }, protocol.WorkLeft},
+		"can close":    {func(a workAgent) { a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true}) }, protocol.WorkDone},
+		"can close, then another turn": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true})
+			a.turn()
+		}, protocol.WorkLeft},
+		"can close, then another conversation": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true})
+			a.bind("second")
+		}, protocol.WorkLeft},
+		"merged, then another turn": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 3, Total: 3, PullRequests: []string{testPR}})
+			a.become("merged")
+			a.turn()
+		}, protocol.WorkLeft},
+		"first report refused": {func(a workAgent) {
+			if a.try(reportProgressArgs{Done: 3, Total: 3, PullRequests: []string{"https://gitlab.com/o/r/-/merge_requests/1"}}) == nil {
+				a.t.Fatal("taken")
+			}
+		}, protocol.WorkLeft},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			c.does(a)
+			if got := protocol.WorkOf(a.info()); got != c.want {
+				t.Errorf("running: %v, want %v; %v", got, c.want, a.info())
+			}
+			if _, err := a.d.sleepSession(a.sess.ID()); err != nil {
+				t.Fatal(err)
+			}
+			for who, d := range map[string]*Daemon{"the daemon": a.d, "a restarted one": a.restarted()} {
+				if s := a.infoBy(d); protocol.WorkOf(s) != c.want {
+					t.Errorf("stopped, by %s: %v, want %v; %v", who, protocol.WorkOf(s), c.want, s)
+				}
+			}
+		})
+	}
+}
+
 // A turn cut short may leave behind what no report told of, also once its
 // pull request is merged. One that came to its end does not.
 func TestATurnCutShortHoldsBack(t *testing.T) {

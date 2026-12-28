@@ -632,8 +632,9 @@ type SessionInfo struct {
 	// or moved to another conversation (revision 99).
 	JobProgress *JobProgress `protobuf:"bytes,52,opt,name=job_progress,json=jobProgress,proto3" json:"job_progress,omitempty"`
 	// agent_work is what became of the agent's work, which tells whether the
-	// session can be deleted; unset when its agent told of none. Kept with the
-	// saved session (revision 105).
+	// session can be deleted; unset until its agent told of any, and with nothing
+	// in it when it has since not said that all is done. Kept with the saved
+	// session (revision 105).
 	AgentWork     *AgentWork `protobuf:"bytes,53,opt,name=agent_work,json=agentWork,proto3" json:"agent_work,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

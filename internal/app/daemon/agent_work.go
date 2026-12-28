@@ -27,9 +27,9 @@ const (
 	maxAgentPullRequest = 16
 )
 
-// agentWork is what m tells of its agent's work, nil for nothing.
+// agentWork is what m tells of its agent's work, nil when it never told of any.
 func agentWork(m sessionstore.Meta) *protocol.AgentWork {
-	if len(m.PullRequests) == 0 && !m.CanClose {
+	if m.Told == 0 && len(m.PullRequests) == 0 && !m.CanClose {
 		return nil
 	}
 	w := &protocol.AgentWork{CanClose: m.CanClose, Unfinished: m.StepsLeft || m.InTurn}
@@ -68,7 +68,7 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 			}
 			if refused != nil {
 				next, unread = *m, false
-				next.CanClose, next.StepsLeft = false, len(m.PullRequests) > 0
+				next.CanClose, next.StepsLeft, next.Told = false, len(m.PullRequests) > 0, max(m.Told, 1)
 			}
 			if left {
 				next.LeaveWork()
@@ -96,6 +96,9 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 // toldWork is what m has of the agent's work after a report that names the
 // pull requests told and takes back those dropped, and whether one is unread.
 func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs) (_ sessionstore.Meta, unread bool) {
+	if m.Told == 0 || len(told) > 0 {
+		m.Told++
+	}
 	var prs []sessionstore.PullRequest
 	for _, pr := range m.PullRequests {
 		named := slices.Contains(told, pr.URL)
@@ -106,14 +109,14 @@ func toldWork(m sessionstore.Meta, told, dropped []string, in reportProgressArgs
 			pr.ForgeState, unread = "", true // it may be open again
 		}
 		if named {
-			pr.Named++
+			pr.Named = m.Told
 		}
 		pr.Earlier = !named && (pr.Earlier || in.Done == 0)
 		prs = append(prs, pr)
 	}
 	for _, url := range told {
 		if !slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url }) {
-			prs, unread = append(prs, sessionstore.PullRequest{URL: url}), true
+			prs, unread = append(prs, sessionstore.PullRequest{URL: url, Named: m.Told}), true
 		}
 	}
 	m.PullRequests, m.CanClose, m.StepsLeft, m.InTurn = prs, in.CanClose, in.Done < in.Total && len(prs) > 0, false

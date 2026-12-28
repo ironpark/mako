@@ -482,6 +482,10 @@ func TestARowWaitsForWhatGoesWithIt(t *testing.T) {
 	elsewhere.NodeId, elsewhere.ParentNodeId = "n2", "n1"
 	another := child(protocol.StateRunning, protocol.AgentWorking, nil)
 	another.ParentSessionId = ""
+	partWay := child(protocol.StateRunning, protocol.AgentDone, nil)
+	partWay.JobProgress = &protocol.JobProgress{Done: 1, Total: 3}
+	signedOut := child(protocol.StateRunning, protocol.AgentDone, merged)
+	signedOut.AuthError = &protocol.AuthError{Summary: "signed out"}
 	for name, c := range map[string]struct {
 		state string
 		tasks []*protocol.BackgroundTask
@@ -498,6 +502,12 @@ func TestARowWaitsForWhatGoesWithIt(t *testing.T) {
 		"an agent that waits on the user": {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentWaiting, nil), false},
 		"an agent with work open":         {protocol.StateRunning, nil, child(protocol.StateStopped, "", open), false},
 		"an agent with its work merged":   {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, merged), true},
+		"an agent with steps left":        {protocol.StateRunning, nil, partWay, false},
+		"an agent that failed":            {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentError, nil), false},
+		"an agent that failed, merged":    {protocol.StateRunning, nil, child(protocol.StateStopped, protocol.AgentError, merged), false},
+		"an agent signed out":             {protocol.StateRunning, nil, signedOut, false},
+		"an agent that can close":         {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, &protocol.AgentWork{CanClose: true}), true},
+		"an agent that told of more":      {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, &protocol.AgentWork{}), false},
 		"an agent it did not start":       {protocol.StateRunning, nil, another, true},
 	} {
 		m := newShortcutsTestModel(t)

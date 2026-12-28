@@ -181,21 +181,28 @@ func (m *model) startedBy(o, s *protocol.SessionInfo) bool {
 	return parentNode == s.GetNodeId()
 }
 
-// canGo reports whether s, one of list, can be deleted as nothing is left of
-// its work: also not a command it left running, nor an agent that goes with
-// it and is at work or told of work that is not settled.
-func (m *model) canGo(s *protocol.SessionInfo, list []*protocol.SessionInfo) bool {
-	return protocol.WorkSettled(s) && !failed(s) && !midway(s) && !slices.ContainsFunc(m.goWith(s, list), func(o *protocol.SessionInfo) bool {
-		return midway(o) || o.GetAgentWork() != nil && !protocol.WorkSettled(o)
+// canGo reports whether s can be deleted as nothing is left of its work, nor
+// of that of the agents that go with it, started being the sessions by the ID
+// of the one that started them. Of those below, one that never told of its
+// work may go too.
+func (m *model) canGo(s *protocol.SessionInfo, started map[string][]*protocol.SessionInfo) bool {
+	return mayGo(s, protocol.WorkDone) && !slices.ContainsFunc(m.goWith(s, started), func(o *protocol.SessionInfo) bool {
+		return !mayGo(o, protocol.WorkDone, protocol.WorkUntold)
 	})
 }
 
-// goWith are those of list deleted with s: the agents it started, and those
+// mayGo reports whether s, for itself, may be deleted for one of the reasons
+// why: never while it is at work, or left a command running, or failed.
+func mayGo(s *protocol.SessionInfo, why ...protocol.WorkReason) bool {
+	return !failed(s) && !midway(s) && slices.Contains(why, protocol.WorkOf(s))
+}
+
+// goWith are the sessions deleted with s: the agents it started, and those
 // they started in turn.
-func (m *model) goWith(s *protocol.SessionInfo, list []*protocol.SessionInfo) []*protocol.SessionInfo {
+func (m *model) goWith(s *protocol.SessionInfo, started map[string][]*protocol.SessionInfo) []*protocol.SessionInfo {
 	all := []*protocol.SessionInfo{s}
 	for i := 0; i < len(all); i++ {
-		for _, o := range list {
+		for _, o := range started[all[i].GetId()] {
 			if m.startedBy(o, all[i]) && !slices.Contains(all, o) {
 				all = append(all, o)
 			}
