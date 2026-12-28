@@ -194,3 +194,37 @@ func TestACapsuleKeepsMovingByKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// Moved while the sidebar folds the team away, or sorts by name, the agents
+// are in the row's order there once they show and it sorts by the user's
+// order, also after the settings are read again.
+func TestTheRowsOrderOutlastsAFoldAndARestart(t *testing.T) {
+	for _, by := range []string{agentSortManual, agentSortName} {
+		t.Run(by, func(t *testing.T) {
+			m, p := newTeamProbe(t, 900, "ant", "bee", "cat")
+			m.sortAgentsBy(by)
+			m.foldTeam("lead000000", true)
+			p.Frame()
+			dragRow(t, p, capsuleAt(t, p, "cat").Center(), capsuleAt(t, p, "ant").Center())
+			checkCapsules(t, p, "folded", "cat", "ant", "bee")
+			m.foldTeam("lead000000", false)
+			if err := savePrefs(signal.Peek(m.Prefs)); err != nil {
+				t.Fatal(err)
+			}
+			again := newModel(config.Default(), "")
+			t.Cleanup(again.shutdown)
+			signal.Set(again.Prefs, loadPrefs())
+			setTeam(again, "ant", "bee", "cat")
+			for _, m := range []*model{m, again} {
+				m.sortAgentsBy(agentSortManual)
+				listed := signal.Untrack(func() []string {
+					st := newSidebarState(m)
+					return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).ids()
+				})
+				if want := sessionIDs(slotSessions("lead", "cat", "ant", "bee")); !slices.Equal(listed, want) {
+					t.Fatalf("the sidebar has %v, want %v", listed, want)
+				}
+			}
+		})
+	}
+}
