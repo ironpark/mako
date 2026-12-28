@@ -626,3 +626,32 @@ func TestArchiveShortcutInASecondaryWindow(t *testing.T) {
 		t.Fatalf("a detached pane archived %v", signal.Peek(m.Spaces).Archived)
 	}
 }
+
+// Undoing brings back every tab that archiving closed, where it was, in the
+// layouts not shown too, and none of a chat gone since.
+func TestUndoArchivingBringsBackItsTabs(t *testing.T) {
+	m := hubAndGame(t, "one", "two", "three", "gone")
+	for _, id := range []string{"one", "gone", "two", "three"} {
+		m.selectSession(id)
+	}
+	here, other := m.ws.layoutKey, layoutKey("third", projectContext(homeSection))
+	m.activateTabInKey(other, 1, "three")
+	m.activateTabInKey(other, 1, "one")
+	tabs := func(key string) []string { return m.peekLayoutForKey(key).groups()[0].Tabs }
+	want, wantOther := []string{"one", "two", "three"}, slices.Clone(tabs(other))
+	if len(tabs(here)) != 4 || len(wantOther) != 2 {
+		t.Fatalf("open at first: %v and %v", tabs(here), wantOther)
+	}
+	m.archive("it", []string{"one", "two", "gone"}, nil)
+	if got := append(slices.Clone(tabs(here)), tabs(other)...); !slices.Equal(got, []string{"three", "three"}) {
+		t.Fatalf("archived, open are %v", got)
+	}
+	signal.Set(m.sessions.Sessions, slices.DeleteFunc(slices.Clone(m.sessions.peekList()), func(s *protocol.SessionInfo) bool { return s.GetId() == "gone" }))
+	m.reopenClosedSession()
+	if got := tabs(here); !slices.Equal(got, want) || m.layout.peekActiveTab() != "three" {
+		t.Errorf("undone, open are %v, want %v, and %q shows", got, want, m.layout.peekActiveTab())
+	}
+	if g := m.peekLayoutForKey(other).groups()[0]; !slices.Equal(g.Tabs, wantOther) || g.Active != "one" {
+		t.Errorf("in the other space %v, want %v, and %q shows", g.Tabs, wantOther, g.Active)
+	}
+}

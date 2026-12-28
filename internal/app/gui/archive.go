@@ -106,9 +106,12 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 	}
 	shown := m.layout.peekActiveTab()
 	m.setArchived(true, ids, projects)
-	keys := append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey)
-	for _, id := range ids {
-		for _, key := range keys {
+	var panes []closedFrom
+	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
+		for _, g := range m.peekLayoutForKey(key).groups() {
+			panes = append(panes, closedFrom{key: key, group: g.ID, tabs: slices.Clone(g.Tabs), active: g.Active})
+		}
+		for _, id := range ids {
 			m.closeTabInKey(key, id)
 		}
 	}
@@ -118,11 +121,51 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 			return false // all taken out meanwhile
 		}
 		m.setArchived(false, ids, projects)
+		m.putBackTabs(ids, panes)
 		if _, ok := m.session(shown); ok && slices.Contains(ids, shown) {
 			m.openInboxSession(nil, shown, false)
 		}
 		return true
 	})
+}
+
+// closedFrom is a pane of the layout of key as it was before tabs of it closed.
+type closedFrom struct {
+	key    string
+	group  int
+	tabs   []string
+	active string
+}
+
+// putBackTabs opens the tabs of chats ids again among those of panes, where
+// they were, but those of chats gone since or open there already. With a pane
+// gone they go in the first of its layout.
+func (m *model) putBackTabs(ids []string, panes []closedFrom) {
+	for _, p := range panes {
+		root := m.peekLayoutForKey(p.key)
+		back := slices.DeleteFunc(slices.Clone(p.tabs), func(id string) bool {
+			_, ok := m.session(id)
+			return !ok || !slices.Contains(ids, id) || root.groupOf(id) != nil
+		})
+		if len(back) == 0 {
+			continue
+		}
+		for _, id := range back {
+			m.layout.clearDetachedTab(id)
+		}
+		m.editLayoutForKey(p.key, func(root *layoutNode) int {
+			g := root.group(p.group)
+			if g == nil {
+				g = root.groups()[0]
+			}
+			g.Tabs = placeRows(g.Tabs, back, p.tabs)
+			if g.Active == "" || slices.Contains(back, p.active) {
+				g.Active = pick(slices.Contains(g.Tabs, p.active), p.active, back[0])
+			}
+			return 0
+		})
+	}
+	m.attachVisible()
 }
 
 // toggleArchived archives chat id, or takes it out of the archive.
