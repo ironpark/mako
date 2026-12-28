@@ -825,6 +825,34 @@ func TestFoldedAgentsKeepTheirPlacesAsRowsMove(t *testing.T) {
 	}
 }
 
+// With another project picked, a pinned lead is listed without its team, which
+// is not in that project.
+func TestAPinnedLeadIsAloneInAnotherProject(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	sessions := teamSessions()
+	for _, s := range sessions {
+		s.Project = "/w/a"
+	}
+	sessions[2].Project = "/w/b"
+	signal.Set(m.sessions.Sessions, sessions)
+	m.togglePin("ant000000")
+	st := newSidebarState(m)
+	for _, group := range []string{agentGroupNone, agentGroupFolder} {
+		for _, folded := range []bool{false, true} {
+			m.foldTeam("ant000000", folded)
+			l := signal.Untrack(func() agentList {
+				return m.listAgentsOf(st, 0, scopeKey{Section: sectionID(nil, sessions[2])}, nil, agentView{Group: group, Sort: agentSortName}, sessions, nil)
+			})
+			if l.section == nil {
+				t.Fatal("the project is not picked")
+			}
+			if got, want := namesOf(l.ids()), []string{"ant", "cat"}; !slices.Equal(got, want) || l.leading("ant000000") {
+				t.Errorf("by %q, folded %v: %v, want %v, ant leading %v", group, folded, got, want, l.leading("ant000000"))
+			}
+		}
+	}
+}
+
 // A title without room for its count is no wider than it is alone.
 func TestATitleWithoutItsCountHasNoGap(t *testing.T) {
 	box := func(w float64) ggui.Widget { return widget.EmptyBox().Width(w).Height(10) }
