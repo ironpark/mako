@@ -744,6 +744,7 @@ func (m *model) addFolder(g sessionGroup, node, dir string) {
 func (m *model) mergeProjects(from, into sessionGroup) {
 	dst, src := asProject(into), asProject(from)
 	dst.Roots = append(dst.Roots, src.Roots...)
+	m.setArchived(false, nil, []scopeKey{{Section: from.Key}}) // or into would be, with it
 	m.changeProjects(Tf("Merged %s into %s", groupName(from), groupName(into)), map[string]string{from.Key: dst.ID, into.Key: dst.ID}, func(l spaceList) spaceList {
 		delete(l.Names, from.Key)
 		delete(l.Names, into.Key)
@@ -1080,30 +1081,38 @@ func (m *model) migrateProjectKeys() {
 		return
 	}
 	m.movePins(sections)
-	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+	m.chrome.moveScopes(func(_ string, k scopeKey) scopeKey {
 		k.Section = cmp.Or(sections[k.Section], k.Section)
 		return k
 	})
 	m.rekeyContexts(moved)
 }
 
-// movePins moves the pins of each section in moved to the one it maps to.
+// movePins moves the pins of each section in moved, and its place in the
+// archive, to the one it maps to.
 func (m *model) movePins(moved map[string]string) {
-	pins := signal.Peek(m.Spaces).PinnedProjects
-	if !slices.ContainsFunc(pins, func(k scopeKey) bool { _, ok := moved[k.Section]; return ok }) {
-		return
+	follow := func(k scopeKey) scopeKey {
+		k.Section = cmp.Or(moved[k.Section], k.Section)
+		return k
 	}
 	signal.Update(m.Spaces, func(l spaceList) spaceList {
-		out := make([]scopeKey, 0, len(l.PinnedProjects))
-		for _, k := range l.PinnedProjects {
-			k.Section = cmp.Or(moved[k.Section], k.Section)
-			if !slices.Contains(out, k) {
-				out = append(out, k)
-			}
-		}
-		l.PinnedProjects = out
+		l.PinnedProjects, l.ArchivedProjects = rekeyed(l.PinnedProjects, follow), rekeyed(l.ArchivedProjects, follow)
 		return l
 	})
+}
+
+// rekeyed are keys as now maps them, each once; keys itself if none changes.
+func rekeyed(keys []scopeKey, now func(k scopeKey) scopeKey) []scopeKey {
+	if !slices.ContainsFunc(keys, func(k scopeKey) bool { return now(k) != k }) {
+		return keys
+	}
+	out := make([]scopeKey, 0, len(keys))
+	for _, k := range keys {
+		if k = now(k); !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Daemons --------------------------------------------------------------------

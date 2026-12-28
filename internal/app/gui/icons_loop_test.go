@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A working dot breathes in the compositor where the window can hand it
@@ -68,6 +69,33 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 	q.SetFocused(true)
 	if fr := q.Step(0); !fr.Next && fr.Wake.IsZero() {
 		t.Fatal("without a compositor the dot asked for no next frame: it would not breathe")
+	}
+}
+
+// The dots of a team on its lead's tab sit side by side: the halos of
+// agents at work stay clear of each other.
+func TestATeamsWorkingDotsKeepTheirHalosApart(t *testing.T) {
+	var kids []*protocol.SessionInfo
+	for _, id := range []string{"a", "b", "c"} {
+		kids = append(kids, &protocol.SessionInfo{Id: id, State: protocol.StateRunning, Status: protocol.AgentWorking})
+	}
+	m := newIdleTestModel(t, kids, nil)
+
+	p := ggui.NewWindowProbe(func() ggui.Widget { return widget.Center(familyMarks(m, kids)) }, ggui.Sz(120, 40))
+	defer p.Close()
+	var loops []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { loops = slices.Clone(l); return true })
+	p.Step(0)
+
+	if len(loops) != len(kids) {
+		t.Fatalf("%d halos, want %d", len(loops), len(kids))
+	}
+	for i, l := range loops {
+		for _, o := range loops[:i] {
+			if l.Frame.Overlaps(o.Frame) {
+				t.Errorf("halo %v overlaps %v", l.Frame, o.Frame)
+			}
+		}
 	}
 }
 

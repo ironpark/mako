@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -364,6 +365,100 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	row := widget.EmptyBox()
 	if rowProgress(m, "a", "sidebar", false, row) != ggui.Widget(row) {
 		t.Fatal("a row is filled with the setting off")
+	}
+}
+
+// Only a finished job's row takes the colour of done: not one whose agent
+// still wraps up, waits on the user, failed or has steps left.
+func TestOnlyAFinishedRowIsDone(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		status   protocol.AgentStatus
+		steps    uint32
+		keepDone bool
+		authErr  *protocol.AuthError
+		want     rowShare
+	}{
+		"part way":         {protocol.AgentWorking, 1, false, nil, rowShare{Of: 0.25}},
+		"wrapping up":      {protocol.AgentWorking, 4, false, nil, rowShare{Of: 1}},
+		"finished":         {protocol.AgentDone, 4, false, nil, rowShare{Of: 1, Done: true}},
+		"waiting":          {protocol.AgentWaiting, 4, false, nil, rowShare{Of: 1}},
+		"in a team":        {protocol.AgentDone, 1, true, nil, rowShare{Of: 1, Done: true}},
+		"tells no status":  {"", 4, false, nil, rowShare{Of: 1, Done: true}},
+		"failed":           {protocol.AgentError, 4, false, nil, rowShare{Of: 1}},
+		"signed out":       {protocol.AgentDone, 4, false, &protocol.AuthError{}, rowShare{Of: 1}},
+		"team signed out":  {protocol.AgentDone, 1, true, &protocol.AuthError{}, rowShare{Of: 1}},
+		"ended unfinished": {protocol.AgentDone, 1, false, nil, rowShare{}},
+	} {
+		m := newShortcutsTestModel(t)
+		m.sessions.advanceMinute(now)
+		next := []*protocol.SessionInfo{{Id: "ant000000", NodeId: "n1", Agent: "claude", State: protocol.StateRunning, Status: c.status, AuthError: c.authErr, StateSeq: 2, AttentionSeq: 2,
+			JobProgress: &protocol.JobProgress{Done: c.steps, Total: 4, At: protocol.Time(now)}}}
+		m.noteStatus(next)
+		signal.Set(m.sessions.Sessions, next)
+		if got := rowShareOf(m, "ant000000", c.keepDone); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// The row of an agent whose dot shows an error, a question or work does not
+// say that it is done, though its job was told of as finished.
+func TestADoneRowAgreesWithItsDot(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	full := &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)}
+	signedOut := &protocol.AuthError{Summary: "signed out"}
+	for name, c := range map[string]struct {
+		s    *protocol.SessionInfo
+		done [2]bool // in the list, and with keepDone
+	}{
+		"finished":            {&protocol.SessionInfo{Status: protocol.AgentDone, JobProgress: full}, [2]bool{true, true}},
+		"at its prompt":       {&protocol.SessionInfo{Status: protocol.AgentIdle, JobProgress: full}, [2]bool{true, true}},
+		"told no job":         {&protocol.SessionInfo{Status: protocol.AgentDone}, [2]bool{false, true}},
+		"failed":              {&protocol.SessionInfo{Status: protocol.AgentError, JobProgress: full}, [2]bool{}},
+		"signed out":          {&protocol.SessionInfo{Status: protocol.AgentDone, AuthError: signedOut, JobProgress: full}, [2]bool{}},
+		"signed out, no job":  {&protocol.SessionInfo{Status: protocol.AgentDone, AuthError: signedOut}, [2]bool{}},
+		"busy, no status":     {&protocol.SessionInfo{Busy: true, JobProgress: full}, [2]bool{}},
+		"busy, at its prompt": {&protocol.SessionInfo{Status: protocol.AgentIdle, Busy: true, JobProgress: full}, [2]bool{}},
+		"asks for approval":   {&protocol.SessionInfo{Status: protocol.AgentDone, Approval: &protocol.Approval{Tool: "Bash"}, JobProgress: full}, [2]bool{}},
+	} {
+		for i, keepDone := range []bool{false, true} {
+			m := newShortcutsTestModel(t)
+			m.sessions.advanceMinute(now)
+			c.s.Id, c.s.NodeId, c.s.Agent, c.s.State, c.s.StateSeq, c.s.AttentionSeq = "ant000000", "n1", "claude", protocol.StateRunning, 2, 2
+			next := []*protocol.SessionInfo{c.s}
+			m.noteStatus(next)
+			signal.Set(m.sessions.Sessions, next)
+			if got := rowShareOf(m, c.s.Id, keepDone); got.Done != c.done[i] {
+				t.Errorf("%s, keepDone %v: %+v beside dot %v, want done %v", name, keepDone, got, m.dotOf(c.s), c.done[i])
+			}
+		}
+	}
+}
+
+// A finished row keeps the fill's colour until one of its own is picked.
+func TestTheDoneColourFollowsTheFill(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	done := func(fill, done string) color.Color {
+		signal.Update(m.Prefs, func(p prefs) prefs {
+			p.AgentProgressColor, p.AgentDoneColor = fill, done
+			return p.normalized()
+		})
+		p := signal.Peek(m.Prefs)
+		return rowDoneColor(p.AgentProgressColor, p.AgentDoneColor)
+	}
+	for _, c := range []struct {
+		fill, done string
+		want       color.Color
+	}{
+		{"", "", skin.DiffAdded},
+		{"#6aa7ff", "", skin.Hex(0x6aa7ff)},
+		{"#6aa7ff", "A993FF", skin.Hex(0xa993ff)},
+		{"#6aa7ff", "nonsense", skin.Hex(0x6aa7ff)},
+	} {
+		if got := done(c.fill, c.done); got != c.want {
+			t.Errorf("fill %q, done %q: %v, want %v", c.fill, c.done, got, c.want)
+		}
 	}
 }
 

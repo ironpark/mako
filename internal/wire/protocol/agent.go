@@ -40,6 +40,10 @@ const Revision = RevisionFirstMetaPrompt
 // built-ins a caller with no session leaves out.
 const RevisionFirstMetaPrompt = 106
 
+// RevisionArchive adds WorkspaceState.archived_projects and
+// archived_sessions, which an older daemon drops from the edits given it.
+const RevisionArchive = 104
+
 // RevisionAnswersForNodes has a daemon set trusted in its state's peers for
 // the nodes it answers for itself. An older one passes on what others set.
 const RevisionAnswersForNodes = 103

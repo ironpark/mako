@@ -725,19 +725,21 @@ func (x *LayoutEntry) GetDeleted() bool {
 // WorkspaceState is the workspace's CRDT state, whole or in part: a delta
 // is the same message carrying only the entries that changed.
 type WorkspaceState struct {
-	state          protoimpl.MessageState   `protogen:"open.v1"`
-	NoAll          *BoolReg                 `protobuf:"bytes,2,opt,name=no_all,json=noAll,proto3" json:"no_all,omitempty"`
-	Spaces         map[string]*SpaceEntry   `protobuf:"bytes,3,rep,name=spaces,proto3" json:"spaces,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Projects       map[string]*ProjectEntry `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Names          map[string]*StringReg    `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                         // sectionKey -> custom name
-	Looks          map[string]*LookEntry    `protobuf:"bytes,6,rep,name=looks,proto3" json:"looks,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                         // sectionKey -> icon & color
-	PinnedProjects map[string]*ElementMeta  `protobuf:"bytes,7,rep,name=pinned_projects,json=pinnedProjects,proto3" json:"pinned_projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // "section\x00root" -> ordered set
-	PinnedSessions map[string]*ElementMeta  `protobuf:"bytes,8,rep,name=pinned_sessions,json=pinnedSessions,proto3" json:"pinned_sessions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // sessionID -> ordered set
-	Layouts        map[string]*LayoutEntry  `protobuf:"bytes,9,rep,name=layouts,proto3" json:"layouts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                     // "spaceID|context" -> pane tree
-	DefaultSpace   *StringReg               `protobuf:"bytes,10,opt,name=default_space,json=defaultSpace,proto3" json:"default_space,omitempty"`                                                                                // where a section nothing places goes
-	WindowLayouts  map[string]*LayoutEntry  `protobuf:"bytes,11,rep,name=window_layouts,json=windowLayouts,proto3" json:"window_layouts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`   // name -> window layout document
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state            protoimpl.MessageState   `protogen:"open.v1"`
+	NoAll            *BoolReg                 `protobuf:"bytes,2,opt,name=no_all,json=noAll,proto3" json:"no_all,omitempty"`
+	Spaces           map[string]*SpaceEntry   `protobuf:"bytes,3,rep,name=spaces,proto3" json:"spaces,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Projects         map[string]*ProjectEntry `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Names            map[string]*StringReg    `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                                // sectionKey -> custom name
+	Looks            map[string]*LookEntry    `protobuf:"bytes,6,rep,name=looks,proto3" json:"looks,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                                // sectionKey -> icon & color
+	PinnedProjects   map[string]*ElementMeta  `protobuf:"bytes,7,rep,name=pinned_projects,json=pinnedProjects,proto3" json:"pinned_projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`        // "section\x00root" -> ordered set
+	PinnedSessions   map[string]*ElementMeta  `protobuf:"bytes,8,rep,name=pinned_sessions,json=pinnedSessions,proto3" json:"pinned_sessions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`        // sessionID -> ordered set
+	Layouts          map[string]*LayoutEntry  `protobuf:"bytes,9,rep,name=layouts,proto3" json:"layouts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`                                            // "spaceID|context" -> pane tree
+	DefaultSpace     *StringReg               `protobuf:"bytes,10,opt,name=default_space,json=defaultSpace,proto3" json:"default_space,omitempty"`                                                                                       // where a section nothing places goes
+	WindowLayouts    map[string]*LayoutEntry  `protobuf:"bytes,11,rep,name=window_layouts,json=windowLayouts,proto3" json:"window_layouts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`          // name -> window layout document
+	ArchivedProjects map[string]*ElementMeta  `protobuf:"bytes,12,rep,name=archived_projects,json=archivedProjects,proto3" json:"archived_projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // "section\x00root" -> set
+	ArchivedSessions map[string]*ElementMeta  `protobuf:"bytes,13,rep,name=archived_sessions,json=archivedSessions,proto3" json:"archived_sessions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // sessionID -> set
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WorkspaceState) Reset() {
@@ -840,6 +842,20 @@ func (x *WorkspaceState) GetWindowLayouts() map[string]*LayoutEntry {
 	return nil
 }
 
+func (x *WorkspaceState) GetArchivedProjects() map[string]*ElementMeta {
+	if x != nil {
+		return x.ArchivedProjects
+	}
+	return nil
+}
+
+func (x *WorkspaceState) GetArchivedSessions() map[string]*ElementMeta {
+	if x != nil {
+		return x.ArchivedSessions
+	}
+	return nil
+}
+
 var File_mako_v2_workspace_proto protoreflect.FileDescriptor
 
 const file_mako_v2_workspace_proto_rawDesc = "" +
@@ -933,8 +949,7 @@ const file_mako_v2_workspace_proto_rawDesc = "" +
 	"\adeleted\x18\x04 \x01(\bR\adeleted\x1a;\n" +
 	"\rTabNodesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc7\n" +
-	"\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb5\r\n" +
 	"\x0eWorkspaceState\x12'\n" +
 	"\x06no_all\x18\x02 \x01(\v2\x10.mako.v2.BoolRegR\x05noAll\x12;\n" +
 	"\x06spaces\x18\x03 \x03(\v2#.mako.v2.WorkspaceState.SpacesEntryR\x06spaces\x12A\n" +
@@ -946,7 +961,9 @@ const file_mako_v2_workspace_proto_rawDesc = "" +
 	"\alayouts\x18\t \x03(\v2$.mako.v2.WorkspaceState.LayoutsEntryR\alayouts\x127\n" +
 	"\rdefault_space\x18\n" +
 	" \x01(\v2\x12.mako.v2.StringRegR\fdefaultSpace\x12Q\n" +
-	"\x0ewindow_layouts\x18\v \x03(\v2*.mako.v2.WorkspaceState.WindowLayoutsEntryR\rwindowLayouts\x1aN\n" +
+	"\x0ewindow_layouts\x18\v \x03(\v2*.mako.v2.WorkspaceState.WindowLayoutsEntryR\rwindowLayouts\x12Z\n" +
+	"\x11archived_projects\x18\f \x03(\v2-.mako.v2.WorkspaceState.ArchivedProjectsEntryR\x10archivedProjects\x12Z\n" +
+	"\x11archived_sessions\x18\r \x03(\v2-.mako.v2.WorkspaceState.ArchivedSessionsEntryR\x10archivedSessions\x1aN\n" +
 	"\vSpacesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
 	"\x05value\x18\x02 \x01(\v2\x13.mako.v2.SpaceEntryR\x05value:\x028\x01\x1aR\n" +
@@ -972,7 +989,13 @@ const file_mako_v2_workspace_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01\x1aV\n" +
 	"\x12WindowLayoutsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12*\n" +
-	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01J\x04\b\x01\x10\x02B1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.LayoutEntryR\x05value:\x028\x01\x1aY\n" +
+	"\x15ArchivedProjectsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12*\n" +
+	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.ElementMetaR\x05value:\x028\x01\x1aY\n" +
+	"\x15ArchivedSessionsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12*\n" +
+	"\x05value\x18\x02 \x01(\v2\x14.mako.v2.ElementMetaR\x05value:\x028\x01J\x04\b\x01\x10\x02B1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_workspace_proto_rawDescOnce sync.Once
@@ -986,7 +1009,7 @@ func file_mako_v2_workspace_proto_rawDescGZIP() []byte {
 	return file_mako_v2_workspace_proto_rawDescData
 }
 
-var file_mako_v2_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_mako_v2_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_mako_v2_workspace_proto_goTypes = []any{
 	(*HLC)(nil),              // 0: mako.v2.HLC
 	(*ElementMeta)(nil),      // 1: mako.v2.ElementMeta
@@ -1014,6 +1037,8 @@ var file_mako_v2_workspace_proto_goTypes = []any{
 	nil,                      // 23: mako.v2.WorkspaceState.PinnedSessionsEntry
 	nil,                      // 24: mako.v2.WorkspaceState.LayoutsEntry
 	nil,                      // 25: mako.v2.WorkspaceState.WindowLayoutsEntry
+	nil,                      // 26: mako.v2.WorkspaceState.ArchivedProjectsEntry
+	nil,                      // 27: mako.v2.WorkspaceState.ArchivedSessionsEntry
 }
 var file_mako_v2_workspace_proto_depIdxs = []int32{
 	0,  // 0: mako.v2.ElementMeta.added_at:type_name -> mako.v2.HLC
@@ -1060,26 +1085,30 @@ var file_mako_v2_workspace_proto_depIdxs = []int32{
 	24, // 41: mako.v2.WorkspaceState.layouts:type_name -> mako.v2.WorkspaceState.LayoutsEntry
 	2,  // 42: mako.v2.WorkspaceState.default_space:type_name -> mako.v2.StringReg
 	25, // 43: mako.v2.WorkspaceState.window_layouts:type_name -> mako.v2.WorkspaceState.WindowLayoutsEntry
-	1,  // 44: mako.v2.SpaceEntry.OwnersEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 45: mako.v2.SpaceEntry.ProjectsEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 46: mako.v2.SpaceEntry.HiddenEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 47: mako.v2.SpaceEntry.SessionsEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 48: mako.v2.ProjectRootEntry.LocationsEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 49: mako.v2.ProjectRootEntry.DeclinedEntry.value:type_name -> mako.v2.ElementMeta
-	5,  // 50: mako.v2.ProjectEntry.RootsEntry.value:type_name -> mako.v2.ProjectRootEntry
-	4,  // 51: mako.v2.WorkspaceState.SpacesEntry.value:type_name -> mako.v2.SpaceEntry
-	6,  // 52: mako.v2.WorkspaceState.ProjectsEntry.value:type_name -> mako.v2.ProjectEntry
-	2,  // 53: mako.v2.WorkspaceState.NamesEntry.value:type_name -> mako.v2.StringReg
-	7,  // 54: mako.v2.WorkspaceState.LooksEntry.value:type_name -> mako.v2.LookEntry
-	1,  // 55: mako.v2.WorkspaceState.PinnedProjectsEntry.value:type_name -> mako.v2.ElementMeta
-	1,  // 56: mako.v2.WorkspaceState.PinnedSessionsEntry.value:type_name -> mako.v2.ElementMeta
-	8,  // 57: mako.v2.WorkspaceState.LayoutsEntry.value:type_name -> mako.v2.LayoutEntry
-	8,  // 58: mako.v2.WorkspaceState.WindowLayoutsEntry.value:type_name -> mako.v2.LayoutEntry
-	59, // [59:59] is the sub-list for method output_type
-	59, // [59:59] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	26, // 44: mako.v2.WorkspaceState.archived_projects:type_name -> mako.v2.WorkspaceState.ArchivedProjectsEntry
+	27, // 45: mako.v2.WorkspaceState.archived_sessions:type_name -> mako.v2.WorkspaceState.ArchivedSessionsEntry
+	1,  // 46: mako.v2.SpaceEntry.OwnersEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 47: mako.v2.SpaceEntry.ProjectsEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 48: mako.v2.SpaceEntry.HiddenEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 49: mako.v2.SpaceEntry.SessionsEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 50: mako.v2.ProjectRootEntry.LocationsEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 51: mako.v2.ProjectRootEntry.DeclinedEntry.value:type_name -> mako.v2.ElementMeta
+	5,  // 52: mako.v2.ProjectEntry.RootsEntry.value:type_name -> mako.v2.ProjectRootEntry
+	4,  // 53: mako.v2.WorkspaceState.SpacesEntry.value:type_name -> mako.v2.SpaceEntry
+	6,  // 54: mako.v2.WorkspaceState.ProjectsEntry.value:type_name -> mako.v2.ProjectEntry
+	2,  // 55: mako.v2.WorkspaceState.NamesEntry.value:type_name -> mako.v2.StringReg
+	7,  // 56: mako.v2.WorkspaceState.LooksEntry.value:type_name -> mako.v2.LookEntry
+	1,  // 57: mako.v2.WorkspaceState.PinnedProjectsEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 58: mako.v2.WorkspaceState.PinnedSessionsEntry.value:type_name -> mako.v2.ElementMeta
+	8,  // 59: mako.v2.WorkspaceState.LayoutsEntry.value:type_name -> mako.v2.LayoutEntry
+	8,  // 60: mako.v2.WorkspaceState.WindowLayoutsEntry.value:type_name -> mako.v2.LayoutEntry
+	1,  // 61: mako.v2.WorkspaceState.ArchivedProjectsEntry.value:type_name -> mako.v2.ElementMeta
+	1,  // 62: mako.v2.WorkspaceState.ArchivedSessionsEntry.value:type_name -> mako.v2.ElementMeta
+	63, // [63:63] is the sub-list for method output_type
+	63, // [63:63] is the sub-list for method input_type
+	63, // [63:63] is the sub-list for extension type_name
+	63, // [63:63] is the sub-list for extension extendee
+	0,  // [0:63] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_workspace_proto_init() }
@@ -1093,7 +1122,7 @@ func file_mako_v2_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_workspace_proto_rawDesc), len(file_mako_v2_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
