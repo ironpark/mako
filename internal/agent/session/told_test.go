@@ -39,6 +39,9 @@ func TestUnlogged(t *testing.T) {
 				s.pub.status = protocol.AgentWorking
 			}
 			s.ReportTold(tt.text, now)
+			for i := range tt.log.Heard {
+				tt.log.Heard[i].Text = transcript.Fold(tt.log.Heard[i].Text)
+			}
 			s.settleToldLocked(tt.log.Heard, tt.log.Acted)
 			if got, _ := s.Unlogged(); got != tt.want {
 				t.Fatalf("unlogged %v, want %v", got, tt.want)
@@ -51,7 +54,7 @@ func TestUnlogged(t *testing.T) {
 // is one message.
 func TestToldOfOneMessageTwice(t *testing.T) {
 	now := time.Now()
-	for _, told := range [][]string{{"", "a"}, {"a", ""}, {"a", "a"}} {
+	for _, told := range [][]string{{"", "a"}, {"a", ""}} {
 		s := &Session{state: protocol.StateRunning}
 		s.ReportTold(told[0], now)
 		s.pub.status = protocol.AgentWorking
@@ -68,8 +71,8 @@ func TestToldOfOneMessageTwice(t *testing.T) {
 func TestToldTwiceBeforeATurnBegan(t *testing.T) {
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning}
-	s.ReportTold("a", now)
-	s.ReportTold("b", now.Add(100*time.Millisecond))
+	s.Tell("a")
+	s.Tell("b")
 	s.ReportTold("a", now.Add(200*time.Millisecond)) // as its hook says
 	s.pub.status = protocol.AgentWorking
 	s.settleToldLocked([]transcript.Prompt{{Text: "a", At: now}}, now.Add(time.Second))
@@ -88,12 +91,92 @@ func TestToldWhileItAsks(t *testing.T) {
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning}
 	s.pub.status, s.pub.inTurn = protocol.AgentWorking, true
-	s.ReportTold("queued", now)
+	s.Tell("queued")
 	s.pub.status = protocol.AgentWaiting
-	s.ReportTold("yes", now.Add(20*time.Second))
+	s.Tell("yes")
 	s.pub.status = protocol.AgentWorking
 	s.settleToldLocked(nil, now.Add(30*time.Second))
 	if len(s.given) != 1 || s.given[0].text != "queued" {
 		t.Fatalf("remembers %+v", s.given)
+	}
+}
+
+// A record of the log is one message: the next one waits in the agent's queue
+// though the log has the same text, or part of it, from the one before.
+func TestOneRecordSettlesOneMessage(t *testing.T) {
+	for _, tt := range []struct{ first, second string }{
+		{"run tests", "run tests and commit"},
+		{"continue", "continue"},
+		{"run the tests", "tests"},
+	} {
+		for by, tell := range map[string]func(s *Session, at time.Time){
+			"sent": func(s *Session, _ time.Time) { s.Tell(tt.second) },
+			"typed in the terminal": func(s *Session, at time.Time) {
+				s.queueLocked([]transcript.Prompt{{Text: tt.second, At: at}})
+			},
+		} {
+			for read, early := range map[string]bool{"read before": true, "read after": false} {
+				t.Run(tt.second+" "+by+" "+read, func(t *testing.T) {
+					now := time.Now()
+					s := &Session{state: protocol.StateRunning}
+					s.Tell(tt.first)
+					s.ReportTold(tt.first, now) // as its hook says
+					s.pub.status, s.pub.inTurn = protocol.AgentWorking, true
+					heard := []transcript.Prompt{{Text: tt.first, At: now.Add(100 * time.Millisecond)}}
+					if early {
+						s.settleToldLocked(heard, time.Time{})
+					}
+					tell(s, now.Add(time.Second))
+					for range 2 { // however often the log is read
+						s.settleToldLocked(heard, now.Add(1500*time.Millisecond))
+						if lacks, _ := s.Unlogged(); !lacks {
+							t.Fatal("the second counts as logged")
+						}
+					}
+					s.ReportTold(tt.second, now.Add(2*time.Second)) // as it takes it
+					s.settleToldLocked(append(heard, transcript.Prompt{Text: tt.second, At: now.Add(3 * time.Second)}), now)
+					if lacks, _ := s.Unlogged(); lacks {
+						t.Fatalf("both are logged, but not %+v", s.given[0])
+					}
+				})
+			}
+		}
+	}
+}
+
+// A message that was not sent after all is none the agent has yet to write down,
+// and those before it are as they were.
+func TestUnsentIsNotTold(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	s.Tell("a")()
+	if lacks, _ := s.Unlogged(); lacks {
+		t.Fatal("remembers what was not sent")
+	}
+	s.given = []*given{{text: "before", at: time.Now().Add(-time.Minute)}}
+	s.Tell("a")()
+	if len(s.given) != 1 || s.given[0].text != "before" {
+		t.Fatalf("remembers %d", len(s.given))
+	}
+}
+
+// The agent's own turn is over when it ends that, though its subagents go on.
+func TestTurnIsTheAgentsOwn(t *testing.T) {
+	s := &Session{state: protocol.StateRunning, conversationID: "c"}
+	base := time.Now().UnixNano()
+	s.ReportStatus(protocol.AgentWorking, base)
+	first := s.Turn()
+	s.ReportStatus(protocol.AgentWaiting, base+1)
+	if first == 0 || s.Turn() != first {
+		t.Fatalf("turn %d, waiting for the user %d", first, s.Turn())
+	}
+	s.ReportStatus(protocol.AgentWorking, base+2)
+	s.ReportSubagent("c", "a", true, base+3)
+	s.ReportStatus(protocol.AgentDone, base+4)
+	if s.Turn() != 0 || s.Info().GetTurn() != 0 || s.Info().GetStatus() != protocol.AgentWorking {
+		t.Fatalf("on turn %d, %s", s.Turn(), s.Info().GetStatus())
+	}
+	s.ReportStatus(protocol.AgentWorking, base+5)
+	if next := s.Turn(); next == 0 || next == first {
+		t.Fatalf("the next is turn %d, after %d", next, first)
 	}
 }

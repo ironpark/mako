@@ -1487,8 +1487,10 @@ func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 // and SubmitQueue enqueue via thread/queue/add (or start an idle turn via
 // turn/start), while SubmitSteer steers an in-flight turn via turn/steer when
 // an active turn ID is known, falling back to DeliveryUnsupported if no turn ID
-// is known yet so the caller can steer via the PTY.
-func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, mode agent.SubmitMode) (bridgehost.DeliveryStatus, error) {
+// is known yet so the caller can steer via the PTY. tell is called as text is
+// about to be steered, which starts no turn that would say so, and what it
+// returns if that was not taken.
+func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, mode agent.SubmitMode, tell func() (unsent func())) (bridgehost.DeliveryStatus, error) {
 	if mode != agent.SubmitSteer {
 		return b.DeliverMessageStatus(ctx, text)
 	}
@@ -1522,6 +1524,7 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 	}
 
 	input := []appserver.UserInput{{Type: "text", Text: text}}
+	unsent := tell()
 	_, err = client.TurnSteer(tctx, appserver.TurnSteerParams{
 		ThreadID:       tid,
 		ExpectedTurnID: turnID,
@@ -1533,6 +1536,7 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 	if errors.Is(err, appserver.ErrResponseUncertain) {
 		return bridgehost.DeliveryUncertain, err
 	}
+	unsent()
 	if appserver.IsMethodNotFound(err) {
 		return bridgehost.DeliveryUnsupported, err
 	}

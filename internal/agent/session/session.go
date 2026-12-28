@@ -269,10 +269,12 @@ type Session struct {
 	approvalDone     chan struct{}
 	approvalDetached bool
 	approvalNumber   uint64
-	convTurns        uint64    // the turns ended before the conversation began
-	lastMessage      time.Time // when the conversation last said something, as its log has it
-	given            []given   // what the agent was told and its log lacks; see told.go
-	queuedAt         time.Time // when the last of what its log says was queued was
+	convTurns        uint64              // the turns ended before the conversation began
+	lastMessage      time.Time           // when the conversation last said something, as its log has it
+	given            []*given            // what the agent was told and its log lacks; see told.go
+	settled          []transcript.Prompt // those of its log that were in given
+	turn             uint64              // the turn the agent itself is on, as turnLocked names it
+	queuedAt         time.Time           // when the last of what its log says was queued was
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
 	// of the agent's last start of a conversation, and endTold says the
@@ -631,6 +633,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		LastOutput:       protocol.Time(s.LastOutput()),
 		LastMessage:      protocol.Time(s.lastMessage),
 		Unlogged:         unlogged,
+		Turn:             s.turn,
 		Approval:         s.approval,
 		Worktree:         s.spec.Worktree,
 		Tasks:            s.tasksLocked(),
@@ -1468,6 +1471,14 @@ func (s *Session) Prompted() bool {
 	return s.pub.turns > s.convTurns || s.pub.inTurn
 }
 
+// Turn names the turn the agent itself is on, its subagents aside: 0 for none.
+func (s *Session) Turn() uint64 {
+	s.mu.Lock()
+	defer s.unlockLifecycle(nil)
+	s.recomputeLocked(time.Now())
+	return s.turn
+}
+
 // Turns is how many turns the agent has ended.
 func (s *Session) Turns() uint64 {
 	s.mu.Lock()
@@ -1751,8 +1762,12 @@ func (s *Session) Send(text string, keys []byte) error {
 	if text != "" {
 		s.recall()
 	}
-	s.tell(text, bytes.Equal(keys, []byte{'\r'}) || bytes.Equal(keys, s.EncodeEnter()))
-	return s.send(text, keys)
+	unsent := s.tell(text, bytes.Equal(keys, []byte{'\r'}) || bytes.Equal(keys, s.EncodeEnter()))
+	if err := s.send(text, keys); err != nil {
+		unsent()
+		return err
+	}
+	return nil
 }
 
 // isTurnActiveForSubmitMode reports whether the session's main agent is
@@ -1788,7 +1803,7 @@ func (s *Session) isTurnActiveForSubmitMode() bool {
 // mode (SubmitDefault, SubmitSteer, or SubmitQueue). If the PTY agent is idle
 // at submission time, it falls back cleanly to normal Enter submission so
 // mid-turn queue keys (e.g. Tab on Codex) never strand text in an idle prompt.
-func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
+func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) (err error) {
 	if mode == agent.SubmitDefault {
 		return s.Send(text, s.EncodeEnter())
 	}
@@ -1802,7 +1817,12 @@ func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
 	if text != "" {
 		s.recall()
 	}
-	s.tell(text, true)
+	unsent := s.tell(text, true)
+	defer func() {
+		if err != nil {
+			unsent()
+		}
+	}()
 	if !s.isTurnActiveForSubmitMode() {
 		return s.send(text, s.EncodeEnter())
 	}

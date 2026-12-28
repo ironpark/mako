@@ -633,7 +633,11 @@ type SessionInfo struct {
 	JobProgress *JobProgress `protobuf:"bytes,52,opt,name=job_progress,json=jobProgress,proto3" json:"job_progress,omitempty"`
 	// unlogged says that the agent was told something its log does not have
 	// yet, and which it would lose, stopped now (revision 108).
-	Unlogged      bool `protobuf:"varint,55,opt,name=unlogged,proto3" json:"unlogged,omitempty"`
+	Unlogged bool `protobuf:"varint,55,opt,name=unlogged,proto3" json:"unlogged,omitempty"`
+	// turn names the turn the agent itself is on, 0 for none: one that has ended
+	// its own is on none, though the status says that its subagents still work
+	// (revision 108).
+	Turn          uint64 `protobuf:"varint,56,opt,name=turn,proto3" json:"turn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1037,6 +1041,13 @@ func (x *SessionInfo) GetUnlogged() bool {
 		return x.Unlogged
 	}
 	return false
+}
+
+func (x *SessionInfo) GetTurn() uint64 {
+	if x != nil {
+		return x.Turn
+	}
+	return 0
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).
@@ -3088,7 +3099,11 @@ type Send struct {
 	// if_logged sends nothing, and fails as busy, unless the agent's log has
 	// the conversation with all the agent was told: to stop a session that is to
 	// go on elsewhere from that log (revision 108).
-	IfLogged      bool `protobuf:"varint,9,opt,name=if_logged,json=ifLogged,proto3" json:"if_logged,omitempty"`
+	IfLogged bool `protobuf:"varint,9,opt,name=if_logged,json=ifLogged,proto3" json:"if_logged,omitempty"`
+	// turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+	// agent is not on that one any more, nothing is sent, and it fails as a
+	// conflict (revision 108).
+	Turn          uint64 `protobuf:"varint,10,opt,name=turn,proto3" json:"turn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3184,6 +3199,13 @@ func (x *Send) GetIfLogged() bool {
 		return x.IfLogged
 	}
 	return false
+}
+
+func (x *Send) GetTurn() uint64 {
+	if x != nil {
+		return x.Turn
+	}
+	return 0
 }
 
 // CaptureSession dumps a session's terminal screen and scrollback in plain
@@ -6212,7 +6234,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\asuggest\x18\a \x01(\tR\asuggest\x12$\n" +
 	"\vsetup_async\x18\b \x01(\bH\x00R\n" +
 	"setupAsync\x88\x01\x01B\x0e\n" +
-	"\f_setup_async\"\xde\x0e\n" +
+	"\f_setup_async\"\xf2\x0e\n" +
 	"\vSessionInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x14\n" +
@@ -6272,7 +6294,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x0fomp_queue_count\x182 \x01(\rR\rompQueueCount\x12,\n" +
 	"\x12omp_queue_revision\x183 \x01(\x04R\x10ompQueueRevision\x127\n" +
 	"\fjob_progress\x184 \x01(\v2\x14.mako.v2.JobProgressR\vjobProgress\x12\x1a\n" +
-	"\bunlogged\x187 \x01(\bR\bunloggedB\f\n" +
+	"\bunlogged\x187 \x01(\bR\bunlogged\x12\x12\n" +
+	"\x04turn\x188 \x01(\x04R\x04turnB\f\n" +
 	"\n" +
 	"_exit_code\"\x99\x01\n" +
 	"\vJobProgress\x12\x12\n" +
@@ -6453,7 +6476,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12/\n" +
 	"\tquestions\x18\x03 \x03(\v2\x11.mako.v2.QuestionR\tquestions\x121\n" +
-	"\aanswers\x18\x04 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\"\x87\x02\n" +
+	"\aanswers\x18\x04 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\"\x9b\x02\n" +
 	"\x04Send\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6466,7 +6489,9 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"submitMode\x12\x1d\n" +
 	"\n" +
 	"tui_action\x18\b \x01(\tR\ttuiAction\x12\x1b\n" +
-	"\tif_logged\x18\t \x01(\bR\bifLogged\"\x99\x01\n" +
+	"\tif_logged\x18\t \x01(\bR\bifLogged\x12\x12\n" +
+	"\x04turn\x18\n" +
+	" \x01(\x04R\x04turn\"\x99\x01\n" +
 	"\x0eCaptureSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +

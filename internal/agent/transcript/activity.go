@@ -37,11 +37,14 @@ type Activity struct {
 	authClearedAt time.Time
 }
 
-// Prompt is a message of the user's, or of another agent's.
+// Prompt is a message of the user's, or of another agent's, as Fold has it.
 type Prompt struct {
 	Text string
 	At   time.Time
 }
+
+// Fold is text to compare by, on one line: a log may break its lines otherwise.
+func Fold(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 type ActivityState struct {
 	Status protocol.AgentStatus
@@ -116,7 +119,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		}
 		if hasQueue {
 			if text, at := queue.QueuedPrompt(line); text != "" {
-				a.queued = append(a.queued, Prompt{Text: text, At: at})
+				a.queued = append(a.queued, Prompt{Text: Fold(text), At: at})
 				a.queued = a.queued[max(0, len(a.queued)-heardMax):]
 			}
 		}
@@ -199,7 +202,7 @@ func (a *Activity) follow(m *protocol.ChatMessage) {
 	}
 	switch {
 	case m.GetRole() == "user":
-		if text := strings.TrimSpace(m.GetText()); !slices.ContainsFunc(interruptions, func(p string) bool { return strings.HasPrefix(text, p) }) {
+		if text := Fold(m.GetText()); !slices.ContainsFunc(interruptions, func(p string) bool { return strings.HasPrefix(text, p) }) {
 			a.heard = append(a.heard, Prompt{Text: text, At: at})
 			a.heard = a.heard[max(0, len(a.heard)-heardMax):]
 		}

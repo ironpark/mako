@@ -573,6 +573,50 @@ public  final class Send extends
     ifLogged_ = false;
   }
 
+  public static final int TURN_FIELD_NUMBER = 10;
+  private long turn_;
+  /**
+   * <pre>
+   * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+   * agent is not on that one any more, nothing is sent, and it fails as a
+   * conflict (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 10 [json_name = "turn"];</code>
+   * @return The turn.
+   */
+  @java.lang.Override
+  public long getTurn() {
+    return turn_;
+  }
+  /**
+   * <pre>
+   * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+   * agent is not on that one any more, nothing is sent, and it fails as a
+   * conflict (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 10 [json_name = "turn"];</code>
+   * @param value The turn to set.
+   */
+  private void setTurn(long value) {
+    
+    turn_ = value;
+  }
+  /**
+   * <pre>
+   * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+   * agent is not on that one any more, nothing is sent, and it fails as a
+   * conflict (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 10 [json_name = "turn"];</code>
+   */
+  private void clearTurn() {
+
+    turn_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.Send parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1237,6 +1281,52 @@ public  final class Send extends
       return this;
     }
 
+    /**
+     * <pre>
+     * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+     * agent is not on that one any more, nothing is sent, and it fails as a
+     * conflict (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 10 [json_name = "turn"];</code>
+     * @return The turn.
+     */
+    @java.lang.Override
+    public long getTurn() {
+      return instance.getTurn();
+    }
+    /**
+     * <pre>
+     * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+     * agent is not on that one any more, nothing is sent, and it fails as a
+     * conflict (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 10 [json_name = "turn"];</code>
+     * @param value The turn to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTurn(long value) {
+      copyOnWrite();
+      instance.setTurn(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+     * agent is not on that one any more, nothing is sent, and it fails as a
+     * conflict (revision 108).
+     * </pre>
+     *
+     * <code>uint64 turn = 10 [json_name = "turn"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTurn() {
+      copyOnWrite();
+      instance.clearTurn();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Send)
   }
   @java.lang.Override
@@ -1262,10 +1352,11 @@ public  final class Send extends
             "submitMode_",
             "tuiAction_",
             "ifLogged_",
+            "turn_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\n\u0005\u021a\u0006\u0007\u0007\f\b\u0208\t\u0007";
+              "\u0000\n\u0000\u0000\u0001\n\n\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\n\u0005\u021a\u0006\u0007\u0007\f\b\u0208\t\u0007\n\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

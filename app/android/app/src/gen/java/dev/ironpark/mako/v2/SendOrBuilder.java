@@ -168,4 +168,16 @@ public interface SendOrBuilder extends
    * @return The ifLogged.
    */
   boolean getIfLogged();
+
+  /**
+   * <pre>
+   * turn is the turn if_logged is for, as SessionInfo.turn names it. If the
+   * agent is not on that one any more, nothing is sent, and it fails as a
+   * conflict (revision 108).
+   * </pre>
+   *
+   * <code>uint64 turn = 10 [json_name = "turn"];</code>
+   * @return The turn.
+   */
+  long getTurn();
 }

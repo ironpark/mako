@@ -367,6 +367,14 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 		if tasked(s) && s.Info().GetLastMessage() == nil {
 			return errTaskUnfound
 		}
+		if turn := s.Turn(); turn == 0 || turn != r.GetTurn() {
+			return &protocol.CodedError{Code: protocol.CodeConflict, Message: "the agent is not on that turn any more"}
+		}
+		if peer := d.projectAgents.peer(s.ID()); peer != nil {
+			peer.delivery.mu.Lock()
+			peer.delivery.held = time.Now().Add(deliveryMove)
+			peer.delivery.mu.Unlock()
+		}
 	}
 	text := r.GetText()
 	keys := r.GetKeys()

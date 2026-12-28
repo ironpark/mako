@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -16,7 +17,7 @@ import (
 // stopForMove asks for the turn of s to be stopped as Move now does.
 func stopForMove(t *testing.T, d *Daemon, s *session.Session) error {
 	t.Helper()
-	return d.sendRequestToSession(t.Context(), s, &protocol.Send{SessionId: s.ID(), Keys: []byte("\x1b"), IfLogged: true})
+	return d.sendRequestToSession(t.Context(), s, &protocol.Send{SessionId: s.ID(), Keys: []byte("\x1b"), IfLogged: true, Turn: s.Turn()})
 }
 
 func moveTo(t *testing.T, d *Daemon, s *session.Session, note string) error {
@@ -81,7 +82,7 @@ func TestMoveNowWaitsForTheLogOfClaude(t *testing.T) {
 		t.Fatalf("stopped before its log had the message: %v", err)
 	}
 	// Told something else while at that, it has that in its queue.
-	s.ReportTold("and that", time.Now())
+	s.Tell("and that")
 	logged(t, s, "user", "do this")
 	logged(t, s, "assistant", "I am at it.")
 	if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeBusy) {
@@ -96,8 +97,8 @@ func TestMoveNowWaitsForTheLogOfClaude(t *testing.T) {
 		stillThere(t, d, s)
 	}
 	logged(t, s, "user", "and that")
-	if err := stopForMove(t, d, s); err != nil || s.Info().GetUnlogged() {
-		t.Fatalf("not stopped with all in its log: %v", err)
+	if err := d.checkLogged(t.Context(), s, true); err != nil || s.Info().GetUnlogged() {
+		t.Fatalf("held with all in its log: %v", err)
 	}
 	if err := moveTo(t, d, s, "carry on"); err != nil {
 		t.Fatal(err)
@@ -250,4 +251,99 @@ func TestMoveNowWaitsForThePromptOfAnotherConversation(t *testing.T) {
 	if err := stopForMove(t, d, s); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Only the turn meant is stopped: not one after, nor the agent once its own is
+// over and only its subagents work.
+func TestMoveNowStopsOnlyTheTurnMeant(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	stop := func(turn uint64) error {
+		return d.sendRequestToSession(t.Context(), s, &protocol.Send{SessionId: s.ID(), Keys: []byte("\x1b"), IfLogged: true, Turn: turn})
+	}
+	meant := s.Turn()
+	s.ReportSubagent(s.Info().GetConversationId(), "a", true, time.Now().UnixNano())
+	s.ReportTurnEnd(time.Now().UnixNano())
+	if s.Info().GetStatus() != protocol.AgentWorking {
+		t.Fatalf("%s with a subagent at work", s.Info().GetStatus())
+	}
+	for _, turn := range []uint64{meant, s.Info().GetTurn()} {
+		if err := stop(turn); !protocol.HasCode(err, protocol.CodeConflict) {
+			t.Fatalf("stopped with only its subagents at work: %v", err)
+		}
+	}
+	s.ReportPrompt(false, time.Now().UnixNano())
+	if err := stop(meant); !protocol.HasCode(err, protocol.CodeConflict) {
+		t.Fatalf("stopped the next turn: %v", err)
+	}
+	if err := stop(s.Info().GetTurn()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What could not be sent is nothing the agent has yet to write down.
+func TestMoveNowAfterAFailedSend(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	for name, send := range map[string]func(text string) error{
+		"send":  func(text string) error { return s.Send(text, []byte{'\r'}) },
+		"steer": func(text string) error { return s.SubmitWithMode(text, agent.SubmitSteer) },
+	} {
+		if err := send("text that ends a paste\x1b[201~"); err == nil {
+			t.Fatal(name, "went through")
+		}
+		if err := d.checkLogged(t.Context(), s, true); err != nil {
+			t.Fatalf("after a failed %s: %v", name, err)
+		}
+	}
+}
+
+// Codex, steered, writes that down as late as a prompt, and no turn begins with
+// it that would tell.
+func TestMoveNowWaitsForASteerOfCodex(t *testing.T) {
+	d, s, _, _ := openQueueCodex(t)
+	b := d.codexBridge(s.ID())
+	if err := b.DeliverMessage(t.Context(), "long"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn", func() bool { on, _ := b.ActiveTurn(); return on && s.Info().GetStatus() == protocol.AgentWorking })
+	waitFor(t, "the log", func() bool { return d.checkLogged(t.Context(), s, true) == nil && s.Info().GetLastMessage() != nil })
+	st, err := codexTurnControl{d: d, s: s, b: b}.SubmitUserTurnWithMode(t.Context(), "and this", agent.SubmitSteer)
+	if st != DeliveryAccepted {
+		t.Fatalf("steered: %v, %v", st, err)
+	}
+	if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeBusy) {
+		t.Fatalf("stopped before its log had the steer: %v", err)
+	}
+}
+
+// A message that waits for the agent is not typed between the stop and the move:
+// the agent would be at that, and not told to carry on with what was cut off.
+func TestMessagesWaitForAMoveNow(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+	defer release()
+	peer := d.projectAgents.activate(s)
+	msg, err := d.projectAgents.messages.send("p", s.ID(), "look at this", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := func() bool {
+		inbox, _ := d.projectAgents.messages.pending(s.ID())
+		return len(inbox) == 1 && inbox[0].ID == msg.ID
+	}
+	if err := stopForMove(t, d, s); err != nil {
+		t.Fatal(err)
+	}
+	s.ReportStatus(protocol.AgentIdle, time.Now().UnixNano())
+	for end := time.Now().Add(deliverySettle + deliveryQuiet + 2*deliveryPoll); time.Now().Before(end); time.Sleep(deliveryPoll) {
+		if d.deliverPending(peer); !waiting() {
+			t.Fatal("typed before the move")
+		}
+	}
+	peer.delivery.mu.Lock()
+	peer.delivery.held = time.Now()
+	peer.delivery.mu.Unlock()
+	waitFor(t, "the message", func() bool { d.deliverPending(peer); return !waiting() })
 }

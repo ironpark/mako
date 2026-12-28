@@ -35,8 +35,9 @@ func (n *Node) DialAddrs() []string {
 // rather than leave the newer parts blank.
 const Revision = RevisionUnlogged
 
-// RevisionUnlogged adds SessionInfo.unlogged and Send.if_logged, to stop an
-// agent only once its log has what it was told.
+// RevisionUnlogged adds SessionInfo.unlogged and turn, and Send.if_logged and
+// turn, to stop an agent only on the turn meant, and once its log has what it
+// was told.
 const RevisionUnlogged = 108
 
 // RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
