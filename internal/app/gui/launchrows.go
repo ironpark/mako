@@ -310,6 +310,25 @@ func (m *model) moveLaunch(id string, g sessionGroup) bool {
 	return true
 }
 
+// launchReveal scrolls the list to a new session's row as it is opened.
+type launchReveal struct {
+	foot float64 // what covers the foot of the list
+	last string  // the new session last scrolled to
+}
+
+// row is w, the row of new session id, which is shown if on.
+func (v *launchReveal) row(w ggui.Widget, id string, on bool) ggui.Widget {
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		return ggui.MeasureWidget(w, c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.Paint(w, r)
+		if on && v.last != id {
+			v.last = id
+			dst.RequestReveal(ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+v.foot)))
+		}
+	})
+}
+
 // launchRow is a new session's tab as agentRow has an agent: what it is, the
 // shortcut that goes to it, and, in a detailed row, the folder picked. rowKey
 // is its identity in the list, and buttons how many hover buttons to keep room

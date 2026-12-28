@@ -492,7 +492,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
   list shows All; with the agents grouped, it is below the last group,
-  under a line, after the chats in no project. Grouped by
+  under a line, after the chats in no project. The list scrolls to one as it
+  opens. Grouped by
   project, a new session for the one project whose group has all the agents
   listed goes under them, in that group. It moves as they do: drag it
   among them, where the session started from it then stays, into a pane, or onto a project to start it

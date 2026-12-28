@@ -170,7 +170,7 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 			sessions := slotSessions("ant", "bee", "cat")
 			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
 			signal.Set(m.sessions.Sessions, sessions)
-			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 			p := newShortcutsProbe(t, m)
 			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
 			m.setScope(scopeKey{})
@@ -211,7 +211,7 @@ func TestDraggedAgentsLeaveNewSessionUnplaced(t *testing.T) {
 			sessions := slotSessions("ant", "bee", "cat")
 			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
 			signal.Set(m.sessions.Sessions, sessions)
-			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 			p = newShortcutsProbe(t, m)
 			m.selectSession(cat)
 			other, _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
@@ -302,7 +302,7 @@ func TestDraggedAgentsLeaveNewSessionInNoProjectUnplaced(t *testing.T) {
 func TestAgentMovedToProjectLeavesNewSessionUnplaced(t *testing.T) {
 	ant, bee, cat := idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("cat", "/w/b")
 	m, p, _, answers := moveRig(t, ant, bee, cat)
-	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/b"})
 	m.setScope(scopeKey{})
 	for range 3 {

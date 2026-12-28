@@ -2,9 +2,11 @@ package gui
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -152,6 +154,46 @@ func TestNewSessionIsListedBelowTheLastGroup(t *testing.T) {
 				t.Fatalf("it is drawn at %v, not below the last agent at %v", row.Y, last.Y)
 			}
 		})
+	}
+}
+
+// A new session opened below the end of a long list is scrolled to, once: the
+// user can scroll away from it.
+func TestNewSessionIsScrolledToAsItOpens(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	var sessions []*protocol.SessionInfo
+	for i := range 40 {
+		sessions = append(sessions, idleIn(fmt.Sprintf("agent%02d", i), pick(i%2 == 0, "/w/a", home)))
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+	p := newShortcutsProbe(t, m)
+	settle := func() {
+		for range 60 {
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+	}
+	settle()
+	scroll := m.chrome.agentScrolls[m.spacesNow().Space]
+	if scroll.Offset() != 0 || scroll.MaxOffset() < 200 {
+		t.Fatalf("at first scrolled by %v of %v", scroll.Offset(), scroll.MaxOffset())
+	}
+	for range 2 {
+		m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+		settle()
+		if got, end := scroll.Offset(), scroll.MaxOffset(); got < end-20 {
+			t.Fatalf("scrolled by %v of %v", got, end)
+		}
+		scroll.JumpTo(0)
+		settle()
+		signal.Update(m.sessions.Sessions, func(s []*protocol.SessionInfo) []*protocol.SessionInfo { return s[1:] })
+		settle()
+		if got := scroll.Offset(); got != 0 {
+			t.Fatalf("scrolled back to it, by %v", got)
+		}
 	}
 }
 

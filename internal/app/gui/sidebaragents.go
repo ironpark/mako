@@ -381,6 +381,7 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	reveal := &rowReveal{foot: 44}
+	opened := &launchReveal{foot: reveal.foot}
 	listed := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		known, folds := m.sessions.list(), read.Get(m.sessions.Folds)
@@ -400,7 +401,7 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 		return m.spaceLaunches(i, read.Get(st.view).Filter)
 	}).WithEqual(slices.Equal)
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, drags)
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, opened, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list. Keep the fade height
@@ -513,8 +514,9 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 
 // agentRows are the list's groups, each under a heading but the list's
 // one, with the new sessions' tabs launches under or among them. slotLabels
-// are the agent shortcuts' labels, and reveal scrolls to the row being renamed.
-func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
+// are the agent shortcuts' labels, reveal scrolls to the row being renamed, and
+// opened to that of a new session as it opens.
+func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, opened *launchReveal, drags agentDrags) ggui.Widget {
 	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
@@ -542,7 +544,7 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 		return row
 	}, func(id string, key agentRowKey) ggui.Widget {
 		return ggui.View(selected(id), func(on bool) ggui.Widget {
-			return launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession)
+			return opened.row(launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession), id, on)
 		})
 	})
 }
