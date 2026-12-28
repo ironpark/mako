@@ -52,6 +52,13 @@ func (m *Meta) LeaveWork() {
 	}
 }
 
+// workLeft reports whether what the agent of was told is not of the one of is:
+// its conversation moved, or it is another agent, whose conversation may not
+// be known yet.
+func workLeft(was, is *Record) bool {
+	return conversationMoved(was.Conv, is.Conv) || was.Def.Agent != "" && was.Def.Agent != is.Def.Agent
+}
+
 // conversationMoved reports whether a session with the conversation of was
 // has another in is. One known only since is the same.
 func conversationMoved(was, is Conversation) bool {
@@ -64,7 +71,7 @@ func conversationMoved(was, is Conversation) bool {
 func (tx *Tx) leaveWork() {
 	for id := range tx.touchedRecords {
 		base, next := tx.baseRecords[id], tx.nextRecords[id]
-		if base == nil || next == nil || tx.deletedRecords[id] || !conversationMoved(base.Conv, next.Conv) {
+		if base == nil || next == nil || tx.deletedRecords[id] || !workLeft(base, next) {
 			continue
 		}
 		was := next.Meta

@@ -70,6 +70,16 @@ func TestWorkStaysWithItsConversation(t *testing.T) {
 				return err
 			})
 		}, false},
+		"another agent, its conversation not known": {func(s *Store) error {
+			s.Update(func(records map[string]*Record) bool {
+				records["s"].Conv, records["s"].Def.Agent = Conversation{}, "a"
+				return true
+			})
+			return commit(s, func(tx *Tx, lease *Lease) error {
+				_, err := tx.CommitSwitch(lease, SwitchOpts{Def: Definition{Agent: "b"}})
+				return err
+			})
+		}, false},
 		"another agent": {func(s *Store) error {
 			return commit(s, func(tx *Tx, lease *Lease) error {
 				_, err := tx.CommitSwitch(lease, SwitchOpts{Def: Definition{Agent: "b"}})
