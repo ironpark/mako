@@ -13,7 +13,7 @@ import (
 // A message for an agent is typed into its terminal as a prompt once it
 // waits at its prompt; until then it stays in the inbox, which read_messages
 // reads too.
-const (
+var (
 	// deliverySettle is how long an agent must have been at its prompt: a
 	// spawned one is at it a moment before the task it was started with.
 	deliverySettle = time.Second
@@ -23,14 +23,15 @@ const (
 	// deliveryRetry is how long a delivered prompt may go without the
 	// agent's hooks saying anything before the next is typed all the same.
 	deliveryRetry = 30 * time.Second
-	// deliveryBatch bounds the messages typed as one prompt, past the first.
-	deliveryBatch = 64 << 10
 	// deliveryPoll is how often an agent with mail is looked at.
 	deliveryPoll = 500 * time.Millisecond
 	// deliveryMove is how long a session stopped to move takes at most to be on
 	// its way.
 	deliveryMove = 15 * time.Second
 )
+
+// deliveryBatch bounds the messages typed as one prompt, past the first.
+const deliveryBatch = 64 << 10
 
 // deliverAgentMessages delivers peer's mail to its agent: natively, where the
 // session is a bridge's (OMP RPC, ACP, Codex app-server), otherwise typed into

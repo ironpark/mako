@@ -1020,6 +1020,9 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		}
 		spec.Spawner = d.sessionSpawner(run, runDir)
 	}
+	if d.program != nil {
+		spec.Spawner = d.program
+	}
 
 	// Capture pre-rewrite resolved command BEFORE prepareCodexAppServerWithCore
 	// rewrites st.checked.Command to `codex --remote`.

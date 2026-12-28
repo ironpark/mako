@@ -32,13 +32,14 @@ const (
 	// toldSlack is how much earlier than word of a message its record in the
 	// log may be stamped.
 	toldSlack = 2 * time.Second
-	// toldSettle is how long an agent has to rest for a message its log lacks
-	// not to be coming any more.
-	toldSettle = 10 * time.Second
 	// toldKept is how much of a message tells it from another.
 	toldKept = 1000
 	toldMax  = 32
 )
+
+// ToldSettle is how long an agent has to rest for a message its log lacks not
+// to be coming any more. Only a test sets it.
+var ToldSettle = 10 * time.Second
 
 // clipTold is the part of text, folded, that is remembered of it.
 func clipTold(text string) string {
@@ -115,7 +116,7 @@ func (s *Session) ReportTold(text string, at time.Time) {
 // beganLocked is the index in given of what a turn begun about at began with, -1
 // for none.
 func (s *Session) beganLocked(at time.Time) int {
-	return slices.IndexFunc(s.given, func(t *given) bool { return !t.amid && at.Sub(t.at).Abs() < toldSettle })
+	return slices.IndexFunc(s.given, func(t *given) bool { return !t.amid && at.Sub(t.at).Abs() < ToldSettle })
 }
 
 func (s *Session) giveLocked(msg *given) {
@@ -219,5 +220,5 @@ func (s *Session) unloggedLocked() (lacks, lost bool) {
 		since = s.pub.at
 	}
 	resting := !protocol.AtWork(s.pub.status) && s.pub.status != protocol.AgentWaiting
-	return true, resting && time.Since(since) >= toldSettle
+	return true, resting && time.Since(since) >= ToldSettle
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -39,6 +38,7 @@ func newWorkAgent(t *testing.T) workAgent {
 	t.Helper()
 	d := newProjectMCPDaemon(t, slog.New(slog.DiscardHandler))
 	d.conversations.stopAndWait()
+	d.program = conversationAgent(t, nil)
 	sess := openProjectSession(t, d)
 	id := sess.ID()
 	if !d.storeSessions().HasRecord(id) {
@@ -61,6 +61,15 @@ func (a workAgent) try(in reportProgressArgs) error {
 func (a workAgent) report(in reportProgressArgs) {
 	a.t.Helper()
 	callProjectTool[reportProgressResult](a.t, a.client, toolReportProgress, in)
+}
+
+// crash has the agent's process killed.
+func (a workAgent) crash() {
+	a.t.Helper()
+	if _, err := a.sess.Write([]byte(keyQuit)); err != nil {
+		a.t.Fatal(err)
+	}
+	<-a.sess.Done()
 }
 
 func (a workAgent) turn() {
@@ -254,14 +263,7 @@ func TestStepsLeftOutliveTheSession(t *testing.T) {
 			}
 		},
 		"crashed": func(a workAgent) {
-			p, err := os.FindProcess(a.sess.PID())
-			if err == nil {
-				err = p.Kill()
-			}
-			if err != nil {
-				a.t.Fatal(err)
-			}
-			<-a.sess.Done()
+			a.crash()
 		},
 		"left by its daemon": func(workAgent) {},
 	} {
@@ -401,14 +403,7 @@ func TestATurnCutShortHoldsBack(t *testing.T) {
 			a.become("open")
 			a.sess.SetStatus(protocol.AgentWorking)
 			c.does(a)
-			p, err := os.FindProcess(a.sess.PID())
-			if err == nil {
-				err = p.Kill()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			<-a.sess.Done()
+			a.crash()
 			a.become("merged")
 			for who, d := range map[string]*Daemon{"the daemon": a.d, "a restarted one": a.restarted()} {
 				if s := a.infoBy(d); protocol.WorkSettled(s) != c.want {

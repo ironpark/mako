@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -27,7 +29,6 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 func cloneStringPtr(p *string) *string {
@@ -616,7 +617,7 @@ func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) er
 	return nil
 }
 
-const (
+var (
 	initialPromptPoll       = 100 * time.Millisecond
 	initialPromptIdleSettle = 400 * time.Millisecond
 	initialPromptPasteQuiet = 800 * time.Millisecond
