@@ -584,3 +584,14 @@ func TestPickingAProjectInASpaceWindowLeavesArchivedChats(t *testing.T) {
 		t.Errorf("shows %q", got)
 	}
 }
+
+// Of a project of several folders, picking it shows one with a chat that is
+// not archived.
+func TestPickingAProjectPassesOverAFolderOfArchivedChats(t *testing.T) {
+	m, _, _ := twoFolders(t)
+	m.toggleArchived("a")
+	m.setScope(scopeKey{Section: "p"})
+	if got := m.layout.peekActiveTab(); got != "b" {
+		t.Errorf("shows %q", got)
+	}
+}

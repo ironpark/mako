@@ -88,7 +88,9 @@ func (m *model) folderShown(space string, k scopeKey) scopeKey {
 		return k // not known yet to be of which
 	}
 	for _, r := range roots {
-		if slices.ContainsFunc(m.sessions.peekList(), func(s *protocol.SessionInfo) bool { return sessionScope(m.projectsNow(), s) == of(r) }) {
+		if slices.ContainsFunc(m.sessions.peekList(), func(s *protocol.SessionInfo) bool {
+			return !m.archived(s.GetId()) && sessionScope(set.Projects, s) == of(r)
+		}) {
 			return of(r)
 		}
 	}
