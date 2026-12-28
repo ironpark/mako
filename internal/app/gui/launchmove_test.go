@@ -193,6 +193,131 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 	}
 }
 
+// A row dragged leaves a new session the user has not moved in no agent's
+// place: not in the tabs, not in one list, nor for the session started from it.
+func TestDraggedAgentsLeaveNewSessionUnplaced(t *testing.T) {
+	const ant, bee, cat, dog = "ant000000", "bee000000", "cat000000", "dog000000"
+	for _, c := range []struct {
+		name, row string
+		agents    []string // in their order after row is dropped above ant
+		rows      func(other, id string) []string
+	}{
+		{"an agent", "bee", []string{bee, ant, cat}, func(other, id string) []string { return []string{bee, ant, cat, other, id} }},
+		{"another new session", "New session", []string{ant, bee, cat}, func(other, id string) []string { return []string{other, ant, bee, cat, id} }},
+	} {
+		setup := func(t *testing.T) (m *model, p *ggui.Probe, other, id string) {
+			useEnglish(t)
+			m = newShortcutsTestModel(t)
+			sessions := slotSessions("ant", "bee", "cat")
+			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
+			signal.Set(m.sessions.Sessions, sessions)
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			p = newShortcutsProbe(t, m)
+			m.selectSession(cat)
+			other, _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+			id, _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+			p.Frame()
+			dragRow(t, p, sidebarRowAt(t, p, c.row), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+			if got := signal.Peek(m.Prefs).AgentOrder; !slices.Equal(got, c.agents) {
+				t.Fatalf("the agents' order is %q, want %q", got, c.agents)
+			}
+			return m, p, other, id
+		}
+		t.Run(c.name+"/tabs", func(t *testing.T) {
+			m, _, _, id := setup(t)
+			if got := m.layout.peekTabs(); got[0] != cat || got[len(got)-1] != id {
+				t.Fatalf("the tabs are %q, want %q first and %q last", got, cat, id)
+			}
+		})
+		t.Run(c.name+"/one list", func(t *testing.T) {
+			m, p, other, id := setup(t)
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+			m.setScope(scopeKey{})
+			p.Frame()
+			if got, want := signal.Untrack(m.slotTabs), c.rows(other, id); !slices.Equal(got, want) {
+				t.Fatalf("the rows are %q, want %q", got, want)
+			}
+		})
+		t.Run(c.name+"/started", func(t *testing.T) {
+			m, _, _, id := setup(t)
+			s := slotSessions("dog")[0]
+			s.Project = "/w/b"
+			m.sessions.appendIfMissing(s)
+			m.noteAgents() // as a poll does, before the window hears of the start
+			m.showStarted(origin{tab: id}, s)
+			if got, want := signal.Peek(m.Prefs).AgentOrder, append(slices.Clone(c.agents), dog); !slices.Equal(got, want) {
+				t.Fatalf("the agents' order is %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// An agent dropped on another project moves there, and gives a new session the
+// user has not moved no place either.
+func TestAgentMovedToProjectLeavesNewSessionUnplaced(t *testing.T) {
+	ant, bee, cat := idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("cat", "/w/b")
+	m, p, _, answers := moveRig(t, ant, bee, cat)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/b"})
+	m.setScope(scopeKey{})
+	for range 3 {
+		p.Frame()
+	}
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat"))
+	answers <- nil
+	probeUntil(t, p, "the move", func() bool { s, _ := m.session("bee"); return s.GetProject() == "/w/b" })
+	m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+	m.setScope(scopeKey{})
+	p.Frame()
+	if got, want := signal.Untrack(m.slotTabs), []string{"bee", "ant", "cat", id}; !slices.Equal(got, want) {
+		t.Fatalf("the rows are %q, want %q", got, want)
+	}
+}
+
+// A new session the user did place keeps its place as an agent is dragged:
+// in its project's group, and in the one list while the groups show it in none.
+func TestDraggedAgentsLeaveNewSessionWhereItWasPlaced(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	for _, c := range []struct {
+		placedIn string // the grouping
+		grouped  func(id string) []string
+	}{
+		{agentGroupFolder, func(id string) []string { return []string{bee, ant, id, cat} }},
+		{agentGroupNone, func(id string) []string { return []string{id, bee, ant, cat} }},
+	} {
+		t.Run(c.placedIn, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			sessions := slotSessions("ant", "bee", "cat")
+			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
+			signal.Set(m.sessions.Sessions, sessions)
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, c.placedIn })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+			check := func(when string, want ...string) {
+				t.Helper()
+				m.setScope(scopeKey{})
+				p.Frame()
+				if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+					t.Fatalf("%s the rows are %q, want %q", when, got, want)
+				}
+			}
+			m.setScope(scopeKey{})
+			p.Frame()
+			dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -14)))
+			check("placed", ant, bee, id, cat)
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupFolder })
+			m.setScope(scopeKey{})
+			p.Frame()
+			dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "ant").Add(ggui.Pt(0, -14)))
+			check("with an agent dragged", c.grouped(id)...)
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+			check("in one list", bee, ant, id, cat)
+		})
+	}
+}
+
 // Dropped on a project with no agents, a new session is listed under that
 // project's heading, where the tree has it, as an agent moved there is. One
 // not dragged anywhere stays where it was.

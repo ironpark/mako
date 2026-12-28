@@ -557,6 +557,12 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	l = m.withLaunchGroups(l, launches)
 	var rows []ggui.Widget
 	grouped, ownAt := m.groupedRows(l, launches)
+	// The rows as a drag has them ordered: the new sessions in no group are
+	// where they are for want of one, which is no place the user gave them.
+	order := ids
+	if ownAt >= 0 {
+		order = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(grouped[ownAt], id) })
+	}
 	groups := l.groups
 	for i, groupIDs := range grouped {
 		var g agentGroup
@@ -637,12 +643,12 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 					signal.Set(m.launchOf(id).Placed, true)
 				}
 			}
-			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
+			m.arrangeAgents(mergeOrder(order, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
 			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
-				others := slices.DeleteFunc(slices.Clone(ids), func(o string) bool { return o == id })
+				others := slices.DeleteFunc(slices.Clone(order), func(o string) bool { return o == id })
 				to := 0
 				if at := min(drag.rowAt(foot), len(groupIDs)); at < len(groupIDs) {
 					to = slices.Index(others, groupIDs[at])
