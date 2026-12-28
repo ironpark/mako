@@ -238,6 +238,21 @@ func (m *Manager) Recheck() {
 	m.cfg.Changed()
 }
 
+// closeDenied stops the runtime that was up as the user refused the plugin,
+// also when it has been allowed again since: that starts it anew, as what the
+// refusal took from the runtime (its background handlers and what waited on it)
+// is not given back. It reports whether there was a refusal.
+func (p *plugin) closeDenied() bool {
+	if !p.denyClose.Swap(false) {
+		return false
+	}
+	p.clearBackground()
+	p.lastBgTick = time.Time{}
+	p.closeRuntime()
+	p.status(func() { p.running = false })
+	return true
+}
+
 // restand is a Recheck on the plugin's actor.
 func (p *plugin) restand() {
 	if p.enableReset.Swap(false) {
@@ -245,7 +260,7 @@ func (p *plugin) restand() {
 		p.failures, p.renderFailures = 0, 0
 		p.status(func() { p.failErr = "" })
 	}
-	deny := p.denyClose.Swap(false)
+	denied := p.closeDenied()
 	state, _ := p.state()
 	switch state {
 	case protocol.PluginBlocked:
@@ -274,13 +289,8 @@ func (p *plugin) restand() {
 		p.status(func() {})
 		return
 	}
-	if deny {
-		v := p.current()
-		if v == nil || len(v.man.Permissions) == 0 {
-			p.closeRuntime()
-			p.status(func() { p.running = false })
-			return
-		}
+	if v := p.current(); denied && (v == nil || len(v.man.Permissions) == 0) {
+		return // it asks for nothing, so its state does not tell it was refused
 	}
 	p.status(func() {})
 	p.showAll()

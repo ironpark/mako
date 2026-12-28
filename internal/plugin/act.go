@@ -36,7 +36,6 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 				}
 			}
 			e.Denied = nil
-			p.denyClose.Store(false)
 			seq = p.permSeq.Add(1)
 		})
 		if err != nil {
