@@ -251,25 +251,6 @@ func (m *model) listedRows(l agentList, launches []string) []string {
 	return slices.Concat(rows...)
 }
 
-// arrangeLaunches keeps launches, new sessions listed in none of the agents'
-// groups, in that order, beside rows, those listed in them. The places the
-// user gave some of them among the agents stay, for them to share; one with
-// none goes right before the next that has, else last.
-func (m *model) arrangeLaunches(rows, launches []string) {
-	saved := signal.Peek(m.sessions.RowOrder)
-	placed := slices.DeleteFunc(slices.Clone(launches), func(id string) bool { return !slices.Contains(saved, id) })
-	rows = mergeOrder(placeRows(rows, placed, saved), placed)
-	next := len(rows)
-	for _, id := range slices.Backward(launches) {
-		if slices.Contains(placed, id) {
-			next = slices.Index(rows, id)
-		} else {
-			rows = slices.Insert(rows, next, id)
-		}
-	}
-	m.arrangeAgents(rows)
-}
-
 // keepRowOrder keeps order, without the new sessions gone since, for as long
 // as it has one.
 func (m *model) keepRowOrder(order []string) {

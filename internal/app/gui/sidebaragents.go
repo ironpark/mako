@@ -651,12 +651,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 					signal.Set(m.launchOf(id).Placed, true)
 				}
 			}
-			moved = slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })
-			if own {
-				m.arrangeLaunches(order(groupIDs), moved)
-				return
-			}
-			m.arrangeAgents(mergeOrder(order(groupIDs), moved))
+			m.arrangeAgents(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
