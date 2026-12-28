@@ -18,7 +18,8 @@ var (
 )
 
 // PullRequestURL is the address of the GitHub pull request that address is
-// of, or of a page of, without what follows its number.
+// of, or of a page of, without what follows its number. It is in lower case,
+// as GitHub tells no names apart by theirs.
 func PullRequestURL(address string) (string, error) {
 	g, n, err := pullRequestOf(address)
 	if err != nil {
@@ -41,7 +42,7 @@ func pullRequestOf(address string) (*github, int64, error) {
 	if err != nil || n < 1 {
 		return nil, 0, bad
 	}
-	return &github{owner: parts[0], repo: parts[1]}, n, nil
+	return &github{owner: strings.ToLower(parts[0]), repo: strings.ToLower(parts[1])}, n, nil
 }
 
 // ErrNoPullRequest is a pull request that GitHub does not know, or does not
