@@ -3,7 +3,9 @@ package forge
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 )
@@ -46,11 +48,44 @@ func TestPullRequestURL(t *testing.T) {
 		}
 	}
 	for _, address := range []string{
+		"https://github.com/some-one_corp/a.b_c-1/pull/1", "https://github.com/" + strings.Repeat("o", 39) + "/" + strings.Repeat("r", 100) + "/pull/1",
+	} {
+		if got, err := PullRequestURL(address); err != nil || got != address {
+			t.Errorf("%q: %q, %v", address, got, err)
+		}
+	}
+	for _, address := range []string{
 		"", "344", "http://github.com/o/r/pull/1", "https://github.com.evil.dev/o/r/pull/1", "https://evil.dev/github.com/o/r/pull/1",
 		"https://github.com/o/r/issues/1", "https://github.com/o/r/pull/0", "https://github.com/o/r/pull/-1", "https://github.com/o/r/pull/x", "https://github.com/o/r/pull", "https://github.com//r/pull/1",
+		"https://github.com/o/%FF/pull/1", "https://github.com/a%3Fb/r/pull/1", "https://github.com/o/a%23b/pull/1", "https://github.com/o/r%0A/pull/1", "https://github.com/저/r/pull/1",
+		"https://github.com/o/../pull/1", "https://github.com/o/./pull/1", "https://github.com/o.o/r/pull/1",
+		"https://github.com/" + strings.Repeat("o", 40) + "/r/pull/1", "https://github.com/o/" + strings.Repeat("r", 101) + "/pull/1",
 	} {
 		if got, err := PullRequestURL(address); err == nil {
 			t.Errorf("%q was taken as %q", address, got)
 		}
 	}
+}
+
+// An address that is taken is kept, sent and read again as it is: it is text,
+// of a bounded length, and stands for itself.
+func FuzzPullRequestURL(f *testing.F) {
+	for _, address := range []string{
+		"https://github.com/ironpark/mako/pull/344/files?w=1#r1", "https://github.com/o/%FF/pull/1", "https://github.com/a%3Fb/r/pull/1",
+		"https://github.com/o/r%2Fpull/1", "https://github.com/o/../pull/1", "https://github.com/o/r/pull/+1", " https://GitHub.com/O/R/pull/007 ",
+	} {
+		f.Add(address)
+	}
+	f.Fuzz(func(t *testing.T, address string) {
+		url, err := PullRequestURL(address)
+		if err != nil {
+			return
+		}
+		if again, err := PullRequestURL(url); err != nil || again != url {
+			t.Errorf("%q was taken as %q, which is taken as %q, %v", address, url, again, err)
+		}
+		if !utf8.ValidString(url) || len(url) > 200 {
+			t.Errorf("%q was taken as %q", address, url)
+		}
+	})
 }

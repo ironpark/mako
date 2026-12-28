@@ -5,8 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+)
+
+// What GitHub allows in the names of owners and repositories. A company's
+// managed users have an underscore in theirs.
+var (
+	ownerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,39}$`)
+	repoName  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
 // PullRequestURL is the address of the GitHub pull request that address is
@@ -26,7 +34,7 @@ func pullRequestOf(address string) (*github, int64, error) {
 		return nil, 0, bad
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 4 || parts[0] == "" || parts[1] == "" || parts[2] != "pull" {
+	if len(parts) < 4 || parts[2] != "pull" || !ownerName.MatchString(parts[0]) || !repoName.MatchString(parts[1]) || parts[1] == "." || parts[1] == ".." {
 		return nil, 0, bad
 	}
 	n, err := strconv.ParseInt(parts[3], 10, 32)
