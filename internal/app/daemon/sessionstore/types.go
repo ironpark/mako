@@ -218,23 +218,12 @@ type Meta struct {
 	Rev       uint64 `json:"rev,omitempty"`
 	// FormerNames are the names the session had before Name, latest last.
 	FormerNames []string `json:"former_names,omitempty"`
-	// PullRequests and CanClose are what the agent told of its work.
+	// PullRequests and CanClose are what the agent told of its work (work.go).
 	PullRequests []PullRequest `json:"pull_requests,omitempty"`
 	CanClose     bool          `json:"can_close,omitempty"`
 	// StepsLeft is whether its last report was of a job not finished. It is
 	// kept only with pull requests: with none, CanClose tells.
 	StepsLeft bool `json:"steps_left,omitempty"`
-}
-
-// PullRequest is a pull request of a session's agent. ForgeState is what its
-// forge last said of it, "" before it was read, and nothing of the session's
-// own state.
-type PullRequest struct {
-	URL        string `json:"url"`
-	ForgeState string `json:"forge_state,omitempty"`
-	// Earlier is set once the agent began another job without naming it
-	// again: that it is merged says nothing of the job since.
-	Earlier bool `json:"earlier,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.

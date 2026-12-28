@@ -203,29 +203,30 @@ func TestSessionProcessHooksOrdering(t *testing.T) {
 
 // Each turn and each move to another conversation is told of as it begins,
 // with the session free to be read, and not what follows within a turn.
-func TestSessionTellsThatWorkBegan(t *testing.T) {
+func TestSessionTellsWhatItsAgentWorksOn(t *testing.T) {
 	s := &Session{headless: true, state: protocol.StateRunning}
-	began := 0
-	s.spec.OnWorkBegan = func() { s.Info(); began++ }
-	expect := func(what string, want int) {
+	var told []WorkEvent
+	s.spec.OnWork = func(ev WorkEvent) { s.Info(); told = append(told, ev) }
+	expect := func(what string, want ...WorkEvent) {
 		t.Helper()
-		if began != want {
-			t.Fatalf("%s: told %d times, want %d", what, began, want)
+		if !slices.Equal(told, want) {
+			t.Fatalf("%s: told %v, want %v", what, told, want)
 		}
+		told = nil
 	}
 	s.SetConversation("first", "")
-	expect("first conversation", 0)
+	expect("first conversation")
 	s.SetStatus(protocol.AgentWorking)
-	expect("a turn", 1)
+	expect("a turn", WorkBegan)
 	s.SetStatus(protocol.AgentWaiting)
 	s.SetStatus(protocol.AgentWorking)
 	s.SetStatus(protocol.AgentDone)
-	expect("the same turn", 1)
+	expect("the same turn")
 	s.SetStatus(protocol.AgentWorking)
 	s.SetStatus(protocol.AgentDone)
-	expect("another turn", 2)
+	expect("another turn", WorkBegan)
 	s.SetConversation("first", "")
-	expect("the same conversation", 2)
+	expect("the same conversation")
 	s.SetConversation("second", "")
-	expect("another conversation", 3)
+	expect("another conversation", WorkMoved)
 }

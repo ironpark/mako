@@ -62,6 +62,17 @@ func (a workAgent) turn() {
 	a.sess.SetStatus(protocol.AgentDone)
 }
 
+// bind moves the agent to conversation id, as its hooks or log tell.
+func (a workAgent) bind(id string) {
+	a.t.Helper()
+	if err := a.d.bindConversation(a.sess, id, ""); err != nil {
+		a.t.Fatal(err)
+	}
+	if got := a.info().GetConversationId(); got != id {
+		a.t.Fatalf("bound to %q, want %q", got, id)
+	}
+}
+
 // become has GitHub say state of each pull request.
 func (a workAgent) become(state string) {
 	a.t.Helper()
@@ -180,6 +191,34 @@ func TestSettledWorkIsOfTheLastJobOnly(t *testing.T) {
 			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
 			a.sess.SetConversation("second", "")
 		}, false},
+		"merged during another conversation that told nothing": {func(a workAgent) {
+			a.sess.SetConversation("first", "")
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.sess.SetConversation("second", "")
+			a.turn()
+			a.become("merged")
+		}, false},
+		"merged during another conversation, as the log tells": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.bind("second")
+			a.turn()
+			a.become("merged")
+		}, false},
+		"named again in another conversation": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.bind("second")
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("merged")
+		}, true},
+		"another conversation, done with the pull request too": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.bind("second")
+			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+			a.become("merged")
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newWorkAgent(t)
@@ -436,7 +475,7 @@ func TestAgentWorkIsTheSessionsChange(t *testing.T) {
 	}{
 		{"told", func() { a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}}) }},
 		{"read", func() { a.become("merged") }},
-		{"cleared", func() { a.d.agentWorkBegan(a.sess.ID()) }},
+		{"cleared", func() { a.d.agentWorkOn(a.sess.ID(), session.WorkBegan) }},
 	} {
 		feed, stop := a.d.changes.watch()
 		c.does()

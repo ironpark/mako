@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/forge"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -126,21 +127,19 @@ func pullRequestURLs(addresses []string) ([]string, error) {
 	return urls, nil
 }
 
-// agentWorkBegan drops what was settled of session id's work, as its agent
-// begins a turn or another conversation: it may never tell of what it does.
-func (d *Daemon) agentWorkBegan(id string) {
-	settled := func(pr sessionstore.PullRequest) bool { return protocol.PullRequestSettled(pr.ForgeState) }
-	stale := func(m sessionstore.Meta) bool { return m.CanClose || slices.ContainsFunc(m.PullRequests, settled) }
-	if rec, ok := d.storeSessions().Get(id); !ok || !stale(rec.Meta) {
+// agentWorkOn keeps of what was told of session id's work what still holds
+// after ev.
+func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
+	after := func(m *sessionstore.Meta) bool {
+		if ev == session.WorkMoved {
+			return m.LeaveWork()
+		}
+		return m.BeginWork()
+	}
+	if rec, ok := d.storeSessions().Get(id); !ok || !after(&rec.Meta) {
 		return
 	}
-	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
-		if !stale(*m) {
-			return false
-		}
-		m.PullRequests, m.CanClose = slices.DeleteFunc(slices.Clone(m.PullRequests), settled), false
-		return true
-	})
+	_, changed, err := d.storeSessions().CommitMeta(id, after)
 	if err != nil {
 		d.log.Warn("could not clear what was settled of an agent's work", "session", id, "err", err)
 	}

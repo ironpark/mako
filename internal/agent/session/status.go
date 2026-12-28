@@ -139,7 +139,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 			s.jobProgress = nil
 		}
 		if !p.inTurn && !s.progSuppressAttention { // not one a replay shows again
-			s.workBegan = true
+			s.workLocked(WorkBegan)
 		}
 		p.inTurn = true
 		if p.seen >= p.attention {

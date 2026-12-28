@@ -129,10 +129,8 @@ type Spec struct {
 	// The filter runs under the session lock and must not call back into it.
 	OnLifecycleEvent     func(LifecycleEvent)
 	LifecycleEventWanted func(LifecycleEventKind) bool
-	// OnWorkBegan, if set, runs outside the session lock as the agent begins a
-	// turn or moves to another conversation: what was told of finished work
-	// before says nothing of what comes.
-	OnWorkBegan func()
+	// OnWork, if set, is told outside the session lock of each WorkEvent.
+	OnWork func(WorkEvent)
 	// InitialResumeHint seeds the session's OSC 7577 parser/state when a
 	// restored or reattached session already has a persisted hint, so a
 	// subsequent clear sequence propagates cleanly.
@@ -300,7 +298,7 @@ type Session struct {
 	// the session's readers see; guarded by mu.
 	pub              published
 	pendingLifecycle []LifecycleEvent // captured under mu, dispatched by unlockLifecycle
-	workBegan        bool             // Spec.OnWorkBegan is due, as pendingLifecycle
+	pendingWork      []WorkEvent      // for Spec.OnWork, as pendingLifecycle
 	// reported is what the agent's status line, bridge, screen, or Configure
 	// last said of its live state (model, effort, permission mode, fast mode,
 	// window, cost, limits); guarded by mu.
@@ -891,6 +889,21 @@ func (s *Session) shown() []string {
 	return slices.Clone(s.spec.Command)
 }
 
+// WorkEvent is a change of what the agent works on: what was told of finished
+// work before says nothing of what comes.
+type WorkEvent int
+
+const (
+	WorkBegan WorkEvent = iota // a turn began
+	WorkMoved                  // to another conversation
+)
+
+func (s *Session) workLocked(ev WorkEvent) {
+	if s.spec.OnWork != nil {
+		s.pendingWork = append(s.pendingWork, ev)
+	}
+}
+
 func (s *Session) lifecycleWantedLocked(kind LifecycleEventKind) bool {
 	return s.spec.OnLifecycleEvent != nil && (s.spec.LifecycleEventWanted == nil || s.spec.LifecycleEventWanted(kind))
 }
@@ -898,16 +911,16 @@ func (s *Session) lifecycleWantedLocked(kind LifecycleEventKind) bool {
 // A terminal read may contain several status reports. Publish their snapshots
 // in order after releasing the session lock, then the turn or approval report.
 func (s *Session) unlockLifecycle(event *LifecycleEvent) {
-	events, workBegan := s.pendingLifecycle, s.workBegan && s.spec.OnWorkBegan != nil
-	s.pendingLifecycle, s.workBegan = nil, false
+	events, work := s.pendingLifecycle, s.pendingWork
+	s.pendingLifecycle, s.pendingWork = nil, nil
 	if event != nil && event.Kind != "" && s.lifecycleWantedLocked(event.Kind) {
 		event.Session = s.infoLocked()
 		events = append(events, *event)
 	}
 	onEvent := s.spec.OnLifecycleEvent
 	s.mu.Unlock()
-	if workBegan {
-		s.spec.OnWorkBegan()
+	for _, ev := range work {
+		s.spec.OnWork(ev)
 	}
 	for _, ev := range events {
 		onEvent(ev)

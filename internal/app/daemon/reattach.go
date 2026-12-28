@@ -404,7 +404,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		SSHAgentSock:         pty.meta.SSHAgentSock,
 		SSHAgentFallback:     pty.meta.SSHAgentFallback,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
-		OnWorkBegan:          func() { d.agentWorkBegan(id) },
+		OnWork:               func(ev session.WorkEvent) { d.agentWorkOn(id, ev) },
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(activeRun, h) },
 		InitialResumeHint:    initialHint,
@@ -1069,7 +1069,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		OnChange:             d.pokeStatus,
 		OnReportedChanged:    func(controlsChanged bool) { d.onSessionReportedChanged(id, controlsChanged) },
 		LifecycleEventWanted: d.pluginLifecycleWanted,
-		OnWorkBegan:          func() { d.agentWorkBegan(id) },
+		OnWork:               func(ev session.WorkEvent) { d.agentWorkOn(id, ev) },
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
 		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },
 	})
