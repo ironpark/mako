@@ -610,36 +610,22 @@ func TestAgentWorkIsTheSessionsChange(t *testing.T) {
 	}
 }
 
-// A report of too many is refused before the store is held for it.
-func TestTooManyPullRequestsDoNotHoldTheStore(t *testing.T) {
+// The addresses of a report of too many go no further than the limit.
+func TestTooManyPullRequestsAreRefused(t *testing.T) {
 	a := newWorkAgent(t)
 	many := make([]string, 2000)
 	for i := range many {
 		many[i] = fmt.Sprintf("https://github.com/o/r/pull/%d", i+1)
 	}
-	same := slices.Repeat([]string{testPR}, maxAgentPullRequest+1)
-	refused := make(chan error, 2)
-	if err := a.d.storeSessions().Commit(func(*sessionstore.Tx) error {
-		go func() {
-			refused <- a.d.noteAgentWork(a.sess.ID(), "", reportProgressArgs{Done: 1, Total: 1, PullRequests: many})
-			refused <- a.d.noteAgentWork(a.sess.ID(), "", reportProgressArgs{Done: 1, Total: 1, DropPullRequests: many})
-		}()
-		for range cap(refused) {
-			select {
-			case err := <-refused:
-				if err == nil {
-					t.Error("too many were taken")
-				}
-			case <-time.After(5 * time.Second):
-				t.Error("waits for the store")
-				return nil
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if urls, err := pullRequestURLs(many); err == nil || urls != nil {
+		t.Errorf("%d are taken, %v", len(urls), err)
 	}
-	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: same})
+	for _, in := range []reportProgressArgs{{Done: 1, Total: 1, PullRequests: many}, {Done: 1, Total: 1, DropPullRequests: many}} {
+		if a.try(in) == nil {
+			t.Error("too many were taken")
+		}
+	}
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: slices.Repeat([]string{testPR}, maxAgentPullRequest+1)})
 	if prs := a.info().GetAgentWork().GetPullRequests(); len(prs) != 1 {
 		t.Errorf("one named many times: %v", prs)
 	}
@@ -661,6 +647,42 @@ func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 				t.Errorf("progress %v", p)
 			}
 		})
+	}
+}
+
+// A pull request that mako cannot follow may be open, so its session is not
+// one that can be deleted, for the others or as said before, until the agent
+// reports again.
+func TestAReportThatIsRefusedHoldsBack(t *testing.T) {
+	many := make([]string, maxAgentPullRequest+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("https://github.com/o/r/pull/%d", i+2)
+	}
+	for name, prs := range map[string][]string{"another forge": {"https://gitlab.com/o/r/-/merge_requests/1"}, "too many": many, "too many with the one before": many[1:]} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			if a.try(reportProgressArgs{Done: 2, Total: 2, PullRequests: prs}) == nil {
+				t.Fatal("taken")
+			}
+			a.become("merged")
+			if protocol.WorkSettled(a.info()) {
+				t.Errorf("can be deleted: %v", a.info().GetAgentWork())
+			}
+			a.report(reportProgressArgs{Done: 2, Total: 2, PullRequests: []string{testPR}})
+			a.become("merged")
+			if !protocol.WorkSettled(a.info()) {
+				t.Errorf("still held back: %v", a.info().GetAgentWork())
+			}
+		})
+	}
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 2, Total: 2, CanClose: true})
+	if a.try(reportProgressArgs{Done: 2, Total: 2, PullRequests: many}) == nil {
+		t.Fatal("taken")
+	}
+	if protocol.WorkSettled(a.info()) {
+		t.Errorf("as said before: can be deleted: %v", a.info().GetAgentWork())
 	}
 }
 
@@ -742,5 +764,5 @@ func TestAnAgentsPullRequestsAreFollowed(t *testing.T) {
 			t.Errorf("%+v was taken", bad)
 		}
 	}
-	expect("after refused reports", true)
+	expect("after refused reports", false)
 }

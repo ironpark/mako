@@ -44,19 +44,16 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 // only the settled pull requests it names. A report of nothing done begins
 // another job, to which those still open belong only once named again. One of
 // a conversation that the session is no longer at tells only what is open.
+// Of one that names what mako cannot follow, only that something is left is
+// kept, until the agent reports again.
 func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) error {
-	told, err := pullRequestURLs(in.PullRequests)
-	if err != nil {
-		return err
-	}
+	told, refused := pullRequestURLs(in.PullRequests)
 	dropped, err := pullRequestURLs(in.DropPullRequests)
-	if err != nil {
-		return err
-	}
+	refused = cmp.Or(refused, err)
 	if len(told) == 0 && !in.CanClose && !d.storeSessions().HasRecord(id) {
-		return nil
+		return refused
 	}
-	var changed, tooMany, unread bool // unread is whether one is to be read at once
+	var changed, unread bool // unread is whether one is to be read at once
 	err = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		var left bool
 		if rec, ok := tx.Record(id); ok {
@@ -65,10 +62,18 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 		var err error
 		_, changed, err = tx.UpdateMeta(id, func(m *sessionstore.Meta) bool {
 			var next sessionstore.Meta
-			if next, unread = toldWork(*m, told, dropped, in); left {
+			next, unread = toldWork(*m, told, dropped, in)
+			if refused == nil && len(next.PullRequests) > maxAgentPullRequest {
+				refused = errTooManyPullRequests
+			}
+			if refused != nil {
+				next, unread = *m, false
+				next.CanClose, next.StepsLeft = false, len(m.PullRequests) > 0
+			}
+			if left {
 				next.LeaveWork()
 			}
-			if tooMany = len(next.PullRequests) > maxAgentPullRequest; tooMany || next.SameWork(*m) {
+			if next.SameWork(*m) {
 				return false
 			}
 			*m = next
@@ -76,22 +81,16 @@ func (d *Daemon) noteAgentWork(id, conversation string, in reportProgressArgs) e
 		})
 		return err
 	})
-	switch {
-	case err != nil:
-		return err
-	case tooMany:
-		return errTooManyPullRequests
-	case !changed:
-		return nil
+	if changed {
+		d.changes.fire(false, true)
 	}
-	d.changes.fire(false, true)
-	if unread {
+	if changed && unread {
 		select {
 		case d.pullRequestsTold <- struct{}{}:
 		default:
 		}
 	}
-	return nil
+	return cmp.Or(refused, err)
 }
 
 // toldWork is what m has of the agent's work after a report that names the
