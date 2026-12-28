@@ -182,21 +182,51 @@ func (g *github) graphql(ctx context.Context, query string, vars map[string]any,
 	}
 	var reply struct {
 		Data   json.RawMessage `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
+		Errors []graphqlError  `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &reply); err != nil {
 		return fmt.Errorf("cannot read what GitHub answered: %w", err)
 	}
 	if len(reply.Errors) > 0 {
-		msgs := make([]string, len(reply.Errors))
-		for i, e := range reply.Errors {
-			msgs[i] = e.Message
-		}
-		return errors.New(strings.Join(msgs, "; "))
+		return graphqlErrors(reply.Errors)
 	}
 	return json.Unmarshal(reply.Data, v)
+}
+
+// graphqlErrors is what GitHub said of a query it took but could not answer.
+type graphqlErrors []graphqlError
+
+type graphqlError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	// Path is the field of the query it is about: names, and the indexes of
+	// lists.
+	Path []any `json:"path"`
+}
+
+func (e graphqlErrors) Error() string {
+	msgs := make([]string, len(e))
+	for i, one := range e {
+		msgs[i] = one.Message
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// only reports whether each of e is a kind about the field at path.
+func (e graphqlErrors) only(kind string, path ...any) bool {
+	return !slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type != kind || !slices.Equal(one.Path, path) })
+}
+
+// about reports whether each of e is about field of the query, or that the login
+// may not see something, rather than of GitHub itself.
+func (e graphqlErrors) about(field string) bool {
+	return !slices.ContainsFunc(e, func(one graphqlError) bool {
+		return one.Type != "NOT_FOUND" && one.Type != "FORBIDDEN" && (len(one.Path) == 0 || one.Path[0] != field)
+	})
+}
+
+func (e graphqlErrors) has(kind string) bool {
+	return slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type == kind })
 }
 
 // githubCall makes a request of GitHub's API with the node's login, its
@@ -254,6 +284,10 @@ func githubResponseWith(ctx context.Context, client *http.Client, method, u, acc
 	return out, resp.Header, nil
 }
 
+// ErrTooSlow is a request that GitHub itself gave up on, which says nothing of
+// any other.
+var ErrTooSlow = errors.New("the request took GitHub too long")
+
 // githubError is what GitHub said of a request it refused.
 func githubError(resp *http.Response, out []byte) error {
 	var e struct {
@@ -278,8 +312,11 @@ func githubError(resp *http.Response, out []byte) error {
 	if len(more) > 0 {
 		msg += ": " + strings.Join(more, "; ")
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
 		return fmt.Errorf("GitHub refused this node's login (%s): %w", msg, errNoLogin)
+	case http.StatusBadGateway, http.StatusGatewayTimeout:
+		return fmt.Errorf("GitHub answered %s: %s: %w", resp.Status, msg, ErrTooSlow)
 	}
 	return fmt.Errorf("GitHub answered %s: %s", resp.Status, msg)
 }

@@ -72,6 +72,9 @@ func (s *Session) SetConversation(id, path string) {
 			s.jobProgress = nil
 			changed = true
 		}
+		if prev != "" {
+			s.workLocked(WorkMoved)
+		}
 		if changed && s.state != protocol.StateExited {
 			s.changedLocked()
 		}

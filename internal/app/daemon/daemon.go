@@ -35,6 +35,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/customactions"
 	"github.com/ironpark/mako/internal/dev/codesearch"
+	"github.com/ironpark/mako/internal/dev/forge"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
@@ -64,6 +65,9 @@ type Daemon struct {
 	dir     string // the configuration directory; Run sets config.Dir() when empty
 	// attachments are the branches files are attached on.
 	attachments attachmentStore
+	// pullRequestsTold wakes watchPullRequests as an agent tells of one.
+	pullRequestsTold chan struct{}
+	unkept           unkeptWork // what became of agents' work and is not saved yet
 
 	loggedCommands loggedCommands // the commands agents' logs name
 	live           liveHub        // the replies streaming, by session
@@ -319,6 +323,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		mdnsAdvRefresh:    make(chan struct{}, 1),
 		mdnsBrowseRefresh: make(chan struct{}, 1),
 		tailscaleRefresh:  make(chan struct{}, 1),
+		pullRequestsTold:  make(chan struct{}, 1),
 		staticWake:        make(chan struct{}),
 
 		hookBinary: hookProgram,
@@ -671,6 +676,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.runRoutines(ctx) })
 	wg.Go(func() { d.autoRestoreSessions(ctx) })
 	wg.Go(func() { d.expireAttachments(ctx) })
+	wg.Go(func() { d.watchPullRequests(ctx, forge.PullRequestState) })
 	var ahpWG sync.WaitGroup
 	if cfg.AHP.Listen != "" {
 		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })

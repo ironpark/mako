@@ -823,6 +823,31 @@ public interface SessionInfoOrBuilder extends
 
   /**
    * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return Whether the agentWork field is set.
+   */
+  boolean hasAgentWork();
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset until its agent told of any, and with nothing
+   * in it when it has since not said that all is done. Kept with the saved
+   * session (revision 109).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return The agentWork.
+   */
+  dev.ironpark.mako.v2.AgentWork getAgentWork();
+
+  /**
+   * <pre>
    * unlogged says that the agent was told something its log does not have
    * yet, and which it would lose, stopped now (revision 108).
    * </pre>

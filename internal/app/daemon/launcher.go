@@ -1061,6 +1061,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(run, h) }
 	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
+	spec.OnWork = func(ev session.WorkEvent) { d.agentWorkOn(id, ev) }
 	var bindUsage func(*session.Session)
 	var teardownUsage func()
 	spec.UsageAccount, spec.OnUsageReport, bindUsage, teardownUsage = d.sessionUsageForLaunch(req.GetAgent(), spec.Env, st.checked.Sandbox(), origCmd, codexBridge)
@@ -1302,6 +1303,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		OnChange:             d.pokeStatus,
 		OnReportedChanged:    func(controlsChanged bool) { d.onSessionReportedChanged(id, controlsChanged) },
 		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnWork:               func(ev session.WorkEvent) { d.agentWorkOn(id, ev) },
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		Caps:                 acp.Caps,
 		OnProcessDown: func() {
@@ -1615,6 +1617,7 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		WorkDir:              resumeWorkDir,
 		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(run, h) },
 		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnWork:               func(ev session.WorkEvent) { d.agentWorkOn(id, ev) },
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		InitialResumeHint:    appliedHint.Clone(),
 		Restored:             appliedHint != nil,
@@ -1834,6 +1837,7 @@ func (l *sshDirectLauncher) spawn(_ context.Context, st *startState, run *sessio
 		Remote:               true,
 		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnWork:               func(ev session.WorkEvent) { d.agentWorkOn(st.id, ev) },
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 	}
 	d.bindProcessHooks(&spec, run)

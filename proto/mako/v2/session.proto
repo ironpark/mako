@@ -216,6 +216,11 @@ message SessionInfo {
   // current job; unset when it told of none, or once the session has ended
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
+  // agent_work is what became of the agent's work, which tells whether the
+  // session can be deleted; unset until its agent told of any, and with nothing
+  // in it when it has since not said that all is done. Kept with the saved
+  // session (revision 109).
+  AgentWork agent_work = 53;
   // unlogged says that the agent was told something its log does not have
   // yet, and which it would lose, stopped now (revision 108).
   bool unlogged = 55;
@@ -223,6 +228,29 @@ message SessionInfo {
   // its own is on none, though the status says that its subagents still work
   // (revision 108).
   uint64 turn = 56;
+}
+
+// AgentWork is what became of an agent's work (revision 109).
+message AgentWork {
+  // pull_requests are those the agent said it opened or took over.
+  repeated AgentPullRequest pull_requests = 1;
+  // can_close says that the agent has nothing left that is unsaved or waits
+  // for the user.
+  bool can_close = 2;
+  // unfinished says that the agent's last report had steps left or was not
+  // taken, or, with pull requests, that a turn since has not ended, as one cut
+  // short by a crash.
+  // Unlike job_progress it is kept once the session has ended.
+  bool unfinished = 3;
+}
+
+// AgentPullRequest is a pull request of an agent's work (revision 109).
+message AgentPullRequest {
+  // url is the pull request's address.
+  string url = 1;
+  // state is what its forge last said, open, merged or closed, "" before it
+  // was read.
+  string state = 2;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).

@@ -130,6 +130,9 @@ type Spec struct {
 	// The filter runs under the session lock and must not call back into it.
 	OnLifecycleEvent     func(LifecycleEvent)
 	LifecycleEventWanted func(LifecycleEventKind) bool
+	// OnWork, if set, is told outside the session lock of each WorkEvent, in
+	// the order they came, that of ReportJobProgress included.
+	OnWork func(WorkEvent)
 	// InitialResumeHint seeds the session's OSC 7577 parser/state when a
 	// restored or reattached session already has a persisted hint, so a
 	// subsequent clear sequence propagates cleanly.
@@ -302,6 +305,11 @@ type Session struct {
 	// the session's readers see; guarded by mu.
 	pub              published
 	pendingLifecycle []LifecycleEvent // captured under mu, dispatched by unlockLifecycle
+	// workMu is held, without mu, to run what is due of the agent's work, so
+	// that it is run in the order it came; pendingWork is guarded by mu.
+	workMu      sync.Mutex
+	pendingWork []func()
+	workBegun   bool // WorkBegan was told, and WorkEnded not since; guarded by mu
 	// reported is what the agent's status line, bridge, screen, or Configure
 	// last said of its live state (model, effort, permission mode, fast mode,
 	// window, cost, limits); guarded by mu.
@@ -823,11 +831,20 @@ const maxJobLeft = 7 * 24 * time.Hour
 // steps, as of at, and notifies listeners. left is how long the agent expects
 // the rest to take, 0 when it does not say: then its pace so far tells. A
 // report of nothing done begins a job, as a new request does.
-func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at time.Time) {
+//
+// keep, if not nil, keeps the rest of the report. It runs before this returns,
+// outside the session lock and in order with Spec.OnWork, and is given the
+// conversation the session was at as it took the report.
+func (s *Session) ReportJobProgress(done, total uint32, left time.Duration, at time.Time, keep func(conversation string)) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.reportJobProgressLocked(done, total, left, at)
 	s.jobOfProgram = false
+	if keep != nil {
+		conversation := s.conversationID
+		s.pendingWork = append(s.pendingWork, func() { keep(conversation) })
+	}
+	s.mu.Unlock()
+	s.runWork()
 }
 
 func (s *Session) reportJobProgressLocked(done, total uint32, left time.Duration, at time.Time) {
@@ -895,6 +912,37 @@ func (s *Session) shown() []string {
 	return slices.Clone(s.spec.Command)
 }
 
+// WorkEvent is a change of what the agent works on: what was told of finished
+// work before says nothing of what comes.
+type WorkEvent int
+
+const (
+	WorkBegan WorkEvent = iota // a turn began
+	WorkEnded                  // a turn came to its end, rather than was cut short
+	WorkMoved                  // to another conversation
+)
+
+func (s *Session) workLocked(ev WorkEvent) {
+	s.workBegun = ev == WorkBegan
+	if s.spec.OnWork != nil {
+		s.pendingWork = append(s.pendingWork, func() { s.spec.OnWork(ev) })
+	}
+}
+
+// runWork runs what is due of the agent's work. Once it returns, all that was
+// due before has run, whoever ran it.
+func (s *Session) runWork() {
+	s.workMu.Lock()
+	defer s.workMu.Unlock()
+	s.mu.Lock()
+	due := s.pendingWork
+	s.pendingWork = nil
+	s.mu.Unlock()
+	for _, run := range due {
+		run()
+	}
+}
+
 func (s *Session) lifecycleWantedLocked(kind LifecycleEventKind) bool {
 	return s.spec.OnLifecycleEvent != nil && (s.spec.LifecycleEventWanted == nil || s.spec.LifecycleEventWanted(kind))
 }
@@ -902,7 +950,7 @@ func (s *Session) lifecycleWantedLocked(kind LifecycleEventKind) bool {
 // A terminal read may contain several status reports. Publish their snapshots
 // in order after releasing the session lock, then the turn or approval report.
 func (s *Session) unlockLifecycle(event *LifecycleEvent) {
-	events := s.pendingLifecycle
+	events, workDue := s.pendingLifecycle, len(s.pendingWork) > 0
 	s.pendingLifecycle = nil
 	if event != nil && event.Kind != "" && s.lifecycleWantedLocked(event.Kind) {
 		event.Session = s.infoLocked()
@@ -910,6 +958,9 @@ func (s *Session) unlockLifecycle(event *LifecycleEvent) {
 	}
 	onEvent := s.spec.OnLifecycleEvent
 	s.mu.Unlock()
+	if workDue {
+		s.runWork()
+	}
 	for _, ev := range events {
 		onEvent(ev)
 	}
@@ -1121,6 +1172,11 @@ func (s *Session) reportStatusLocked(status protocol.AgentStatus, seq int64) boo
 	// evidence, but keep one completion timestamp for attention and alerts.
 	if s.status != status || status != protocol.AgentDone {
 		s.statusAt = time.Now()
+	}
+	// Work that a turn left running shows as that turn at work still, though
+	// the agent is at another now.
+	if protocol.AtWork(status) && s.pub.inTurn && (s.status == protocol.AgentDone || s.status == protocol.AgentIdle) {
+		s.workLocked(WorkBegan)
 	}
 	s.status = status
 	s.statusSeq = seq

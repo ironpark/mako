@@ -80,6 +80,7 @@ func (r *Record) Clone() *Record {
 	cp.Def = r.Def.Clone()
 	cp.Meta = r.Meta
 	cp.Meta.FormerNames = slices.Clone(r.Meta.FormerNames)
+	cp.Meta.PullRequests = slices.Clone(r.Meta.PullRequests)
 	cp.Place = r.Place.Clone()
 	cp.Conv = r.Conv.Clone()
 	cp.Provider = r.Provider.Clone()
@@ -217,6 +218,19 @@ type Meta struct {
 	Rev       uint64 `json:"rev,omitempty"`
 	// FormerNames are the names the session had before Name, latest last.
 	FormerNames []string `json:"former_names,omitempty"`
+	// PullRequests and CanClose are what the agent told of its work (work.go).
+	PullRequests []PullRequest `json:"pull_requests,omitempty"`
+	CanClose     bool          `json:"can_close,omitempty"`
+	// StepsLeft is whether its last report was of a job not finished, or was
+	// not taken.
+	StepsLeft bool `json:"steps_left,omitempty"`
+	// InTurn is whether a turn began that neither ended nor told of its work,
+	// as one cut short by a crash. It is kept only with pull requests: with
+	// none, CanClose tells.
+	InTurn bool `json:"in_turn,omitempty"`
+	// Told counts the reports that named pull requests, and the first one of
+	// any: 0 is an agent that never told of its work. It only ever grows.
+	Told int `json:"told,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.
@@ -224,7 +238,7 @@ const maxFormerNames = 16
 
 // IsZero reports whether m says nothing of its session.
 func (m Meta) IsZero() bool {
-	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0
+	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose && !m.StepsLeft && !m.InTurn && m.Told == 0
 }
 
 // noteRename keeps prev among m's former names when m has another name now.

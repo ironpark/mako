@@ -158,24 +158,57 @@ func midway(s *protocol.SessionInfo) bool {
 			slices.ContainsFunc(s.GetTasks(), (*protocol.BackgroundTask).GetRunning))
 }
 
-// hasChildren reports whether s started sessions that are still listed, on
-// its node or another (including direct-SSH children spawned from the local
-// daemon with an implicit parent node). They are closed with it, for good.
+// hasChildren reports whether s started sessions that are still listed. They
+// are closed with it, for good.
 func (m *model) hasChildren(s *protocol.SessionInfo) bool {
-	self := m.sessions.selfID()
-	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
-		if o.GetParentSessionId() != s.GetId() {
-			return false
+	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool { return m.startedBy(o, s) })
+}
+
+// startedBy reports whether s started o, on its node or another (including
+// direct-SSH children spawned from the local daemon with an implicit parent
+// node).
+func (m *model) startedBy(o, s *protocol.SessionInfo) bool {
+	if o.GetParentSessionId() == "" || o.GetParentSessionId() != s.GetId() {
+		return false
+	}
+	parentNode := o.GetParentNodeId()
+	if parentNode == "" {
+		parentNode = o.GetNodeId()
+		if self := m.sessions.selfID(); directSSH(o) && self != "" {
+			parentNode = self
 		}
-		parentNode := o.GetParentNodeId()
-		if parentNode == "" {
-			parentNode = o.GetNodeId()
-			if directSSH(o) && self != "" {
-				parentNode = self
+	}
+	return parentNode == s.GetNodeId()
+}
+
+// canGo reports whether s can be deleted as nothing is left of its work, nor
+// of that of the agents that go with it, started being the sessions by the ID
+// of the one that started them. Of those below, one that never told of its
+// work may go too.
+func (m *model) canGo(s *protocol.SessionInfo, started map[string][]*protocol.SessionInfo) bool {
+	return mayGo(s, protocol.WorkDone) && !slices.ContainsFunc(m.goWith(s, started), func(o *protocol.SessionInfo) bool {
+		return !mayGo(o, protocol.WorkDone, protocol.WorkUntold)
+	})
+}
+
+// mayGo reports whether s, for itself, may be deleted for one of the reasons
+// why: never while it is at work, or left a command running, or failed.
+func mayGo(s *protocol.SessionInfo, why ...protocol.WorkReason) bool {
+	return !failed(s) && !midway(s) && slices.Contains(why, protocol.WorkOf(s))
+}
+
+// goWith are the sessions deleted with s: the agents it started, and those
+// they started in turn.
+func (m *model) goWith(s *protocol.SessionInfo, started map[string][]*protocol.SessionInfo) []*protocol.SessionInfo {
+	all := []*protocol.SessionInfo{s}
+	for i := 0; i < len(all); i++ {
+		for _, o := range started[all[i].GetId()] {
+			if m.startedBy(o, all[i]) && !slices.Contains(all, o) {
+				all = append(all, o)
 			}
 		}
-		return parentNode == s.GetNodeId()
-	})
+	}
+	return all[1:]
 }
 
 // deleteNow deletes chat id, and says so in the window owner once it is gone.

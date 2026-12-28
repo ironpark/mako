@@ -158,6 +158,9 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		if j := s.jobProgress; !p.inTurn && j != nil && j.GetDone() >= j.GetTotal() {
 			s.jobProgress = nil
 		}
+		if !p.inTurn && !s.progSuppressAttention { // not one a replay shows again
+			s.workLocked(WorkBegan)
+		}
 		p.inTurn = true
 		if p.seen >= p.attention {
 			s.notice = nil
@@ -165,6 +168,12 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	case status != protocol.AgentWaiting && p.inTurn:
 		p.turns++
 		p.inTurn = false
+	}
+	// Idle is also what is left of a turn that was canceled, or of the
+	// conversation, except where only the screen or the program tells: there
+	// it ends the turn they told of, not one cut short before.
+	if !s.progSuppressAttention && status != prev && (status == protocol.AgentDone || status == protocol.AgentIdle && s.status == "" && s.workBegun) {
+		s.workLocked(WorkEnded)
 	}
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
 	progAttention := !s.progSuppressAttention && !s.hasAgentDriverLocked() && s.isProgramAttentionChangeLocked(progStatus, prevProg, now)

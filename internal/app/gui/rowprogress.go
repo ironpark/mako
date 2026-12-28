@@ -19,8 +19,9 @@ import (
 // An agent's row fills with green, from its left edge, as the agent tells
 // how much of its job is done (the MCP tool report_progress), unless the user
 // turned that off, or in the colour they picked, in Settings ▸ Appearance.
-// Once the job is finished the fill is a little stronger, or in a colour of
-// its own.
+// Once the job is finished the fill is a little stronger, and stronger again
+// once its work is merged and the session can go, each in a colour of its own
+// if the user picked one.
 
 const (
 	// fullRowFor is how long the row of a finished job stays full when its
@@ -36,7 +37,9 @@ const (
 	rowFillOpacity = 0.16
 	// A finished job's row stands out a little more than one under way.
 	rowDoneOpacity = 0.26
-	rowFillEdge    = 36
+	// One that can be deleted stands out the most, and is still a tint.
+	rowMergedOpacity = 0.36
+	rowFillEdge      = 36
 
 	// rowCreep is how much of the rest the fill may cover before the agent
 	// tells of more, and rowCreepEvery how often it steps further.
@@ -46,7 +49,7 @@ const (
 
 var (
 	rowFillSlot    = ggui.NewSlot[*ggui.Motion]("agent row progress")
-	rowDoneSlot    = ggui.NewSlot[*ggui.Motion]("agent row done")
+	rowStageSlot   = ggui.NewSlot[*ggui.Motion]("agent row stage")
 	rowCreepSlot   = ggui.NewSlot[time.Time]("agent row creep")
 	rowFillPainted func(id string, share float64) // test hook, nil in production
 )
@@ -186,7 +189,7 @@ func jobLeftText(m *model, id string) ggui.Widget {
 // not, and whether or not it told of its last step.
 func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) ggui.Widget {
 	p := signal.Get(ggui.Map(m.Prefs, func(p prefs) rowFillPrefs {
-		return rowFillPrefs{p.AgentProgress, p.AgentProgressColor, p.AgentDoneColor}
+		return rowFillPrefs{p.AgentProgress, p.AgentProgressColor, p.AgentDoneColor, p.AgentMergedColor}
 	}))
 	if !p.On {
 		return child
@@ -196,18 +199,28 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 	m.sessions.minute()
 	// And to the user looking at the agent, which clears a full one.
 	signal.Get(ggui.Map(m.sessions.Unread, func(unread map[string]bool) bool { return unread[id] }))
-	return surface.Widget(&rowFill{child: child, id: id, scope: scope, fill: rowFillColor(p.Color), done: rowDoneColor(p.Color, p.Done), share: func() rowShare { return rowShareOf(m, id, keepDone) }})
+	// And to the agents it started, which it waits for until it can go.
+	signal.Get(ggui.Derived(func(read ggui.Read) bool {
+		return m.canGo(read.Get(m.sessions.byID)[id], read.Get(m.sessions.byParent))
+	}))
+	return surface.Widget(&rowFill{child: child, id: id, scope: scope, fill: rowFillColor(p.Color), done: rowDoneColor(p.Color, p.Done), merged: rowMergedColor(p.Color, p.Done, p.Merged), share: func() rowShare { return rowShareOf(m, id, keepDone) }})
 }
 
 // rowShareOf is how far the row of session id is filled now.
 func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	s, _ := m.session(id)
+	resting := !busy(s) && !waitsOnUser(s) && !failed(s)
+	if resting && m.canGo(s, signal.Peek(m.sessions.byParent)) {
+		return rowShare{Of: 1, Stage: rowMerged} // until it is deleted or at work again
+	}
 	if keepDone && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentDone && !waitsOnUser(s) {
-		return rowShare{Of: 1, Done: !failed(s)}
+		return rowShare{Of: 1, Stage: pick(resting, rowDone, rowAtWork)}
 	}
 	now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)
 	share := rowShare{Of: jobShare(s, m.sessions.peekUnread()[id], worked, now)}
-	share.Done = share.Of == 1 && !busy(s) && !waitsOnUser(s) && !failed(s)
+	if resting && share.Of == 1 {
+		share.Stage = rowDone
+	}
 	if jobTimed(s, now) {
 		share.Creeps = protocol.TimeOf(s.GetJobProgress().GetAt())
 		share.Next = rowCreepEvery - worked%rowCreepEvery
@@ -215,12 +228,20 @@ func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	return share
 }
 
+// rowStage is how settled an agent's work is.
+type rowStage int
+
+const (
+	rowAtWork rowStage = iota // also one wrapping up, or waiting on the user
+	rowDone                   // through with the job
+	rowMerged                 // and the session can be deleted
+)
+
 // rowShare is how far a row is filled.
 type rowShare struct {
 	Of float64
-	// Done is whether the agent is through with the job, not wrapping it up,
-	// waiting on the user or stopped by an error.
-	Done bool
+	// Stage is what the fill tells besides.
+	Stage rowStage
 	// Creeps is the report the fill creeps on from, zero when it stands, and
 	// Next how long until its next step.
 	Creeps time.Time
@@ -229,9 +250,10 @@ type rowShare struct {
 
 // rowFillPrefs is what the user set of the fill.
 type rowFillPrefs struct {
-	On    bool
-	Color string
-	Done  string // "" for Color
+	On     bool
+	Color  string
+	Done   string // "" for Color
+	Merged string // "" for Done
 }
 
 // rowFillColor is the colour of hex, or the theme's green for none.
@@ -245,6 +267,12 @@ func rowFillColor(hex string) color.Color {
 // rowDoneColor is the colour of a finished row: done, or fill's for none.
 func rowDoneColor(fill, done string) color.Color {
 	return rowFillColor(cmp.Or(done, fill))
+}
+
+// rowMergedColor is the colour of a row that can be deleted: merged, or a
+// finished one's for none.
+func rowMergedColor(fill, done, merged string) color.Color {
+	return rowDoneColor(fill, cmp.Or(merged, done))
 }
 
 // progressColorPicker picks the fill's colour: the theme's green, one of
@@ -261,6 +289,14 @@ func doneColorPicker(m *model) ggui.Widget {
 	return fillColorPicker(m, T("Colour when done"), T("Same as the fill"),
 		func(p prefs) color.Color { return rowFillColor(p.AgentProgressColor) },
 		func(p *prefs) *string { return &p.AgentDoneColor })
+}
+
+// mergedColorPicker picks the colour of a row whose agent's work is merged:
+// that of a finished one, unless another is chosen.
+func mergedColorPicker(m *model) ggui.Widget {
+	return fillColorPicker(m, T("Colour when merged"), T("Same as when done"),
+		func(p prefs) color.Color { return rowDoneColor(p.AgentProgressColor, p.AgentDoneColor) },
+		func(p *prefs) *string { return &p.AgentMergedColor })
 }
 
 // fillColorPicker picks the colour at field, saved as soon as it is whole.
@@ -307,17 +343,20 @@ type rowFill struct {
 	scope  string
 	fill   color.Color
 	done   color.Color // what fill turns to once the job is finished
+	merged color.Color // and once the session can be deleted
 	share  func() rowShare
-	tint   color.Color // fill in the theme of the window, let through
-	full   color.Color // done, the same way
+	tints  [3]color.Color // fill, done and merged in the theme of the window, let through, by rowStage
 	motion time.Duration
 
 	painted func(share float64) // for tests, nil otherwise
 }
 
 func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f.tint = dotColor(ggui.ResolveColor(f.fill, env), rowFillOpacity)
-	f.full = dotColor(ggui.ResolveColor(f.done, env), rowDoneOpacity)
+	f.tints = [3]color.Color{
+		rowAtWork: dotColor(ggui.ResolveColor(f.fill, env), rowFillOpacity),
+		rowDone:   dotColor(ggui.ResolveColor(f.done, env), rowDoneOpacity),
+		rowMerged: dotColor(ggui.ResolveColor(f.merged, env), rowMergedOpacity),
+	}
 	f.motion = env.Motion(rowFillDuration)
 	return ggui.MeasureWidget(f.child, c, env)
 }
@@ -334,10 +373,9 @@ func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	dst.Retain(at, rowCreepSlot, to.Creeps)
 	share := dst.Ease(at, rowFillSlot, to.Of, glide)
-	tint := f.tint
-	if done := dst.Ease(at, rowDoneSlot, pick(to.Done, 1.0, 0.0), f.motion); done > 0 {
-		tint = ggui.LerpColor(f.tint, f.full, done)
-	}
+	stage := dst.Ease(at, rowStageSlot, float64(to.Stage), f.motion)
+	from := min(int(stage), len(f.tints)-2)
+	tint := ggui.LerpColor(f.tints[from], f.tints[from+1], stage-float64(from))
 	if f.painted != nil {
 		f.painted(share)
 	}

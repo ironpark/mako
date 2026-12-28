@@ -2789,7 +2789,10 @@ var catalogKo = gguii18n.Catalog{
 		"Theme's green":    "테마의 초록색",
 		"Colour when done": "완료 색",
 		"A little stronger than the fill, in the same colour or your own.": "채우기보다 조금 더 진하며, 같은 색이나 직접 고른 색을 씁니다.",
-		"Same as the fill": "채우기 색과 같게",
+		"Same as the fill":   "채우기 색과 같게",
+		"Colour when merged": "병합 색",
+		"The strongest, once its pull request is merged or closed, or the agent says the chat can be deleted.": "풀 리퀘스트가 병합되거나 닫혔을 때, 또는 에이전트가 채팅을 삭제해도 된다고 할 때 가장 진하게 표시합니다.",
+		"Same as when done": "완료 색과 같게",
 
 		// UI scale & font preferences
 		"UI scale":               "UI 크기",

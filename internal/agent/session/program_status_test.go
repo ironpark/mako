@@ -111,7 +111,7 @@ func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 
 	s.SetStatus(protocol.AgentWorking)
-	s.ReportJobProgress(1, 5, 7*time.Minute, time.Now())
+	s.ReportJobProgress(1, 5, 7*time.Minute, time.Now(), nil)
 	before := s.Info()
 	if before.GetStatus() != protocol.AgentWorking || before.GetAttentionSeq() != 0 {
 		t.Fatalf("initial agent status=%q att=%d", before.GetStatus(), before.GetAttentionSeq())
@@ -367,7 +367,7 @@ func TestProgramTellsItsJob(t *testing.T) {
 		t.Fatalf("the job outlived the program's report: %+v", p)
 	}
 	// What the agent told by its tool is not the program's to clear.
-	s.ReportJobProgress(1, 5, 0, time.Now())
+	s.ReportJobProgress(1, 5, 0, time.Now(), nil)
 	s.feed([]byte("\x1b]7501;state=clear\x1b\\"))
 	if p := s.Info().GetJobProgress(); p.GetDone() != 1 {
 		t.Fatalf("a program cleared the agent's job: %+v", p)

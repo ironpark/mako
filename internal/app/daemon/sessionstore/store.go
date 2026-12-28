@@ -977,6 +977,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		s.commitMu.Unlock()
 		return nil
 	}
+	tx.leaveWork()
 
 	// Write COW snapshot to disk OUTSIDE Store.mu (Invariant I4).
 	if path != "" {
@@ -1049,6 +1050,10 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			}
 			if r.stagedConv != nil {
 				if r.stagedConv.ConversationID != "" {
+					if conversationMoved(nextRec.Conv, *r.stagedConv) {
+						nextRec.Meta.LeaveWork()
+						nextRec.Meta.Rev++
+					}
 					nextRec.Conv.ConversationID = r.stagedConv.ConversationID
 				}
 				if r.stagedConv.TranscriptPath != "" {

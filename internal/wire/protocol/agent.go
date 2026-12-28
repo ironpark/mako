@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionUnlogged
+const Revision = RevisionAgentWork
+
+// RevisionAgentWork adds SessionInfo.agent_work, the pull requests of an
+// agent's work and whether its session can be deleted.
+const RevisionAgentWork = 109
 
 // RevisionUnlogged adds SessionInfo.unlogged and turn, and Send.if_logged and
 // turn, to stop an agent only on the turn meant, and once its log has what it

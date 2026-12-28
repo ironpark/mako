@@ -22,6 +22,14 @@ func projectMCPDaemon(t *testing.T) (*Daemon, *session.Session) {
 // projectMCPDaemonLog is projectMCPDaemon, logging to log.
 func projectMCPDaemonLog(t *testing.T, log *slog.Logger) (*Daemon, *session.Session) {
 	t.Helper()
+	d := newProjectMCPDaemon(t, log)
+	return d, openProjectSession(t, d)
+}
+
+// newProjectMCPDaemon is the daemon of projectMCPDaemonLog, with no session
+// yet.
+func newProjectMCPDaemon(t *testing.T, log *slog.Logger) *Daemon {
+	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	command, root := fakeAgent(t, "claude")
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{"claude": {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}}}}
@@ -41,11 +49,16 @@ func projectMCPDaemonLog(t *testing.T, log *slog.Logger) (*Daemon, *session.Sess
 		t.Fatal(err)
 	}
 	t.Cleanup(d.sessions.closeAll)
+	return d
+}
+
+func openProjectSession(t *testing.T, d *Daemon) *session.Session {
+	t.Helper()
 	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d, s
+	return s
 }
 
 func projectMCPClient(t *testing.T, d *Daemon, s *session.Session) *sdk.ClientSession {
