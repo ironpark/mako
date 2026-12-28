@@ -3481,6 +3481,7 @@ var catalogKo = gguii18n.Catalog{
 		"Leave the public networks":                                    "공용 네트워크 사용 안 함",
 		"Auto tries v2, then v1.":                                      "자동은 v2를 먼저 시도하고, 안 되면 v1을 씁니다.",
 		"YOLO skips every question.":                                   "YOLO는 모든 질문을 건너뜁니다.",
+		"There is no YOLO here, so the agent's default is used.":       "여기에는 YOLO가 없으므로 에이전트의 기본값을 사용합니다.",
 		"Listed in this order, for the spaces that use the layout %s.": "이 순서로 표시됩니다. 레이아웃 %s를 쓰는 스페이스에 적용됩니다.",
 		"%d MiB":                          "%d MiB",
 		"%d KiB":                          "%d KiB",

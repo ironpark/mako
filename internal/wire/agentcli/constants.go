@@ -33,7 +33,14 @@ const (
 	// names its log in CloudLogs, a folder in the user's home.
 	CloudSessionFlag = "--session-id"
 	CloudLogs        = ".mako/cloud-logs"
+	// CloudPermissionFlag gives it the permission mode, one of
+	// CloudPermissionModes, that the cloud session is created in.
+	CloudPermissionFlag = "--permission-mode"
 )
+
+// CloudPermissionModes are the permission modes a cloud session can start in,
+// as Claude Code names them. None of them bypasses permissions.
+var CloudPermissionModes = []string{"auto", "acceptEdits", "plan"}
 
 // Decisions of an AnswerApproval.
 const (
