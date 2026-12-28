@@ -198,6 +198,9 @@ type graphqlErrors []graphqlError
 type graphqlError struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
+	// Path is the field of the query it is about: names, and the indexes of
+	// lists.
+	Path []any `json:"path"`
 }
 
 func (e graphqlErrors) Error() string {
@@ -206,6 +209,11 @@ func (e graphqlErrors) Error() string {
 		msgs[i] = one.Message
 	}
 	return strings.Join(msgs, "; ")
+}
+
+// only reports whether each of e is a kind about the field at path.
+func (e graphqlErrors) only(kind string, path ...any) bool {
+	return !slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type != kind || !slices.Equal(one.Path, path) })
 }
 
 func (e graphqlErrors) has(kind string) bool {

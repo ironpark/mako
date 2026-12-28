@@ -19,18 +19,24 @@ func TestPullRequestStateTellsWhoseFaultItIs(t *testing.T) {
 	t.Cleanup(func() { gitops.ClearHTTPSCredential("https://" + githubHost) })
 	saved := hostClient.Transport
 	t.Cleanup(func() { hostClient.Transport = saved })
-	failing := func(kind string) map[string]any {
-		return map[string]any{"data": map[string]any{"repository": nil}, "errors": []any{map[string]any{"type": kind, "message": "no"}}}
+	type failure = map[string]any
+	failing := func(failures ...any) map[string]any {
+		return map[string]any{"data": map[string]any{"repository": nil}, "errors": failures}
 	}
+	noNumber := failure{"type": "NOT_FOUND", "path": []any{"repository", "pullRequest"}, "message": "Could not resolve to a PullRequest with the number of 1."}
+	noRepository := failure{"type": "NOT_FOUND", "path": []any{"repository"}, "message": "Could not resolve to a Repository with the name 'o/r'."}
 	for name, c := range map[string]struct {
 		answer          map[string]any
 		state           string
 		unknown, unread bool
 	}{
-		"merged":     {answer: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"state": "MERGED"}}}}, state: "merged"},
-		"not found":  {answer: failing("NOT_FOUND"), unknown: true},
-		"forbidden":  {answer: failing("FORBIDDEN"), unread: true},
-		"rate limit": {answer: failing("RATE_LIMITED")},
+		"merged":                     {answer: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"state": "MERGED"}}}}, state: "merged"},
+		"no such number":             {answer: failing(noNumber), unknown: true},
+		"repository not shown":       {answer: failing(noRepository), unread: true},
+		"not said what is not found": {answer: failing(failure{"type": "NOT_FOUND", "message": "no"}), unread: true},
+		"forbidden":                  {answer: failing(failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
+		"forbidden, so not found":    {answer: failing(noNumber, failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
+		"rate limit":                 {answer: failing(failure{"type": "RATE_LIMITED", "message": "no"})},
 	} {
 		hostClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) { return jsonResponse(r, c.answer) })
 		state, err := PullRequestState(t.Context(), "https://github.com/o/r/pull/1")

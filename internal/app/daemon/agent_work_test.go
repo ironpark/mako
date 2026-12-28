@@ -288,7 +288,7 @@ func TestAReopenedPullRequestIsOpen(t *testing.T) {
 	}
 }
 
-// One GitHub does not know is asked for once, and holds back nothing.
+// One whose number does not exist is asked for once, and holds back nothing.
 func TestAnUnknownPullRequestIsDropped(t *testing.T) {
 	a := newWorkAgent(t)
 	const typo = "https://github.com/o/r/pull/3444"
@@ -311,6 +311,29 @@ func TestAnUnknownPullRequestIsDropped(t *testing.T) {
 	a.become("merged")
 	if !protocol.WorkSettled(a.info()) {
 		t.Errorf("held back: %v", a.info().GetAgentWork())
+	}
+}
+
+// One the login cannot see may be open: it holds the session back, and is
+// followed once the login can.
+func TestAPullRequestOutOfSightHoldsBack(t *testing.T) {
+	const private = "https://github.com/o/private/pull/2"
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, private}})
+	if err := a.d.readPullRequests(t.Context(), true, func(_ context.Context, url string) (string, error) {
+		if url == private {
+			return "", forge.ErrPullRequestUnread
+		}
+		return "merged", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if protocol.WorkSettled(a.info()) {
+		t.Errorf("can be deleted: %v", a.info().GetAgentWork())
+	}
+	a.become("merged")
+	if !protocol.WorkSettled(a.info()) {
+		t.Errorf("held back once all are merged: %v", a.info().GetAgentWork())
 	}
 }
 

@@ -170,8 +170,8 @@ func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Co
 
 // readPullRequests reads each open pull request, and with closed each closed
 // one, once however many sessions have it, and keeps what became of it. One
-// GitHub does not know is dropped, as nothing ever settles it. It stops at
-// the first GitHub gives no answer for, returning why.
+// whose number does not exist is dropped, as nothing ever settles it. It
+// stops at the first GitHub gives no answer for, returning why.
 func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ctx context.Context, url string) (string, error)) error {
 	records := d.storeSessions().AllRecords()
 	states, unknown := map[string]string{}, map[string]bool{}

@@ -45,9 +45,9 @@ func pullRequestOf(address string) (*github, int64, error) {
 	return &github{owner: strings.ToLower(parts[0]), repo: strings.ToLower(parts[1])}, n, nil
 }
 
-// ErrNoPullRequest is a pull request that GitHub does not know, or does not
-// show this node's login. ErrPullRequestUnread is one it does not answer for,
-// though it answers for others.
+// ErrNoPullRequest is a number that no pull request of the repository has.
+// ErrPullRequestUnread is one GitHub does not answer for, though it answers
+// for others, as in a repository it does not show this node's login.
 var (
 	ErrNoPullRequest     = errors.New("no such pull request")
 	ErrPullRequestUnread = errors.New("the pull request cannot be read")
@@ -73,7 +73,7 @@ func PullRequestState(ctx context.Context, address string) (string, error) {
 	}`, map[string]any{"owner": g.owner, "repo": g.repo, "n": n}, &data)
 	if refused, ok := errors.AsType[graphqlErrors](err); ok {
 		switch {
-		case refused.has("NOT_FOUND"):
+		case refused.only("NOT_FOUND", "repository", "pullRequest"):
 			return "", fmt.Errorf("%w: %w", ErrNoPullRequest, err)
 		case !refused.has("RATE_LIMITED"):
 			return "", fmt.Errorf("%w: %w", ErrPullRequestUnread, err)

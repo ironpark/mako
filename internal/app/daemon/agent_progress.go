@@ -23,7 +23,7 @@ type reportProgressArgs struct {
 	// MinutesLeft is 0 when the agent gives no estimate.
 	MinutesLeft      float64  `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
 	PullRequests     []string `json:"pull_requests,omitempty" jsonschema:"Addresses of the GitHub pull requests you opened or took over for this work, as https://github.com/owner/repo/pull/1. Mako keeps them and follows whether they are merged, so once for each job that works on it is enough."`
-	DropPullRequests []string `json:"drop_pull_requests,omitempty" jsonschema:"Addresses you gave in pull_requests by mistake, or that are no longer of your work. Mako stops following them."`
+	DropPullRequests []string `json:"drop_pull_requests,omitempty" jsonschema:"Addresses you gave in pull_requests by mistake, as with a mistyped name, or that are no longer of your work. Mako stops following them."`
 	CanClose         bool     `json:"can_close,omitempty" jsonschema:"With done equal to total only: true when the user can delete this session, as nothing is unsaved, unpushed or waiting for an answer. Leave it out while a pull request of yours is open: mako tells by itself once it is merged."`
 }
 
