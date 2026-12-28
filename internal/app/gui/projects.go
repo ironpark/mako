@@ -744,6 +744,7 @@ func (m *model) addFolder(g sessionGroup, node, dir string) {
 func (m *model) mergeProjects(from, into sessionGroup) {
 	dst, src := asProject(into), asProject(from)
 	dst.Roots = append(dst.Roots, src.Roots...)
+	m.setArchived(false, nil, []scopeKey{{Section: from.Key}}) // or into would be, with it
 	m.changeProjects(Tf("Merged %s into %s", groupName(from), groupName(into)), map[string]string{from.Key: dst.ID, into.Key: dst.ID}, func(l spaceList) spaceList {
 		delete(l.Names, from.Key)
 		delete(l.Names, into.Key)

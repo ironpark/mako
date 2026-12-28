@@ -716,3 +716,31 @@ func TestAddingAnArchivedFolder(t *testing.T) {
 		t.Errorf("of its project show the folders %v", got)
 	}
 }
+
+// A project once archived, back for a chat started in it since, does not have
+// the one it is merged into archived.
+func TestMergingAProjectOnceArchived(t *testing.T) {
+	m := noProjectModel(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning}
+	}
+	def := func(id, path string) project {
+		return project{ID: id, Name: id, Roots: []projectRoot{{ID: path, Locations: []fileRoot{{Node: "local", Path: path}}}}}
+	}
+	signal.Set(m.Spaces, spaceList{Projects: []project{def("A", "/w/a"), def("B", "/w/b")}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{in("a", "/w/a"), in("b", "/w/b"), in("new", "/w/a")})
+	m.archive("A", []string{"a"}, []scopeKey{{Section: "A"}})
+	sections := func() []sessionGroup {
+		return signal.Untrack(func() []sessionGroup { return m.spaceSections(newSidebarState(m), 0) })
+	}
+	groups := sections()
+	if len(groups) != 2 || groups[0].Key != "A" {
+		t.Fatalf("at first %d projects show", len(groups))
+	}
+	m.mergeProjects(groups[0], groups[1])
+	m.toggleArchived("new")
+	m.toggleArchived("b")
+	if len(sections()) != 1 {
+		t.Errorf("B left with its chats: archived are %q", signal.Peek(m.Spaces).ArchivedProjects)
+	}
+}
