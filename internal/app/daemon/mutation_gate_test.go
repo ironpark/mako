@@ -78,8 +78,9 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 			return nil
 		}
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		delete(tx.updatedRuns, id)
-		tx.deletedRuns[id] = true
+		markFlag(&tx.deletedRuns, id)
 		tx.dirty = true
 	}`,
 			mutated: `	if b, ok := tx.baseRuns[id]; ok && b.run == r && !tx.deletedRuns[id] {
@@ -87,8 +88,9 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 			return nil
 		}
 		delete(tx.nextPersists, id)
+		delete(tx.nextPersistTokens, id)
 		delete(tx.updatedRuns, id)
-		tx.deletedRuns[id] = true
+		markFlag(&tx.deletedRuns, id)
 		if rec := tx.mutRecord(id); rec != nil {
 			rec.Meta.Name = ""
 			rec.Checkpoint = nil
