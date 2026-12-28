@@ -2,6 +2,7 @@ package gui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // stopRig is a window whose daemon answers each stop of a turn with stopped's
@@ -419,5 +421,77 @@ func TestRemovalGoesByWhereSessionsWork(t *testing.T) {
 	r.m.cancelMove("bee")
 	if _, owner := menus(from); !strings.Contains(owner, remove) || !strings.Contains(owner, end) {
 		t.Errorf("staying, bee cannot be ended with its owner:\n%s", owner)
+	}
+}
+
+// What a space lists of a project, put in another space, has a session waiting
+// to move to the project go there too, but leaves it where it is until then.
+func TestMovingAProjectLeavesASessionYetToCome(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	for name, shown := range map[string]int{"with its project": 2, "kept apart from it": 3} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t, workingBee(), idleIn("cat", "/w/dest"))
+			m := r.m
+			signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+				{ID: "one", Projects: []string{from}}, {ID: "two", Projects: []string{dest}},
+				{ID: "three", Sessions: []string{shared.SessionKey("local", "bee")}}, {ID: "four"},
+			}})
+			listed := func() int {
+				for i := 1; i <= 4; i++ {
+					for _, g := range m.spaceSections(newSidebarState(m), i) {
+						if _, ok := sessionIn(g.Sessions, "bee"); ok {
+							return i
+						}
+					}
+				}
+				return 0
+			}
+			bee, _ := m.session("bee")
+			m.setSpace(shown)
+			m.moveSession("bee", folder("/w/dest"))
+			if listed() != shown {
+				t.Fatalf("waiting, it is listed in space %d, want %d", listed(), shown)
+			}
+			before := signal.Peek(m.Spaces).Spaces
+			for _, g := range m.spaceSections(newSidebarState(m), shown) {
+				if g.Key == dest {
+					m.moveGroupsTo(3, "it", g)
+				}
+			}
+			if at := m.spaceOfSession(bee); listed() != 4 || at != "three" {
+				t.Errorf("listed in space %d, want 4, and put in %s already", listed(), at)
+			}
+			if kept := signal.Peek(m.Spaces).Spaces[2].Sessions; !slices.Equal(kept, before[2].Sessions) {
+				t.Errorf("space three keeps %q", kept)
+			}
+			m.cancelMove("bee")
+			if listed() != 3 {
+				t.Errorf("staying, it is listed in space %d, want 3", listed())
+			}
+		})
+	}
+}
+
+// Undoing that has the session go where it was to go before.
+func TestUndoneMoveOfAProjectTakesASessionYetToComeBack(t *testing.T) {
+	r := newStopRig(t, workingBee(), idleIn("cat", "/w/dest"))
+	m := r.m
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "one", Projects: []string{dirKey("local", "/w/from"), dirKey("local", "/w/dest")}}, {ID: "two"}, {ID: "three"}}})
+	m.setSpace(2)
+	m.moveSession("bee", folder("/w/dest"))
+	bee, _ := m.session("bee")
+	m.moveGroupsTo(2, "it", m.spaceSections(newSidebarState(m), 2)...)
+	if got := m.spaceAhead(m.moveOf("bee"), bee); got != "three" {
+		t.Fatalf("goes to %s, want three", got)
+	}
+	r.p.Frame()
+	undo, ok := r.p.Semantics().Find(ggui.RoleButton, "Undo")
+	if !ok {
+		t.Fatalf("no Undo:\n%s", r.p.Semantics())
+	}
+	r.p.Click(undo.Rect.Center())
+	r.p.Frame()
+	if got := m.spaceAhead(m.moveOf("bee"), bee); got != "two" {
+		t.Errorf("undone, it goes to %s, want two", got)
 	}
 }

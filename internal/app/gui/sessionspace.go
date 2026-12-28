@@ -138,8 +138,10 @@ func (w whereabouts) groups(i int, groups []sessionGroup) []sessionGroup {
 // Moving between spaces -------------------------------------------------------
 
 // moveTo moves the sections of IDs sections, with the sessions listed with
-// them, and sessions, which leave their sections, to the space of ID to.
+// them, and sessions, which leave their sections, to the space of ID to. Of
+// a session listed where it is still to move, only where it goes changes.
 func (m *model) moveTo(to string, sections []string, sessions []*protocol.SessionInfo) {
+	sessions = slices.DeleteFunc(slices.Clone(sessions), func(s *protocol.SessionInfo) bool { return m.moveAhead(to, sections, s) })
 	m.movingTabs(m.withSessions(sessions), func() { m.updateSpaces(m.moving(to, sections, sessions)) })
 }
 

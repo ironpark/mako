@@ -212,8 +212,23 @@ func (m *model) moveWithUndo(to, name string, sections []string, sessions []*pro
 	if i < 0 {
 		return
 	}
+	ahead := map[*folderMove]folderMove{} // where sessions on the move were to go
+	for _, mv := range signal.Peek(m.sessions.Moves) {
+		if mv = mv.shown(); mv != nil {
+			ahead[mv] = *mv
+		}
+	}
 	m.moveTo(to, sections, sessions)
-	undo := m.undoMove(before, sections)
+	putBack := m.undoMove(before, sections)
+	undo := func() {
+		for mv, was := range ahead {
+			if cur := m.moveOf(mv.id); cur.shown() == mv {
+				mv.space, mv.section, mv.owners, mv.from = was.space, was.section, was.owners, was.from
+				m.setMove(cur.id, cur)
+			}
+		}
+		putBack()
+	}
 	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
 }
 
