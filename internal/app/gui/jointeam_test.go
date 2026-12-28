@@ -25,6 +25,7 @@ type teamRig struct {
 	p          *ggui.Probe
 	led, moved chan string
 	refuse     func(id, lead string) error
+	gate       chan struct{} // holds back the answer to a move until closed, nil for not
 }
 
 func newTeamRig(t *testing.T, sessions ...*protocol.SessionInfo) *teamRig {
@@ -47,6 +48,9 @@ func newTeamRig(t *testing.T, sessions ...*protocol.SessionInfo) *teamRig {
 		case protocol.TypeSwitchSessionAgent:
 			req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
 			rig.moved <- req.GetSessionId() + ">" + req.GetProject()
+			if rig.gate != nil {
+				<-rig.gate
+			}
 			return s.Send(protocol.TypeSwitchSessionAgentResult, env.GetId(), &protocol.SwitchSessionAgentResult{
 				Session: &protocol.SessionInfo{Id: req.GetSessionId(), NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), State: protocol.StateRunning, Status: protocol.AgentIdle},
 			}) == nil

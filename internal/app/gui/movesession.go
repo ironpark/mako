@@ -244,6 +244,7 @@ type folderMove struct {
 	turnStop
 
 	cancelled bool        // taken back while the daemon was at it
+	undone    string      // the title of the notice once it has moved, for one whose team was undone meanwhile; "" for the usual
 	next      *folderMove // where the user has it go after that
 	moved     time.Time   // when the daemon last moved the session, zero for never
 }
@@ -524,7 +525,11 @@ func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult)
 	if mv.cancelled {
 		detail = T("It was already on its way.")
 	}
-	m.toastIn(mv.window, ui.Toast(movedTitle(mv.name, mv.none), detail))
+	title := movedTitle(mv.name, mv.none)
+	if mv.cancelled && mv.undone != "" {
+		title, detail = mv.undone, staysNote(mv)
+	}
+	m.toastIn(mv.window, ui.Toast(title, detail))
 }
 
 // movedTitle says that a session moved to the project called name, or, with

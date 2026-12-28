@@ -83,28 +83,61 @@ func (m *model) setTeam(id, lead string, then func()) {
 	m.askTeam(id, lead, window, func(land func(edit func([]space) []space)) {
 		was := m.teamPlaces()
 		land(nil)
-		moving := m.moveOf(id)
+		moving := m.moveOf(id).shown()
 		then()
 		restoreAim := func() {}
 		if lead != "" {
 			restoreAim = m.landIn(id, lead)
 		}
-		made := m.moveOf(id) // the move the drop asked for, if one is new
+		made := m.moveOf(id).shown() // the move the drop asked for, if one is new
 		if made == moving {
 			made = nil
 		}
 		now := m.teamPlaces()
 		m.toastIn(window, ui.Toast(title, "").Action(T("Undo"), signal.Action(func() {
 			m.askTeam(id, prev, window, func(land func(edit func([]space) []space)) {
-				if made != nil && made.state == moveWaiting {
-					m.takeBack(made)
+				back := Tf("%s is in no team again", name)
+				if prev != "" {
+					back = Tf("%s is back in the team of %s", name, m.nameOf(prev))
 				}
+				moved := m.leaveMove(made, back)
 				restoreAim()
 				m.restorePlaces(was, now)
 				land(func(spaces []space) []space { return restoreSessions(spaces, was.spaces, now.spaces) })
+				if moved {
+					m.toastIn(window, ui.Toast(back, staysNote(made)))
+				}
 			})
 		})))
 	})
+}
+
+// leaveMove takes back mv, the move that joining a team asked for, nil for none,
+// as that is undone, and reports whether the agent has moved, and stays there. One
+// on its way stays too, if that goes through, which is said then, titled undone.
+func (m *model) leaveMove(mv *folderMove, undone string) (moved bool) {
+	if mv == nil {
+		return false
+	}
+	switch cur := m.moveOf(mv.id); {
+	case mv.state == moveWaiting:
+		m.takeBack(mv)
+	case cur == mv && mv.state == moveSending && mv.next == nil:
+		mv.undone = undone
+		m.takeBack(mv)
+	default:
+		s, ok := m.session(mv.id)
+		return ok && mv.state != moveSending && s.GetProject() == mv.dir
+	}
+	return false
+}
+
+// staysNote says that the agent of mv is not moved back.
+func staysNote(mv *folderMove) string {
+	if mv.none {
+		return T("It had left its project already, and stays out of it.")
+	}
+	return Tf("It had moved to %s already, and stays there.", mv.name)
 }
 
 // nameOf is what the lists call session id.

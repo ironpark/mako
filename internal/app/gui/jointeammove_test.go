@@ -195,3 +195,61 @@ func TestAnAgentOutOfItsTeamLeavesItsLeadsSpace(t *testing.T) {
 		t.Errorf("out of the team the agent is in space %d, want 1", got)
 	}
 }
+
+// Undone once the agent has moved to its lead's project, or is on its way, it is
+// in its old team again and stays there, which the notice says. Nothing moves it
+// back.
+func TestUndoOfATeamAfterTheMoveLeavesTheAgentThere(t *testing.T) {
+	for _, onItsWay := range []bool{false, true} {
+		r := spacedTeamRig(t, agentGroupFolder, nil, nil)
+		r.setSpace(allSpace)
+		if onItsWay {
+			r.gate = make(chan struct{})
+		}
+		r.joinTeam("ant", "bee")
+		project := func() string { s, _ := r.session("ant"); return s.GetProject() }
+		if onItsWay {
+			r.until(t, "on its way", func() bool { mv := r.moveOf("ant"); return mv != nil && mv.state == moveSending })
+		} else {
+			r.until(t, "moved", func() bool { return project() == "/w/b" })
+			r.p.Tap("Undo")
+		}
+		if onItsWay {
+			r.p.Tap("Undo")
+			r.until(t, "undone", r.ledBy("ant", ""))
+			if got := r.p.Semantics().String(); strings.Contains(got, "stays there") {
+				t.Fatalf("said to have moved before it has:\n%s", got)
+			}
+			close(r.gate)
+			r.until(t, "moved", func() bool { return project() == "/w/b" })
+		}
+		r.until(t, "undone", r.ledBy("ant", ""))
+		got := r.p.Semantics().String()
+		if !strings.Contains(got, "is in no team again") || !strings.Contains(got, "already, and stays there.") {
+			t.Fatalf("on its way %v: no word that it stays in\n%s", onItsWay, got)
+		}
+		r.wantTogether(t, "undone", "ant", "bee", 2)
+		<-r.moved
+		if len(r.moved) != 0 || project() != "/w/b" {
+			t.Fatalf("on its way %v: moved again, to %s", onItsWay, project())
+		}
+	}
+}
+
+// An agent on its way elsewhere as it joins a team goes on to its lead's project
+// after that, and with the team undone it does not.
+func TestUndoOfATeamDropsTheMoveQueuedForIt(t *testing.T) {
+	r := spacedTeamRig(t, agentGroupFolder, nil, nil)
+	r.setSpace(allSpace)
+	r.gate = make(chan struct{})
+	r.moveSession("ant", sessionGroup{Key: dirKey("local", "/w/c"), NodeID: "local", Project: "/w/c"})
+	r.joinTeam("ant", "bee")
+	r.until(t, "queued", func() bool { mv := r.moveOf("ant"); return r.teams()["ant"] == "bee" && mv != nil && mv.next != nil })
+	r.p.Tap("Undo")
+	r.until(t, "undone", r.ledBy("ant", ""))
+	close(r.gate)
+	r.settle(t)
+	if s, _ := r.session("ant"); s.GetProject() != "/w/c" {
+		t.Fatalf("ant went to %s", s.GetProject())
+	}
+}
