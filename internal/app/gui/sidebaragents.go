@@ -485,9 +485,14 @@ func toolFace(glyph, label string) ggui.Widget {
 	return widget.Box(widget.Row(face...).Gap(4).Align(widget.AlignCenter)).Pad(0, 6).Height(26)
 }
 
-// setAgentView changes how the sidebar lists agents.
+// setAgentView changes how the sidebar lists agents. Which of them are together
+// as a team depends on the grouping, so the tabs follow a change of it.
 func (m *model) setAgentView(fn func(*prefs)) {
+	group := signal.Peek(m.Prefs).AgentGroup
 	signal.Update(m.Prefs, func(p prefs) prefs { fn(&p); return p })
+	if signal.Peek(m.Prefs).AgentGroup != group {
+		m.arrangeTabs()
+	}
 }
 
 // newInScope starts a session where the scope is: in the folder picked,

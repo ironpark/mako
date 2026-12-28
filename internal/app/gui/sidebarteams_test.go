@@ -729,6 +729,32 @@ func TestTabsFollowTheListsTeams(t *testing.T) {
 	}
 }
 
+// Changing the grouping puts the open tabs in the list's new order at once: in
+// one list, cat goes under its lead, which works in another project.
+func TestTabsFollowAChangeOfGrouping(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	m := newShortcutsTestModel(t)
+	sessions := slotSessions("ant", "bee", "cat")
+	sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/b", "/w/b"
+	sessions[2].ParentSessionId = ant
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) {
+		p.AgentSort, p.AgentGroup, p.AgentOrder = agentSortManual, agentGroupFolder, []string{ant, bee, cat}
+	})
+	m.selectSession(bee)
+	m.selectSession(cat)
+	check := func(group string, want ...string) {
+		t.Helper()
+		m.setAgentView(func(p *prefs) { p.AgentGroup = group })
+		if got := m.layout.peekTabs(); !slices.Equal(got, want) {
+			t.Fatalf("by %q: the tabs are %v, want %v", group, got, want)
+		}
+	}
+	check(agentGroupFolder, bee, cat)
+	check(agentGroupNone, cat, bee)
+	check(agentGroupFolder, bee, cat)
+}
+
 // A lead put in the archive leaves the agents it had folded away in the list,
 // and folds them away again once it is taken out.
 func TestAnArchivedLeadHidesNoAgent(t *testing.T) {
