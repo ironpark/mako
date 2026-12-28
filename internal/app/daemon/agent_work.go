@@ -188,9 +188,17 @@ func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ct
 		}
 		return nil
 	}()
-	became := func(m sessionstore.Meta) []sessionstore.PullRequest {
+	// became is what m has once the round is kept, asked being what it had as
+	// the round began: what a report changed since is left for the next.
+	became := func(m, asked sessionstore.Meta) []sessionstore.PullRequest {
 		var next []sessionstore.PullRequest
 		for _, pr := range m.PullRequests {
+			if !slices.ContainsFunc(asked.PullRequests, func(was sessionstore.PullRequest) bool {
+				return was.URL == pr.URL && was.ForgeState == pr.ForgeState
+			}) {
+				next = append(next, pr)
+				continue
+			}
 			pr.ForgeState = cmp.Or(states[pr.URL], pr.ForgeState)
 			// One of an earlier job tells nothing of the last, unless that is
 			// said to be done with too.
@@ -203,11 +211,11 @@ func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ct
 	}
 	changed := false
 	for _, rec := range records {
-		if slices.Equal(became(rec.Meta), rec.Meta.PullRequests) {
+		if slices.Equal(became(rec.Meta, rec.Meta), rec.Meta.PullRequests) {
 			continue
 		}
 		_, kept, err := d.storeSessions().CommitMeta(rec.ID, func(m *sessionstore.Meta) bool {
-			prs := became(*m)
+			prs := became(*m, rec.Meta)
 			if slices.Equal(prs, m.PullRequests) {
 				return false
 			}

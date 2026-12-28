@@ -331,6 +331,41 @@ func TestOnlyANewPullRequestIsAskedForAtOnce(t *testing.T) {
 	expect("named again once closed", true, reportProgressArgs{Done: 0, Total: 2, PullRequests: []string{testPR}})
 }
 
+// What a round read is not written over what a report changed meanwhile, as
+// the round may have asked before the pull request was opened again.
+func TestARoundDoesNotOverwriteALaterReport(t *testing.T) {
+	const second = "https://github.com/o/r/pull/2" // read in the same round, so that the session is kept
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+	a.become("closed")
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, second}})
+	if err := a.d.readPullRequests(t.Context(), false, func(_ context.Context, url string) (string, error) {
+		return map[string]string{testPR: "closed", second: "open"}[url], nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+		records["other"] = &sessionstore.Record{ID: "other", Meta: sessionstore.Meta{PullRequests: []sessionstore.PullRequest{{URL: testPR, ForgeState: "open"}}}}
+		return true
+	})
+	if err := a.d.readPullRequests(t.Context(), false, func(context.Context, string) (string, error) {
+		a.report(reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{testPR, second}})
+		return "closed", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if prs := a.info().GetAgentWork().GetPullRequests(); len(prs) != 2 || prs[0].GetState() != "" || prs[1].GetState() != "closed" {
+		t.Errorf("named again while the round ran: %v, want the first unread and the second closed", prs)
+	}
+	if rec, _ := a.d.storeSessions().Get("other"); rec.Meta.PullRequests[0].ForgeState != "closed" {
+		t.Errorf("of the other session: %v", rec.Meta.PullRequests)
+	}
+	a.become("open")
+	if prs := a.info().GetAgentWork().GetPullRequests(); prs[0].GetState() != "open" {
+		t.Errorf("read again: %v", prs)
+	}
+}
+
 // What mako cannot follow does not cost the agent its progress.
 func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 	many := make([]string, maxAgentPullRequest+1)
