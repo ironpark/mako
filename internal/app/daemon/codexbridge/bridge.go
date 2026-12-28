@@ -338,9 +338,11 @@ type Bridge struct {
 	modelCatalog              []agent.ModelInfo
 	modelEntries              []appserver.ModelListEntry
 	lastSeq                   int64
-	activeTurn                string          // active liveHub step label
-	activeTurnID              string          // server-assigned turn ID when known
-	heldQueueThread           string          // the thread that may hold its queue until a turn begins; see holdQueueLocked
+	activeTurn                string // active liveHub step label
+	activeTurnID              string // server-assigned turn ID when known
+	heldQueueThread           string // the thread that may hold its queue until a turn begins; see holdQueueLocked
+	interrupts                int    // how many turns were interrupted
+	begun                     map[string]*begunWait
 	turnActive                bool            // true while a turn is in flight
 	turnDone                  chan struct{}   // closed when active turn settles
 	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
@@ -461,6 +463,7 @@ func NewBridge(parent context.Context, sessionID string, client *appserver.AppSe
 		fgProcesses:    map[string]bool{},
 		bgStarted:      map[string]int64{},
 		sideWaiters:    map[string]*codexSideWaiter{},
+		begun:          map[string]*begunWait{},
 	}
 	if exited != nil {
 		b.watchProcessExit(exited, 1)
@@ -1537,6 +1540,13 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 }
 
 func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgehost.DeliveryStatus, error) {
+	_, st, err := b.deliver(ctx, text, bridgehost.NewUUID())
+	return st, err
+}
+
+// deliver gives text, a message of the given ID, to the thread, and returns the
+// ID it has in the thread's queue, if that is where it went.
+func (b *Bridge) deliver(ctx context.Context, text, id string) (queued string, st bridgehost.DeliveryStatus, err error) {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1546,17 +1556,17 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	// Serialize behind any in-flight abort/restart so a stale interrupt cannot
 	// race past and abort the newly delivered turn.
 	if err := b.waitAbort(tctx); err != nil {
-		return bridgehost.DeliveryUnsentError, err
+		return "", bridgehost.DeliveryUnsentError, err
 	}
 
 	client := b.CurrentClient()
 	if client == nil {
-		return bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
+		return "", bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
 	}
 
 	tid, err := b.resolveThreadID(tctx, client)
 	if err != nil {
-		return bridgehost.DeliveryUnsentError, err
+		return "", bridgehost.DeliveryUnsentError, err
 	}
 
 	input := []appserver.UserInput{{Type: "text", Text: text}}
@@ -1568,8 +1578,9 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	var sentModel, sentEffort, sentMode, sentTier string
 	if startDirectly {
 		turnParams = appserver.TurnStartParams{
-			ThreadID: tid,
-			Input:    input,
+			ThreadID:            tid,
+			ClientUserMessageID: id,
+			Input:               input,
 		}
 		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&turnParams)
 	}
@@ -1585,32 +1596,33 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return bridgehost.DeliveryAccepted, nil
+			return "", bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return bridgehost.DeliveryUncertain, startErr
+			return "", bridgehost.DeliveryUncertain, startErr
 		}
 		if !isCodexTurnBusyError(startErr) && (paused || !appserver.IsInvalidRequest(startErr)) {
-			return bridgehost.DeliveryUnsentError, startErr
+			return "", bridgehost.DeliveryUnsentError, startErr
 		}
 		// Busy or -32600: fall back to thread/queue/add keeping pending overrides dirty.
 	}
 
-	_, err = client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
+	added, err := client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
 		ThreadID:            tid,
-		ClientUserMessageID: bridgehost.NewUUID(),
+		ClientUserMessageID: id,
 		Input:               input,
 	})
 	if err == nil || errors.Is(err, appserver.ErrResponseDecode) {
-		return bridgehost.DeliveryAccepted, nil
+		return added.QueuedSubmission.ID, bridgehost.DeliveryAccepted, nil
 	}
 	if errors.Is(err, appserver.ErrResponseUncertain) {
-		return bridgehost.DeliveryUncertain, err
+		return "", bridgehost.DeliveryUncertain, err
 	}
 	if appserver.IsInvalidRequest(err) && !startDirectly {
 		params := appserver.TurnStartParams{
-			ThreadID: tid,
-			Input:    input,
+			ThreadID:            tid,
+			ClientUserMessageID: id,
+			Input:               input,
 		}
 		b.mu.Lock()
 		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&params)
@@ -1624,12 +1636,12 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return bridgehost.DeliveryAccepted, nil
+			return "", bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return bridgehost.DeliveryUncertain, startErr
+			return "", bridgehost.DeliveryUncertain, startErr
 		}
-		return bridgehost.DeliveryUnsentError, startErr
+		return "", bridgehost.DeliveryUnsentError, startErr
 	}
-	return bridgehost.DeliveryUnsentError, err
+	return "", bridgehost.DeliveryUnsentError, err
 }

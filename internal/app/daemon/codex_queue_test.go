@@ -263,7 +263,7 @@ func TestMoveSessionTellsAStoppedCodex(t *testing.T) {
 		"older ones queued": {queued: []string{"old", "older"}, want: []string{"long task", note, "old", "older"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d, s, _, state := stoppedCodex(t, tt.queued...)
+			d, s, logs, state := stoppedCodex(t, tt.queued...)
 			if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "codex", Project: t.TempDir(), Note: note}); err != nil {
 				t.Fatal(err)
 			}
@@ -278,6 +278,7 @@ func TestMoveSessionTellsAStoppedCodex(t *testing.T) {
 			if got := state(); !slices.Equal(got.Took, tt.want) || len(got.Queue) != 0 {
 				t.Fatalf("turns began with %q, want %q; queued %v", got.Took, tt.want, got.Queue)
 			}
+			waitFor(t, "the log", func() bool { return strings.Contains(logs.String(), "a turn began with it") })
 		})
 	}
 }
@@ -317,5 +318,25 @@ func TestCodexTakesAMessageStoppedAndRestarted(t *testing.T) {
 				t.Fatalf("turns began with %q", got)
 			}
 		})
+	}
+}
+
+// A prompt typed is logged as taken once the agent's hook tells of a turn that
+// began with it, and not for a turn begun with something else.
+func TestTypedPromptIsTakenOnceATurnBeginsWithIt(t *testing.T) {
+	logs := &lockedBuffer{}
+	d, s := projectMCPDaemonLog(t, slog.New(slog.NewTextHandler(logs, nil)))
+	done := make(chan struct{})
+	go func() { defer close(done); d.typePrompt(s, "carry\non") }()
+	waitFor(t, "the prompt typed", func() bool { return strings.Contains(logs.String(), "first prompt: typed") })
+	d.turns.start(s.ID(), time.Now().UnixNano(), "something else")
+	time.Sleep(3 * initialPromptPoll)
+	if strings.Contains(logs.String(), "a turn began") {
+		t.Fatalf("another's turn counts:\n%s", logs)
+	}
+	d.turns.start(s.ID(), time.Now().UnixNano(), "carry on")
+	<-done
+	if got := logs.String(); !strings.Contains(got, "a turn began with it") || strings.Contains(got, "carry") {
+		t.Fatalf("logged:\n%s", got)
 	}
 }

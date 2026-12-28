@@ -278,6 +278,7 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			if b.epoch == epoch {
 				// Idle can release the abort waiter before turn/completed.
 				if aborting && wasActive {
+					b.interrupts++
 					b.holdQueueLocked()
 				}
 				b.settleTurnLocked()
@@ -354,6 +355,8 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		idx := b.blockIndexLocked(p.Item.ID)
 		var pieces []bridgehost.LivePiece
 		switch p.Item.Type {
+		case "userMessage":
+			b.beganWithLocked(p.Item)
 		case "reasoning":
 			if !b.thinkingSeen[p.Item.ID] {
 				b.thinkingSeen[p.Item.ID] = true
@@ -772,6 +775,7 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 	// Some servers send turn/completed without the last item/completed.
 	completedBefore := b.nextBlock
 	if status == "interrupted" {
+		b.interrupts++
 		b.holdQueueLocked()
 	}
 	b.settleTurnLocked()

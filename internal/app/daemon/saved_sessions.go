@@ -619,7 +619,8 @@ const (
 	initialPromptQuiet      = 1500 * time.Millisecond
 	initialPromptShellQuiet = 400 * time.Millisecond
 	initialPromptTimeout    = 2 * time.Minute
-	initialPromptTaken      = 2 * time.Second // for the agent to show that it is on a prompt typed
+	initialPromptBegins     = 10 * time.Second // for the agent to begin a turn with a prompt typed
+	initialPromptTaken      = 2 * time.Second  // for the agent to show that it is on a prompt typed
 )
 
 // prompting are the sessions with a prompt to be typed once their agent is
@@ -667,11 +668,7 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 	defer tick.Stop()
 	for {
 		if d.initialPromptReady(s, time.Now()) {
-			if err := s.Send(prompt, []byte{'\r'}); err != nil {
-				d.log.Warn("initial prompt: not typed", "session", s.ID(), "err", err)
-			} else {
-				d.log.Info("initial prompt: typed", "session", s.ID())
-			}
+			d.typePrompt(s, prompt)
 			return
 		}
 		select {
@@ -685,6 +682,44 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 		case <-tick.C:
 		}
 	}
+}
+
+// typePrompt types prompt to s and logs whether a turn began with it, once one
+// has, as its agent's hooks say. It is never typed again: the agent may have it
+// still.
+func (d *Daemon) typePrompt(s *session.Session, prompt string) {
+	typed := time.Now()
+	if err := s.Send(prompt, []byte{'\r'}); err != nil {
+		d.log.Warn("first prompt: not typed", "session", s.ID(), "err", err)
+		return
+	}
+	d.log.Info("first prompt: typed", "session", s.ID())
+	if agentreg.Caps(s.Agent())&protocol.CapHooks == 0 {
+		return
+	}
+	var ctxDone <-chan struct{}
+	if d.ctx != nil {
+		ctxDone = d.ctx.Done()
+	}
+	tick := time.NewTicker(initialPromptPoll)
+	defer tick.Stop()
+	for idle := typed; time.Since(idle) < initialPromptBegins; {
+		if d.turns.beganWith(s.ID(), typed.UnixNano(), prompt) {
+			d.log.Info("first prompt: a turn began with it", "session", s.ID())
+			return
+		}
+		select {
+		case <-s.Done():
+			return
+		case <-ctxDone:
+			return
+		case <-tick.C:
+		}
+		if st := s.Info().GetStatus(); protocol.AtWork(st) || st == protocol.AgentWaiting {
+			idle = time.Now() // on another, which the agent takes it after
+		}
+	}
+	d.log.Warn("first prompt: typed, but no turn began with it", "session", s.ID())
 }
 
 func (d *Daemon) initialPromptReady(s *session.Session, now time.Time) bool {

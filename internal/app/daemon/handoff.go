@@ -376,18 +376,6 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 		return
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.ThreadID() == "" {
-			d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
-			return
-		}
-		st, err := d.deliverViaCodexBridgeStatus(d.ctx, id, prompt)
-		if st == DeliveryAccepted || st == DeliveryUncertain {
-			if st == DeliveryUncertain {
-				d.log.Warn("handoff prompt: codex delivery uncertain; settling to avoid replay", "session", id, "err", err)
-			}
-			d.log.Info("handoff prompt: given to codex", "session", id, "status", st)
-			return
-		}
 		d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
 		return
 	}
@@ -1454,23 +1442,15 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.
 	for {
 		if !triedBridge && d.codexBridge(s.ID()) == b && b.ThreadID() != "" {
 			triedBridge = true
-			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
-				d.log.Info("handoff prompt: given to codex", "session", s.ID(), "status", st)
+			if d.promptCodex(s, b, prompt) {
 				return
 			}
 		}
 		if d.initialPromptReady(s, time.Now()) {
-			if !triedBridge && d.codexBridge(s.ID()) == b {
-				if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
-					d.log.Info("handoff prompt: given to codex", "session", s.ID(), "status", st)
-					return
-				}
+			if !triedBridge && d.codexBridge(s.ID()) == b && d.promptCodex(s, b, prompt) {
+				return
 			}
-			if err := s.Send(prompt, []byte{'\r'}); err != nil {
-				d.log.Warn("handoff prompt: not typed", "session", s.ID(), "err", err)
-			} else {
-				d.log.Info("handoff prompt: typed", "session", s.ID())
-			}
+			d.typePrompt(s, prompt)
 			return
 		}
 		select {
@@ -1484,6 +1464,22 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.
 		case <-tick.C:
 		}
 	}
+}
+
+// promptCodex gives s's Codex prompt through b, and logs whether a turn began
+// with it. It reports false if Codex did not get it, so that it may be typed.
+func (d *Daemon) promptCodex(s *session.Session, b *codexbridge.Bridge, prompt string) bool {
+	began, st, err := b.DeliverPrompt(d.ctx, prompt)
+	switch {
+	case began:
+		d.log.Info("first prompt: given to codex, a turn began with it", "session", s.ID())
+	case st != DeliveryAccepted && st != DeliveryUncertain:
+		d.log.Warn("first prompt: codex did not take it", "session", s.ID(), "err", err)
+		return false
+	default:
+		d.log.Warn("first prompt: sent to codex, but no turn began with it", "session", s.ID(), "err", err)
+	}
+	return true
 }
 
 func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg transcriptSegment, sandboxMode string) ([]*protocol.ChatMessage, bool) {

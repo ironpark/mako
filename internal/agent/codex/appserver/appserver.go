@@ -354,14 +354,15 @@ func (p SandboxPolicy) MarshalJSON() ([]byte, error) {
 }
 
 type TurnStartParams struct {
-	ThreadID          string             `json:"threadId"`
-	Input             []UserInput        `json:"input"`
-	Model             string             `json:"model,omitempty"`
-	Effort            string             `json:"effort,omitempty"`
-	ServiceTier       string             `json:"serviceTier,omitempty"`
-	ApprovalPolicy    string             `json:"approvalPolicy,omitempty"`
-	SandboxPolicy     *SandboxPolicy     `json:"sandboxPolicy,omitempty"`
-	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
+	ThreadID            string             `json:"threadId"`
+	ClientUserMessageID string             `json:"clientUserMessageId,omitempty"`
+	Input               []UserInput        `json:"input"`
+	Model               string             `json:"model,omitempty"`
+	Effort              string             `json:"effort,omitempty"`
+	ServiceTier         string             `json:"serviceTier,omitempty"`
+	ApprovalPolicy      string             `json:"approvalPolicy,omitempty"`
+	SandboxPolicy       *SandboxPolicy     `json:"sandboxPolicy,omitempty"`
+	CollaborationMode   *CollaborationMode `json:"collaborationMode,omitempty"`
 }
 
 type TurnInfo struct {
@@ -448,6 +449,10 @@ type ThreadItem struct {
 	Tool      string `json:"tool,omitempty"`
 	Server    string `json:"server,omitempty"`
 	Query     string `json:"query,omitempty"`
+	// Of a userMessage: the ID it was given with, which older versions leave
+	// out, and what it says.
+	ClientID string      `json:"clientId,omitempty"`
+	Content  []UserInput `json:"content,omitempty"`
 }
 
 type ItemNotification struct {
@@ -774,6 +779,19 @@ func (c *AppServerClient) ThreadQueueAdd(ctx context.Context, params ThreadQueue
 	var res ThreadQueueAddResult
 	err := c.Call(ctx, "thread/queue/add", params, &res)
 	return res, err
+}
+
+// ThreadQueueDelete takes a submission out of the queue of a thread, and reports
+// whether it was still in it: if not, a turn has begun with it.
+func (c *AppServerClient) ThreadQueueDelete(ctx context.Context, threadID, submissionID string) (bool, error) {
+	var res struct {
+		Deleted bool `json:"deleted"`
+	}
+	err := c.Call(ctx, "thread/queue/delete", struct {
+		ThreadID           string `json:"threadId"`
+		QueuedSubmissionID string `json:"queuedSubmissionId"`
+	}{threadID, submissionID}, &res)
+	return res.Deleted, err
 }
 
 func (c *AppServerClient) TurnStart(ctx context.Context, params TurnStartParams) (TurnStartResult, error) {
