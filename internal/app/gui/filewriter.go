@@ -154,6 +154,11 @@ func (w *fileWriter) write(path string, body []byte) {
 // wait returns once every write asked for has reached disk.
 func (w *fileWriter) wait() { w.wg.Wait() }
 
+// fileWriters are those of the files the window keeps, a chat's aside.
+func (m *model) fileWriters() []*fileWriter {
+	return []*fileWriter{m.prefsWriter, &m.ws.writer, m.web.writer, &m.launches.writer, m.titleCache.writer}
+}
+
 // writeWindowFile writes a file of the window's at path, making its folder
 // if need be, whole: a crash, or the window read meanwhile, finds the old
 // file or the new, never half of one.
