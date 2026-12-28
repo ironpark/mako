@@ -317,7 +317,7 @@ func (m *model) stopTurn(id string) { m.interruptTurn(id, func() {}) }
 func (m *model) interruptTurn(id string, failed func()) {
 	s, ok := m.session(id)
 	if m.ompRPCControls(id) {
-		m.abortOMPQueue(id)
+		m.abortOMPQueue(id, failed)
 		return
 	}
 	known, _ := registry.Lookup(s.GetAgent())
@@ -326,6 +326,8 @@ func (m *model) interruptTurn(id string, failed func()) {
 	if !ok || !m.link.isLinked() {
 		if conn != nil {
 			conn.Send(keys)
+		} else {
+			failed()
 		}
 		return
 	}

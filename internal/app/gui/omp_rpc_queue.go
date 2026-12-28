@@ -126,12 +126,15 @@ func (m *model) steerOMPQueue(id string, state *chatState) {
 	})
 }
 
-func (m *model) abortOMPQueue(id string) {
+// abortOMPQueue stops the turn of session id, and calls failed if it did not.
+func (m *model) abortOMPQueue(id string, failed func()) {
 	if !m.ompRPCControls(id) {
+		failed()
 		return
 	}
 	state := m.chatState(id)
 	if signal.Peek(state.ompSteering) {
+		failed()
 		return
 	}
 	s, _ := m.session(id)
@@ -166,6 +169,7 @@ func (m *model) abortOMPQueue(id string) {
 		signal.Set(state.ompSteering, false)
 		state := m.chatState(id)
 		if err != nil {
+			failed()
 			state.host.setSendNote(Tf("Could not confirm the stop: %s", nodeErr(err)))
 			return
 		}
@@ -287,7 +291,7 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			if len(v.Steering)+len(v.FollowUp) > 0 {
 				blocked := ggui.Derived(func(read ggui.Read) bool { return read.Get(busy) || read.Get(m.chatState(id).ompSteering) })
 				parts = append(parts, widget.Row(ui.Button(T("Stop and restore to draft"), func(turn ggui.UI) {
-					m.abortOMPQueue(id)
+					m.abortOMPQueue(id, func() {})
 					turn.Set(open, false)
 				}).Outline().BindDisabled(blocked)))
 			}

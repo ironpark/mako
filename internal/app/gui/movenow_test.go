@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -124,6 +125,51 @@ func TestMoveNowInAnOpenMenu(t *testing.T) {
 			r.settle()
 			if len(r.stops) != 0 {
 				t.Fatal("stopped the turn")
+			}
+		})
+	}
+}
+
+// An agent whose turn Move now did not stop is not told that it did.
+func TestMoveNowThatDidNotStop(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		redrop, ends bool
+		omp          bool
+	}{
+		{name: "dropped elsewhere meanwhile", redrop: true},
+		{name: "done by itself meanwhile", ends: true},
+		{name: "OMP", omp: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bee := workingBee()
+			if tt.omp {
+				bee.Agent, bee.Caps = "omp", protocol.CapOMPRPC
+			}
+			r := newStopRig(t, bee)
+			if tt.omp {
+				r.m.sessions.setConnected(&protocol.Node{Id: "local", Source: "self", Revision: protocol.Revision})
+				if !r.m.ompRPCControls("bee") {
+					t.Fatal("not controlled over RPC")
+				}
+			}
+			r.m.moveSession("bee", folder("/w/dest"))
+			r.m.moveNow(r.m.moveOf("bee"))
+			probeUntil(t, r.p, "the stop", func() bool { return len(r.stops) == 1 })
+			if tt.redrop {
+				r.m.moveSession("bee", folder("/w/other"))
+			}
+			if tt.ends {
+				r.status(protocol.AgentIdle)
+				r.check()
+			}
+			r.stopped <- errors.New("not connected")
+			r.settle()
+			r.status(protocol.AgentIdle)
+			r.check()
+			r.check()
+			if req := r.request(t); req.GetNote() != "" {
+				t.Fatalf("never stopped, it is told %q", req.GetNote())
 			}
 		})
 	}

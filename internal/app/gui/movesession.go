@@ -149,7 +149,11 @@ func (m *model) moveNow(mv *folderMove) {
 		return
 	}
 	mv.stopping = true
-	m.interruptTurn(mv.id, func() { mv.stopping = false })
+	m.interruptTurn(mv.id, func() {
+		if cur := m.moveOf(mv.id); cur != nil { // which may have taken the place of mv
+			cur.stopping, cur.stopped = false, false
+		}
+	})
 }
 
 // carryOnNote is what an agent stopped by moveNow is told in folder to.
