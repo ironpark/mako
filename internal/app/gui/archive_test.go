@@ -903,3 +903,70 @@ func TestAChatOutOfTheArchiveCloses(t *testing.T) {
 		}
 	}
 }
+
+// A project archived earlier shows for a chat started in it since. Picked, it
+// stays so while that chat is not known, as at a start or with its node away,
+// whatever else is archived then, and with a new session's tab shown too.
+func TestAPickStaysWhileItsChatsAreNotKnown(t *testing.T) {
+	m, a, _ := twoFolders(t)
+	k := scopeKey{Section: dirKey("local", "/w/c")}
+	m.keepProjectFolder("local", "/w/c", "")
+	c := &protocol.SessionInfo{Id: "c", NodeId: "local", Agent: "claude", Project: "/w/c", State: protocol.StateRunning}
+	known := append(slices.Clone(m.sessions.peekList()), c)
+	m.archive("c", nil, []scopeKey{k})
+	signal.Set(m.sessions.Sessions, known)
+	m.setScope(k)
+	sw := m.openSpaceWindow(allSpaceID)
+	m.spaceWindowSetScope(sw, k)
+	check := func(when string, want scopeKey) {
+		t.Helper()
+		if got := m.chrome.peekScope().scopeKey; got != want {
+			t.Errorf("%s, picked is %+v", when, got)
+		}
+		if got := signal.Peek(sw.scope); got != want {
+			t.Errorf("%s, picked in the Space window is %+v", when, got)
+		}
+		if got := m.chrome.lastScopes[allSpaceID]; got != want {
+			t.Errorf("%s, written down is %+v", when, got)
+		}
+	}
+	signal.Set(m.sessions.Sessions, nil)
+	check("with no chat known", k)
+	unsent, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/c"})
+	m.syncScopeToTab(unsent, true)
+	m.syncSpaceWindowScope(sw, unsent)
+	check("with a tab of it", k)
+	m.archive("a", nil, []scopeKey{a})
+	check("with another folder archived", k)
+	signal.Set(m.sessions.Sessions, known)
+	check("known again", k)
+	m.archive("c", []string{"c"}, []scopeKey{k})
+	check("archived again", scopeKey{})
+}
+
+// So it is as the window starts: its chats come after its workspace.
+func TestAPickStaysAsTheWindowStarts(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	m, p := windowOn(t, d)
+	k := scopeKey{Section: dirKey("local", "/w/c")}
+	m.keepProjectFolder("local", "/w/c", "")
+	kept := signal.Peek(m.Prefs).Projects
+	c := []*protocol.SessionInfo{{Id: "c", NodeId: "local", Agent: "claude", Project: "/w/c", State: protocol.StateRunning}}
+	m.archive("c", nil, []scopeKey{k})
+	signal.Set(m.sessions.Sessions, c)
+	m.setScope(k)
+	p.Frame()
+	m.saveWorkspace()
+	p.Frame()
+
+	next, q := windowOn(t, d, func(m *model) {
+		signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = kept; return p })
+	})
+	signal.Set(next.sessions.Sessions, []*protocol.SessionInfo{})
+	q.Frame()
+	signal.Set(next.sessions.Sessions, c)
+	q.Frame()
+	if got := next.chrome.peekScope().scopeKey; got != k {
+		t.Errorf("picked is %+v, want %+v", got, k)
+	}
+}

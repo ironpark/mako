@@ -80,6 +80,7 @@ func (m *model) shownRoots(g sessionGroup, machine string) []int {
 // setArchived puts chats and projects in the archive, the latest last, or
 // takes them out.
 func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
+	before := signal.Peek(m.Spaces)
 	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Archived = without(l.Archived, ids)
 		l.ArchivedProjects = without(l.ArchivedProjects, projects)
@@ -89,20 +90,34 @@ func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
 		}
 		return l
 	})
-	m.leaveArchived()
+	m.leaveArchived(before)
 }
 
 // leaveArchived has what is picked in each space, in the Space windows too, be
-// what the sidebar still shows of it, as things are archived, here or in
-// another window, or the last chat of a project archived before is gone.
-func (m *model) leaveArchived() {
-	m.chrome.moveScopes(m.shownScope)
+// what the sidebar still shows of it, now that things not archived before are,
+// here or in another window. A pick that before hid already stays: the chats
+// that show a project archived earlier may not be known, as at a start or with
+// their node away.
+func (m *model) leaveArchived(before spaceList) {
+	set := m.spacesNow()
+	if len(without(set.Archived, before.Archived)) == 0 && len(without(set.ArchivedProjects, before.ArchivedProjects)) == 0 {
+		return
+	}
+	was := set
+	was.Archived, was.ArchivedProjects = before.Archived, before.ArchivedProjects
+	left := func(space string, k scopeKey) scopeKey {
+		if m.shownScopeIn(was, space, k) != k {
+			return k
+		}
+		return m.shownScopeIn(set, space, k)
+	}
+	m.chrome.moveScopes(left)
 	for _, sw := range m.layout.spaceWindows {
 		if sw == nil {
 			continue
 		}
-		if k := signal.Peek(sw.scope); m.shownScope(sw.spaceID, k) != k {
-			m.noteSpaceWindowScope(sw, m.shownScope(sw.spaceID, k))
+		if k := signal.Peek(sw.scope); left(sw.spaceID, k) != k {
+			m.noteSpaceWindowScope(sw, left(sw.spaceID, k))
 		}
 	}
 }
@@ -111,7 +126,11 @@ func (m *model) leaveArchived() {
 // archived: its project, else every agent. One the space does not list is
 // itself, as its sessions may not be known yet.
 func (m *model) shownScope(space string, k scopeKey) scopeKey {
-	p := m.spacesNow()
+	return m.shownScopeIn(m.spacesNow(), space, k)
+}
+
+// shownScopeIn is shownScope with the spaces, and the archive, of p.
+func (m *model) shownScopeIn(p spaceSet, space string, k scopeKey) scopeKey {
 	i, _, ok := spaceIndexInSet(p, space)
 	if !ok || k.Section == "" || len(p.Archived) == 0 && len(p.ArchivedProjects) == 0 {
 		return k
