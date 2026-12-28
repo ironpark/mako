@@ -71,7 +71,10 @@ func (m *model) setTeam(id, lead string, then func()) {
 		return
 	}
 	window, name := m.moveWindow(id), m.nameOf(id)
-	prev := s.GetParentSessionId()
+	prev := "" // a plugin that started it, or a lead deleted since, leads no team to go back to
+	if p := indexSessions(m.sessions.peekList()).parent(s); p != nil {
+		prev = p.GetId()
+	}
 	title := Tf("Added %s to the team of %s", name, m.nameOf(lead))
 	if lead == "" {
 		title = Tf("Took %s out of the team of %s", name, m.nameOf(prev))

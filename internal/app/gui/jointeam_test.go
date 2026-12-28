@@ -695,3 +695,24 @@ func TestDeletingALeadSparesThoseWhoJoined(t *testing.T) {
 		t.Error("bee, which ant spawned, does not count")
 	}
 }
+
+// Undo takes an agent that joined a team out of it where who led it before, a
+// plugin or a lead deleted since, is no session to put it under again.
+func TestUndoWithNoTeamToGoBackTo(t *testing.T) {
+	for _, before := range []string{"plugin:ci", "gone"} {
+		list := inFolder("ant", "bee")
+		under(list[1], before)
+		r := newTeamRig(t, list...)
+		r.refuse = func(_, lead string) error {
+			if lead == before {
+				return errors.New("unknown session")
+			}
+			return nil
+		}
+		r.shows(t)
+		r.joinTeam("bee", "ant")
+		r.until(t, "bee put with ant", r.ledBy("bee", "ant"))
+		r.p.Tap("Undo")
+		r.until(t, "undone, once led by "+before, r.ledBy("bee", ""))
+	}
+}
