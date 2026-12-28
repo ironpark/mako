@@ -457,8 +457,9 @@ older build leaves `sessions` alone and shows them with their project.
 **The archive.** `archived_projects`, sections and roots keyed as
 `pinned_projects`, and `archived_sessions`, session IDs, are what a
 front-end keeps out of its lists until it is wanted again (revision 104).
-Nothing of an archived session ends. An archived project shows again while
-it has a session that is not archived. A daemon from before drops both from
+Nothing of an archived session ends. Once one is deleted, its own node takes
+it out of `archived_sessions`, and puts it back if it is reopened. An
+archived project shows again while it has a session that is not archived. A daemon from before drops both from
 an edit, so a front-end archives nothing with one.
 
 **Edits.** Only a daemon stamps: a front-end sends `workspace` with a delta
