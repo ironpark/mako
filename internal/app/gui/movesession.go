@@ -408,12 +408,13 @@ func (m *model) spaceAhead(mv *folderMove, s *protocol.SessionInfo) string {
 	return mv.space
 }
 
-// moveAhead has session s, if it is on the move and listed where it goes, go
-// to the space of ID to instead, with its section if that is among sections,
-// and reports whether it is.
+// moveAhead has session s, if that is one on the move as listed where it goes
+// (previewMoves), go to the space of ID to instead, with its section if that is
+// among sections, and reports whether it is.
 func (m *model) moveAhead(to string, sections []string, s *protocol.SessionInfo) bool {
 	mv := m.moveOf(s.GetId()).shown()
-	if mv == nil {
+	now, ok := m.session(s.GetId())
+	if mv == nil || !ok || s.GetProject() == now.GetProject() {
 		return false
 	}
 	if sec := sectionID(m.projectsNow(), s); !slices.Contains(sections, sec) {
@@ -421,10 +422,7 @@ func (m *model) moveAhead(to string, sections []string, s *protocol.SessionInfo)
 	} else {
 		mv.section, mv.owners = sec, []string{s.GetOwner()}
 	}
-	mv.space = to
-	if now, ok := m.session(s.GetId()); ok {
-		mv.from = m.spaceOfSession(now)
-	}
+	mv.space, mv.from = to, m.spaceOfSession(now)
 	m.setMove(s.GetId(), m.moveOf(s.GetId()))
 	return true
 }
