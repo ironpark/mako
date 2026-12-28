@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -690,5 +691,12 @@ func TestTabsFollowTheListsTeams(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// An open team hides none, so the color of its chevron follows no session.
+func TestAnOpenTeamsColorFollowsNoSession(t *testing.T) {
+	if got := teamColor(&model{}, nil); got != skin.Muted { // it has no sessions to ask
+		t.Fatalf("the color is %v", got)
 	}
 }

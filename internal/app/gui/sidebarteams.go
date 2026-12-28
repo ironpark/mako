@@ -234,6 +234,9 @@ func (m *model) foldTeam(lead string, fold bool) {
 // teamColor is the color of what the agents ids, hidden in a folded team, are
 // at: one that waits on the user before those at work.
 func teamColor(m *model, ids []string) color.Color {
+	if len(ids) == 0 {
+		return skin.Muted // following no session
+	}
 	status := signal.Get(ggui.Derived(func(ggui.Read) agentStatus {
 		m.sessions.unread()
 		most := agentIdle
