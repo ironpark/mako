@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -35,8 +36,17 @@ func pullRequestOf(address string) (*github, int64, error) {
 	return &github{owner: parts[0], repo: parts[1]}, n, nil
 }
 
+// ErrNoPullRequest is a pull request that GitHub does not know, or does not
+// show this node's login. ErrPullRequestUnread is one it does not answer for,
+// though it answers for others.
+var (
+	ErrNoPullRequest     = errors.New("no such pull request")
+	ErrPullRequestUnread = errors.New("the pull request cannot be read")
+)
+
 // PullRequestState is the state of the GitHub pull request at address: open,
-// merged or closed.
+// merged or closed. An error that is neither of the above is GitHub refusing
+// or not reached, as it would be for any other.
 func PullRequestState(ctx context.Context, address string) (string, error) {
 	g, n, err := pullRequestOf(address)
 	if err != nil {
@@ -52,5 +62,13 @@ func PullRequestState(ctx context.Context, address string) (string, error) {
 	err = g.graphql(ctx, `query($owner: String!, $repo: String!, $n: Int!) {
 		repository(owner: $owner, name: $repo) { pullRequest(number: $n) { state } }
 	}`, map[string]any{"owner": g.owner, "repo": g.repo, "n": n}, &data)
+	if refused, ok := errors.AsType[graphqlErrors](err); ok {
+		switch {
+		case refused.has("NOT_FOUND"):
+			return "", fmt.Errorf("%w: %w", ErrNoPullRequest, err)
+		case !refused.has("RATE_LIMITED"):
+			return "", fmt.Errorf("%w: %w", ErrPullRequestUnread, err)
+		}
+	}
 	return strings.ToLower(data.Repository.PullRequest.State), err
 }

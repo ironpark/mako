@@ -4,15 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/dev/forge"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+const testPR = "https://github.com/o/r/pull/1"
 
 // workAgent is a session's agent that tells of its work.
 type workAgent struct {
@@ -48,6 +56,14 @@ func (a workAgent) report(in reportProgressArgs) {
 	callProjectTool[reportProgressResult](a.t, a.client, toolReportProgress, in)
 }
 
+// become has GitHub say state of each pull request.
+func (a workAgent) become(state string) {
+	a.t.Helper()
+	if err := a.d.readPullRequests(a.t.Context(), true, func(context.Context, string) (string, error) { return state, nil }); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
 func (a workAgent) info() *protocol.SessionInfo {
 	a.t.Helper()
 	for _, s := range a.d.listSessions() {
@@ -57,6 +73,111 @@ func (a workAgent) info() *protocol.SessionInfo {
 	}
 	a.t.Fatal("the session is not listed")
 	return nil
+}
+
+// A closed pull request may be opened again.
+func TestAReopenedPullRequestIsOpen(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+	a.become("closed")
+	if !protocol.WorkSettled(a.info()) {
+		t.Fatal("a closed pull request is not settled")
+	}
+	a.become("open")
+	if protocol.WorkSettled(a.info()) {
+		t.Error("a pull request opened again is still told as closed")
+	}
+}
+
+// One GitHub does not know is asked for once, and holds back nothing.
+func TestAnUnknownPullRequestIsDropped(t *testing.T) {
+	a := newWorkAgent(t)
+	const typo = "https://github.com/o/r/pull/3444"
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{typo, testPR}})
+	asked := map[string]int{}
+	for range 3 {
+		if err := a.d.readPullRequests(t.Context(), true, func(_ context.Context, url string) (string, error) {
+			asked[url]++
+			if url == typo {
+				return "", forge.ErrNoPullRequest
+			}
+			return "open", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked[typo] != 1 || asked[testPR] != 3 {
+		t.Errorf("asked %v", asked)
+	}
+	a.become("merged")
+	if !protocol.WorkSettled(a.info()) {
+		t.Errorf("held back: %v", a.info().GetAgentWork())
+	}
+}
+
+// GitHub refusing one refuses the rest, so the round ends there; one it
+// merely has no answer for does not keep the others from being read.
+func TestARefusedRoundEnds(t *testing.T) {
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"}})
+	round := func(refusal error) (asked int, err error) {
+		err = a.d.readPullRequests(t.Context(), true, func(context.Context, string) (string, error) { asked++; return "", refusal })
+		return asked, err
+	}
+	limit := errors.New("API rate limit exceeded")
+	if asked, err := round(limit); asked != 1 || !errors.Is(err, limit) {
+		t.Errorf("refused: asked %d times, %v", asked, err)
+	}
+	if asked, err := round(forge.ErrPullRequestUnread); asked != 3 || err != nil {
+		t.Errorf("one unread: asked %d times, %v", asked, err)
+	}
+}
+
+// While GitHub refuses it is asked ever less, whatever the agents tell, and
+// every minute again once it answers; a closed pull request only at times.
+func TestPullRequestsAreAskedForLessWhileRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+		d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+			records["s"] = &sessionstore.Record{ID: "s", Meta: sessionstore.Meta{PullRequests: []sessionstore.PullRequest{{URL: testPR}}}}
+			return true
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		var asked atomic.Int32
+		var answer atomic.Pointer[string] // nil while refused
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.watchPullRequests(ctx, func(context.Context, string) (string, error) {
+				asked.Add(1)
+				if state := answer.Load(); state != nil {
+					return *state, nil
+				}
+				return "", errors.New("API rate limit exceeded")
+			})
+		}()
+		over := func(what string, span time.Duration, want int32) {
+			t.Helper()
+			asked.Store(0)
+			time.Sleep(span)
+			synctest.Wait()
+			if asked := asked.Load(); asked != want {
+				t.Errorf("%s: asked %d times in %v, want %d", what, asked, span, want)
+			}
+		}
+		d.pullRequestsTold <- struct{}{}
+		time.Sleep(pullRequestsEvery / 2) // between two rounds, for exact counts
+		over("refused", time.Hour, 5)     // after 2, 6, 14, 30 and 60 minutes
+		over("still refused", 3*time.Hour, 6)
+		answer.Store(new("open"))
+		time.Sleep(pullRequestsMaxWait)
+		over("open", time.Hour, 60)
+		answer.Store(new("closed"))
+		time.Sleep(pullRequestsEvery)
+		over("closed", time.Hour, 6)
+		cancel()
+		<-done
+	})
 }
 
 // What mako cannot follow does not cost the agent its progress.
@@ -118,7 +239,7 @@ func TestAnAgentsPullRequestsAreFollowed(t *testing.T) {
 	var asked []string
 	read := func() {
 		asked = nil
-		d.readPullRequests(t.Context(), func(_ context.Context, url string) (string, error) {
+		_ = d.readPullRequests(t.Context(), false, func(_ context.Context, url string) (string, error) {
 			asked = append(asked, url)
 			if says[url] == "" {
 				return "", errors.New("no answer")

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -182,21 +181,35 @@ func (g *github) graphql(ctx context.Context, query string, vars map[string]any,
 	}
 	var reply struct {
 		Data   json.RawMessage `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
+		Errors []graphqlError  `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &reply); err != nil {
 		return fmt.Errorf("cannot read what GitHub answered: %w", err)
 	}
 	if len(reply.Errors) > 0 {
-		msgs := make([]string, len(reply.Errors))
-		for i, e := range reply.Errors {
-			msgs[i] = e.Message
-		}
-		return errors.New(strings.Join(msgs, "; "))
+		return graphqlErrors(reply.Errors)
 	}
 	return json.Unmarshal(reply.Data, v)
+}
+
+// graphqlErrors is what GitHub said of a query it took but could not answer.
+type graphqlErrors []graphqlError
+
+type graphqlError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+func (e graphqlErrors) Error() string {
+	msgs := make([]string, len(e))
+	for i, one := range e {
+		msgs[i] = one.Message
+	}
+	return strings.Join(msgs, "; ")
+}
+
+func (e graphqlErrors) has(kind string) bool {
+	return slices.ContainsFunc(e, func(one graphqlError) bool { return one.Type == kind })
 }
 
 // githubCall makes a request of GitHub's API with the node's login, its

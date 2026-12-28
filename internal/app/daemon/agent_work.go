@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -12,8 +14,14 @@ import (
 )
 
 const (
-	// pullRequestsEvery is how often the pull requests of agents are read.
-	pullRequestsEvery   = time.Minute
+	// pullRequestsEvery is how often the open pull requests of agents are
+	// read. Closed ones, which may be opened again, are only in every
+	// closedPullRequestRounds-th round. While GitHub refuses or is not
+	// reached, the wait doubles up to pullRequestsMaxWait.
+	pullRequestsEvery       = time.Minute
+	closedPullRequestRounds = 10
+	pullRequestsMaxWait     = 30 * time.Minute
+
 	pullRequestTimeout  = 20 * time.Second
 	maxAgentPullRequest = 16
 )
@@ -45,7 +53,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	if len(told) == 0 && !in.CanClose && !d.storeSessions().HasRecord(id) {
 		return nil
 	}
-	var tooMany bool
+	var tooMany, unread bool
 	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
 		prs := slices.Clone(m.PullRequests)
 		if in.Done == 0 {
@@ -66,6 +74,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		if slices.Equal(prs, m.PullRequests) && m.CanClose == in.CanClose {
 			return false
 		}
+		unread = slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.ForgeState == "" })
 		m.PullRequests, m.CanClose = prs, in.CanClose
 		return true
 	})
@@ -78,66 +87,82 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		return nil
 	}
 	d.changes.fire(true, false)
-	select {
-	case d.pullRequestsTold <- struct{}{}:
-	default:
+	if unread {
+		select {
+		case d.pullRequestsTold <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
 
-// watchPullRequests follows the agents' pull requests until each is merged
-// or closed.
-func (d *Daemon) watchPullRequests(ctx context.Context) {
-	tick := time.NewTicker(pullRequestsEvery)
-	defer tick.Stop()
-	for {
-		d.readPullRequests(ctx, forge.PullRequestState)
+// watchPullRequests follows the agents' pull requests until each is merged.
+func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Context, url string) (string, error)) {
+	wait := pullRequestsEvery
+	for round := 0; ; round++ {
+		told := d.pullRequestsTold
+		if err := d.readPullRequests(ctx, round%closedPullRequestRounds == 0, read); err != nil {
+			d.log.Debug("GitHub does not answer for the agents' pull requests", "err", err)
+			wait, told = min(2*wait, pullRequestsMaxWait), nil
+		} else {
+			wait = pullRequestsEvery
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
-		case <-d.pullRequestsTold:
+		case <-time.After(wait):
+		case <-told:
 		}
 	}
 }
 
-// readPullRequests reads each pull request not settled yet, once however many
-// sessions have it, and keeps what became of it.
-func (d *Daemon) readPullRequests(ctx context.Context, read func(ctx context.Context, url string) (string, error)) {
-	states := map[string]string{}
-	changed := false
-	for _, rec := range d.storeSessions().AllRecords() {
-		moved := false
-		for _, pr := range rec.Meta.PullRequests {
-			if protocol.PullRequestSettled(pr.ForgeState) {
-				continue
-			}
-			state, done := states[pr.URL]
-			if !done {
-				if ctx.Err() != nil {
-					return
+// readPullRequests reads each open pull request, and with closed each closed
+// one, once however many sessions have it, and keeps what became of it. One
+// GitHub does not know is dropped, as nothing ever settles it. It stops at
+// the first GitHub gives no answer for, returning why.
+func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ctx context.Context, url string) (string, error)) error {
+	records := d.storeSessions().AllRecords()
+	states, unknown := map[string]string{}, map[string]bool{}
+	refused := func() error {
+		for _, rec := range records {
+			for _, pr := range rec.Meta.PullRequests {
+				if _, done := states[pr.URL]; done || pr.ForgeState == protocol.PullRequestMerged || pr.ForgeState == protocol.PullRequestClosed && !closed {
+					continue
 				}
 				asked, cancel := context.WithTimeout(ctx, pullRequestTimeout)
-				var err error
-				state, err = read(asked, pr.URL)
+				state, err := read(asked, pr.URL)
 				cancel()
-				if err != nil {
+				switch {
+				case errors.Is(err, forge.ErrNoPullRequest):
+					unknown[pr.URL] = true
+				case errors.Is(err, forge.ErrPullRequestUnread):
 					d.log.Debug("could not read an agent's pull request", "url", pr.URL, "err", err)
+				case err != nil:
+					return err
 				}
 				states[pr.URL] = state
 			}
-			moved = moved || state != "" && state != pr.ForgeState
 		}
-		if !moved {
+		return nil
+	}()
+	became := func(m sessionstore.Meta) []sessionstore.PullRequest {
+		var next []sessionstore.PullRequest
+		for _, pr := range m.PullRequests {
+			pr.ForgeState = cmp.Or(states[pr.URL], pr.ForgeState)
+			if unknown[pr.URL] {
+				continue
+			}
+			next = append(next, pr)
+		}
+		return next
+	}
+	changed := false
+	for _, rec := range records {
+		if slices.Equal(became(rec.Meta), rec.Meta.PullRequests) {
 			continue
 		}
 		_, kept, err := d.storeSessions().CommitMeta(rec.ID, func(m *sessionstore.Meta) bool {
-			prs := slices.Clone(m.PullRequests)
-			for i, pr := range prs {
-				if state := states[pr.URL]; state != "" {
-					prs[i].ForgeState = state
-				}
-			}
+			prs := became(*m)
 			if slices.Equal(prs, m.PullRequests) {
 				return false
 			}
@@ -152,4 +177,5 @@ func (d *Daemon) readPullRequests(ctx context.Context, read func(ctx context.Con
 	if changed {
 		d.changes.fire(true, false)
 	}
+	return refused
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/customactions"
 	"github.com/ironpark/mako/internal/dev/codesearch"
+	"github.com/ironpark/mako/internal/dev/forge"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
@@ -673,7 +674,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.runRoutines(ctx) })
 	wg.Go(func() { d.autoRestoreSessions(ctx) })
 	wg.Go(func() { d.expireAttachments(ctx) })
-	wg.Go(func() { d.watchPullRequests(ctx) })
+	wg.Go(func() { d.watchPullRequests(ctx, forge.PullRequestState) })
 	var ahpWG sync.WaitGroup
 	if cfg.AHP.Listen != "" {
 		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })
