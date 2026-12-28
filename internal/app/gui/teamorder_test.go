@@ -335,3 +335,22 @@ func TestACapsuleLetGoFarOutsideStaysInView(t *testing.T) {
 		t.Fatalf("ant is out of view at %v", ant)
 	}
 }
+
+// A screen reader is told a capsule's new name once its agent is renamed.
+func TestARenamedCapsuleTellsItsName(t *testing.T) {
+	m, p := newTeamProbe(t, 900, "ant", "bee")
+	at := capsuleAt(t, p, "ant")
+	all := slotSessions("lead", "ant", "bee")
+	for _, s := range all[1:] {
+		s.ParentSessionId = "lead000000"
+	}
+	all[1].Name = "wasp"
+	signal.Set(m.sessions.Sessions, all)
+	p.Frame()
+	if got := capsuleAt(t, p, "wasp"); got != at {
+		t.Fatalf("wasp is at %v, want %v", got, at)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "ant"); ok {
+		t.Fatal("the capsule still tells its old name")
+	}
+}

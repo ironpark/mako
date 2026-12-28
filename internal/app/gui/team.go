@@ -130,9 +130,11 @@ func teamCapsule(m *model, parent, kid string, key capsuleKey) ggui.Widget {
 		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share, radius: capsuleRadius - 1})
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius)
-	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
+	label := ggui.Derived(func(read ggui.Read) string {
+		return sessionTitle(cmp.Or(read.Get(sess), &protocol.SessionInfo{Id: kid}), read.Get(title))
+	})
 	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: capsuleRadius}), func(ggui.UI) { m.openThread(parent, kid) }).
-		Ghost().Pad(0).Radius(capsuleRadius).Name(label).Key(key)
+		Ghost().Pad(0).Radius(capsuleRadius).BindName(label).Key(key)
 	return ui.Tooltip(button, T("Open its thread"))
 }
 
