@@ -21,7 +21,9 @@ type reportProgressArgs struct {
 	Done  int `json:"done" jsonschema:"Steps finished so far, 0 when starting. Never more than total."`
 	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000. Use 100 to give done as a percentage."`
 	// MinutesLeft is 0 when the agent gives no estimate.
-	MinutesLeft float64 `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
+	MinutesLeft  float64  `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
+	PullRequests []string `json:"pull_requests,omitempty" jsonschema:"Addresses of the GitHub pull requests you opened or took over for this work, as https://github.com/owner/repo/pull/1. Mako keeps them and follows whether they are merged, so once each is enough."`
+	CanClose     bool     `json:"can_close,omitempty" jsonschema:"With done equal to total only: true when the user can delete this session, as nothing is unsaved, unpushed or waiting for an answer. Mako tells by itself for merged pull requests."`
 }
 
 // UnmarshalJSON requires explicit non-null integer done and total fields so
@@ -32,7 +34,9 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 		Done  *int `json:"done"`
 		Total *int `json:"total"`
 		// Without an estimate, omitted or null, the pace tells.
-		MinutesLeft float64 `json:"minutes_left"`
+		MinutesLeft  float64  `json:"minutes_left"`
+		PullRequests []string `json:"pull_requests"`
+		CanClose     bool     `json:"can_close"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -45,7 +49,7 @@ func (a *reportProgressArgs) UnmarshalJSON(data []byte) error {
 	if raw.Total == nil {
 		return errors.New("total is required")
 	}
-	a.Done, a.Total, a.MinutesLeft = *raw.Done, *raw.Total, raw.MinutesLeft
+	*a = reportProgressArgs{Done: *raw.Done, Total: *raw.Total, MinutesLeft: raw.MinutesLeft, PullRequests: raw.PullRequests, CanClose: raw.CanClose}
 	return nil
 }
 
@@ -68,6 +72,12 @@ func (d *Daemon) reportAgentProgress(peer *agentPeer, in reportProgressArgs) (re
 	}
 	if !(in.MinutesLeft >= 0 && in.MinutesLeft <= maxProgressMinutes) {
 		return reportProgressResult{}, fmt.Errorf("minutes_left must be 0 to %d", maxProgressMinutes)
+	}
+	if in.CanClose && in.Done < in.Total {
+		return reportProgressResult{}, errors.New("can_close is for a finished job, with done equal to total")
+	}
+	if err := d.noteAgentWork(s.ID(), in); err != nil {
+		return reportProgressResult{}, err
 	}
 	s.ReportJobProgress(uint32(in.Done), uint32(in.Total), time.Duration(in.MinutesLeft*float64(time.Minute)), time.Now())
 	return reportProgressResult{Done: in.Done, Total: in.Total}, nil

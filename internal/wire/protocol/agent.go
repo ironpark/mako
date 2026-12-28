@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionAnswersForNodes
+const Revision = RevisionAgentWork
+
+// RevisionAgentWork adds SessionInfo.agent_work, the pull requests of an
+// agent's work and whether its session can be deleted.
+const RevisionAgentWork = 104
 
 // RevisionAnswersForNodes has a daemon set trusted in its state's peers for
 // the nodes it answers for itself. An older one passes on what others set.

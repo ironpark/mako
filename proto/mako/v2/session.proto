@@ -216,6 +216,28 @@ message SessionInfo {
   // current job; unset when it told of none, or once the session has ended
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
+  // agent_work is what became of the agent's work, which tells whether the
+  // session can be deleted; unset when its agent told of none. Kept with the
+  // saved session (revision 104).
+  AgentWork agent_work = 53;
+}
+
+// AgentWork is what became of an agent's work (revision 104).
+message AgentWork {
+  // pull_requests are those the agent said it opened or took over.
+  repeated AgentPullRequest pull_requests = 1;
+  // can_close says that the agent has nothing left that is unsaved or waits
+  // for the user.
+  bool can_close = 2;
+}
+
+// AgentPullRequest is a pull request of an agent's work (revision 104).
+message AgentPullRequest {
+  // url is the pull request's address.
+  string url = 1;
+  // state is what its forge last said, open, merged or closed, "" before it
+  // was read.
+  string state = 2;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).

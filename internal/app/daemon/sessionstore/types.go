@@ -80,6 +80,7 @@ func (r *Record) Clone() *Record {
 	cp.Def = r.Def.Clone()
 	cp.Meta = r.Meta
 	cp.Meta.FormerNames = slices.Clone(r.Meta.FormerNames)
+	cp.Meta.PullRequests = slices.Clone(r.Meta.PullRequests)
 	cp.Place = r.Place.Clone()
 	cp.Conv = r.Conv.Clone()
 	cp.Provider = r.Provider.Clone()
@@ -217,6 +218,17 @@ type Meta struct {
 	Rev       uint64 `json:"rev,omitempty"`
 	// FormerNames are the names the session had before Name, latest last.
 	FormerNames []string `json:"former_names,omitempty"`
+	// PullRequests and CanClose are what the agent told of its work.
+	PullRequests []PullRequest `json:"pull_requests,omitempty"`
+	CanClose     bool          `json:"can_close,omitempty"`
+}
+
+// PullRequest is a pull request of a session's agent. ForgeState is what its
+// forge last said of it, "" before it was read, and nothing of the session's
+// own state.
+type PullRequest struct {
+	URL        string `json:"url"`
+	ForgeState string `json:"forge_state,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.
@@ -224,7 +236,7 @@ const maxFormerNames = 16
 
 // IsZero reports whether m says nothing of its session.
 func (m Meta) IsZero() bool {
-	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0
+	return m.Name == "" && !m.AutoNamed && !m.UserNamed && m.AutoTitle == "" && m.Title == "" && m.Rev == 0 && len(m.FormerNames) == 0 && len(m.PullRequests) == 0 && !m.CanClose
 }
 
 // noteRename keeps prev among m's former names when m has another name now.

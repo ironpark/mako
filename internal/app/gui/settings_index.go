@@ -21,6 +21,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "text", Heading: "Agent progress", Title: "Fill an agent's row as it works", Hint: "The row in the sidebar fills up as the agent finishes the steps of its job."},
 	{Section: "text", Heading: "Agent progress", Title: "Fill colour", Hint: "Pick one, or type a hex colour such as #6cc08a."},
 	{Section: "text", Heading: "Agent progress", Title: "Colour when done", Hint: "A little stronger than the fill, in the same colour or your own."},
+	{Section: "text", Heading: "Agent progress", Title: "Colour when merged", Hint: "The strongest, once its pull request is merged or closed, or the agent says the chat can be deleted."},
 	{Section: "chat", Heading: "", Title: "Tool activity", Hint: "The chat menu changes it for one conversation."},
 	{Section: "chat", Heading: "", Title: "Auto-scroll to latest", Hint: "Go to the newest message when you come back to Mako."},
 	{Section: "chat", Heading: "", Title: "Tool images", Hint: "Screenshots and other images show without opening their call."},

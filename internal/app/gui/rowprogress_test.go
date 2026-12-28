@@ -380,10 +380,10 @@ func TestOnlyAFinishedRowIsDone(t *testing.T) {
 	}{
 		"part way":         {protocol.AgentWorking, 1, false, rowShare{Of: 0.25}},
 		"wrapping up":      {protocol.AgentWorking, 4, false, rowShare{Of: 1}},
-		"finished":         {protocol.AgentDone, 4, false, rowShare{Of: 1, Done: true}},
+		"finished":         {protocol.AgentDone, 4, false, rowShare{Of: 1, Stage: rowDone}},
 		"waiting":          {protocol.AgentWaiting, 4, false, rowShare{Of: 1}},
-		"in a team":        {protocol.AgentDone, 1, true, rowShare{Of: 1, Done: true}},
-		"tells no status":  {"", 4, false, rowShare{Of: 1, Done: true}},
+		"in a team":        {protocol.AgentDone, 1, true, rowShare{Of: 1, Stage: rowDone}},
+		"tells no status":  {"", 4, false, rowShare{Of: 1, Stage: rowDone}},
 		"ended unfinished": {protocol.AgentDone, 1, false, rowShare{}},
 	} {
 		m := newShortcutsTestModel(t)
@@ -393,6 +393,41 @@ func TestOnlyAFinishedRowIsDone(t *testing.T) {
 		m.noteStatus(next)
 		signal.Set(m.sessions.Sessions, next)
 		if got := rowShareOf(m, "ant000000", c.keepDone); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// The row of an agent whose work is merged says so, looked at or not, until
+// the agent is at work again; one pull request left open holds it back.
+func TestARowWithItsWorkMergedCanGo(t *testing.T) {
+	prs := func(states ...string) *protocol.AgentWork {
+		w := &protocol.AgentWork{}
+		for _, state := range states {
+			w.PullRequests = append(w.PullRequests, &protocol.AgentPullRequest{State: state})
+		}
+		return w
+	}
+	waved := func(w *protocol.AgentWork) *protocol.AgentWork { w.CanClose = true; return w }
+	for name, c := range map[string]struct {
+		state, status string
+		work          *protocol.AgentWork
+		want          rowShare
+	}{
+		"merged":              {protocol.StateRunning, protocol.AgentIdle, prs("merged"), rowShare{Of: 1, Stage: rowMerged}},
+		"closed":              {protocol.StateRunning, protocol.AgentIdle, prs("closed"), rowShare{Of: 1, Stage: rowMerged}},
+		"stopped":             {protocol.StateStopped, "", prs("merged"), rowShare{Of: 1, Stage: rowMerged}},
+		"one open":            {protocol.StateRunning, protocol.AgentIdle, prs("merged", "open"), rowShare{}},
+		"not read yet":        {protocol.StateRunning, protocol.AgentIdle, prs(""), rowShare{}},
+		"open, said to close": {protocol.StateRunning, protocol.AgentIdle, waved(prs("open")), rowShare{}},
+		"said to close":       {protocol.StateRunning, protocol.AgentIdle, waved(prs()), rowShare{Of: 1, Stage: rowMerged}},
+		"at work again":       {protocol.StateRunning, protocol.AgentWorking, prs("merged"), rowShare{}},
+		"waits on the user":   {protocol.StateRunning, protocol.AgentWaiting, prs("merged"), rowShare{}},
+		"told nothing":        {protocol.StateRunning, protocol.AgentIdle, nil, rowShare{}},
+	} {
+		m := newShortcutsTestModel(t)
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "ant000000", NodeId: "n1", Agent: "claude", State: c.state, Status: c.status, AgentWork: c.work}})
+		if got := rowShareOf(m, "ant000000", false); got != c.want {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}
@@ -421,6 +456,9 @@ func TestTheDoneColourFollowsTheFill(t *testing.T) {
 		if got := done(c.fill, c.done); got != c.want {
 			t.Errorf("fill %q, done %q: %v, want %v", c.fill, c.done, got, c.want)
 		}
+	}
+	if got := rowMergedColor("#6aa7ff", "#a993ff", ""); got != skin.Hex(0xa993ff) {
+		t.Errorf("a merged row with no colour of its own is in %v, want the done one", got)
 	}
 }
 

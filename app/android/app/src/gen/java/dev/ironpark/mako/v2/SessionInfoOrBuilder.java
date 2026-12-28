@@ -820,4 +820,27 @@ public interface SessionInfoOrBuilder extends
    * @return The jobProgress.
    */
   dev.ironpark.mako.v2.JobProgress getJobProgress();
+
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset when its agent told of none. Kept with the
+   * saved session (revision 104).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return Whether the agentWork field is set.
+   */
+  boolean hasAgentWork();
+  /**
+   * <pre>
+   * agent_work is what became of the agent's work, which tells whether the
+   * session can be deleted; unset when its agent told of none. Kept with the
+   * saved session (revision 104).
+   * </pre>
+   *
+   * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
+   * @return The agentWork.
+   */
+  dev.ironpark.mako.v2.AgentWork getAgentWork();
 }

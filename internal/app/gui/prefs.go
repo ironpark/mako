@@ -183,6 +183,11 @@ func (p prefs) normalized() prefs {
 	} else {
 		p.AgentDoneColor = d.AgentDoneColor
 	}
+	if c, ok := skin.ParseHex(p.AgentMergedColor); ok {
+		p.AgentMergedColor = skin.HexString(c)
+	} else {
+		p.AgentMergedColor = d.AgentMergedColor
+	}
 	switch p.CursorStyle {
 	case "block", "bar", "underline":
 	default:
