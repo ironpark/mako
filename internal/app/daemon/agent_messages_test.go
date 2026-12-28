@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -356,4 +360,341 @@ func FuzzParseMessageStateFilter(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestAgentMessagesPrunesHistoryByAgeCountAndBytesPreservingPending(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	oldTime := now.Add(-(maxAgentHistoryAge + 24*time.Hour))
+
+	// Build a bloated agent-messages.json with:
+	// - an old pending message (must NEVER be dropped from inbox or history)
+	// - old settled messages (> maxAgentHistoryAge, must be pruned on load)
+	// - a legacy zero-timestamp settled message (must not be pruned by age alone)
+	// - multi-project settled history exceeding maxTotalAgentHistory and maxAgentHistoryBytes
+	// - a stale empty inbox entry
+	oldPending := agentMessage{ID: 1, From: "coord", To: "pending-agent", Text: "must survive", Created: oldTime}
+	seed := messageFile{
+		Version: agentMessageFileVersion,
+		Inboxes: map[string][]agentMessage{
+			"pending-agent": {oldPending},
+			"stale-empty":   {},
+		},
+		History: []agentMessageRecord{
+			{Message: oldPending, Project: "/proj-old", State: "pending", Stamped: true},
+			{Message: agentMessage{ID: 2, From: "a", To: "b", Text: "ancient settled", Created: oldTime}, Project: "/proj-old", State: "acknowledged", Stamped: true},
+		},
+	}
+	nextID := uint64(3)
+	// Add > maxTotalAgentHistory settled messages across multiple projects.
+	for p := range 6 {
+		proj := fmt.Sprintf("/proj-%d", p)
+		for range 120 {
+			seed.History = append(seed.History, agentMessageRecord{
+				Message: agentMessage{
+					ID:      nextID,
+					From:    "a",
+					To:      "b",
+					Text:    "recent settled message",
+					Created: now.Add(-time.Hour),
+				},
+				Project: proj,
+				State:   "delivered",
+				Stamped: true,
+			})
+			nextID++
+		}
+	}
+	// Add a zero-timestamp legacy record near the end so byte/count caps don't evict it.
+	legacyZeroID := nextID
+	seed.History = append(seed.History, agentMessageRecord{
+		Message: agentMessage{ID: legacyZeroID, From: "legacy", To: "b", Text: "zero-ts legacy"},
+		Project: "/proj-legacy",
+		State:   "acknowledged",
+	})
+	nextID++
+
+	// Add large settled messages exceeding maxAgentHistoryBytes (~750 KiB total).
+	bigBody := strings.Repeat("x", 25<<10)
+	for range 30 {
+		seed.History = append(seed.History, agentMessageRecord{
+			Message: agentMessage{
+				ID:      nextID,
+				From:    "a",
+				To:      "b",
+				Text:    bigBody,
+				Created: now.Add(-time.Minute),
+			},
+			Project: "/proj-big",
+			State:   "acknowledged",
+			Stamped: true,
+		})
+		nextID++
+	}
+	seed.Next = nextID - 1
+
+	bloatedBytes, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "agent-messages.json")
+	if err := os.WriteFile(path, bloatedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var store agentMessages
+	if err := store.load(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pending message MUST remain in inbox and history.
+	pending, _ := store.pending("pending-agent")
+	if len(pending) != 1 || pending[0].ID != oldPending.ID {
+		t.Fatalf("old pending inbox lost: %+v", pending)
+	}
+	if _, ok := store.received("pending-agent", oldPending.ID); !ok {
+		t.Fatal("old pending message dropped from history")
+	}
+	// Stale empty inbox key must be pruned.
+	store.mu.Lock()
+	_, hasStaleEmpty := store.data.Inboxes["stale-empty"]
+	hist := append([]agentMessageRecord(nil), store.data.History...)
+	dirty := store.dirty
+	store.mu.Unlock()
+	if hasStaleEmpty {
+		t.Fatal("empty inbox key was not pruned on load")
+	}
+	if !dirty {
+		t.Fatal("load did not mark store dirty after pruning bloated file")
+	}
+
+	// Verify old settled record was pruned, legacy zero-ts record survived, and
+	// settled bytes/count are bounded while pending records are preserved.
+	settledBytes := 0
+	settledCount := 0
+	sawLegacyZero := false
+	for _, r := range hist {
+		if r.Message.ID == 2 {
+			t.Fatal("old settled message (> maxAgentHistoryAge) survived load pruning")
+		}
+		if r.Message.ID == legacyZeroID {
+			sawLegacyZero = true
+		}
+		if r.State != "pending" {
+			settledCount++
+			settledBytes += len(r.Message.Text)
+		}
+	}
+	if !sawLegacyZero {
+		t.Fatal("zero-timestamp legacy settled record was wrongly dropped")
+	}
+	if settledCount > maxTotalAgentHistory {
+		t.Fatalf("retained settled history count = %d > maxTotalAgentHistory (%d)", settledCount, maxTotalAgentHistory)
+	}
+	if settledBytes > maxAgentHistoryBytes {
+		t.Fatalf("retained settled bytes = %d > maxAgentHistoryBytes (%d)", settledBytes, maxAgentHistoryBytes)
+	}
+
+	// Closing flushes the compacted file to disk; verify file shrank significantly.
+	if err := store.close(); err != nil {
+		t.Fatal(err)
+	}
+	compactedStat, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compactedStat.Size() >= int64(len(bloatedBytes)) {
+		t.Fatalf("compacted file size %d not smaller than bloated %d", compactedStat.Size(), len(bloatedBytes))
+	}
+
+	// Acknowledging the old pending message makes it eligible for age pruning
+	// immediately on ack, while clearing its inbox key.
+	if err := store.ackMessages("pending-agent", oldPending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.received("pending-agent", oldPending.ID); ok {
+		t.Fatal("newly acknowledged >7d message was not pruned on ack")
+	}
+	store.mu.Lock()
+	_, hasEmptyAfterAck := store.data.Inboxes["pending-agent"]
+	store.mu.Unlock()
+	if hasEmptyAfterAck {
+		t.Fatal("empty inbox key remained after ackMessages")
+	}
+}
+
+func TestAgentMessagesZeroTimestampSettledNotPrunedByAge(t *testing.T) {
+	now := time.Now().UTC()
+	records := []agentMessageRecord{
+		{Message: agentMessage{ID: 1, From: "a", To: "b", Text: "legacy zero ts"}, Project: "/p", State: "acknowledged"},
+		{Message: agentMessage{ID: 2, From: "a", To: "b", Text: "recent", Created: now}, Project: "/p", State: "acknowledged"},
+	}
+	kept, trimmed := trimAgentHistoryAt(records, now)
+	if trimmed || len(kept) != 2 {
+		t.Fatalf("zero-timestamp legacy record was wrongly pruned: trimmed=%v kept=%+v", trimmed, kept)
+	}
+}
+
+func TestAgentMessagesNoOpAckDoesNotRewriteDisk(t *testing.T) {
+	dir := t.TempDir()
+	var store agentMessages
+	if err := store.load(dir); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := store.send("a", "b", "hello", "/proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ackMessages("b", msg.ID); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(store.path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	genBefore := store.gen
+	store.mu.Unlock()
+
+	// Repeating the same ack is a no-op and must not rewrite agent-messages.json.
+	if err := store.ackMessages("b", msg.ID); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	genAfter := store.gen
+	store.mu.Unlock()
+	if genAfter != genBefore {
+		t.Fatalf("no-op ack bumped gen %d -> %d", genBefore, genAfter)
+	}
+	st, err := os.Stat(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(past) {
+		t.Fatalf("no-op ack rewrote disk file: mtime %v != %v", st.ModTime(), past)
+	}
+}
+
+func FuzzAgentMessagesCachedMarshal(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 0, 3, 4, 5}, `hello "world" \ <tag> & 日本語`)
+	f.Add([]byte{0, 0, 1, 0, 4, 2, 3, 5}, "line1\nline2\t\u2028\u2029")
+	f.Fuzz(func(t *testing.T, ops []byte, sampleText string) {
+		if len(ops) > 30 {
+			ops = ops[:30]
+		}
+		if strings.TrimSpace(sampleText) == "" {
+			sampleText = "msg"
+		}
+		if len(sampleText) > 256 {
+			sampleText = sampleText[:256]
+		}
+		var store agentMessages
+		for i, op := range ops {
+			switch op % 6 {
+			case 0:
+				_, err := store.send("s1", "s2", fmt.Sprintf("%d:%s", i, sampleText), "/proj")
+				if err != nil {
+					t.Fatal(err)
+				}
+			case 1:
+				inbox, _ := store.pending("s2")
+				if len(inbox) > 0 {
+					if err := store.ackMessages("s2", inbox[0].ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case 2:
+				inbox, _ := store.pending("s2")
+				if len(inbox) > 0 {
+					if err := store.delivered("s2", inbox[0].ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case 3:
+				if err := store.relayed(agentMessage{From: "s1", To: "remote", Text: sampleText}, "/proj"); err != nil {
+					t.Fatal(err)
+				}
+			case 4:
+				inbox, _ := store.pending("s2")
+				if len(inbox) > 0 {
+					if err := store.offer("s2", messageOffer{Through: inbox[0].ID, Text: messageHead(sampleText)}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := store.withdraw("s2"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case 5:
+				if err := store.settleOffer("s2", "delivered"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Verify cached marshal output equals standard json.Marshal(snap) semantically.
+			store.writeMu.Lock()
+			store.mu.Lock()
+			snap := store.flushSnapshotLocked()
+			store.mu.Unlock()
+			gotBytes, err := store.marshalMessageFileLocked(snap)
+			store.writeMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBytes, err := json.Marshal(snap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotMF, wantMF messageFile
+			if err := json.Unmarshal(gotBytes, &gotMF); err != nil {
+				t.Fatalf("unmarshal cached output: %v\nraw: %s", err, gotBytes)
+			}
+			if err := json.Unmarshal(wantBytes, &wantMF); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotMF, wantMF) {
+				t.Fatalf("cached marshal diverged from json.Marshal:\ngot:  %+v\nwant: %+v", gotMF, wantMF)
+			}
+		}
+	})
+}
+
+func BenchmarkAgentMessagesFlushCached(b *testing.B) {
+	dir := b.TempDir()
+	var store agentMessages
+	if err := store.load(dir); err != nil {
+		b.Fatal(err)
+	}
+	payload := strings.Repeat("a", 2048)
+	for range 180 {
+		msg, err := store.send("worker", "coord", payload, "/proj")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := store.ackMessages("coord", msg.ID); err != nil {
+			b.Fatal(err)
+		}
+	}
+	// Measure serialization cost on incremental updates (offer/withdraw).
+	store.writeMu.Lock()
+	store.mu.Lock()
+	snap := store.flushSnapshotLocked()
+	store.mu.Unlock()
+	if _, err := store.marshalMessageFileLocked(snap); err != nil {
+		store.writeMu.Unlock()
+		b.Fatal(err)
+	}
+	store.writeMu.Unlock()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		store.writeMu.Lock()
+		snap.Offers = map[string]messageOffer{"coord": {Through: uint64(i + 1), Text: "head"}}
+		if _, err := store.marshalMessageFileLocked(snap); err != nil {
+			store.writeMu.Unlock()
+			b.Fatal(err)
+		}
+		store.writeMu.Unlock()
+	}
 }

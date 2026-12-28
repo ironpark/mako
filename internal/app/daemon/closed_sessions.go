@@ -72,6 +72,7 @@ func (d *Daemon) closedCopy(id string, s *session.Session) (closedSession, bool)
 	if !ok || rec.Def.Request == nil {
 		return closedSession{}, false
 	}
+	rec = rec.Clone()
 	if s != nil {
 		// The record trails what a running session reports.
 		info := s.Info()

@@ -40,19 +40,20 @@ func (s *Store) NodeID() string {
 	return s.nodeID
 }
 
-// Get returns a deep copy of the committed Record for id.
+// Get returns a read-only COW snapshot of the committed Record for id.
+// Callers must call Clone before mutating the returned Record.
 func (s *Store) Get(id string) (*Record, bool) {
 	return s.Reader().Get(id)
 }
 
 func (r Reader) Get(id string) (*Record, bool) {
 	r.s.mu.RLock()
-	defer r.s.mu.RUnlock()
 	rec, ok := r.s.records[id]
+	r.s.mu.RUnlock()
 	if !ok || rec == nil {
 		return nil, false
 	}
-	return rec.Clone(), true
+	return rec, true
 }
 
 // HasRecord reports whether a committed Record exists for id.
@@ -172,19 +173,27 @@ func (s *Store) LocalChildren(parent string) []string {
 	return ids
 }
 
-// AllRecords returns deep copies of all committed Records sorted by ID.
+// AllRecords returns read-only COW snapshots of all committed Records sorted by
+// ID. Callers must call Clone before mutating any returned Record.
 func (s *Store) AllRecords() []*Record {
 	return s.Reader().AllRecords()
 }
 
 func (r Reader) AllRecords() []*Record {
 	r.s.mu.RLock()
+	if cached := r.s.sortedRecords.Load(); cached != nil {
+		out := slices.Clone(*cached)
+		r.s.mu.RUnlock()
+		return out
+	}
 	out := make([]*Record, 0, len(r.s.records))
 	for _, rec := range r.s.records {
-		out = append(out, rec.Clone())
+		out = append(out, rec)
 	}
-	r.s.mu.RUnlock()
 	slices.SortFunc(out, func(a, b *Record) int { return cmp.Compare(a.ID, b.ID) })
+	snap := slices.Clone(out)
+	r.s.sortedRecords.Store(&snap)
+	r.s.mu.RUnlock()
 	return out
 }
 
@@ -241,14 +250,10 @@ func (r Reader) Info(id string, live *session.Session) (*protocol.SessionInfo, b
 	rec := r.s.records[id]
 	run := r.s.runs[id]
 	nodeID := r.s.nodeID
-	var recCopy *Record
-	if rec != nil {
-		recCopy = rec.Clone()
-	}
-	var runLaunch *Definition
+	var runParentID, runParentNodeID string
 	if run != nil {
-		d := run.persist.Launch.Clone()
-		runLaunch = &d
+		runParentID = run.persist.Launch.ParentID
+		runParentNodeID = run.persist.Launch.ParentNodeID
 		if live == nil && run.sess != nil {
 			live = run.sess
 		}
@@ -260,27 +265,27 @@ func (r Reader) Info(id string, live *session.Session) (*protocol.SessionInfo, b
 		if info == nil {
 			info = &protocol.SessionInfo{Id: id}
 		}
-		if recCopy != nil {
+		if rec != nil {
 			if info.ParentSessionId == "" {
-				info.ParentSessionId = recCopy.Def.ParentID
+				info.ParentSessionId = rec.Def.ParentID
 			}
 			if info.ParentNodeId == "" {
-				info.ParentNodeId = recCopy.Def.ParentNodeID
+				info.ParentNodeId = rec.Def.ParentNodeID
 			}
-		} else if runLaunch != nil {
+		} else if run != nil {
 			if info.ParentSessionId == "" {
-				info.ParentSessionId = runLaunch.ParentID
+				info.ParentSessionId = runParentID
 			}
 			if info.ParentNodeId == "" {
-				info.ParentNodeId = runLaunch.ParentNodeID
+				info.ParentNodeId = runParentNodeID
 			}
 		}
 		return info, true
 	}
-	if recCopy == nil {
+	if rec == nil {
 		return nil, false
 	}
-	return SynthesizeStoppedInfo(recCopy, nodeID), true
+	return SynthesizeStoppedInfo(rec, nodeID), true
 }
 
 // SynthesizeStoppedInfo builds a stopped protocol.SessionInfo from a committed
