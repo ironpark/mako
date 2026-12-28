@@ -301,3 +301,27 @@ func TestMoveNowIsNotOfferedOnceItCannotMove(t *testing.T) {
 		t.Fatal("offers to stop its turn")
 	}
 }
+
+// A session waiting to move starts again on the host it is dropped on, though
+// its folder has the same path there.
+func TestDroppedOnTheSamePathOfAnotherHost(t *testing.T) {
+	for _, waiting := range []bool{false, true} {
+		m, opened := fakeDaemonModel(t, nil)
+		signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Source: "self"}, {Id: "far", Name: "far"}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{workingBee()})
+		p := newShortcutsProbe(t, m)
+		m.post = p.Post
+		probeUntil(t, p, "the daemon", m.link.isLinked)
+		if waiting {
+			m.moveSession("bee", folder("/w/dest"))
+		}
+		m.moveSession("bee", sessionGroup{Key: dirKey("far", "/w/from"), NodeID: "far", Project: "/w/from"})
+		for end := time.Now().Add(3 * time.Second); len(opened) == 0 && time.Now().Before(end); p.Frame() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		m.post = nil
+		if len(opened) == 0 {
+			t.Errorf("waiting %v: nothing started on the other host", waiting)
+		}
+	}
+}

@@ -53,7 +53,7 @@ func (m *model) moveSession(id string, g sessionGroup) {
 			return // where it already is
 		}
 	case under.state == moveWaiting:
-		back = home || dir == s.GetProject()
+		back = home || g.NodeID == s.GetNodeId() && dir == s.GetProject()
 		if listed && !back {
 			return // where it is to go already
 		}
