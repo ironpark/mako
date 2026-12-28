@@ -303,6 +303,34 @@ func TestPullRequestsAreAskedForLessWhileRefused(t *testing.T) {
 	})
 }
 
+// GitHub is asked at once only for what a report makes unknown, not for each
+// report of a session with pull requests.
+func TestOnlyANewPullRequestIsAskedForAtOnce(t *testing.T) {
+	a := newWorkAgent(t)
+	expect := func(what string, want bool, in reportProgressArgs) {
+		t.Helper()
+		a.report(in)
+		select {
+		case <-a.d.pullRequestsTold:
+			if !want {
+				t.Errorf("%s: GitHub is asked", what)
+			}
+		default:
+			if want {
+				t.Errorf("%s: GitHub is not asked", what)
+			}
+		}
+	}
+	expect("told", true, reportProgressArgs{Done: 0, Total: 2, PullRequests: []string{testPR}})
+	expect("named again before it was read", false, reportProgressArgs{Done: 0, Total: 2, PullRequests: []string{testPR}, MinutesLeft: 1})
+	expect("said to close, before it was read", false, reportProgressArgs{Done: 2, Total: 2, CanClose: true})
+	a.become("open")
+	expect("named again", false, reportProgressArgs{Done: 0, Total: 2, PullRequests: []string{testPR}})
+	expect("said to close", false, reportProgressArgs{Done: 2, Total: 2, CanClose: true})
+	a.become("closed")
+	expect("named again once closed", true, reportProgressArgs{Done: 0, Total: 2, PullRequests: []string{testPR}})
+}
+
 // What mako cannot follow does not cost the agent its progress.
 func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 	many := make([]string, maxAgentPullRequest+1)

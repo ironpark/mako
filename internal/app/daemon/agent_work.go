@@ -54,7 +54,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	if len(told) == 0 && !in.CanClose && !d.storeSessions().HasRecord(id) {
 		return nil
 	}
-	var tooMany, unread bool
+	var tooMany, unread bool // unread is whether one is to be read at once
 	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
 		var prs []sessionstore.PullRequest
 		for _, pr := range m.PullRequests {
@@ -66,14 +66,14 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 				continue
 			}
 			if named && pr.ForgeState == protocol.PullRequestClosed {
-				pr.ForgeState = "" // it may be open again
+				pr.ForgeState, unread = "", true // it may be open again
 			}
 			pr.Earlier = !named && (pr.Earlier || in.Done == 0)
 			prs = append(prs, pr)
 		}
 		for _, url := range told {
 			if !slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url }) {
-				prs = append(prs, sessionstore.PullRequest{URL: url})
+				prs, unread = append(prs, sessionstore.PullRequest{URL: url}), true
 			}
 		}
 		if tooMany = len(prs) > maxAgentPullRequest; tooMany {
@@ -82,7 +82,6 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		if slices.Equal(prs, m.PullRequests) && m.CanClose == in.CanClose {
 			return false
 		}
-		unread = slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.ForgeState == "" })
 		m.PullRequests, m.CanClose = prs, in.CanClose
 		return true
 	})
