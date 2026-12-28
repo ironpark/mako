@@ -31,7 +31,7 @@ func namedBlockIcon(m *model, block, name string, size float64, col color.Color)
 func pluginBadgeIcon(m *model, pluginID string, size float64, col color.Color) ggui.Widget {
 	return shippedIcon(m, pluginID, size, col, func(list []*protocol.PluginInfo) string {
 		for _, b := range pluginIn(list, pluginID).GetBlocks() {
-			if b.GetIcon() != "" {
+			if b.GetIcon() != "" && b.GetIcon() != noIcon {
 				return b.GetIcon()
 			}
 		}
