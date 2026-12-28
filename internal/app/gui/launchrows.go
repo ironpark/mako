@@ -15,11 +15,13 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The new sessions not started yet, listed under the sidebar's agents: the
-// agents' numbers (agentslots.go) go on through them, so that a tab opened
-// is reached before anything is asked in it. None takes an agent's number
-// until the user drags it among them (agentorder.go), where it then stays, as
-// does the session started from it.
+// The new sessions not started yet, listed with the sidebar's agents: under
+// them in one list, and above the first heading in groups, unless they
+// are in one of those (launchGroup). The numbers (agentslots.go)
+// count them as listed, so that a tab opened is reached before anything is
+// asked in it. None has a place in the user's order until the user drags it
+// among the agents (agentorder.go), where it then stays, as does the session
+// started from it.
 
 // listedLaunches are the new sessions' tabs a sidebar scoped to scope lists,
 // the oldest first: those among the tabs of the scope's project in space
