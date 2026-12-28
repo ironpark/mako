@@ -811,6 +811,20 @@ func TestALeadGoneBeforeAnyPollIsForgotten(t *testing.T) {
 	}
 }
 
+// Agents folded away go after the one before them in their group, and those of
+// a group with no rows left after all the rows of the groups above it.
+func TestFoldedAgentsKeepTheirPlacesAsRowsMove(t *testing.T) {
+	l := agentList{groups: []agentGroup{{Key: "a", IDs: []string{"ant", "bee", "hen"}}, {Key: "k", IDs: []string{"kit"}}}}
+	for _, c := range []struct{ rows, want []string }{
+		{[]string{"ant", "bee"}, []string{"ant", "bee", "hen", "kit"}},
+		{[]string{"bee", "ant"}, []string{"bee", "hen", "ant", "kit"}},
+	} {
+		if got := l.withFolded(c.rows); !slices.Equal(got, c.want) {
+			t.Errorf("%v: %v, want %v", c.rows, got, c.want)
+		}
+	}
+}
+
 // A title without room for its count is no wider than it is alone.
 func TestATitleWithoutItsCountHasNoGap(t *testing.T) {
 	box := func(w float64) ggui.Widget { return widget.EmptyBox().Width(w).Height(10) }

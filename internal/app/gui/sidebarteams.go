@@ -183,6 +183,7 @@ func (l agentList) withFolded(rows []string) []string {
 			} else {
 				rows = slices.Insert(rows, at, id)
 				at++
+				end++
 			}
 			end = max(end, at)
 		}
