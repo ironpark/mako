@@ -318,3 +318,20 @@ func TestANewOrderKeepsTheCapsules(t *testing.T) {
 		t.Fatalf("dog's usage was not read, only that of %v", got)
 	}
 }
+
+// Let go far outside a row wider than its place, a capsule goes to the place
+// it was drawn at, and shows there.
+func TestACapsuleLetGoFarOutsideStaysInView(t *testing.T) {
+	m, p := newTeamProbe(t, 600, "ant", "bee", "cat", "dog", "elk")
+	ant := capsuleAt(t, p, "ant").Center()
+	liftCapsule(p, ant, ant.Add(ggui.Pt(20, 0)))
+	p.Release(ggui.Pt(5000, ant.Y))
+	settleCapsules(p)
+	got := slices.DeleteFunc(slices.Clone(signal.Peek(m.Prefs).AgentOrder), func(id string) bool { return id == "lead000000" })
+	if want := sessionIDs(slotSessions("bee", "cat", "ant", "dog", "elk")); !slices.Equal(got, want) {
+		t.Fatalf("ant went to %v, want %v", got, want)
+	}
+	if ant := capsuleAt(t, p, "ant"); ant.Origin.X < -1 || ant.Origin.X+ant.Size.W > 601 {
+		t.Fatalf("ant is out of view at %v", ant)
+	}
+}
