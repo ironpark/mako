@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -74,12 +76,26 @@ func (r *workRule) canDelete() bool {
 	return !r.stepsLeft && !r.inTurn && (r.canClose || len(r.named) > 0)
 }
 
+// workSeedEnv gives TestWorkIsKeptInTheOrderItCame the seed of a run to repeat.
+const workSeedEnv = "MAKO_TEST_WORK_SEED"
+
 // Reports, turns and changes of conversation that come at once are kept in the
 // order the session took them, so that none of them brings back what another
 // has cleared: the session can be deleted when the rule says so, and never
 // otherwise.
 func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 	seed := uint64(time.Now().UnixNano())
+	if given := os.Getenv(workSeedEnv); given != "" {
+		var err error
+		if seed, err = strconv.ParseUint(given, 10, 64); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("to repeat: %s=%d go test -race -count=100 -run '^%s$' ./internal/app/daemon", workSeedEnv, seed, t.Name())
+		}
+	}()
 	r := rand.New(rand.NewPCG(seed, 0))
 	urls := []string{"https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"}
 	var deletable, not int
@@ -158,7 +174,9 @@ func TestWorkIsKeptInTheOrderItCame(t *testing.T) {
 		check := func() {
 			got, want := protocol.WorkSettled(a.info()), rule.canDelete()
 			if got != want {
-				t.Fatalf("seed %d: can be deleted: %v, want %v, after\n%q\n%v", seed, got, want, log, a.info().GetAgentWork())
+				rec, _ := a.d.storeSessions().Get(a.sess.ID())
+				t.Fatalf("seed %d, step %d: can be deleted: %v, want %v, after\n%q\nthe rule: %+v\nthe session: %v\nits record: %+v, at conversation %q",
+					seed, step, got, want, log, *rule, a.info(), rec.Meta, rec.Conv.ConversationID)
 			}
 			if got {
 				deletable++

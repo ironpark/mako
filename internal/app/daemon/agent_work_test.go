@@ -31,9 +31,14 @@ type workAgent struct {
 	client *sdk.ClientSession
 }
 
+// newWorkAgent is an agent whose conversation only the test moves: following
+// the log that the agent's process has open would bind the session back to it,
+// whenever the next listing is due.
 func newWorkAgent(t *testing.T) workAgent {
 	t.Helper()
-	d, sess := projectMCPDaemon(t)
+	d := newProjectMCPDaemon(t, slog.New(slog.DiscardHandler))
+	d.conversations.stopAndWait()
+	sess := openProjectSession(t, d)
 	id := sess.ID()
 	if !d.storeSessions().HasRecord(id) {
 		d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
