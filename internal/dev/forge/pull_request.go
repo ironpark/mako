@@ -73,9 +73,11 @@ func PullRequestState(ctx context.Context, address string) (string, error) {
 	}`, map[string]any{"owner": g.owner, "repo": g.repo, "n": n}, &data)
 	if refused, ok := errors.AsType[graphqlErrors](err); ok {
 		switch {
+		case refused.has("RATE_LIMITED"): // it says nothing of the pull request
+			return "", err
 		case refused.only("NOT_FOUND", "repository", "pullRequest"):
 			return "", fmt.Errorf("%w: %w", ErrNoPullRequest, err)
-		case !refused.has("RATE_LIMITED"):
+		default:
 			return "", fmt.Errorf("%w: %w", ErrPullRequestUnread, err)
 		}
 	}

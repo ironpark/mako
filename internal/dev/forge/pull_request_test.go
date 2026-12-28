@@ -37,6 +37,7 @@ func TestPullRequestStateTellsWhoseFaultItIs(t *testing.T) {
 		"forbidden":                  {answer: failing(failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
 		"forbidden, so not found":    {answer: failing(noNumber, failure{"type": "FORBIDDEN", "message": "no"}), unread: true},
 		"rate limit":                 {answer: failing(failure{"type": "RATE_LIMITED", "message": "no"})},
+		"rate limit, and not found":  {answer: failing(noNumber, failure{"type": "RATE_LIMITED", "message": "no"})},
 	} {
 		hostClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) { return jsonResponse(r, c.answer) })
 		state, err := PullRequestState(t.Context(), "https://github.com/o/r/pull/1")
