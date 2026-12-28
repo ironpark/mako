@@ -1036,3 +1036,27 @@ func TestUndoArchivingLeavesTabsClosedSince(t *testing.T) {
 		t.Errorf("still archived are %v", got)
 	}
 }
+
+// An archived folder taken out of its project, by itself or as the project is
+// ungrouped, is archived in it again once that is undone.
+func TestUndoTakingOutAnArchivedFolder(t *testing.T) {
+	for name, takeOut := range map[string]func(*model, sessionGroup){
+		"taken out": func(m *model, g sessionGroup) { m.removeRoot(g, 0) },
+		"ungrouped": (*model).ungroup,
+	} {
+		m, a, b := twoFolders(t)
+		m.archive("a", []string{"a"}, []scopeKey{a})
+		takeOut(m, projectGroup(m.projectsNow()[0], nil))
+		if got, want := signal.Peek(m.Spaces).ArchivedProjects, []scopeKey{{Section: dirKey("local", "/w/a")}}; !slices.Equal(got, want) {
+			t.Fatalf("%s, archived are %+v, want %+v", name, got, want)
+		}
+		m.reopenClosedSession()
+		if got := signal.Peek(m.Spaces).ArchivedProjects; !slices.Equal(got, []scopeKey{a}) {
+			t.Errorf("%s and undone, archived are %+v, want %+v", name, got, a)
+		}
+		g := projectGroup(m.projectsNow()[0], nil)
+		if got := signal.Untrack(func() []int { return m.shownRoots(g, "") }); len(got) != 1 || rootKey(g.Def.Roots[got[0]]) != b.Root {
+			t.Errorf("%s and undone, the folders shown are %v", name, got)
+		}
+	}
+}
