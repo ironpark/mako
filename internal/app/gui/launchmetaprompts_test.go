@@ -70,13 +70,22 @@ func launchListsProbe(t *testing.T, f newSession, list func(req *protocol.ListMe
 	return m, id, l, p, asked, opened
 }
 
+// focusLaunchField clicks the field name until that has the focus: what loads
+// meanwhile may move it from under a click.
 func focusLaunchField(t *testing.T, p *ggui.Probe, name string) {
 	t.Helper()
-	field, ok := p.Semantics().Find(ggui.RoleTextField, name)
-	if !ok {
-		t.Fatalf("no field %q:\n%s", name, p.Semantics())
+	for range 10 {
+		field, ok := p.Semantics().Find(ggui.RoleTextField, name)
+		if !ok {
+			t.Fatalf("no field %q:\n%s", name, p.Semantics())
+		}
+		p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
+		if n, ok := p.Semantics().Focused(); ok && n.Role == ggui.RoleTextField && n.Name == name {
+			return
+		}
+		p.Frame()
 	}
-	p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
+	t.Fatalf("the field %q does not take the focus:\n%s", name, p.Semantics())
 }
 
 func shown(p *ggui.Probe, text string) func() bool {
