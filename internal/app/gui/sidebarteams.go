@@ -321,7 +321,11 @@ func (t *countedTitle) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.beside = ggui.Size{}
 	}
 	t.at = ggui.MeasureWidget(t.title, loose, env)
-	return c.Constrain(ggui.Sz(t.at.W+countedTitleGap+t.beside.W, max(t.at.H, t.beside.H)))
+	w := t.at.W
+	if t.beside.W > 0 {
+		w += countedTitleGap + t.beside.W
+	}
+	return c.Constrain(ggui.Sz(w, max(t.at.H, t.beside.H)))
 }
 
 func (t *countedTitle) Paint(dst *ggui.Canvas, r ggui.Rect) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -741,5 +742,19 @@ func TestLeadsGoneAreForgotten(t *testing.T) {
 	drags.keep(map[string]bool{"none": true})
 	if got, want := slices.Sorted(maps.Keys(drags)), []string{"none", "none:held"}; !slices.Equal(got, want) {
 		t.Fatalf("the drags kept are %v, want %v", got, want)
+	}
+}
+
+// A title without room for its count is no wider than it is alone.
+func TestATitleWithoutItsCountHasNoGap(t *testing.T) {
+	box := func(w float64) ggui.Widget { return widget.EmptyBox().Width(w).Height(10) }
+	for _, c := range []struct{ room, want float64 }{
+		{200, 30 + countedTitleGap + 20},
+		{countedTitleMin + 20, 30},
+	} {
+		title := &countedTitle{title: box(30), count: box(20)}
+		if got := title.Layout(ggui.Constraints{MaxW: c.room, MaxH: 40}, ggui.Env{}).W; got != c.want {
+			t.Errorf("in %v it is %v wide, want %v", c.room, got, c.want)
+		}
 	}
 }
