@@ -237,7 +237,8 @@ func (t *teamLead) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // teamRows is an open team: its lead's row over those of its agents, kids.
 // The rule between folds with the last of either.
 func teamRows(lead, kids ggui.Widget, team []string, folds []rowFold) ggui.Widget {
-	rule := ggui.Widget(widget.Box(widget.Column(hline(), hline()).Gap(2).Stretch()).Pad(2, 8))
+	line := func() ggui.Widget { return widget.EmptyBox().Height(1).Fill(skin.BorderAccent) }
+	rule := ggui.Widget(widget.Box(widget.Column(line(), line()).Gap(2).Stretch()).Pad(2, 8))
 	f, going := foldOf(folds, team[0])
 	if !going {
 		f, going = groupFold(agentGroup{IDs: team[1:]}, folds)
