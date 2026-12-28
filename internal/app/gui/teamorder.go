@@ -79,12 +79,13 @@ func (d *capsuleDrag) motion(id string, now time.Time) *ggui.Motion {
 // drop moved out of its way.
 func (s *capsuleStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	d, now, step := s.drag, ggui.FrameTime(), s.w+s.gap
+	s.at = r
 	from := slices.Index(s.ids, d.id)
 	var lifted ggui.Rect
 	if from < 0 {
 		d.id = "" // the agent went away mid-drag
 	} else {
-		lifted = s.lifted(dst, r)
+		lifted, d.to = s.lifted(dst, r), s.nearest()
 	}
 	if d.settle {
 		d.settle = false
@@ -150,17 +151,21 @@ func focusedCapsule(dst *ggui.Canvas) capsuleKey {
 }
 
 // lifted is where the capsule dragged is drawn, under the pointer along the
-// row and no further than what shows of it, and notes the place it is
-// nearest to.
+// row and no further than what shows of it.
 func (s *capsuleStrip) lifted(dst *ggui.Canvas, r ggui.Rect) ggui.Rect {
-	d, x := s.drag, s.drag.at.X-s.drag.grab.X
-	place := (x-r.Origin.X)/(s.w+s.gap) + .5
-	d.to = int(min(max(place, 0), float64(len(s.ids)-1)))
+	x := s.drag.at.X - s.drag.grab.X
 	left, right := r.Origin.X, r.Origin.X+r.Size.W
 	if clip, ok := dst.ClipBounds(); ok {
 		left, right = max(left, clip.Origin.X), min(right, clip.Origin.X+clip.Size.W)
 	}
 	return ggui.Rct(ggui.Pt(max(min(x, right-s.w), left), r.Origin.Y), ggui.Sz(s.w, s.h))
+}
+
+// nearest is the place the capsule dragged is nearest to.
+func (s *capsuleStrip) nearest() int {
+	x := s.drag.at.X - s.drag.grab.X
+	place := (x-s.at.Origin.X)/(s.w+s.gap) + .5
+	return int(min(max(place, 0), float64(len(s.ids)-1)))
 }
 
 // paintLifted draws the capsule dragged over everything, and takes its drop
@@ -229,9 +234,11 @@ func (s *capsuleStrip) AcceptsDrop(v any) bool {
 	return ok && key.drag == s.drag && key.id == s.drag.id
 }
 
+// Drop takes the place from where the pointer is now, which no frame may
+// have shown yet.
 func (s *capsuleStrip) Drop(any, ggui.Point) {
 	if from := slices.Index(s.ids, s.drag.id); from >= 0 {
-		s.place(from, s.drag.to)
+		s.place(from, s.nearest())
 	}
 }
 

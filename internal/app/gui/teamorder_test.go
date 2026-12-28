@@ -228,3 +228,33 @@ func TestTheRowsOrderOutlastsAFoldAndARestart(t *testing.T) {
 		})
 	}
 }
+
+// liftCapsule picks the capsule from up and holds it at to.
+func liftCapsule(p *ggui.Probe, from, to ggui.Point) {
+	p.Press(from)
+	for i := 1; i <= 4; i++ {
+		p.Move(ggui.Pt(from.X+(to.X-from.X)*float64(i)/4, from.Y+(to.Y-from.Y)*float64(i)/4))
+		p.Frame()
+	}
+}
+
+func settleCapsules(p *ggui.Probe) {
+	p.Frame()
+	p.Advance(2 * agentEaseTime)
+	p.Frame()
+}
+
+// A capsule goes to the place it is let go at, though no frame showed it
+// there.
+func TestACapsuleDropsWhereItIsLetGo(t *testing.T) {
+	_, p := newTeamProbe(t, 900, "ant", "bee", "cat")
+	ant, bee, cat := capsuleAt(t, p, "ant").Center(), capsuleAt(t, p, "bee").Center(), capsuleAt(t, p, "cat").Center()
+	liftCapsule(p, ant, ant.Add(ggui.Pt(40, 0)))
+	p.Release(bee)
+	settleCapsules(p)
+	checkCapsules(t, p, "ant let go over bee", "bee", "ant", "cat")
+	liftCapsule(p, cat, bee)
+	p.Release(cat)
+	settleCapsules(p)
+	checkCapsules(t, p, "cat let go where it was", "bee", "ant", "cat")
+}

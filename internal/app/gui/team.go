@@ -195,6 +195,7 @@ type capsuleStrip struct {
 	w        float64
 	min, gap float64
 	h        float64
+	at       ggui.Rect // where it was last painted
 
 	drag *capsuleDrag
 	ids  []string
