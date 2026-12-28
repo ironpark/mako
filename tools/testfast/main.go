@@ -101,7 +101,7 @@ func run(ctx context.Context, o options, patterns []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	ok := true
 	var mu sync.Mutex

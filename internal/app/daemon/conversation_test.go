@@ -57,7 +57,7 @@ func TestConversationAgentProcess(t *testing.T) {
 	if err != nil {
 		os.Exit(2)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, _ = io.Copy(os.Stdout, os.Stdin)
 	os.Exit(0)
 }
@@ -118,7 +118,7 @@ func conversationAgent(t *testing.T, d *Daemon) session.Program {
 				t.Error(err)
 				return 2
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			if d != nil {
 				stop := make(chan struct{})
 				defer close(stop)

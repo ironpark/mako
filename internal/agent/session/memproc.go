@@ -21,7 +21,7 @@ func (run Program) Spawn(_ context.Context, req SpawnRequest) (proc, error) {
 	p.out = out
 	go func() {
 		p.exit = run(req, &p.typed, shown)
-		shown.Close()
+		_ = shown.Close()
 		close(p.exited)
 	}()
 	return p, nil
