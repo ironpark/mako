@@ -90,6 +90,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		return
 	}
 	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: before.moved, stopping: before.stopping, stopped: before.stopped}
+	if at, _ := set.placeOf(g.Key, groupOwners(g)); !g.None && set.spaceID(at) == o.space {
+		mv.section, mv.owners = g.Key, groupOwners(g)
+	}
 	if i := slices.IndexFunc(g.Sessions, func(o *protocol.SessionInfo) bool { return o.GetNodeId() == g.NodeID && o.GetProject() == dir }); i >= 0 {
 		mv.repo, mv.owner, mv.remote = g.Sessions[i].GetRepo(), g.Sessions[i].GetOwner(), g.Sessions[i].GetRemote()
 	}
@@ -121,7 +124,7 @@ func (m *model) redirectMove(mv, next *folderMove) {
 		mv.next = next
 		m.toastWaiting(next, T("It is still moving."))
 	} else {
-		mv.space = next.space
+		mv.space, mv.section, mv.owners = next.space, next.section, next.owners
 	}
 	m.setMove(mv.id, mv)
 }
@@ -196,8 +199,12 @@ type folderMove struct {
 	// The repository dir is in, as far as known before the daemon says.
 	repo, owner, remote string
 	space               string // the ID of the space it goes to
-	from                string // that of the space it was in; moved out of it since, it stays where the user put it
-	window              string // the window that hears of it
+	// The section it goes to and its owners, if it is to be in the space of
+	// that, wherever that is put meanwhile; "" for one kept apart from it.
+	section string
+	owners  []string
+	from    string // that of the space it was in; moved out of it since, it stays where the user put it
+	window  string // the window that hears of it
 
 	rested    time.Time // since when nothing keeps it from moving, zero while something does
 	notBefore time.Time // when it may be tried again, once refused
@@ -370,8 +377,8 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 	}
 	// If the user explicitly moved the session to another space after queuing
 	// next, carry that space choice onto next too.
-	if beforeSpace != next.from {
-		next.space = beforeSpace
+	if beforeSpace != next.from && m.whereabouts().keeps(s) {
+		next.space, next.section = beforeSpace, ""
 	}
 	if now, ok := m.session(mv.id); ok {
 		next.from = m.spaceOfSession(now)
@@ -387,15 +394,26 @@ func (m *model) spaceOfSession(s *protocol.SessionInfo) string {
 	return w.set.spaceID(w.of(s))
 }
 
+// spaceAhead is the ID of the space session s goes to with mv: the one the user
+// put it in itself since, or that of its new project, wherever that is by now.
+func (m *model) spaceAhead(mv *folderMove, s *protocol.SessionInfo) string {
+	w := m.whereabouts()
+	if at := w.set.spaceID(w.of(s)); at != mv.from && w.keeps(s) {
+		return at
+	}
+	if mv.section != "" {
+		at, _ := w.set.placeOf(mv.section, mv.owners)
+		return w.set.spaceID(at)
+	}
+	return mv.space
+}
+
 // landMove shows the session of mv, now moved, where it went, its tabs with
 // it. Put in another space while it moved, it stays in that one.
 func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult) {
 	mv.moved = time.Now()
 	old, _ := m.session(mv.id)
-	was, from, to := sessionScope(m.projectsNow(), old), m.spaceOfSession(old), mv.space
-	if from != mv.from {
-		to = from
-	}
+	was, from, to := sessionScope(m.projectsNow(), old), m.spaceOfSession(old), m.spaceAhead(mv, old)
 	m.showSwitchedSession(mv.id, res)
 	if now, ok := m.session(mv.id); ok {
 		m.updateSpaces(m.moving(to, nil, []*protocol.SessionInfo{now}))
@@ -479,13 +497,13 @@ func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.Sess
 		if i < 0 {
 			continue
 		}
-		s := proto.CloneOf(sessions[i])
+		s, space := proto.CloneOf(sessions[i]), m.spaceAhead(to, sessions[i])
 		s.Project, s.Worktree, s.Branch = to.dir, nil, ""
 		s.Repo, s.Owner, s.Remote = to.repo, to.owner, to.remote
 		if spaces == nil {
 			spaces, sessions = map[string]string{}, slices.Clone(sessions)
 		}
-		sessions[i], spaces[shared.KeyOf(s)] = s, to.space
+		sessions[i], spaces[shared.KeyOf(s)] = s, space
 	}
 	return sessions, spaces
 }

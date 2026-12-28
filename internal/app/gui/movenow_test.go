@@ -325,3 +325,44 @@ func TestDroppedOnTheSamePathOfAnotherHost(t *testing.T) {
 		}
 	}
 }
+
+// Either project of a move put in another space meanwhile, the session is
+// listed with its new one, and stays with it once it has moved.
+func TestAMoveFollowsItsProjectsSpace(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	for _, moved := range []string{from, dest} {
+		t.Run(moved, func(t *testing.T) {
+			m, p, _, answers := moveRig(t, workingBee(), idleIn("ant", "/w/from"), idleIn("cat", "/w/dest"))
+			signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "one", Projects: []string{from, dest}}, {ID: "two"}}})
+			m.setSpace(1)
+			m.moveSession("bee", folder("/w/dest"))
+			in := func(id string) int {
+				for i := 1; i <= 2; i++ {
+					for _, g := range m.spaceSections(newSidebarState(m), i) {
+						if _, ok := sessionIn(g.Sessions, id); ok {
+							return i
+						}
+					}
+				}
+				return 0
+			}
+			for _, g := range m.spaceSections(newSidebarState(m), 1) {
+				if g.Key == moved {
+					m.moveGroupsTo(1, "it", g)
+				}
+			}
+			if in("bee") != in("cat") {
+				t.Errorf("waiting, it is in space %d, its new project in %d", in("bee"), in("cat"))
+			}
+			m.editSession("bee", func(s *protocol.SessionInfo) { s.Status = protocol.AgentIdle })
+			now := time.Now().Add(time.Hour)
+			m.checkMoves(now)
+			m.checkMoves(now.Add(moveSettle))
+			answers <- nil
+			probeUntil(t, p, "the move", func() bool { s, _ := m.session("bee"); return s.GetProject() == "/w/dest" })
+			if in("bee") != in("cat") {
+				t.Errorf("moved, it is in space %d, its project in %d", in("bee"), in("cat"))
+			}
+		})
+	}
+}
