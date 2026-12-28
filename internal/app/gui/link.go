@@ -628,7 +628,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	self.LastSeen = nil
 	devices := m.fetchDevices(reqCtx, c, self)
-	printed := make(map[string]time.Time, len(sessions))
+	printed, logged := make(map[string]time.Time, len(sessions)), map[string]bool{}
 	for i := range sessions {
 		// An agent's time is its conversation's last message: a redraw of
 		// its screen says nothing new. Without one, it is the last print.
@@ -638,6 +638,9 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if !t.IsZero() {
 			printed[sessions[i].GetId()] = t.Truncate(time.Minute)
+		}
+		if sessions[i].GetLastMessage() != nil {
+			logged[sessions[i].GetId()] = true
 		}
 		sessions[i].LastOutput, sessions[i].LastMessage = nil, nil
 		// An agent at work spins a glyph at the head of its title, which
@@ -679,6 +682,7 @@ func (m *model) poll(ctx context.Context) {
 		m.noteStatus(sessions)
 		m.sessions.noteJobs(sessions, pollNow)
 		m.noteWorktreeSetupStatuses(sessions)
+		signal.Set(m.sessions.Logged, logged)
 		signal.Set(m.sessions.Sessions, sessions)
 		m.checkMoves(pollNow)
 		m.retainSecretDrafts(sessions)

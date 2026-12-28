@@ -845,6 +845,7 @@ func TestMoveNow(t *testing.T) {
 			bee.Status, sub.Status = protocol.AgentWorking, protocol.AgentWorking
 			sub.ParentSessionId = "bee"
 			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{bee, sub})
+			signal.Set(m.sessions.Logged, map[string]bool{"bee": true})
 			p := newShortcutsProbe(t, m)
 			m.post = p.Post
 			t.Cleanup(func() { m.post = nil })

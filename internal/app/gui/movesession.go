@@ -141,11 +141,13 @@ func (m *model) toastWaiting(mv *folderMove, why string) {
 
 // canMoveNow reports whether session id waits to move for nothing but the
 // turn its agent is on, which moveNow can stop and is not stopping yet. One
-// that cannot move after all is not to be stopped for it.
+// that cannot move after all is not to be stopped for it, nor one on its first
+// turn until its agent has written down what it was told: started again before,
+// it would know nothing of it.
 func (m *model) canMoveNow(id string) bool {
 	mv := m.moveOf(id)
 	s, ok := m.session(id)
-	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
+	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && signal.Get(m.sessions.Logged)[id] && m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
 }
 
 // moveNow stops the turn the session of mv is on, so that it moves without

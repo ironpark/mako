@@ -67,11 +67,21 @@ func newStopRig(t *testing.T, sessions ...*protocol.SessionInfo) *stopRig {
 		return true
 	})
 	signal.Set(r.m.sessions.Sessions, sessions)
+	signal.Set(r.m.sessions.Logged, loggedAll(sessions))
 	r.p = newShortcutsProbe(t, r.m)
 	r.m.post = r.p.Post
 	t.Cleanup(func() { r.m.post = nil })
 	probeUntil(t, r.p, "the daemon", r.m.link.isLinked)
 	return r
+}
+
+// loggedAll has the conversations of sessions written down.
+func loggedAll(sessions []*protocol.SessionInfo) map[string]bool {
+	logged := map[string]bool{}
+	for _, s := range sessions {
+		logged[s.GetId()] = true
+	}
+	return logged
 }
 
 func (r *stopRig) status(st protocol.AgentStatus) {
@@ -534,5 +544,55 @@ func TestAnArchivedChatDoesNotOpenWithItsProject(t *testing.T) {
 	s, _ := m.session("bee")
 	if m.opensIn(dest, nil, s) || !m.archived("bee") {
 		t.Error("moved, it left the archive")
+	}
+}
+
+// On its first turn a session offers Move now once its conversation is
+// written down, and as an ordinary move waits until then: its agent, stopped
+// before, would start again without the task.
+func TestMoveNowWaitsForTheTaskToBeWritten(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	signal.Set(r.m.sessions.Logged, nil)
+	r.m.moveSession("bee", folder("/w/dest"))
+	r.p.Frame()
+	mv := r.m.moveOf("bee")
+	r.m.moveNow(mv)
+	r.settle()
+	if _, ok := r.p.FindRole(ggui.RoleButton, "Move now"); ok || r.m.canMoveNow("bee") || mv.stopping || len(r.stops) != 0 {
+		t.Fatalf("offered %v, stopping %v, %d stops", r.m.canMoveNow("bee"), mv.stopping, len(r.stops))
+	}
+	if mv.state != moveWaiting {
+		t.Fatal("does not wait")
+	}
+	signal.Set(r.m.sessions.Logged, map[string]bool{"bee": true})
+	if !r.m.canMoveNow("bee") {
+		t.Fatal("not offered with the conversation written")
+	}
+}
+
+// A poll says which conversations are written down, which the list of sessions
+// leaves out.
+func TestPollTellsTheConversationsWritten(t *testing.T) {
+	bee, ant := workingBee(), idleIn("ant", "/w/from")
+	bee.LastMessage = protocol.Time(time.Now())
+	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
+		switch env.Type() {
+		case protocol.TypeHello:
+			return false
+		case protocol.TypeListNodes:
+			return s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{}) == nil
+		case protocol.TypeListSess:
+			return s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: []*protocol.SessionInfo{bee, ant}}) == nil
+		}
+		return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "not asked of this daemon"}) == nil
+	})
+	p := newShortcutsProbe(t, m)
+	m.post = p.Post
+	t.Cleanup(func() { m.post = nil })
+	probeUntil(t, p, "the daemon", m.link.isLinked)
+	m.poll(t.Context())
+	probeUntil(t, p, "the sessions", func() bool { _, ok := m.session("ant"); return ok })
+	if got := signal.Peek(m.sessions.Logged); !got["bee"] || got["ant"] {
+		t.Fatalf("written down: %v", got)
 	}
 }
