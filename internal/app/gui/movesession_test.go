@@ -844,6 +844,7 @@ func TestMoveNow(t *testing.T) {
 			})
 			bee, sub := idleIn("bee", "/w/from"), idleIn("sub", "/w/from")
 			bee.Status, sub.Status = protocol.AgentWorking, protocol.AgentWorking
+			bee.Turn = 1
 			sub.ParentSessionId = "bee"
 			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{bee, sub})
 			signal.Set(m.sessions.Logged, map[string]bool{"bee": true})
@@ -922,7 +923,7 @@ func TestMoveNowComesToNothing(t *testing.T) {
 	dest := sessionGroup{Key: dirKey("local", "/w/dest"), NodeID: "local", Project: "/w/dest"}
 	start := func(t *testing.T) (m *model, p *ggui.Probe, asked chan string, answers chan error, status func(protocol.AgentStatus), check func()) {
 		bee := idleIn("bee", "/w/from")
-		bee.Status = protocol.AgentWorking
+		bee.Status, bee.Turn = protocol.AgentWorking, 1
 		m, p, asked, answers = moveRig(t, bee)
 		status = func(st protocol.AgentStatus) {
 			m.editSession("bee", func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })

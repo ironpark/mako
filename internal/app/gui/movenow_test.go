@@ -32,23 +32,33 @@ type stopRig struct {
 	stops   chan string
 	sent    chan *protocol.Send
 	stopped chan error
+	late    chan chan error // what the next stop is answered with instead
 	asked   chan *protocol.SwitchSessionAgent
 	answers chan error
 	now     time.Time
 }
 
+// errHangUp has the daemon hang up in place of an answer.
+var errHangUp = errors.New("hangs up")
+
 func newStopRig(t *testing.T, sessions ...*protocol.SessionInfo) *stopRig {
 	t.Helper()
 	useEnglish(t)
-	r := &stopRig{stops: make(chan string, 16), sent: make(chan *protocol.Send, 16), stopped: make(chan error, 16), asked: make(chan *protocol.SwitchSessionAgent, 16), answers: make(chan error, 16), now: time.Now().Add(time.Hour)}
+	r := &stopRig{stops: make(chan string, 16), sent: make(chan *protocol.Send, 16), stopped: make(chan error, 16), late: make(chan chan error, 1), asked: make(chan *protocol.SwitchSessionAgent, 16), answers: make(chan error, 16), now: time.Now().Add(time.Hour)}
 	reply := func(s *transport.Stream, id string, err error, ok func()) {
 		if err == nil {
 			ok()
 			return
 		}
+		if err == errHangUp {
+			_ = s.Close()
+			return
+		}
 		e := &protocol.Error{Message: err.Error()}
-		if protocol.HasCode(err, protocol.CodeBusy) {
-			e.Code = protocol.CodeBusy
+		for _, code := range []string{protocol.CodeBusy, protocol.CodeConflict, protocol.CodeDeliveryUncertain} {
+			if protocol.HasCode(err, code) {
+				e.Code = code
+			}
 		}
 		_ = s.Send(protocol.TypeError, id, e)
 	}
@@ -59,8 +69,13 @@ func newStopRig(t *testing.T, sessions ...*protocol.SessionInfo) *stopRig {
 				if req, err := protocol.Body[*protocol.Send](env); err == nil {
 					r.sent <- req
 				}
+				stopped := r.stopped
+				select {
+				case stopped = <-r.late:
+				default:
+				}
 				r.stops <- string(env.Type())
-				reply(s, env.GetId(), <-r.stopped, func() { _ = s.Send(protocol.TypeSessionInfo, env.GetId(), idleIn("bee", "/w/from")) })
+				reply(s, env.GetId(), <-stopped, func() { _ = s.Send(protocol.TypeSessionInfo, env.GetId(), idleIn("bee", "/w/from")) })
 			}()
 		case protocol.TypeSwitchSessionAgent:
 			req, _ := protocol.Body[*protocol.SwitchSessionAgent](env)
@@ -94,7 +109,12 @@ func loggedAll(sessions []*protocol.SessionInfo) map[string]bool {
 }
 
 func (r *stopRig) status(st protocol.AgentStatus) {
-	r.m.editSession("bee", func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
+	r.m.editSession("bee", func(s *protocol.SessionInfo) {
+		s.Status, s.StatusAt, s.Turn = st, protocol.Time(time.Now()), 0
+		if protocol.AtWork(st) {
+			s.Turn = 1
+		}
+	})
 }
 
 func (r *stopRig) check() { r.now = r.now.Add(2 * time.Minute); r.m.checkMoves(r.now); r.p.Frame() }
@@ -118,7 +138,7 @@ func folder(path string) sessionGroup {
 
 func workingBee() *protocol.SessionInfo {
 	bee := idleIn("bee", "/w/from")
-	bee.Status = protocol.AgentWorking
+	bee.Status, bee.Turn = protocol.AgentWorking, 1
 	return bee
 }
 
@@ -588,7 +608,7 @@ func TestMoveNowRefusedForAnUnwrittenMessage(t *testing.T) {
 	mv := r.m.moveOf("bee")
 	r.stopped <- &protocol.CodedError{Code: protocol.CodeBusy, Message: "the agent has yet to write down what it was told"}
 	r.m.moveNow(mv)
-	if req := <-r.sent; !req.GetIfLogged() || len(req.GetKeys()) == 0 {
+	if req := <-r.sent; !req.GetIfLogged() || req.GetTurn() != 1 || len(req.GetKeys()) == 0 {
 		t.Fatalf("asked with %v", req)
 	}
 	probeUntil(t, r.p, "the refusal", func() bool { return !mv.stopping })
@@ -794,4 +814,104 @@ func TestMoveNowTakenBackSaysItWasStopped(t *testing.T) {
 			t.Fatalf("still to move, it says:\n%s", got)
 		}
 	})
+}
+
+// Move now is not offered for an agent whose own turn is over while its
+// subagents work, and one whose turn ends meanwhile is not told to carry on.
+func TestMoveNowIsForTheAgentsOwnTurn(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	r.m.moveSession("bee", folder("/w/dest"))
+	mv := r.m.moveOf("bee")
+	r.stopped <- &protocol.CodedError{Code: protocol.CodeConflict, Message: "not on that turn"}
+	r.m.moveNow(mv)
+	probeUntil(t, r.p, "the refusal", func() bool { return !mv.stopping })
+	r.m.editSession("bee", func(s *protocol.SessionInfo) { s.Turn = 0 })
+	signal.Set(r.m.sessions.Logged, map[string]bool{"bee": true})
+	if r.m.canMoveNow("bee") {
+		t.Fatal("offered with only its subagents at work")
+	}
+	r.status(protocol.AgentIdle)
+	r.check()
+	r.check()
+	if req := r.request(t); req.GetNote() != "" {
+		t.Fatalf("told %q", req.GetNote())
+	}
+	r.answers <- nil
+}
+
+// A stop that the agent may have got, though its answer was lost, counts as
+// one: the agent would stand still in its new folder otherwise.
+func TestMoveNowThatMayHaveStopped(t *testing.T) {
+	for name, answer := range map[string]error{
+		"uncertain": &protocol.CodedError{Code: protocol.CodeDeliveryUncertain, Message: "no answer"},
+		"cut off":   errHangUp,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t, workingBee())
+			r.m.moveSession("bee", folder("/w/dest"))
+			r.stopped <- answer
+			r.m.moveNow(r.m.moveOf("bee"))
+			r.settle()
+			r.status(protocol.AgentIdle)
+			r.check()
+			r.check()
+			if r.request(t).GetNote() == "" {
+				t.Fatal("not told to carry on")
+			}
+			r.answers <- nil
+		})
+	}
+}
+
+// The late failure of a stop says nothing of a later one, asked for another move
+// of the session.
+func TestMoveNowFailsLate(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	late := make(chan error)
+	r.late <- late
+	r.m.moveSession("bee", folder("/w/dest"))
+	r.m.moveNow(r.m.moveOf("bee"))
+	probeUntil(t, r.p, "the stop", func() bool { return len(r.stops) == 1 })
+	r.m.cancelMove("bee")
+	r.m.moveSession("bee", folder("/w/other"))
+	mv := r.m.moveOf("bee")
+	r.m.moveNow(mv)
+	probeUntil(t, r.p, "the next stop", func() bool { return len(r.stops) == 2 })
+	late <- errors.New("not connected")
+	r.settle()
+	if !mv.stopping {
+		t.Fatal("the first stop's failure cleared the second")
+	}
+	r.stopped <- nil
+}
+
+// Undoing a project's move leaves a session where the user put it since, and one
+// that had not moved with the project.
+func TestUndoneMoveOfAProjectLeavesOthers(t *testing.T) {
+	ant := workingBee()
+	ant.Id = "ant"
+	r := newStopRig(t, workingBee(), ant, idleIn("cat", "/w/dest"), idleIn("dog", "/w/else"))
+	m := r.m
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{{ID: "one", Projects: []string{dirKey("local", "/w/from"), dirKey("local", "/w/dest"), dirKey("local", "/w/else")}}, {ID: "two"}, {ID: "three"}}})
+	m.setSpace(1)
+	m.moveSession("bee", folder("/w/dest"))
+	m.moveSession("ant", folder("/w/else"))
+	m.moveSections("two", "it", dirKey("local", "/w/dest"))
+	r.p.Frame()
+	undo, ok := r.p.Semantics().Find(ggui.RoleButton, "Undo")
+	if !ok {
+		t.Fatalf("no Undo:\n%s", r.p.Semantics())
+	}
+	for _, id := range []string{"ant", "bee"} {
+		s, _ := m.session(id)
+		m.moveTo("three", nil, []*protocol.SessionInfo{m.moveOf(id).preview(s)})
+	}
+	r.p.Click(undo.Rect.Center())
+	r.p.Frame()
+	for _, id := range []string{"ant", "bee"} {
+		s, _ := m.session(id)
+		if got := m.spaceAhead(m.moveOf(id), s); got != "three" {
+			t.Errorf("%s goes to %s, want three, where the user put it", id, got)
+		}
+	}
 }

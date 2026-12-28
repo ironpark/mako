@@ -147,13 +147,14 @@ func (m *model) toastWaiting(mv *folderMove, why string) {
 // turn its agent is on, which moveNow can stop and is not stopping yet. One
 // that cannot move after all is not to be stopped for it, nor one whose agent
 // has yet to write down something it was told: started again before, it would
-// know nothing of it. A daemon that does not tell of that may lose it.
+// know nothing of it. A daemon that does not tell of that may lose it. One whose
+// subagents alone still work has no turn to stop.
 func (m *model) canMoveNow(id string) bool {
 	mv := m.moveOf(id)
 	s, ok := m.session(id)
 	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && signal.Get(m.sessions.Logged)[id] &&
 		nodeSupportsRevision(signal.Get(m.sessions.Conn), signal.Get(m.sessions.Nodes), s.GetNodeId(), protocol.RevisionUnlogged) &&
-		m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
+		m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && s.GetTurn() != 0 && m.leftRunning(s) == ""
 }
 
 // moveNow stops the turn the session of mv is on, so that it moves without
@@ -164,22 +165,27 @@ func (m *model) moveNow(mv *folderMove) {
 	if mv == nil || m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
 		return
 	}
-	mv.stopping, mv.notBefore, mv.refusals = true, time.Time{}, 0
+	s, _ := m.session(mv.id)
+	stop := new(int)
+	mv.turnStop, mv.notBefore, mv.refusals = turnStop{stopping: true, stop: stop}, time.Time{}, 0
 	m.setMove(mv.id, mv)
-	m.interruptTurn(mv.id, true, func(err error) {
+	m.interruptTurn(mv.id, s.GetTurn(), func(err error, unsure bool) {
 		cur := m.moveOf(mv.id) // which may have taken the place of mv
-		if cur == nil {
+		if unsure || cur == nil || cur.stop != stop {
 			return
 		}
 		cur.turnStop = turnStop{}
 		m.setMove(cur.id, cur)
-		if protocol.HasCode(err, protocol.CodeBusy) {
+		unlogged := protocol.HasCode(err, protocol.CodeBusy)
+		if unlogged || protocol.HasCode(err, protocol.CodeConflict) {
 			signal.Update(m.sessions.Logged, func(logged map[string]bool) map[string]bool {
 				logged = maps.Clone(logged)
 				delete(logged, cur.id)
 				return logged
 			})
-			m.toastWaiting(cur, T("The agent has yet to write down its last message, which would be lost."))
+			if unlogged && cur.state == moveWaiting {
+				m.toastWaiting(cur, T("The agent has yet to write down its last message, which would be lost."))
+			}
 		}
 	})
 }
@@ -241,6 +247,7 @@ type folderMove struct {
 
 // turnStop is how far moveNow has come with the turn a move waits for.
 type turnStop struct {
+	stop     *int // the request to stop it, told apart by its address
 	stopping bool // it is being stopped
 	stopped  bool // it has ended, and no other has begun since
 	// The status of the session as it ended: since when, and the turns ended.

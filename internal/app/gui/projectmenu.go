@@ -212,17 +212,24 @@ func (m *model) moveWithUndo(to, name string, sections []string, sessions []*pro
 	if i < 0 {
 		return
 	}
-	ahead := map[*folderMove]folderMove{} // where sessions on the move were to go
+	type change struct{ was, is folderMove }
+	ahead := map[*folderMove]change{} // where sessions on the move were to go, and now are
 	for _, mv := range signal.Peek(m.sessions.Moves) {
 		if mv = mv.shown(); mv != nil {
-			ahead[mv] = *mv
+			ahead[mv] = change{was: *mv}
 		}
 	}
 	m.moveTo(to, sections, sessions)
+	for mv, c := range ahead {
+		c.is = *mv
+		ahead[mv] = c
+	}
+	// One put elsewhere since stays there.
+	same := func(a, b *folderMove) bool { return a.space == b.space && a.section == b.section && a.from == b.from }
 	putBack := m.undoMove(before, sections)
 	undo := func() {
-		for mv, was := range ahead {
-			if cur := m.moveOf(mv.id); cur.shown() == mv {
+		for mv, c := range ahead {
+			if cur, was := m.moveOf(mv.id), c.was; cur.shown() == mv && same(mv, &c.is) {
 				mv.space, mv.section, mv.owners, mv.from = was.space, was.section, was.owners, was.from
 				m.setMove(cur.id, cur)
 			}

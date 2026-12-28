@@ -312,18 +312,27 @@ func (m *model) attachFiles(id string) {
 // daemon's Send RPC when linked (so managed agents such as Codex can run
 // graceful turn/interrupt with force-restart fallback) and falling back to
 // writing the interrupt key directly to the terminal attachment.
-func (m *model) stopTurn(id string) { m.interruptTurn(id, false, func(error) {}) }
+func (m *model) stopTurn(id string) { m.interruptTurn(id, 0, func(error, bool) {}) }
 
 // errUnsent is that a turn could not be asked to stop.
 var errUnsent = errors.New("the agent is not reached")
 
-// interruptTurn is stopTurn, calling failed if the turn could not be stopped.
-// With ifLogged the daemon leaves it, saying it is busy, while the agent's log
-// lacks something the agent was told.
-func (m *model) interruptTurn(id string, ifLogged bool, failed func(error)) {
+// mayHaveSent reports whether what a request that failed with err asks for may
+// have been done all the same: the daemon did not say no.
+func mayHaveSent(err error) bool {
+	_, answered := errors.AsType[*protocol.CodedError](err)
+	return !client.Unreachable(err) && (!answered || protocol.HasCode(err, protocol.CodeDeliveryUncertain))
+}
+
+// interruptTurn is stopTurn, calling failed if it is not known to have stopped
+// the turn, with whether it may have. With turn, as SessionInfo.turn names it,
+// the daemon stops only that one, and only once the agent's log has all the
+// agent was told: it answers with a conflict or as busy otherwise.
+func (m *model) interruptTurn(id string, turn uint64, failed func(err error, unsure bool)) {
+	ifLogged := turn != 0
 	s, ok := m.session(id)
 	if m.ompRPCControls(id) {
-		m.abortOMPQueue(id, func() { failed(errUnsent) })
+		m.abortOMPQueue(id, failed)
 		return
 	}
 	known, _ := registry.Lookup(s.GetAgent())
@@ -333,10 +342,11 @@ func (m *model) interruptTurn(id string, ifLogged bool, failed func(error)) {
 		if conn != nil && !ifLogged {
 			conn.Send(keys)
 		} else {
-			failed(errUnsent)
+			failed(errUnsent, false)
 		}
 		return
 	}
+	sent := false
 	nodeID := m.remoteID(s.GetNodeId())
 	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -345,7 +355,8 @@ func (m *model) interruptTurn(id string, ifLogged bool, failed func(error)) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys, IfLogged: ifLogged})
+		sent = true
+		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys, IfLogged: ifLogged, Turn: turn})
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		if err == nil {
@@ -355,8 +366,8 @@ func (m *model) interruptTurn(id string, ifLogged bool, failed func(error)) {
 			conn.Send(keys)
 			return
 		}
-		failed(err)
-		if ifLogged && protocol.HasCode(err, protocol.CodeBusy) {
+		failed(err, sent && mayHaveSent(err))
+		if ifLogged && (protocol.HasCode(err, protocol.CodeBusy) || protocol.HasCode(err, protocol.CodeConflict)) {
 			return
 		}
 		m.chatState(id).host.setSendNote(Tf("Could not stop the turn: %s", err.Error()))
