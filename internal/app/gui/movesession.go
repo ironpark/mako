@@ -183,7 +183,8 @@ func (m *model) moveNow(mv *folderMove) {
 
 // carryOnNote is what an agent stopped by moveNow is told in folder to.
 func carryOnNote(from, to string) string {
-	return fmt.Sprintf("The user moved this session from %s to %s, which is now the working directory, and your turn was stopped for that. Nothing in %s was moved or changed. If you had not finished, carry on where you left off, checking first what the step you were on got done.", from, to, from)
+	return fmt.Sprintf("Go on now with the last request, in %s. You were interrupted before you finished it, because the user moved this session there from %s: %s is the working directory now, and nothing in %s was moved or changed. "+
+		"Before you run a command again that was cut off, check whether it has finished or is still running. Only if the request turns out to be done already, say so and leave it at that.", to, from, to, from)
 }
 
 // moveWindow is the window that hears of a move of session id: the one the

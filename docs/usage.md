@@ -371,7 +371,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   **Move now**, in the notice and its menu, stops the turn it is on, moves it
   and tells it to carry on; it is offered while nothing but that turn keeps
   the session from moving, and only once the agent has written down what it
-  was told, which would be lost. Cancel move in its menu, Cancel in the notice where
+  was told, which would be lost. A command that was cut off may go on
+  running in the background; the agent is told to check for it. Cancel move in its menu, Cancel in the notice where
   Move now is not offered, or dropping it back on its own project leaves it
   where it is (best effort once the move request is already in flight). This
   app keeps the move: quit it, switch daemons or close the session, and it is

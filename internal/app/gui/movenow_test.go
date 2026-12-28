@@ -733,3 +733,17 @@ func TestMoveLogsItsNote(t *testing.T) {
 		}
 	}
 }
+
+// The note asks for the last request to be gone on with, in the new folder, for
+// a command cut off to be looked for first, and holds with nothing left to do.
+func TestCarryOnNoteSaysWhatToDo(t *testing.T) {
+	note := carryOnNote("/w/from", "/w/dest")
+	at := -1
+	for _, part := range []string{"Go on now with the last request, in /w/dest.", "interrupted before you finished", "/w/dest is the working directory now", "Before you run a command again", "finished or is still running", "Only if the request turns out to be done already"} {
+		i := strings.Index(note, part)
+		if i <= at {
+			t.Fatalf("%q is not in its place in %q", part, note)
+		}
+		at = i
+	}
+}
