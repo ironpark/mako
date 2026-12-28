@@ -484,6 +484,8 @@ func twoFolders(t *testing.T) (m *model, a, b scopeKey) {
 func TestArchivingTheFolderPicked(t *testing.T) {
 	m, a, b := twoFolders(t)
 	m.setScope(a)
+	sw := m.openSpaceWindow(allSpaceID)
+	m.spaceWindowSetScope(sw, a)
 	m.archive("a", []string{"a"}, []scopeKey{a})
 	st := newSidebarState(m)
 	l := signal.Untrack(func() agentList { return m.listAgents(st, 0, agentView{Group: agentGroupFolder, Sort: agentSortName}) })
@@ -497,9 +499,55 @@ func TestArchivingTheFolderPicked(t *testing.T) {
 	if node, dir := m.groupLocation(*l.section); node != "local" || dir != "/w/b" {
 		t.Errorf("a new chat starts in %q on %q", dir, node)
 	}
-	sw := &spaceWindowState{scope: ggui.State(a)}
 	if got := signal.Untrack(func() agentList { return m.spaceWindowAgents(st, sw, 0) }); got.scope != (scopeKey{Section: "p"}) || !slices.Equal(got.ids(), []string{"b"}) {
 		t.Errorf("a Space window lists %q of %+v", got.ids(), got.scope)
+	}
+	if got := signal.Untrack(func() fileRoot { return m.filesRootIn(sw) }); got.Path != "/w/b" {
+		t.Errorf("a Space window shows the files of %q", got.Path)
+	}
+	if f := signal.Peek(m.openNew("", "").Form); f.NodeID != "local" || f.Project != "/w/b" {
+		t.Errorf("openNew starts a chat in %q on %q", f.Project, f.NodeID)
+	}
+}
+
+// A folder another window archives is let go of here too, and a file of it
+// still open does not have it picked again.
+func TestAFolderPickedIsArchivedInAnotherWindow(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	here, p := windowOn(t, d)
+	there, q := windowOn(t, d)
+	_, a, _ := twoFolders(t)
+	from, _, _ := twoFolders(t)
+	for _, m := range []*model{here, there} {
+		signal.Set(m.sessions.Sessions, from.sessions.peekList())
+	}
+	signal.Set(here.Spaces, signal.Peek(from.Spaces))
+	here.saveWorkspace()
+	p.Frame()
+	there.takeWorkspace(d.get())
+	q.Frame()
+	there.setScope(a)
+	sw := there.openSpaceWindow(allSpaceID)
+	there.spaceWindowSetScope(sw, a)
+	here.archive("a", []string{"a"}, []scopeKey{a})
+	here.saveWorkspace()
+	p.Frame()
+	there.takeWorkspace(d.get())
+	whole := scopeKey{Section: "p"}
+	if got := there.chrome.peekScope().scopeKey; got != whole {
+		t.Errorf("picked is %+v", got)
+	}
+	if got := signal.Peek(sw.scope); got != whole {
+		t.Errorf("picked in the Space window is %+v", got)
+	}
+	unsent, _ := there.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	there.syncScopeToTab(unsent, true)
+	there.syncSpaceWindowScope(sw, unsent)
+	if got := there.chrome.peekScope().scopeKey; got != whole || signal.Peek(sw.scope) != whole {
+		t.Errorf("with a tab of the folder, picked are %+v and %+v", got, signal.Peek(sw.scope))
+	}
+	if f := signal.Peek(there.openNew("", "").Form); f.Project != "/w/b" {
+		t.Errorf("a new chat starts in %q", f.Project)
 	}
 }
 
@@ -672,6 +720,8 @@ func TestArchivingTheProjectPicked(t *testing.T) {
 	if _, dir, _ := m.scopeLocation(); dir != "/w/a" || len(launches()) != 0 {
 		t.Fatalf("picked, a new chat starts in %q, and %v are listed", dir, launches())
 	}
+	sw := m.openSpaceWindow(allSpaceID)
+	m.spaceWindowSetScope(sw, a)
 	m.archive("a", []string{"a"}, []scopeKey{a})
 	if _, dir, ok := m.scopeLocation(); ok {
 		t.Errorf("a new chat starts in %q", dir)
@@ -679,9 +729,11 @@ func TestArchivingTheProjectPicked(t *testing.T) {
 	if got := launches(); !slices.Equal(got, []string{unsent}) {
 		t.Errorf("the new sessions listed are %v", got)
 	}
-	sw := &spaceWindowState{spaceID: m.spacesNow().spaceID(0), scope: ggui.State(a), context: ggui.State(a.context())}
 	if got := signal.Untrack(func() []string { return m.spaceWindowLaunches(sw) }); !slices.Equal(got, []string{unsent}) {
 		t.Errorf("a Space window lists the new sessions %v", got)
+	}
+	if f := signal.Peek(m.openNew("", "").Form); f.Project == "/w/a" {
+		t.Error("openNew starts a chat in the project archived")
 	}
 }
 

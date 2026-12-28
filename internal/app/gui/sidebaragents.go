@@ -221,11 +221,12 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // beside a project tree with pins at its top.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
 	groups := looseFirst(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
-	scope, at := scopeAmong(groups, m.spaces().ArchivedProjects, scope)
 	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
-	if at >= 0 {
+	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
+	} else {
+		l.scope = scopeKey{}
 	}
 	// By folder means something across the folders of a project, or the
 	// projects of the space; within one folder the list is one.

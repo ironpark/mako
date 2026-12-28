@@ -1081,7 +1081,7 @@ func (m *model) migrateProjectKeys() {
 		return
 	}
 	m.movePins(sections)
-	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+	m.chrome.moveScopes(func(_ string, k scopeKey) scopeKey {
 		k.Section = cmp.Or(sections[k.Section], k.Section)
 		return k
 	})

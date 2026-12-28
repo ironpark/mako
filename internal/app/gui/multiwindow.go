@@ -1746,7 +1746,11 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if idx < 0 {
 		return
 	}
-	if k, ok := m.tabScope(tabID, idx+1); ok && !signal.Peek(sw.scope).holds(k) {
+	k, ok := m.tabScope(tabID, idx+1)
+	if !ok {
+		return
+	}
+	if k = m.shownScope(sw.spaceID, k); !signal.Peek(sw.scope).holds(k) {
 		m.noteSpaceWindowScope(sw, k)
 	}
 }

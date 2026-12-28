@@ -63,16 +63,12 @@ func (m *model) spaceLaunches(i int, filter string) []string {
 	if filter != "" {
 		return nil
 	}
-	return m.listedLaunches(m.spaces().spaceID(i), m.ws.layoutKey, m.listedScope(i, m.scopeIn(i)))
+	return m.listedLaunches(m.spaces().spaceID(i), m.ws.layoutKey, m.scopeIn(i))
 }
 
 // spaceWindowLaunches is spaceLaunches of Space window sw.
 func (m *model) spaceWindowLaunches(sw *spaceWindowState) []string {
-	scope := signal.Get(sw.scope)
-	if i, _, ok := spaceIndexInSet(m.spaces(), sw.spaceID); ok {
-		scope = m.listedScope(i, scope)
-	}
-	return m.listedLaunches(sw.spaceID, sw.layoutKey(), scope)
+	return m.listedLaunches(sw.spaceID, sw.layoutKey(), signal.Get(sw.scope))
 }
 
 // launchContext is the project, as a space keeps tabs by, whose tabs new

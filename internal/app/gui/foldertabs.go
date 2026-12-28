@@ -137,7 +137,7 @@ func (m *model) followFolders(before []project, moved map[string]string) {
 	}
 	// What is picked in the sidebar follows too: the folder, or the whole
 	// project its tabs went to.
-	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+	m.chrome.moveScopes(func(_ string, k scopeKey) scopeKey {
 		to := k.after(before, defs, moved)
 		if k.Root == "" {
 			to.Root = ""

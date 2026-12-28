@@ -174,6 +174,7 @@ func setupWorkspace(m *model) {
 	})
 	signal.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
 		m.splitFolders() // of tabs whose sessions were not known
+		m.leaveArchived()
 		m.noteAgents()
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
@@ -802,6 +803,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
 	m.followSections()
+	m.leaveArchived()
 	// Keep window-local transient tabs (launch tabs and open diff tabs) and
 	// local active tab selections in background layouts and secondary windows.
 	bgChanged := false
@@ -1156,7 +1158,7 @@ func (m *model) followSections() {
 	}
 	// A pick of a section gone lists every agent, and is kept for when its
 	// sessions are back.
-	m.chrome.moveScopes(func(k scopeKey) scopeKey {
+	m.chrome.moveScopes(func(_ string, k scopeKey) scopeKey {
 		k.Section = cmp.Or(sectionNow(k.Section, groups, l.Projects, kept), k.Section)
 		return k
 	})

@@ -89,6 +89,50 @@ func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
 		}
 		return l
 	})
+	m.leaveArchived()
+}
+
+// leaveArchived has what is picked in each space, in the Space windows too, be
+// what the sidebar still shows of it, as things are archived, here or in
+// another window, or the last chat of a project archived before is gone.
+func (m *model) leaveArchived() {
+	m.chrome.moveScopes(m.shownScope)
+	for _, sw := range m.layout.spaceWindows {
+		if sw == nil {
+			continue
+		}
+		if k := signal.Peek(sw.scope); m.shownScope(sw.spaceID, k) != k {
+			m.noteSpaceWindowScope(sw, m.shownScope(sw.spaceID, k))
+		}
+	}
+}
+
+// shownScope is scope k, picked in space, or the nearest to it that is not
+// archived: its project, else every agent. One the space does not list is
+// itself, as its sessions may not be known yet.
+func (m *model) shownScope(space string, k scopeKey) scopeKey {
+	p := m.spacesNow()
+	i, _, ok := spaceIndexInSet(p, space)
+	if !ok || k.Section == "" || len(p.Archived) == 0 && len(p.ArchivedProjects) == 0 {
+		return k
+	}
+	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
+	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all)
+	picked := func(g sessionGroup) bool { return !g.None && g.Key == k.Section }
+	if !slices.ContainsFunc(groups, picked) {
+		return k
+	}
+	shown := hideArchived(groups, p.spaceList)
+	at := slices.IndexFunc(shown, picked)
+	if at < 0 {
+		return scopeKey{}
+	}
+	if g := shown[at]; g.Def != nil {
+		if j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(p.ArchivedProjects, g, j) {
+			return scopeKey{Section: k.Section}
+		}
+	}
+	return k
 }
 
 // without is a copy of list with none of drop in it.
