@@ -148,37 +148,71 @@ func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
 	}
 }
 
+// pullRequestRound is which pull requests are read in a round.
+type pullRequestRound int
+
+const (
+	toldPullRequests pullRequestRound = iota // those not read yet
+	openPullRequests                         // and the open ones
+	allPullRequests                          // and the closed ones, which may be open again
+)
+
+func (r pullRequestRound) reads(pr sessionstore.PullRequest) bool {
+	switch pr.ForgeState {
+	case "":
+		return true
+	case protocol.PullRequestMerged:
+		return false
+	case protocol.PullRequestClosed:
+		return r == allPullRequests
+	default:
+		return r >= openPullRequests
+	}
+}
+
 // watchPullRequests follows the agents' pull requests until each is merged.
+// One just told of is read at once, and the others when their round is due.
 func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Context, url string) (string, error)) {
-	wait := pullRequestsEvery
-	for round := 0; ; round++ {
+	wait, rounds, now := pullRequestsEvery, 0, allPullRequests
+	due := time.NewTimer(wait)
+	defer due.Stop()
+	for {
 		told := d.pullRequestsTold
-		if err := d.readPullRequests(ctx, round%closedPullRequestRounds == 0, read); err != nil {
+		switch err := d.readPullRequests(ctx, now, read); {
+		case err != nil:
 			d.log.Debug("GitHub does not answer for the agents' pull requests", "err", err)
 			wait, told = min(2*wait, pullRequestsMaxWait), nil
-		} else {
+			due.Reset(wait)
+		case now != toldPullRequests:
+			rounds++
 			wait = pullRequestsEvery
+			due.Reset(wait)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-due.C:
+			now = openPullRequests
+			if rounds%closedPullRequestRounds == 0 {
+				now = allPullRequests
+			}
 		case <-told:
+			now = toldPullRequests
 		}
 	}
 }
 
-// readPullRequests reads each open pull request, and with closed each closed
-// one, once however many sessions have it, and keeps what became of it. One
+// readPullRequests reads each pull request of round, once however many
+// sessions have it, and keeps what became of it. One
 // whose number does not exist is dropped, as nothing ever settles it. It
 // stops at the first GitHub gives no answer for, returning why.
-func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ctx context.Context, url string) (string, error)) error {
+func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, read func(ctx context.Context, url string) (string, error)) error {
 	records := d.storeSessions().AllRecords()
 	states, unknown := map[string]string{}, map[string]bool{}
 	refused := func() error {
 		for _, rec := range records {
 			for _, pr := range rec.Meta.PullRequests {
-				if _, done := states[pr.URL]; done || pr.ForgeState == protocol.PullRequestMerged || pr.ForgeState == protocol.PullRequestClosed && !closed {
+				if _, done := states[pr.URL]; done || !round.reads(pr) {
 					continue
 				}
 				asked, cancel := context.WithTimeout(ctx, pullRequestTimeout)

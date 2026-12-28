@@ -76,7 +76,7 @@ func (a workAgent) bind(id string) {
 // become has GitHub say state of each pull request.
 func (a workAgent) become(state string) {
 	a.t.Helper()
-	if err := a.d.readPullRequests(a.t.Context(), true, func(context.Context, string) (string, error) { return state, nil }); err != nil {
+	if err := a.d.readPullRequests(a.t.Context(), allPullRequests, func(context.Context, string) (string, error) { return state, nil }); err != nil {
 		a.t.Fatal(err)
 	}
 }
@@ -295,7 +295,7 @@ func TestAnUnknownPullRequestIsDropped(t *testing.T) {
 	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{typo, testPR}})
 	asked := map[string]int{}
 	for range 3 {
-		if err := a.d.readPullRequests(t.Context(), true, func(_ context.Context, url string) (string, error) {
+		if err := a.d.readPullRequests(t.Context(), allPullRequests, func(_ context.Context, url string) (string, error) {
 			asked[url]++
 			if url == typo {
 				return "", forge.ErrNoPullRequest
@@ -320,7 +320,7 @@ func TestAPullRequestOutOfSightHoldsBack(t *testing.T) {
 	const private = "https://github.com/o/private/pull/2"
 	a := newWorkAgent(t)
 	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, private}})
-	if err := a.d.readPullRequests(t.Context(), true, func(_ context.Context, url string) (string, error) {
+	if err := a.d.readPullRequests(t.Context(), allPullRequests, func(_ context.Context, url string) (string, error) {
 		if url == private {
 			return "", forge.ErrPullRequestUnread
 		}
@@ -367,7 +367,7 @@ func TestARefusedRoundEnds(t *testing.T) {
 	a := newWorkAgent(t)
 	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"}})
 	round := func(refusal error) (asked int, err error) {
-		err = a.d.readPullRequests(t.Context(), true, func(context.Context, string) (string, error) { asked++; return "", refusal })
+		err = a.d.readPullRequests(t.Context(), allPullRequests, func(context.Context, string) (string, error) { asked++; return "", refusal })
 		return asked, err
 	}
 	limit := errors.New("API rate limit exceeded")
@@ -426,6 +426,58 @@ func TestPullRequestsAreAskedForLessWhileRefused(t *testing.T) {
 	})
 }
 
+// A pull request just told of is read at once, and by itself: the others wait
+// for their round, however often agents tell of new ones.
+func TestOnlyWhatWasToldIsReadAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const old, closed = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+		d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+		d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+			records["s"] = &sessionstore.Record{ID: "s", Meta: sessionstore.Meta{PullRequests: []sessionstore.PullRequest{{URL: old}, {URL: closed}}}}
+			return true
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		asked := make(chan string, 1000)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.watchPullRequests(ctx, func(_ context.Context, url string) (string, error) {
+				asked <- url
+				if url == closed {
+					return "closed", nil
+				}
+				return "open", nil
+			})
+		}()
+		expect := func(when string, want ...string) {
+			t.Helper()
+			synctest.Wait()
+			var got []string
+			for len(asked) > 0 {
+				got = append(got, <-asked)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: asked for %q, want %q", when, got, want)
+			}
+		}
+		expect("at the start", old, closed)
+		seen := []string{old}
+		for i := range 4 { // over most of the time until the next round
+			time.Sleep(pullRequestsEvery / 5)
+			url := fmt.Sprintf("https://github.com/o/r/pull/%d", 10+i)
+			if err := d.noteAgentWork("s", reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{old, url}}); err != nil {
+				t.Fatal(err)
+			}
+			seen = append(seen, url)
+			expect("told of another", url)
+		}
+		time.Sleep(pullRequestsEvery / 5)
+		expect("a round later", seen...)
+		cancel()
+		<-done
+	})
+}
+
 // GitHub is asked at once only for what a report makes unknown, not for each
 // report of a session with pull requests.
 func TestOnlyANewPullRequestIsAskedForAtOnce(t *testing.T) {
@@ -462,7 +514,7 @@ func TestARoundDoesNotOverwriteALaterReport(t *testing.T) {
 	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
 	a.become("closed")
 	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, second}})
-	if err := a.d.readPullRequests(t.Context(), false, func(_ context.Context, url string) (string, error) {
+	if err := a.d.readPullRequests(t.Context(), openPullRequests, func(_ context.Context, url string) (string, error) {
 		return map[string]string{testPR: "closed", second: "open"}[url], nil
 	}); err != nil {
 		t.Fatal(err)
@@ -471,7 +523,7 @@ func TestARoundDoesNotOverwriteALaterReport(t *testing.T) {
 		records["other"] = &sessionstore.Record{ID: "other", Meta: sessionstore.Meta{PullRequests: []sessionstore.PullRequest{{URL: testPR, ForgeState: "open"}}}}
 		return true
 	})
-	if err := a.d.readPullRequests(t.Context(), false, func(context.Context, string) (string, error) {
+	if err := a.d.readPullRequests(t.Context(), openPullRequests, func(context.Context, string) (string, error) {
 		a.report(reportProgressArgs{Done: 0, Total: 1, PullRequests: []string{testPR, second}})
 		return "closed", nil
 	}); err != nil {
@@ -608,7 +660,7 @@ func TestAnAgentsPullRequestsAreFollowed(t *testing.T) {
 	var asked []string
 	read := func() {
 		asked = nil
-		_ = d.readPullRequests(t.Context(), false, func(_ context.Context, url string) (string, error) {
+		_ = d.readPullRequests(t.Context(), openPullRequests, func(_ context.Context, url string) (string, error) {
 			asked = append(asked, url)
 			if says[url] == "" {
 				return "", errors.New("no answer")
