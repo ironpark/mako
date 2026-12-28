@@ -3,7 +3,6 @@ package gui
 import (
 	"cmp"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,21 +98,22 @@ type sessionViewState struct {
 
 	// Terminal connections, recent open/kill reconciliation, subagent parent
 	// memory, dial/redial tracking, and idle sleep state.
-	conns           map[string]*termConn
-	killed          map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
-	Folds           *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
-	killing         map[string]*killing         // kills on their way to the daemon, by session
-	closed          []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
-	departed        []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
-	namings         map[string]*naming          // renames on their way to the daemon; see rename.go
-	undoKey         heldKey                     // the presses of the shortcut that brings them back
-	offeringKey     bool                        // a text box is having its go at that shortcut
-	opened          map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
-	subagentParents map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
-	keptMissing     map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
-	dialing         map[string]bool
-	redials         map[string]redial // see redialDue
-	sleeps          sleeps            // see sleepIdle
+	conns              map[string]*termConn
+	killed             map[string]time.Time        // sessions killed here, kept out of stale polls until killedLinger
+	Folds              *ggui.StateValue[[]rowFold] // rows on their way out of the sidebar or back in; see rowfold.go
+	killing            map[string]*killing         // kills on their way to the daemon, by session
+	closed             []*closedSession            // sessions killed here, the latest last, to bring back; see undoclose.go
+	departed           []string                    // ordered IDs no longer in Sessions, oldest departure first; see agentorder.go
+	namings            map[string]*naming          // renames on their way to the daemon; see rename.go
+	undoKey            heldKey                     // the presses of the shortcut that brings them back
+	offeringKey        bool                        // a text box is having its go at that shortcut
+	opened             map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
+	subagentParents    map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
+	subagentParentsVer *ggui.StateValue[uint64]    // bumps when subagentParents mutates so memoized whereabouts refreshes
+	keptMissing        map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
+	dialing            map[string]bool
+	redials            map[string]redial // see redialDue
+	sleeps             sleeps            // see sleepIdle
 }
 
 func newSessionViewState(cfg *config.Config) *sessionViewState {
@@ -143,40 +143,41 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 			}
 			return started
 		}).WithEqual(func(a, b map[string][]*protocol.SessionInfo) bool { return maps.EqualFunc(a, b, slices.Equal) }),
-		killing:         map[string]*killing{},
-		Folds:           ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
-		Agents:          ggui.State(targets).WithEqual(slices.Equal),
-		Attached:        ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Resuming:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Titles:          ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
-		Unread:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		seeing:          map[string]uint64{},
-		toastedNotices:  map[string]toastedNotice{},
-		Logged:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
-		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
-		FoldedTeams:     ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		foldedLeads:     map[string]foldedLead{},
-		ChatModes:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		chats:           map[string]*chatState{},
-		keptMissing:     map[string]time.Time{},
-		chatImages:      newImageCache(),
-		usages:          map[string]*usageState{},
-		UsagesRev:       ggui.State(0),
-		hooksNoted:      map[string]time.Time{},
-		repoHooksNoted:  map[string]time.Time{},
-		repoHooksAsking: map[string]bool{},
-		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
-		projectsSent:    map[string][]*protocol.ProjectScope{},
-		launches:        map[string]*launchState{},
-		RowOrder:        ggui.State([]string(nil)).WithEqual(slices.Equal),
-		conns:           map[string]*termConn{},
-		killed:          map[string]time.Time{},
-		opened:          map[string]openedSession{},
-		namings:         map[string]*naming{},
-		subagentParents: map[string]subagentParent{},
-		dialing:         map[string]bool{},
-		redials:         map[string]redial{},
+		killing:            map[string]*killing{},
+		Folds:              ggui.State([]rowFold(nil)).WithEqual(func(a, b []rowFold) bool { return false }),
+		Agents:             ggui.State(targets).WithEqual(slices.Equal),
+		Attached:           ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Resuming:           ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Titles:             ggui.State(map[string]string{}).WithEqual(maps.Equal),
+		Unread:             ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		seeing:             map[string]uint64{},
+		toastedNotices:     map[string]toastedNotice{},
+		Logged:             ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Printed:            ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return maps.EqualFunc(a, b, time.Time.Equal) }),
+		Minute:             ggui.State(time.Now().Truncate(time.Minute)),
+		FoldedTeams:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		foldedLeads:        map[string]foldedLead{},
+		ChatModes:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		chats:              map[string]*chatState{},
+		keptMissing:        map[string]time.Time{},
+		chatImages:         newImageCache(),
+		usages:             map[string]*usageState{},
+		UsagesRev:          ggui.State(0),
+		hooksNoted:         map[string]time.Time{},
+		repoHooksNoted:     map[string]time.Time{},
+		repoHooksAsking:    map[string]bool{},
+		ProjectAgents:      ggui.State(projectAgentsView{}).WithEqual(deepEqual),
+		projectsSent:       map[string][]*protocol.ProjectScope{},
+		launches:           map[string]*launchState{},
+		RowOrder:           ggui.State([]string(nil)).WithEqual(slices.Equal),
+		conns:              map[string]*termConn{},
+		killed:             map[string]time.Time{},
+		opened:             map[string]openedSession{},
+		namings:            map[string]*naming{},
+		subagentParents:    map[string]subagentParent{},
+		subagentParentsVer: ggui.State(uint64(0)),
+		dialing:            map[string]bool{},
+		redials:            map[string]redial{},
 	}
 }
 
@@ -540,8 +541,14 @@ func (s *sessionViewState) titleOf(id string) string { return signal.Peek(s.Titl
 // syncTitles merges polled session titles and live attached terminal titles
 // through cache and publishes the result to Titles.
 func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
-	titles := map[string]string{}
 	sessions := signal.Peek(s.Sessions)
+	if cache != nil && s.titlesUnchanged(cache, sessions, now) {
+		if now.Sub(cache.written) >= titleWrites {
+			cache.flush(now)
+		}
+		return
+	}
+	titles := make(map[string]string, len(sessions))
 	ids := make([]string, len(sessions))
 	for i, info := range sessions {
 		ids[i] = info.GetId()
@@ -549,7 +556,7 @@ func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
 			titles[info.GetId()] = title
 		}
 	}
-	live := map[string]bool{}
+	live := make(map[string]bool, len(s.conns))
 	for id, conn := range s.conns {
 		if title, known := conn.WindowTitle(); known {
 			title = protocol.BareTitle(title)
@@ -563,6 +570,82 @@ func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
 		}
 	}
 	signal.Set(s.Titles, cache.merge(titles, live, ids, now))
+}
+
+// titlesUnchanged reports whether syncTitles would leave both s.Titles and
+// cache.known unchanged, avoiding map/slice allocations on steady-state polls.
+func (s *sessionViewState) titlesUnchanged(cache *titleCache, sessions []*protocol.SessionInfo, now time.Time) bool {
+	cur := signal.Peek(s.Titles)
+	nonEmpty := 0
+	for _, info := range sessions {
+		id := info.GetId()
+		if conn := s.conns[id]; conn != nil {
+			if liveTitle, known := conn.WindowTitle(); known {
+				title := protocol.BareTitle(liveTitle)
+				if title == "" {
+					if _, ok := cache.known[id]; ok {
+						return false
+					}
+					if _, has := cur[id]; has {
+						return false
+					}
+					continue
+				}
+				if k, ok := cache.known[id]; !ok || k.Title != title || now.Sub(k.At) > titleRestamp {
+					return false
+				}
+				if got, has := cur[id]; !has || got != title {
+					return false
+				}
+				nonEmpty++
+				continue
+			}
+		}
+		if title := protocol.BareTitle(info.GetTitle()); title != "" {
+			if k, ok := cache.known[id]; !ok || k.Title != title || now.Sub(k.At) > titleRestamp {
+				return false
+			}
+			if got, has := cur[id]; !has || got != title {
+				return false
+			}
+			nonEmpty++
+			continue
+		}
+		if k, ok := cache.known[id]; ok {
+			if got, has := cur[id]; !has || got != k.Title {
+				return false
+			}
+			nonEmpty++
+			continue
+		}
+		if _, has := cur[id]; has {
+			return false
+		}
+	}
+	for id, conn := range s.conns {
+		if _, inSess := sessionIn(sessions, id); inSess {
+			continue
+		}
+		liveTitle, known := conn.WindowTitle()
+		if !known {
+			continue
+		}
+		title := protocol.BareTitle(liveTitle)
+		if title == "" {
+			if _, has := cur[id]; has {
+				return false
+			}
+			continue
+		}
+		if k, ok := cache.known[id]; !ok || k.Title != title || now.Sub(k.At) > titleRestamp {
+			return false
+		}
+		if got, has := cur[id]; !has || got != title {
+			return false
+		}
+		nonEmpty++
+	}
+	return nonEmpty == len(cur)
 }
 
 // unread returns the unread session map reactively.
@@ -759,19 +842,30 @@ func (s *sessionViewState) subagentMeta(id string) (subagentParent, bool) {
 	return meta, ok
 }
 
+func (s *sessionViewState) bumpSubagentParents() {
+	if s.subagentParentsVer != nil {
+		signal.Set(s.subagentParentsVer, signal.Peek(s.subagentParentsVer)+1)
+	}
+}
+
 // noteSubagentParent remembers parent and node metadata for a single subagent.
 func (s *sessionViewState) noteSubagentParent(info *protocol.SessionInfo) {
 	if info == nil || info.GetId() == "" || info.GetParentSessionId() == "" {
 		return
 	}
-	if s.subagentParents == nil {
-		s.subagentParents = map[string]subagentParent{}
-	}
-	s.subagentParents[info.GetId()] = subagentParent{
+	next := subagentParent{
 		parentID:     info.GetParentSessionId(),
 		parentNodeID: cmp.Or(info.GetParentNodeId(), info.GetNodeId()),
 		nodeID:       info.GetNodeId(),
 	}
+	if prev, ok := s.subagentParents[info.GetId()]; ok && prev == next {
+		return
+	}
+	if s.subagentParents == nil {
+		s.subagentParents = map[string]subagentParent{}
+	}
+	s.subagentParents[info.GetId()] = next
+	s.bumpSubagentParents()
 }
 
 // rememberedParents are the parents remembered of subagents, those not
@@ -822,9 +916,13 @@ func (s *sessionViewState) pruneSubagentParents(sessions []*protocol.SessionInfo
 			markChain(id)
 		}
 	}
+	before := len(s.subagentParents)
 	maps.DeleteFunc(s.subagentParents, func(id string, _ subagentParent) bool {
 		return !keep[id]
 	})
+	if len(s.subagentParents) != before {
+		s.bumpSubagentParents()
+	}
 }
 
 // tabHosts resolves each tab in tabs to its host tab using remembered subagent
@@ -853,7 +951,10 @@ func (s *sessionViewState) clearTransientLifecycle() {
 		}
 		signal.Set(s.RowOrder, pruned)
 	}
-	clear(s.subagentParents)
+	if len(s.subagentParents) > 0 {
+		clear(s.subagentParents)
+		s.bumpSubagentParents()
+	}
 	clear(s.keptMissing)
 }
 

@@ -288,7 +288,7 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 	p := m.spacesNow()
 	sessions, moving := m.previewMoves(m.sessions.peekList())
 	all := m.sectionsNow(p.spaceList, sessions)
-	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).with(moving).groups(spaceIdx, all)
+	groups := whereaboutsInState(p, all, m.sessions.subagentParents, true).with(moving).groups(spaceIdx, all)
 	k, ok := m.tabScopeInGroups(id, p.Projects, groups)
 	if slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.None && g.Key == k.Section }) {
 		return scopeKey{}, ok
@@ -340,6 +340,25 @@ func (m *model) togglePinScope(k scopeKey) {
 	})
 }
 
+// liveSpaceSections returns the memoized DerivedValue of space i's sections
+// for the live session list when no folder moves are being previewed.
+func (m *model) liveSpaceSections(i int) *ggui.DerivedValue[[]sessionGroup] {
+	if m.liveSpaceSec == nil {
+		m.liveSpaceSec = map[int]*ggui.DerivedValue[[]sessionGroup]{}
+	}
+	if d, ok := m.liveSpaceSec[i]; ok {
+		return d
+	}
+	d := ggui.Derived(func(read ggui.Read) []sessionGroup {
+		l := read.Get(m.Spaces)
+		all := read.Get(m.allSections)
+		w := read.Get(m.liveWhereabouts)
+		return hideArchived(w.groups(i, all), l)
+	})
+	m.liveSpaceSec[i] = d
+	return d
+}
+
 // spaceSections are the project sections of space i, by name.
 func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 	return m.spaceSectionsOf(st, i, m.sessions.list())
@@ -347,16 +366,19 @@ func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 
 // spaceSectionsOf is spaceSections of sessions in place of those known.
 func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.SessionInfo) []sessionGroup {
-	p := m.spaces()
 	sessions, moving := m.previewMoves(sessions)
-	var all []sessionGroup
 	live := m.sessions.list()
+	if m.liveWhereabouts != nil && len(moving) == 0 && sameSessionSlice(sessions, live) {
+		return signal.Get(m.liveSpaceSections(i))
+	}
+	p := m.spaces()
+	var all []sessionGroup
 	if len(moving) == 0 && sameSessionSlice(sessions, live) {
 		all = signal.Get(m.allSections)
 	} else {
 		all = groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
 	}
-	w := whereaboutsIn(p, all, m.sessions.rememberedParents()).with(moving)
+	w := whereaboutsInState(p, all, m.sessions.subagentParents, true).with(moving)
 	return hideArchived(w.groups(i, all), p.spaceList)
 }
 

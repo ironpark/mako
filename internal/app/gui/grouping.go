@@ -63,10 +63,28 @@ type keptProject struct {
 // and whose repositories they are. A folder with nothing in it says
 // nothing here, so the list only grows.
 func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
+	if len(sessions) == 0 {
+		return
+	}
 	projects := signal.Peek(m.Prefs).Projects
-	index := make(map[fileRoot]int, len(projects))
-	for i, r := range projects {
-		index[r.fileRoot] = i
+	var index map[fileRoot]int
+	if len(projects) > 64 {
+		index = make(map[fileRoot]int, len(projects))
+		for i, r := range projects {
+			index[r.fileRoot] = i
+		}
+	}
+	find := func(root fileRoot, cur []keptProject) (int, bool) {
+		if index != nil {
+			i, ok := index[root]
+			return i, ok
+		}
+		for i := range cur {
+			if cur[i].fileRoot == root {
+				return i, true
+			}
+		}
+		return -1, false
 	}
 	var changed []keptProject // a copy, made at the first change
 	for _, s := range sessions {
@@ -74,20 +92,32 @@ func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
 		if r.Path == "" {
 			continue
 		}
-		i, ok := index[r.fileRoot]
-		if ok {
-			r.Added = pick(changed == nil, projects, changed)[i].Added
+		cur := projects
+		if changed != nil {
+			cur = changed
 		}
-		if ok && (changed == nil && projects[i] == r || changed != nil && changed[i] == r) {
-			continue
+		i, ok := find(r.fileRoot, cur)
+		if ok {
+			r.Added = cur[i].Added
+			if cur[i] == r {
+				continue
+			}
 		}
 		if changed == nil {
 			changed = slices.Clone(projects)
+			if index == nil && len(changed) > 64 {
+				index = make(map[fileRoot]int, len(changed))
+				for idx, p := range changed {
+					index[p.fileRoot] = idx
+				}
+			}
 		}
 		if ok {
 			changed[i] = r
 		} else {
-			index[r.fileRoot] = len(changed)
+			if index != nil {
+				index[r.fileRoot] = len(changed)
+			}
 			changed = append(changed, r)
 		}
 	}
@@ -184,21 +214,39 @@ func projectOf(s *protocol.SessionInfo) string {
 // one repository on several nodes share. Remembered projects keep a
 // section when they have no sessions.
 func groupSessions(sessions []*protocol.SessionInfo, nodes []*protocol.Node, projects []keptProject) []sessionGroup {
-	groups := bucket(sessions, func(s *protocol.SessionInfo) (string, string) { return s.GetNodeId(), projectOf(s) })
-	present := make(map[string]bool, len(groups))
-	for i, g := range groups {
-		present[g.Key] = true
-		groups[i].Owner, groups[i].Remote = g.Sessions[0].GetOwner(), g.Sessions[0].GetRemote()
+	capHint := min(len(sessions)+len(projects), 32)
+	var groups []sessionGroup
+	var index map[string]int
+	if len(sessions) > 0 || len(projects) > 0 {
+		groups = make([]sessionGroup, 0, capHint)
+		index = make(map[string]int, capHint)
+	}
+	for _, s := range sessions {
+		node, proj := s.GetNodeId(), projectOf(s)
+		k := dirKey(node, proj)
+		i, ok := index[k]
+		if !ok {
+			i = len(groups)
+			index[k] = i
+			groups = append(groups, sessionGroup{
+				Key:     k,
+				NodeID:  node,
+				Project: proj,
+				Owner:   s.GetOwner(),
+				Remote:  s.GetRemote(),
+			})
+		}
+		groups[i].Sessions = append(groups[i].Sessions, s)
 	}
 	for _, r := range projects {
 		if r.Path == "" {
 			continue
 		}
 		dk := dirKey(r.Node, r.Path)
-		if present[dk] {
+		if _, ok := index[dk]; ok {
 			continue
 		}
-		present[dk] = true
+		index[dk] = len(groups)
 		groups = append(groups, sessionGroup{Key: dk, NodeID: r.Node, Project: r.Path, Owner: r.Owner, Remote: r.Remote})
 	}
 	groups = byRemote(groups, nodes)
@@ -286,7 +334,20 @@ func byOwner(groups []sessionGroup) []ownerSection {
 
 // projectsOf is groups without the chats in no project.
 func projectsOf(groups []sessionGroup) []sessionGroup {
-	return slices.DeleteFunc(slices.Clone(groups), func(g sessionGroup) bool { return g.None })
+	for i, g := range groups {
+		if !g.None {
+			continue
+		}
+		out := make([]sessionGroup, i, len(groups)-1)
+		copy(out, groups[:i])
+		for _, rest := range groups[i+1:] {
+			if !rest.None {
+				out = append(out, rest)
+			}
+		}
+		return out
+	}
+	return groups
 }
 
 // looseLast is groups with the chats in no project after the projects.
@@ -315,26 +376,4 @@ func inTreeOrder(groups []sessionGroup, pins []scopeKey) []sessionGroup {
 		out = append(out, o.Groups...)
 	}
 	return out
-}
-
-// bucket groups sessions by the node and project key gives them, in the
-// order each first appears.
-func bucket(sessions []*protocol.SessionInfo, key func(*protocol.SessionInfo) (string, string)) []sessionGroup {
-	if len(sessions) == 0 {
-		return nil
-	}
-	groups := make([]sessionGroup, 0, min(len(sessions), 16))
-	index := make(map[string]int, min(len(sessions), 16))
-	for _, s := range sessions {
-		node, project := key(s)
-		k := dirKey(node, project)
-		i, ok := index[k]
-		if !ok {
-			i = len(groups)
-			index[k] = i
-			groups = append(groups, sessionGroup{Key: k, NodeID: node, Project: project})
-		}
-		groups[i].Sessions = append(groups[i].Sessions, s)
-	}
-	return groups
 }

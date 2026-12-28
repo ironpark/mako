@@ -42,6 +42,28 @@ import (
 // made of such a section keeps its ID, so the tabs it kept, whether it
 // was folded, and the spaces showing it carry on.
 
+// projectDefsState holds the subset of spaceList that groupProjects depends on
+// so unrelated spaceList edits (pins, archive, looks, spaces, layouts) do not
+// invalidate allSections.
+type projectDefsState struct {
+	projects []project
+	names    map[string]string
+}
+
+func (a projectDefsState) equal(b projectDefsState) bool {
+	return slices.EqualFunc(a.projects, b.projects, projectEqual) && maps.Equal(a.names, b.names)
+}
+
+func projectEqual(a, b project) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.NoJoin == b.NoJoin && a.GiveDirs == b.GiveDirs &&
+		slices.EqualFunc(a.Roots, b.Roots, projectRootEqual)
+}
+
+func projectRootEqual(a, b projectRoot) bool {
+	return a.ID == b.ID && a.Label == b.Label && a.Remote == b.Remote && a.Owner == b.Owner &&
+		slices.Equal(a.Locations, b.Locations) && slices.Equal(a.Declined, b.Declined)
+}
+
 // project is a set of folders the user put together.
 type project struct {
 	ID    string        `json:"id"`
@@ -98,7 +120,14 @@ func (p project) clone() project {
 
 // locations are the folders of every root, in order.
 func (p project) locations() []fileRoot {
-	var out []fileRoot
+	total := 0
+	for _, r := range p.Roots {
+		total += len(r.Locations)
+	}
+	if total == 0 {
+		return nil
+	}
+	out := make([]fileRoot, 0, total)
 	for _, r := range p.Roots {
 		out = append(out, r.Locations...)
 	}
@@ -211,12 +240,13 @@ func projectByID(defs []project, id string) int {
 // holds, named as names says, by name. The chats in no project take no name
 // of names, which would show in every space with such a chat.
 func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kept []keptProject, defs []project, names map[string]string) []sessionGroup {
+	self := selfNode(nodes)
 	var own []sessionGroup
 	rest := sessions
 	if len(defs) > 0 {
 		own = make([]sessionGroup, len(defs))
 		for i, p := range defs {
-			own[i] = projectGroup(p, nodes)
+			own[i] = projectGroupWithSelf(p, self)
 		}
 		rest = make([]*protocol.SessionInfo, 0, len(sessions))
 		for _, s := range sessions {
@@ -226,11 +256,27 @@ func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kep
 				continue
 			}
 			own[pl.At].Sessions = append(own[pl.At].Sessions, s)
+			if own[pl.At].RootOf == nil {
+				own[pl.At].RootOf = map[string]int{}
+			}
 			own[pl.At].RootOf[s.GetId()] = pl.Root
 		}
-		kept = slices.DeleteFunc(slices.Clone(kept), func(r keptProject) bool { return placeKept(defs, r).At >= 0 })
+		for i, r := range kept {
+			if placeKept(defs, r).At < 0 {
+				continue
+			}
+			filtered := make([]keptProject, i, len(kept)-1)
+			copy(filtered, kept[:i])
+			for _, other := range kept[i+1:] {
+				if placeKept(defs, other).At < 0 {
+					filtered = append(filtered, other)
+				}
+			}
+			kept = filtered
+			break
+		}
 	}
-	groups, self := groupSessions(rest, nodes, kept), selfNode(nodes)
+	groups := groupSessions(rest, nodes, kept)
 	added := homeAdded(self, kept)
 	for i := range groups {
 		groups[i].Key = sectionKey(defs, groups[i].Key)
@@ -253,8 +299,11 @@ func groupProjects(sessions []*protocol.SessionInfo, nodes []*protocol.Node, kep
 // on this machine (the first root's if local, else any local root), else
 // its first, and the owner its roots share.
 func projectGroup(p project, nodes []*protocol.Node) sessionGroup {
-	g := sessionGroup{Key: p.ID, Name: p.Name, Def: &p, RootOf: map[string]int{}, Roots: p.locations()}
-	self := selfNode(nodes)
+	return projectGroupWithSelf(p, selfNode(nodes))
+}
+
+func projectGroupWithSelf(p project, self string) sessionGroup {
+	g := sessionGroup{Key: p.ID, Name: p.Name, Def: &p, Roots: p.locations()}
 	if len(p.Roots) > 0 && len(p.Roots[0].Locations) > 0 {
 		first := p.Roots[0].Locations
 		at := first[0]

@@ -2,7 +2,6 @@ package gui
 
 import (
 	"strings"
-	"sync"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -74,28 +73,20 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		l.detachedTabs = map[string]string{}
 	}
 
-	openTabs := map[string]bool{}
-	for _, id := range m.allTabs() {
-		openTabs[id] = true
-	}
-
-	present := make(map[string]bool, len(sessions))
-	for _, s := range sessions {
-		present[s.GetId()] = true
-	}
-
-	// Group eligible sessions by target layout key while preserving session order.
-	var keyOrder []string
-	byKey := map[string][]*protocol.SessionInfo{}
 	canCheckWorkspace := m.ws != nil && m.ws.state != nil && !m.ws.giving
 
-	where := sync.OnceValue(func() whereabouts { return m.whereaboutsOf(sessions) })
+	// Group eligible sessions by target layout key while preserving session order.
+	// Lazily initialize openTabs, where, and byKey only when a session passes
+	// the cheap eligibility checks so steady-state polls allocate nothing.
+	var openTabs map[string]bool
+	var where whereabouts
+	var hasWhere bool
+	var keyOrder []string
+	var byKey map[string][]*protocol.SessionInfo
+
 	for _, s := range sessions {
 		id := s.GetId()
-		if id == "" || openTabs[id] || m.archived(id) {
-			continue
-		}
-		if s.GetParentSessionId() != "" {
+		if id == "" || s.GetParentSessionId() != "" {
 			continue
 		}
 		if st := s.GetState(); st != protocol.StateRunning && st != protocol.StateStarting {
@@ -110,7 +101,21 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		if !liveNew && !startupCheck {
 			continue
 		}
-		key := m.externalSessionLayoutKey(s, where())
+		if m.archived(id) {
+			continue
+		}
+		if openTabs == nil {
+			openTabs = map[string]bool{}
+			m.forEachTab(func(tab string) { openTabs[tab] = true })
+		}
+		if openTabs[id] {
+			continue
+		}
+		if !hasWhere {
+			where = m.whereaboutsOf(sessions)
+			hasWhere = true
+		}
+		key := m.externalSessionLayoutKey(s, where)
 		if key == "" {
 			continue
 		}
@@ -137,6 +142,9 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		}
 		if !adopt {
 			continue
+		}
+		if byKey == nil {
+			byKey = map[string][]*protocol.SessionInfo{}
 		}
 		if _, exists := byKey[key]; !exists {
 			keyOrder = append(keyOrder, key)
@@ -182,17 +190,23 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 
 	// Update tracking state for future polls.
 	for nodeID := range live {
-		l.seenNodes[nodeID] = true
-	}
-	for _, s := range sessions {
-		l.seenSessions[s.GetId()] = true
-		if nodeID := s.GetNodeId(); nodeID != "" {
+		if !l.seenNodes[nodeID] {
 			l.seenNodes[nodeID] = true
 		}
 	}
-	for id, nodeID := range l.detachedTabs {
-		if !present[id] && (nodeID == "" || live[nodeID]) {
-			delete(l.detachedTabs, id)
+	for _, s := range sessions {
+		if id := s.GetId(); !l.seenSessions[id] {
+			l.seenSessions[id] = true
+		}
+		if nodeID := s.GetNodeId(); nodeID != "" && !l.seenNodes[nodeID] {
+			l.seenNodes[nodeID] = true
+		}
+	}
+	if len(l.detachedTabs) > 0 {
+		for id, nodeID := range l.detachedTabs {
+			if _, ok := sessionIn(sessions, id); !ok && (nodeID == "" || live[nodeID]) {
+				delete(l.detachedTabs, id)
+			}
 		}
 	}
 	l.sessionsPolled = true

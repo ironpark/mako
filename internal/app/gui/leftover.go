@@ -40,14 +40,39 @@ func liveNodes(self *protocol.Node, nodes []*protocol.Node, now time.Time) map[s
 	return live
 }
 
+// visitLayoutTabs invokes fn for every tab ID in root without allocating
+// intermediate leaf or group slices.
+func visitLayoutTabs(root *layoutNode, fn func(id string)) {
+	if root == nil {
+		return
+	}
+	if root.Group != nil {
+		for _, id := range root.Group.Tabs {
+			fn(id)
+		}
+		return
+	}
+	visitLayoutTabs(root.First, fn)
+	visitLayoutTabs(root.Second, fn)
+}
+
+// forEachTab invokes fn for every tab ID across the active layout and all
+// background space layouts without allocating.
+func (m *model) forEachTab(fn func(id string)) {
+	for _, id := range m.layout.peekTabs() {
+		fn(id)
+	}
+	for _, root := range m.ws.layouts {
+		visitLayoutTabs(root, fn)
+	}
+}
+
 // allTabs are the tabs of every layout, the one shown and those of the
 // spaces not shown.
 func (m *model) allTabs() []string {
 	tabs := slices.Clone(m.layout.peekTabs())
 	for _, root := range m.ws.layouts {
-		for _, g := range root.groups() {
-			tabs = append(tabs, g.Tabs...)
-		}
+		visitLayoutTabs(root, func(id string) { tabs = append(tabs, id) })
 	}
 	return tabs
 }
@@ -73,13 +98,38 @@ func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
 // when intermediate sessions are not open as tabs. Those of the sessions a
 // kept one spawned stay, for tidyKeptSessions to let go of.
 func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []string, gone map[string]bool) {
+	if len(m.sessions.subagentParents) == 0 {
+		return
+	}
+	// Fast path: if every remembered subagent is still present in sessions,
+	// nothing can be pruned.
+	allListed := true
+	for id := range m.sessions.subagentParents {
+		if _, ok := sessionIn(sessions, id); !ok {
+			allListed = false
+			break
+		}
+	}
+	if allListed {
+		return
+	}
 	from := slices.DeleteFunc(slices.Clone(tabs), func(id string) bool { return gone[id] })
-	if kept := m.spacesNow().placement().Kept(); len(kept) > 0 {
-		parents := m.sessions.rememberedParents()
-		for key := range parents {
-			if _, ok := kept.Nearest(key, parents); ok {
-				_, id, _ := shared.SplitLocation(key)
-				from = append(from, id)
+	set := m.spacesNow()
+	hasKept := false
+	for _, sp := range set.Spaces {
+		if len(sp.Sessions) > 0 {
+			hasKept = true
+			break
+		}
+	}
+	if hasKept {
+		if kept := set.placement().Kept(); len(kept) > 0 {
+			parents := m.sessions.rememberedParents()
+			for key := range parents {
+				if _, ok := kept.Nearest(key, parents); ok {
+					_, id, _ := shared.SplitLocation(key)
+					from = append(from, id)
+				}
 			}
 		}
 	}
@@ -94,22 +144,31 @@ func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []st
 // before its sessions arrive. UI goroutine.
 func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
 	m.noteSubagentParents(sessions)
-	tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
-	maps.DeleteFunc(m.layout.missing, func(id string, _ time.Time) bool { return !slices.Contains(tabs, id) })
 	var cfgNodeID string
 	if m.cfg != nil {
 		cfgNodeID = m.cfg.NodeID
 	}
 	selfID := cmp.Or(m.sessions.selfID(), cfgNodeID)
-	gone := map[string]bool{}
-	for _, id := range tabs {
+
+	var seenMissing map[string]bool
+	if len(m.layout.missing) > 0 {
+		seenMissing = make(map[string]bool, len(m.layout.missing))
+	}
+	var gone map[string]bool
+	m.forEachTab(func(id string) {
+		if !isSessionTab(id) {
+			return
+		}
+		if seenMissing != nil {
+			seenMissing[id] = true
+		}
 		if s, ok := sessionIn(sessions, id); ok {
 			delete(m.layout.missing, id)
 			if m.layout.tabNodes[id] != s.GetNodeId() {
 				m.layout.tabNodes[id] = s.GetNodeId()
 				m.workspaceChanged()
 			}
-			continue
+			return
 		}
 		node, known := m.layout.tabNodes[id]
 		if !known {
@@ -119,25 +178,48 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 		}
 		if known && !live[node] {
 			delete(m.layout.missing, id) // out of reach, not gone
-			continue
+			return
 		}
 		if _, isSubagent := m.sessions.subagentMeta(id); isSubagent && known && selfID != "" && node == selfID {
+			if gone == nil {
+				gone = map[string]bool{}
+			}
 			gone[id] = true
-			continue
+			return
 		}
 		since, ok := m.layout.missing[id]
 		if !ok {
 			m.layout.missing[id] = now
-			continue
+			return
 		}
 		if now.Sub(since) >= leftoverAfter {
+			if gone == nil {
+				gone = map[string]bool{}
+			}
 			gone[id] = true
 		}
+	})
+	if seenMissing != nil {
+		maps.DeleteFunc(m.layout.missing, func(id string, _ time.Time) bool { return !seenMissing[id] })
 	}
 	if len(gone) == 0 {
-		m.pruneSubagentParents(sessions, tabs, nil)
+		if len(m.sessions.subagentParents) > 0 {
+			// Only collect session tabs when pruning is actually needed.
+			allListed := true
+			for id := range m.sessions.subagentParents {
+				if _, ok := sessionIn(sessions, id); !ok {
+					allListed = false
+					break
+				}
+			}
+			if !allListed {
+				tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
+				m.pruneSubagentParents(sessions, tabs, nil)
+			}
+		}
 		return
 	}
+	tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
 	if slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return gone[id] }) {
 		m.editLayout(func(root *layoutNode) int {
 			removeGoneTabs(root, gone, m.sessions.subagentParents)
@@ -150,12 +232,11 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			continue
 		}
 		hasGone := false
-		for _, g := range root.groups() {
-			if slices.ContainsFunc(g.Tabs, func(id string) bool { return gone[id] }) {
+		visitLayoutTabs(root, func(id string) {
+			if gone[id] {
 				hasGone = true
-				break
 			}
-		}
+		})
 		if !hasGone {
 			continue
 		}

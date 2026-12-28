@@ -196,10 +196,14 @@ type model struct {
 	// botAvatar follows Prefs.BotAvatar so sidebar avatars ignore unrelated
 	// preference writes.
 	botAvatar ggui.Readable[botAvatarPrefs]
-	// keptProjects and allSections memoize Prefs.Projects and groupProjects
+	// keptProjects, projectDefs, allSections, liveWhereabouts, and liveSpaceSec
+	// memoize Prefs.Projects, groupProjects, whereabouts, and per-space sections
 	// across the sidebar, agent list, and per-pane tab bars.
-	keptProjects ggui.Readable[[]keptProject]
-	allSections  *ggui.DerivedValue[[]sessionGroup]
+	keptProjects    ggui.Readable[[]keptProject]
+	projectDefs     *ggui.DerivedValue[projectDefsState]
+	allSections     *ggui.DerivedValue[[]sessionGroup]
+	liveWhereabouts *ggui.DerivedValue[whereabouts]
+	liveSpaceSec    map[int]*ggui.DerivedValue[[]sessionGroup]
 
 	Forge   forgeState   // the GitHub tab, and the watch on the branch
 	Tunnels *tunnelState // ports of other nodes forwarded here
@@ -301,10 +305,20 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.botAvatar = ggui.Map(m.Prefs, func(p prefs) botAvatarPrefs { return p.BotAvatar })
 	m.keptProjects = ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal)
+	m.projectDefs = ggui.Map(m.Spaces, func(l spaceList) projectDefsState {
+		return projectDefsState{projects: l.Projects, names: l.Names}
+	}).WithEqual(projectDefsState.equal)
 	m.allSections = ggui.Derived(func(read ggui.Read) []sessionGroup {
-		l := read.Get(m.Spaces)
-		return groupProjects(m.sessions.list(), m.sessions.nodes(), read.Get(m.keptProjects), l.Projects, l.Names)
+		d := read.Get(m.projectDefs)
+		return groupProjects(m.sessions.list(), m.sessions.nodes(), read.Get(m.keptProjects), d.projects, d.names)
 	})
+	m.liveWhereabouts = ggui.Derived(func(read ggui.Read) whereabouts {
+		l := read.Get(m.Spaces)
+		all := read.Get(m.allSections)
+		read.Get(m.sessions.subagentParentsVer)
+		return whereaboutsInState(spaceSet{spaceList: l}, all, m.sessions.subagentParents, true)
+	})
+	m.liveSpaceSec = map[int]*ggui.DerivedValue[[]sessionGroup]{}
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
 	m.chrome.Scope = ggui.Combine(m.spaceSet, m.chrome.scopes, func(p spaceSet, scopes map[string]scopeKey) sidebarScope {
