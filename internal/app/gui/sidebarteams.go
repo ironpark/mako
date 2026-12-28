@@ -19,7 +19,42 @@ import (
 // its own row first, a double rule, then theirs, those they spawned in turn
 // among them. A chevron before the lead's icon folds the rest away. A team
 // holds only what its group of the list does, so an agent whose lead is in
-// another group, or filtered out, has a row of its own.
+// another group, or filtered out, has a row of its own. Grouped by project, so
+// has one whose lead works in another project, pinned or not.
+
+// projectKey is the project of section g to teams: the chats in none are
+// together.
+func projectKey(g sessionGroup) string { return pick(g.None, "", g.Key) }
+
+// teamLeads are, of the agents ids listed together, those under another of
+// them, by each. Those of a team have the same in lists, as their project.
+func (x sessionIndex) teamLeads(ids []string, lists map[string]string) map[string]string {
+	in := map[string][]string{}
+	for _, id := range ids {
+		in[lists[id]] = append(in[lists[id]], id)
+	}
+	leads := map[string]string{}
+	for _, ids := range in {
+		maps.Copy(leads, x.tabHosts(ids))
+	}
+	return leads
+}
+
+// underPins are those of the agents ids, all a list has, that go under Pinned:
+// those pinned, and the team each of these leads, by lists as in teamLeads.
+func (x sessionIndex) underPins(ids, pinned []string, lists map[string]string) map[string]bool {
+	leads := map[string][]string{}
+	for _, id := range ids {
+		if slices.Contains(pinned, id) {
+			leads[lists[id]] = append(leads[lists[id]], id)
+		}
+	}
+	under := map[string]bool{}
+	for _, id := range ids {
+		under[id] = slices.Contains(pinned, id) || x.hostIn(leads[lists[id]], id) != ""
+	}
+	return under
+}
 
 // teamed is ids with each team together, its lead first and the others in the
 // order they had. leads has the lead of each that is under one. A team goes
@@ -51,11 +86,11 @@ func teamed(ids []string, leads map[string]string, byLead bool) []string {
 // listTeams puts the agents of l's groups in their teams. Where the latest or
 // those waiting come first, one of its agents brings up the whole team. A
 // status picked shows all of that status, so no team is folded then.
-func (m *model) listTeams(l *agentList, family sessionIndex, v agentView) {
+func (m *model) listTeams(l *agentList, family sessionIndex, projects map[string]string, v agentView) {
 	l.leads, l.folded = map[string]string{}, map[string]bool{}
 	folded := signal.Get(m.sessions.FoldedTeams)
 	for i, g := range l.groups {
-		leads := family.tabHosts(g.IDs)
+		leads := family.teamLeads(g.IDs, projects)
 		l.groups[i].IDs = teamed(g.IDs, leads, v.Sort == agentSortManual || v.Sort == agentSortName)
 		for id, lead := range leads {
 			l.leads[id] = lead

@@ -307,7 +307,7 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		folded := map[string]bool{}
 		id := func(i int) string { return fmt.Sprintf("s%d", i) }
 		for i := range n {
-			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: "/w/a", State: protocol.StateRunning,
+			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: []string{"/w/a", "/w/b"}[r.IntN(2)], State: protocol.StateRunning,
 				Status: []string{"", protocol.AgentWorking, protocol.AgentWaiting}[r.IntN(3)]}
 			if r.IntN(3) > 0 {
 				s.ParentSessionId = id(r.IntN(n)) // itself, or in a ring, too
@@ -323,6 +323,14 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		if got, want := slices.Sorted(slices.Values(l.ids())), sessionIDs(sessions); !slices.Equal(got, want) {
 			t.Fatalf("%v lists %v of %v", v, got, want)
 		}
+		if v.Group == agentGroupFolder {
+			family := indexSessions(sessions)
+			for id, lead := range l.leads {
+				if in, of := family.byID[id].GetProject(), family.byID[lead].GetProject(); in != of {
+					t.Fatalf("%s, which works in %s, is under %s, which works in %s", id, in, lead, of)
+				}
+			}
+		}
 		for _, g := range l.groups {
 			for i, id := range g.IDs {
 				if lead := l.leads[id]; lead != "" && (i == 0 || g.IDs[i-1] != lead && l.leads[g.IDs[i-1]] != lead) {
@@ -332,6 +340,94 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 			for _, id := range g.IDs {
 				if want := l.leads[id] == "" || !l.folded[l.leads[id]]; slices.Contains(l.rows(), id) != want {
 					t.Fatalf("%v: %s has a row: %v, want %v", v, id, !want, want)
+				}
+			}
+		}
+	}
+}
+
+// An agent that is not pinned is under Pinned only with the lead that is, where
+// the list shows that one, and by project only where both work in one.
+func TestOnlyAPinnedLeadShownTakesItsTeamAlong(t *testing.T) {
+	for name, c := range map[string]struct {
+		view   agentView
+		dog    string // where dog works, and the others in /w/app
+		space  int
+		pinned []string
+	}{
+		"its own project":          {agentView{Group: agentGroupFolder}, "/w/app", 0, []string{"ant", "bee", "dog"}},
+		"another project":          {agentView{Group: agentGroupFolder}, "/w/web", 0, []string{"ant", "bee"}},
+		"another, in one list":     {agentView{Group: agentGroupNone}, "/w/web", 0, []string{"ant", "bee", "dog"}},
+		"the space of the lead":    {agentView{Group: agentGroupNone}, "/w/web", 1, []string{"ant", "bee"}},
+		"a space without the lead": {agentView{Group: agentGroupNone}, "/w/web", 2, nil},
+		"the lead filtered out":    {agentView{Group: agentGroupNone, Filter: "working"}, "/w/app", 0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newShortcutsTestModel(t)
+			sessions := teamSessions()
+			sessions[1].Status, sessions[3].Status, sessions[3].Project = protocol.AgentWorking, protocol.AgentWorking, c.dog
+			signal.Set(m.sessions.Sessions, sessions)
+			signal.Set(m.Spaces, spaceList{Pinned: []string{"ant000000"}, Spaces: []space{
+				{ID: "sp-1", Name: "One", Projects: []string{dirKey("n1", "/w/app")}},
+				{ID: "sp-2", Name: "Two", Projects: []string{dirKey("n1", "/w/web")}},
+			}})
+			c.view.Sort = agentSortName
+			st := newSidebarState(m)
+			l := signal.Untrack(func() agentList { return m.listAgents(st, c.space, c.view) })
+			var pinned []string
+			for _, g := range l.groups {
+				if g.Pinned {
+					pinned = append(pinned, namesOf(g.IDs)...)
+				}
+			}
+			if !slices.Equal(pinned, c.pinned) {
+				t.Errorf("under Pinned: %v, want %v", pinned, c.pinned)
+			}
+			if c.dog == "/w/web" && c.space != 1 && !slices.Contains(l.ids(), "dog000000") {
+				t.Errorf("dog is missing: %v", l.groups)
+			}
+		})
+	}
+}
+
+// The tabs have the agents of each group of a space's list in its order,
+// whatever is pinned and wherever teams work.
+func TestTabsFollowTheListsTeams(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	st := newSidebarState(m)
+	r := rand.New(rand.NewPCG(3, 43))
+	for range 300 {
+		n := 2 + r.IntN(7)
+		var sessions []*protocol.SessionInfo
+		var ids, pinned []string
+		for i := range n {
+			s := &protocol.SessionInfo{Id: fmt.Sprintf("s%d", i), NodeId: "n1", Project: []string{"/w/a", "/w/b", "/w/c"}[r.IntN(3)], State: protocol.StateRunning}
+			if r.IntN(3) > 0 {
+				s.ParentSessionId = fmt.Sprintf("s%d", r.IntN(n))
+			}
+			if r.IntN(3) == 0 {
+				pinned = append(pinned, s.Id)
+			}
+			sessions, ids = append(sessions, s), append(ids, s.Id)
+		}
+		r.Shuffle(n, func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+		signal.Set(m.sessions.Sessions, sessions)
+		signal.Set(m.Spaces, spaceList{Pinned: pinned, Spaces: []space{
+			{ID: "sp-1", Name: "One", Projects: []string{dirKey("n1", "/w/a"), dirKey("n1", "/w/b")}},
+			{ID: "sp-2", Name: "Two", Projects: []string{dirKey("n1", "/w/c")}},
+		}})
+		group := []string{agentGroupNone, agentGroupFolder}[r.IntN(2)]
+		signal.Update(m.Prefs, func(p prefs) prefs {
+			p.AgentGroup, p.AgentSort, p.AgentOrder = group, agentSortManual, ids
+			return p
+		})
+		order := m.tabOrder()
+		for i := 1; i <= 2; i++ {
+			l := signal.Untrack(func() agentList { return m.listAgents(st, i, signal.Peek(st.view)) })
+			for _, g := range l.groups {
+				tabs := slices.DeleteFunc(slices.Clone(order), func(id string) bool { return !slices.Contains(g.IDs, id) })
+				if !slices.Equal(tabs, g.IDs) {
+					t.Fatalf("by %q, pinned %v: space %d lists %v, and the tabs have %v", group, pinned, i, g.IDs, tabs)
 				}
 			}
 		}

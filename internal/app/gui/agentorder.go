@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"slices"
@@ -187,10 +188,11 @@ func (m *model) tabOrder() []string {
 	sessions := m.sessions.peekList()
 	order := withNewAgents(signal.Peek(m.Prefs).AgentOrder, sessions, m.closedOrderKeep(), m.sessions.departed)
 	family := indexSessions(sessions)
-	pins := slices.DeleteFunc(slices.Clone(order), func(id string) bool { return !m.pinned(id) })
+	lists := m.agentLists(sessions)
+	under := family.underPins(order, signal.Peek(m.Spaces).Pinned, lists)
 	var pinned, rest []string
 	for _, id := range order {
-		if m.pinned(id) || family.hostIn(pins, id) != "" {
+		if under[id] {
 			pinned = append(pinned, id)
 		} else {
 			rest = append(rest, id)
@@ -198,7 +200,25 @@ func (m *model) tabOrder() []string {
 	}
 	rows := signal.Peek(m.sessions.RowOrder)
 	rest = placeRows(rest, slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return !isLaunchTab(id) }), rows)
-	return append(teamed(pinned, family.tabHosts(pinned), true), teamed(rest, family.tabHosts(rest), true)...)
+	return append(teamed(pinned, family.teamLeads(pinned, lists), true), teamed(rest, family.teamLeads(rest, lists), true)...)
+}
+
+// agentLists is, of each agent of sessions, the space that lists it, and
+// grouped by project that as well: teams keep to one.
+func (m *model) agentLists(sessions []*protocol.SessionInfo) map[string]string {
+	byProject := signal.Peek(m.Prefs).AgentGroup == agentGroupFolder
+	return signal.Untrack(func() map[string]string {
+		lists := map[string]string{}
+		st, n := newSidebarState(m), len(m.spaces().Spaces)
+		for i := min(allSpace+1, n); i <= n; i++ {
+			for _, g := range m.spaceSectionsOf(st, i, sessions) {
+				for _, s := range g.Sessions {
+					lists[s.GetId()] = fmt.Sprint(i, "|", pick(byProject, projectKey(g), ""))
+				}
+			}
+		}
+		return lists
+	})
 }
 
 // arrangeAgents keeps listed, the agents and new sessions a sidebar lists

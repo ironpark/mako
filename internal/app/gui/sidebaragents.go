@@ -242,7 +242,8 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	}
 	pinnedSessions := signal.Get(st.pinned)
 	family := indexSessions(sessions)
-	var pinned, rest []*protocol.SessionInfo
+	var listed []*protocol.SessionInfo
+	projects := map[string]string{}
 	sectionOf := map[string]int{}
 	for gi, g := range groups {
 		for _, s := range g.Sessions {
@@ -260,11 +261,9 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			if v.Filter != "" && agentFilterStatus[v.Filter] != status {
 				continue
 			}
-			switch {
-			case slices.Contains(pinnedSessions, s.GetId()), in && family.hostIn(pinnedSessions, s.GetId()) != "":
-				pinned = append(pinned, s)
-			case in:
-				rest = append(rest, s)
+			if in || slices.Contains(pinnedSessions, s.GetId()) {
+				listed = append(listed, s)
+				projects[s.GetId()] = projectKey(g)
 			}
 			switch {
 			case multi:
@@ -274,6 +273,18 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			case l.section == nil && !g.None:
 				l.where[s.GetId()] = groupName(g)
 			}
+		}
+	}
+	if v.Group != agentGroupFolder {
+		projects = nil
+	}
+	var pinned, rest []*protocol.SessionInfo
+	under := family.underPins(sessionIDs(listed), pinnedSessions, projects)
+	for _, s := range listed {
+		if under[s.GetId()] {
+			pinned = append(pinned, s)
+		} else {
+			rest = append(rest, s)
 		}
 	}
 	m.sortAgents(st, pinned, v.Sort, folds...)
@@ -344,7 +355,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 		return cmp.Or(cmp.Compare(ra, rb), cmp.Compare(sa, sb))
 	})
 	l.groups = append(l.groups, order...)
-	m.listTeams(&l, family, v)
+	m.listTeams(&l, family, projects, v)
 	return l
 }
 
