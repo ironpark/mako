@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -365,13 +366,14 @@ func TestNewSessionFolderHasItsOwnMetaPrompts(t *testing.T) {
 	inB := &protocol.MetaPrompts{Items: []*protocol.MetaPromptInfo{{Name: "newb", Scope: "project", Mode: "prompt"}}}
 	for _, first := range []string{"slow", "failed"} {
 		t.Run(first, func(t *testing.T) {
-			asked, held := 0, make(chan func(), 1)
+			var asked atomic.Int32
+			held := make(chan func(), 1)
 			m, id, l, p, runs, opened := launchListsProbe(t, newSession{Agent: "claude", Project: "/work/a"},
 				func(req *protocol.ListMetaPrompts, later func(proto.Message)) proto.Message {
 					if req.GetProjectDir() != "/work/b" {
 						return inA
 					}
-					if asked++; asked > 1 {
+					if asked.Add(1) > 1 {
 						return inB
 					}
 					if first == "failed" {
