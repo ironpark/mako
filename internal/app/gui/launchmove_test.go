@@ -149,6 +149,16 @@ func TestNewSessionDraggedToProject(t *testing.T) {
 	}
 }
 
+// fitProjectRows keeps the target under the point measured before a drag.
+// Picking up a clipped last row would scroll the list under the pointer.
+func fitProjectRows(t *testing.T, p *ggui.Probe) {
+	t.Helper()
+	p.Resize(ggui.Sz(1280, 1000))
+	if !p.Settle(time.Second) {
+		t.Fatal("the sidebar did not settle")
+	}
+}
+
 // With the agents grouped by project, a new session is below the projects, in
 // none of them, until it is dropped in a group: at that very place, whether it
 // is its own project's or another's.
@@ -175,12 +185,7 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 			p := newShortcutsProbe(t, m)
 			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
 			m.setScope(scopeKey{})
-			// Fit the whole list. Picking up a clipped last row scrolls the
-			// target away from the point dragRow measured before the drag.
-			p.Resize(ggui.Sz(1280, 1000))
-			if !p.Settle(time.Second) {
-				t.Fatal("the sidebar did not settle")
-			}
+			fitProjectRows(t, p)
 			if got, want := signal.Untrack(m.slotTabs), []string{ant, bee, cat, id}; !slices.Equal(got, want) {
 				t.Fatalf("at first the rows are %q, want %q", got, want)
 			}
@@ -356,7 +361,7 @@ func TestDraggedAgentsLeaveNewSessionWhereItWasPlaced(t *testing.T) {
 				}
 			}
 			m.setScope(scopeKey{})
-			p.Frame()
+			fitProjectRows(t, p)
 			dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -14)))
 			check("placed", ant, bee, id, cat)
 			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupFolder })
