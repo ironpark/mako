@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -115,6 +116,26 @@ func TestActivityDatesTheLastMessage(t *testing.T) {
 	}
 	if !got.Said.Equal(said) {
 		t.Fatalf("last message at %v, want %v", got.Said, said)
+	}
+}
+
+// Antigravity dates its records by another name, and to the second.
+func TestActivityDatesWhatAntigravityLogs(t *testing.T) {
+	path := agy.New().LogPath(t.TempDir(), "c")
+	writeLog(t, path,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-27T19:23:22Z","content":"<USER_REQUEST>\nRun the tests\n</USER_REQUEST>"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-27T19:23:25Z","content":"They pass."}`+"\n")
+	var activity Activity
+	got, err := activity.Read(&protocol.SessionInfo{Agent: "agy", ConversationId: "c"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told, said := time.Date(2026, 10, 27, 19, 23, 22, 0, time.UTC), time.Date(2026, 10, 27, 19, 23, 25, 0, time.UTC)
+	if len(got.Heard) != 1 || got.Heard[0].Text != "Run the tests" || !got.Heard[0].At.Equal(told) {
+		t.Errorf("heard %+v", got.Heard)
+	}
+	if !got.Said.Equal(said) || !got.Acted.Equal(said) {
+		t.Errorf("said at %v, acted at %v, want %v", got.Said, got.Acted, said)
 	}
 }
 

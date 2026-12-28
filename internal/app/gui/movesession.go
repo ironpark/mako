@@ -90,6 +90,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		o.space = set.spaceID(home)
 	}
 	if s.GetNodeId() != g.NodeID || s.GetAgent() == agentspec.ShellName && s.GetProject() != dir {
+		if !back {
+			m.toastStopped(&before, s) // which stays, and is not told to carry on
+		}
 		m.startSessionFrom(o, newSession{Agent: agentspec.Target(s.GetAgent(), s.GetProfile()), NodeID: g.NodeID, Project: dir}, outgoing{})
 		return
 	}
@@ -468,8 +471,7 @@ func (m *model) spaceOfSession(s *protocol.SessionInfo) string {
 
 // spaceAhead is the ID of the space session s goes to with mv: the one the user
 // put it in itself since, or that of its new project, wherever that is by now.
-func (m *model) spaceAhead(mv *folderMove, s *protocol.SessionInfo) string {
-	w := m.whereabouts()
+func (mv *folderMove) spaceAhead(w whereabouts, s *protocol.SessionInfo) string {
 	if at := w.set.spaceID(w.of(s)); at != mv.from && w.keeps(s) {
 		return at
 	}
@@ -505,7 +507,7 @@ func (m *model) moveAhead(to string, sections []string, s *protocol.SessionInfo)
 func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult) {
 	mv.moved = time.Now()
 	old, _ := m.session(mv.id)
-	scope, from, to := sessionScope(m.projectsNow(), old), m.spaceOfSession(old), m.spaceAhead(mv, old)
+	scope, from, to := sessionScope(m.projectsNow(), old), m.spaceOfSession(old), mv.spaceAhead(m.whereabouts(), old)
 	was := m.whereabouts()
 	m.showSwitchedSession(mv.id, res)
 	if now, ok := m.session(mv.id); ok {
@@ -583,6 +585,7 @@ func (m *model) carryTab(id, key, dest string) {
 // they go to, and the spaces to list those in, by SessionKey. Followed by the
 // reactive context reading it.
 func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.SessionInfo, map[string]string) {
+	var w whereabouts
 	var spaces map[string]string
 	for id, mv := range signal.Get(m.sessions.Moves) {
 		to := mv.shown()
@@ -593,10 +596,10 @@ func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.Sess
 		if i < 0 {
 			continue
 		}
-		s, space := to.preview(sessions[i]), m.spaceAhead(to, sessions[i])
 		if spaces == nil {
-			spaces, sessions = map[string]string{}, slices.Clone(sessions)
+			w, spaces, sessions = m.whereabouts(), map[string]string{}, slices.Clone(sessions)
 		}
+		s, space := to.preview(sessions[i]), to.spaceAhead(w, sessions[i])
 		sessions[i], spaces[shared.KeyOf(s)] = s, space
 	}
 	return sessions, spaces

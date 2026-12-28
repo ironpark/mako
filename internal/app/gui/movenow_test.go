@@ -520,7 +520,7 @@ func TestUndoneMoveOfAProjectTakesASessionYetToComeBack(t *testing.T) {
 	m.moveSession("bee", folder("/w/dest"))
 	bee, _ := m.session("bee")
 	m.moveGroupsTo(2, "it", m.spaceSections(newSidebarState(m), 2)...)
-	if got := m.spaceAhead(m.moveOf("bee"), bee); got != "three" {
+	if got := m.moveOf("bee").spaceAhead(m.whereabouts(), bee); got != "three" {
 		t.Fatalf("goes to %s, want three", got)
 	}
 	r.p.Frame()
@@ -530,7 +530,7 @@ func TestUndoneMoveOfAProjectTakesASessionYetToComeBack(t *testing.T) {
 	}
 	r.p.Click(undo.Rect.Center())
 	r.p.Frame()
-	if got := m.spaceAhead(m.moveOf("bee"), bee); got != "two" {
+	if got := m.moveOf("bee").spaceAhead(m.whereabouts(), bee); got != "two" {
 		t.Errorf("undone, it goes to %s, want two", got)
 	}
 }
@@ -806,6 +806,14 @@ func TestMoveNowTakenBackSaysItWasStopped(t *testing.T) {
 			}
 		})
 	}
+	t.Run("dropped on another host", func(t *testing.T) {
+		r := stopped(t)
+		r.m.moveSession("bee", sessionGroup{Key: dirKey("far", "/w/from"), NodeID: "far", Project: "/w/from"})
+		r.p.Frame()
+		if got := r.p.Semantics().String(); !strings.Contains(got, "Its turn was stopped") {
+			t.Fatalf("says:\n%s", got)
+		}
+	})
 	t.Run("dropped elsewhere", func(t *testing.T) {
 		r := stopped(t)
 		r.m.moveSession("bee", folder("/w/other"))
@@ -910,7 +918,7 @@ func TestUndoneMoveOfAProjectLeavesOthers(t *testing.T) {
 	r.p.Frame()
 	for _, id := range []string{"ant", "bee"} {
 		s, _ := m.session(id)
-		if got := m.spaceAhead(m.moveOf(id), s); got != "three" {
+		if got := m.moveOf(id).spaceAhead(m.whereabouts(), s); got != "three" {
 			t.Errorf("%s goes to %s, want three, where the user put it", id, got)
 		}
 	}

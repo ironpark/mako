@@ -347,3 +347,42 @@ func TestMessagesWaitForAMoveNow(t *testing.T) {
 	peer.delivery.mu.Unlock()
 	waitFor(t, "the message", func() bool { d.deliverPending(peer); return !waiting() })
 }
+
+// A turn that ends while a message of another agent is delivered, and the one
+// that begins with that, is not taken for the turn meant.
+func TestMoveNowWaitsForADelivery(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+	defer release()
+	peer := d.projectAgents.activate(s)
+	send := &protocol.Send{SessionId: s.ID(), Keys: []byte("\x1b"), IfLogged: true, Turn: s.Turn()}
+	peer.delivery.mu.Lock() // as while one is delivered
+	stopped := make(chan error, 1)
+	go func() { stopped <- d.sendRequestToSession(t.Context(), s, send) }()
+	time.Sleep(50 * time.Millisecond)
+	s.ReportTurnEnd(time.Now().UnixNano())
+	s.ReportPrompt(false, time.Now().UnixNano())
+	peer.delivery.mu.Unlock()
+	if err := <-stopped; !protocol.HasCode(err, protocol.CodeConflict) {
+		t.Fatalf("stopped the next turn: %v", err)
+	}
+	peer.delivery.mu.Lock()
+	defer peer.delivery.mu.Unlock()
+	if !peer.delivery.held.IsZero() {
+		t.Error("messages wait for a move that is not to come")
+	}
+}
+
+// Escape would answer what the agent asks in place of the user.
+func TestMoveNowAnswersNoQuestion(t *testing.T) {
+	d, s := toldClaude(t, "the second task", time.Second)
+	logged(t, s, "user", "the second task")
+	s.ReportStatus(protocol.AgentWaiting, time.Now().UnixNano())
+	if s.Turn() == 0 {
+		t.Fatal("no turn while the agent waits")
+	}
+	if err := stopForMove(t, d, s); !protocol.HasCode(err, protocol.CodeConflict) {
+		t.Fatalf("stopped as it waits for the user: %v", err)
+	}
+}

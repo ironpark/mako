@@ -118,7 +118,8 @@ func (t *Tail) Read(path string, reset func(), line func([]byte)) {
 	}
 }
 
-// stamp is when record says it was written, its top-level "timestamp":
+// stamp is when record says it was written, its top-level "timestamp", or
+// "created_at" as Antigravity has it:
 // found by passing over the members before it, not decoding the record,
 // which the reader of each line decodes as it needs.
 func (t *Tail) stamp(record []byte) time.Time {
@@ -133,7 +134,7 @@ func (t *Tail) stamp(record []byte) time.Time {
 		if err != nil {
 			return time.Time{}
 		}
-		if string(name) != `"timestamp"` {
+		if n := string(name); n != `"timestamp"` && n != `"created_at"` {
 			if s.dec.SkipValue() != nil {
 				return time.Time{}
 			}
