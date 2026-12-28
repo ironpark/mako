@@ -334,36 +334,40 @@ func TestAStateReadBeforeItWasTakenBackIsNotKept(t *testing.T) {
 // told of any is not known to.
 func TestAnAgentThatToldOfWorkIsNotUntold(t *testing.T) {
 	for name, c := range map[string]struct {
-		does func(a workAgent)
-		want protocol.WorkReason
+		does       func(a workAgent)
+		want       protocol.WorkReason
+		unfinished bool
 	}{
-		"told nothing": {func(a workAgent) { a.turn() }, protocol.WorkUntold},
-		"steps left":   {func(a workAgent) { a.report(reportProgressArgs{Done: 1, Total: 3}) }, protocol.WorkLeft},
-		"can close":    {func(a workAgent) { a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true}) }, protocol.WorkDone},
+		"told nothing": {func(a workAgent) { a.turn() }, protocol.WorkUntold, false},
+		"steps left":   {func(a workAgent) { a.report(reportProgressArgs{Done: 1, Total: 3}) }, protocol.WorkLeft, true},
+		"can close":    {func(a workAgent) { a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true}) }, protocol.WorkDone, false},
 		"can close, then another turn": {func(a workAgent) {
 			a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true})
 			a.turn()
-		}, protocol.WorkLeft},
+		}, protocol.WorkLeft, false},
 		"can close, then another conversation": {func(a workAgent) {
 			a.report(reportProgressArgs{Done: 3, Total: 3, CanClose: true})
 			a.bind("second")
-		}, protocol.WorkLeft},
+		}, protocol.WorkLeft, false},
 		"merged, then another turn": {func(a workAgent) {
 			a.report(reportProgressArgs{Done: 3, Total: 3, PullRequests: []string{testPR}})
 			a.become("merged")
 			a.turn()
-		}, protocol.WorkLeft},
+		}, protocol.WorkLeft, false},
 		"first report refused": {func(a workAgent) {
 			if a.try(reportProgressArgs{Done: 3, Total: 3, PullRequests: []string{"https://gitlab.com/o/r/-/merge_requests/1"}}) == nil {
 				a.t.Fatal("taken")
 			}
-		}, protocol.WorkLeft},
+		}, protocol.WorkLeft, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newWorkAgent(t)
 			c.does(a)
 			if got := protocol.WorkOf(a.info()); got != c.want {
 				t.Errorf("running: %v, want %v; %v", got, c.want, a.info())
+			}
+			if w := a.info().GetAgentWork(); w.GetUnfinished() != c.unfinished {
+				t.Errorf("work %v, want unfinished %v", w, c.unfinished)
 			}
 			if _, err := a.d.sleepSession(a.sess.ID()); err != nil {
 				t.Fatal(err)
@@ -505,6 +509,60 @@ func TestAPullRequestOutOfSightHoldsBack(t *testing.T) {
 	a.become("merged")
 	if !protocol.WorkSettled(a.info()) {
 		t.Errorf("held back once all are merged: %v", a.info().GetAgentWork())
+	}
+}
+
+// A closed one that is out of sight since may be open again.
+func TestAClosedPullRequestOutOfSightHoldsBack(t *testing.T) {
+	for _, says := range []error{forge.ErrPullRequestUnread, forge.ErrNoPullRequest, forge.ErrTooSlow} {
+		a := newWorkAgent(t)
+		a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+		a.become("closed")
+		err := a.d.readPullRequests(t.Context(), allPullRequests, func(context.Context, string) (string, error) { return "", says })
+		slow := says == forge.ErrTooSlow // which says nothing of it
+		if (err != nil) != slow || protocol.WorkSettled(a.info()) != slow {
+			t.Errorf("%v: %v; can be deleted: %v", says, err, a.info().GetAgentWork())
+		}
+		a.become("closed")
+		if !protocol.WorkSettled(a.info()) {
+			t.Errorf("%v: held back once seen again: %v", says, a.info().GetAgentWork())
+		}
+	}
+}
+
+// What a turn changes holds at once, also when it cannot be saved, and is
+// saved once it can.
+func TestATurnThatIsNotSavedHoldsBack(t *testing.T) {
+	saved := func(a workAgent) bool { return protocol.WorkSettled(a.infoBy(a.restarted())) }
+	for name, c := range map[string]struct {
+		then func(a workAgent)
+		want bool
+	}{
+		"the next round":             {func(a workAgent) { a.become("open") }, false},
+		"the next turn":              {workAgent.turn, false},
+		"a report":                   {func(a workAgent) { a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true}) }, true},
+		"a report without can_close": {func(a workAgent) { a.report(reportProgressArgs{Done: 1, Total: 1}) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+			a.d.storeSessions().SetWriteFunc(func(string, []byte) error { return errors.New("no space left") })
+			a.turn()
+			if protocol.WorkSettled(a.info()) {
+				t.Fatalf("not saved: can be deleted: %v", a.info().GetAgentWork())
+			}
+			if a.try(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}, CanClose: true}) == nil {
+				t.Fatal("the agent is not told that its report was not saved")
+			}
+			if protocol.WorkSettled(a.info()) {
+				t.Fatalf("after a report not saved: can be deleted: %v", a.info().GetAgentWork())
+			}
+			a.d.storeSessions().SetWriteFunc(nil)
+			c.then(a)
+			if got := protocol.WorkSettled(a.info()); got != c.want || saved(a) != c.want {
+				t.Errorf("can be deleted: %v, as saved %v, want %v", got, saved(a), c.want)
+			}
+		})
 	}
 }
 

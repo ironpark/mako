@@ -50,7 +50,8 @@ public interface AgentWorkOrBuilder extends
   /**
    * <pre>
    * unfinished says that the agent's last report had steps left or was not
-   * taken, or that a turn since has not ended, as one cut short by a crash.
+   * taken, or, with pull requests, that a turn since has not ended, as one cut
+   * short by a crash.
    * Unlike job_progress it is kept once the session has ended.
    * </pre>
    *

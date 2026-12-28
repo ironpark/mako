@@ -221,11 +221,12 @@ type Meta struct {
 	// PullRequests and CanClose are what the agent told of its work (work.go).
 	PullRequests []PullRequest `json:"pull_requests,omitempty"`
 	CanClose     bool          `json:"can_close,omitempty"`
-	// StepsLeft is whether its last report was of a job not finished. It is
-	// kept only with pull requests: with none, CanClose tells.
+	// StepsLeft is whether its last report was of a job not finished, or was
+	// not taken.
 	StepsLeft bool `json:"steps_left,omitempty"`
 	// InTurn is whether a turn began that neither ended nor told of its work,
-	// as one cut short by a crash. It is kept as StepsLeft is.
+	// as one cut short by a crash. It is kept only with pull requests: with
+	// none, CanClose tells.
 	InTurn bool `json:"in_turn,omitempty"`
 	// Told counts the reports that named pull requests, and the first one of
 	// any: 0 is an agent that never told of its work. It only ever grows.

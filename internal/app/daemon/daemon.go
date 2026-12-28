@@ -67,6 +67,7 @@ type Daemon struct {
 	attachments attachmentStore
 	// pullRequestsTold wakes watchPullRequests as an agent tells of one.
 	pullRequestsTold chan struct{}
+	unkept           unkeptWork // what became of agents' work and is not saved yet
 
 	loggedCommands loggedCommands // the commands agents' logs name
 	live           liveHub        // the replies streaming, by session

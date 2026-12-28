@@ -361,7 +361,7 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 		if rec := byID[info.GetId()]; rec != nil {
 			info.ParentSessionId = rec.Def.ParentID
 			info.ParentNodeId = rec.Def.ParentNodeID
-			info.AgentWork = agentWork(rec.Meta)
+			info.AgentWork = agentWork(d.unkept.after(rec))
 		} else if rp, ok := d.storeSessions().RunPersist(info.GetId()); ok {
 			info.ParentSessionId = rp.Launch.ParentID
 			info.ParentNodeId = rp.Launch.ParentNodeID
