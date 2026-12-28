@@ -1724,7 +1724,7 @@ func (m *model) spaceWindowActivateScopedSession(sw *spaceWindowState, k scopeKe
 		}
 	}
 	for _, s := range m.sessions.peekList() {
-		if k.holds(sessionScope(defs, s)) {
+		if k.holds(sessionScope(defs, s)) && !m.archived(s.GetId()) {
 			signal.Set(sw.focusGroup, m.activateTabInKey(key, fg, s.GetId()))
 			return
 		}

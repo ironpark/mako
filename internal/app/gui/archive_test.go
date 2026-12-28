@@ -573,3 +573,14 @@ func TestNewChatBesideAnArchivedFolderInNoPlace(t *testing.T) {
 		t.Errorf("a new chat starts in %q on %q", dir, node)
 	}
 }
+
+// Nor does picking it in a Space window.
+func TestPickingAProjectInASpaceWindowLeavesArchivedChats(t *testing.T) {
+	m := hubAndGame(t, "one", "two")
+	m.toggleArchived("one")
+	sw := m.openSpaceWindow("hub")
+	m.spaceWindowActivateScopedSession(sw, scopeKey{Section: homeSection})
+	if got := m.peekSpaceWindowActiveTab(sw); got != "two" {
+		t.Errorf("shows %q", got)
+	}
+}
