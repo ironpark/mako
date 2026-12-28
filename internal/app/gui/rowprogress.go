@@ -205,10 +205,10 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 // rowShareOf is how far the row of session id is filled now.
 func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	s, _ := m.session(id)
-	// Its dot tells whether it is at rest: not one that failed, is signed out
-	// or is busy in its terminal.
+	// Its dot tells whether it is at rest: not one busy in its terminal. That
+	// of a stopped one does not tell whether it failed.
 	dot := m.dotOf(s)
-	resting := (dot == dotRest || dot == dotDone) && !waitsOnUser(s)
+	resting := (dot == dotRest || dot == dotDone) && !waitsOnUser(s) && !failed(s)
 	if resting && protocol.WorkSettled(s) {
 		return rowShare{Of: 1, Stage: rowMerged} // until it is deleted or at work again
 	}

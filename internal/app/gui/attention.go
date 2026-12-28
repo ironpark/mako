@@ -42,7 +42,7 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 		return dotDone // put to sleep before it was looked at
 	case s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped:
 		return dotRest
-	case s.GetAuthError() != nil || s.GetStatus() == protocol.AgentError:
+	case failed(s):
 		return dotError
 	case s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting:
 		return dotWaiting
@@ -54,6 +54,11 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 		return dotDone
 	}
 	return dotRest
+}
+
+// failed reports whether s's agent stopped on an error rather than finished.
+func failed(s *protocol.SessionInfo) bool {
+	return s.GetAuthError() != nil || s.GetStatus() == protocol.AgentError
 }
 
 // dotFor follows a session's dot as the polls and the terminal change it.

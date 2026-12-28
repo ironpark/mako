@@ -437,7 +437,11 @@ func TestARowWithItsWorkMergedCanGo(t *testing.T) {
 // only when its dot is at rest.
 func TestARowThatIsNotAtRestIsNotDone(t *testing.T) {
 	for name, edit := range map[string]func(*protocol.SessionInfo){
-		"failed": func(s *protocol.SessionInfo) { s.Status = protocol.AgentError },
+		"failed":             func(s *protocol.SessionInfo) { s.Status = protocol.AgentError },
+		"failed and stopped": func(s *protocol.SessionInfo) { s.State, s.Status = protocol.StateStopped, protocol.AgentError },
+		"signed out and stopped": func(s *protocol.SessionInfo) {
+			s.State, s.Status, s.AuthError = protocol.StateStopped, "", &protocol.AuthError{Summary: "signed out"}
+		},
 		"signed out": func(s *protocol.SessionInfo) {
 			s.Status, s.AuthError = protocol.AgentDone, &protocol.AuthError{Summary: "signed out"}
 		},
