@@ -822,3 +822,44 @@ func TestNewSessionKeepsCallWhenFolderNotRead(t *testing.T) {
 		t.Fatalf("started with %q", req.GetPrompt())
 	}
 }
+
+// A meta prompt edited since the list was read is called as it is now: one no
+// longer for an agent compared runs nothing, and one put right runs.
+func TestNewSessionCallsMetaPromptAsItIsNow(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		was, now *protocol.MetaPromptInfo
+		aged     func(*metaPromptMenu)
+		refused  string
+	}{
+		{"for fewer agents", &protocol.MetaPromptInfo{Name: "check", Scope: "user", Mode: "prompt"}, &protocol.MetaPromptInfo{Name: "check", Scope: "user", Mode: "prompt", Agents: []string{"claude"}}, (*metaPromptMenu).invalidate, Tf("//%s is not for %s", "check", "codex")},
+		{"put right", &protocol.MetaPromptInfo{Name: "check", Scope: "user", Mode: "prompt", ParseError: "line 1"}, &protocol.MetaPromptInfo{Name: "check", Scope: "user", Mode: "prompt"}, func(menu *metaPromptMenu) { menu.read = time.Now().Add(-metaPromptsStale) }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var edited atomic.Bool
+			f := newSession{Agent: "claude"}
+			if tc.refused != "" {
+				f.RaceTargets = []string{"codex"}
+			}
+			m, id, l, p, runs, opened := launchListsProbe(t, f, func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message {
+				if edited.Load() {
+					return &protocol.MetaPrompts{Items: []*protocol.MetaPromptInfo{tc.now}}
+				}
+				return &protocol.MetaPrompts{Items: []*protocol.MetaPromptInfo{tc.was}}
+			}, promptOutput("Now."))
+			p.Text("//check")
+			probeUntil(t, p, "the meta prompts read", func() bool { return l.Prompts.loaded && !l.Prompts.loading })
+			edited.Store(true)
+			tc.aged(l.Prompts)
+			m.submitLaunch(id)
+			if tc.refused == "" {
+				if req := nextOpen(t, p, opened); req.GetPrompt() != metaPromptMark("check")+"\nNow." {
+					t.Fatalf("started with %q", req.GetPrompt())
+				}
+				return
+			}
+			probeUntil(t, p, "the call refused", shown(p, tc.refused))
+			noneRun(t, p, runs, opened)
+		})
+	}
+}

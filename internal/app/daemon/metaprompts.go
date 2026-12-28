@@ -1130,7 +1130,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	}
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), req.GetBuiltins())
-	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
+	repoRoot, rootErr := d.resolveMetaPromptRepoRoot(projectDir)
 
 	var (
 		mp    *metaprompt.MetaPrompt
@@ -1150,6 +1150,12 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 		mp = parsed
 		scope = metaprompt.ScopeUser
 	} else {
+		// The project's own may be in the folder that could not be read, and
+		// another of its name is not what was called.
+		if err := unlessAbsent(rootErr); err != nil {
+			stop()
+			return err
+		}
 		name := strings.TrimSpace(req.GetName())
 		resolved, err := d.resolveMetaPrompt(repoRoot, name)
 		if err != nil {

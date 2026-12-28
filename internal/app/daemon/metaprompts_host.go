@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -117,12 +118,13 @@ func (d *Daemon) newMetaPromptHost(req *protocol.RunMetaPrompt, projectDir, repo
 		_, hasBranch := builtins["branch"]
 		_, hasRepo := builtins["repo"]
 		if !hasBranch || !hasRepo {
-			head := d.heads.of(workDir)
+			// Read anew: the user may have switched branches just now.
+			branch, _, _, remote := gitops.Head(workDir)
 			if !hasBranch {
-				builtins["branch"] = head.branch
+				builtins["branch"] = branch
 			}
 			if !hasRepo {
-				builtins["repo"] = head.remote
+				builtins["repo"] = remote
 			}
 		}
 	}

@@ -245,6 +245,7 @@ const (
 	metaPromptsStale  = 2 * time.Second
 	metaBranchesStale = 5 * time.Second
 	metaFilesStale    = 5 * time.Second
+	metaPromptsWithin = 10 * time.Second
 )
 
 func (m *model) invalidateSessionMetaPrompts() {
@@ -327,7 +328,7 @@ func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
 	}
 	post := m.post
 	run := func() (metaPromptList, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), metaPromptsWithin)
 		defer cancel()
 		c, err := m.link.client(ctx)
 		if err != nil {
@@ -1279,10 +1280,14 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 		return ""
 	}
 
-	// Entries read for another folder or node say nothing of this one.
+	// Entries read for another folder or node say nothing of this one, nor do
+	// those read a while ago: the daemon runs what the file says by now.
 	cached := !linked || menu.cacheKey == cacheKey
+	fresh := cached && menu.loaded && time.Since(menu.read) < metaPromptsStale
 	entries := signal.Peek(menu.entries)
-	if idx := find(entries); cached && idx >= 0 {
+	idx := find(entries)
+	known := cached && idx >= 0
+	if known && (fresh || !linked) {
 		entry := entries[idx]
 		if why := wrong(entry); why != "" {
 			fail(why)
@@ -1316,7 +1321,7 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 		send(draft)
 		return
 	}
-	if cached && menu.loaded && menu.readErr == "" && time.Since(menu.read) < metaPromptsStale {
+	if fresh && menu.readErr == "" {
 		send(draft)
 		return
 	}
@@ -1341,9 +1346,11 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 	}
 	go func() {
 		var res *protocol.MetaPrompts
-		c, err := m.link.client(ctx)
+		within, cancel := context.WithTimeout(ctx, metaPromptsWithin)
+		defer cancel()
+		c, err := m.link.client(within)
 		if err == nil {
-			res, err = c.ListMetaPrompts(ctx, listReq)
+			res, err = c.ListMetaPrompts(within, listReq)
 		}
 		if err != nil {
 			dispatch(func() {
@@ -1352,7 +1359,7 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 				}
 				// A daemon too old for meta prompts, or an SSH host without
 				// one, has none to call.
-				if by.id == "" && !protocol.HasCode(err, protocol.CodeUnsupported) {
+				if (by.id == "" || known) && !protocol.HasCode(err, protocol.CodeUnsupported) {
 					fail(metaPromptError(err))
 					return
 				}
@@ -1366,6 +1373,7 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 				return
 			}
 			menu.cacheKey = cacheKey
+			menu.gen++ // a read still under way was asked for earlier
 			menu.setList(list)
 
 			found := find(list.entries)

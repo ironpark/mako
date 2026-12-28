@@ -1339,6 +1339,18 @@ func TestMetaPromptBuiltinsOfFolder(t *testing.T) {
 			t.Errorf("given %v: %q, want %q", tc.given, got, tc.want)
 		}
 	}
+	cmd = exec.Command("git", "switch", "-c", "other")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git switch: %v\n%s", err, out)
+	}
+	ev, err := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{ProjectDir: repo, Name: "where", Source: []byte("```js\nreturn vars.branch;\n```\n")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(ev.GetOutput()); got != "other" {
+		t.Errorf("right after a switch the branch is %q", got)
+	}
 }
 
 // A folder of meta prompts that can't be read is told, with what the others
