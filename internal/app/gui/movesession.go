@@ -142,9 +142,10 @@ func (m *model) canMoveNow(id string) bool {
 }
 
 // moveNow stops the turn the session of mv is on, so that it moves without
-// being done. It is told to carry on once it has moved.
+// being done. It is told to carry on once it has moved. A mv that is not the
+// session's move any more, as from a menu left open, stops nothing.
 func (m *model) moveNow(mv *folderMove) {
-	if m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
+	if mv == nil || m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
 		return
 	}
 	mv.stopping = true

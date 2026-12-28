@@ -2213,9 +2213,8 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			if ok, _ := m.canPromoteToWorktree(sid); ok {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktreeIn(sw.spaceID, sid) }))
 			}
-			signal.Get(m.sessions.Moves)
-			if m.canMoveNow(sid) {
-				menuEntries = append(menuEntries, ui.MenuItem(T("Move now"), func(ggui.UI) { m.moveNow(m.moveOf(sid)) }))
+			if mv := signal.Get(m.sessions.Moves)[sid]; m.canMoveNow(sid) {
+				menuEntries = append(menuEntries, ui.MenuItem(T("Move now"), func(ggui.UI) { m.moveNow(mv) }))
 			}
 			if m.canCancelMove(sid) {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Cancel move"), func(ggui.UI) { m.cancelMove(sid) }))
