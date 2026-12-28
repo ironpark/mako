@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -241,7 +242,8 @@ func TestMoveSessionRollsBack(t *testing.T) {
 
 // An agent whose conversation mako cannot read has its note all the same.
 func TestMoveSessionTellsTheNoteWithoutAConversation(t *testing.T) {
-	d, _ := projectMCPDaemon(t)
+	logs := &lockedBuffer{}
+	d, _ := projectMCPDaemonLog(t, slog.New(slog.NewTextHandler(logs, nil)))
 	if err := d.updateConfigFile(func(c *config.Config) {
 		c.Agents["other"] = agentspec.Agent{Command: []string{"sh", "-c", "echo ready; exec cat"}}
 	}); err != nil {
@@ -258,11 +260,15 @@ func TestMoveSessionTellsTheNoteWithoutAConversation(t *testing.T) {
 	live, _ := d.sessions.get(s.ID())
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		text, _ := live.PlainTextUnwrapped()
-		if strings.Contains(text, note) {
+		got := logs.String()
+		if strings.Contains(got, note) {
+			t.Fatalf("the note's text is in the log:\n%s", got)
+		}
+		if strings.Contains(text, note) && strings.Contains(got, "with a note to carry on") && strings.Contains(got, "prompt: typed") {
 			return
 		}
 		if time.Now().After(end) {
-			t.Fatalf("the note was not typed: %q", text)
+			t.Fatalf("typed %q, and logged:\n%s", text, got)
 		}
 	}
 }

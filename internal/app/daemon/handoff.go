@@ -385,6 +385,7 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 			if st == DeliveryUncertain {
 				d.log.Warn("handoff prompt: codex delivery uncertain; settling to avoid replay", "session", id, "err", err)
 			}
+			d.log.Info("handoff prompt: given to codex", "session", id, "status", st)
 			return
 		}
 		d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
@@ -1237,6 +1238,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
+	if moving && strings.TrimSpace(req.GetNote()) != "" {
+		d.log.Info("move session: with a note to carry on", "session", sessionID, "resuming", resuming)
+	}
 	d.deliverHandoffPrompt(nextSession, resolved, slice.Prompt)
 
 	summary, omittedCount := buildHandoffSummary(
@@ -1451,17 +1455,21 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.
 		if !triedBridge && d.codexBridge(s.ID()) == b && b.ThreadID() != "" {
 			triedBridge = true
 			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
+				d.log.Info("handoff prompt: given to codex", "session", s.ID(), "status", st)
 				return
 			}
 		}
 		if d.initialPromptReady(s, time.Now()) {
 			if !triedBridge && d.codexBridge(s.ID()) == b {
 				if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
+					d.log.Info("handoff prompt: given to codex", "session", s.ID(), "status", st)
 					return
 				}
 			}
 			if err := s.Send(prompt, []byte{'\r'}); err != nil {
 				d.log.Warn("handoff prompt: not typed", "session", s.ID(), "err", err)
+			} else {
+				d.log.Info("handoff prompt: typed", "session", s.ID())
 			}
 			return
 		}

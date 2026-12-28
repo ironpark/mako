@@ -669,6 +669,8 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 		if d.initialPromptReady(s, time.Now()) {
 			if err := s.Send(prompt, []byte{'\r'}); err != nil {
 				d.log.Warn("initial prompt: not typed", "session", s.ID(), "err", err)
+			} else {
+				d.log.Info("initial prompt: typed", "session", s.ID())
 			}
 			return
 		}
