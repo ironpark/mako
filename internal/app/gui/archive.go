@@ -149,6 +149,7 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 		return
 	}
 	shown := m.layout.peekActiveTab()
+	m.dropReturned(ids, projects)
 	m.setArchived(true, ids, projects)
 	var panes []closedFrom
 	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
@@ -171,6 +172,22 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 		}
 		return true
 	})
+}
+
+// dropReturned takes the folders of projects out of the archive that one of
+// the chats ids, about to be archived, had brought back: they are archived with
+// their project now, not by themselves.
+func (m *model) dropReturned(ids []string, projects []scopeKey) {
+	defs := m.projectsNow()
+	var back []scopeKey
+	for _, id := range ids {
+		if s, ok := m.session(id); ok {
+			if in := sessionScope(defs, s); in.Root != "" && slices.Contains(projects, scopeKey{Section: in.Section}) {
+				back = append(back, in)
+			}
+		}
+	}
+	m.setArchived(false, nil, back)
 }
 
 // closedFrom is a pane of the layout of key as it was before tabs of it closed.
@@ -274,9 +291,9 @@ func archiveProjectItem(m *model, g sessionGroup, k scopeKey, name string) ui.Me
 type archivedRow struct {
 	Chat  *protocol.SessionInfo
 	Key   scopeKey
-	Name  string // the project's, or that of the one the chat is in
-	Under bool   // the chat is under its project's row
-	Chats []string
+	Name  string   // the project's, or that of the one the chat is in
+	Under bool     // the chat is under its project's row
+	Chats []string // that leave the archive with the project
 }
 
 // archivedSpace is what of a space is archived.
@@ -331,10 +348,11 @@ func (m *model) archivedSpaces() []archivedSpace {
 				continue
 			}
 			chats = append(chats, archivedRow{Chat: s, Under: true})
-			row.Chats = append(row.Chats, s.GetId())
-		}
-		for _, id := range row.Chats {
-			under[id] = true
+			under[s.GetId()] = true
+			// A folder archived by itself stays so, with its chats.
+			if in := sessionScope(p.Projects, s); k != whole || in == whole || !slices.Contains(p.ArchivedProjects, in) {
+				row.Chats = append(row.Chats, s.GetId())
+			}
 		}
 		rows[space] = append(append(rows[space], row), chats...)
 	}
@@ -440,7 +458,8 @@ func (a *chatArchive) chatRow(r archivedRow, name string) ggui.Widget {
 		m.deleteItem(m.focusedWindow, id))
 }
 
-// projectRow is an archived project, whose chats leave the archive with it.
+// projectRow is an archived project, whose chats leave the archive with it, but
+// for those of a folder of it archived by itself.
 func (a *chatArchive) projectRow(r archivedRow) ggui.Widget {
 	return archiveRowMenu([]ggui.Widget{
 		icon("folder").Size(14),

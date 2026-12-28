@@ -855,3 +855,26 @@ func TestAWindowStartedOpensNoArchivedChat(t *testing.T) {
 		t.Errorf("opened %v", got)
 	}
 }
+
+// A project taken out leaves a folder of it archived before in the archive, but
+// not one that a chat had brought back by the time the project went.
+func TestTakingAProjectOutLeavesItsFolderArchived(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		m, a, _ := twoFolders(t)
+		m.archive("a", []string{"a"}, []scopeKey{a})
+		ids, want := []string{"b"}, []string{"a"}
+		if back {
+			m.setArchived(false, []string{"a"}, nil)
+			ids, want = []string{"a", "b"}, nil
+		}
+		m.archive("P", ids, []scopeKey{{Section: "p"}})
+		rows := signal.Untrack(m.archivedSpaces)[0].Rows
+		if len(rows) != 3 || rows[0].Chat != nil {
+			t.Fatalf("the archive has %+v", rows)
+		}
+		m.setArchived(false, rows[0].Chats, []scopeKey{rows[0].Key})
+		if got := signal.Peek(m.Spaces).Archived; !slices.Equal(got, want) {
+			t.Errorf("brought back %v: still archived are %v, want %v", back, got, want)
+		}
+	}
+}
