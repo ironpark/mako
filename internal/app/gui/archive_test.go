@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -1095,4 +1097,36 @@ func TestArchivingSaysSoInItsWindow(t *testing.T) {
 		}
 	}
 	sw.win, pw.win = nil, nil
+}
+
+// Archiving groups the sessions once, however many spaces have a pick, and
+// taking out of the archive, or finding nothing to, not at all.
+func TestArchivingGroupsTheSessionsOnce(t *testing.T) {
+	m := noProjectModel(t)
+	l := spaceList{Archived: []string{"s0"}}
+	picks := map[string]scopeKey{}
+	for i := range 8 {
+		id := fmt.Sprintf("space%d", i)
+		l.Spaces = append(l.Spaces, space{ID: id, Name: id})
+		picks[id] = scopeKey{Section: dirKey("local", "/w/p1")}
+	}
+	signal.Set(m.Spaces, l)
+	var sessions []*protocol.SessionInfo
+	for i := range 200 {
+		sessions = append(sessions, &protocol.SessionInfo{Id: fmt.Sprintf("s%d", i), NodeId: "local", Agent: "claude", Project: fmt.Sprintf("/w/p%d", i%40), State: protocol.StateRunning})
+	}
+	signal.Set(m.sessions.Sessions, sessions)
+	allocs := func(picked map[string]scopeKey, before spaceList) float64 {
+		signal.Set(m.chrome.scopes, maps.Clone(picked))
+		m.chrome.lastScopes = maps.Clone(picked)
+		return testing.AllocsPerRun(5, func() { m.leaveArchived(before) })
+	}
+	none := spaceList{Spaces: l.Spaces}
+	one := allocs(map[string]scopeKey{"space0": picks["space0"]}, none)
+	if all := allocs(picks, none); one == 0 || all > 2*one {
+		t.Errorf("%v allocations with a pick in one space, %v with one in each of 8", one, all)
+	}
+	if same := allocs(picks, l); same > one/10 {
+		t.Errorf("%v allocations with nothing archived since, %v with a chat", same, one)
+	}
 }

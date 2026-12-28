@@ -3,6 +3,7 @@ package gui
 import (
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -103,13 +104,12 @@ func (m *model) leaveArchived(before spaceList) {
 	if len(without(set.Archived, before.Archived)) == 0 && len(without(set.ArchivedProjects, before.ArchivedProjects)) == 0 {
 		return
 	}
-	was := set
-	was.Archived, was.ArchivedProjects = before.Archived, before.ArchivedProjects
+	shown := m.shownScopes(set)
 	left := func(space string, k scopeKey) scopeKey {
-		if m.shownScopeIn(was, space, k) != k {
+		if shown(before, space, k) != k {
 			return k
 		}
-		return m.shownScopeIn(set, space, k)
+		return shown(set.spaceList, space, k)
 	}
 	m.chrome.moveScopes(left)
 	for _, sw := range m.layout.spaceWindows {
@@ -126,32 +126,43 @@ func (m *model) leaveArchived(before spaceList) {
 // archived: its project, else every agent. One the space does not list is
 // itself, as its sessions may not be known yet.
 func (m *model) shownScope(space string, k scopeKey) scopeKey {
-	return m.shownScopeIn(m.spacesNow(), space, k)
+	p := m.spacesNow()
+	return m.shownScopes(p)(p.spaceList, space, k)
 }
 
-// shownScopeIn is shownScope with the spaces, and the archive, of p.
-func (m *model) shownScopeIn(p spaceSet, space string, k scopeKey) scopeKey {
-	i, _, ok := spaceIndexInSet(p, space)
-	if !ok || k.Section == "" || len(p.Archived) == 0 && len(p.ArchivedProjects) == 0 {
-		return k
-	}
-	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
-	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(i, all)
-	picked := func(g sessionGroup) bool { return !g.None && g.Key == k.Section }
-	if !slices.ContainsFunc(groups, picked) {
-		return k
-	}
-	shown := hideArchived(groups, p.spaceList)
-	at := slices.IndexFunc(shown, picked)
-	if at < 0 {
-		return scopeKey{}
-	}
-	if g := shown[at]; g.Def != nil {
-		if j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(p.ArchivedProjects, g, j) {
-			return scopeKey{Section: k.Section}
+// shownScopes is shownScope in the spaces p, with the archive of l. It groups
+// the sessions once for however many scopes it is asked of, and not for one
+// nothing archived can hide.
+func (m *model) shownScopes(p spaceSet) func(l spaceList, space string, k scopeKey) scopeKey {
+	sections := sync.OnceValues(func() (whereabouts, []sessionGroup) {
+		all := m.sectionsNow(p.spaceList, m.sessions.peekList())
+		return whereaboutsIn(p, all, m.sessions.rememberedParents()), all
+	})
+	return func(l spaceList, space string, k scopeKey) scopeKey {
+		i, _, ok := spaceIndexInSet(p, space)
+		if !ok || k.Section == "" || len(l.Archived) == 0 && len(l.ArchivedProjects) == 0 {
+			return k
 		}
+		where, all := sections()
+		at := slices.IndexFunc(all, func(g sessionGroup) bool { return !g.None && g.Key == k.Section })
+		if at < 0 {
+			return k
+		}
+		picked := where.groups(i, all[at:at+1])
+		if len(picked) == 0 {
+			return k
+		}
+		shown := hideArchived(picked, l)
+		if len(shown) == 0 {
+			return scopeKey{}
+		}
+		if g := shown[0]; g.Def != nil {
+			if j := slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root }); j >= 0 && rootArchived(l.ArchivedProjects, g, j) {
+				return scopeKey{Section: k.Section}
+			}
+		}
+		return k
 	}
-	return k
 }
 
 // without is a copy of list with none of drop in it.
