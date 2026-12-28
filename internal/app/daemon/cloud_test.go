@@ -82,7 +82,7 @@ exec cat >> '` + got + `'
 		NodeID: "node",
 		Agents: map[string]agentspec.Agent{
 			"claude":            {Command: []string{claudeCmd}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": claudeRoot, "CLAUDE_CONFIG_DIR": claudeRoot}},
-			agentcli.CloudAgent: {Command: []string{program}, Enabled: new(true)},
+			agentcli.CloudAgent: {Command: []string{program}, Enabled: new(true), Permission: "auto"},
 		},
 	}, slog.New(slog.DiscardHandler))
 	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), t.Context(), nil, "/bin/makod"
@@ -118,7 +118,7 @@ exec cat >> '` + got + `'
 			break
 		}
 	}
-	if !strings.HasPrefix(text, agentcli.CloudPromptFlag+"=Fix the parser\n") || !strings.Contains(text, "Add a test") {
+	if !strings.HasPrefix(text, agentcli.CloudPermissionFlag+"\nauto\n"+agentcli.CloudPromptFlag+"=Fix the parser\n") || !strings.Contains(text, "Add a test") {
 		t.Errorf("the session got %q", text)
 	}
 	if strings.Contains(text, "[Mako") || strings.Contains(text, "send_message") {

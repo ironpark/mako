@@ -125,8 +125,9 @@ func TestAgentDraggedToProjectGroupMoves(t *testing.T) {
 			})
 			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
 			p := newShortcutsProbe(t, m)
+			// The terminal reader can still wake the probe during cleanup.
+			// Post ignores calls after Close, so leave it in place.
 			m.post = p.Post
-			t.Cleanup(func() { m.post = nil })
 			for range 3 {
 				p.Frame()
 			}

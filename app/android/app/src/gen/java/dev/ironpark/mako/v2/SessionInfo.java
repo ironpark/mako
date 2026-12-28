@@ -2996,7 +2996,7 @@ public  final class SessionInfo extends
    * agent_work is what became of the agent's work, which tells whether the
    * session can be deleted; unset until its agent told of any, and with nothing
    * in it when it has since not said that all is done. Kept with the saved
-   * session (revision 105).
+   * session (revision 109).
    * </pre>
    *
    * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -3010,7 +3010,7 @@ public  final class SessionInfo extends
    * agent_work is what became of the agent's work, which tells whether the
    * session can be deleted; unset until its agent told of any, and with nothing
    * in it when it has since not said that all is done. Kept with the saved
-   * session (revision 105).
+   * session (revision 109).
    * </pre>
    *
    * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -3024,7 +3024,7 @@ public  final class SessionInfo extends
    * agent_work is what became of the agent's work, which tells whether the
    * session can be deleted; unset until its agent told of any, and with nothing
    * in it when it has since not said that all is done. Kept with the saved
-   * session (revision 105).
+   * session (revision 109).
    * </pre>
    *
    * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -3039,7 +3039,7 @@ public  final class SessionInfo extends
    * agent_work is what became of the agent's work, which tells whether the
    * session can be deleted; unset until its agent told of any, and with nothing
    * in it when it has since not said that all is done. Kept with the saved
-   * session (revision 105).
+   * session (revision 109).
    * </pre>
    *
    * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -3061,7 +3061,7 @@ public  final class SessionInfo extends
    * agent_work is what became of the agent's work, which tells whether the
    * session can be deleted; unset until its agent told of any, and with nothing
    * in it when it has since not said that all is done. Kept with the saved
-   * session (revision 105).
+   * session (revision 109).
    * </pre>
    *
    * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6259,7 +6259,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6273,7 +6273,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6287,7 +6287,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6302,7 +6302,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6318,7 +6318,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>
@@ -6333,7 +6333,7 @@ public  final class SessionInfo extends
      * agent_work is what became of the agent's work, which tells whether the
      * session can be deleted; unset until its agent told of any, and with nothing
      * in it when it has since not said that all is done. Kept with the saved
-     * session (revision 105).
+     * session (revision 109).
      * </pre>
      *
      * <code>.mako.v2.AgentWork agent_work = 53 [json_name = "agentWork"];</code>

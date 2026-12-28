@@ -37,7 +37,12 @@ const Revision = RevisionAgentWork
 
 // RevisionAgentWork adds SessionInfo.agent_work, the pull requests of an
 // agent's work and whether its session can be deleted.
-const RevisionAgentWork = 105
+const RevisionAgentWork = 109
+
+// RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
+// MetaPrompts.read_error, and has a daemon fill in the branch and repo
+// built-ins a caller with no session leaves out.
+const RevisionFirstMetaPrompt = 106
 
 // RevisionArchive adds WorkspaceState.archived_projects and
 // archived_sessions, which an older daemon drops from the edits given it.

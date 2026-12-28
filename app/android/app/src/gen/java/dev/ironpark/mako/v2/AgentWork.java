@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * AgentWork is what became of an agent's work (revision 105).
+ * AgentWork is what became of an agent's work (revision 109).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AgentWork}
@@ -329,7 +329,7 @@ public  final class AgentWork extends
 
   /**
    * <pre>
-   * AgentWork is what became of an agent's work (revision 105).
+   * AgentWork is what became of an agent's work (revision 109).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AgentWork}

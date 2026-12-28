@@ -729,6 +729,32 @@ func TestTabsFollowTheListsTeams(t *testing.T) {
 	}
 }
 
+// Changing the grouping puts the open tabs in the list's new order at once: in
+// one list, cat goes under its lead, which works in another project.
+func TestTabsFollowAChangeOfGrouping(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	m := newShortcutsTestModel(t)
+	sessions := slotSessions("ant", "bee", "cat")
+	sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/b", "/w/b"
+	sessions[2].ParentSessionId = ant
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) {
+		p.AgentSort, p.AgentGroup, p.AgentOrder = agentSortManual, agentGroupFolder, []string{ant, bee, cat}
+	})
+	m.selectSession(bee)
+	m.selectSession(cat)
+	check := func(group string, want ...string) {
+		t.Helper()
+		m.setAgentView(func(p *prefs) { p.AgentGroup = group })
+		if got := m.layout.peekTabs(); !slices.Equal(got, want) {
+			t.Fatalf("by %q: the tabs are %v, want %v", group, got, want)
+		}
+	}
+	check(agentGroupFolder, bee, cat)
+	check(agentGroupNone, cat, bee)
+	check(agentGroupFolder, bee, cat)
+}
+
 // A lead put in the archive leaves the agents it had folded away in the list,
 // and folds them away again once it is taken out.
 func TestAnArchivedLeadHidesNoAgent(t *testing.T) {
@@ -794,6 +820,62 @@ func TestLeadsGoneAreForgotten(t *testing.T) {
 	drags.keep(map[string]bool{"none": true})
 	if got, want := slices.Sorted(maps.Keys(drags)), []string{"none", "none:held"}; !slices.Equal(got, want) {
 		t.Fatalf("the drags kept are %v, want %v", got, want)
+	}
+}
+
+// A lead gone before the first poll after its team was folded is forgotten too.
+func TestALeadGoneBeforeAnyPollIsForgotten(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	all := teamSessions()
+	signal.Set(m.sessions.Sessions, all)
+	m.foldTeam("ant000000", true)
+	now, live := time.Now(), map[string]bool{all[0].NodeId: true}
+	m.tidyFoldedTeams(all[1:], live, now)
+	m.tidyFoldedTeams(all[1:], live, now.Add(leftoverAfter))
+	if folded := signal.Peek(m.sessions.FoldedTeams); len(folded) != 0 {
+		t.Fatalf("still folded: %v", folded)
+	}
+}
+
+// Agents folded away go after the one before them in their group, and those of
+// a group with no rows left after all the rows of the groups above it.
+func TestFoldedAgentsKeepTheirPlacesAsRowsMove(t *testing.T) {
+	l := agentList{groups: []agentGroup{{Key: "a", IDs: []string{"ant", "bee", "hen"}}, {Key: "k", IDs: []string{"kit"}}}}
+	for _, c := range []struct{ rows, want []string }{
+		{[]string{"ant", "bee"}, []string{"ant", "bee", "hen", "kit"}},
+		{[]string{"bee", "ant"}, []string{"bee", "hen", "ant", "kit"}},
+	} {
+		if got := l.withFolded(c.rows); !slices.Equal(got, c.want) {
+			t.Errorf("%v: %v, want %v", c.rows, got, c.want)
+		}
+	}
+}
+
+// With another project picked, a pinned lead is listed without its team, which
+// is not in that project.
+func TestAPinnedLeadIsAloneInAnotherProject(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	sessions := teamSessions()
+	for _, s := range sessions {
+		s.Project = "/w/a"
+	}
+	sessions[2].Project = "/w/b"
+	signal.Set(m.sessions.Sessions, sessions)
+	m.togglePin("ant000000")
+	st := newSidebarState(m)
+	for _, group := range []string{agentGroupNone, agentGroupFolder} {
+		for _, folded := range []bool{false, true} {
+			m.foldTeam("ant000000", folded)
+			l := signal.Untrack(func() agentList {
+				return m.listAgentsOf(st, 0, scopeKey{Section: sectionID(nil, sessions[2])}, nil, agentView{Group: group, Sort: agentSortName}, sessions, nil)
+			})
+			if l.section == nil {
+				t.Fatal("the project is not picked")
+			}
+			if got, want := namesOf(l.ids()), []string{"ant", "cat"}; !slices.Equal(got, want) || l.leading("ant000000") {
+				t.Errorf("by %q, folded %v: %v, want %v, ant leading %v", group, folded, got, want, l.leading("ant000000"))
+			}
+		}
 	}
 }
 

@@ -150,12 +150,7 @@ func (a *metaPromptAsks) answer(id string, ans metaPromptAnswer) error {
 		return fmt.Errorf("meta prompt %q was already answered", id)
 	}
 	if reply != nil {
-		select {
-		case err := <-reply:
-			return err
-		case <-w.finished:
-			return nil
-		}
+		return awaitReply(reply, w.finished, fmt.Errorf("meta prompt %q was withdrawn", id))
 	}
 	return nil
 }

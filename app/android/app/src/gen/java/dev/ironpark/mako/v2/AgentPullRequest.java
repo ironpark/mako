@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * AgentPullRequest is a pull request of an agent's work (revision 105).
+ * AgentPullRequest is a pull request of an agent's work (revision 109).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AgentPullRequest}
@@ -246,7 +246,7 @@ public  final class AgentPullRequest extends
 
   /**
    * <pre>
-   * AgentPullRequest is a pull request of an agent's work (revision 105).
+   * AgentPullRequest is a pull request of an agent's work (revision 109).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AgentPullRequest}

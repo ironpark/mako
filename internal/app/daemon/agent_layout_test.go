@@ -287,6 +287,25 @@ func TestALayoutChangedMeanwhileIsRefused(t *testing.T) {
 	}
 }
 
+// What came of an answer is told, even as the goroutine that took it has
+// ended before the asker looks; one it ended without taking is withdrawn.
+func TestAReplyIsNotLostAsItsGoroutineEnds(t *testing.T) {
+	finished := make(chan struct{})
+	close(finished)
+	for _, want := range []error{errLayoutChanged, nil} {
+		for range 100 { // a select of two ready channels picks either
+			reply := make(chan error, 1)
+			reply <- want
+			if err := awaitReply(reply, finished, errLayoutGone); err != want {
+				t.Fatalf("replied %v, told %v", want, err)
+			}
+		}
+	}
+	if err := awaitReply(make(chan error, 1), finished, errLayoutGone); err != errLayoutGone {
+		t.Fatalf("an answer not taken: %v", err)
+	}
+}
+
 // A window's own edit of a document needs no asking, and leaves the
 // version before for undo as an agent's does.
 func TestAWindowsEditIsUndoneAsAnAgentsIs(t *testing.T) {

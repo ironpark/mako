@@ -634,6 +634,30 @@ func TestMetaEndToEndAgainstRealDaemon(t *testing.T) {
 	}
 }
 
+// A prompt run from a terminal goes to no session, so its agents are the
+// user's own: it can spawn them without --session.
+func TestMetaRunSpawnsWithoutSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs a POSIX sleep as the agent")
+	}
+	c, _ := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope: "user", Name: "workers",
+		Content: []byte("```js\nawait mako.spawn({ agent: 'shell' });\nreturn 'Wait for them.';\n```\n"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if err := metaCmd(ctx, c, "", t.TempDir(), []string{"run", "workers"}, &out, &errBuf); err != nil {
+		t.Fatalf("meta run: %v\n%s", err, errBuf.String())
+	}
+	if strings.TrimSpace(out.String()) != "Wait for them." || !strings.Contains(errBuf.String(), "[meta] spawned session") {
+		t.Fatalf("printed %q and %q", out.String(), errBuf.String())
+	}
+}
+
 func TestMetaRunRoutesRemoteSessionToOwningNode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX allow command assertion")

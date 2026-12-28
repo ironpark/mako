@@ -297,6 +297,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	if len(pinned) > 0 {
 		l.groups = append(l.groups, agentGroup{Pinned: true, IDs: sessionIDs(pinned)})
 	}
+	none := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.None })
 	key := func(s *protocol.SessionInfo) string {
 		switch l.by {
 		case agentGroupFolder:
@@ -308,7 +309,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			}
 			g := groups[sectionOf[s.GetId()]]
 			if g.None { // one group, by whichever path of the home folder
-				g = groups[slices.IndexFunc(groups, func(o sessionGroup) bool { return o.None })]
+				g = groups[none]
 			}
 			return g.Key
 		case agentGroupMachine:
@@ -405,6 +406,9 @@ func (m *model) sortAgents(st sidebarState, sessions []*protocol.SessionInfo, by
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	reveal := &rowReveal{foot: 44}
+	scroll := &widget.ScrollController{}
+	m.chrome.agentScrolls[i] = scroll
+	opened := &launchReveal{foot: reveal.foot, list: scroll}
 	listed := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
 		known, folds := m.sessions.list(), read.Get(m.sessions.Folds)
@@ -424,14 +428,12 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 		return m.spaceLaunches(i, read.Get(st.view).Filter)
 	}).WithEqual(slices.Equal)
 	rows := ggui.Reactive(func() ggui.Widget {
-		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, drags)
+		return agentRows(m, signal.Get(st.view), signal.Get(list), signal.Get(launches), signal.Get(st.slotLabels), reveal, opened, drags)
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list. Keep the fade height
 	// strictly under reveal.foot (44) so rows at rest stay in FadeEdges's
 	// clear middle and keep compositor offload active.
-	scroll := &widget.ScrollController{}
-	m.chrome.agentScrolls[i] = scroll
 	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll), 0, 0, 40, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
@@ -483,9 +485,14 @@ func toolFace(glyph, label string) ggui.Widget {
 	return widget.Box(widget.Row(face...).Gap(4).Align(widget.AlignCenter)).Pad(0, 6).Height(26)
 }
 
-// setAgentView changes how the sidebar lists agents.
+// setAgentView changes how the sidebar lists agents. Which of them are together
+// as a team depends on the grouping, so the tabs follow a change of it.
 func (m *model) setAgentView(fn func(*prefs)) {
+	group := signal.Peek(m.Prefs).AgentGroup
 	signal.Update(m.Prefs, func(p prefs) prefs { fn(&p); return p })
+	if signal.Peek(m.Prefs).AgentGroup != group {
+		m.arrangeTabs()
+	}
 }
 
 // newInScope starts a session where the scope is: in the folder picked,
@@ -537,8 +544,9 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 
 // agentRows are the list's groups, each under a heading but the list's
 // one, with the new sessions' tabs launches under or among them. slotLabels
-// are the agent shortcuts' labels, and reveal scrolls to the row being renamed.
-func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, drags agentDrags) ggui.Widget {
+// are the agent shortcuts' labels, reveal scrolls to the row being renamed, and
+// opened to that of a new session as it opens.
+func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string, reveal *rowReveal, opened *launchReveal, drags agentDrags) ggui.Widget {
 	if l.shown() == 0 && len(launches) == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
@@ -566,7 +574,7 @@ func agentRows(m *model, v agentView, l agentList, launches, slotLabels []string
 		return row
 	}, func(id string, key agentRowKey) ggui.Widget {
 		return ggui.View(selected(id), func(on bool) ggui.Widget {
-			return launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession)
+			return opened.row(launchRow(m, id, key, on, keys[id], v.Compact, agentRowButtons, m.selectSession), m.sessions.peekLaunch(id), on)
 		})
 	})
 }
@@ -635,8 +643,14 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		dragged[name] = true
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
-			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
+			// Past its ends are the groups of other projects, which take the row,
+			// or new sessions in none, which do not. Chats in no project that are
+			// all folded away are not in between.
+			next := i + 1
+			if len(groups) > 0 && !own && l.loose(groups[0]) && len(grouped[next]) == 0 {
+				next++
+			}
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(next == len(grouped) || next == ownAt, agentDragSlop, 0)
 		}
 		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
 		if own || g.Pinned || !l.byProject() {
@@ -711,6 +725,10 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				if isLaunchTab(id) && at >= 0 {
 					signal.Set(m.launchOf(id).Placed, true)
 				}
+			}
+			if own {
+				m.arrangeLaunches(l.withFolded(order(groupIDs)), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))
+				return
 			}
 			arrange(inTeams(moved, teams))
 		}, stays))

@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -207,6 +208,34 @@ func TestCloudSettingsAreClaudes(t *testing.T) {
 		if _, ok := p.Semantics().Find(ggui.RoleButton, name); !ok {
 			t.Errorf("no %q:\n%s", name, p.Semantics())
 		}
+	}
+}
+
+// The cloud's permission mode is picked there too, of those it has, and saved
+// as any agent's.
+func TestCloudPermissionModeIsPickedInSettings(t *testing.T) {
+	m, _, _ := cloudModel(t, true)
+	signal.Set(m.settings.AgentDraft, []agentDraft{{ID: 1, Agent: claudeAgent}, {ID: 2, Agent: agentcli.CloudAgent}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentSettings(m)) }, ggui.Sz(1100, 1600))
+	defer p.Close()
+	p.Frame()
+	press(t, p, ggui.RoleButton, Tf("%s settings", claudeAgent))
+	picker, ok := p.Find(Tf("%s permission", agentcli.CloudAgent))
+	if !ok {
+		t.Fatalf("no permission mode for the cloud:\n%s", p.Semantics())
+	}
+	p.Click(picker.Rect.Center())
+	p.Frame()
+	for mode, offered := range map[string]bool{"auto": true, "acceptEdits": true, "plan": true, "manual": false, agentspec.PermissionYOLO: false} {
+		if _, ok := p.Find(permissionOptionLabel(mode)); ok != offered {
+			t.Errorf("%s offered: %v", mode, ok)
+		}
+	}
+	p.Tap(permissionOptionLabel("auto"))
+	p.Frame()
+	d := m.agentRow(2)
+	if a, err := draftToAgentSpec(d); err != nil || a.Permission != "auto" {
+		t.Errorf("saved as %+v, %v", a, err)
 	}
 }
 

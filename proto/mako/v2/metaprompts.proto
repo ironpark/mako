@@ -57,6 +57,10 @@ message MetaPrompts {
   reserved 2;
   reserved "migration_items";
   repeated MetaPromptInfo items = 1;
+  // read_error is why the user's or the project's folder of meta prompts could
+  // not be read, which leaves its own out of items; "" when each was, or is
+  // not there (revision 106).
+  string read_error = 3;
 }
 
 // SaveMetaPrompt validates and atomically writes a user or project meta prompt
@@ -101,6 +105,10 @@ message RunMetaPrompt {
   string args = 6;
   map<string, string> builtins = 7;
   bool dry_run = 8;
+  // first_prompt says the output will be a new session's first prompt. The
+  // session has not started, so agents a prompt spawned would report to none:
+  // mako.spawn is refused, but in a workflow (revision 106).
+  bool first_prompt = 9;
 }
 
 // MetaPromptTrace records one host call made during a meta prompt dry-run

@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -943,6 +945,25 @@ func TestMetaPromptsSessionContextAndDirectSSHRejection(t *testing.T) {
 	}
 }
 
+// An SSH host without makod says by a code that it has no meta prompts. One
+// not connected may have some, so it says no such thing.
+func TestMetaPromptsOnSSHHostWithoutDaemon(t *testing.T) {
+	d, c := startTestMetaPromptDaemon(t, nil)
+	for mode, unsupported := range map[string]bool{sshremote.FeatureSSHDirect: true, "": false} {
+		id := "ssh:box" + strings.TrimPrefix(mode, "ssh:")
+		d.ssh.mu.Lock()
+		d.ssh.entries[id] = &sshEntry{nodeID: id, activeMode: mode}
+		d.ssh.mu.Unlock()
+		_, listErr := c.ListMetaPrompts(t.Context(), &protocol.ListMetaPrompts{NodeId: id})
+		_, runErr := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{NodeId: id, Name: "meta"}, nil)
+		for _, err := range []error{listErr, runErr} {
+			if err == nil || protocol.HasCode(err, protocol.CodeUnsupported) != unsupported {
+				t.Errorf("a host reached as %q: %v, want unsupported %v", mode, err, unsupported)
+			}
+		}
+	}
+}
+
 func TestMetaPromptsNonGitAndUserDirAliasing(t *testing.T) {
 	t.Run("non-git project dir skips project tier and rejects project CRUD", func(t *testing.T) {
 		nonGitHome := t.TempDir()
@@ -1253,5 +1274,120 @@ func TestMetaPromptsGitHostTruncationHandling(t *testing.T) {
 		Source:     []byte("```js\nawait mako.git.status();\n```\n"),
 	}, nil); err == nil || !strings.Contains(err.Error(), "mako.git.status: output exceeded") {
 		t.Fatalf("expected git.status truncation error, got %v", err)
+	}
+}
+
+// A new session's first prompt can't spawn agents, which would report to none;
+// a workflow, whose agents are nobody's, can, and so can a prompt that goes to
+// no session, as `mako meta run` prints one.
+func TestMetaPromptSpawnBeforeSession(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	d, c := startTestMetaPromptDaemon(t, func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{"waiter": {Command: []string{"sleep", "60"}}}
+	})
+	run := func(mode string, first bool) (*protocol.MetaPromptEvent, error) {
+		return c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{
+			ProjectDir:  repo,
+			Name:        "workers",
+			FirstPrompt: first,
+			Source:      []byte("---\nmode: " + mode + "\n---\n```js\nawait mako.spawn({ agent: 'waiter' });\nreturn 'Wait for them.';\n```\n"),
+		}, nil)
+	}
+	if ev, err := run("prompt", true); err == nil || !strings.Contains(err.Error(), "needs an open session") {
+		t.Errorf("a prompt spawned %v: %v", ev.GetSpawned(), err)
+	}
+	if n := len(d.sessions.list()); n != 0 {
+		t.Errorf("%d agents started for a prompt", n)
+	}
+	for _, may := range []struct {
+		mode  string
+		first bool
+	}{{"workflow", true}, {"prompt", false}} {
+		if ev, err := run(may.mode, may.first); err != nil || len(ev.GetSpawned()) != 1 {
+			t.Errorf("a %s, first %v, spawned %v: %v", may.mode, may.first, ev.GetSpawned(), err)
+		}
+	}
+}
+
+// The branch and the repository a caller leaves out are the folder's; one it
+// gives, even empty, stays.
+func TestMetaPromptBuiltinsOfFolder(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	cmd := exec.Command("git", "remote", "add", "origin", "https://example.com/acme/app.git")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git remote: %v\n%s", err, out)
+	}
+	_, c := startTestMetaPromptDaemon(t, nil)
+	for _, tc := range []struct {
+		given map[string]string
+		want  string
+	}{
+		{nil, "main of example.com/acme/app"},
+		{map[string]string{"branch": ""}, " of example.com/acme/app"},
+		{map[string]string{"branch": "agent/x", "repo": "r"}, "agent/x of r"},
+	} {
+		ev, err := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{
+			ProjectDir: repo, Name: "where", Builtins: tc.given,
+			Source: []byte("```js\nreturn `${vars.branch} of ${vars.repo}|${(await mako.session.info()).branch ?? ''}`;\n```\n"),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		branch, _, _ := strings.Cut(tc.want, " of ")
+		if got := ev.GetOutput(); got != tc.want+"|"+branch {
+			t.Errorf("given %v: %q, want %q", tc.given, got, tc.want)
+		}
+	}
+	cmd = exec.Command("git", "switch", "-c", "other")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git switch: %v\n%s", err, out)
+	}
+	ev, err := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{ProjectDir: repo, Name: "where", Source: []byte("```js\nreturn vars.branch;\n```\n")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(ev.GetOutput()); got != "other" {
+		t.Errorf("right after a switch the branch is %q", got)
+	}
+}
+
+// A folder of meta prompts that can't be read is told, with what the others
+// hold. One that is not there, or is no folder, has none.
+func TestMetaPromptFolderNotRead(t *testing.T) {
+	loop := func(path string) error { return os.Symlink(filepath.Base(path), path) }
+	none := func(string) error { return nil }
+	file := func(path string) error { return os.WriteFile(path, nil, 0o644) }
+	for _, tc := range []struct {
+		name          string
+		user, project func(path string) error
+		told          bool
+	}{
+		{"not there", none, none, false},
+		{"no folder", file, file, false},
+		{"the user's", loop, none, true},
+		{"the project's", none, loop, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initMetaPromptTestRepo(t)
+			d, c := startTestMetaPromptDaemon(t, nil)
+			if err := os.Mkdir(filepath.Join(repo, ".mako"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(d.metaPromptsDir()); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(tc.user(d.metaPromptsDir()), tc.project(filepath.Join(repo, filepath.FromSlash(projectMetaPrompts)))); err != nil {
+				t.Skipf("can't make the folder: %v", err)
+			}
+			res, err := c.ListMetaPrompts(t.Context(), &protocol.ListMetaPrompts{ProjectDir: repo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.GetReadError(); (got != "") != tc.told || len(res.GetItems()) == 0 {
+				t.Errorf("told %q with %d meta prompts", got, len(res.GetItems()))
+			}
+		})
 	}
 }

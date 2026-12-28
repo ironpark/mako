@@ -174,7 +174,6 @@ func setupWorkspace(m *model) {
 	})
 	signal.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
 		m.splitFolders() // of tabs whose sessions were not known
-		m.leaveArchived()
 		m.noteAgents()
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
@@ -651,6 +650,9 @@ func (m *model) giveEdit() {
 			askAgain(&m.link.wsStale, true, err)
 			return
 		}
+		// Shown though it is as before the edit: the daemon may have left out
+		// some of it, as a chat archived that was deleted meanwhile.
+		m.ws.applied = nil
 		m.takeWorkspace(ws)
 		m.writeWorkspace()
 	})
@@ -803,7 +805,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
 	m.followSections()
-	m.leaveArchived()
+	m.leaveArchived(prevSpaces)
 	// Keep window-local transient tabs (launch tabs and open diff tabs) and
 	// local active tab selections in background layouts and secondary windows.
 	bgChanged := false

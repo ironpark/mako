@@ -31,7 +31,7 @@ func namedBlockIcon(m *model, block, name string, size float64, col color.Color)
 func pluginBadgeIcon(m *model, pluginID string, size float64, col color.Color) ggui.Widget {
 	return shippedIcon(m, pluginID, size, col, func(list []*protocol.PluginInfo) string {
 		for _, b := range pluginIn(list, pluginID).GetBlocks() {
-			if b.GetIcon() != "" {
+			if b.GetIcon() != "" && b.GetIcon() != noIcon {
 				return b.GetIcon()
 			}
 		}
@@ -86,6 +86,16 @@ func declaredIcon(list []*protocol.PluginInfo, block string) string {
 		return page
 	}
 	return "package"
+}
+
+// noIcon is the icon a block names to have none, and no room kept for one.
+const noIcon = "none"
+
+// withoutIcon tells whether block asks for no icon, following the listing.
+func withoutIcon(m *model, block string) ggui.Readable[bool] {
+	return ggui.Derived(func(read ggui.Read) bool {
+		return declaredIcon(read.Get(m.plugins.List), block) == noIcon
+	})
 }
 
 // pluginIn is the plugin of the ID in list, nil for none.
