@@ -505,7 +505,7 @@ func TestToolViewPathLineAndFetchURLContextMenus(t *testing.T) {
 
 	// 1. ToolRead pathLine: left-click opens file, right-click opens file menu.
 	readRows := toolInputForHost(m, host, "Read", protocol.ToolRead, "", map[string]any{"path": "app.go"})
-	pRead := ggui.NewProbe(widget.Column(readRows...).Stretch(), ggui.Sz(700, 120))
+	pRead := ggui.NewProbe(widget.Column(readRows...).Stretch(), ggui.Sz(700, 400))
 	defer pRead.Close()
 	pRead.Frame()
 
@@ -555,7 +555,7 @@ func TestToolViewPathLineAndFetchURLContextMenus(t *testing.T) {
 	// 3. ToolFetch URL chip right-click menu.
 	fetchURL := "https://example.com/api/v1"
 	fetchRows := toolInputForHost(m, host, "WebFetch", protocol.ToolFetch, "", map[string]any{"url": fetchURL, "prompt": "summarize"})
-	pFetch := ggui.NewProbe(widget.Column(fetchRows...).Stretch(), ggui.Sz(700, 160))
+	pFetch := ggui.NewProbe(widget.Column(fetchRows...).Stretch(), ggui.Sz(700, 400))
 	defer pFetch.Close()
 	pFetch.Frame()
 
@@ -907,7 +907,7 @@ func TestToolViewLiteralPathsAndNilModelFetchChip(t *testing.T) {
 	for _, name := range names {
 		wantPath := filepath.Join(project, name)
 		rows := toolInputForHost(m, host, "Read", protocol.ToolRead, "", map[string]any{"path": name})
-		p := ggui.NewProbe(widget.Column(rows...).Stretch(), ggui.Sz(700, 120))
+		p := ggui.NewProbe(widget.Column(rows...).Stretch(), ggui.Sz(700, 400))
 		p.Frame()
 
 		node, ok := p.Semantics().Find(ggui.RoleMenu, name)
@@ -954,7 +954,7 @@ func TestToolViewLiteralPathsAndNilModelFetchChip(t *testing.T) {
 	// fetchURLChip with host.m == nil renders plain text with no context menu.
 	fetchURL := "https://example.com/nil-model"
 	nilRows := toolInputForHost(nil, pageHost{}, "WebFetch", protocol.ToolFetch, "", map[string]any{"url": fetchURL, "prompt": "check"})
-	pNil := ggui.NewProbe(widget.Column(nilRows...).Stretch(), ggui.Sz(700, 160))
+	pNil := ggui.NewProbe(widget.Column(nilRows...).Stretch(), ggui.Sz(700, 400))
 	defer pNil.Close()
 	pNil.Frame()
 
