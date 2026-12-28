@@ -19,6 +19,9 @@ type PullRequest struct {
 	// Named counts the reports that named it, so that what was read of it
 	// before the last of them is not taken for what became of it since.
 	Named int `json:"named,omitempty"`
+	// Missing is whether GitHub knew no such number the last time, as it may
+	// for a moment after the pull request was opened.
+	Missing bool `json:"missing,omitempty"`
 }
 
 // SameWork reports whether m and other tell the same of the agent's work.

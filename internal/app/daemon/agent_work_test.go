@@ -371,13 +371,44 @@ func TestAnUnknownPullRequestIsDropped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if asked[typo] != 1 || asked[testPR] != 3 {
+	if asked[typo] != 2 || asked[testPR] != 3 {
 		t.Errorf("asked %v", asked)
 	}
 	a.become("merged")
 	if !protocol.WorkSettled(a.info()) {
 		t.Errorf("held back: %v", a.info().GetAgentWork())
 	}
+}
+
+// GitHub may not know a pull request for a moment after it was opened, which
+// is no reason to take the others for all there is.
+func TestAPullRequestJustOpenedIsKept(t *testing.T) {
+	const opened = "https://github.com/o/r/pull/2"
+	a := newWorkAgent(t)
+	a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR, opened}})
+	read := func(round pullRequestRound, says error) (asked bool) {
+		if err := a.d.readPullRequests(t.Context(), round, func(_ context.Context, url string) (string, error) {
+			if url == testPR {
+				return "merged", nil
+			}
+			asked = true
+			return map[bool]string{true: "open"}[says == nil], says
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if protocol.WorkSettled(a.info()) {
+			t.Fatalf("can be deleted: %v", a.info().GetAgentWork())
+		}
+		return asked
+	}
+	read(toldPullRequests, forge.ErrNoPullRequest)
+	if read(toldPullRequests, forge.ErrNoPullRequest) {
+		t.Error("asked for again at once")
+	}
+	if !read(openPullRequests, nil) {
+		t.Error("not asked for in the next round")
+	}
+	read(openPullRequests, forge.ErrNoPullRequest) // the first time in a row
 }
 
 // One the login cannot see may be open: it holds the session back, and is

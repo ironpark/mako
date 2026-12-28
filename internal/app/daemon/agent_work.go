@@ -173,7 +173,7 @@ func (d *Daemon) agentWorkOn(id string, ev session.WorkEvent) {
 type pullRequestRound int
 
 const (
-	toldPullRequests pullRequestRound = iota // those not read yet
+	toldPullRequests pullRequestRound = iota // those not asked for yet
 	openPullRequests                         // and the open ones
 	allPullRequests                          // and the closed ones, which may be open again
 )
@@ -181,7 +181,7 @@ const (
 func (r pullRequestRound) reads(pr sessionstore.PullRequest) bool {
 	switch pr.ForgeState {
 	case "":
-		return true
+		return !pr.Missing || r >= openPullRequests
 	case protocol.PullRequestMerged:
 		return false
 	case protocol.PullRequestClosed:
@@ -225,9 +225,10 @@ func (d *Daemon) watchPullRequests(ctx context.Context, read func(ctx context.Co
 
 // readPullRequests reads each pull request of round, once however many
 // sessions have it, and keeps what became of it. One
-// whose number does not exist is dropped, as nothing ever settles it. It
-// stops at the first GitHub refuses, returning why. One that takes too long
-// is left for the next round, and is an error only when none was answered.
+// whose number does not exist twice in a row is dropped, as nothing ever
+// settles it. It stops at the first GitHub refuses, returning why. One that
+// takes too long is left for the next round, and is an error only when none
+// was answered.
 func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, read func(ctx context.Context, url string) (string, error)) error {
 	records := d.storeSessions().AllRecords()
 	states, unknown := map[string]string{}, map[string]bool{}
@@ -276,8 +277,11 @@ func (d *Daemon) readPullRequests(ctx context.Context, round pullRequestRound, r
 			pr.ForgeState = cmp.Or(states[pr.URL], pr.ForgeState)
 			// One of an earlier job tells nothing of the last, unless that is
 			// said to be done with too.
-			if unknown[pr.URL] || pr.Earlier && !m.CanClose && protocol.PullRequestSettled(pr.ForgeState) {
+			if pr.Missing && unknown[pr.URL] || pr.Earlier && !m.CanClose && protocol.PullRequestSettled(pr.ForgeState) {
 				continue
+			}
+			if _, asked := states[pr.URL]; asked {
+				pr.Missing = unknown[pr.URL]
 			}
 			next = append(next, pr)
 		}
