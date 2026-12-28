@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -283,5 +284,37 @@ func TestACapsuleBackInTheRowIsNotHeld(t *testing.T) {
 			dragRow(t, p, capsuleAt(t, p, "ant").Center(), cat)
 			checkCapsules(t, p, "dragged again", "bee", "cat", "ant")
 		})
+	}
+}
+
+// Another order moves the capsules there are: none reads its agent's usage
+// again, as one new to the team does.
+func TestANewOrderKeepsTheCapsules(t *testing.T) {
+	m, p := newTeamProbe(t, 900)
+	m.post = func(func()) {} // the answers are not waited for
+	m.link = newDaemonLink(filepath.Join(t.TempDir(), "none.sock"), "")
+	setTeam(m, "ant", "bee", "cat")
+	p.Frame()
+	asked := func() (ids []string) {
+		for _, id := range sessionIDs(slotSessions("ant", "bee", "cat", "dog")) {
+			if u := m.usageState(id); u.loading {
+				ids, u.loading = append(ids, id), false
+			}
+		}
+		return ids
+	}
+	if got := asked(); len(got) != 3 {
+		t.Fatalf("at first the usage of %v was read", got)
+	}
+	dragRow(t, p, capsuleAt(t, p, "ant").Center(), capsuleAt(t, p, "cat").Center())
+	checkCapsules(t, p, "ant to the end", "bee", "cat", "ant")
+	if got := asked(); len(got) != 0 {
+		t.Fatalf("the new order read the usage of %v again", got)
+	}
+	setTeam(m, "ant", "bee", "cat", "dog")
+	p.Frame()
+	checkCapsules(t, p, "with dog", "bee", "cat", "ant", "dog")
+	if got := asked(); !slices.Contains(got, "dog000000") {
+		t.Fatalf("dog's usage was not read, only that of %v", got)
 	}
 }

@@ -52,16 +52,34 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 		}
 		return ids
 	}).WithEqual(slices.Equal[[]string])
+	// Another order of the same agents lays out the capsules there are, for
+	// each reads its agent's usage as it is built.
+	members := ggui.Derived(func(read ggui.Read) []string {
+		return slices.Sorted(slices.Values(read.Get(team)))
+	}).WithEqual(slices.Equal[[]string])
 	drag := newCapsuleDrag()
-	return ggui.View(team, func(ids []string) ggui.Widget {
+	return ggui.View(members, func(ids []string) ggui.Widget {
 		drag.keep(ids)
 		if len(ids) == 0 {
 			return widget.EmptyBox()
 		}
-		caps := make([]ggui.Widget, len(ids))
-		for i, kid := range ids {
-			caps[i] = teamCapsule(m, id, kid, capsuleKey{drag: drag, id: kid})
+		caps := make(map[string]ggui.Widget, len(ids))
+		for _, kid := range ids {
+			caps[kid] = teamCapsule(m, id, kid, capsuleKey{drag: drag, id: kid})
 		}
+		row := ggui.View(team, func(order []string) ggui.Widget {
+			var children []ggui.Widget
+			var kids []string
+			for _, kid := range order {
+				if c := caps[kid]; c != nil { // one new to the team has none until members follows
+					children, kids = append(children, c), append(kids, kid)
+				}
+			}
+			if len(kids) == 0 {
+				return widget.EmptyBox()
+			}
+			return surface.Widget(newCapsuleRow(children, 220, 5, drag, kids, m.arrangeTeam))
+		})
 		head := widget.Row(
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
 			muted(widget.Text(pick(len(ids) == 1, T("1 agent through mako"), Tf("%d agents through mako", len(ids)))).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
@@ -69,7 +87,7 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 			sonarButton(m, id, state),
 			teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), surface.Widget(newCapsuleRow(caps, 220, 5, drag, ids, m.arrangeTeam))).Gap(6).Stretch()
+		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), row).Gap(6).Stretch()
 	})
 }
 
