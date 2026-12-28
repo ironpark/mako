@@ -44,7 +44,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeRepoTrust, TypeRepoTrustInfo,
 		TypeAskSideQuestion, TypeSideQuestionAnswer,
 		TypeOMPAction, TypeOMPActionResult,
-		TypeSetSessionParent,
+		TypeSetSessionParent, TypeTakeStoppedChats, TypeStoppedChats,
 		TypeSwitchSessionAgent, TypeSwitchSessionAgentResult,
 		TypeListMCPExtensionConfigs, TypeMCPExtensionConfigs,
 		TypeTestSSHHost, TypeSSHHostTestResult,

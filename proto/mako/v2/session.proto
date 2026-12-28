@@ -563,6 +563,28 @@ message SetSessionParent {
   string parent_session_id = 3;
 }
 
+// TakeStoppedChats asks a node for the chats the user put in a team whose lead
+// has closed them since, for a window to say so. Each is told once, to the
+// first window that asks. The node keeps them for a ResumeSession with reopen,
+// over a restart of its daemon as well, which brings them back in no team. It
+// is refused through AHP, as SetSessionParent is. The reply is StoppedChats
+// (revision 110).
+message TakeStoppedChats {
+  string node_id = 1;
+}
+
+message StoppedChats {
+  repeated StoppedChat chats = 1;
+}
+
+message StoppedChat {
+  // session is the chat, as it would come back.
+  SessionInfo session = 1;
+  // lead is the agent that closed it, of which only what names it is given: it
+  // may be gone itself.
+  SessionInfo lead = 2;
+}
+
 // SleepSession stops the program of a session whose agent rests: at its
 // prompt, nobody attached to its terminal, nothing of its own at work (a
 // subagent, a background task, a session it started), and nothing it asks

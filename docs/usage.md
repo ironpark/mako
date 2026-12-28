@@ -528,7 +528,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   message a lead outside it, which still reads it. With the list grouped by project, an
   agent that joins a team of another project moves to that project as well.
   Both have to be on the same machine, whose Mako has to be this new, and an
-  agent cannot join one with a stricter sandbox than its own.
+  agent cannot join one with a stricter sandbox than its own. When a lead
+  closes a chat you put in its team, a notice says which lead closed which
+  chat, once, or the next time you open Mako. **Reopen** there brings the chat
+  back with its conversation, in no team, also after Mako's daemon restarted.
 - **Archive chats for later.** ⌘⇧E (Ctrl+Shift+E on Linux and Windows)
   archives the chat you are in; **Archive** in the menu of a chat, a project
   or a project's folder does the same for it. It leaves the sidebar and its

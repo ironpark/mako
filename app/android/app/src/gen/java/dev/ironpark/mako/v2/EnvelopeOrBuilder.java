@@ -3101,5 +3101,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.SetSessionParent getSetSessionParent();
 
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   * @return Whether the takeStoppedChats field is set.
+   */
+  boolean hasTakeStoppedChats();
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   * @return The takeStoppedChats.
+   */
+  dev.ironpark.mako.v2.TakeStoppedChats getTakeStoppedChats();
+
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   * @return Whether the stoppedChats field is set.
+   */
+  boolean hasStoppedChats();
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   * @return The stoppedChats.
+   */
+  dev.ironpark.mako.v2.StoppedChats getStoppedChats();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

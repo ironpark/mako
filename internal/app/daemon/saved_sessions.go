@@ -239,6 +239,9 @@ func (d *Daemon) loadSessions(dir string) error {
 	if err != nil {
 		return err
 	}
+	if err := d.keptLoaded(d.closed.load(filepath.Join(dir, "stopped-chats.json"))); err != nil {
+		return err
+	}
 
 	for _, rec := range d.storeSessions().AllRecords() {
 		if rec.Checkpoint != nil && rec.Checkpoint.Captured {
@@ -1204,13 +1207,18 @@ func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id
 func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
 
 func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
-	return d.closeSessionIf(id, reopenable, nil)
+	return d.closeSessionIf(id, reopenable, "", nil)
 }
 
 // closeSessionOf is closeSessionKeeping for the lead of session id, parent of
-// node, "" for this one. It is errNotLed once the session has left its team.
+// node, "" for this one. It is errNotLed once the session has left its team. A
+// reopenable one is the user's, who is to hear that the lead closed it.
 func (d *Daemon) closeSessionOf(id, parent, node string, reopenable bool) error {
-	return d.closeSessionIf(id, reopenable, func(def sessionstore.Definition) error {
+	stoppedBy := ""
+	if reopenable {
+		stoppedBy = parent
+	}
+	return d.closeSessionIf(id, reopenable, stoppedBy, func(def sessionstore.Definition) error {
 		if def.ParentID != parent || def.ParentNodeID != node {
 			return errNotLed
 		}
@@ -1219,8 +1227,9 @@ func (d *Daemon) closeSessionOf(id, parent, node string, reopenable bool) error 
 }
 
 // closeSessionIf closes session id unless allow, asked as the close begins,
-// refuses it.
-func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionstore.Definition) error) error {
+// refuses it. stoppedBy is the lead that closes a chat of the user's, "" for
+// any other close.
+func (d *Daemon) closeSessionIf(id string, reopenable bool, stoppedBy string, allow func(sessionstore.Definition) error) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1327,6 +1336,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	var closed closedSession
 	if reopenable {
 		closed, reopenable = d.closedCopy(id, s)
+		closed.stoppedBy = d.nameOnly(stoppedBy)
 	}
 	var led []string
 	deleted := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
@@ -1338,7 +1348,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	} else {
 		d.log.Info("session closed", "id", id, "running", running, "undoable", reopenable)
 		if reopenable {
-			d.closed.add(closed)
+			d.keepClosed(closed)
 		}
 	}
 	d.deleteSessionRequestEnv(id)

@@ -739,6 +739,12 @@ func (c *Client) SetSessionParent(ctx context.Context, req *protocol.SetSessionP
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSetSessionParent, req)
 }
 
+// TakeStoppedChats takes the chats of node, "" for the daemon's own, that the
+// user put in a team and its lead closed. Each is told once (revision 110).
+func (c *Client) TakeStoppedChats(ctx context.Context, node string) (*protocol.StoppedChats, error) {
+	return request[*protocol.StoppedChats](ctx, c, protocol.TypeTakeStoppedChats, &protocol.TakeStoppedChats{NodeId: node})
+}
+
 // SwitchSessionAgent switches an existing session in place to a different
 // agent, profile, or model, handing off a budgeted context slice from its
 // prior conversation while leaving pointers for on-demand MCP turn lookup.

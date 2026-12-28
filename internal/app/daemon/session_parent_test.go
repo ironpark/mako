@@ -3,10 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -575,4 +578,138 @@ func TestTheAgentIsToldOfItsLead(t *testing.T) {
 			t.Errorf("under %q the agent heard %+v", c.parent, got)
 		}
 	}
+}
+
+// restarted is the daemon d after a restart, on the same folder.
+func restarted(t *testing.T, d *Daemon) *Daemon {
+	t.Helper()
+	d.sessions.closeAll()
+	again := New(d.config(), slog.New(slog.DiscardHandler))
+	again.dir, again.ctx, again.mcp, again.hookBinary = d.dir, t.Context(), nil, d.hookBinary
+	if err := again.loadSessions(again.dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(again.sessions.closeAll)
+	return again
+}
+
+// A chat of the user's that its lead stopped is told of once, to one window, and
+// comes back with its conversation in no team, over a restart of the daemon as
+// well. One the user closed is not saved.
+func TestAStoppedChatOutlivesTheDaemon(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	project := lead.Info().GetProject()
+	chat, mine := openClaude(t, d, project), openClaude(t, d, project)
+	id, conversation := chat.ID(), chat.Info().GetConversationId()
+	if conversation == "" {
+		t.Fatal("no conversation")
+	}
+	for one, name := range map[string]string{lead.ID(): "Boss", id: "Fix the build"} {
+		if _, err := d.renameSession(one, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setParent(t, d, id, lead.ID())
+	if err := d.closeReopenable(mine.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if n := d.selfForCaller(false).GetStoppedChats(); n != 0 {
+		t.Fatalf("%d chats to tell of, which the user closed", n)
+	}
+	if got, err := d.stopProjectAgent(t.Context(), d.projectAgents.peer(lead.ID()), id); err != nil || !got.Stopped {
+		t.Fatalf("stopping: %+v, %v", got, err)
+	}
+
+	d = restarted(t, d)
+	if n := d.selfForCaller(false).GetStoppedChats(); n != 1 || d.publicSelf().GetStoppedChats() != 0 {
+		t.Fatalf("%d chats to tell of after the restart, want 1, and none to strangers", n)
+	}
+	var mu sync.Mutex
+	var told []*protocol.StoppedChat
+	var windows sync.WaitGroup
+	for range 8 {
+		windows.Go(func() {
+			chats := d.takeStoppedChats().GetChats()
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, chats...)
+		})
+	}
+	windows.Wait()
+	if len(told) != 1 || told[0].GetSession().GetId() != id || told[0].GetSession().GetName() != "Fix the build" || told[0].GetLead().GetName() != "Boss" || told[0].GetSession().GetParentSessionId() != "" {
+		t.Fatalf("told of %v", told)
+	}
+
+	d = restarted(t, d)
+	if n := d.selfForCaller(false).GetStoppedChats(); n != 0 {
+		t.Fatalf("%d chats told of again", n)
+	}
+	if _, err := d.reopenSession(t.Context(), mine.ID()); !protocol.HasCode(err, protocol.CodeNotKept) {
+		t.Fatalf("the chat the user closed: %v", err)
+	}
+	back, err := d.reopenSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := mustTestRecord(t, d, id).Def
+	if got := back.Info().GetConversationId(); got != conversation || def.ParentID != "" || def.Joined || def.Starter() != "" {
+		t.Fatalf("back on conversation %q (want %q), led by %q", got, conversation, def.ParentID)
+	}
+	// Deleted by the user now, it does not come back from the file.
+	if err := d.closeReopenable(id); err != nil {
+		t.Fatal(err)
+	}
+	if d = restarted(t, d); len(d.closed.list) != 0 {
+		t.Fatalf("%d chats still kept", len(d.closed.list))
+	}
+}
+
+// Of the chats leads stopped, the last maxClosedSessions are kept, in the file
+// as in memory.
+func TestStoppedChatsAreBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stopped-chats.json")
+	var c closedSessions
+	if _, err := c.load(path); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxClosedSessions + 5 {
+		if err := c.add(closedSession{rec: &sessionstore.Record{ID: fmt.Sprint(i)}, stoppedBy: &protocol.SessionInfo{Id: "lead"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var again closedSessions
+	if _, err := again.load(path); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(again.list); n != maxClosedSessions || again.list[0].rec.ID != "5" || again.untold() != maxClosedSessions {
+		t.Fatalf("%d kept, from %s", n, again.list[0].rec.ID)
+	}
+}
+
+// A window on another machine hears of a stopped chat as well, and takes the
+// notice for all of them.
+func TestAStoppedChatIsToldOfOnAnotherNode(t *testing.T) {
+	far := meshDaemon(t, "far")
+	near := meshDaemon(t, "near", p2pAddr(far))
+	letIn(t, near, far)
+	letIn(t, far, near)
+	waitForWithin(t, 10*time.Second, "the two did not link", func() bool { return trustedBy(near, far) && trustedBy(far, near) })
+	far.keepClosed(closedSession{
+		rec:       &sessionstore.Record{ID: "chat", Def: sessionstore.Definition{Agent: "claude", ParentID: "lead", Joined: true}},
+		stoppedBy: &protocol.SessionInfo{Id: "lead", Name: "Boss"},
+	})
+	c, id := dialDaemon(t, near), far.config().NodeID
+	counts := func(want uint32) {
+		t.Helper()
+		waitForWithin(t, 10*time.Second, fmt.Sprintf("the node does not count %d", want), func() bool {
+			nodes, err := c.Nodes(t.Context())
+			return err == nil && slices.ContainsFunc(nodes, func(n *protocol.Node) bool { return n.GetId() == id && n.GetStoppedChats() == want })
+		})
+	}
+	counts(1)
+	took, err := c.TakeStoppedChats(t.Context(), id)
+	if err != nil || len(took.GetChats()) != 1 || took.GetChats()[0].GetLead().GetName() != "Boss" {
+		t.Fatalf("took %v, %v", took, err)
+	}
+	counts(0)
 }

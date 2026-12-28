@@ -174,6 +174,8 @@ const (
 	TypeOMPAction                     Type = "omp_action"
 	TypeOMPActionResult               Type = "omp_action_result"
 	TypeSetSessionParent              Type = "set_session_parent"
+	TypeTakeStoppedChats              Type = "take_stopped_chats"
+	TypeStoppedChats                  Type = "stopped_chats"
 	TypeSwitchSessionAgent            Type = "switch_session_agent"
 	TypeSwitchSessionAgentResult      Type = "switch_session_agent_result"
 	TypeListMCPExtensionConfigs       Type = "list_mcp_extension_configs"

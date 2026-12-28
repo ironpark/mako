@@ -267,6 +267,8 @@ public  final class Envelope extends
     FORGE_BRANCH_STATUS(304),
     FORGE_BRANCH_STATUS_RESULT(305),
     SET_SESSION_PARENT(306),
+    TAKE_STOPPED_CHATS(307),
+    STOPPED_CHATS(308),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -523,6 +525,8 @@ public  final class Envelope extends
         case 304: return FORGE_BRANCH_STATUS;
         case 305: return FORGE_BRANCH_STATUS_RESULT;
         case 306: return SET_SESSION_PARENT;
+        case 307: return TAKE_STOPPED_CHATS;
+        case 308: return STOPPED_CHATS;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -13726,6 +13730,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int TAKE_STOPPED_CHATS_FIELD_NUMBER = 307;
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTakeStoppedChats() {
+    return bodyCase_ == 307;
+  }
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TakeStoppedChats getTakeStoppedChats() {
+    if (bodyCase_ == 307) {
+       return (dev.ironpark.mako.v2.TakeStoppedChats) body_;
+    }
+    return dev.ironpark.mako.v2.TakeStoppedChats.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   */
+  private void setTakeStoppedChats(dev.ironpark.mako.v2.TakeStoppedChats value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 307;
+  }
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   */
+  private void mergeTakeStoppedChats(dev.ironpark.mako.v2.TakeStoppedChats value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 307 &&
+        body_ != dev.ironpark.mako.v2.TakeStoppedChats.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TakeStoppedChats.newBuilder((dev.ironpark.mako.v2.TakeStoppedChats) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 307;
+  }
+  /**
+   * <pre>
+   * The chats of the user's that their leads closed (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+   */
+  private void clearTakeStoppedChats() {
+    if (bodyCase_ == 307) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int STOPPED_CHATS_FIELD_NUMBER = 308;
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   */
+  @java.lang.Override
+  public boolean hasStoppedChats() {
+    return bodyCase_ == 308;
+  }
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.StoppedChats getStoppedChats() {
+    if (bodyCase_ == 308) {
+       return (dev.ironpark.mako.v2.StoppedChats) body_;
+    }
+    return dev.ironpark.mako.v2.StoppedChats.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   */
+  private void setStoppedChats(dev.ironpark.mako.v2.StoppedChats value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 308;
+  }
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   */
+  private void mergeStoppedChats(dev.ironpark.mako.v2.StoppedChats value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 308 &&
+        body_ != dev.ironpark.mako.v2.StoppedChats.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.StoppedChats.newBuilder((dev.ironpark.mako.v2.StoppedChats) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 308;
+  }
+  /**
+   * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+   */
+  private void clearStoppedChats() {
+    if (bodyCase_ == 308) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -26747,6 +26871,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTakeStoppedChats() {
+      return instance.hasTakeStoppedChats();
+    }
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TakeStoppedChats getTakeStoppedChats() {
+      return instance.getTakeStoppedChats();
+    }
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    public Builder setTakeStoppedChats(dev.ironpark.mako.v2.TakeStoppedChats value) {
+      copyOnWrite();
+      instance.setTakeStoppedChats(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    public Builder setTakeStoppedChats(
+        dev.ironpark.mako.v2.TakeStoppedChats.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTakeStoppedChats(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    public Builder mergeTakeStoppedChats(dev.ironpark.mako.v2.TakeStoppedChats value) {
+      copyOnWrite();
+      instance.mergeTakeStoppedChats(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * The chats of the user's that their leads closed (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.TakeStoppedChats take_stopped_chats = 307 [json_name = "takeStoppedChats"];</code>
+     */
+    public Builder clearTakeStoppedChats() {
+      copyOnWrite();
+      instance.clearTakeStoppedChats();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    @java.lang.Override
+    public boolean hasStoppedChats() {
+      return instance.hasStoppedChats();
+    }
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.StoppedChats getStoppedChats() {
+      return instance.getStoppedChats();
+    }
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    public Builder setStoppedChats(dev.ironpark.mako.v2.StoppedChats value) {
+      copyOnWrite();
+      instance.setStoppedChats(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    public Builder setStoppedChats(
+        dev.ironpark.mako.v2.StoppedChats.Builder builderForValue) {
+      copyOnWrite();
+      instance.setStoppedChats(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    public Builder mergeStoppedChats(dev.ironpark.mako.v2.StoppedChats value) {
+      copyOnWrite();
+      instance.mergeStoppedChats(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.StoppedChats stopped_chats = 308 [json_name = "stoppedChats"];</code>
+     */
+    public Builder clearStoppedChats() {
+      copyOnWrite();
+      instance.clearStoppedChats();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -27008,9 +27252,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ForgeBranchStatus.class,
             dev.ironpark.mako.v2.ForgeBranchStatusResult.class,
             dev.ironpark.mako.v2.SetSessionParent.class,
+            dev.ironpark.mako.v2.TakeStoppedChats.class,
+            dev.ironpark.mako.v2.StoppedChats.class,
           };
           java.lang.String info =
-              "\u0000\u00f3\u0001\u0000\u0001\u0132\u00f3\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00f5\u0001\u0000\u0001\u0134\u00f5\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -27044,7 +27290,7 @@ public  final class Envelope extends
               "<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000\u0124<\u0000\u0125<\u0000" +
               "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
               "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000\u0132<\u0000" +
-              "";
+              "\u0133<\u0000\u0134<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
