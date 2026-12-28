@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -593,5 +594,35 @@ func TestPickingAProjectPassesOverAFolderOfArchivedChats(t *testing.T) {
 	m.setScope(scopeKey{Section: "p"})
 	if got := m.layout.peekActiveTab(); got != "b" {
 		t.Errorf("shows %q", got)
+	}
+}
+
+// The shortcut archives the chat a Space window or a detached pane shows.
+func TestArchiveShortcutInASecondaryWindow(t *testing.T) {
+	m := hubAndGame(t, "one", "two")
+	sw := m.openSpaceWindow("hub")
+	m.spaceWindowSelectSession(sw, "one")
+	key := sw.peekLayoutKey()
+	press := func(owner string, sw *spaceWindowState) {
+		t.Helper()
+		w := ggui.ProbeBuilder(func() ggui.Widget {
+			m.bindWindowShortcuts(ggui.CurrentHost(), owner, sw, func() (string, string) {
+				return key, m.peekLayoutForKey(key).groups()[0].Active
+			})
+			return widget.EmptyBox()
+		}, ggui.Sz(960, 640))
+		defer w.Close()
+		w.Frame()
+		w.Key("cmd+shift+e")
+		w.Frame()
+	}
+	press(sw.spaceID, sw)
+	if !m.archived("one") || m.archived("two") {
+		t.Fatalf("a Space window archived %v", signal.Peek(m.Spaces).Archived)
+	}
+	m.spaceWindowSelectSession(sw, "two")
+	press(paneWindowOwner(paneRef{Key: key, GroupID: m.peekLayoutForKey(key).groups()[0].ID}), nil)
+	if !m.archived("two") {
+		t.Fatalf("a detached pane archived %v", signal.Peek(m.Spaces).Archived)
 	}
 }

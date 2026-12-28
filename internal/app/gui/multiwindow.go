@@ -232,6 +232,7 @@ func (sw *spaceWindowState) peekLayoutKey() string {
 var windowShortcuts = [...]string{
 	"close_tab",
 	"rename_session",
+	"archive_chat",
 	"toggle_chat",
 	"side_question",
 	"find_in_session",
@@ -321,6 +322,11 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 			return func() {
 				_, id := tab()
 				m.askRenameIn(owner, id)
+			}
+		case "archive_chat":
+			return func() {
+				_, id := tab()
+				m.toggleArchived(id)
 			}
 		case "toggle_chat":
 			return func() {
