@@ -182,8 +182,10 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 	}
 	m.toastRemoved(Tf("Archived %s", name), func() bool {
 		l := signal.Peek(m.Spaces)
-		if len(without(ids, l.Archived)) == len(ids) && len(without(projects, l.ArchivedProjects)) == len(projects) {
-			return false // all taken out meanwhile
+		// Only the chats not taken out meanwhile, whose tabs are the user's.
+		chats := without(ids, without(ids, l.Archived))
+		if len(chats) == 0 && len(without(projects, l.ArchivedProjects)) == len(projects) {
+			return false
 		}
 		// Archived until then too, shown for a chat alone, they are again, but
 		// for those taken out meanwhile, or whose project was.
@@ -194,13 +196,13 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 				again = append(again, k)
 			}
 		}
-		m.setArchived(false, ids, projects)
+		m.setArchived(false, chats, projects)
 		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			l.ArchivedProjects = placeRows(l.ArchivedProjects, again, before)
 			return l
 		})
-		m.putBackTabs(ids, panes)
-		if _, ok := m.session(shown); ok && slices.Contains(ids, shown) {
+		m.putBackTabs(chats, panes)
+		if _, ok := m.session(shown); ok && slices.Contains(chats, shown) {
 			m.openInboxSession(nil, shown, false)
 		}
 		return true

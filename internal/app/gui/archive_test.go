@@ -1016,3 +1016,23 @@ func TestUndoArchivingBringsBackWhatWasArchived(t *testing.T) {
 		}
 	}
 }
+
+// With some of the chats taken out by hand, undoing brings back the others, and
+// no tab closed since.
+func TestUndoArchivingLeavesTabsClosedSince(t *testing.T) {
+	m := hubAndGame(t, "one", "two", "three")
+	for _, id := range []string{"one", "two", "three"} {
+		m.selectSession(id)
+	}
+	m.selectSession("one")
+	m.archive("it", []string{"one", "two"}, nil)
+	m.unarchiveChat("one")
+	m.closeTab("one")
+	m.reopenClosedSession()
+	if got, want := m.layout.peekTabs(), []string{"two", "three"}; !slices.Equal(got, want) {
+		t.Errorf("open are %v, want %v", got, want)
+	}
+	if got := signal.Peek(m.Spaces).Archived; len(got) != 0 {
+		t.Errorf("still archived are %v", got)
+	}
+}
