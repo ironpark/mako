@@ -33,7 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionAnswersForNodes
+const Revision = RevisionArchive
+
+// RevisionArchive adds WorkspaceState.archived_projects and
+// archived_sessions, which an older daemon drops from the edits given it.
+const RevisionArchive = 104
 
 // RevisionAnswersForNodes has a daemon set trusted in its state's peers for
 // the nodes it answers for itself. An older one passes on what others set.

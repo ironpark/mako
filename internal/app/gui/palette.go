@@ -207,6 +207,9 @@ func (m *model) commands() []command {
 		{ID: "Save file", Category: "File", Shortcut: m.shortcutChord("save_file"), Disabled: !onDoc || d.ReadOnly(), Run: m.saveSelected},
 		{ID: "Search the project…", Category: "File", Keys: []string{"find", "grep", "text"}, Shortcut: m.shortcutChord("search_project"), Run: m.openSearch},
 		{ID: "Search chats", Category: "Session", Keys: []string{"find", "messages", "conversation", "text"}, Shortcut: m.shortcutChord("search_chats"), Run: m.openChatSearch},
+		{ID: pick(m.archived(selected), "Move chat out of archive", "Archive chat"), Category: "Session", Keys: []string{"later", "save", "hide"}, Shortcut: m.shortcutChord("archive_chat"),
+			Disabled: !isSessionTab(selected), Run: func() { m.toggleArchived(selected) }},
+		{ID: "Show archive", Category: "Session", Keys: []string{"archived", "chats", "later"}, Run: m.openArchive},
 	}
 	if onDoc && isMarkdown(d.Name()) {
 		cmds = append(cmds, command{ID: previewLabel(m.layout.docModel(selected)), Category: "File", Keys: []string{"markdown", "preview"},

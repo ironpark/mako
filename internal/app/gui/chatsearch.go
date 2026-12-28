@@ -319,11 +319,16 @@ func newChatSearch(m *model) *chatSearch {
 // openChatSearch opens the search from anywhere in the main window, bringing
 // out the sidebar it is in.
 func (m *model) openChatSearch() {
+	m.showSidebar()
+	m.chatSearch.show()
+}
+
+// showSidebar brings out the main window's sidebar, from the settings too.
+func (m *model) showSidebar() {
 	m.settings.leaveSettings()
 	if !signal.Untrack(func() bool { return m.chrome.panelVisible(false) }) {
 		m.chrome.toggleSidebar()
 	}
-	m.chatSearch.show()
 }
 
 // show opens the search, its field ready to type in.

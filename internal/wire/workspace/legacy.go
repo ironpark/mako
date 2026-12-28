@@ -137,12 +137,10 @@ func convert(doc document, at crdt.HLC) *protocol.WorkspaceState {
 			st.Looks[key] = &protocol.LookEntry{Icon: c.str(look.Icon), Color: c.str(look.Color)}
 		}
 	}
-	pins := make([]string, len(doc.PinnedProjects))
-	for i, p := range doc.PinnedProjects {
-		pins[i] = p.Section + "\x00" + p.Root
-	}
-	st.PinnedProjects = c.set(pins)
+	st.PinnedProjects = c.set(scopeKeys(doc.PinnedProjects))
 	st.PinnedSessions = c.set(doc.Pinned)
+	st.ArchivedProjects = c.set(scopeKeys(doc.ArchivedProjects))
+	st.ArchivedSessions = c.set(doc.Archived)
 	st.Layouts = c.layouts(doc.Layouts, doc.TabNodes)
 	for name, body := range doc.WindowLayouts {
 		if valid(name) && json.Valid(body) {

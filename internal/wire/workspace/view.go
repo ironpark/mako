@@ -97,13 +97,34 @@ func shownMembers(st *protocol.WorkspaceState, set map[string]*protocol.ElementM
 	return slices.DeleteFunc(Members(set), func(key string) bool { return goneWith(st, section(key), set[key].GetAddedAt()) })
 }
 
-// itself is the section of an element that is a section's ID, and pinSection
-// that of a pin, "section\x00root".
+// itself is the section of an element that is a section's ID.
 func itself(id string) string { return id }
 
-func pinSection(key string) string {
-	section, _, _ := strings.Cut(key, "\x00")
-	return section
+// scopeSection is the section of a "section\x00root" key of st.
+func scopeSection(st *protocol.WorkspaceState) func(key string) string {
+	return func(key string) string {
+		section, _ := splitScope(st, key)
+		return section
+	}
+}
+
+// splitScope is the section and root of a "section\x00root" key. Either may
+// hold a NUL itself, as a folder's "node\x00path" does; but only a project
+// has roots, so what comes before one is a project's ID.
+func splitScope(st *protocol.WorkspaceState, key string) (section, root string) {
+	if section, whole := strings.CutSuffix(key, "\x00"); whole {
+		return section, ""
+	}
+	for i := range len(key) {
+		if key[i] != 0 {
+			continue
+		}
+		if _, ok := st.GetProjects()[key[:i]]; ok {
+			return key[:i], key[i+1:]
+		}
+	}
+	section, root, _ = strings.Cut(key, "\x00")
+	return section, root
 }
 
 // deletedSpace reports whether id is a space that does not show; the
@@ -128,12 +149,23 @@ func SpaceHidden(st *protocol.WorkspaceState, sp *protocol.SpaceEntry) []string 
 // PinnedProjects are the pinned sections and roots, as "section\x00root",
 // in order, but those that went with a deleted project.
 func PinnedProjects(st *protocol.WorkspaceState) []string {
-	return shownMembers(st, st.GetPinnedProjects(), pinSection)
+	return shownMembers(st, st.GetPinnedProjects(), scopeSection(st))
 }
 
 // PinnedSessions are the pinned sessions, by ID, in order.
 func PinnedSessions(st *protocol.WorkspaceState) []string {
 	return Members(st.GetPinnedSessions())
+}
+
+// ArchivedProjects are the archived sections and roots, as "section\x00root",
+// in order, but those that went with a deleted project.
+func ArchivedProjects(st *protocol.WorkspaceState) []string {
+	return shownMembers(st, st.GetArchivedProjects(), scopeSection(st))
+}
+
+// ArchivedSessions are the archived sessions, by ID, in order.
+func ArchivedSessions(st *protocol.WorkspaceState) []string {
+	return Members(st.GetArchivedSessions())
 }
 
 // Names are the names given to sections, by section key, but those that went

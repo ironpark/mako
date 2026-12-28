@@ -153,6 +153,8 @@ func TestHealKeepsOrder(t *testing.T) {
 	d := &protocol.WorkspaceState{}
 	add(&d.PinnedSessions, "gone")
 	add(&d.PinnedSessions, "kept")
+	add(&d.ArchivedProjects, "p\x00")
+	add(&d.ArchivedSessions, "kept")
 	a.edit(t, d)
 	d = &protocol.WorkspaceState{}
 	remove(&d.PinnedSessions, "gone")
@@ -165,6 +167,11 @@ func TestHealKeepsOrder(t *testing.T) {
 	}
 	if got := PinnedSessions(a.st); !slices.Equal(got, []string{"kept"}) {
 		t.Errorf("pins %v", got)
+	}
+	for key, e := range map[string]*protocol.ElementMeta{"p\x00": a.st.GetArchivedProjects()["p\x00"], "kept": a.st.GetArchivedSessions()["kept"]} {
+		if e.GetAddedAt() == nil || crdt.Quarantined(hlc(e.GetAddedAt()), realTime) {
+			t.Errorf("archived %q still holds the wrong stamp %v", key, e.GetAddedAt())
+		}
 	}
 	eachClock(a.st, func(h *protocol.HLC) {
 		if h.GetNodeId() == "a" && crdt.Quarantined(hlc(h), realTime) {

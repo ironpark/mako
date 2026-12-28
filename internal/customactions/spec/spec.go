@@ -59,6 +59,7 @@ var BuiltinShortcutIDs = []string{
 	"quick_open",
 	"search_project",
 	"search_chats",
+	"archive_chat",
 	"find_in_session",
 	"find_next",
 	"find_prev",

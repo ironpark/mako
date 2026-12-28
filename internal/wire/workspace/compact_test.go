@@ -98,7 +98,13 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 			"cleared": {Clock: old},
 			"group":   {Value: "Group", Clock: old},
 		},
-		PinnedProjects: map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: older}, "home\x00": {AddedAt: old}},
+		PinnedProjects:   map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: older}, "home\x00": {AddedAt: old}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"gone\x00": {AddedAt: older}, "home\x00": {AddedAt: old}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{
+			"restored-long-ago": {AddedAt: older, RemovedAt: old},
+			"restored-recently": {AddedAt: older, RemovedAt: fresh},
+			"archived-long-ago": {AddedAt: old},
+		},
 		Spaces: map[string]*protocol.SpaceEntry{
 			"s": {Id: "s", CreatedAt: older, DeletedAt: old, Name: &protocol.StringReg{Value: "S", Clock: old}},
 			"kept": {Id: "kept", CreatedAt: old, Sessions: map[string]*protocol.ElementMeta{
@@ -133,6 +139,12 @@ func TestCompactDropsOnlyExpiredTombstones(t *testing.T) {
 	}
 	if pins := slices.Sorted(maps.Keys(st.GetPinnedProjects())); !slices.Equal(pins, []string{"home\x00"}) {
 		t.Fatalf("pins kept = %q", pins)
+	}
+	if keys := slices.Sorted(maps.Keys(st.GetArchivedProjects())); !slices.Equal(keys, []string{"home\x00"}) {
+		t.Fatalf("archived projects kept = %q", keys)
+	}
+	if ids := slices.Sorted(maps.Keys(st.GetArchivedSessions())); !slices.Equal(ids, []string{"archived-long-ago", "restored-recently"}) {
+		t.Fatalf("archived sessions kept = %q", ids)
 	}
 	if want := (&protocol.SpaceEntry{Id: "s", CreatedAt: older, DeletedAt: old}); !proto.Equal(st.GetSpaces()["s"], want) {
 		t.Fatalf("deleted space = %v", st.GetSpaces()["s"])
