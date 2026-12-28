@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -940,6 +941,25 @@ func TestMetaPromptsSessionContextAndDirectSSHRejection(t *testing.T) {
 	}
 	if ev.GetOutput() != "sess-mp-1|claude|main" {
 		t.Fatalf("session info output = %q", ev.GetOutput())
+	}
+}
+
+// An SSH host without makod says by a code that it has no meta prompts. One
+// not connected may have some, so it says no such thing.
+func TestMetaPromptsOnSSHHostWithoutDaemon(t *testing.T) {
+	d, c := startTestMetaPromptDaemon(t, nil)
+	for mode, unsupported := range map[string]bool{sshremote.FeatureSSHDirect: true, "": false} {
+		id := "ssh:box" + strings.TrimPrefix(mode, "ssh:")
+		d.ssh.mu.Lock()
+		d.ssh.entries[id] = &sshEntry{nodeID: id, activeMode: mode}
+		d.ssh.mu.Unlock()
+		_, listErr := c.ListMetaPrompts(t.Context(), &protocol.ListMetaPrompts{NodeId: id})
+		_, runErr := c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{NodeId: id, Name: "meta"}, nil)
+		for _, err := range []error{listErr, runErr} {
+			if err == nil || protocol.HasCode(err, protocol.CodeUnsupported) != unsupported {
+				t.Errorf("a host reached as %q: %v, want unsupported %v", mode, err, unsupported)
+			}
+		}
 	}
 }
 

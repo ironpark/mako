@@ -21,6 +21,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -34,8 +35,11 @@ const (
 )
 
 var (
-	errMetaPromptPeer      = errors.New("meta prompt operations are only allowed from local clients or mutually trusted peers")
-	errMetaPromptDirectSSH = errors.New("direct SSH hosts do not run a Mako daemon for meta prompts")
+	errMetaPromptPeer = errors.New("meta prompt operations are only allowed from local clients or mutually trusted peers")
+	// errMetaPromptDirectSSH has a code, for a caller to know the host has no
+	// meta prompts; one not connected may have some.
+	errMetaPromptDirectSSH error = &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "direct SSH hosts do not run a Mako daemon for meta prompts"}
+	errMetaPromptSSHDown         = errors.New("the SSH host is not connected")
 )
 
 type untrustedMetaPromptError struct {
@@ -952,6 +956,19 @@ func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protoco
 
 // --- RPC Handlers ---
 
+// denyMetaPromptDirectSSH refuses a meta prompt request to an SSH host that no
+// makod is reached on.
+func (d *Daemon) denyMetaPromptDirectSSH(nodeID string) error {
+	switch {
+	case !d.isDirectSSH(nodeID):
+		return nil
+	case d.ssh.mode(strings.TrimSpace(nodeID)) == sshremote.FeatureSSHDirect:
+		return errMetaPromptDirectSSH
+	default:
+		return errMetaPromptSSHDown
+	}
+}
+
 func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stream *transport.Stream, env *protocol.Envelope,
 	fromPeer bool, replyType protocol.Type, work func(context.Context, Req) (Reply, error)) error {
 	if !d.peerAllowed(ctx, fromPeer) {
@@ -964,8 +981,8 @@ func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
-	if d.isDirectSSH(req.GetNodeId()) {
-		return errMetaPromptDirectSSH
+	if err := d.denyMetaPromptDirectSSH(req.GetNodeId()); err != nil {
+		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
@@ -1016,8 +1033,8 @@ func (d *Daemon) handleRunMetaPrompt(ctx context.Context, stream *transport.Stre
 	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), strings.TrimSpace(req.GetSessionId())); err != nil {
 		return err
 	}
-	if d.isDirectSSH(req.GetNodeId()) {
-		return errMetaPromptDirectSSH
+	if err := d.denyMetaPromptDirectSSH(req.GetNodeId()); err != nil {
+		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()

@@ -1334,7 +1334,8 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 				if !menu.finishRun(myGen) || errors.Is(err, context.Canceled) || !by.alive() {
 					return
 				}
-				// A daemon too old for meta prompts has none to call.
+				// A daemon too old for meta prompts, or an SSH host without
+				// one, has none to call.
 				if by.id == "" && !protocol.HasCode(err, protocol.CodeUnsupported) {
 					fail(metaPromptError(err))
 					return

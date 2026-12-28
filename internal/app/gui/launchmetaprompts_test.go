@@ -568,16 +568,16 @@ func TestNewSessionMetaPromptListFollowsItsTarget(t *testing.T) {
 	}
 }
 
-// A call whose meta prompts can't be listed, as on an SSH host without makod,
-// starts no session with its text: the tab keeps it and says why. Only a
-// daemon too old to have any takes it as text.
+// A call whose meta prompts can't be listed starts no session with its text:
+// the tab keeps it and says why. Only where there are none, as on a daemon too
+// old or an SSH host without makod, is it taken as text.
 func TestNewSessionKeepsCallWhenListFails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  *protocol.Error
 		sent bool
 	}{
-		{"failed", &protocol.Error{Message: "direct SSH hosts do not run a Mako daemon for meta prompts"}, false},
+		{"failed", &protocol.Error{Message: "the SSH host is not connected"}, false},
 		{"too old", &protocol.Error{Message: "unknown request", Code: protocol.CodeUnsupported}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
