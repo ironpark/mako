@@ -48,14 +48,14 @@ type sessionViewState struct {
 	// toastedNotices tracks the latest session Notice (by session start time
 	// and seq) already surfaced as a toast in this window.
 	toastedNotices map[string]toastedNotice
+	// Logged are the sessions whose conversation has a message in its agent's
+	// log, so that the agent finds it again, started anew.
+	Logged *ggui.StateValue[map[string]bool]
 	// Printed is when each session last said something, to the minute, kept
 	// apart from Sessions so a busy program does not redraw every list of them;
 	// Minute moves on each minute, so the times shown age.
 	Printed *ggui.StateValue[map[string]time.Time]
 	Minute  *ggui.StateValue[time.Time]
-	// Logged are the sessions whose conversation has a message in its agent's
-	// log, so that the agent finds it again, started anew.
-	Logged *ggui.StateValue[map[string]bool]
 	// jobClocks time the jobs the agents told of, by session; see rowprogress.go.
 	jobClocks map[string]jobClock
 
@@ -138,7 +138,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Unread:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		seeing:          map[string]uint64{},
 		toastedNotices:  map[string]toastedNotice{},
-		Logged:          ggui.State(map[string]bool{}).WithEqual(func(a, b map[string]bool) bool { return maps.Equal(a, b) }),
+		Logged:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
 		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
 		ChatModes:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
