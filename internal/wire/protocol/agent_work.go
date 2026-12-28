@@ -15,8 +15,12 @@ func PullRequestSettled(state string) bool {
 
 // WorkSettled reports whether nothing is left of the work of s's agent, so
 // that the session can be deleted: each of its pull requests is merged or
-// closed, or, with none, the agent said so.
+// closed, or, with none, the agent said so. A job it told of only in part
+// still has steps left.
 func WorkSettled(s *SessionInfo) bool {
+	if p := s.GetJobProgress(); p.GetDone() < p.GetTotal() {
+		return false
+	}
 	w := s.GetAgentWork()
 	for _, pr := range w.GetPullRequests() {
 		if !PullRequestSettled(pr.GetState()) {

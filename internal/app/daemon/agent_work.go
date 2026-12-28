@@ -39,8 +39,9 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 }
 
 // noteAgentWork keeps what a report tells of the work of session id's agent.
-// A report of nothing done begins another job: what was settled before says
-// nothing of it.
+// What was settled before says nothing of the work since, so a report leaves
+// only the settled pull requests it names. A report of nothing done begins
+// another job, to which those still open belong only once named again.
 func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	var told []string
 	for _, address := range in.PullRequests {
@@ -55,17 +56,21 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	}
 	var tooMany, unread bool
 	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
-		prs := slices.Clone(m.PullRequests)
-		if in.Done == 0 {
-			prs = slices.DeleteFunc(prs, func(pr sessionstore.PullRequest) bool { return protocol.PullRequestSettled(pr.ForgeState) })
+		var prs []sessionstore.PullRequest
+		for _, pr := range m.PullRequests {
+			named := slices.Contains(told, pr.URL)
+			if !named && protocol.PullRequestSettled(pr.ForgeState) {
+				continue
+			}
+			if named && pr.ForgeState == protocol.PullRequestClosed {
+				pr.ForgeState = "" // it may be open again
+			}
+			pr.Earlier = !named && (pr.Earlier || in.Done == 0)
+			prs = append(prs, pr)
 		}
 		for _, url := range told {
-			i := slices.IndexFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url })
-			switch {
-			case i < 0:
+			if !slices.ContainsFunc(prs, func(pr sessionstore.PullRequest) bool { return pr.URL == url }) {
 				prs = append(prs, sessionstore.PullRequest{URL: url})
-			case prs[i].ForgeState == protocol.PullRequestClosed:
-				prs[i].ForgeState = "" // it may be open again
 			}
 		}
 		if tooMany = len(prs) > maxAgentPullRequest; tooMany {
@@ -94,6 +99,29 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		}
 	}
 	return nil
+}
+
+// agentWorkBegan drops what was settled of session id's work, as its agent
+// begins a turn or another conversation: it may never tell of what it does.
+func (d *Daemon) agentWorkBegan(id string) {
+	settled := func(pr sessionstore.PullRequest) bool { return protocol.PullRequestSettled(pr.ForgeState) }
+	stale := func(m sessionstore.Meta) bool { return m.CanClose || slices.ContainsFunc(m.PullRequests, settled) }
+	if rec, ok := d.storeSessions().Get(id); !ok || !stale(rec.Meta) {
+		return
+	}
+	_, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
+		if !stale(*m) {
+			return false
+		}
+		m.PullRequests, m.CanClose = slices.DeleteFunc(slices.Clone(m.PullRequests), settled), false
+		return true
+	})
+	if err != nil {
+		d.log.Warn("could not clear what was settled of an agent's work", "session", id, "err", err)
+	}
+	if changed {
+		d.changes.fire(true, false)
+	}
 }
 
 // watchPullRequests follows the agents' pull requests until each is merged.
@@ -149,7 +177,9 @@ func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ct
 		var next []sessionstore.PullRequest
 		for _, pr := range m.PullRequests {
 			pr.ForgeState = cmp.Or(states[pr.URL], pr.ForgeState)
-			if unknown[pr.URL] {
+			// One of an earlier job tells nothing of the last, unless that is
+			// said to be done with too.
+			if unknown[pr.URL] || pr.Earlier && !m.CanClose && protocol.PullRequestSettled(pr.ForgeState) {
 				continue
 			}
 			next = append(next, pr)

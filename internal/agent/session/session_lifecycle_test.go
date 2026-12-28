@@ -200,3 +200,32 @@ func TestSessionProcessHooksOrdering(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// Each turn and each move to another conversation is told of as it begins,
+// with the session free to be read, and not what follows within a turn.
+func TestSessionTellsThatWorkBegan(t *testing.T) {
+	s := &Session{headless: true, state: protocol.StateRunning}
+	began := 0
+	s.spec.OnWorkBegan = func() { s.Info(); began++ }
+	expect := func(what string, want int) {
+		t.Helper()
+		if began != want {
+			t.Fatalf("%s: told %d times, want %d", what, began, want)
+		}
+	}
+	s.SetConversation("first", "")
+	expect("first conversation", 0)
+	s.SetStatus(protocol.AgentWorking)
+	expect("a turn", 1)
+	s.SetStatus(protocol.AgentWaiting)
+	s.SetStatus(protocol.AgentWorking)
+	s.SetStatus(protocol.AgentDone)
+	expect("the same turn", 1)
+	s.SetStatus(protocol.AgentWorking)
+	s.SetStatus(protocol.AgentDone)
+	expect("another turn", 2)
+	s.SetConversation("first", "")
+	expect("the same conversation", 2)
+	s.SetConversation("second", "")
+	expect("another conversation", 3)
+}

@@ -22,8 +22,8 @@ type reportProgressArgs struct {
 	Total int `json:"total" jsonschema:"Steps in the whole job, 1 to 1000. Use 100 to give done as a percentage."`
 	// MinutesLeft is 0 when the agent gives no estimate.
 	MinutesLeft  float64  `json:"minutes_left,omitempty" jsonschema:"Your best estimate of the minutes until the whole job is finished. Leave out only when you cannot tell."`
-	PullRequests []string `json:"pull_requests,omitempty" jsonschema:"Addresses of the GitHub pull requests you opened or took over for this work, as https://github.com/owner/repo/pull/1. Mako keeps them and follows whether they are merged, so once each is enough."`
-	CanClose     bool     `json:"can_close,omitempty" jsonschema:"With done equal to total only: true when the user can delete this session, as nothing is unsaved, unpushed or waiting for an answer. Mako tells by itself for merged pull requests."`
+	PullRequests []string `json:"pull_requests,omitempty" jsonschema:"Addresses of the GitHub pull requests you opened or took over for this work, as https://github.com/owner/repo/pull/1. Mako keeps them and follows whether they are merged, so once for each job that works on it is enough."`
+	CanClose     bool     `json:"can_close,omitempty" jsonschema:"With done equal to total only: true when the user can delete this session, as nothing is unsaved, unpushed or waiting for an answer. Leave it out while a pull request of yours is open: mako tells by itself once it is merged."`
 }
 
 // UnmarshalJSON requires explicit non-null integer done and total fields so

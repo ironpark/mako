@@ -138,6 +138,9 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 		if j := s.jobProgress; !p.inTurn && j != nil && j.GetDone() >= j.GetTotal() {
 			s.jobProgress = nil
 		}
+		if !p.inTurn && !s.progSuppressAttention { // not one a replay shows again
+			s.workBegan = true
+		}
 		p.inTurn = true
 		if p.seen >= p.attention {
 			s.notice = nil

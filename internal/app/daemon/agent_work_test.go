@@ -56,6 +56,11 @@ func (a workAgent) report(in reportProgressArgs) {
 	callProjectTool[reportProgressResult](a.t, a.client, toolReportProgress, in)
 }
 
+func (a workAgent) turn() {
+	a.sess.SetStatus(protocol.AgentWorking)
+	a.sess.SetStatus(protocol.AgentDone)
+}
+
 // become has GitHub say state of each pull request.
 func (a workAgent) become(state string) {
 	a.t.Helper()
@@ -73,6 +78,78 @@ func (a workAgent) info() *protocol.SessionInfo {
 	}
 	a.t.Fatal("the session is not listed")
 	return nil
+}
+
+// What was settled of an agent's work says nothing of what it did since, so
+// the session can be deleted only when nothing came after.
+func TestSettledWorkIsOfTheLastJobOnly(t *testing.T) {
+	merged := func(a workAgent) {
+		a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+		a.become("merged")
+	}
+	for name, c := range map[string]struct {
+		does func(a workAgent)
+		want bool
+	}{
+		"merged after its turn": {func(a workAgent) {
+			a.sess.SetStatus(protocol.AgentWorking)
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.sess.SetStatus(protocol.AgentDone)
+			a.become("merged")
+		}, true},
+		"merged after a turn on its review": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.turn()
+			a.become("merged")
+		}, true},
+		"named again for a later job": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.report(reportProgressArgs{Done: 0, Total: 1})
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("merged")
+		}, true},
+		"later job that can close": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.report(reportProgressArgs{Done: 0, Total: 1})
+			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+			a.become("merged")
+		}, true},
+		"later job, not said to close": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}})
+			a.become("open")
+			a.report(reportProgressArgs{Done: 0, Total: 2})
+			a.report(reportProgressArgs{Done: 2, Total: 2})
+			a.become("merged")
+		}, false},
+		"more steps after the merge": {func(a workAgent) {
+			merged(a)
+			a.report(reportProgressArgs{Done: 1, Total: 3})
+			a.report(reportProgressArgs{Done: 3, Total: 3})
+		}, false},
+		"steps left": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 3, PullRequests: []string{testPR}})
+			a.become("merged")
+		}, false},
+		"a turn that told nothing after the merge": {func(a workAgent) { merged(a); a.turn() }, false},
+		"a turn that told nothing after can_close": {func(a workAgent) {
+			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+			a.turn()
+		}, false},
+		"another conversation": {func(a workAgent) {
+			a.sess.SetConversation("first", "")
+			a.report(reportProgressArgs{Done: 1, Total: 1, CanClose: true})
+			a.sess.SetConversation("second", "")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newWorkAgent(t)
+			c.does(a)
+			if got := protocol.WorkSettled(a.info()); got != c.want {
+				t.Errorf("can be deleted: %v, want %v; %v", got, c.want, a.info().GetAgentWork())
+			}
+		})
+	}
 }
 
 // A closed pull request may be opened again.

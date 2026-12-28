@@ -229,6 +229,9 @@ type Meta struct {
 type PullRequest struct {
 	URL        string `json:"url"`
 	ForgeState string `json:"forge_state,omitempty"`
+	// Earlier is set once the agent began another job without naming it
+	// again: that it is merged says nothing of the job since.
+	Earlier bool `json:"earlier,omitempty"`
 }
 
 // maxFormerNames bounds Meta.FormerNames, dropping the oldest.
