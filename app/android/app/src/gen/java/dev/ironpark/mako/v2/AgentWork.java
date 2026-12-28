@@ -200,6 +200,47 @@ public  final class AgentWork extends
     canClose_ = false;
   }
 
+  public static final int UNFINISHED_FIELD_NUMBER = 3;
+  private boolean unfinished_;
+  /**
+   * <pre>
+   * unfinished says that the agent's last report had steps left. Unlike
+   * job_progress it is kept once the session has ended.
+   * </pre>
+   *
+   * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+   * @return The unfinished.
+   */
+  @java.lang.Override
+  public boolean getUnfinished() {
+    return unfinished_;
+  }
+  /**
+   * <pre>
+   * unfinished says that the agent's last report had steps left. Unlike
+   * job_progress it is kept once the session has ended.
+   * </pre>
+   *
+   * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+   * @param value The unfinished to set.
+   */
+  private void setUnfinished(boolean value) {
+    
+    unfinished_ = value;
+  }
+  /**
+   * <pre>
+   * unfinished says that the agent's last report had steps left. Unlike
+   * job_progress it is kept once the session has ended.
+   * </pre>
+   *
+   * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+   */
+  private void clearUnfinished() {
+
+    unfinished_ = false;
+  }
+
   public static dev.ironpark.mako.v2.AgentWork parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -494,6 +535,49 @@ public  final class AgentWork extends
       return this;
     }
 
+    /**
+     * <pre>
+     * unfinished says that the agent's last report had steps left. Unlike
+     * job_progress it is kept once the session has ended.
+     * </pre>
+     *
+     * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+     * @return The unfinished.
+     */
+    @java.lang.Override
+    public boolean getUnfinished() {
+      return instance.getUnfinished();
+    }
+    /**
+     * <pre>
+     * unfinished says that the agent's last report had steps left. Unlike
+     * job_progress it is kept once the session has ended.
+     * </pre>
+     *
+     * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+     * @param value The unfinished to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUnfinished(boolean value) {
+      copyOnWrite();
+      instance.setUnfinished(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * unfinished says that the agent's last report had steps left. Unlike
+     * job_progress it is kept once the session has ended.
+     * </pre>
+     *
+     * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUnfinished() {
+      copyOnWrite();
+      instance.clearUnfinished();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentWork)
   }
   @java.lang.Override
@@ -513,10 +597,11 @@ public  final class AgentWork extends
             "pullRequests_",
             dev.ironpark.mako.v2.AgentPullRequest.class,
             "canClose_",
+            "unfinished_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0001\u0000\u0001\u001b\u0002\u0007" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0001\u0000\u0001\u001b\u0002\u0007" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

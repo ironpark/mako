@@ -46,4 +46,15 @@ public interface AgentWorkOrBuilder extends
    * @return The canClose.
    */
   boolean getCanClose();
+
+  /**
+   * <pre>
+   * unfinished says that the agent's last report had steps left. Unlike
+   * job_progress it is kept once the session has ended.
+   * </pre>
+   *
+   * <code>bool unfinished = 3 [json_name = "unfinished"];</code>
+   * @return The unfinished.
+   */
+  boolean getUnfinished();
 }

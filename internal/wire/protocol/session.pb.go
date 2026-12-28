@@ -1047,7 +1047,10 @@ type AgentWork struct {
 	PullRequests []*AgentPullRequest `protobuf:"bytes,1,rep,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
 	// can_close says that the agent has nothing left that is unsaved or waits
 	// for the user.
-	CanClose      bool `protobuf:"varint,2,opt,name=can_close,json=canClose,proto3" json:"can_close,omitempty"`
+	CanClose bool `protobuf:"varint,2,opt,name=can_close,json=canClose,proto3" json:"can_close,omitempty"`
+	// unfinished says that the agent's last report had steps left. Unlike
+	// job_progress it is kept once the session has ended.
+	Unfinished    bool `protobuf:"varint,3,opt,name=unfinished,proto3" json:"unfinished,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1092,6 +1095,13 @@ func (x *AgentWork) GetPullRequests() []*AgentPullRequest {
 func (x *AgentWork) GetCanClose() bool {
 	if x != nil {
 		return x.CanClose
+	}
+	return false
+}
+
+func (x *AgentWork) GetUnfinished() bool {
+	if x != nil {
+		return x.Unfinished
 	}
 	return false
 }
@@ -6377,10 +6387,13 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"agent_work\x185 \x01(\v2\x12.mako.v2.AgentWorkR\tagentWorkB\f\n" +
 	"\n" +
-	"_exit_code\"h\n" +
+	"_exit_code\"\x88\x01\n" +
 	"\tAgentWork\x12>\n" +
 	"\rpull_requests\x18\x01 \x03(\v2\x19.mako.v2.AgentPullRequestR\fpullRequests\x12\x1b\n" +
-	"\tcan_close\x18\x02 \x01(\bR\bcanClose\":\n" +
+	"\tcan_close\x18\x02 \x01(\bR\bcanClose\x12\x1e\n" +
+	"\n" +
+	"unfinished\x18\x03 \x01(\bR\n" +
+	"unfinished\":\n" +
 	"\x10AgentPullRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\"\x99\x01\n" +

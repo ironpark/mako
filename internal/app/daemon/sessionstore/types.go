@@ -221,6 +221,9 @@ type Meta struct {
 	// PullRequests and CanClose are what the agent told of its work.
 	PullRequests []PullRequest `json:"pull_requests,omitempty"`
 	CanClose     bool          `json:"can_close,omitempty"`
+	// StepsLeft is whether its last report was of a job not finished. It is
+	// kept only with pull requests: with none, CanClose tells.
+	StepsLeft bool `json:"steps_left,omitempty"`
 }
 
 // PullRequest is a pull request of a session's agent. ForgeState is what its

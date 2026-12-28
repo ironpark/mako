@@ -12,7 +12,10 @@ func TestPullRequestsSurviveReload(t *testing.T) {
 		return true
 	})
 	want := []PullRequest{{URL: "https://github.com/o/r/pull/1", ForgeState: "merged"}, {URL: "https://github.com/o/r/pull/2"}}
-	if _, _, err := s.CommitMeta("s", func(m *Meta) bool { m.PullRequests, m.CanClose = slices.Clone(want), true; return true }); err != nil {
+	if _, _, err := s.CommitMeta("s", func(m *Meta) bool {
+		m.PullRequests, m.CanClose, m.StepsLeft = slices.Clone(want), true, true
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := s.Get("s")
@@ -25,7 +28,7 @@ func TestPullRequestsSurviveReload(t *testing.T) {
 	if _, err := reloaded.Load(dir, "node-1"); err != nil {
 		t.Fatal(err)
 	}
-	if rec, ok := reloaded.Get("s"); !ok || !slices.Equal(rec.Meta.PullRequests, want) || !rec.Meta.CanClose {
+	if rec, ok := reloaded.Get("s"); !ok || !slices.Equal(rec.Meta.PullRequests, want) || !rec.Meta.CanClose || !rec.Meta.StepsLeft {
 		t.Fatalf("after a restart: %v, %+v", ok, rec)
 	}
 }

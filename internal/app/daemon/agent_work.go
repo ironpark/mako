@@ -31,7 +31,7 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 	if len(m.PullRequests) == 0 && !m.CanClose {
 		return nil
 	}
-	w := &protocol.AgentWork{CanClose: m.CanClose}
+	w := &protocol.AgentWork{CanClose: m.CanClose, Unfinished: m.StepsLeft}
 	for _, pr := range m.PullRequests {
 		w.PullRequests = append(w.PullRequests, &protocol.AgentPullRequest{Url: pr.URL, State: pr.ForgeState})
 	}
@@ -79,10 +79,11 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		if tooMany = len(prs) > maxAgentPullRequest; tooMany {
 			return false
 		}
-		if slices.Equal(prs, m.PullRequests) && m.CanClose == in.CanClose {
+		stepsLeft := in.Done < in.Total && len(prs) > 0
+		if slices.Equal(prs, m.PullRequests) && m.CanClose == in.CanClose && m.StepsLeft == stepsLeft {
 			return false
 		}
-		m.PullRequests, m.CanClose = prs, in.CanClose
+		m.PullRequests, m.CanClose, m.StepsLeft = prs, in.CanClose, stepsLeft
 		return true
 	})
 	switch {

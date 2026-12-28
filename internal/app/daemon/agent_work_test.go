@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -71,13 +72,29 @@ func (a workAgent) become(state string) {
 
 func (a workAgent) info() *protocol.SessionInfo {
 	a.t.Helper()
-	for _, s := range a.d.listSessions() {
+	return a.infoBy(a.d)
+}
+
+// infoBy is the session as d lists it.
+func (a workAgent) infoBy(d *Daemon) *protocol.SessionInfo {
+	a.t.Helper()
+	for _, s := range d.listSessions() {
 		if s.GetId() == a.sess.ID() {
 			return s
 		}
 	}
 	a.t.Fatal("the session is not listed")
 	return nil
+}
+
+// restarted is a daemon that takes over the sessions as they were saved.
+func (a workAgent) restarted() *Daemon {
+	a.t.Helper()
+	d := New(a.d.config(), slog.New(slog.DiscardHandler))
+	if err := d.loadSessions(a.d.dir); err != nil {
+		a.t.Fatal(err)
+	}
+	return d
 }
 
 // What was settled of an agent's work says nothing of what it did since, so
@@ -169,6 +186,50 @@ func TestSettledWorkIsOfTheLastJobOnly(t *testing.T) {
 			c.does(a)
 			if got := protocol.WorkSettled(a.info()); got != c.want {
 				t.Errorf("can be deleted: %v, want %v; %v", got, c.want, a.info().GetAgentWork())
+			}
+		})
+	}
+}
+
+// The steps left are not of the running session only: it is not deleted for
+// its merged pull request once stopped, crashed or found by another daemon.
+func TestStepsLeftOutliveTheSession(t *testing.T) {
+	for name, ends := range map[string]func(a workAgent){
+		"stopped": func(a workAgent) {
+			if _, err := a.d.sleepSession(a.sess.ID()); err != nil {
+				a.t.Fatal(err)
+			}
+		},
+		"crashed": func(a workAgent) {
+			p, err := os.FindProcess(a.sess.PID())
+			if err == nil {
+				err = p.Kill()
+			}
+			if err != nil {
+				a.t.Fatal(err)
+			}
+			<-a.sess.Done()
+		},
+		"left by its daemon": func(workAgent) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, merged := range []string{"before", "after"} {
+				for done, want := range map[int]bool{1: false, 3: true} {
+					a := newWorkAgent(t)
+					a.report(reportProgressArgs{Done: done, Total: 3, PullRequests: []string{testPR}})
+					if merged == "before" {
+						a.become("merged")
+					}
+					ends(a)
+					if merged == "after" {
+						a.become("merged")
+					}
+					for who, d := range map[string]*Daemon{"the daemon": a.d, "a restarted one": a.restarted()} {
+						if s := a.infoBy(d); protocol.WorkSettled(s) != want {
+							t.Errorf("%d of 3 done, merged %s, by %s: can be deleted: %v, want %v; %v", done, merged, who, !want, want, s)
+						}
+					}
+				}
 			}
 		})
 	}
