@@ -237,3 +237,31 @@ func TestMoveSessionRollsBack(t *testing.T) {
 		t.Fatalf("after a failed move: %+v, want %+v", rec, before)
 	}
 }
+
+// An agent whose conversation mako cannot read has its note all the same.
+func TestMoveSessionTellsTheNoteWithoutAConversation(t *testing.T) {
+	d, _ := projectMCPDaemon(t)
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.Agents["other"] = agentspec.Agent{Command: []string{"sh", "-c", "echo ready; exec cat"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "other", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const note = "carry on where you left off"
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "other", Project: t.TempDir(), Note: note}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := d.sessions.get(s.ID())
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		text, _ := live.PlainTextUnwrapped()
+		if strings.Contains(text, note) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the note was not typed: %q", text)
+		}
+	}
+}

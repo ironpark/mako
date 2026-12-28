@@ -1076,8 +1076,8 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switch {
 	case resuming:
 		slice.Prompt = strings.TrimSpace(req.GetNote())
-	case moving && !written && len(allTurns) == 0:
-		// Nothing was said yet, so there is nothing to tell.
+	case moving && !written && len(allTurns) == 0 && strings.TrimSpace(req.GetNote()) == "":
+		// Nothing was said yet, as far as mako knows, so there is nothing to tell.
 	default:
 		slice = transcript.BuildHandoff(transcript.HandoffRequest{
 			SessionID:    sessionID,
