@@ -93,7 +93,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	case !changed:
 		return nil
 	}
-	d.changes.fire(true, false)
+	d.changes.fire(false, true)
 	if unread {
 		select {
 		case d.pullRequestsTold <- struct{}{}:
@@ -135,7 +135,7 @@ func (d *Daemon) agentWorkBegan(id string) {
 		d.log.Warn("could not clear what was settled of an agent's work", "session", id, "err", err)
 	}
 	if changed {
-		d.changes.fire(true, false)
+		d.changes.fire(false, true)
 	}
 }
 
@@ -228,7 +228,7 @@ func (d *Daemon) readPullRequests(ctx context.Context, closed bool, read func(ct
 		changed = changed || kept
 	}
 	if changed {
-		d.changes.fire(true, false)
+		d.changes.fire(false, true)
 	}
 	return refused
 }

@@ -366,6 +366,31 @@ func TestARoundDoesNotOverwriteALaterReport(t *testing.T) {
 	}
 }
 
+// What became of an agent's work is told as a change of the sessions.
+func TestAgentWorkIsTheSessionsChange(t *testing.T) {
+	a := newWorkAgent(t)
+	for _, c := range []struct {
+		what string
+		does func()
+	}{
+		{"told", func() { a.report(reportProgressArgs{Done: 1, Total: 1, PullRequests: []string{testPR}}) }},
+		{"read", func() { a.become("merged") }},
+		{"cleared", func() { a.d.agentWorkBegan(a.sess.ID()) }},
+	} {
+		feed, stop := a.d.changes.watch()
+		c.does()
+		stop()
+		select {
+		case ch := <-feed:
+			if !ch.GetSessions() || ch.GetNodes() {
+				t.Errorf("%s: %v", c.what, ch)
+			}
+		default:
+			t.Errorf("%s: no change is told of", c.what)
+		}
+	}
+}
+
 // What mako cannot follow does not cost the agent its progress.
 func TestProgressIsKeptWithoutItsPullRequests(t *testing.T) {
 	many := make([]string, maxAgentPullRequest+1)
