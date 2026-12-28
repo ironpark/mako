@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -378,5 +379,42 @@ func TestAPlainWheelMovesTheRow(t *testing.T) {
 	settleCapsules(p)
 	if got := x(); got != moved {
 		t.Fatalf("with Shift bee went to %v, want %v as without", got, moved)
+	}
+}
+
+// In a window, whose platform says how far a notch scrolls, a wheel moves the
+// row that far. A swipe up or down on a trackpad is not the row's.
+func TestAWheelInAWindowMovesTheRow(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	t.Cleanup(m.shutdown)
+	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	setTeam(m, "ant", "bee", "cat", "dog", "elk")
+	p := ggui.NewWindowProbe(func() ggui.Widget { return dockTeam(m, "lead000000", m.chatState("lead000000")) }, ggui.Sz(600, 300))
+	t.Cleanup(p.Close)
+	settle := func() {
+		for range 40 {
+			p.Step(16 * time.Millisecond)
+		}
+	}
+	settle()
+	bee := func() ggui.Rect {
+		t.Helper()
+		f, ok := p.Find("bee")
+		if !ok {
+			t.Fatal("no capsule bee")
+		}
+		return f.Rect
+	}
+	start, over := bee().Origin.X, bee().Center()
+	p.Wheel(over, ggui.Pt(0, -1), 53)
+	settle()
+	if got := bee().Origin.X; got != start-53 {
+		t.Fatalf("a notch of 53 took bee from %v to %v", start, got)
+	}
+	p.Trackpad(over, ggui.Pt(0, -30))
+	settle()
+	if got := bee().Origin.X; got != start-53 {
+		t.Fatalf("a swipe up took bee to %v", got)
 	}
 }

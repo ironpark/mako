@@ -217,12 +217,15 @@ func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 
 // HandlePointer turns the row by a wheel turned up or down, which its Scroll
 // leaves: that one takes a wheel only with Shift held. A trackpad scrolls
-// sideways by itself.
+// sideways by itself. A wheel turned with another key held is not the row's,
+// as ggui leaves one with Shift and that key.
 func (r *capsuleRow) HandlePointer(ev ggui.PointerEvent) bool {
-	if ev.Kind != ggui.PointerScroll || ev.ScrollPixels || ev.Scroll.X != 0 || ev.Scroll.Y == 0 {
+	if ev.Kind != ggui.PointerScroll || ev.ScrollPixels || ev.Scroll.X != 0 || ev.Scroll.Y == 0 || ev.Mods.Ctrl || ev.Mods.Alt || ev.Mods.Meta {
 		return false
 	}
-	ev.Scroll = ggui.Pt(ev.Scroll.Y, 0)
+	// How far the platform scrolls for the notches is in ScrollBy, which goes
+	// by Scroll only for one in pixels.
+	ev.Scroll, ev.ScrollPixels = ggui.Pt(ev.ScrollBy().Y, 0), true
 	return r.scroll.HandlePointer(ev)
 }
 
