@@ -495,3 +495,44 @@ func TestUndoneMoveOfAProjectTakesASessionYetToComeBack(t *testing.T) {
 		t.Errorf("undone, it goes to %s, want two", got)
 	}
 }
+
+// Picking a project opens none of its archived chats, and one archived while it
+// waits to move is listed in neither project, and moves in the archive.
+func TestAnArchivedChatDoesNotOpenWithItsProject(t *testing.T) {
+	r := newStopRig(t, idleIn("old", "/w/from"), workingBee(), idleIn("cat", "/w/dest"))
+	m := r.m
+	from, dest := scopeKey{Section: dirKey("local", "/w/from")}, scopeKey{Section: dirKey("local", "/w/dest")}
+	old, _ := m.session("old")
+	if !m.opensIn(from, nil, old) {
+		t.Fatal("old does not open in its project")
+	}
+	m.selectSession("cat")
+	m.setArchived(true, []string{"old"}, nil)
+	if m.opensIn(from, nil, old) {
+		t.Fatal("archived, it opens in its project")
+	}
+	m.setScope(from)
+	if got := m.layout.peekActiveTab(); got != "bee" {
+		t.Fatalf("picking the project shows %q, want bee", got)
+	}
+	m.selectSession("cat")
+	m.moveSession("bee", folder("/w/dest"))
+	// Archived while it waits to move, it is listed in neither project, and
+	// moved, in the new one's archive.
+	m.setArchived(true, []string{"bee"}, nil)
+	for _, g := range m.spaceSections(newSidebarState(m), 0) {
+		if _, ok := sessionIn(g.Sessions, "bee"); ok {
+			t.Errorf("archived, it is listed in %s", g.Key)
+		}
+	}
+	r.status(protocol.AgentIdle)
+	r.check()
+	r.check()
+	r.request(t)
+	r.answers <- nil
+	probeUntil(t, r.p, "the move", func() bool { s, _ := m.session("bee"); return s.GetProject() == "/w/dest" })
+	s, _ := m.session("bee")
+	if m.opensIn(dest, nil, s) || !m.archived("bee") {
+		t.Error("moved, it left the archive")
+	}
+}

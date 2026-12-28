@@ -116,6 +116,10 @@ func diff(cur, p, n *protocol.WorkspaceState) *protocol.WorkspaceState {
 	rankSet(p.GetPinnedProjects(), n.GetPinnedProjects(), cur.GetPinnedProjects(), func() *map[string]*protocol.ElementMeta { return &d.PinnedProjects })
 	d.PinnedSessions = diffSet(p.GetPinnedSessions(), n.GetPinnedSessions(), nil)
 	rankSet(p.GetPinnedSessions(), n.GetPinnedSessions(), cur.GetPinnedSessions(), func() *map[string]*protocol.ElementMeta { return &d.PinnedSessions })
+	d.ArchivedProjects = diffSet(p.GetArchivedProjects(), n.GetArchivedProjects(), nil)
+	rankSet(p.GetArchivedProjects(), n.GetArchivedProjects(), cur.GetArchivedProjects(), func() *map[string]*protocol.ElementMeta { return &d.ArchivedProjects })
+	d.ArchivedSessions = diffSet(p.GetArchivedSessions(), n.GetArchivedSessions(), nil)
+	rankSet(p.GetArchivedSessions(), n.GetArchivedSessions(), cur.GetArchivedSessions(), func() *map[string]*protocol.ElementMeta { return &d.ArchivedSessions })
 
 	for key, nl := range n.GetLayouts() {
 		if pl := p.GetLayouts()[key]; pl == nil || !bytes.Equal(pl.GetDoc(), nl.GetDoc()) || !maps.Equal(pl.GetTabNodes(), nl.GetTabNodes()) {

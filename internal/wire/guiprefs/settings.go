@@ -148,8 +148,10 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	AgentFilter  string `json:"agent_filter,omitempty"`
 	// AgentProgress fills an agent's row as it tells how much of its job is
 	// done, in AgentProgressColor, as #rrggbb, or "" for the theme's green.
+	// The row of a finished job is in AgentDoneColor, "" for the same.
 	AgentProgress      bool   `json:"agent_progress"`
 	AgentProgressColor string `json:"agent_progress_color,omitempty"`
+	AgentDoneColor     string `json:"agent_done_color,omitempty"`
 	// AgentOrder is the order the agents were dragged into, by session ID,
 	// for the sort that keeps it.
 	AgentOrder []string `json:"agent_order,omitempty"`

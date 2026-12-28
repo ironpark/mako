@@ -26,8 +26,10 @@ func TestStamp(t *testing.T) {
 				"out": {RemovedAt: mark(), RankClock: bogus},
 			},
 		}},
-		PinnedSessions: map[string]*protocol.ElementMeta{"t": {AddedAt: mark(), Rank: "V"}},
-		Layouts:        map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: bogus}},
+		PinnedSessions:   map[string]*protocol.ElementMeta{"t": {AddedAt: mark(), Rank: "V"}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"p\x00": {AddedAt: bogus}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{"t": {RemovedAt: bogus}},
+		Layouts:          map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: bogus}},
 	}
 	clock := crdt.NewClock("me", true)
 	tick := Stamp(delta, clock, realTime)
@@ -46,8 +48,10 @@ func TestStamp(t *testing.T) {
 				"out": {RemovedAt: at, RankClock: at},
 			},
 		}},
-		PinnedSessions: map[string]*protocol.ElementMeta{"t": {AddedAt: at, Rank: "V", RankClock: at}},
-		Layouts:        map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: at}},
+		PinnedSessions:   map[string]*protocol.ElementMeta{"t": {AddedAt: at, Rank: "V", RankClock: at}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"p\x00": {AddedAt: at}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{"t": {RemovedAt: at}},
+		Layouts:          map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: at}},
 	}
 	if !proto.Equal(delta, want) {
 		t.Errorf("stamped %v\nwant %v", delta, want)
@@ -109,6 +113,9 @@ func TestViews(t *testing.T) {
 	d.Looks = map[string]*protocol.LookEntry{"keep": {Icon: sreg("star")}, "drop": {Color: sreg("red")}}
 	add(&d.PinnedProjects, "keep\x00r0")
 	add(&d.PinnedProjects, "drop\x00")
+	add(&d.ArchivedProjects, "keep\x00")
+	add(&d.ArchivedProjects, "drop\x00r")
+	add(&d.ArchivedSessions, "s1")
 	layout(d, "a|", "A")
 	layout(d, "gone|", "G")
 	layout(d, "all|", "ALL")
@@ -131,6 +138,12 @@ func TestViews(t *testing.T) {
 	}
 	if got := PinnedProjects(st); !slices.Equal(got, []string{"keep\x00r0"}) {
 		t.Errorf("pinned %q", got)
+	}
+	if got := ArchivedProjects(st); !slices.Equal(got, []string{"keep\x00"}) {
+		t.Errorf("archived projects %q", got)
+	}
+	if got := ArchivedSessions(st); !slices.Equal(got, []string{"s1"}) {
+		t.Errorf("archived sessions %q", got)
 	}
 	if got := Names(st); len(got) != 2 || got["keep"] != "K" || got["free:z"] != "Z" {
 		t.Errorf("names %v", got)

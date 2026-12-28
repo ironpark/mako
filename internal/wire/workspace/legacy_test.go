@@ -37,6 +37,8 @@ const legacyJSON = `{
     "looks": {"mako": {"icon": "star", "color": "red"}},
     "pinned_projects": [{"section": "mako", "root": "github.com/ironpark/mako"}, {"section": "ggui"}],
     "pinned": ["s2", "s1"],
+    "archived_projects": [{"section": "ggui"}, {"section": "mako", "root": "github.com/ironpark/mako"}],
+    "archived": ["s4", "s3"],
     "layouts": {
       "w|project:mako": {"ID": 3, "Vertical": true, "Ratio": 0.25,
         "First": {"ID": 1, "Group": {"ID": 1, "Tabs": ["s1", "doc\u0000x"], "Active": "s1"}},
@@ -108,6 +110,12 @@ func TestFromLegacy(t *testing.T) {
 	}
 	if got := PinnedSessions(st); !slices.Equal(got, []string{"s2", "s1"}) {
 		t.Errorf("pinned sessions %v", got)
+	}
+	if got := ArchivedProjects(st); !slices.Equal(got, []string{"ggui\x00", "mako\x00github.com/ironpark/mako"}) {
+		t.Errorf("archived projects %q", got)
+	}
+	if got := ArchivedSessions(st); !slices.Equal(got, []string{"s4", "s3"}) {
+		t.Errorf("archived sessions %v", got)
 	}
 
 	// Each layout under its key, the old space-only key made the whole

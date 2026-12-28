@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -733,5 +734,33 @@ func TestSpacesKeepNoDirectSSHSessions(t *testing.T) {
 	}
 	if normalizeWorkspaceState(st, nil, 0, hidden) {
 		t.Error("changed again")
+	}
+}
+
+// A key names a direct SSH host wherever in it the host is.
+func TestIsSSHWorkspaceKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"ssh:bastion":                                   true,
+		"ssh:bastion\x00/srv":                           true,
+		"free:ssh:bastion\x00/srv\x00":                  true,
+		"p\x00ssh:bastion\x00/srv":                      true,
+		"mac\x00/w/c\x00ssh:bastion\x00/srv":            true,
+		"s|project:mac\x00/w/c\x1fssh:bastion\x00/srv":  true,
+		"s|project:free:ssh:bastion\x00/srv":            true,
+		"":                                              false,
+		"mac\x00/w/c":                                   false,
+		"mac\x00/w/ssh:bastion\x00repo:github.com/me/a": false,
+		"s|project:p\x1fmac\x00/w/c":                    false,
+	} {
+		if got := isSSHWorkspaceKey(key); got != want {
+			t.Errorf("%q: %v", key, got)
+		}
+	}
+	key := "mac\x00/w/c\x00ssh:bastion\x00/srv"
+	in := map[string]*protocol.ElementMeta{key: {AddedAt: &protocol.HLC{Logical: 1}}}
+	delta := &protocol.WorkspaceState{ArchivedProjects: maps.Clone(in), PinnedProjects: maps.Clone(in)}
+	sanitizeWorkspaceDelta(delta, nil, nil)
+	if len(delta.ArchivedProjects)+len(delta.PinnedProjects) != 0 {
+		t.Errorf("shared: %v", delta)
 	}
 }

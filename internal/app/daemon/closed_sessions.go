@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 // maxClosedSessions bounds how many closed sessions can still be reopened.
@@ -26,6 +27,8 @@ type closedSession struct {
 	rec *sessionstore.Record
 	env map[string]string
 	ssh bool // of a direct SSH host, which peers are not to know of
+	// archived is its place in the workspace's archive, nil for none.
+	archived *protocol.ElementMeta
 }
 
 func (c *closedSessions) index(id string) int {
@@ -89,7 +92,7 @@ func (d *Daemon) closedCopy(id string, s *session.Session) (closedSession, bool)
 	if isShellAgent(rec.Def.Request.GetAgent()) {
 		rec.Def.Request.Args = nil // a command that ran once is not to run again
 	}
-	return closedSession{rec: rec, env: d.sessionRequestEnv(id), ssh: d.isLocalSSHSession(id)}, true
+	return closedSession{rec: rec, env: d.sessionRequestEnv(id), ssh: d.isLocalSSHSession(id), archived: d.archivedAs(id)}, true
 }
 
 // reopenSession brings back a session closed with closeReopenable, under the
@@ -140,7 +143,40 @@ func (d *Daemon) seedClosed(lease *sessionstore.Lease, closed closedSession) err
 		return err
 	}
 	d.setSessionRequestEnv(rec.ID, closed.env)
+	if closed.archived != nil {
+		asked := &protocol.HLC{Logical: 1}
+		d.editArchived(rec.ID, &protocol.ElementMeta{AddedAt: asked, Rank: closed.archived.GetRank(), RankClock: asked})
+	}
 	return nil
+}
+
+// archivedAs is the place of session id in the workspace's archive, nil for
+// none.
+func (d *Daemon) archivedAs(id string) *protocol.ElementMeta {
+	st := d.workspace.get(false).GetState()
+	if !slices.Contains(workspace.ArchivedSessions(st), id) {
+		return nil
+	}
+	return st.GetArchivedSessions()[id]
+}
+
+// unarchiveDeleted takes session id, deleted, out of the workspace's archive.
+// Its node does, as others cannot tell it from one out of reach.
+func (d *Daemon) unarchiveDeleted(id string) {
+	if d.archivedAs(id) != nil {
+		d.editArchived(id, &protocol.ElementMeta{RemovedAt: &protocol.HLC{Logical: 1}})
+	}
+}
+
+// editArchived edits the entry of session id in the workspace's archive.
+func (d *Daemon) editArchived(id string, edit *protocol.ElementMeta) {
+	changed, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{id: edit}})
+	if err != nil {
+		d.log.Warn("the archive was not changed", "session", id, "err", err)
+	}
+	if changed {
+		d.workspaceChanged()
+	}
 }
 
 // unseedClosed undoes seedClosed, the session not having started.
@@ -152,6 +188,7 @@ func (d *Daemon) unseedClosed(lease *sessionstore.Lease) {
 		d.log.Warn("a session that could not be reopened stays listed", "session", id, "err", err)
 		return
 	}
+	d.unarchiveDeleted(id)
 	d.deleteSessionRequestEnv(id)
 	d.forgetHost(id)
 	d.pokeStatus()

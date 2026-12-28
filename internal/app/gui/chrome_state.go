@@ -28,13 +28,14 @@ type chromeState struct {
 	SidebarPage   *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" / "builtin:inbox"
 	lastPage      string                   // the SidebarPage open last, "" for none yet
 	DetailsOpen   *ggui.StateValue[bool]
-	DetailsWidth  *ggui.StateValue[float64] // right panel width following edge drag
-	SidebarWidth  *ggui.StateValue[float64] // left sidebar width following edge drag
-	SidebarSplit  *ggui.StateValue[float64] // sidebar projects' height
-	SidebarMenu   *ggui.StateValue[float64] // height the sidebar's pages scroll from
-	menuScroll    *widget.ScrollController  // the main window's, while its pages scroll; nil while they do not
-	DetailTab     *ggui.StateValue[string]  // active block in details stack
-	AgentsSplit   *ggui.StateValue[float64] // agents panel's agents over messages split
+	DetailsWidth  *ggui.StateValue[float64]        // right panel width following edge drag
+	SidebarWidth  *ggui.StateValue[float64]        // left sidebar width following edge drag
+	SidebarSplit  *ggui.StateValue[float64]        // sidebar projects' height
+	SidebarMenu   *ggui.StateValue[float64]        // height the sidebar's pages scroll from
+	menuScroll    *widget.ScrollController         // the main window's, while its pages scroll; nil while they do not
+	agentScrolls  map[int]*widget.ScrollController // the agents' lists, by the index of their space
+	DetailTab     *ggui.StateValue[string]         // active block in details stack
+	AgentsSplit   *ggui.StateValue[float64]        // agents panel's agents over messages split
 
 	// Sidebar project/folder scope and scroll reveal state (see sidebartree.go).
 	scopes        *ggui.StateValue[map[string]scopeKey] // scope picked in each space, by the space's ID
@@ -64,6 +65,7 @@ type chromeState struct {
 func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit, initialSidebarMenu float64) *chromeState {
 	c := &chromeState{
 		panelBudget:          ggui.State(float64(ggui.Unbounded)),
+		agentScrolls:         map[int]*widget.ScrollController{},
 		preferDetails:        ggui.State(false),
 		SidebarOpen:          ggui.State(true),
 		SidebarPage:          ggui.State(""),
@@ -157,13 +159,13 @@ func (c *chromeState) setScope(s sidebarScope) {
 }
 
 // moveScopes has the scope picked in each space be the one now maps it to, as
-// projects merge or are keyed anew.
-func (c *chromeState) moveScopes(now func(k scopeKey) scopeKey) {
+// projects merge, are keyed anew or are archived.
+func (c *chromeState) moveScopes(now func(space string, k scopeKey) scopeKey) {
 	move := func(scopes map[string]scopeKey) map[string]scopeKey {
 		scopes = maps.Clone(scopes)
 		for space, k := range scopes {
 			if k.Section != "" {
-				scopes[space] = now(k)
+				scopes[space] = now(space, k)
 			}
 		}
 		return scopes

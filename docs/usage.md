@@ -495,8 +495,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   agents in the sidebar's list, counted from the top as it is sorted,
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
-  list shows All. It moves as they do: drag it among them, where the session
-  started from it then stays, into a pane, or onto a project to start it
+  list shows All; with the agents grouped, it is above the first group's
+  heading, after the chats pinned and those in no project. Grouped by
+  project, a new session for the one project whose group has all the agents
+  listed goes under them, in that group. It moves as they do: drag it
+  among them, where the session started from it then stays, into a pane, or onto a project to start it
   there, where it is listed under the project's name even if no agent is in
   it yet. The number beside a project counts it too. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
@@ -505,6 +508,20 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
+- **Archive chats for later.** ⌘⇧E (Ctrl+Shift+E on Linux and Windows)
+  archives the chat you are in; **Archive** in the menu of a chat, a project
+  or a project's folder does the same for it. It leaves the sidebar and its
+  tab closes, but nothing is stopped or deleted. On a Mac trackpad, and on
+  Linux under Wayland, a swipe up with two fingers over the agents at the
+  bottom of the sidebar, at the end of their list, brings out the archive;
+  **Show archive** in the command palette does everywhere. It lists what each
+  space has archived. Click a chat there to move it out of the archive, rename
+  it or delete it. A swipe down, or Esc, puts it away. An
+  archived project comes back by itself when you start a chat in it. Chats and
+  folders on a **Direct SSH** host stay in the archive only until you quit
+  mako: what mako keeps about these hosts is not saved with your spaces, so
+  they are back in the sidebar the next time it starts. The chats themselves
+  are not affected. Change the key in **Settings ▸ Shortcuts**.
 - **Search every chat.** ⌘⇧K (Ctrl+Shift+K on Linux and Windows), or
   **Search chats** in the command palette, brings out a search field at the
   top of the sidebar, with the sidebar still under it. On a Mac trackpad, and
