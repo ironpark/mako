@@ -509,7 +509,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   bottom of the sidebar, at the end of their list, brings out the archive;
   **Show archive** in the command palette does everywhere. It lists what each
   space has archived. Click a chat there to move it out of the archive, rename
-  it or delete it. A swipe down over the archive, or Esc, puts it away. An
+  it or delete it. A swipe down, or Esc, puts it away. An
   archived project comes back by itself when you start a chat in it. Change
   the key in **Settings ▸ Shortcuts**.
 - **Search every chat.** ⌘⇧K (Ctrl+Shift+K on Linux and Windows), or

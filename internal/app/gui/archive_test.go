@@ -99,6 +99,52 @@ func TestTheArchiveIsPulledFromTheEndOfTheAgents(t *testing.T) {
 	}
 }
 
+// The archive is as tall as what is in it, up to its share of the sidebar, and
+// scrolls from there on. Two fingers down over the agents above it close it.
+func TestTheArchiveFitsWhatIsInIt(t *testing.T) {
+	logs := map[string]*chatLog{}
+	ids := strings.Split("abcdefghijklmnopqrstuvwxyz", "")
+	for _, id := range ids {
+		logs[id] = &chatLog{}
+	}
+	m, w := searchProbe(t, 2, logs)
+	top := func() float64 {
+		t.Helper()
+		w.Run(16*time.Millisecond, 40)
+		n, ok := w.Find(T("Close archive"))
+		if !ok {
+			t.Fatal("the archive does not show")
+		}
+		return n.Rect.Origin.Y
+	}
+	m.openArchive()
+	empty := top()
+	m.setArchived(true, ids[:3], nil)
+	three := top()
+	m.setArchived(true, ids[:4], nil)
+	four := top()
+	m.setArchived(true, ids[:25], nil)
+	most := top()
+	m.setArchived(true, ids, nil)
+	if row := three - four; empty <= three || row < 20 || row > 40 || most >= four || top() != most {
+		t.Errorf("its heading is at %v empty, %v with 3 chats, %v with 4, %v with 25, %v with all", empty, three, four, most, top())
+	}
+	if m.chatArchive.scroll.MaxOffset() <= 0 {
+		t.Error("a full archive does not scroll")
+	}
+	m.setArchived(false, ids, nil)
+	if got := top(); got != empty {
+		t.Errorf("emptied, its heading is at %v, not %v", got, empty)
+	}
+	m.setArchived(true, ids[2:], nil)
+	m.setArchived(false, ids[4:], nil)
+	at := ggui.Pt(150, top()-40)
+	gesture(w, at, ggui.Pt(0, 30), ggui.Pt(0, 60))
+	if signal.Peek(m.chatArchive.open) {
+		t.Error("two fingers down over the agents leave it open")
+	}
+}
+
 // A click on an archived chat offers to delete it, as any other.
 func TestAnArchivedChatIsDeletedFromItsRow(t *testing.T) {
 	m, w := searchProbe(t, 2, map[string]*chatLog{"a": {}, "b": {}})

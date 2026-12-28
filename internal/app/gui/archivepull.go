@@ -13,14 +13,17 @@ import (
 
 // Two fingers up over the sidebar's agents, at the end of their list, pull the
 // archive up from the foot of the sidebar, the opposite of the search
-// (searchpull.go). Two fingers down over it, at its top, put it away, as
-// Escape and its button do.
+// (searchpull.go). It is as tall as what is in it. Two fingers down over it, at
+// its top, or over the agents above it, put it away, as Escape and its button do.
 
 const (
-	// archiveShare is how much of the sidebar's pages the archive covers, and
-	// archiveCommit how far the fingers pull it for it to open or go.
+	// archiveShare is how much of the sidebar's pages the archive covers at
+	// most, archiveCommit how far the fingers pull it for it to open or go, no
+	// more than half its height, and archiveHeight that height before it was
+	// ever laid out.
 	archiveShare  = 0.6
 	archiveCommit = 60.0
+	archiveHeight = 100.0
 )
 
 // archivePull lays the archive over the foot of the sidebar's page.
@@ -39,12 +42,15 @@ type archivePull struct {
 }
 
 func newArchivePull(archive *chatArchive, page ggui.Widget, agents *ggui.Rect, agentsScroll func() *widget.ScrollController) ggui.Widget {
-	p := &archivePull{archive: archive, page: page, near: ggui.State(false), agents: agents, agentsScroll: agentsScroll}
+	p := &archivePull{archive: archive, page: page, near: ggui.State(false), agents: agents, agentsScroll: agentsScroll, sheetH: archiveHeight}
 	p.edgePull = edgePull{
 		way: -1, opened: p.open, from: p.from, begin: func() { signal.Set(p.near, true) },
 		reach: func() float64 { return p.sheetH },
-		stays: func(drag float64) bool { return drag >= pick(p.open(), p.sheetH-archiveCommit, archiveCommit) },
-		show:  archive.show, hide: archive.hide,
+		stays: func(drag float64) bool {
+			commit := min(archiveCommit, p.sheetH/2)
+			return drag >= pick(p.open(), p.sheetH-commit, commit)
+		},
+		show: archive.show, hide: archive.hide,
 	}
 	signal.Watch(archive.open, func(open bool) {
 		if open {
@@ -71,9 +77,11 @@ func (p *archivePull) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.env = env
 	signal.Get(p.archive.open)
 	w, h := c.MaxW, c.MaxH
-	p.sheetH = math.Round(h * archiveShare)
 	ggui.MeasureWidget(p.page, ggui.Tight(ggui.Sz(w, h)), env)
-	ggui.MeasureWidget(p.sheet, ggui.Tight(ggui.Sz(w, p.sheetH)), env)
+	sheet := ggui.MeasureWidget(p.sheet, ggui.Constraints{MinW: w, MaxW: w, MaxH: math.Round(h * archiveShare)}, env)
+	if sheet.H > 0 { // it is there
+		p.sheetH = math.Ceil(sheet.H)
+	}
 	return c.Constrain(ggui.Sz(w, h))
 }
 
@@ -133,11 +141,14 @@ func (p *archivePull) HandlePointerWithin(ev ggui.PointerEvent) bool {
 func (p *archivePull) HandlePointer(ggui.PointerEvent) bool { return false }
 
 // from reports whether a pull may begin at pos: over the agents at the end of
-// their list, or over the archive at its top once it is out, and not while
-// the search is.
+// their list, or once it is out, over it or the agents above it at their top,
+// and not while the search is.
 func (p *archivePull) from(pos ggui.Point) bool {
 	if p.open() {
-		return pos.Y >= p.at.Origin.Y+p.at.Size.H-p.sheetH && menuAtTop(&p.archive.scroll)
+		if pos.Y >= p.at.Origin.Y+p.at.Size.H-p.sheetH {
+			return menuAtTop(&p.archive.scroll)
+		}
+		return p.agents.Contains(pos) && menuAtTop(p.agentsScroll())
 	}
 	if signal.Peek(p.archive.m.chatSearch.open) || !p.agents.Contains(pos) {
 		return false

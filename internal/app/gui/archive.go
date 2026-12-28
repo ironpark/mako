@@ -314,7 +314,7 @@ func (a *chatArchive) view() ggui.Widget {
 	list := skin.Scroll(ggui.Reactive(func() ggui.Widget {
 		spaces := m.archivedSpaces()
 		if len(spaces) == 0 {
-			return widget.Box(widget.Center(muted(widget.Text(T("Nothing archived.")).Size(12.5)))).Pad(24, 12)
+			return widget.Box(widget.Center(muted(widget.Text(T("Nothing archived.")).Size(12.5)))).Pad(8, 12, 20, 12)
 		}
 		set, titles := m.spaces(), m.sessions.titles()
 		var rows []ggui.Widget
@@ -332,7 +332,7 @@ func (a *chatArchive) view() ggui.Widget {
 		}
 		return widget.Box(widget.Column(rows...).Gap(1).Stretch()).Pad(0, 8, 8, 8)
 	})).Controller(&a.scroll)
-	return widget.Column(hline(), head, widget.Expanded(list)).Stretch()
+	return widget.Column(hline(), head, widget.Shrinkable(list)).Stretch()
 }
 
 // chatRow is an archived chat. A click on it offers what can be done with it,
