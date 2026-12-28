@@ -225,6 +225,8 @@ func TestATeamIsOutlinedWhileADropWouldJoinIt(t *testing.T) {
 			r.p.Move(ggui.Pt(from.X, from.Y+(at.Y-from.Y)*float64(i)/8))
 			r.p.Frame()
 		}
+		r.p.Advance(2 * agentEaseTime)
+		r.p.Frame()
 		lead, line := "", -1.0
 		if card, _, ok := shown.outlined(); ok {
 			lead = shown.drag.aim.lead
@@ -234,6 +236,12 @@ func TestATeamIsOutlinedWhileADropWouldJoinIt(t *testing.T) {
 		}
 		if y, ok := shown.landsAt(); ok {
 			line = y
+		}
+		for _, d := range drags {
+			// Over a team the row held is beside the names, and else over its list.
+			if aside := d.aside.Value(ggui.FrameTime()); d.id != "" && (aside >= agentAside) != (lead != "" || line >= 0) {
+				t.Errorf("%s is held %v aside with %q outlined, a line at %v", id, aside, lead, line)
+			}
 		}
 		r.p.Type(ggui.Mods{}, ggui.KeyEscape)
 		r.p.Release(at)

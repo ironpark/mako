@@ -29,6 +29,7 @@ const (
 	agentEaseTime    = 200 * time.Millisecond
 	agentDragSlop    = 40.0  // how far past the list's ends a drag still counts as over it
 	agentTeamSlop    = 12.0  // agentDragSlop of a team's agents, short of the rows around it
+	agentAside       = 150.0 // the least a row dragged is aside for a team, past the names
 	agentScrollEdge  = 48.0  // how near the edge of what shows a drag scrolls the list
 	agentScrollSpeed = 900.0 // logical pixels per second, at the very edge
 )
@@ -332,7 +333,7 @@ type agentDrags map[string]*agentDrag
 
 func (d agentDrags) of(group string) *agentDrag {
 	if d[group] == nil {
-		d[group] = &agentDrag{above: agentDragSlop, below: agentDragSlop, shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
+		d[group] = &agentDrag{lists: d, above: agentDragSlop, below: agentDragSlop, shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
 	}
 	return d[group]
 }
@@ -359,6 +360,18 @@ type agentDrag struct {
 	settle bool                    // rows moved: ease them from where they were drawn
 	reveal string                  // the row the keyboard moved, to scroll into view, "" for none
 	aim    teamAim                 // where an agent dragged over the list would join a team or leave one
+	lists  agentDrags              // those of the whole sidebar, any of which the row can be over
+	aside  ggui.Motion             // how far the row dragged is off its list, not to hide where it would go
+}
+
+// aims reports whether the row dragged would change teams where it is.
+func (d agentDrags) aims() bool {
+	for _, drag := range d {
+		if drag.aim != (teamAim{}) {
+			return true
+		}
+	}
+	return false
 }
 
 // rowAt is the index of the row that one dropped foot above the list's end
@@ -408,6 +421,7 @@ type agentOrderList struct {
 	rects []ggui.Rect
 	env   ggui.Env
 	fill  color.Color
+	edge  color.Color
 }
 
 // agentOrderRows lists rows, those of the agents ids, calling move with
@@ -424,7 +438,7 @@ func agentOrderRows(m *model, st *agentDrag, ids []string, rows []ggui.Widget, d
 }
 
 func (l *agentOrderList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	l.env, l.fill = env, ggui.ResolveColor(skin.Sidebar, env)
+	l.env, l.fill, l.edge = env, ggui.ResolveColor(skin.Sidebar, env), ggui.ResolveColor(skin.BorderAccent, env)
 	l.rects = l.rects[:0]
 	size := ggui.Sz(c.MaxW, 0)
 	for i, row := range l.rows {
@@ -447,7 +461,12 @@ func (l *agentOrderList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	var lifted ggui.Rect
 	slot, span := from, 0.0
 	if from >= 0 {
-		lifted, slot = l.lifted(r, from)
+		aside := 0.0
+		if st.lists.aims() {
+			aside = max(r.Size.W/2, agentAside)
+		}
+		st.aside.MoveTo(aside, now, l.env.Motion(agentEaseTime))
+		lifted, slot = l.lifted(r, from, now)
 		st.to = pick(slot <= from, slot, slot+1)
 		span = l.rects[from].Size.H + agentRowGap
 	}
@@ -532,12 +551,17 @@ func (l *agentOrderList) motion(id string, now time.Time) *ggui.Motion {
 
 // lifted is where the row dragged, at from, is drawn, and how many of the
 // others it is below: in the list while over it, and off it under the
-// pointer, its own place kept. Only where it is drawn stops at the list's
+// pointer, its own place kept. Where a drop would change its team it is aside,
+// with the names and the place beside it in view (paintAim). Only where it is drawn stops at the list's
 // ends: held there, its middle would never pass that of a last row as tall.
-func (l *agentOrderList) lifted(r ggui.Rect, from int) (at ggui.Rect, slot int) {
+func (l *agentOrderList) lifted(r ggui.Rect, from int, now time.Time) (at ggui.Rect, slot int) {
 	st, size := l.st, l.rects[from].Size
 	if !st.over {
-		return ggui.Rct(st.at.Sub(st.grab), size), from
+		at := st.at.Sub(st.grab)
+		if x := st.aside.Value(now); x > 0 {
+			at.X = r.Origin.X + x
+		}
+		return ggui.Rct(at, size), from
 	}
 	y := st.at.Y - st.grab.Y
 	middle := y - r.Origin.Y + size.H/2
@@ -565,14 +589,26 @@ func (l *agentOrderList) paintLifted(dst *ggui.Canvas, r, lifted ggui.Rect, from
 			o.FillRoundRect(lifted, 8, l.fill)
 			o.Paint(l.rows[from], lifted)
 		}
-		if l.st.over {
+		solid := func(o *ggui.Canvas) {
 			o.Shadow(lifted, 8, ggui.ShadowStyle{Offset: ggui.Pt(0, 4), Blur: 12, Color: color.NRGBA{A: 72}})
 			draw(o.Inert())
+		}
+		switch {
+		case l.st.over:
+			solid(o)
+			return
+		case l.st.lists.aims(): // over what paintAim draws, two overlays deep
+			o.Overlay(func(o *ggui.Canvas) {
+				o.Overlay(func(o *ggui.Canvas) {
+					solid(o)
+					o.StrokeRoundRect(lifted, 8, 1, l.edge)
+				})
+			})
 			return
 		}
 		o.Inert().Layer(ggui.LayerOptions{Fade: 0.3, Bounds: lifted}, draw)
 	})
-	if clipped && l.st.over && dst.TakesInput() {
+	if clipped && (l.st.over || l.st.lists.aims()) && dst.TakesInput() {
 		l.scroll(dst, r, clip, now)
 	}
 }
@@ -667,6 +703,7 @@ func (w *agentOrderRow) DragMoved(at, grab ggui.Point) {
 	if st.id == "" {
 		// Picked up in the list, it is over it before the zone is painted.
 		st.id, st.grab, st.over, st.last = w.id, grab, true, ggui.FrameTime()
+		st.aside.MoveTo(0, st.last, 0)
 		w.list.m.layout.startSessionDrag()
 	}
 	st.at = at
