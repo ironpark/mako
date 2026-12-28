@@ -27,6 +27,9 @@ const (
 	deliveryBatch = 64 << 10
 	// deliveryPoll is how often an agent with mail is looked at.
 	deliveryPoll = 500 * time.Millisecond
+	// deliveryMove is how long a session stopped to move takes at most to be on
+	// its way.
+	deliveryMove = 15 * time.Second
 )
 
 // deliverAgentMessages delivers peer's mail to its agent: natively, where the
@@ -65,6 +68,9 @@ func (d *Daemon) deliverPending(peer *agentPeer) (again time.Duration, changed <
 	}
 	if _, offered := messages.offered(peer.id); offered {
 		return offerPoll, changed
+	}
+	if time.Now().Before(peer.delivery.held) {
+		return deliveryPoll, changed
 	}
 	batch := deliveryOf(inbox)
 	through := batch[len(batch)-1].ID

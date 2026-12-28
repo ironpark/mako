@@ -39,6 +39,11 @@ const Revision = RevisionAgentWork
 // agent's work and whether its session can be deleted.
 const RevisionAgentWork = 109
 
+// RevisionUnlogged adds SessionInfo.unlogged and turn, and Send.if_logged and
+// turn, to stop an agent only on the turn meant, and once its log has what it
+// was told.
+const RevisionUnlogged = 108
+
 // RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
 // MetaPrompts.read_error, and has a daemon fill in the branch and repo
 // built-ins a caller with no session leaves out.

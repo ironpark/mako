@@ -123,4 +123,53 @@ public interface SSHHostSpecOrBuilder extends
    */
   com.google.protobuf.ByteString
       getRemoteBinaryBytes();
+
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @return A list containing the extraArgs.
+   */
+  java.util.List<java.lang.String>
+      getExtraArgsList();
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @return The count of extraArgs.
+   */
+  int getExtraArgsCount();
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param index The index of the element to return.
+   * @return The extraArgs at the given index.
+   */
+  java.lang.String getExtraArgs(int index);
+  /**
+   * <pre>
+   * extra_args are flags for ssh, used as given (revision 102). As with
+   * -o ProxyCommand, they may run a command on the daemon's machine, which
+   * whoever reaches its own socket can do anyway.
+   * </pre>
+   *
+   * <code>repeated string extra_args = 11 [json_name = "extraArgs"];</code>
+   * @param index The index of the element to return.
+   * @return The extraArgs at the given index.
+   */
+  com.google.protobuf.ByteString
+      getExtraArgsBytes(int index);
 }

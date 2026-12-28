@@ -264,15 +264,15 @@ func TestCodexAbortConcurrentDeduplicatedAndDeliverSerialized(t *testing.T) {
 		switch method {
 		case "thread/resume":
 			reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": "th-conc"}}})
-		case "thread/queue/add":
-			var p appserver.ThreadQueueAddParams
+		case "turn/start": // a thread resumed may hold its queue
+			var p appserver.TurnStartParams
 			_ = json.Unmarshal(params, &p)
 			if len(p.Input) > 0 {
 				deliveredMu.Lock()
 				delivered2 = append(delivered2, p.Input[0].Text)
 				deliveredMu.Unlock()
 			}
-			reply(map[string]any{"id": id, "result": map[string]any{"queuedSubmission": map[string]any{"id": "q-conc"}}})
+			reply(map[string]any{"id": id, "result": map[string]any{"turn": map[string]any{"id": "turn-conc"}}})
 		}
 	})
 

@@ -278,7 +278,8 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			if b.epoch == epoch {
 				// Idle can release the abort waiter before turn/completed.
 				if aborting && wasActive {
-					b.pausedQueueThread = b.tid
+					b.interrupts++
+					b.holdQueueLocked()
 				}
 				b.settleTurnLocked()
 			}
@@ -328,7 +329,9 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		b.noteTurnStartedLocked(p.Turn.ID)
 		b.mu.Unlock()
 		m.maybeBindThread(s, b, epoch)
-		s.ReportStatus(protocol.AgentWorking, b.seqFor(n.EmittedAtMs))
+		seq := b.seqFor(n.EmittedAtMs)
+		s.ReportTold("", time.Unix(0, seq))
+		s.ReportStatus(protocol.AgentWorking, seq)
 		m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step})
 
 	case "item/started":
@@ -354,6 +357,8 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		idx := b.blockIndexLocked(p.Item.ID)
 		var pieces []bridgehost.LivePiece
 		switch p.Item.Type {
+		case "userMessage":
+			b.beganWithLocked(p.Item)
 		case "reasoning":
 			if !b.thinkingSeen[p.Item.ID] {
 				b.thinkingSeen[p.Item.ID] = true
@@ -772,7 +777,8 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 	// Some servers send turn/completed without the last item/completed.
 	completedBefore := b.nextBlock
 	if status == "interrupted" {
-		b.pausedQueueThread = b.tid
+		b.interrupts++
+		b.holdQueueLocked()
 	}
 	b.settleTurnLocked()
 	b.fgItems = map[string]bool{}
@@ -853,6 +859,7 @@ func (m *Manager) maybeSwitchThread(s *session.Session, b *Bridge, threadID, sta
 		switchUsage.FastMode = new(fastModeVal)
 	}
 	b.settleTurnLocked()
+	b.holdQueueLocked()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()

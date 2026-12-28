@@ -376,21 +376,10 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 		return
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.ThreadID() == "" {
-			go d.deliverCodexOrInitialPrompt(s, b, prompt)
-			return
-		}
-		st, err := d.deliverViaCodexBridgeStatus(d.ctx, id, prompt)
-		if st == DeliveryAccepted || st == DeliveryUncertain {
-			if st == DeliveryUncertain {
-				d.log.Warn("handoff prompt: codex delivery uncertain; settling to avoid replay", "session", id, "err", err)
-			}
-			return
-		}
-		go d.deliverCodexOrInitialPrompt(s, b, prompt)
+		d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
 		return
 	}
-	go d.deliverInitialPrompt(s, prompt)
+	d.prompting.during(s, func() { d.deliverInitialPrompt(s, prompt) })
 }
 
 func buildHandoffSummary(
@@ -1022,6 +1011,13 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 
+	cutOff := strings.TrimSpace(req.GetNote()) != ""
+	if moving && hasLive {
+		if err := d.checkLogged(ctx, live, cutOff); err != nil {
+			return nil, fmt.Errorf("move session: %w", err)
+		}
+		info = live.Info()
+	}
 	fromAgent := info.GetAgent()
 	fromProfile := info.GetProfile()
 	fromModel := d.sessionCurrentModel(info, live, hasLive, saved)
@@ -1062,6 +1058,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		allTurns, curSegTurns, _ = d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved, fromOMPLeaf, fromOMPLeafKnown)
 	}
 
+	if moving && hasLive && tasked(live) && (resuming && info.GetLastMessage() == nil || !resuming && len(allTurns) == 0) {
+		return nil, fmt.Errorf("move session: %w", errTaskUnfound)
+	}
+
 	budget := d.handoffBudgetTokens()
 	if req.GetBudgetTokens() > 0 {
 		budget = transcript.NormalizeHandoffBudget(int(req.GetBudgetTokens()))
@@ -1076,8 +1076,8 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switch {
 	case resuming:
 		slice.Prompt = strings.TrimSpace(req.GetNote())
-	case moving && !written && len(allTurns) == 0:
-		// Nothing was said yet, so there is nothing to tell.
+	case moving && !written && len(allTurns) == 0 && strings.TrimSpace(req.GetNote()) == "":
+		// Nothing was said yet, as far as mako knows, so there is nothing to tell.
 	default:
 		slice = transcript.BuildHandoff(transcript.HandoffRequest{
 			SessionID:    sessionID,
@@ -1137,6 +1137,12 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, err
 	}
 	defer releaseSlot()
+
+	if moving && hasLive { // which may have been told something meanwhile
+		if err := unlogged(live, cutOff); err != nil {
+			return nil, fmt.Errorf("move session: %w", err)
+		}
+	}
 
 	if hasLive {
 		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
@@ -1229,6 +1235,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
+	if moving && strings.TrimSpace(req.GetNote()) != "" {
+		d.log.Info("move session: with a note to carry on", "session", sessionID, "resuming", resuming)
+	}
 	d.deliverHandoffPrompt(nextSession, resolved, slice.Prompt)
 
 	summary, omittedCount := buildHandoffSummary(
@@ -1283,7 +1292,45 @@ func (d *Daemon) moveTarget(project, sessionID string, live *session.Session, in
 	if why := busyForPromotion(live, info, d.childAtWork(sessionID)); why != "" {
 		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: why}
 	}
+	if live != nil && d.prompting.has(live) {
+		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: "its first prompt is yet to be typed"}
+	}
 	return filepath.Clean(project), nil
+}
+
+// checkLogged reads the log of s's conversation, and is why s may not be
+// stopped now to go on from that elsewhere: see unlogged.
+func (d *Daemon) checkLogged(ctx context.Context, s *session.Session, cutOff bool) error {
+	d.findConversation(ctx, s)
+	return unlogged(s, cutOff)
+}
+
+// unlogged is an error if the agent of s was told something that its log
+// lacks: started again from that, it would know nothing of it. What it rested
+// without writing down is no reason, unless its turn was, or is to be, cut off
+// for the move: then that may be why.
+func unlogged(s *session.Session, cutOff bool) error {
+	lacks, lost := s.Unlogged()
+	switch {
+	case !lacks || lost && !cutOff:
+		return nil
+	case lost:
+		return errTaskUnfound
+	}
+	return &protocol.CodedError{Code: protocol.CodeBusy, Message: "the agent has yet to write down what it was told"}
+}
+
+// errTaskUnfound refuses a move that would start the agent with nothing of
+// what it was told.
+var errTaskUnfound = errors.New("the agent's conversation is not found, so it would lose what you told it")
+
+// tasked reports whether the agent of s was told something. Of one mako
+// follows no turns of, that is whether anything was typed to it.
+func tasked(s *session.Session) bool {
+	if s.Prompted() {
+		return true
+	}
+	return agentreg.Caps(s.Agent())&protocol.CapHooks == 0 && !s.LastInput().IsZero()
 }
 
 // resumesElsewhere reports whether the agent launch starts can go on with a
@@ -1426,19 +1473,15 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.
 	for {
 		if !triedBridge && d.codexBridge(s.ID()) == b && b.ThreadID() != "" {
 			triedBridge = true
-			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
+			if d.promptCodex(s, b, prompt) {
 				return
 			}
 		}
 		if d.initialPromptReady(s, time.Now()) {
-			if !triedBridge && d.codexBridge(s.ID()) == b {
-				if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
-					return
-				}
+			if !triedBridge && d.codexBridge(s.ID()) == b && d.promptCodex(s, b, prompt) {
+				return
 			}
-			if err := s.Send(prompt, []byte{'\r'}); err != nil {
-				d.log.Warn("handoff prompt: not typed", "session", s.ID(), "err", err)
-			}
+			d.typePrompt(s, prompt)
 			return
 		}
 		select {
@@ -1452,6 +1495,22 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.
 		case <-tick.C:
 		}
 	}
+}
+
+// promptCodex gives s's Codex prompt through b, and logs whether a turn began
+// with it. It reports false if Codex did not get it, so that it may be typed.
+func (d *Daemon) promptCodex(s *session.Session, b *codexbridge.Bridge, prompt string) bool {
+	began, st, err := b.DeliverPrompt(d.ctx, prompt)
+	switch {
+	case began:
+		d.log.Info("first prompt: given to codex, a turn began with it", "session", s.ID())
+	case st != DeliveryAccepted && st != DeliveryUncertain:
+		d.log.Warn("first prompt: codex did not take it", "session", s.ID(), "err", err)
+		return false
+	default:
+		d.log.Warn("first prompt: sent to codex, but no turn began with it", "session", s.ID(), "err", err)
+	}
+	return true
 }
 
 func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg transcriptSegment, sandboxMode string) ([]*protocol.ChatMessage, bool) {

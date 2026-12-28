@@ -338,9 +338,11 @@ type Bridge struct {
 	modelCatalog              []agent.ModelInfo
 	modelEntries              []appserver.ModelListEntry
 	lastSeq                   int64
-	activeTurn                string          // active liveHub step label
-	activeTurnID              string          // server-assigned turn ID when known
-	pausedQueueThread         string          // interrupted thread awaiting an explicit turn/start
+	activeTurn                string // active liveHub step label
+	activeTurnID              string // server-assigned turn ID when known
+	heldQueueThread           string // the thread that may hold its queue until a turn begins; see holdQueueLocked
+	interrupts                int    // how many turns were interrupted
+	begun                     map[string]*begunWait
 	turnActive                bool            // true while a turn is in flight
 	turnDone                  chan struct{}   // closed when active turn settles
 	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
@@ -461,6 +463,7 @@ func NewBridge(parent context.Context, sessionID string, client *appserver.AppSe
 		fgProcesses:    map[string]bool{},
 		bgStarted:      map[string]int64{},
 		sideWaiters:    map[string]*codexSideWaiter{},
+		begun:          map[string]*begunWait{},
 	}
 	if exited != nil {
 		b.watchProcessExit(exited, 1)
@@ -878,7 +881,7 @@ func (b *Bridge) resetTurnLocked(turnID string) {
 func (b *Bridge) noteTurnStartedLocked(turnID string) {
 	b.turnActive = true
 	if turnID != "" {
-		b.pausedQueueThread = ""
+		b.heldQueueThread = ""
 		b.activeTurnID = turnID
 		delete(b.completedTurns, turnID)
 	}
@@ -886,6 +889,12 @@ func (b *Bridge) noteTurnStartedLocked(turnID string) {
 		b.turnDone = make(chan struct{})
 	}
 }
+
+// holdQueueLocked takes the thread to hold its queue. Codex does so from an
+// interrupted turn until another begins, through a restart as well, and does not
+// say so: what is added meanwhile waits there. So the next message to a thread
+// interrupted, or resumed without a turn on, starts a turn itself.
+func (b *Bridge) holdQueueLocked() { b.heldQueueThread = b.tid }
 
 func (b *Bridge) settleTurnLocked() {
 	b.turnActive = false
@@ -1467,9 +1476,8 @@ func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bo
 	return nil
 }
 
-// DeliverMessage normally uses the FIFO queue. After an interrupt Codex
-// accepts new entries without draining them, so explicitly start the next
-// idle turn, just as we do when applying deferred settings.
+// DeliverMessage normally uses the FIFO queue. While the thread may hold that,
+// it starts the next idle turn, just as it does to apply deferred settings.
 func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 	_, err := b.DeliverMessageStatus(ctx, text)
 	return err
@@ -1479,8 +1487,10 @@ func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 // and SubmitQueue enqueue via thread/queue/add (or start an idle turn via
 // turn/start), while SubmitSteer steers an in-flight turn via turn/steer when
 // an active turn ID is known, falling back to DeliveryUnsupported if no turn ID
-// is known yet so the caller can steer via the PTY.
-func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, mode agent.SubmitMode) (bridgehost.DeliveryStatus, error) {
+// is known yet so the caller can steer via the PTY. tell is called as text is
+// about to be steered, which starts no turn that would say so, and what it
+// returns if that was not taken.
+func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, mode agent.SubmitMode, tell func() (unsent func())) (bridgehost.DeliveryStatus, error) {
 	if mode != agent.SubmitSteer {
 		return b.DeliverMessageStatus(ctx, text)
 	}
@@ -1514,6 +1524,7 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 	}
 
 	input := []appserver.UserInput{{Type: "text", Text: text}}
+	unsent := tell()
 	_, err = client.TurnSteer(tctx, appserver.TurnSteerParams{
 		ThreadID:       tid,
 		ExpectedTurnID: turnID,
@@ -1525,6 +1536,7 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 	if errors.Is(err, appserver.ErrResponseUncertain) {
 		return bridgehost.DeliveryUncertain, err
 	}
+	unsent()
 	if appserver.IsMethodNotFound(err) {
 		return bridgehost.DeliveryUnsupported, err
 	}
@@ -1532,6 +1544,13 @@ func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, 
 }
 
 func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgehost.DeliveryStatus, error) {
+	_, st, err := b.deliver(ctx, text, bridgehost.NewUUID())
+	return st, err
+}
+
+// deliver gives text, a message of the given ID, to the thread, and returns the
+// ID it has in the thread's queue, if that is where it went.
+func (b *Bridge) deliver(ctx context.Context, text, id string) (queued string, st bridgehost.DeliveryStatus, err error) {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1541,30 +1560,31 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	// Serialize behind any in-flight abort/restart so a stale interrupt cannot
 	// race past and abort the newly delivered turn.
 	if err := b.waitAbort(tctx); err != nil {
-		return bridgehost.DeliveryUnsentError, err
+		return "", bridgehost.DeliveryUnsentError, err
 	}
 
 	client := b.CurrentClient()
 	if client == nil {
-		return bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
+		return "", bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
 	}
 
 	tid, err := b.resolveThreadID(tctx, client)
 	if err != nil {
-		return bridgehost.DeliveryUnsentError, err
+		return "", bridgehost.DeliveryUnsentError, err
 	}
 
 	input := []appserver.UserInput{{Type: "text", Text: text}}
 
 	b.mu.Lock()
-	paused := b.pausedQueueThread == tid
+	paused := b.heldQueueThread == tid
 	startDirectly := !b.turnActive && (paused || b.hasPendingSettingsLocked())
 	var turnParams appserver.TurnStartParams
 	var sentModel, sentEffort, sentMode, sentTier string
 	if startDirectly {
 		turnParams = appserver.TurnStartParams{
-			ThreadID: tid,
-			Input:    input,
+			ThreadID:            tid,
+			ClientUserMessageID: id,
+			Input:               input,
 		}
 		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&turnParams)
 	}
@@ -1580,32 +1600,33 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return bridgehost.DeliveryAccepted, nil
+			return "", bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return bridgehost.DeliveryUncertain, startErr
+			return "", bridgehost.DeliveryUncertain, startErr
 		}
 		if !isCodexTurnBusyError(startErr) && (paused || !appserver.IsInvalidRequest(startErr)) {
-			return bridgehost.DeliveryUnsentError, startErr
+			return "", bridgehost.DeliveryUnsentError, startErr
 		}
 		// Busy or -32600: fall back to thread/queue/add keeping pending overrides dirty.
 	}
 
-	_, err = client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
+	added, err := client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
 		ThreadID:            tid,
-		ClientUserMessageID: bridgehost.NewUUID(),
+		ClientUserMessageID: id,
 		Input:               input,
 	})
 	if err == nil || errors.Is(err, appserver.ErrResponseDecode) {
-		return bridgehost.DeliveryAccepted, nil
+		return added.QueuedSubmission.ID, bridgehost.DeliveryAccepted, nil
 	}
 	if errors.Is(err, appserver.ErrResponseUncertain) {
-		return bridgehost.DeliveryUncertain, err
+		return "", bridgehost.DeliveryUncertain, err
 	}
 	if appserver.IsInvalidRequest(err) && !startDirectly {
 		params := appserver.TurnStartParams{
-			ThreadID: tid,
-			Input:    input,
+			ThreadID:            tid,
+			ClientUserMessageID: id,
+			Input:               input,
 		}
 		b.mu.Lock()
 		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&params)
@@ -1619,12 +1640,12 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return bridgehost.DeliveryAccepted, nil
+			return "", bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return bridgehost.DeliveryUncertain, startErr
+			return "", bridgehost.DeliveryUncertain, startErr
 		}
-		return bridgehost.DeliveryUnsentError, startErr
+		return "", bridgehost.DeliveryUnsentError, startErr
 	}
-	return bridgehost.DeliveryUnsentError, err
+	return "", bridgehost.DeliveryUnsentError, err
 }
