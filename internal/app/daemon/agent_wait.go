@@ -51,6 +51,18 @@ type waited struct {
 	changed func() <-chan struct{}       // nil for one never announced
 }
 
+// infoWhile is the info of s for as long as allowed lets the agent of session
+// from, in scope, have it: a watch of one in its team ends as that leaves.
+func (d *Daemon) infoWhile(s *session.Session, allowed func(scope, from string, info *protocol.SessionInfo) bool, scope, from string) func() *protocol.SessionInfo {
+	return func() *protocol.SessionInfo {
+		info := s.Info()
+		if !allowed(scope, from, info) {
+			return nil
+		}
+		return info
+	}
+}
+
 func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAgentResult, error) {
 	caller, err := d.projectCaller(peer)
 	if err != nil {
@@ -77,9 +89,13 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 	scope := d.projectScope(callerInfo)
 	var target waited
 	var localTarget *session.Session
-	if s, ok := d.sessions.get(in.SessionID); ok && d.inProject(scope, s.Info()) {
+	allowed := d.reachable
+	if !byTurn {
+		allowed = d.readable
+	}
+	if s, ok := d.sessions.get(in.SessionID); ok && allowed(scope, peer.id, s.Info()) {
 		localTarget = s
-		target = waited{info: s.Info, changed: s.Changed}
+		target = waited{info: d.infoWhile(s, allowed, scope, peer.id), changed: s.Changed}
 	} else if d.remoteAgent(scope, in.SessionID) != nil {
 		if !byTurn {
 			return watchAgentResult{}, errors.New("until=output watches agents of this node; watch for another's turn instead")
@@ -119,7 +135,7 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 	if !ok {
 		return watchAgentResult{}, fmt.Errorf("too many active watches (limit %d)", maxWatchesPerSession)
 	}
-	releaseWait := d.projectAgents.waitOn(in.SessionID)
+	releaseWait := d.projectAgents.waitOn(peer.id, in.SessionID)
 	watchCtx, cancel := context.WithCancel(peer.ctx)
 	var printed <-chan struct{}
 	if !byTurn && localTarget != nil {
@@ -189,6 +205,9 @@ func (d *Daemon) runAgentWatch(ctx context.Context, target waited, byTurn bool, 
 		}
 		select {
 		case <-printed:
+			if target.info() == nil {
+				return "gone"
+			}
 			return "output"
 		case <-changed:
 		case <-recheck.C:
@@ -231,28 +250,33 @@ func watchOutput(ctx context.Context, s *session.Session, text string) <-chan st
 	return found
 }
 
-// waitOn counts an agent watched until release, which keeps the duplicate note
-// of its waiting from its parent, who hears of it from the watch or CLI wait.
-func (p *projectAgents) waitOn(id string) (release func()) {
+// agentWait is an agent watched, and the one that watches it.
+type agentWait struct{ watcher, id string }
+
+// waitOn counts agent id watched by watcher until release, which keeps the
+// duplicate note of its waiting from a parent that hears of it from its own
+// watch or CLI wait.
+func (p *projectAgents) waitOn(watcher, id string) (release func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.waits == nil {
-		p.waits = map[string]int{}
+		p.waits = map[agentWait]int{}
 	}
-	p.waits[id]++
+	w := agentWait{watcher, id}
+	p.waits[w]++
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.waits[id]--; p.waits[id] <= 0 {
-			delete(p.waits, id)
+		if p.waits[w]--; p.waits[w] <= 0 {
+			delete(p.waits, w)
 		}
 	}
 }
 
-func (p *projectAgents) waitedOn(id string) bool {
+func (p *projectAgents) waitedOn(watcher, id string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.waits[id] > 0
+	return p.waits[agentWait{watcher, id}] > 0
 }
 
 // noteWaitingAfter is how long a spawned agent waits on the user before
@@ -287,13 +311,13 @@ func (d *Daemon) noteChild(info *protocol.SessionInfo, parentID string, w *child
 		return
 	}
 	w.noted = true
-	if !d.projectAgents.waitedOn(info.GetId()) {
+	if !d.projectAgents.waitedOn(parentID, info.GetId()) {
 		d.noteParent(info, parentID, "It waits on the user: an approval or a question in its terminal, which a message cannot answer.")
 	}
 }
 
 // noteExit tells the parent of the agent info that it exited, unless it
-// was stopped, the parent watches it, or it reported to the parent since
+// was stopped or left the team, the parent watches it, or it reported to the parent since
 // its last turn began, at turnBegan.
 func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan time.Time) {
 	if d.ctx.Err() != nil {
@@ -302,8 +326,7 @@ func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan
 	if d.isSwitchClosing(info) {
 		return
 	}
-	kept := d.storeSessions().HasRecord(info.GetId())
-	if !kept || d.projectAgents.waitedOn(info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
+	if !d.leadsHere(parentID, info.GetId()) || d.projectAgents.waitedOn(parentID, info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
 		return
 	}
 	text := "It exited without reporting."
@@ -317,7 +340,7 @@ func (d *Daemon) noteRemoteExit(info *protocol.SessionInfo, parentID string, tur
 	if d.ctx.Err() != nil {
 		return
 	}
-	if d.projectAgents.wasRemoteStopped(info.GetId()) || d.projectAgents.waitedOn(info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
+	if d.projectAgents.wasRemoteStopped(info.GetId()) || d.projectAgents.waitedOn(parentID, info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
 		return
 	}
 	text := "It exited without reporting."

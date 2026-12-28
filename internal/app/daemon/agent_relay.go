@@ -51,6 +51,9 @@ const (
 	relayStopTimeout  = 10 * time.Second
 )
 
+// errNotLed is what an agent is told of one it may not stop.
+var errNotLed = errors.New("only agents you spawned, or that the user put in your team, can be stopped")
+
 // errNotInProject is what an agent is told of a recipient it cannot reach.
 var errNotInProject = errors.New("recipient is not a messaging session in this project")
 
@@ -111,14 +114,14 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 			return agentMessage{}, errNotInProject
 		}
 		info := sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)
-		if !d.inProject(scope, info) || !d.canReceiveAgentMessage(info) {
+		if !d.reachable(scope, from, info) || !d.canReceiveAgentMessage(info) {
 			return agentMessage{}, errNotInProject
 		}
 		if _, err := d.resumeSessionWithLease(ctx, lease); err != nil {
 			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
 		}
 	}
-	if _, err := d.projectTarget(scope, to); err != nil {
+	if _, err := d.projectTarget(scope, from, to); err != nil {
 		return agentMessage{}, err
 	}
 	return d.projectAgents.messages.send(from, to, text, scope)
@@ -586,20 +589,20 @@ func (d *Daemon) handleRelayStopAgent(ctx context.Context, stream *transport.Str
 func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited, error) {
 	scope := req.GetScope()
 	if !shared(scope) {
-		return nil, errors.New("only agents you spawned can be stopped")
+		return nil, errNotLed
 	}
 	parentID := strings.TrimSpace(req.GetParentSessionId())
 	parentNodeID := strings.TrimSpace(req.GetParentNodeId())
 	if parentID == "" || parentNodeID == "" || parentNodeID == d.config().NodeID {
-		return nil, errors.New("only agents you spawned can be stopped")
+		return nil, errNotLed
 	}
 	saved, exists := d.storeSessions().Get(req.GetSessionId())
 	info, _ := d.storeSessions().Info(req.GetSessionId(), nil)
 	owned := exists && saved.Def.ParentID == parentID && saved.Def.ParentNodeID == parentNodeID && d.projectScope(info) == scope
 	if !owned {
-		return nil, errors.New("only agents you spawned can be stopped")
+		return nil, errNotLed
 	}
-	if err := d.closeSession(req.GetSessionId()); err != nil {
+	if err := d.closeSessionOf(req.GetSessionId(), parentID, parentNodeID); err != nil {
 		return nil, err
 	}
 	d.pokeStatus()
@@ -611,23 +614,23 @@ func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionI
 	if err != nil {
 		return stopAgentResult{}, err
 	}
-	scope := d.projectScope(caller.Info())
-	saved, exists := d.storeSessions().Get(sessionID)
-	// Scoping reads the folders, off the lock.
-	if exists {
-		info, _ := d.storeSessions().Info(sessionID, nil)
-		owned := saved.Def.ParentID == peer.id && saved.Def.ParentNodeID == "" && d.projectScope(info) == scope
-		if !owned {
-			return stopAgentResult{}, errors.New("only agents you spawned can be stopped")
+	if saved, exists := d.storeSessions().Get(sessionID); exists {
+		if saved.Def.ParentID != peer.id || saved.Def.ParentNodeID != "" {
+			return stopAgentResult{}, errNotLed
 		}
-		err := d.closeSession(sessionID)
+		stop := func() error { return d.closeSessionOf(sessionID, peer.id, "") }
+		if saved.Def.Joined {
+			stop = func() error { return d.stopTeamChat(sessionID, peer.id) }
+		}
+		err := stop()
 		return stopAgentResult{Stopped: err == nil}, err
 	}
 	// Check if sessionID is a remote child spawned by this session.
+	scope := d.projectScope(caller.Info())
 	remote := d.remoteAgent(scope, sessionID)
 	selfNodeID := d.config().NodeID
 	if remote == nil || remote.GetParentSessionId() != peer.id || (remote.GetParentNodeId() != "" && remote.GetParentNodeId() != selfNodeID) {
-		return stopAgentResult{}, errors.New("only agents you spawned can be stopped")
+		return stopAgentResult{}, errNotLed
 	}
 	err = d.stopRemoteChild(ctx, peer.id, remote, scope)
 	return stopAgentResult{Stopped: err == nil}, err

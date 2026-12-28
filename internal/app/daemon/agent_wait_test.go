@@ -122,7 +122,7 @@ func TestTheParentHearsOfAChildStuckOrGone(t *testing.T) {
 	child.SetStatus(protocol.AgentWaiting)
 	var w childWatch
 	d.noteChild(child.Info(), parent.ID(), &w, now)
-	release := d.projectAgents.waitOn(child.ID())
+	release := d.projectAgents.waitOn(parent.ID(), child.ID())
 	d.noteChild(child.Info(), parent.ID(), &w, now.Add(noteWaitingAfter))
 	release()
 	if len(notes()) != 0 {

@@ -266,6 +266,7 @@ public  final class Envelope extends
     GIT_SNAPSHOT_RESULT(303),
     FORGE_BRANCH_STATUS(304),
     FORGE_BRANCH_STATUS_RESULT(305),
+    SET_SESSION_PARENT(306),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -521,6 +522,7 @@ public  final class Envelope extends
         case 303: return GIT_SNAPSHOT_RESULT;
         case 304: return FORGE_BRANCH_STATUS;
         case 305: return FORGE_BRANCH_STATUS_RESULT;
+        case 306: return SET_SESSION_PARENT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -13654,6 +13656,76 @@ public  final class Envelope extends
     }
   }
 
+  public static final int SET_SESSION_PARENT_FIELD_NUMBER = 306;
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSetSessionParent() {
+    return bodyCase_ == 306;
+  }
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SetSessionParent getSetSessionParent() {
+    if (bodyCase_ == 306) {
+       return (dev.ironpark.mako.v2.SetSessionParent) body_;
+    }
+    return dev.ironpark.mako.v2.SetSessionParent.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   */
+  private void setSetSessionParent(dev.ironpark.mako.v2.SetSessionParent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 306;
+  }
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   */
+  private void mergeSetSessionParent(dev.ironpark.mako.v2.SetSessionParent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 306 &&
+        body_ != dev.ironpark.mako.v2.SetSessionParent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SetSessionParent.newBuilder((dev.ironpark.mako.v2.SetSessionParent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 306;
+  }
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   */
+  private void clearSetSessionParent() {
+    if (bodyCase_ == 306) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -26603,6 +26675,78 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSetSessionParent() {
+      return instance.hasSetSessionParent();
+    }
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SetSessionParent getSetSessionParent() {
+      return instance.getSetSessionParent();
+    }
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    public Builder setSetSessionParent(dev.ironpark.mako.v2.SetSessionParent value) {
+      copyOnWrite();
+      instance.setSetSessionParent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    public Builder setSetSessionParent(
+        dev.ironpark.mako.v2.SetSessionParent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSetSessionParent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    public Builder mergeSetSessionParent(dev.ironpark.mako.v2.SetSessionParent value) {
+      copyOnWrite();
+      instance.mergeSetSessionParent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Which agent leads a session's, set by the user (revision 110).
+     * </pre>
+     *
+     * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+     */
+    public Builder clearSetSessionParent() {
+      copyOnWrite();
+      instance.clearSetSessionParent();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -26863,9 +27007,10 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.GitSnapshotResult.class,
             dev.ironpark.mako.v2.ForgeBranchStatus.class,
             dev.ironpark.mako.v2.ForgeBranchStatusResult.class,
+            dev.ironpark.mako.v2.SetSessionParent.class,
           };
           java.lang.String info =
-              "\u0000\u00f2\u0001\u0000\u0001\u0131\u00f2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00f3\u0001\u0000\u0001\u0132\u00f3\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -26898,7 +27043,8 @@ public  final class Envelope extends
               "\u0119<\u0000\u011a<\u0000\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f" +
               "<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000\u0124<\u0000\u0125<\u0000" +
               "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
-              "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000";
+              "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000\u0132<\u0000" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

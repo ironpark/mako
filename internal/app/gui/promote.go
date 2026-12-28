@@ -95,12 +95,18 @@ func (m *model) canPromoteToWorktree(id string) (ok bool, reason string) {
 // agent/profile is configured to run in a workspace sandbox. The daemon also
 // enforces this authoritatively regardless of config edits.
 func (m *model) sessionConfiguredSandboxed(s *protocol.SessionInfo) bool {
+	return m.sessionConfiguredSandbox(s) != ""
+}
+
+// sessionConfiguredSandbox is the sandbox mode the local config gives s's
+// agent/profile, "" for none.
+func (m *model) sessionConfiguredSandbox(s *protocol.SessionInfo) string {
 	if s == nil || m.cfg == nil || !m.onThisMachine(s.GetNodeId()) {
-		return false
+		return ""
 	}
 	ag, ok := m.cfg.Agents[s.GetAgent()]
 	if !ok {
-		return false
+		return ""
 	}
 	sb := strings.TrimSpace(ag.Sandbox)
 	if prof := s.GetProfile(); prof != "" {
@@ -113,7 +119,10 @@ func (m *model) sessionConfiguredSandboxed(s *protocol.SessionInfo) bool {
 			}
 		}
 	}
-	return sb != "" && sb != agentspec.SandboxOff
+	if sb == agentspec.SandboxOff {
+		return ""
+	}
+	return sb
 }
 
 // otherLiveSessionInMain reports whether another live running session on the

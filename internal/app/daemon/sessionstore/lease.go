@@ -61,13 +61,18 @@ func (l *Lease) Kind() LeaseKind {
 	return l.kind
 }
 
-// Release releases the per-session Lease, waking any waiters. Safe to call multiple times.
+// Release releases the per-session Lease, waking any waiters. Safe to call
+// multiple times. It waits for a Commit under way, which may have checked the
+// Lease already and would publish by it once another holds the session. So it
+// is not to be called within a Commit.
 func (l *Lease) Release() {
 	if l == nil || l.store == nil {
 		return
 	}
 	l.once.Do(func() {
 		s := l.store
+		s.commitMu.Lock()
+		defer s.commitMu.Unlock()
 		s.mu.Lock()
 		if s.leases[l.id] == l.slot {
 			delete(s.leases, l.id)

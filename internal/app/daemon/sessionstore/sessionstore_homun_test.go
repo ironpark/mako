@@ -2727,6 +2727,9 @@ func TestSessionStoreCrashRecoveryHomun(t *testing.T) {
 			if !got {
 				return fmt.Errorf("SetCheckpoint(%s) rejected valid seq %d", a.SessionID, a.Seq)
 			}
+			if rec.HasCheckpoint && rec.CPCommit == a.Commit && rec.CPSeq == a.Seq && !m.DirtyJournal {
+				return nil // on disk as it is, so nothing is written
+			}
 			rec.HasCheckpoint = true
 			rec.CPCommit = a.Commit
 			rec.CPSeq = a.Seq

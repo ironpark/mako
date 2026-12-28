@@ -553,7 +553,7 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 			}
 		}
 		for _, id := range childIDs {
-			if s, ok := d.sessions.get(id); ok && s.Info().GetState() == protocol.StateRunning && d.inProject(scope, s.Info()) {
+			if s, ok := d.sessions.get(id); ok && s.Info().GetState() == protocol.StateRunning && d.reachable(scope, peer.id, s.Info()) {
 				watchIDs = append(watchIDs, id)
 			}
 		}
@@ -585,15 +585,15 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 			return agentCLIResponse{Error: "an agent cannot wait on itself"}
 		}
 		var wt *waited
-		if s, ok := d.sessions.get(wid); ok && d.inProject(scope, s.Info()) {
-			wt = &waited{info: s.Info, changed: s.Changed}
+		if s, ok := d.sessions.get(wid); ok && d.reachable(scope, peer.id, s.Info()) {
+			wt = &waited{info: d.infoWhile(s, d.reachable, scope, peer.id), changed: s.Changed}
 		} else if d.remoteAgent(scope, wid) != nil {
 			idCopy := wid
 			wt = &waited{info: func() *protocol.SessionInfo { return d.remoteAgent(scope, idCopy) }}
 		} else {
 			return agentCLIResponse{Error: errNotInProject.Error()}
 		}
-		release := d.projectAgents.waitOn(wid)
+		release := d.projectAgents.waitOn(peer.id, wid)
 		defer release()
 		targets = append(targets, &watchedTarget{
 			id:           wid,

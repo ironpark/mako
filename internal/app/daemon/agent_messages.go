@@ -973,6 +973,9 @@ func (d *Daemon) readAgentMessages(ctx context.Context, peer *agentPeer, in read
 		callerProject := cleanPath(callerInfo.GetProject())
 		checked := make(map[string]bool)
 		allow := func(rec agentMessageRecord) bool {
+			if from, to := rec.Message.From, rec.Message.To; d.leadsHere(from, to) || d.leadsHere(to, from) {
+				return true // whatever the project of either is
+			}
 			if rec.Project == "" || rec.Project == callerScope || (callerProject != "" && cleanPath(rec.Project) == callerProject) {
 				return true
 			}

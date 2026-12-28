@@ -166,9 +166,9 @@ func (m *model) hasChildren(s *protocol.SessionInfo) bool {
 
 // startedBy reports whether s started o, on its node or another (including
 // direct-SSH children spawned from the local daemon with an implicit parent
-// node).
+// node), and leads it still. One the user put in its team it did not start.
 func (m *model) startedBy(o, s *protocol.SessionInfo) bool {
-	if o.GetParentSessionId() == "" || o.GetParentSessionId() != s.GetId() {
+	if o.GetParentSessionId() == "" || o.GetParentSessionId() != s.GetId() || o.GetJoined() {
 		return false
 	}
 	parentNode := o.GetParentNodeId()

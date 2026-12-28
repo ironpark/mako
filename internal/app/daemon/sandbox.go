@@ -1038,8 +1038,8 @@ func sandboxTier(mode string) int {
 // message to (message) or a read of session to outside its sandbox tier: an
 // agent in a wider tier (unsandboxed, or workspace-ssh from workspace) does
 // what it is told there, and its conversation and terminal hold what the
-// sandbox keeps from the session. A session may message its parent, which
-// started it to report back, and reach any sandboxed session of the same or
+// sandbox keeps from the session. A session may message the one that started it
+// to report back, not one whose team the user put it in, and reach any sandboxed session of the same or
 // narrower tier; a session of another node is outside it.
 func (d *Daemon) sandboxReach(from, to string, message bool) error {
 	srcMode, srcKnown := d.storeSessions().Sandbox(from)
@@ -1050,13 +1050,13 @@ func (d *Daemon) sandboxReach(from, to string, message bool) error {
 		return nil
 	}
 	if message && to != "" {
-		parentID := ""
+		starter := ""
 		if rec, ok := d.storeSessions().Get(from); ok {
-			parentID = rec.Def.ParentID
+			starter = rec.Def.Starter()
 		} else if rp, ok := d.storeSessions().RunPersist(from); ok {
-			parentID = rp.Launch.ParentID
+			starter = rp.Launch.Starter()
 		}
-		if to == parentID {
+		if to == starter {
 			return nil
 		}
 	}

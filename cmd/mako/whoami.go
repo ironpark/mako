@@ -352,6 +352,15 @@ func enrichWhoamiSession(dst *whoamiSession, info *protocol.SessionInfo) {
 	dst.NodeID = cmp.Or(info.GetNodeId(), dst.NodeID)
 	dst.Agent = info.GetAgent()
 	dst.Profile = cmp.Or(info.GetProfile(), dst.Profile)
+	// The user may have changed its team since the session's environment was set.
+	dst.ParentSessionID, dst.ParentNodeID = info.GetParentSessionId(), info.GetParentNodeId()
+	switch dst.Mode {
+	case "", "main", "subagent":
+		dst.Mode = "main"
+		if dst.ParentSessionID != "" {
+			dst.Mode = "subagent"
+		}
+	}
 	dst.Name = info.GetName()
 	dst.Title = info.GetTitle()
 	dst.State = info.GetState()

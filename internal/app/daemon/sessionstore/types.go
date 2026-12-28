@@ -94,8 +94,9 @@ func (r *Record) Clone() *Record {
 	return &cp
 }
 
-// Definition holds the session's immutable lineage, frozen launch request,
-// protocol mode, and monotonic sandbox mode.
+// Definition holds the session's lead, frozen launch request, protocol mode,
+// and monotonic sandbox mode. The lead is the user's to change (Tx.SetParent):
+// once the session has a Record, no start or switch of it does.
 type Definition struct {
 	Request         *protocol.OpenSession `json:"request,omitempty"`
 	NodeID          string                `json:"node_id,omitempty"`
@@ -106,6 +107,8 @@ type Definition struct {
 	Sandbox         string                `json:"sandbox,omitempty"`
 	ParentID        string                `json:"parent_id,omitempty"`
 	ParentNodeID    string                `json:"parent_node_id,omitempty"`
+	Joined          bool                  `json:"joined,omitempty"`     // the user put it in ParentID's team, which did not start it
+	StartedBy       string                `json:"started_by,omitempty"` // who started it, once the user took it out of their team
 	PluginID        string                `json:"plugin_id,omitempty"`
 	PluginInstallID uint64                `json:"plugin_install_id,omitempty"`
 	PinnedRepo      *string               `json:"pinned_repo,omitempty"`
@@ -123,6 +126,8 @@ type definitionJSON struct {
 	Sandbox         string          `json:"sandbox,omitempty"`
 	ParentID        string          `json:"parent_id,omitempty"`
 	ParentNodeID    string          `json:"parent_node_id,omitempty"`
+	Joined          bool            `json:"joined,omitempty"`
+	StartedBy       string          `json:"started_by,omitempty"`
 	PluginID        string          `json:"plugin_id,omitempty"`
 	PluginInstallID uint64          `json:"plugin_install_id,omitempty"`
 	PinnedRepo      *string         `json:"pinned_repo,omitempty"`
@@ -153,6 +158,8 @@ func (d Definition) MarshalJSON() ([]byte, error) {
 		Sandbox:         d.Sandbox,
 		ParentID:        d.ParentID,
 		ParentNodeID:    d.ParentNodeID,
+		Joined:          d.Joined,
+		StartedBy:       d.StartedBy,
 		PluginID:        d.PluginID,
 		PluginInstallID: d.PluginInstallID,
 		PinnedRepo:      d.PinnedRepo,
@@ -184,6 +191,8 @@ func (d *Definition) UnmarshalJSON(data []byte) error {
 		Sandbox:         raw.Sandbox,
 		ParentID:        raw.ParentID,
 		ParentNodeID:    raw.ParentNodeID,
+		Joined:          raw.Joined,
+		StartedBy:       raw.StartedBy,
 		PluginID:        raw.PluginID,
 		PluginInstallID: raw.PluginInstallID,
 		PinnedRepo:      cloneStringPtr(raw.PinnedRepo),
@@ -191,6 +200,37 @@ func (d *Definition) UnmarshalJSON(data []byte) error {
 		ExternalRemote:  raw.ExternalRemote,
 	}
 	return nil
+}
+
+// Starter is who started the session, whoever leads it now: a session or a
+// plugin, "" for the user.
+func (d Definition) Starter() string {
+	if d.Joined || d.StartedBy != "" {
+		return d.StartedBy
+	}
+	return d.ParentID
+}
+
+// LedBy puts the session under the lead parent of its node, "" for none. Who
+// started it stays known.
+func (d *Definition) LedBy(parent string) {
+	starter := d.Starter()
+	d.ParentID, d.ParentNodeID = parent, ""
+	d.Joined = parent != "" && parent != starter
+	d.StartedBy = ""
+	if parent != starter {
+		d.StartedBy = starter
+	}
+}
+
+// Lead writes in info who leads the session.
+func (d Definition) Lead(info *protocol.SessionInfo) {
+	info.ParentSessionId, info.ParentNodeId, info.Joined = d.ParentID, d.ParentNodeID, d.Joined
+}
+
+// keepLead takes the lead prev has.
+func (d *Definition) keepLead(prev Definition) {
+	d.ParentID, d.ParentNodeID, d.Joined, d.StartedBy = prev.ParentID, prev.ParentNodeID, prev.Joined, prev.StartedBy
 }
 
 func (d Definition) Clone() Definition {

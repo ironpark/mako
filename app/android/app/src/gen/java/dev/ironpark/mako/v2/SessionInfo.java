@@ -2045,9 +2045,10 @@ public  final class SessionInfo extends
   private java.lang.String parentSessionId_;
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -2059,9 +2060,10 @@ public  final class SessionInfo extends
   }
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -2074,9 +2076,10 @@ public  final class SessionInfo extends
   }
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -2090,9 +2093,10 @@ public  final class SessionInfo extends
   }
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -2103,9 +2107,10 @@ public  final class SessionInfo extends
   }
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -3069,6 +3074,50 @@ public  final class SessionInfo extends
   private void clearAgentWork() {
     agentWork_ = null;
     bitField0_ = (bitField0_ & ~0x00008000);
+  }
+
+  public static final int JOINED_FIELD_NUMBER = 54;
+  private boolean joined_;
+  /**
+   * <pre>
+   * joined says that the user put the session in the team of
+   * parent_session_id, which did not spawn it: it is not deleted with its
+   * lead, as one spawned is (revision 110).
+   * </pre>
+   *
+   * <code>bool joined = 54 [json_name = "joined"];</code>
+   * @return The joined.
+   */
+  @java.lang.Override
+  public boolean getJoined() {
+    return joined_;
+  }
+  /**
+   * <pre>
+   * joined says that the user put the session in the team of
+   * parent_session_id, which did not spawn it: it is not deleted with its
+   * lead, as one spawned is (revision 110).
+   * </pre>
+   *
+   * <code>bool joined = 54 [json_name = "joined"];</code>
+   * @param value The joined to set.
+   */
+  private void setJoined(boolean value) {
+    
+    joined_ = value;
+  }
+  /**
+   * <pre>
+   * joined says that the user put the session in the team of
+   * parent_session_id, which did not spawn it: it is not deleted with its
+   * lead, as one spawned is (revision 110).
+   * </pre>
+   *
+   * <code>bool joined = 54 [json_name = "joined"];</code>
+   */
+  private void clearJoined() {
+
+    joined_ = false;
   }
 
   public static final int UNLOGGED_FIELD_NUMBER = 55;
@@ -5340,9 +5389,10 @@ public  final class SessionInfo extends
 
     /**
      * <pre>
-     * parent_session_id is the session whose agent spawned this one through
-     * Mako's spawn_agent, on the same node; "" for one the user started. A
-     * front-end shows a spawned session with the one that spawned it.
+     * parent_session_id is the session whose agent leads this one: the one
+     * that spawned it through Mako's spawn_agent, or whose team the user put
+     * it in (SetSessionParent), on the same node; "" for one with no lead. A
+     * front-end shows a session with the one that leads it.
      * </pre>
      *
      * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -5354,9 +5404,10 @@ public  final class SessionInfo extends
     }
     /**
      * <pre>
-     * parent_session_id is the session whose agent spawned this one through
-     * Mako's spawn_agent, on the same node; "" for one the user started. A
-     * front-end shows a spawned session with the one that spawned it.
+     * parent_session_id is the session whose agent leads this one: the one
+     * that spawned it through Mako's spawn_agent, or whose team the user put
+     * it in (SetSessionParent), on the same node; "" for one with no lead. A
+     * front-end shows a session with the one that leads it.
      * </pre>
      *
      * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -5369,9 +5420,10 @@ public  final class SessionInfo extends
     }
     /**
      * <pre>
-     * parent_session_id is the session whose agent spawned this one through
-     * Mako's spawn_agent, on the same node; "" for one the user started. A
-     * front-end shows a spawned session with the one that spawned it.
+     * parent_session_id is the session whose agent leads this one: the one
+     * that spawned it through Mako's spawn_agent, or whose team the user put
+     * it in (SetSessionParent), on the same node; "" for one with no lead. A
+     * front-end shows a session with the one that leads it.
      * </pre>
      *
      * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -5386,9 +5438,10 @@ public  final class SessionInfo extends
     }
     /**
      * <pre>
-     * parent_session_id is the session whose agent spawned this one through
-     * Mako's spawn_agent, on the same node; "" for one the user started. A
-     * front-end shows a spawned session with the one that spawned it.
+     * parent_session_id is the session whose agent leads this one: the one
+     * that spawned it through Mako's spawn_agent, or whose team the user put
+     * it in (SetSessionParent), on the same node; "" for one with no lead. A
+     * front-end shows a session with the one that leads it.
      * </pre>
      *
      * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -5401,9 +5454,10 @@ public  final class SessionInfo extends
     }
     /**
      * <pre>
-     * parent_session_id is the session whose agent spawned this one through
-     * Mako's spawn_agent, on the same node; "" for one the user started. A
-     * front-end shows a spawned session with the one that spawned it.
+     * parent_session_id is the session whose agent leads this one: the one
+     * that spawned it through Mako's spawn_agent, or whose team the user put
+     * it in (SetSessionParent), on the same node; "" for one with no lead. A
+     * front-end shows a session with the one that leads it.
      * </pre>
      *
      * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -6430,6 +6484,52 @@ public  final class SessionInfo extends
 
     /**
      * <pre>
+     * joined says that the user put the session in the team of
+     * parent_session_id, which did not spawn it: it is not deleted with its
+     * lead, as one spawned is (revision 110).
+     * </pre>
+     *
+     * <code>bool joined = 54 [json_name = "joined"];</code>
+     * @return The joined.
+     */
+    @java.lang.Override
+    public boolean getJoined() {
+      return instance.getJoined();
+    }
+    /**
+     * <pre>
+     * joined says that the user put the session in the team of
+     * parent_session_id, which did not spawn it: it is not deleted with its
+     * lead, as one spawned is (revision 110).
+     * </pre>
+     *
+     * <code>bool joined = 54 [json_name = "joined"];</code>
+     * @param value The joined to set.
+     * @return This builder for chaining.
+     */
+    public Builder setJoined(boolean value) {
+      copyOnWrite();
+      instance.setJoined(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * joined says that the user put the session in the team of
+     * parent_session_id, which did not spawn it: it is not deleted with its
+     * lead, as one spawned is (revision 110).
+     * </pre>
+     *
+     * <code>bool joined = 54 [json_name = "joined"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearJoined() {
+      copyOnWrite();
+      instance.clearJoined();
+      return this;
+    }
+
+    /**
+     * <pre>
      * unlogged says that the agent was told something its log does not have
      * yet, and which it would lose, stopped now (revision 108).
      * </pre>
@@ -6588,18 +6688,19 @@ public  final class SessionInfo extends
             "ompQueueRevision_",
             "jobProgress_",
             "agentWork_",
+            "joined_",
             "unlogged_",
             "turn_",
           };
           java.lang.String info =
-              "\u00007\u0000\u0001\u000187\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u00008\u0000\u0001\u000188\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
               "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r0\u0007" +
-              "1\u02082\u000b3\u00034\u1009\u000e5\u1009\u000f7\u00078\u0003";
+              "1\u02082\u000b3\u00034\u1009\u000e5\u1009\u000f6\u00077\u00078\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

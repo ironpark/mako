@@ -1266,6 +1266,7 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 		keyCaptureOverlayFor(m, owner),
 		// What is asked in this window, as killing its session, opens here.
 		renameDialogFor(m, owner),
+		teamPicker(m, owner),
 		goalDialogFor(m, owner),
 		switchAgentDialogIn(m, owner),
 		branchDialogIn(m, owner),
@@ -1860,6 +1861,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),
 		renameDialogFor(m, sw.spaceID),
+		teamPicker(m, sw.spaceID),
 		goalDialogFor(m, sw.spaceID),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),

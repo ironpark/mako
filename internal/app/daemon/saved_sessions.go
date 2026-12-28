@@ -361,14 +361,12 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	}
 	for _, info := range out {
 		if rec := byID[info.GetId()]; rec != nil {
-			info.ParentSessionId = rec.Def.ParentID
-			info.ParentNodeId = rec.Def.ParentNodeID
+			rec.Def.Lead(info)
 			m := rec.Meta
 			workAfter(&m, unkept[rec.ID])
 			info.AgentWork = agentWork(m)
 		} else if rp, ok := d.storeSessions().RunPersist(info.GetId()); ok {
-			info.ParentSessionId = rp.Launch.ParentID
-			info.ParentNodeId = rp.Launch.ParentNodeID
+			rp.Launch.Lead(info)
 		}
 	}
 	sortByStart(out)
@@ -852,10 +850,7 @@ func (d *Daemon) wireLiveSession(s *session.Session, rec *sessionstore.Record) c
 		go d.deliverAgentMessages(peer)
 	}
 	d.trackConversation(s)
-	if rec != nil && rec.Def.ParentID != "" && rec.Def.ParentNodeID == "" {
-		d.reportProjectAgent(s, rec.Def.ParentID)
-		go d.followProjectAgent(s, rec.Def.ParentID)
-	}
+	d.leads.follow(d, s)
 	return d.registerSessionCleanup(s)
 }
 
@@ -1170,9 +1165,14 @@ func (d *Daemon) closeChildrenOnExit(s *session.Session) {
 var errUnknownSession = errors.New("unknown session")
 
 func (d *Daemon) closeChildSession(id string) error {
-	err := d.closeSession(id)
+	return ignoreUnknown(d.closeSession(id))
+}
+
+// ignoreUnknown is err, or nil where a concurrent close or a failed launch
+// removed the session.
+func ignoreUnknown(err error) error {
 	if errors.Is(err, errUnknownSession) {
-		return nil // a concurrent close or a failed launch removed the child
+		return nil
 	}
 	return err
 }
@@ -1180,7 +1180,8 @@ func (d *Daemon) closeChildSession(id string) error {
 func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) error {
 	var errs []error
 	for _, child := range d.storeSessions().LocalChildren(id) {
-		if err := d.closeChildSession(child); err != nil {
+		err := ignoreUnknown(d.closeSessionOf(child, id, ""))
+		if err != nil && !errors.Is(err, errNotLed) { // the user took it out of the team meanwhile
 			errs = append(errs, fmt.Errorf("close subagent %s: %w", child, err))
 		}
 	}
@@ -1204,6 +1205,23 @@ func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id
 func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
 
 func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
+	return d.closeSessionIf(id, reopenable, nil)
+}
+
+// closeSessionOf is closeSession for the lead of session id, parent of
+// node, "" for this one. It is errNotLed once the session has left its team.
+func (d *Daemon) closeSessionOf(id, parent, node string) error {
+	return d.closeSessionIf(id, false, func(def sessionstore.Definition) error {
+		if def.ParentID != parent || def.ParentNodeID != node {
+			return errNotLed
+		}
+		return nil
+	})
+}
+
+// closeSessionIf closes session id unless allow, asked as the close begins,
+// refuses it.
+func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionstore.Definition) error) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1265,6 +1283,15 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 
 	if ok || hasRun {
 		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			if allow != nil {
+				def := rp.Launch
+				if rec, ok := tx.Record(id); ok {
+					def = rec.Def
+				}
+				if err := allow(def); err != nil {
+					return err
+				}
+			}
 			return tx.MarkClosing(lease)
 		}); err != nil {
 			return err
@@ -1302,7 +1329,9 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 	if reopenable {
 		closed, reopenable = d.closedCopy(id, s)
 	}
+	var led []string
 	deleted := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		led = tx.LedBy(id)
 		return tx.DeleteSession(lease)
 	})
 	if err := deleted; err != nil {
@@ -1318,6 +1347,7 @@ func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
 		d.sessions.remove(id)
 	}
 	if deleted == nil {
+		d.leadDeleted(id, led)
 		d.unarchiveDeleted(id) // once it is listed no more, or it would show again
 	}
 
@@ -1400,9 +1430,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 			}
 		}
 	}
-	configured := d.agents()
-	rec, kept := d.storeSessions().Get(id)
-	if !live || !kept {
+	if !live || !d.storeSessions().HasRecord(id) {
 		return nil, fmt.Errorf("session %q is not running", id)
 	}
 	info := s.Info()
@@ -1410,32 +1438,88 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 		return nil, fmt.Errorf("session %q is not resting: %s", id, why)
 	}
 
-	if title, autoTitle := info.GetTitle(), info.GetAutoTitle(); title != "" || autoTitle != "" {
-		d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
-			changed := false
-			if title != "" && m.Title != title {
-				m.Title = title
-				changed = true
-			}
-			if autoTitle != "" && m.AutoTitle != autoTitle {
-				m.AutoTitle = autoTitle
-				changed = true
-			}
-			return changed
-		})
-	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.MarkStopping(lease, true)
 	}); err != nil {
 		return nil, err
 	}
+	stopped, err := d.endStopping(lease, s)
+	if err != nil {
+		return nil, err
+	}
+	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
+	return stopped, nil
+}
+
+// stopTeamChat stops session id, which the user put in the team of session
+// parent, for that lead. The chat is the user's: it leaves the team and stays,
+// stopped, with those it leads, to go on when next attached. It is errNotLed
+// once it has left the team.
+func (d *Daemon) stopTeamChat(id, parent string) error {
+	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseSleep)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		if rec, ok := tx.Record(id); !ok || rec.Def.ParentID != parent || rec.Def.ParentNodeID != "" {
+			return errNotLed
+		}
+		if _, _, err := tx.SetParent(id, ""); err != nil {
+			return err
+		}
+		return tx.MarkStopping(lease, true)
+	}); err != nil {
+		return err
+	}
+	d.leadChanged(id) // before it ends, which its lead asked for
+	s, _ := d.sessions.get(id)
+	if _, err := d.endStopping(lease, s); err != nil {
+		return err
+	}
+	d.log.Info("chat stopped by its lead", "id", id, "lead", parent)
+	return nil
+}
+
+// endStopping ends the program of the session of lease, marked as stopping,
+// and keeps its record. s is its instance, nil for none.
+func (d *Daemon) endStopping(lease *sessionstore.Lease, s *session.Session) (*protocol.SessionInfo, error) {
+	id := lease.SessionID()
+	if s != nil {
+		info := s.Info()
+		if title, autoTitle := info.GetTitle(), info.GetAutoTitle(); title != "" || autoTitle != "" {
+			d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+				changed := false
+				if title != "" && m.Title != title {
+					m.Title = title
+					changed = true
+				}
+				if autoTitle != "" && m.AutoTitle != autoTitle {
+					m.AutoTitle = autoTitle
+					changed = true
+				}
+				return changed
+			})
+		}
+	}
+	run, hasRun := d.storeSessions().Run(id)
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}
 	d.sessions.remove(id)
 
-	_ = s.Close()
-	d.waitSessionCleanup(s)
+	if s != nil {
+		_ = s.Close()
+		d.waitSessionCleanup(s)
+	}
+	if hasRun && (s == nil || s.TransportLost()) {
+		if rp := run.Persist(); rp.Exec.RunID != "" || rp.Exec.CodexRunID != "" {
+			if err := d.closeUnattachedCores(id, rp); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.EndRun(id, nil, lease, sessionstore.EndRunOpts{ClearRestore: true})
 	}); err != nil {
@@ -1444,12 +1528,12 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.endSessionSecrets(id)
 	d.live.forget(id)
 
-	if updated, ok := d.storeSessions().Get(id); ok {
-		rec = updated
+	rec, ok := d.storeSessions().Get(id)
+	if !ok {
+		return nil, fmt.Errorf("%w %q", errUnknownSession, id)
 	}
-	stoppedInfo := d.synthesizeStoppedInfo(rec, configured)
+	stoppedInfo := d.synthesizeStoppedInfo(rec, d.agents())
 	d.publishPluginSession(plugin.TopicSessionSlept, func() *protocol.SessionInfo { return proto.CloneOf(stoppedInfo) })
-	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
 	return proto.CloneOf(stoppedInfo), nil
 }
 
@@ -1565,7 +1649,8 @@ func restless(s *session.Session, info *protocol.SessionInfo, child, canResume b
 	return ""
 }
 
-// childAtWork reports whether a session that session id started runs and is at work.
+// childAtWork reports whether an agent in the team of session id runs and is
+// at work.
 func (d *Daemon) childAtWork(id string) bool {
 	for _, rec := range d.storeSessions().AllRecords() {
 		if rec.Def.ParentID != id {

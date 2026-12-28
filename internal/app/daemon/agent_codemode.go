@@ -282,9 +282,9 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 		makeAgentTool("agents", "stop", "stop_agent",
-			"Terminate and remove an agent session spawned directly by you.",
+			"Terminate and remove an agent session spawned directly by you, or stop one the user put in your team.",
 			toolSpecOpts{
-				desc: "Terminate and remove an agent session spawned directly by you, on this node or another node of this project. Other project sessions cannot be stopped with this tool.",
+				desc: "Terminate and remove an agent session spawned directly by you, on this node or another node of this project. One the user put in your team is stopped and leaves the team, but stays the user's, as do the agents it started. Other project sessions cannot be stopped with this tool.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in stopAgentArgs) (stopAgentResult, error) {
 				return d.stopProjectAgent(ctx, peer, in.SessionID)

@@ -140,7 +140,7 @@ func TestAgentDraggedToProjectGroupMoves(t *testing.T) {
 				t.Fatal("reordering moved it to a project")
 			}
 
-			to := sidebarRowAt(t, p, "cat")
+			to := sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -20)) // on its middle it would join cat
 			if target == "heading" {
 				row, ok := p.FindRole(ggui.RoleButton, "cat")
 				if !ok {
@@ -530,7 +530,7 @@ func TestMoveDroppedOnItsOwnGroupStays(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat"))
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -20)))
 	if mv := m.moveOf(bee.GetId()); mv == nil || mv.dir != "/w/dest" {
 		t.Fatalf("bee waits for %+v", mv)
 	}
@@ -540,6 +540,8 @@ func TestMoveDroppedOnItsOwnGroupStays(t *testing.T) {
 		to := sidebarRowAt(t, p, "ant")
 		if onHeading { // ant is alone in it while bee waits
 			to.Y -= 30
+		} else {
+			to.Y += 20
 		}
 		dragRow(t, p, sidebarRowAt(t, p, "bee"), to)
 		if mv := m.moveOf(bee.GetId()); mv != nil || len(asked) != 0 {

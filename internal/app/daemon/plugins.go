@@ -663,11 +663,9 @@ func (d *Daemon) enrichSessionForPlacement(info *protocol.SessionInfo) *protocol
 	cp := proto.Clone(info).(*protocol.SessionInfo)
 	if id := cp.GetId(); id != "" {
 		if rec, ok := d.storeSessions().Get(id); ok && rec != nil {
-			cp.ParentSessionId = rec.Def.ParentID
-			cp.ParentNodeId = rec.Def.ParentNodeID
+			rec.Def.Lead(cp)
 		} else if rp, ok := d.storeSessions().RunPersist(id); ok {
-			cp.ParentSessionId = rp.Launch.ParentID
-			cp.ParentNodeId = rp.Launch.ParentNodeID
+			rp.Launch.Lead(cp)
 		}
 	}
 	d.withHead(cp)

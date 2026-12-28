@@ -371,6 +371,7 @@ func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) *ui.Cont
 		if g, ok := m.leavesProject(id); ok {
 			items = append(items, ui.MenuItem(T("Take out of project"), func(ggui.UI) { m.moveSession(id, g) }))
 		}
+		items = append(items, memberItems(m, id)...)
 		if ok, _ := m.canPromoteToWorktree(id); ok {
 			items = append(items, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktree(id) }))
 		}

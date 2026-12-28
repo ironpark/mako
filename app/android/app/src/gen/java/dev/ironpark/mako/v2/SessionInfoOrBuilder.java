@@ -546,9 +546,10 @@ public interface SessionInfoOrBuilder extends
 
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -557,9 +558,10 @@ public interface SessionInfoOrBuilder extends
   java.lang.String getParentSessionId();
   /**
    * <pre>
-   * parent_session_id is the session whose agent spawned this one through
-   * Mako's spawn_agent, on the same node; "" for one the user started. A
-   * front-end shows a spawned session with the one that spawned it.
+   * parent_session_id is the session whose agent leads this one: the one
+   * that spawned it through Mako's spawn_agent, or whose team the user put
+   * it in (SetSessionParent), on the same node; "" for one with no lead. A
+   * front-end shows a session with the one that leads it.
    * </pre>
    *
    * <code>string parent_session_id = 37 [json_name = "parentSessionId"];</code>
@@ -845,6 +847,18 @@ public interface SessionInfoOrBuilder extends
    * @return The agentWork.
    */
   dev.ironpark.mako.v2.AgentWork getAgentWork();
+
+  /**
+   * <pre>
+   * joined says that the user put the session in the team of
+   * parent_session_id, which did not spawn it: it is not deleted with its
+   * lead, as one spawned is (revision 110).
+   * </pre>
+   *
+   * <code>bool joined = 54 [json_name = "joined"];</code>
+   * @return The joined.
+   */
+  boolean getJoined();
 
   /**
    * <pre>

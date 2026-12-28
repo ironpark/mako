@@ -244,6 +244,7 @@ type folderMove struct {
 	turnStop
 
 	cancelled bool        // taken back while the daemon was at it
+	undone    string      // the title of the notice once it has moved, for one whose team was undone meanwhile; "" for the usual
 	next      *folderMove // where the user has it go after that
 	moved     time.Time   // when the daemon last moved the session, zero for never
 }
@@ -524,7 +525,11 @@ func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult)
 	if mv.cancelled {
 		detail = T("It was already on its way.")
 	}
-	m.toastIn(mv.window, ui.Toast(movedTitle(mv.name, mv.none), detail))
+	title := movedTitle(mv.name, mv.none)
+	if mv.cancelled && mv.undone != "" {
+		title, detail = mv.undone, staysNote(mv)
+	}
+	m.toastIn(mv.window, ui.Toast(title, detail))
 }
 
 // movedTitle says that a session moved to the project called name, or, with
@@ -787,16 +792,17 @@ func (m *model) leftRunning(s *protocol.SessionInfo) string {
 	case slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
 		return o.GetParentSessionId() == s.GetId() && onTurn(o)
 	}):
-		return T("An agent it started is still working.")
+		return T("An agent in its team is still working.")
 	}
 	return ""
 }
 
 // agentGroupDrop moves an agent, or a new session, dropped anywhere on w, the
 // group of project g in the agents list, to g. The group's own agents only
-// reorder, but one with a move to take back stays by it. rows are the group's
-// rows, and place puts a new session dropped foot above the group's end among them.
-func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, place func(id string, foot float64)) ggui.Widget {
+// reorder, but one with a move to take back stays by it. One of a team's card
+// in another group leaves it, as drops has it. rows are the group's rows, and
+// place puts a new session dropped foot above the group's end among them.
+func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, drops *teamDrops, place func(id string, foot float64)) ggui.Widget {
 	over := ggui.State(false)
 	return widget.DropZone(surface.Widget(&dropOutline{child: w, over: over}), func(d widget.Dropped[tabDrag]) {
 		signal.Set(over, false)
@@ -805,6 +811,10 @@ func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, plac
 			if m.moveLaunch(d.Value.ID, g) {
 				place(d.Value.ID, d.Size.H-d.Pos.Y)
 			}
+			return
+		}
+		if !drops.here(d.Value.ID) && drops.leaves(d.Value.ID) {
+			drops.leave(d.Value.ID, "", "")
 			return
 		}
 		m.moveSession(d.Value.ID, g)

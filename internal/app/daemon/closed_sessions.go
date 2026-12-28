@@ -133,11 +133,13 @@ func (d *Daemon) reopenSession(ctx context.Context, id string) (*session.Session
 // stopped.
 func (d *Daemon) seedClosed(lease *sessionstore.Lease, closed closedSession) error {
 	rec := closed.rec.Clone()
-	// A subagent whose parent was closed with it comes back on its own.
-	if def := &rec.Def; def.ParentID != "" && def.ParentNodeID == "" && !d.storeSessions().HasRecord(def.ParentID) {
-		def.ParentID = ""
-	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		// A subagent whose parent was closed with it comes back on its own.
+		if def := &rec.Def; def.ParentID != "" && def.ParentNodeID == "" {
+			if _, ok := tx.Record(def.ParentID); !ok || tx.Closing(def.ParentID) {
+				def.LedBy("")
+			}
+		}
 		_, err := tx.SeedRecord(lease, *rec)
 		return err
 	}); err != nil {

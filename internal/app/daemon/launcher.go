@@ -348,7 +348,9 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		priorParentID = prior.Def.ParentID
 		priorParentNodeID = prior.Def.ParentNodeID
 	}
-	if parentID := cmp.Or(priorParentID, st.parent); parentID != "" {
+	// The user put a joined one in its lead's team: the lead's sandbox is no
+	// floor for it, as it is for one the lead starts.
+	if parentID := cmp.Or(priorParentID, st.parent); parentID != "" && (!existed || !prior.Def.Joined) {
 		pluginParent := (st.owner != "" || existed) && strings.HasPrefix(parentID, plugin.ParentOf(""))
 		localParent := !pluginParent && st.parentNode == "" && (!existed || priorParentNodeID == "")
 		if localParent {
@@ -1401,10 +1403,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 				go d.deliverAgentMessages(peer)
 			}
 			d.trackConversation(s)
-			if st.parent != "" && st.parentNode == "" {
-				d.reportProjectAgent(s, st.parent)
-				go d.followProjectAgent(s, st.parent)
-			}
+			d.leads.follow(d, s)
 			d.log.Info("acp session started", "id", id, "agent", req.GetAgent(), "protocol", bridge.ProtoVersion(), "project", req.GetProject())
 		},
 	}, nil

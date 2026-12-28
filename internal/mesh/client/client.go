@@ -733,6 +733,12 @@ func (c *Client) OMPAction(ctx context.Context, req *protocol.OMPAction) (*proto
 	return request[*protocol.OMPActionResult](ctx, c, protocol.TypeOMPAction, req)
 }
 
+// SetSessionParent puts a session's agent in the team of another on its
+// node, or with no parent takes it out of the one it is in (revision 110).
+func (c *Client) SetSessionParent(ctx context.Context, req *protocol.SetSessionParent) (*protocol.SessionInfo, error) {
+	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSetSessionParent, req)
+}
+
 // SwitchSessionAgent switches an existing session in place to a different
 // agent, profile, or model, handing off a budgeted context slice from its
 // prior conversation while leaving pointers for on-demand MCP turn lookup.

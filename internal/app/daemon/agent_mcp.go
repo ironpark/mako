@@ -55,7 +55,7 @@ type projectAgents struct {
 	tokenRun       string // run dir holding agent-tokens/ for per-session token files
 	peers          map[string]*agentPeer
 	messages       agentMessages
-	waits          map[string]int          // the agents watched with watch_agent / mako-msg wait, how many times each
+	waits          map[agentWait]int       // the agents watched with watch_agent / mako-msg wait, how many times each
 	watchSeq       uint64                  // monotonic watch_agent ID counter
 	watches        map[string]int          // active watch_agent count per caller session
 	cliWaiters     map[string]int          // active `mako-msg wait` / mod long-poll waiters per session (suppress PTY fallback)
@@ -585,14 +585,14 @@ func (d *Daemon) projectCaller(peer *agentPeer) (*session.Session, error) {
 }
 
 // projectTarget is the session of this daemon's whose agent id is, when it
-// takes messages and is in scope.
-func (d *Daemon) projectTarget(scope, id string) (*session.Session, error) {
+// takes messages and the agent of session from, in scope, reaches it.
+func (d *Daemon) projectTarget(scope, from, id string) (*session.Session, error) {
 	target := d.projectAgents.peer(id)
 	if target == nil {
 		return nil, errNotInProject
 	}
 	s, err := d.projectCaller(target)
-	if err != nil || d.projectScope(s.Info()) != scope {
+	if err != nil || !d.reachable(scope, from, s.Info()) {
 		return nil, errNotInProject
 	}
 	return s, nil

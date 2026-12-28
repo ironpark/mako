@@ -102,6 +102,7 @@ func TestReattachFinishesADeletionOfAnArchivedSession(t *testing.T) {
 		ID:  "s",
 		Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
 	}, sessionstore.PhaseClosing, sessionstore.ExecState{})
+	seedTestRecord(t, d, sessionstore.Record{ID: "led", Def: sessionstore.Definition{Agent: "claude", ParentID: "s", Joined: true}})
 	asked := &protocol.HLC{Logical: 1}
 	if _, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{"s": {AddedAt: asked}}}); err != nil {
 		t.Fatal(err)
@@ -117,6 +118,9 @@ func TestReattachFinishesADeletionOfAnArchivedSession(t *testing.T) {
 	}
 	if d.archivedAs("s") != nil {
 		t.Error("it is still archived")
+	}
+	if notes := notesTo(d, "led"); len(notes) != 1 || mustTestRecord(t, d, "led").Def.ParentID != "" {
+		t.Errorf("the agent it led was told %+v", notes)
 	}
 }
 

@@ -1040,8 +1040,7 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 		}
 		info := s.Info()
 		if saved, ok := d.savedRecord(s.ID()); ok {
-			info.ParentSessionId = saved.Def.ParentID
-			info.ParentNodeId = saved.Def.ParentNodeID
+			saved.Def.Lead(info)
 		}
 		return d.withHead(info), nil
 	})

@@ -3082,5 +3082,24 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.ForgeBranchStatusResult getForgeBranchStatusResult();
 
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   * @return Whether the setSessionParent field is set.
+   */
+  boolean hasSetSessionParent();
+  /**
+   * <pre>
+   * Which agent leads a session's, set by the user (revision 110).
+   * </pre>
+   *
+   * <code>.mako.v2.SetSessionParent set_session_parent = 306 [json_name = "setSessionParent"];</code>
+   * @return The setSessionParent.
+   */
+  dev.ironpark.mako.v2.SetSessionParent getSetSessionParent();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

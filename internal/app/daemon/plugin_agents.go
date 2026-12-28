@@ -209,7 +209,7 @@ func isPluginOwned(saved *sessionstore.Record, pluginID string, installID uint64
 	if saved == nil {
 		return false
 	}
-	parent, parentInstall, _ := plugin.ParseParentInstall(saved.Def.ParentID)
+	parent, parentInstall, _ := plugin.ParseParentInstall(saved.Def.Starter())
 	owner := cmp.Or(saved.Def.PluginID, parent)
 	generation := saved.Def.PluginInstallID
 	if generation == 0 && parent == owner {

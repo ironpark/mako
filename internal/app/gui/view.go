@@ -69,6 +69,7 @@ func window(m *model) ggui.Widget {
 		settingsDialog(m),
 		folderPickerDialog(m),
 		renameDialog(m),
+		teamPicker(m, ""),
 		switchAgentDialog(m),
 		promoteWorktreeDialog(m),
 		goalDialog(m),

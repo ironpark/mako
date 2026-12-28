@@ -1042,7 +1042,7 @@ func (h *sessionHost) infoNeedsChat(s *session.Session) bool {
 func (h *sessionHost) refreshInfo(s *session.Session) (chat bool) {
 	info := s.Info()
 	if entry, ok := h.d.savedRecord(h.id); ok {
-		info.ParentSessionId, info.ParentNodeId = entry.Def.ParentID, entry.Def.ParentNodeID
+		entry.Def.Lead(info)
 	}
 	h.d.withHead(info)
 	// The last output moves with every byte: it is sent with the rest,
