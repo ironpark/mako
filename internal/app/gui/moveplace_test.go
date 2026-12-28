@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,19 @@ func spaceRows(m *model, i int) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// tabPlaces are the projects the tabs ids pick in each of spaces.
+func tabPlaces(m *model, spaces []int, ids ...string) string {
+	var out strings.Builder
+	for _, id := range ids {
+		for _, i := range spaces {
+			if k, ok := m.tabScope(id, i); ok {
+				fmt.Fprintf(&out, "%s in %d: %q\n", id, i, k)
+			}
+		}
+	}
+	return out.String()
 }
 
 // Only the session that moves changes places: those it spawned, and those
@@ -57,7 +71,8 @@ func TestMoveLeavesThoseItSpawned(t *testing.T) {
 					}
 					return out
 				}
-				was := places()
+				teamTabs := func() string { return tabPlaces(m, []int{1, 2, 3}, "now", "fold", "auto2", "lost", "deep", "helper") }
+				was, tabs := places(), teamTabs()
 				check := func(when string, at int, row string) {
 					t.Helper()
 					want := was
@@ -68,6 +83,12 @@ func TestMoveLeavesThoseItSpawned(t *testing.T) {
 					slices.Sort(want[at-1])
 					if got := places(); fmt.Sprint(got) != fmt.Sprint(want) {
 						t.Errorf("%s:\n got %q\nwant %q", when, got, want)
+					}
+					if got := teamTabs(); got != tabs {
+						t.Errorf("%s: the tabs of those it spawned are at\n%s\nwant\n%s", when, got, tabs)
+					}
+					if _, ok := m.tabScope("auto", at); !ok {
+						t.Errorf("%s: its tab is not in the space it goes to", when)
 					}
 				}
 				drop := func(key, dir string) {
@@ -137,4 +158,46 @@ func TestMoveLeavesOneItSpawnedWhereItWasPutMeanwhile(t *testing.T) {
 	if fmt.Sprint(before) != was {
 		t.Errorf("the spaces before were changed to %v, from %s", before, was)
 	}
+}
+
+// A lead kept in one space leaves its agents, two levels deep in another, there
+// with their tabs, though that is not the space of their project.
+func TestMoveLeavesAgentsDeepInAnotherSpace(t *testing.T) {
+	from, dest := dirKey("local", "/w/from"), dirKey("local", "/w/dest")
+	lead, sub, deep := idleIn("lead", "/w/from"), idleIn("sub", "/w/from"), idleIn("deep", "/w/from")
+	lead.Status = protocol.AgentWorking
+	sub.ParentSessionId, sub.ParentNodeId = "lead", "local"
+	deep.ParentSessionId, deep.ParentNodeId = "sub", "local"
+	m, p, _, answers := moveRig(t, lead, sub, deep, idleIn("cat", "/w/dest"))
+	key := func(id string) string { return shared.SessionKey("local", id) }
+	signal.Set(m.Spaces, spaceList{NoAll: true, Spaces: []space{
+		{ID: "home", Projects: []string{from}}, {ID: "dest", Projects: []string{dest}},
+		{ID: "lead", Sessions: []string{key("lead")}}, {ID: "team", Sessions: []string{key("sub")}},
+	}})
+	m.setSpace(2)
+	// Not space 3, which shows their project for the lead alone.
+	places := []int{1, 2, 4}
+	tabs := tabPlaces(m, places, "sub", "deep")
+	check := func(when, dir string) {
+		t.Helper()
+		want := []string{"deep /w/from", "sub /w/from"}
+		if got := spaceRows(m, 4); !slices.Equal(got, want) {
+			t.Errorf("%s: the team's space lists %q, want %q", when, got, want)
+		}
+		if got := tabPlaces(m, places, "sub", "deep"); got != tabs {
+			t.Errorf("%s: their tabs are at\n%s\nwant\n%s", when, got, tabs)
+		}
+		if got := spaceRows(m, 2); !slices.Equal(got, []string{"cat /w/dest", "lead " + dir}) {
+			t.Errorf("%s: the target's space lists %q", when, got)
+		}
+	}
+	m.moveSession("lead", sessionGroup{Key: dest, NodeID: "local", Project: "/w/dest"})
+	check("waiting", "/w/dest")
+	m.editSession("lead", func(s *protocol.SessionInfo) { s.Status = protocol.AgentIdle })
+	now := time.Now().Add(time.Hour)
+	m.checkMoves(now)
+	m.checkMoves(now.Add(moveSettle))
+	answers <- nil
+	probeUntil(t, p, "the move", func() bool { s, _ := m.session("lead"); return s.GetProject() == "/w/dest" })
+	check("moved", "/w/dest")
 }
