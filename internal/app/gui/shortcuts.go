@@ -1324,6 +1324,8 @@ func (m *model) shortcutAction(id string) func() {
 		return m.openSearch
 	case "search_chats":
 		return m.openChatSearch
+	case "archive_chat":
+		return func() { m.toggleArchived(m.layout.peekActiveTab()) }
 	case "find_in_session":
 		return m.openFind
 	case "find_next":

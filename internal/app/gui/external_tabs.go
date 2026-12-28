@@ -58,7 +58,8 @@ func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, w whereabouts)
 }
 
 // adoptExternalSessions adds newly discovered externally-created top-level
-// running/starting sessions to their project's layout without stealing focus.
+// running/starting sessions that are not archived to their project's layout
+// without stealing focus.
 // Call after takeWorkspace so tabs synced from other GUI windows are already
 // present in m.allTabs(). UI goroutine.
 func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map[string]bool) {
@@ -91,7 +92,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 	where := sync.OnceValue(func() whereabouts { return m.whereaboutsOf(sessions) })
 	for _, s := range sessions {
 		id := s.GetId()
-		if id == "" || openTabs[id] {
+		if id == "" || openTabs[id] || m.archived(id) {
 			continue
 		}
 		if s.GetParentSessionId() != "" {

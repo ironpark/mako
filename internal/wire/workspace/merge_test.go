@@ -123,9 +123,11 @@ func randomDelta(r *rand.Rand) *protocol.WorkspaceState {
 			}
 			d.Looks[pick(r, sections)] = l
 		case 10:
-			element(&d.PinnedProjects, pick(r, sections)+"\x00"+pick(r, []string{"", "r0"}), randomElement(r))
+			set := pick(r, []*map[string]*protocol.ElementMeta{&d.PinnedProjects, &d.ArchivedProjects})
+			element(set, pick(r, sections)+"\x00"+pick(r, []string{"", "r0"}), randomElement(r))
 		case 11:
-			element(&d.PinnedSessions, pick(r, sessionIDs), randomElement(r))
+			set := pick(r, []*map[string]*protocol.ElementMeta{&d.PinnedSessions, &d.ArchivedSessions})
+			element(set, pick(r, sessionIDs), randomElement(r))
 		case 12:
 			if d.Layouts == nil {
 				d.Layouts = map[string]*protocol.LayoutEntry{}
@@ -297,7 +299,9 @@ func TestMergeQuarantine(t *testing.T) {
 			"t": {AddedAt: near, Rank: "V", RankClock: future},
 			"u": {AddedAt: future},
 		},
-		Layouts: map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: future}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"p\x00": {AddedAt: near}, "q\x00": {AddedAt: future}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{"t": {AddedAt: near}, "u": {AddedAt: future}},
+		Layouts:          map[string]*protocol.LayoutEntry{"all|": {Doc: []byte("x"), Clock: future}},
 	}
 	clock := crdt.NewClock("me", true)
 	dst := &protocol.WorkspaceState{}
@@ -305,8 +309,10 @@ func TestMergeQuarantine(t *testing.T) {
 		t.Fatal("nothing merged")
 	}
 	want := &protocol.WorkspaceState{
-		Spaces:         map[string]*protocol.SpaceEntry{"s": {Id: "s", CreatedAt: near}},
-		PinnedSessions: map[string]*protocol.ElementMeta{"t": {AddedAt: near}},
+		Spaces:           map[string]*protocol.SpaceEntry{"s": {Id: "s", CreatedAt: near}},
+		PinnedSessions:   map[string]*protocol.ElementMeta{"t": {AddedAt: near}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"p\x00": {AddedAt: near}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{"t": {AddedAt: near}},
 	}
 	if !proto.Equal(dst, want) {
 		t.Fatalf("merged %v\nwant %v", dst, want)

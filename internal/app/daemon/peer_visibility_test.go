@@ -556,6 +556,14 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 			sshSess.ID():   {AddedAt: mark},
 			localSess.ID(): {AddedAt: mark},
 		},
+		ArchivedSessions: map[string]*protocol.ElementMeta{
+			sshSess.ID():   {AddedAt: mark},
+			localSess.ID(): {AddedAt: mark},
+		},
+		ArchivedProjects: map[string]*protocol.ElementMeta{
+			"ssh:bastion\x00/srv/secret": {AddedAt: mark},
+			"proj-1\x00":                 {AddedAt: mark},
+		},
 		Projects: map[string]*protocol.ProjectEntry{
 			"proj-1": {
 				Id:        "proj-1",
@@ -601,6 +609,12 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 	if !slices.Contains(workspace.PinnedSessions(st), localSess.ID()) {
 		t.Fatalf("legitimate local pinned session dropped: %v", workspace.PinnedSessions(st))
 	}
+	if got := workspace.ArchivedSessions(st); !slices.Equal(got, []string{localSess.ID()}) {
+		t.Fatalf("archived sessions = %v, want the local one alone", got)
+	}
+	if got := workspace.ArchivedProjects(st); !slices.Equal(got, []string{"proj-1\x00"}) {
+		t.Fatalf("archived projects = %q, want the local one alone", got)
+	}
 	if workspace.Names(st)["free:local"] != "Public Name" {
 		t.Fatalf("legitimate name dropped: %v", workspace.Names(st))
 	}
@@ -628,9 +642,11 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 				Clock:    t1,
 			},
 		},
-		Names:          map[string]*protocol.StringReg{sshSess.ID(): {Value: "Old Secret", Clock: t1}},
-		Looks:          map[string]*protocol.LookEntry{sshSess.ID(): {Icon: &protocol.StringReg{Value: "lock", Clock: t1}, Color: &protocol.StringReg{Value: "red", Clock: t1}}},
-		PinnedSessions: map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1}},
+		Names:            map[string]*protocol.StringReg{sshSess.ID(): {Value: "Old Secret", Clock: t1}},
+		Looks:            map[string]*protocol.LookEntry{sshSess.ID(): {Icon: &protocol.StringReg{Value: "lock", Clock: t1}, Color: &protocol.StringReg{Value: "red", Clock: t1}}},
+		PinnedSessions:   map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"ssh:bastion\x00/old/secret": {AddedAt: t1}},
 		Projects: map[string]*protocol.ProjectEntry{
 			"p1": {
 				Id: "p1", CreatedAt: t1,
@@ -666,6 +682,9 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 	}
 	if slices.Contains(workspace.PinnedSessions(loadedState), sshSess.ID()) {
 		t.Fatalf("workspaces.load() kept ssh session pinned: %v", workspace.PinnedSessions(loadedState))
+	}
+	if slices.Contains(workspace.ArchivedSessions(loadedState), sshSess.ID()) {
+		t.Fatalf("workspaces.load() kept ssh session archived: %v", workspace.ArchivedSessions(loadedState))
 	}
 	if _, ok := workspace.Names(loadedState)[sshSess.ID()]; ok {
 		t.Fatalf("workspaces.load() kept ssh session name: %v", workspace.Names(loadedState))
@@ -720,9 +739,11 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 				Clock:    t1b,
 			},
 		},
-		Names:          map[string]*protocol.StringReg{sshSess.ID(): {Value: "Old Secret", Clock: t1b}},
-		Looks:          map[string]*protocol.LookEntry{sshSess.ID(): {Icon: &protocol.StringReg{Value: "lock", Clock: t1b}, Color: &protocol.StringReg{Value: "red", Clock: t1b}}},
-		PinnedSessions: map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1b}},
+		Names:            map[string]*protocol.StringReg{sshSess.ID(): {Value: "Old Secret", Clock: t1b}},
+		Looks:            map[string]*protocol.LookEntry{sshSess.ID(): {Icon: &protocol.StringReg{Value: "lock", Clock: t1b}, Color: &protocol.StringReg{Value: "red", Clock: t1b}}},
+		PinnedSessions:   map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1b}},
+		ArchivedSessions: map[string]*protocol.ElementMeta{sshSess.ID(): {AddedAt: t1b}},
+		ArchivedProjects: map[string]*protocol.ElementMeta{"ssh:bastion\x00/old/secret": {AddedAt: t1b}},
 		Projects: map[string]*protocol.ProjectEntry{
 			"p1": {
 				Id: "p1", CreatedAt: t1b,
@@ -768,6 +789,9 @@ func TestWorkspaceCRDTNormalizationAndConvergence(t *testing.T) {
 		st := ws.GetState()
 		if slices.Contains(workspace.PinnedSessions(st), sshSess.ID()) {
 			t.Fatalf("%s still lists %q in PinnedSessions", label, sshSess.ID())
+		}
+		if slices.Contains(workspace.ArchivedSessions(st), sshSess.ID()) {
+			t.Fatalf("%s still lists %q in ArchivedSessions", label, sshSess.ID())
 		}
 		if _, ok := workspace.Names(st)[sshSess.ID()]; ok {
 			t.Fatalf("%s still lists %q in Names", label, sshSess.ID())

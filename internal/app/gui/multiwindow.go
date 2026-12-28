@@ -232,6 +232,7 @@ func (sw *spaceWindowState) peekLayoutKey() string {
 var windowShortcuts = [...]string{
 	"close_tab",
 	"rename_session",
+	"archive_chat",
 	"toggle_chat",
 	"side_question",
 	"find_in_session",
@@ -321,6 +322,11 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 			return func() {
 				_, id := tab()
 				m.askRenameIn(owner, id)
+			}
+		case "archive_chat":
+			return func() {
+				_, id := tab()
+				m.toggleArchived(id)
 			}
 		case "toggle_chat":
 			return func() {
@@ -1724,7 +1730,7 @@ func (m *model) spaceWindowActivateScopedSession(sw *spaceWindowState, k scopeKe
 		}
 	}
 	for _, s := range m.sessions.peekList() {
-		if k.holds(sessionScope(defs, s)) {
+		if k.holds(sessionScope(defs, s)) && !m.archived(s.GetId()) {
 			signal.Set(sw.focusGroup, m.activateTabInKey(key, fg, s.GetId()))
 			return
 		}
@@ -1740,7 +1746,11 @@ func (m *model) syncSpaceWindowScope(sw *spaceWindowState, tabID string) {
 	if idx < 0 {
 		return
 	}
-	if k, ok := m.tabScope(tabID, idx+1); ok && !signal.Peek(sw.scope).holds(k) {
+	k, ok := m.tabScope(tabID, idx+1)
+	if !ok {
+		return
+	}
+	if k = m.shownScope(sw.spaceID, k); !signal.Peek(sw.scope).holds(k) {
 		m.noteSpaceWindowScope(sw, k)
 	}
 }
@@ -2027,17 +2037,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				}).Ghost().Pad(6, 8, 6, 6).Radius(7).Name(name)
 				rows = append(rows, sectionDrop(m, selectedRow(btn, scope == key), grp))
 				if grp.multiRoot() {
-					var shown []int
-					for j, r := range grp.Def.Roots {
-						if rootHasMachine(grp, j, r, machine) {
-							shown = append(shown, j)
-						}
-					}
-					if len(shown) == 0 {
-						for j := range grp.Def.Roots {
-							shown = append(shown, j)
-						}
-					}
+					shown := m.shownRoots(grp, machine)
 					for n, j := range shown {
 						root := grp.Def.Roots[j]
 						rKey := scopeKey{Section: grp.Key, Root: rootKey(root)}
@@ -2078,9 +2078,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			return widget.EmptyBox()
 		}
 		groups := m.spaceSections(st, idx)
-		scope := signal.Get(sw.scope)
 		v := signal.Get(st.view)
 		l := m.spaceWindowAgents(st, sw, idx)
+		scope := l.scope
 		launches := m.spaceWindowLaunches(sw)
 		listed := m.listedRows(l, launches)
 		keys := agentSlotKeys(signal.Get(st.slotLabels), listed)

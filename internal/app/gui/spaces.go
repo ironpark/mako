@@ -83,6 +83,10 @@ type spaceList struct {
 	// sessions, the sidebar lists first.
 	PinnedProjects []scopeKey `json:"pinned_projects,omitempty"`
 	Pinned         []string   `json:"pinned,omitempty"`
+	// ArchivedProjects and Archived are the same of what is archived; see
+	// archive.go.
+	ArchivedProjects []scopeKey `json:"archived_projects,omitempty"`
+	Archived         []string   `json:"archived,omitempty"`
 	// WindowLayouts are the window layout documents, by name, as their
 	// JSON; see winsync.go.
 	WindowLayouts map[string]json.RawMessage `json:"window_layouts,omitempty"`

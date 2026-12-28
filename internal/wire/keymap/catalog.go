@@ -45,6 +45,7 @@ var actionCatalog = []ActionSpec{
 	{ID: "quick_open", Default: "cmd+p", Label: "Go to file", WindowPrimary: true},
 	{ID: "search_project", Default: "cmd+shift+f", Label: "Search the project", WindowPrimary: true},
 	{ID: "search_chats", Default: "cmd+shift+k", Label: "Search chats", WindowPrimary: true},
+	{ID: "archive_chat", Default: "cmd+shift+e", Label: "Archive chat", WindowPrimary: true},
 	{ID: "find_in_session", Default: "cmd+f", Label: "Find in the session", WindowPrimary: true},
 	{ID: "find_next", Default: "cmd+g", Label: "Next search match", WindowPrimary: true},
 	{ID: "find_prev", Default: "cmd+shift+g", Label: "Previous search match", WindowPrimary: true},

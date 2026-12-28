@@ -15,11 +15,13 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The new sessions not started yet, listed under the sidebar's agents: the
-// agents' numbers (agentslots.go) go on through them, so that a tab opened
-// is reached before anything is asked in it. None takes an agent's number
-// until the user drags it among them (agentorder.go), where it then stays, as
-// does the session started from it.
+// The new sessions not started yet, listed with the sidebar's agents: under
+// them in one list, and above the first heading in groups, unless they
+// are in one of those (launchGroup). The numbers (agentslots.go)
+// count them as listed, so that a tab opened is reached before anything is
+// asked in it. None has a place in the user's order until the user drags it
+// among the agents (agentorder.go), where it then stays, as does the session
+// started from it.
 
 // listedLaunches are the new sessions' tabs a sidebar scoped to scope lists,
 // the oldest first: those among the tabs of the scope's project in space
@@ -105,8 +107,10 @@ func placeRows(agents, launches, order []string) []string {
 }
 
 // groupedRows are the rows of each of l's groups, with the new sessions
-// launches among them, and last those in none of the groups, if there are any.
-func (m *model) groupedRows(l agentList, launches []string) [][]string {
+// launches among them. Those in none of the groups are at own, before the
+// first group with a heading of its own, not to look like part of the group
+// above them; own is -1 if there are none.
+func (m *model) groupedRows(l agentList, launches []string) (rows [][]string, own int) {
 	var order []string
 	if l.sort == agentSortManual {
 		order = signal.Get(m.sessions.RowOrder)
@@ -116,15 +120,19 @@ func (m *model) groupedRows(l agentList, launches []string) [][]string {
 		at := m.launchGroup(l, id)
 		in[at] = append(in[at], id)
 	}
-	var rows [][]string
 	for i, g := range l.groups {
 		shown := slices.DeleteFunc(slices.Clone(g.IDs), l.hidden)
 		rows = append(rows, teamed(placeRows(shown, in[i], order), l.leads, true))
 	}
-	if own := in[len(l.groups)]; len(own) > 0 {
-		rows = append(rows, placeRows(nil, own, order))
+	none := in[len(l.groups)]
+	if len(none) == 0 {
+		return rows, -1
 	}
-	return rows
+	own = slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && !l.loose(g) })
+	if own < 0 {
+		own = len(rows)
+	}
+	return slices.Insert(rows, own, placeRows(nil, none, order)), own
 }
 
 // withLaunchGroups is l with a group, where the project tree lists it, for each
@@ -207,9 +215,9 @@ func launchesIn(launches []launchTarget, r projectRoot) int {
 }
 
 // launchGroup is the index of the group of l that new session id is in: the
-// one of a list that is not grouped, or its project's. Until the user puts it
-// there it is only in one that has all the agents, not to take the numbers of
-// others. It is len(l.groups) for one in none.
+// one of a list that is not grouped, that of the chats in no project if it is
+// to be one, or its project's. Until the user puts it in its project's it is
+// only there if that has all the agents. It is len(l.groups) for one in none.
 func (m *model) launchGroup(l agentList, id string) int {
 	last, none := len(l.groups)-1, len(l.groups)
 	if last < 0 || l.groups[last].Pinned {
@@ -224,7 +232,7 @@ func (m *model) launchGroup(l agentList, id string) int {
 	}
 	section := m.launchSection(l.sections, launch)
 	at := slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && g.Key == section })
-	if at < 0 || len(l.groups[at].IDs) < l.shown() && !signal.Get(launch.Placed) {
+	if at < 0 || !l.loose(l.groups[at]) && len(l.groups[at].IDs) < l.shown() && !signal.Get(launch.Placed) {
 		return none
 	}
 	return at
@@ -240,7 +248,8 @@ func startsIn(g sessionGroup, dir fileRoot) bool {
 
 // listedRows are groupedRows from the top of the list.
 func (m *model) listedRows(l agentList, launches []string) []string {
-	return slices.Concat(m.groupedRows(m.withLaunchGroups(l, launches), launches)...)
+	rows, _ := m.groupedRows(m.withLaunchGroups(l, launches), launches)
+	return slices.Concat(rows...)
 }
 
 // keepRowOrder keeps order, without the new sessions gone since, for as long

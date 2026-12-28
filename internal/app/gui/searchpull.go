@@ -18,10 +18,7 @@ import (
 // pages go back. They stay under the field, and in use, until something is
 // typed: then what is found takes their place. Two fingers up over the header,
 // the field or the pages under it put it away.
-//
-// Only a scroll that says where the fingers are on their way is a pull. A
-// wheel's does not, nor does any on Windows or X11, touchpads' included: there
-// the shortcut and the command palette open the search.
+// How the fingers are followed is edgePull's.
 
 const (
 	// pullCommit is how much of the field is to show for it to open, and
@@ -46,20 +43,17 @@ type searchPull struct {
 	headerH, fieldH float64
 	pageH           float64
 
-	intent  swipeIntent
-	down    float64 // how far down the fingers went, up below 0
-	phase   ggui.ScrollPhase
-	paired  bool // the latest scroll was the way across of two
-	allowed bool // the gesture began where the search is pulled from
-	active  bool
-	coast   bool        // what the fingers threw is let go
-	drag    float64     // how far they have the field, while active
-	place   ggui.Motion // how far the field is out, let go
-	cover   ggui.Motion // 1 while the results are over the page
+	edgePull
+	cover ggui.Motion // 1 while the results are over the page
 }
 
 func newSearchPull(search *chatSearch, header, page ggui.Widget, menu *ggui.Rect, menuScroll func() *widget.ScrollController) ggui.Widget {
 	p := &searchPull{search: search, header: header, page: page, near: ggui.State(false), menu: menu, menuScroll: menuScroll}
+	p.edgePull = edgePull{
+		way: 1, opened: func() bool { return signal.Peek(search.open) }, from: p.from, begin: p.begin, reach: p.reach,
+		stays: func(drag float64) bool { return drag >= p.reach()*pullCommit },
+		show:  search.show, hide: search.hide,
+	}
 	// Opened by other means than a pull, the field comes out by itself.
 	signal.Watch(search.open, func(open bool) {
 		if open {
@@ -177,55 +171,23 @@ func (p *searchPull) HandlePointerWithin(ev ggui.PointerEvent) bool {
 	if ev.Kind != ggui.PointerScroll || !ev.ScrollPixels {
 		return false
 	}
-	return p.follow(ev.Pos, ev.Scroll, ev.ScrollPhase)
-}
-
-func (p *searchPull) HandlePointer(ggui.PointerEvent) bool { return false }
-
-// follow tells a pull from the other scrolls, as pageSwipe.follow does a
-// swipe across: a scroll both ways comes as two, the way across first, and
-// a frame's scrolls come as one, in the phase of the last.
-func (p *searchPull) follow(pos, d ggui.Point, phase ggui.ScrollPhase) bool {
-	if phase == ggui.ScrollPhaseMomentum || phase == ggui.ScrollPhaseMomentumEnded {
-		return p.coast
-	}
-	if phase == ggui.ScrollPhaseNone {
-		return false // no gesture: a wheel, or a window system that tells of none
-	}
-	moved := d != (ggui.Point{})
-	if phase == ggui.ScrollPhaseBegan && p.phase != ggui.ScrollPhaseBegan ||
-		phase == ggui.ScrollPhaseEnded && moved && !fingersMove(p.phase) && !p.paired {
-		p.intent, p.down, p.coast = swipeIntent{}, 0, false
-		p.allowed = p.from(pos)
-	}
-	p.phase, p.paired = phase, d.X != 0 && d.Y == 0
-	if !p.active {
-		p.intent.add(d)
-		p.down += d.Y
-		// The way along of this scroll, if any, is yet to come.
-		if d.X == 0 {
-			p.intent.judge()
-		}
-		open := signal.Peek(p.search.open)
-		if !p.allowed || !p.intent.along || p.down < 0 != open {
-			return false
-		}
-		p.active, p.coast = true, true
-		if c := p.menuScroll(); c != nil && c.Offset() > 0 && c.Offset() < swipeSlop {
-			c.JumpTo(0)
-		}
-		signal.Set(p.near, true)
-		p.drag = p.place.Value(ggui.FrameTime())
-		d.Y = p.down - math.Copysign(min(math.Abs(p.down), swipeSlop)-1, p.down)
-	}
-	p.pull(d.Y)
-	if phase == ggui.ScrollPhaseEnded {
-		p.release()
+	if !p.follow(ev.Pos, ev.Scroll, ev.ScrollPhase) {
+		return false
 	}
 	if p.window != nil {
 		p.window.RepaintRect(p.at)
 	}
 	return true
+}
+
+func (p *searchPull) HandlePointer(ggui.PointerEvent) bool { return false }
+
+// begin has the field, and the pages at their very top, there for the fingers.
+func (p *searchPull) begin() {
+	if c := p.menuScroll(); c != nil && c.Offset() > 0 && c.Offset() < swipeSlop {
+		c.JumpTo(0)
+	}
+	signal.Set(p.near, true)
 }
 
 // from reports whether a pull may begin at pos: over the header and the
@@ -242,37 +204,12 @@ func (p *searchPull) from(pos ggui.Point) bool {
 	return open || menuAtTop(p.menuScroll())
 }
 
-// pull moves the field by y, less and less of it past its place.
-func (p *searchPull) pull(y float64) {
-	h := p.reach()
-	raw := p.drag
-	if raw > h {
-		raw = h + (raw-h)/pullEdge
-	}
-	raw = max(raw+y, 0)
-	if raw > h {
-		raw = h + (raw-h)*pullEdge
-	}
-	p.drag = raw
-}
-
 // reach is the field's height, or near it before it was ever laid out.
 func (p *searchPull) reach() float64 {
 	if p.fieldH > 0 {
 		return p.fieldH
 	}
 	return 46
-}
-
-// release opens the search or puts it away, by how far it is out.
-func (p *searchPull) release() {
-	p.active = false
-	p.place.MoveTo(p.drag, ggui.FrameTime(), 0)
-	if p.drag >= p.reach()*pullCommit {
-		p.search.show()
-	} else {
-		p.search.hide()
-	}
 }
 
 // notedRect paints child, noting where.

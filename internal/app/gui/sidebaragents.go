@@ -429,7 +429,9 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	// (sidebar), staying put as a swipe moves the list. Keep the fade height
 	// strictly under reveal.foot (44) so rows at rest stay in FadeEdges's
 	// clear middle and keep compositor offload active.
-	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 40, 0)
+	scroll := &widget.ScrollController{}
+	m.chrome.agentScrolls[i] = scroll
+	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll), 0, 0, 40, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
@@ -582,11 +584,25 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	var shown []string // the rows of the groups so far
 	dragged := map[string]bool{}
 	var rows []ggui.Widget
-	for i, groupIDs := range m.groupedRows(l, launches) {
+	grouped, ownAt := m.groupedRows(l, launches)
+	// The rows as a drag in group has them ordered, without the new sessions
+	// whose place is none the user gave them: those in no group, and those the
+	// list put in another by itself.
+	order := func(group []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			if ownAt >= 0 && slices.Contains(grouped[ownAt], id) {
+				return true
+			}
+			launch := m.sessions.peekLaunch(id)
+			return launch != nil && !signal.Peek(launch.Placed) && !slices.Contains(group, id)
+		})
+	}
+	groups := l.groups
+	for i, groupIDs := range grouped {
 		var g agentGroup
-		own := i == len(l.groups) // the new sessions'
+		own := i == ownAt // the new sessions'
 		if !own {
-			g = l.groups[i]
+			g, groups = groups[0], groups[1:]
 		}
 		var group []ggui.Widget
 		above := slices.Clone(shown)
@@ -596,7 +612,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			continue // all folded away, with no heading to stay
 		}
 		switch {
-		case loose && i > 0: // apart from those pinned
+		case i > 0 && (loose || own && l.by != agentGroupNone && l.groups[i-1].Pinned): // apart from those pinned
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -617,7 +633,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick(own || loose && i > 0, 0, pick(loose, agentDragSlop, agentHeadingSlop)), pick(i >= len(l.groups)-1, agentDragSlop, 0)
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
 		}
 		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
 		if own || g.Pinned || !l.byProject() {
@@ -653,7 +669,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			}
 		}
 		arrange := func(moved []string) {
-			m.arrangeAgents(l.withFolded(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
+			m.arrangeAgents(l.withFolded(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
 		}
 		// A team moves as one row of the group, its agents within it.
 		teams := l.teams(groupIDs)
@@ -698,7 +714,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
 			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
-				others := slices.DeleteFunc(slices.Clone(ids), func(o string) bool { return o == id })
+				others := slices.DeleteFunc(order(groupIDs), func(o string) bool { return o == id })
 				to := 0
 				if len(teams) == 0 { // all folded away: after the row above
 					for _, o := range above {
