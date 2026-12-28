@@ -878,3 +878,28 @@ func TestTakingAProjectOutLeavesItsFolderArchived(t *testing.T) {
 		}
 	}
 }
+
+// Out of the archive and in a tab again, a chat closes as any does.
+func TestAChatOutOfTheArchiveCloses(t *testing.T) {
+	for _, byAnother := range []bool{false, true} {
+		m := hubAndGame(t, "one", "two")
+		m.showTab("one")
+		m.showTab("two")
+		signal.Set(m.sessions.ensureChat("one").attached, []string{"/tmp/one.png"})
+		m.toggleArchived("one")
+		m.unarchiveChat("one")
+		if got := m.sessions.attachedFiles(); len(got) != 1 || !slices.Contains(m.allTabs(), "one") {
+			t.Fatalf("back with %q", got)
+		}
+		if byAnother {
+			m.forgetClosedTabs() // as a layout comes in
+			m.editLayout(func(root *layoutNode) int { root.remove("one"); return 0 })
+			m.forgetClosedTabs()
+		} else {
+			m.closeTab("one")
+		}
+		if got := m.sessions.attachedFiles(); len(got) != 0 {
+			t.Errorf("closed by another window %v, it keeps %q", byAnother, got)
+		}
+	}
+}

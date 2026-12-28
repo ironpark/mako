@@ -545,6 +545,9 @@ func (m *model) closeTab(id string) {
 // terminal, with the stream and goroutine reading it, its chat and usage,
 // and its view.
 func (m *model) forgetTab(id string) {
+	if state := m.sessions.chats[id]; state != nil {
+		state.archived = false // forgetTabs asks again
+	}
 	m.forgetTabs(func(t string) bool { return t == id })
 }
 
@@ -555,6 +558,9 @@ func (m *model) forgetClosedTabs() {
 	open := map[string]bool{}
 	for _, id := range m.allTabs() {
 		open[id] = true
+		if state := m.sessions.chats[id]; state != nil {
+			state.archived = false
+		}
 	}
 	m.forgetTabs(func(id string) bool { return !open[id] })
 	// A file edited and unsaved stays, for opening it again to show the edits.
