@@ -379,7 +379,8 @@ func (m *model) selectProjectScope(targetSpaceID string, k scopeKey) {
 
 // keepProjectFolder keeps dir on node in the sidebar as a project of its own
 // (unless a project holds it already), assigns it a random look, places it into
-// targetSpaceID (or the current space when empty), and selects its scope.
+// targetSpaceID (or the current space when empty), and selects its scope. If it
+// was archived it is no longer, but the chats in it are.
 func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	if dir == "" {
 		return
@@ -401,10 +402,13 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 	})
 	defs := m.projectsNow()
 	if pl := placeKept(defs, r); pl.At >= 0 {
-		m.selectProjectScope(targetSpaceID, scopeKey{Section: defs[pl.At].ID})
+		p := defs[pl.At]
+		m.setArchived(false, nil, []scopeKey{{Section: p.ID}, {Section: p.ID, Root: rootKey(p.Roots[pl.Root])}})
+		m.selectProjectScope(targetSpaceID, scopeKey{Section: p.ID})
 		return
 	}
 	key := sectionKey(defs, implicitKey(node, dir, ""))
+	m.setArchived(false, nil, []scopeKey{{Section: key}})
 	if _, ok := signal.Peek(m.Spaces).Looks[key]; !ok {
 		m.setLook(key, randomLook())
 	}

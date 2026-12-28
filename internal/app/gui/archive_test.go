@@ -684,3 +684,35 @@ func TestArchivingTheProjectPicked(t *testing.T) {
 		t.Errorf("a Space window lists the new sessions %v", got)
 	}
 }
+
+// Adding a folder that is archived, by itself or in a project, shows it again.
+func TestAddingAnArchivedFolder(t *testing.T) {
+	m, _, _ := twoFolders(t)
+	st := newSidebarState(m)
+	shown := func(key string) []int {
+		groups := signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 0) })
+		i := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == key })
+		if i < 0 {
+			return nil
+		}
+		if groups[i].Def == nil {
+			return []int{0}
+		}
+		return signal.Untrack(func() []int { return m.shownRoots(groups[i], "") })
+	}
+	alone := dirKey("local", "/w/c")
+	m.keepProjectFolder("local", "/w/c", "")
+	m.archive("c", nil, []scopeKey{{Section: alone}})
+	m.archive("P", []string{"a", "b"}, []scopeKey{{Section: "p"}, {Section: "p", Root: rootKey(m.projectsNow()[0].Roots[0])}})
+	if shown(alone) != nil || shown("p") != nil {
+		t.Fatal("still there once archived")
+	}
+	m.keepProjectFolder("local", "/w/c", "")
+	m.keepProjectFolder("local", "/w/a", "")
+	if shown(alone) == nil {
+		t.Error("the folder does not show")
+	}
+	if got := shown("p"); !slices.Equal(got, []int{0, 1}) {
+		t.Errorf("of its project show the folders %v", got)
+	}
+}
