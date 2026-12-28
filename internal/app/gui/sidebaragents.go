@@ -599,6 +599,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		})
 	}
 	groups := l.groups
+	lined := false // whether the chats in no project are above, under their line
 	for i, groupIDs := range grouped {
 		var g agentGroup
 		own := i == ownAt // the new sessions'
@@ -613,7 +614,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			continue // all folded away, with no heading to stay
 		}
 		switch {
-		case i > 0 && (loose || own && l.by != agentGroupNone && !l.loose(l.groups[i-1])): // apart from the group above
+		case i > 0 && (loose || own && l.by != agentGroupNone && !lined): // apart from the group above
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -622,6 +623,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			}
 			group = append(group, heading)
 		}
+		lined = lined || loose
 		name := l.by + ":" + g.Key
 		switch {
 		case g.Pinned:

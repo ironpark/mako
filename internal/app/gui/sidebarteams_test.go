@@ -445,19 +445,19 @@ func TestATeamFoldsAcrossProjects(t *testing.T) {
 		heading("notes", "3")
 		heading("rain", "1")
 	}
-	check("open,", "lead", "ant", "bee", "cat", "dog")
-	fold := func(name string) { // the lead's chevron, the first
+	check("open,", "ant", "bee", "cat", "dog", "lead")
+	fold := func(name string) { // the lead's chevron, the last
 		t.Helper()
-		var top ggui.Found
+		var lead ggui.Found
 		for _, f := range p.FindAll(ggui.RoleButton) {
-			if f.Label == name && (top.Label == "" || f.Rect.Origin.Y < top.Rect.Origin.Y) {
-				top = f
+			if f.Label == name && (lead.Label == "" || f.Rect.Origin.Y > lead.Rect.Origin.Y) {
+				lead = f
 			}
 		}
-		if top.Label == "" {
+		if lead.Label == "" {
 			t.Fatalf("no %q:\n%s", name, p.Semantics())
 		}
-		p.Click(top.Center())
+		p.Click(lead.Center())
 	}
 	fold("Collapse team")
 	check("folded,", "lead")
@@ -483,7 +483,7 @@ func TestATeamFoldsAcrossProjects(t *testing.T) {
 	}
 	signal.Set(m.sessions.Sessions, busy)
 	m.setAgentView(func(p *prefs) { p.AgentFilter = "working" })
-	check("with those at work picked,", "lead", "ant", "bee", "cat", "dog")
+	check("with those at work picked,", "ant", "bee", "cat", "dog", "lead")
 	for _, label := range []string{"Collapse team", "Expand team"} {
 		if _, ok := p.Find(label); ok {
 			t.Fatalf("a chevron says %s with a status picked", label)
@@ -499,7 +499,7 @@ func TestATeamFoldsAcrossProjects(t *testing.T) {
 	p.Frame()
 	dragRow(t, p, sidebarRowAt(t, p, "New session"), heading("rain", "1"))
 	m.setScope(scopeKey{})
-	check("with a new session dropped on rain", "lead", id)
+	check("with a new session dropped on rain", id, "lead")
 	if got := signal.Peek(l.Form).Project; got != "/w/rain" {
 		t.Fatalf("it is to start in %s", got)
 	}
@@ -507,11 +507,42 @@ func TestATeamFoldsAcrossProjects(t *testing.T) {
 	m.setScope(scopeKey{})
 	p.Frame()
 	fold("Expand team")
-	check("opened,", "lead", "ant", "bee", "cat", "dog")
+	check("opened,", "ant", "bee", "cat", "dog", "lead")
 	for _, id := range []string{"ant", "bee", "cat", "dog"} {
 		if mv := m.moveOf(id); mv != nil {
 			t.Fatalf("%s is moved to %s", id, mv.dir)
 		}
+	}
+}
+
+// A new session in no group is apart from the last project's agents also while
+// the chats in no project, which it is listed under, are all folded away.
+func TestNewSessionIsApartWithTheLooseChatsFoldedAway(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	in := func(id, dir, lead string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, ParentSessionId: lead, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	ant, bee, kit := in("ant", "/w/a", ""), in("bee", "/w/b", ""), in("kit", home, "ant")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{ant, bee, kit})
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	m.foldTeam("ant", true)
+	p := newShortcutsProbe(t, m)
+	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	m.setScope(scopeKey{})
+	gap := func() float64 {
+		t.Helper()
+		p.Frame()
+		if got, want := signal.Untrack(m.slotTabs), []string{"ant", "bee", id}; !slices.Equal(got, want) {
+			t.Fatalf("the rows are %q, want %q", got, want)
+		}
+		return sidebarRowAt(t, p, "New session").Y - sidebarRowAt(t, p, "bee").Y
+	}
+	folded := gap()
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{ant, bee})
+	if none := gap(); folded != none {
+		t.Fatalf("it is %v under the last project's agent, want %v as with no such chats", folded, none)
 	}
 }
 
