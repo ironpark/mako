@@ -17,9 +17,10 @@ import (
 
 // The agents an agent spawned through Mako are listed under it, as its team:
 // its own row first, a double rule, then theirs, those they spawned in turn
-// among them. A chevron before the lead's icon folds the rest away. A team
-// holds only what its group of the list does, so an agent whose lead is in
-// another group, or filtered out, has a row of its own.
+// among them. A chevron before the lead's icon folds the rest away. Grouped by
+// project, a team is all in its lead's. In other groups it holds only what the
+// group does, so an agent whose lead is in another, or filtered out, has a row
+// of its own.
 
 // teamed is ids with each team together, its lead first and the others in the
 // order they had. leads has the lead of each that is under one. A team goes
