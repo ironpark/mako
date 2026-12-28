@@ -510,8 +510,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   **Show archive** in the command palette does everywhere. It lists what each
   space has archived. Click a chat there to move it out of the archive, rename
   it or delete it. A swipe down, or Esc, puts it away. An
-  archived project comes back by itself when you start a chat in it. Change
-  the key in **Settings ▸ Shortcuts**.
+  archived project comes back by itself when you start a chat in it. Chats and
+  folders on a **Direct SSH** host stay in the archive only until you quit
+  mako: what mako keeps about these hosts is not saved with your spaces, so
+  they are back in the sidebar the next time it starts. The chats themselves
+  are not affected. Change the key in **Settings ▸ Shortcuts**.
 - **Search every chat.** ⌘⇧K (Ctrl+Shift+K on Linux and Windows), or
   **Search chats** in the command palette, brings out a search field at the
   top of the sidebar, with the sidebar still under it. On a Mac trackpad, and
