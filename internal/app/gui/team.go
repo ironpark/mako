@@ -188,26 +188,43 @@ func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // capsuleRow lays capsules in one row, each as wide as the row's share of
 // the width, and no narrower than min: more than the width holds, the row
-// scrolls sideways. The user drags them into another order.
+// scrolls sideways, also by a plain wheel. The user drags them into another
+// order.
 type capsuleRow struct {
 	strip  *capsuleStrip
-	scroll ggui.Widget
+	scroll *widget.ScrollWidget
+	hug    ggui.Widget // scroll, no wider than the capsules
 }
 
 // newCapsuleRow is a row of children, those of ids, which calls move with ids
 // as reordered.
 func newCapsuleRow(children []ggui.Widget, min, gap float64, drag *capsuleDrag, ids []string, move func(ids []string)) *capsuleRow {
 	strip := &capsuleStrip{children: children, gap: gap, min: min, drag: drag, ids: ids, move: move}
-	return &capsuleRow{strip: strip, scroll: widget.HugX(widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16))}
+	scroll := widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16)
+	return &capsuleRow{strip: strip, scroll: scroll, hug: widget.HugX(scroll)}
 }
 
 func (r *capsuleRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n := float64(len(r.strip.children))
 	r.strip.w = max(r.strip.min, (c.MaxW-r.strip.gap*(n-1))/n)
-	return ggui.MeasureWidget(r.scroll, c, env)
+	return ggui.MeasureWidget(r.hug, c, env)
 }
 
-func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) { dst.Paint(r.scroll, rect) }
+func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
+	dst.HitPointer(rect, r)
+	dst.Paint(r.hug, rect)
+}
+
+// HandlePointer turns the row by a wheel turned up or down, which its Scroll
+// leaves: that one takes a wheel only with Shift held. A trackpad scrolls
+// sideways by itself.
+func (r *capsuleRow) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind != ggui.PointerScroll || ev.ScrollPixels || ev.Scroll.X != 0 || ev.Scroll.Y == 0 {
+		return false
+	}
+	ev.Scroll = ggui.Pt(ev.Scroll.Y, 0)
+	return r.scroll.HandlePointer(ev)
+}
 
 // capsuleStrip is the row a capsuleRow scrolls: its children w wide each,
 // as tall as the tallest.

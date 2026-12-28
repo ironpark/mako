@@ -354,3 +354,29 @@ func TestARenamedCapsuleTellsItsName(t *testing.T) {
 		t.Fatal("the capsule still tells its old name")
 	}
 }
+
+// A plain wheel moves a row wider than its place, and leaves one that fits.
+func TestAPlainWheelMovesTheRow(t *testing.T) {
+	_, p := newTeamProbe(t, 600, "ant", "bee", "cat", "dog", "elk")
+	over := capsuleAt(t, p, "bee").Center()
+	x := func() float64 { return capsuleAt(t, p, "bee").Origin.X }
+	start := x()
+	turn := func(by float64) {
+		p.Scroll(over, ggui.Pt(0, by))
+		settleCapsules(p)
+	}
+	turn(-3)
+	moved := x()
+	if moved >= start {
+		t.Fatalf("a wheel down left bee at %v", moved)
+	}
+	turn(3)
+	if got := x(); got != start {
+		t.Fatalf("a wheel back up left bee at %v, want %v", got, start)
+	}
+	p.ScrollWith(over, ggui.Pt(0, -3), ggui.Mods{Shift: true})
+	settleCapsules(p)
+	if got := x(); got != moved {
+		t.Fatalf("with Shift bee went to %v, want %v as without", got, moved)
+	}
+}
