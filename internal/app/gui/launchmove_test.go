@@ -252,6 +252,48 @@ func TestDraggedAgentsLeaveNewSessionUnplaced(t *testing.T) {
 	}
 }
 
+// Nor is a new session in no project, listed with the chats in none, given a
+// place as an agent of a project is dragged. Among those chats it has one.
+func TestDraggedAgentsLeaveNewSessionInNoProjectUnplaced(t *testing.T) {
+	home := setHome(t)
+	for _, c := range []struct {
+		row, above  string
+		sessions    []*protocol.SessionInfo
+		first, want []string // grouped, and then in one list; "" is the new session
+	}{
+		{"bee", "ant", []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("kit", home)},
+			[]string{"kit", "", "ant", "bee"}, []string{"kit", "bee", "ant", ""}},
+		{"owl", "kit", []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("kit", home), idleIn("owl", home)},
+			[]string{"kit", "owl", "", "ant"}, []string{"owl", "kit", "", "ant"}},
+	} {
+		t.Run(c.row, func(t *testing.T) {
+			m := noProjectModel(t)
+			signal.Set(m.sessions.Sessions, c.sessions)
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+			m.setScope(scopeKey{})
+			for range 3 {
+				p.Frame()
+			}
+			check := func(want []string) {
+				t.Helper()
+				want = slices.Clone(want)
+				want[slices.Index(want, "")] = id
+				if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+					t.Fatalf("the rows are %q, want %q", got, want)
+				}
+			}
+			check(c.first)
+			dragRow(t, p, sidebarRowAt(t, p, c.row), sidebarRowAt(t, p, c.above).Add(ggui.Pt(0, -14)))
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+			m.setScope(scopeKey{})
+			p.Frame()
+			check(c.want)
+		})
+	}
+}
+
 // An agent dropped on another project moves there, and gives a new session the
 // user has not moved no place either.
 func TestAgentMovedToProjectLeavesNewSessionUnplaced(t *testing.T) {
