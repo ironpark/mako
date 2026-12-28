@@ -348,6 +348,7 @@ func TestATeamKeepsToItsLeadsProject(t *testing.T) {
 func TestAFoldedTeamKeepsItsPlaces(t *testing.T) {
 	order := []string{"ant000000", "cat000000", "bee000000", "eel000000", "dog000000", "fox000000"}
 	setup := func(t *testing.T) (*model, *ggui.Probe, func(when string, app, web []string)) {
+		useEnglish(t)
 		m := newShortcutsTestModel(t)
 		sessions := append(teamSessions(), slotSessions("eel", "fox")...) // ant spawned bee and dog
 		sessions[5].ParentSessionId = sessions[0].Id
@@ -401,6 +402,7 @@ func TestAFoldedTeamKeepsItsPlaces(t *testing.T) {
 // A chat in no project folds the agents it started in several: their rows go,
 // the projects' headings and counts stay, and opened each is back in its place.
 func TestATeamFoldsAcrossProjects(t *testing.T) {
+	useEnglish(t)
 	home := setHome(t)
 	m := noProjectModel(t)
 	in := func(id, dir, lead string) *protocol.SessionInfo {
