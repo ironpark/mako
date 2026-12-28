@@ -633,3 +633,40 @@ func TestNewSessionMetaPromptOnOlderNode(t *testing.T) {
 		})
 	}
 }
+
+// A meta prompt added since the list was read runs, also while the list is
+// read again, or once that failed: the old list says nothing of it.
+func TestNewSessionFindsMetaPromptAddedSince(t *testing.T) {
+	added := &protocol.MetaPrompts{Items: append(slices.Clone(launchTestPrompts), &protocol.MetaPromptInfo{Name: "added", Scope: "user", Mode: "prompt"})}
+	for _, refresh := range []string{"under way", "failed"} {
+		t.Run(refresh, func(t *testing.T) {
+			asked := make(chan struct{}, 8)
+			m, id, l, p, _, opened := launchListsProbe(t, newSession{Agent: "claude"},
+				func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message {
+					asked <- struct{}{}
+					switch len(asked) {
+					case 1:
+						return &protocol.MetaPrompts{Items: launchTestPrompts}
+					case 2:
+						if refresh == "failed" {
+							return &protocol.Error{Message: "busy"}
+						}
+						return nil
+					}
+					return added
+				}, promptOutput("New."))
+			p.Text("//")
+			probeUntil(t, p, "the meta prompts listed", shown(p, "//automate"))
+			l.Prompts.read = time.Now().Add(-metaPromptsStale)
+			p.Text("a")
+			probeUntil(t, p, "the list read again", func() bool {
+				return len(asked) == 2 && (refresh == "under way" || !l.Prompts.loading)
+			})
+			signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "//added"; return f })
+			m.submitLaunch(id)
+			if req := nextOpen(t, p, opened); req.GetPrompt() != metaPromptMark("added")+"\nNew." {
+				t.Fatalf("started with %q", req.GetPrompt())
+			}
+		})
+	}
+}

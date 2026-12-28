@@ -110,8 +110,8 @@ type fileCandidate struct {
 type metaPromptMenu struct {
 	entries      *ggui.StateValue[[]metaPromptEntry]
 	loaded       bool
-	read         time.Time
-	cacheKey     string // nodeID + "\x00" + sessionID + "\x00" + projectDir
+	read         time.Time // when entries were, not when last asked for
+	cacheKey     string    // nodeID + "\x00" + sessionID + "\x00" + projectDir
 	loading      bool
 	pendingForce bool
 	gen          uint64
@@ -295,7 +295,6 @@ func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
 		menu.gen++
 	}
 	menu.loading = true
-	menu.read = time.Now()
 	reqGen := menu.gen
 	req := &protocol.ListMetaPrompts{
 		NodeId:     nodeID,
@@ -330,9 +329,9 @@ func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
 			}
 			return
 		}
-		menu.read = time.Now()
 		if err == nil {
 			menu.loaded = true
+			menu.read = time.Now()
 			menu.loads++
 			signal.Set(menu.entries, items)
 		}
