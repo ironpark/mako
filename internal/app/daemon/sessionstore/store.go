@@ -239,6 +239,18 @@ func (tx *Tx) runPhase(id string) (RunPhase, bool) {
 	return rp.Phase, true
 }
 
+// Closing reports whether session id is being closed for good: by the holder
+// of its LeaseClose, or by a daemon that died at it, which reattaching ends.
+func (tx *Tx) Closing(id string) bool {
+	if phase, ok := tx.runPhase(id); ok && phase == PhaseClosing {
+		return true
+	}
+	tx.store.mu.RLock()
+	defer tx.store.mu.RUnlock()
+	lease := tx.store.leases[id]
+	return lease != nil && lease.kind == LeaseClose
+}
+
 func (tx *Tx) mutRecord(id string) *Record {
 	if rec, ok := tx.nextRecords[id]; ok {
 		if !tx.touchedRecords[id] {
@@ -1061,7 +1073,25 @@ func (tx *Tx) RunSetExitCode(id string, exitCode int64) error {
 // new pointers into memory while preserving any concurrent independent Update
 // aspects (Meta, Checkpoint, Provider, Restore) with higher aspect revisions.
 func (s *Store) Commit(fn func(*Tx) error) error {
+	execCancels, followupGen, err := s.commit(fn)
+	if err != nil {
+		return err
+	}
+	for _, cancel := range execCancels {
+		cancel(ErrExecEnded)
+	}
+	if followupGen > 0 {
+		_ = s.flushJournal(followupGen)
+	}
+	return nil
+}
+
+// commit is the part of Commit under commitMu. What it returns is to be done
+// once that is free: the ended Execs to cancel and the journal generation to
+// flush, 0 for none.
+func (s *Store) commit(fn func(*Tx) error) (execCancels []context.CancelCauseFunc, followupGen uint64, err error) {
 	s.commitMu.Lock()
+	defer s.commitMu.Unlock()
 
 	s.mu.RLock()
 	path := s.path
@@ -1113,12 +1143,10 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	}
 
 	if err := fn(tx); err != nil {
-		s.commitMu.Unlock()
-		return err
+		return nil, 0, err
 	}
 	if !tx.dirty {
-		s.commitMu.Unlock()
-		return nil
+		return nil, 0, nil
 	}
 	tx.leaveWork()
 
@@ -1126,20 +1154,16 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	if path != "" {
 		data, pending, err := s.marshalFileV2CachedLocked(nodeID, tx.nextRecords, tx.nextPersists, tx.nextPersistTokens, externalGen)
 		if err != nil {
-			s.commitMu.Unlock()
-			return err
+			return nil, 0, err
 		}
 		if err := s.writeFile(path, data); err != nil {
-			s.commitMu.Unlock()
-			return err
+			return nil, 0, err
 		}
 		s.applyMarshalCacheLocked(pending, tx.nextRecords, tx.nextPersists)
 	}
 
 	// Disk write succeeded: swap pointers into memory under short Store.mu.Lock,
 	// preserving any concurrent independent Update aspects with higher rev.
-	var followupGen uint64
-	var execCancels []context.CancelCauseFunc
 	s.mu.Lock()
 	for id := range tx.touchedRecords {
 		if tx.deletedRecords[id] {
@@ -1310,16 +1334,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		s.journalWritten = snapJournalGen
 	}
 	s.mu.Unlock()
-	s.commitMu.Unlock()
-
-	for _, cancel := range execCancels {
-		cancel(ErrExecEnded)
-	}
-
-	if followupGen > 0 {
-		_ = s.flushJournal(followupGen)
-	}
-	return nil
+	return execCancels, followupGen, nil
 }
 
 // Update runs fn under Store.mu.Lock for fast independent/live aspect updates,
