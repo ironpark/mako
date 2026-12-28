@@ -360,6 +360,14 @@ func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream
 }
 
 func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
+	if r.GetIfLogged() {
+		if err := d.checkLogged(ctx, s, true); err != nil {
+			return err
+		}
+		if tasked(s) && s.Info().GetLastMessage() == nil {
+			return errTaskUnfound
+		}
+	}
 	text := r.GetText()
 	keys := r.GetKeys()
 	keyNames := r.GetKeyNames()

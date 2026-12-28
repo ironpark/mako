@@ -820,4 +820,15 @@ public interface SessionInfoOrBuilder extends
    * @return The jobProgress.
    */
   dev.ironpark.mako.v2.JobProgress getJobProgress();
+
+  /**
+   * <pre>
+   * unlogged says that the agent was told something its log does not have
+   * yet, and which it would lose, stopped now (revision 105).
+   * </pre>
+   *
+   * <code>bool unlogged = 53 [json_name = "unlogged"];</code>
+   * @return The unlogged.
+   */
+  boolean getUnlogged();
 }

@@ -1011,8 +1011,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 
+	cutOff := strings.TrimSpace(req.GetNote()) != ""
 	if moving && hasLive {
-		d.findConversation(ctx, live)
+		if err := d.checkLogged(ctx, live, cutOff); err != nil {
+			return nil, fmt.Errorf("move session: %w", err)
+		}
 		info = live.Info()
 	}
 	fromAgent := info.GetAgent()
@@ -1134,6 +1137,12 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, err
 	}
 	defer releaseSlot()
+
+	if moving && hasLive { // which may have been told something meanwhile
+		if err := unlogged(live, cutOff); err != nil {
+			return nil, fmt.Errorf("move session: %w", err)
+		}
+	}
 
 	if hasLive {
 		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
@@ -1287,6 +1296,28 @@ func (d *Daemon) moveTarget(project, sessionID string, live *session.Session, in
 		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: "its first prompt is yet to be typed"}
 	}
 	return filepath.Clean(project), nil
+}
+
+// checkLogged reads the log of s's conversation, and is why s may not be
+// stopped now to go on from that elsewhere: see unlogged.
+func (d *Daemon) checkLogged(ctx context.Context, s *session.Session, cutOff bool) error {
+	d.findConversation(ctx, s)
+	return unlogged(s, cutOff)
+}
+
+// unlogged is an error if the agent of s was told something that its log
+// lacks: started again from that, it would know nothing of it. What it rested
+// without writing down is no reason, unless its turn was, or is to be, cut off
+// for the move: then that may be why.
+func unlogged(s *session.Session, cutOff bool) error {
+	lacks, lost := s.Unlogged()
+	switch {
+	case !lacks || lost && !cutOff:
+		return nil
+	case lost:
+		return errTaskUnfound
+	}
+	return &protocol.CodedError{Code: protocol.CodeBusy, Message: "the agent has yet to write down what it was told"}
 }
 
 // errTaskUnfound refuses a move that would start the agent with nothing of

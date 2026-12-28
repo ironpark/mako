@@ -370,8 +370,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   seconds; then it moves by itself, and its row is marked until then.
   **Move now**, in the notice and its menu, stops the turn it is on, moves it
   and tells it to carry on; it is offered while nothing but that turn keeps
-  the session from moving, and not before the agent has written down the
-  first message, which would be lost. Cancel move in its menu, Cancel in the notice where
+  the session from moving, and only once the agent has written down what it
+  was told, which would be lost. Cancel move in its menu, Cancel in the notice where
   Move now is not offered, or dropping it back on its own project leaves it
   where it is (best effort once the move request is already in flight). This
   app keeps the move: quit it, switch daemons or close the session, and it is

@@ -46,6 +46,7 @@ func (s *Session) SetConversation(id, path string) {
 		s.childHooks, s.childLogs = nil, nil
 		s.lastMessage = time.Time{}
 		if prev != "" { // else the one its turns so far were in
+			s.given = nil
 			s.convTurns = s.pub.turns
 		}
 		// Only clear on a switch between two bound conversations (e.g. /clear,

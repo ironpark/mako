@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -29,7 +28,8 @@ import (
 // queueCodex stands in for a codex program with one thread, whose queue does as
 // that of Codex 0.180.0 does: an interrupted turn holds it until another turn
 // begins, however that does and through a restart, and nothing says so. A turn
-// that ends otherwise has the next of the queue begin one.
+// that ends otherwise has the next of the queue begin one. What began a turn is
+// in its log a moment after that, or never, if the turn was stopped before.
 type queueCodex struct {
 	path  string // of the file it keeps its state in between restarts
 	mu    sync.Mutex
@@ -150,7 +150,7 @@ func (c *queueCodex) save() {
 func (c *queueCodex) tell(method string, params map[string]any) {
 	params["threadId"] = queueThread
 	for conn := range c.conns {
-		_ = conn.WriteJSON(map[string]any{"method": method, "params": params})
+		_ = conn.WriteJSON(map[string]any{"method": method, "params": params, "emittedAtMs": time.Now().UnixMilli()})
 	}
 }
 
@@ -163,9 +163,25 @@ func (c *queueCodex) begin(client, text string) func() {
 	c.Took = append(c.Took, text)
 	return func() {
 		c.tell("turn/started", map[string]any{"turn": map[string]any{"id": turn}})
-		c.tell("item/started", map[string]any{"turnId": turn, "item": map[string]any{
-			"type": "userMessage", "id": "item-" + turn, "clientId": client, "content": []map[string]any{{"type": "text", "text": text}},
-		}})
+		take := func() {
+			c.log("user", text)
+			c.tell("item/started", map[string]any{"turnId": turn, "item": map[string]any{
+				"type": "userMessage", "id": "item-" + turn, "clientId": client, "content": []map[string]any{{"type": "text", "text": text}},
+			}})
+		}
+		switch {
+		case strings.Contains(text, "unwritten"):
+		case strings.Contains(text, "late"):
+			time.AfterFunc(700*time.Millisecond, func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if c.active == turn {
+					take()
+				}
+			})
+		default:
+			take()
+		}
 		if !strings.HasPrefix(text, "long") {
 			time.AfterFunc(100*time.Millisecond, func() {
 				c.mu.Lock()
@@ -179,8 +195,21 @@ func (c *queueCodex) begin(client, text string) func() {
 	}
 }
 
+func (c *queueCodex) log(role, text string) {
+	line, _ := json.Marshal(map[string]any{"timestamp": time.Now(), "type": "response_item", "payload": map[string]any{
+		"type": "message", "role": role, "content": []map[string]any{{"type": "input_text", "text": text}},
+	}})
+	if f, err := os.OpenFile(c.Rollout, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+		_, _ = f.Write(append(line, '\n'))
+		_ = f.Close()
+	}
+}
+
 func (c *queueCodex) end(status string) {
 	turn := c.active
+	if status == "interrupted" {
+		c.log("user", "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>")
+	}
 	c.active, c.Held = "", status == "interrupted"
 	c.tell("thread/status/changed", map[string]any{"status": map[string]any{"type": "idle"}})
 	c.tell("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": status}})
@@ -195,9 +224,8 @@ func (c *queueCodex) next() {
 	}
 }
 
-// stoppedCodex is a session of the stand-in whose turn was interrupted with
-// the messages queued in its queue.
-func stoppedCodex(t *testing.T, queued ...string) (d *Daemon, s *session.Session, logs *lockedBuffer, state func() queueState) {
+// openQueueCodex is a session of the stand-in.
+func openQueueCodex(t *testing.T) (d *Daemon, s *session.Session, logs *lockedBuffer, state func() queueState) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in listens on a unix socket")
@@ -214,17 +242,6 @@ func stoppedCodex(t *testing.T, queued ...string) (d *Daemon, s *session.Session
 		t.Fatal(err)
 	}
 	rollout := writeFakeCodexRollout(t, home, queueThread, project)
-	said, _ := json.Marshal(map[string]any{"timestamp": time.Now(), "type": "response_item", "payload": map[string]any{
-		"type": "message", "role": "user", "content": []map[string]any{{"type": "input_text", "text": "long task"}},
-	}})
-	log, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = log.Write(append(said, '\n'))
-	if err := errors.Join(err, log.Close()); err != nil {
-		t.Fatal(err)
-	}
 	(&queueCodex{path: path, queueState: queueState{Rollout: rollout}}).save()
 	if err := d.updateConfigFile(func(c *config.Config) {
 		c.Agents["codex"] = agentspec.Agent{Command: []string{bin}, Env: map[string]string{"CODEX_HOME": home, "MAKO_TEST_QUEUE_CODEX": path}}
@@ -235,10 +252,18 @@ func stoppedCodex(t *testing.T, queued ...string) (d *Daemon, s *session.Session
 	if s, err = d.openSession(t.Context(), &protocol.OpenSession{Agent: "codex", Project: project}); err != nil {
 		t.Fatal(err)
 	}
-	b := d.codexBridge(s.ID())
-	if b == nil {
+	if d.codexBridge(s.ID()) == nil {
 		t.Fatalf("no bridge:\n%s", logs)
 	}
+	return d, s, logs, state
+}
+
+// stoppedCodex is a session of the stand-in whose turn was interrupted with
+// the messages queued in its queue.
+func stoppedCodex(t *testing.T, queued ...string) (d *Daemon, s *session.Session, logs *lockedBuffer, state func() queueState) {
+	t.Helper()
+	d, s, logs, state = openQueueCodex(t)
+	b := d.codexBridge(s.ID())
 	for _, text := range append([]string{"long task"}, queued...) {
 		if err := b.DeliverMessage(t.Context(), text); err != nil {
 			t.Fatal(err)

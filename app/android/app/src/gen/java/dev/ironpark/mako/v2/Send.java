@@ -529,6 +529,50 @@ public  final class Send extends
 
   }
 
+  public static final int IF_LOGGED_FIELD_NUMBER = 9;
+  private boolean ifLogged_;
+  /**
+   * <pre>
+   * if_logged sends nothing, and fails as busy, unless the agent's log has
+   * the conversation with all the agent was told: to stop a session that is to
+   * go on elsewhere from that log (revision 105).
+   * </pre>
+   *
+   * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+   * @return The ifLogged.
+   */
+  @java.lang.Override
+  public boolean getIfLogged() {
+    return ifLogged_;
+  }
+  /**
+   * <pre>
+   * if_logged sends nothing, and fails as busy, unless the agent's log has
+   * the conversation with all the agent was told: to stop a session that is to
+   * go on elsewhere from that log (revision 105).
+   * </pre>
+   *
+   * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+   * @param value The ifLogged to set.
+   */
+  private void setIfLogged(boolean value) {
+    
+    ifLogged_ = value;
+  }
+  /**
+   * <pre>
+   * if_logged sends nothing, and fails as busy, unless the agent's log has
+   * the conversation with all the agent was told: to stop a session that is to
+   * go on elsewhere from that log (revision 105).
+   * </pre>
+   *
+   * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+   */
+  private void clearIfLogged() {
+
+    ifLogged_ = false;
+  }
+
   public static dev.ironpark.mako.v2.Send parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1147,6 +1191,52 @@ public  final class Send extends
       return this;
     }
 
+    /**
+     * <pre>
+     * if_logged sends nothing, and fails as busy, unless the agent's log has
+     * the conversation with all the agent was told: to stop a session that is to
+     * go on elsewhere from that log (revision 105).
+     * </pre>
+     *
+     * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+     * @return The ifLogged.
+     */
+    @java.lang.Override
+    public boolean getIfLogged() {
+      return instance.getIfLogged();
+    }
+    /**
+     * <pre>
+     * if_logged sends nothing, and fails as busy, unless the agent's log has
+     * the conversation with all the agent was told: to stop a session that is to
+     * go on elsewhere from that log (revision 105).
+     * </pre>
+     *
+     * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+     * @param value The ifLogged to set.
+     * @return This builder for chaining.
+     */
+    public Builder setIfLogged(boolean value) {
+      copyOnWrite();
+      instance.setIfLogged(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * if_logged sends nothing, and fails as busy, unless the agent's log has
+     * the conversation with all the agent was told: to stop a session that is to
+     * go on elsewhere from that log (revision 105).
+     * </pre>
+     *
+     * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearIfLogged() {
+      copyOnWrite();
+      instance.clearIfLogged();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Send)
   }
   @java.lang.Override
@@ -1171,10 +1261,11 @@ public  final class Send extends
             "raw_",
             "submitMode_",
             "tuiAction_",
+            "ifLogged_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\n\u0005\u021a\u0006\u0007\u0007\f\b\u0208";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\n\u0005\u021a\u0006\u0007\u0007\f\b\u0208\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

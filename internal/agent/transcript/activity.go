@@ -23,6 +23,8 @@ type Activity struct {
 	status protocol.AgentStatus
 	at     time.Time
 	said   time.Time // when the latest prompt or reply was written
+	heard  []Prompt  // the latest prompts
+	acted  time.Time // when the agent last said or did something
 	tasks  backgroundTasks
 	goal   goalTracker
 	// commands are those the log says the agent takes
@@ -34,10 +36,18 @@ type Activity struct {
 	authClearedAt time.Time
 }
 
+// Prompt is a message of the user's, or of another agent's.
+type Prompt struct {
+	Text string
+	At   time.Time
+}
+
 type ActivityState struct {
 	Status protocol.AgentStatus
 	At     time.Time
 	Said   time.Time
+	Heard  []Prompt  // the latest prompts
+	Acted  time.Time // when the agent last said or did something
 	Agents []*protocol.SubAgent
 	Tasks  []*protocol.BackgroundTask // see backgroundTasks
 	Goal   *protocol.GoalStatus       // see goalTracker
@@ -60,6 +70,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		a.dec, a.subs = logs.NewDecoder(), newSubAgents(logs)
 		a.calls = map[string]*protocol.ChatMessage{}
 		a.status, a.at, a.said = "", time.Time{}, time.Time{}
+		a.heard, a.acted = nil, time.Time{}
 		a.tasks = backgroundTasks{}
 		a.goal = goalTracker{}
 		a.commands = nil
@@ -122,6 +133,7 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 			}
 		}
 		for _, m := range a.dec.Line(line) {
+			a.follow(m)
 			if m.GetRole() != "tool" {
 				if a.tail.Updated.After(a.said) {
 					a.said = a.tail.Updated
@@ -151,6 +163,8 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		Status:        a.status,
 		At:            a.at,
 		Said:          a.said,
+		Heard:         slices.Clone(a.heard),
+		Acted:         a.acted,
 		Agents:        a.subs.Read(path, a.list),
 		Tasks:         a.tasks.list(),
 		Goal:          a.goal.snapshot(),
@@ -159,6 +173,29 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		AuthErrorAt:   a.authAt,
 		AuthClearedAt: a.authClearedAt,
 	}, nil
+}
+
+// heardMax is how many of the latest prompts are kept.
+const heardMax = 32
+
+// interruptions start what an agent has the user say of a turn stopped.
+var interruptions = []string{"<turn_aborted>", "[Request interrupted by user"}
+
+// follow notes m as something the agent heard, said or did.
+func (a *Activity) follow(m *protocol.ChatMessage) {
+	at := a.tail.Updated
+	if ms := m.GetAt(); ms != 0 {
+		at = time.UnixMilli(ms)
+	}
+	switch {
+	case m.GetRole() == "user":
+		if text := strings.TrimSpace(m.GetText()); !slices.ContainsFunc(interruptions, func(p string) bool { return strings.HasPrefix(text, p) }) {
+			a.heard = append(a.heard, Prompt{Text: text, At: at})
+			a.heard = a.heard[max(0, len(a.heard)-heardMax):]
+		}
+	case (m.GetRole() == "assistant" || m.GetRole() == "tool" && !m.GetOutput()) && at.After(a.acted):
+		a.acted = at
+	}
 }
 
 // resultKept is as much of a task's result as is kept for the whole

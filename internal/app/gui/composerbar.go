@@ -3,6 +3,7 @@ package gui
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -311,23 +312,28 @@ func (m *model) attachFiles(id string) {
 // daemon's Send RPC when linked (so managed agents such as Codex can run
 // graceful turn/interrupt with force-restart fallback) and falling back to
 // writing the interrupt key directly to the terminal attachment.
-func (m *model) stopTurn(id string) { m.interruptTurn(id, func() {}) }
+func (m *model) stopTurn(id string) { m.interruptTurn(id, false, func(error) {}) }
+
+// errUnsent is that a turn could not be asked to stop.
+var errUnsent = errors.New("the agent is not reached")
 
 // interruptTurn is stopTurn, calling failed if the turn could not be stopped.
-func (m *model) interruptTurn(id string, failed func()) {
+// With ifLogged the daemon leaves it, saying it is busy, while the agent's log
+// lacks something the agent was told.
+func (m *model) interruptTurn(id string, ifLogged bool, failed func(error)) {
 	s, ok := m.session(id)
 	if m.ompRPCControls(id) {
-		m.abortOMPQueue(id, failed)
+		m.abortOMPQueue(id, func() { failed(errUnsent) })
 		return
 	}
 	known, _ := registry.Lookup(s.GetAgent())
 	keys := agent.Interrupt(known.Driver)
 	conn := m.sessions.connOf(id)
 	if !ok || !m.link.isLinked() {
-		if conn != nil {
+		if conn != nil && !ifLogged {
 			conn.Send(keys)
 		} else {
-			failed()
+			failed(errUnsent)
 		}
 		return
 	}
@@ -339,17 +345,20 @@ func (m *model) interruptTurn(id string, failed func()) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys})
+		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys, IfLogged: ifLogged})
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		if err == nil {
 			return
 		}
-		if conn != nil && (client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)) {
+		if conn != nil && !ifLogged && (client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)) {
 			conn.Send(keys)
 			return
 		}
-		failed()
+		failed(err)
+		if ifLogged && protocol.HasCode(err, protocol.CodeBusy) {
+			return
+		}
 		m.chatState(id).host.setSendNote(Tf("Could not stop the turn: %s", err.Error()))
 	})
 }

@@ -48,8 +48,8 @@ type sessionViewState struct {
 	// toastedNotices tracks the latest session Notice (by session start time
 	// and seq) already surfaced as a toast in this window.
 	toastedNotices map[string]toastedNotice
-	// Logged are the sessions whose conversation has a message in its agent's
-	// log, so that the agent finds it again, started anew.
+	// Logged are the sessions whose agent has all it was told in its log, so
+	// that it finds that again, started anew.
 	Logged *ggui.StateValue[map[string]bool]
 	// Printed is when each session last said something, to the minute, kept
 	// apart from Sessions so a busy program does not redraw every list of them;

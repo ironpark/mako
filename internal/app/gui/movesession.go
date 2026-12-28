@@ -142,28 +142,41 @@ func (m *model) toastWaiting(mv *folderMove, why string) {
 
 // canMoveNow reports whether session id waits to move for nothing but the
 // turn its agent is on, which moveNow can stop and is not stopping yet. One
-// that cannot move after all is not to be stopped for it, nor one on its first
-// turn until its agent has written down what it was told: started again before,
-// it would know nothing of it.
+// that cannot move after all is not to be stopped for it, nor one whose agent
+// has yet to write down something it was told: started again before, it would
+// know nothing of it. A daemon that does not tell of that may lose it.
 func (m *model) canMoveNow(id string) bool {
 	mv := m.moveOf(id)
 	s, ok := m.session(id)
-	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && signal.Get(m.sessions.Logged)[id] && m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
+	return ok && mv != nil && mv.state == moveWaiting && !mv.stopping && signal.Get(m.sessions.Logged)[id] &&
+		nodeSupportsRevision(signal.Get(m.sessions.Conn), signal.Get(m.sessions.Nodes), s.GetNodeId(), protocol.RevisionUnlogged) &&
+		m.cannotMove(s) == "" && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
 }
 
 // moveNow stops the turn the session of mv is on, so that it moves without
 // being done. It is told to carry on once it has moved. A mv that is not the
-// session's move any more, as from a menu left open, stops nothing.
+// session's move any more, as from a menu left open, stops nothing, and the
+// daemon, which knows better than the window, none whose log lacks something.
 func (m *model) moveNow(mv *folderMove) {
 	if mv == nil || m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
 		return
 	}
 	mv.stopping, mv.notBefore, mv.refusals = true, time.Time{}, 0
 	m.setMove(mv.id, mv)
-	m.interruptTurn(mv.id, func() {
-		if cur := m.moveOf(mv.id); cur != nil { // which may have taken the place of mv
-			cur.turnStop = turnStop{}
-			m.setMove(cur.id, cur)
+	m.interruptTurn(mv.id, true, func(err error) {
+		cur := m.moveOf(mv.id) // which may have taken the place of mv
+		if cur == nil {
+			return
+		}
+		cur.turnStop = turnStop{}
+		m.setMove(cur.id, cur)
+		if protocol.HasCode(err, protocol.CodeBusy) {
+			signal.Update(m.sessions.Logged, func(logged map[string]bool) map[string]bool {
+				logged = maps.Clone(logged)
+				delete(logged, cur.id)
+				return logged
+			})
+			m.toastWaiting(cur, T("The agent has yet to write down its last message, which would be lost."))
 		}
 	})
 }

@@ -216,6 +216,9 @@ message SessionInfo {
   // current job; unset when it told of none, or once the session has ended
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
+  // unlogged says that the agent was told something its log does not have
+  // yet, and which it would lose, stopped now (revision 105).
+  bool unlogged = 53;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).
@@ -610,6 +613,10 @@ message Send {
   // "toggle_transcript", "background_tasks", "artifact_review") resolved
   // against the session's active keymap and terminal keyboard modes (revision 88).
   string tui_action = 8;
+  // if_logged sends nothing, and fails as busy, unless the agent's log has
+  // the conversation with all the agent was told: to stop a session that is to
+  // go on elsewhere from that log (revision 105).
+  bool if_logged = 9;
 }
 
 // CaptureSession dumps a session's terminal screen and scrollback in plain

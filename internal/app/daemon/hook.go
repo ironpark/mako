@@ -810,6 +810,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			ev.Prompt = ""
 		}
 		d.maybeAutoNameSessionFromPrompt(ctx, s, ev.Prompt)
+		s.ReportTold(ev.Prompt, time.Unix(0, msg.Seq))
 		if !s.ReportPrompt(d.unaskedMessages(s.ID(), ev.Prompt), msg.Seq) {
 			// Codex app-server turn/started or agy statusLine heartbeats can
 			// advance statusSeq in-process before the external prompt hook

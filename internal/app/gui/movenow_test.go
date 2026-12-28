@@ -17,6 +17,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	shared "github.com/ironpark/mako/internal/wire/workspace"
@@ -28,6 +30,7 @@ type stopRig struct {
 	m       *model
 	p       *ggui.Probe
 	stops   chan string
+	sent    chan *protocol.Send
 	stopped chan error
 	asked   chan *protocol.SwitchSessionAgent
 	answers chan error
@@ -37,7 +40,7 @@ type stopRig struct {
 func newStopRig(t *testing.T, sessions ...*protocol.SessionInfo) *stopRig {
 	t.Helper()
 	useEnglish(t)
-	r := &stopRig{stops: make(chan string, 16), stopped: make(chan error, 16), asked: make(chan *protocol.SwitchSessionAgent, 16), answers: make(chan error, 16), now: time.Now().Add(time.Hour)}
+	r := &stopRig{stops: make(chan string, 16), sent: make(chan *protocol.Send, 16), stopped: make(chan error, 16), asked: make(chan *protocol.SwitchSessionAgent, 16), answers: make(chan error, 16), now: time.Now().Add(time.Hour)}
 	reply := func(s *transport.Stream, id string, err error, ok func()) {
 		if err == nil {
 			ok()
@@ -53,6 +56,9 @@ func newStopRig(t *testing.T, sessions ...*protocol.SessionInfo) *stopRig {
 		switch env.Type() {
 		case protocol.TypeSend, protocol.TypeOMPAction:
 			go func() {
+				if req, err := protocol.Body[*protocol.Send](env); err == nil {
+					r.sent <- req
+				}
 				r.stops <- string(env.Type())
 				reply(s, env.GetId(), <-r.stopped, func() { _ = s.Send(protocol.TypeSessionInfo, env.GetId(), idleIn("bee", "/w/from")) })
 			}()
@@ -573,11 +579,44 @@ func TestMoveNowWaitsForTheTaskToBeWritten(t *testing.T) {
 	}
 }
 
+// The daemon knows better what is written down, and is asked to stop the turn
+// only then. If it does not, the move goes on waiting, and is offered again once
+// the window hears that all is.
+func TestMoveNowRefusedForAnUnwrittenMessage(t *testing.T) {
+	r := newStopRig(t, workingBee())
+	r.m.moveSession("bee", folder("/w/dest"))
+	mv := r.m.moveOf("bee")
+	r.stopped <- &protocol.CodedError{Code: protocol.CodeBusy, Message: "the agent has yet to write down what it was told"}
+	r.m.moveNow(mv)
+	if req := <-r.sent; !req.GetIfLogged() || len(req.GetKeys()) == 0 {
+		t.Fatalf("asked with %v", req)
+	}
+	probeUntil(t, r.p, "the refusal", func() bool { return !mv.stopping })
+	r.check()
+	if r.m.moveOf("bee") != mv || mv.state != moveWaiting || mv.stopped || r.m.canMoveNow("bee") || len(r.asked) != 0 {
+		t.Fatalf("after the refusal: %+v, offered %v", mv, r.m.canMoveNow("bee"))
+	}
+	signal.Set(r.m.sessions.Logged, map[string]bool{"bee": true})
+	if !r.m.canMoveNow("bee") {
+		t.Fatal("not offered again")
+	}
+	// An older daemon stops it at any time.
+	signal.Update(r.m.sessions.Conn, func(c connState) connState {
+		c.Self = proto.CloneOf(c.Self)
+		c.Self.Revision = protocol.RevisionUnlogged - 1
+		return c
+	})
+	if r.m.canMoveNow("bee") {
+		t.Fatal("offered by a daemon that does not look")
+	}
+}
+
 // A poll says which conversations are written down, which the list of sessions
 // leaves out.
 func TestPollTellsTheConversationsWritten(t *testing.T) {
-	bee, ant := workingBee(), idleIn("ant", "/w/from")
+	bee, ant, cat := workingBee(), idleIn("ant", "/w/from"), idleIn("cat", "/w/from")
 	bee.LastMessage = protocol.Time(time.Now())
+	cat.LastMessage, cat.Unlogged = protocol.Time(time.Now()), true
 	m, _ := fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		switch env.Type() {
 		case protocol.TypeHello:
@@ -585,7 +624,7 @@ func TestPollTellsTheConversationsWritten(t *testing.T) {
 		case protocol.TypeListNodes:
 			return s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{}) == nil
 		case protocol.TypeListSess:
-			return s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: []*protocol.SessionInfo{bee, ant}}) == nil
+			return s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: []*protocol.SessionInfo{bee, ant, cat}}) == nil
 		}
 		return s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "not asked of this daemon"}) == nil
 	})
@@ -595,7 +634,7 @@ func TestPollTellsTheConversationsWritten(t *testing.T) {
 	probeUntil(t, p, "the daemon", m.link.isLinked)
 	m.poll(t.Context())
 	probeUntil(t, p, "the sessions", func() bool { _, ok := m.session("ant"); return ok })
-	if got := signal.Peek(m.sessions.Logged); !got["bee"] || got["ant"] {
+	if got := signal.Peek(m.sessions.Logged); !got["bee"] || got["ant"] || got["cat"] {
 		t.Fatalf("written down: %v", got)
 	}
 }

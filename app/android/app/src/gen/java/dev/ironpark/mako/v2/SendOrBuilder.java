@@ -156,4 +156,16 @@ public interface SendOrBuilder extends
    */
   com.google.protobuf.ByteString
       getTuiActionBytes();
+
+  /**
+   * <pre>
+   * if_logged sends nothing, and fails as busy, unless the agent's log has
+   * the conversation with all the agent was told: to stop a session that is to
+   * go on elsewhere from that log (revision 105).
+   * </pre>
+   *
+   * <code>bool if_logged = 9 [json_name = "ifLogged"];</code>
+   * @return The ifLogged.
+   */
+  boolean getIfLogged();
 }

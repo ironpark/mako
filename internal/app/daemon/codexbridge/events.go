@@ -329,7 +329,9 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		b.noteTurnStartedLocked(p.Turn.ID)
 		b.mu.Unlock()
 		m.maybeBindThread(s, b, epoch)
-		s.ReportStatus(protocol.AgentWorking, b.seqFor(n.EmittedAtMs))
+		seq := b.seqFor(n.EmittedAtMs)
+		s.ReportTold("", time.Unix(0, seq))
+		s.ReportStatus(protocol.AgentWorking, seq)
 		m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step})
 
 	case "item/started":

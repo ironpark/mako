@@ -508,7 +508,7 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 	}
 	info := s.Info()
 	if activity, err := conv.activity.Read(info, path); err == nil {
-		s.ReportActivity(info.GetConversationId(), activity.Status, activity.At, activity.Said, activity.Agents)
+		s.ReportActivity(info.GetConversationId(), activity)
 		authErr := enrichAuthError(info.GetAgent(), d.sessionAuthEnv(s), activity.AuthError)
 		s.ReportLogAuthError(info.GetConversationId(), authErr, activity.AuthErrorAt, activity.AuthClearedAt)
 		s.ReportTasks(info.GetConversationId(), activity.Tasks)

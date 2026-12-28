@@ -639,10 +639,10 @@ func (m *model) poll(ctx context.Context) {
 		if !t.IsZero() {
 			printed[sessions[i].GetId()] = t.Truncate(time.Minute)
 		}
-		if sessions[i].GetLastMessage() != nil {
+		if sessions[i].GetLastMessage() != nil && !sessions[i].GetUnlogged() {
 			logged[sessions[i].GetId()] = true
 		}
-		sessions[i].LastOutput, sessions[i].LastMessage = nil, nil
+		sessions[i].LastOutput, sessions[i].LastMessage, sessions[i].Unlogged = nil, nil, false
 		// An agent at work spins a glyph at the head of its title, which
 		// the daemon then reports changed every second: without it, the
 		// sessions read the same, and nothing showing them is rebuilt.
