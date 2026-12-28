@@ -758,17 +758,6 @@ func (m *model) leftRunning(s *protocol.SessionInfo) string {
 	return ""
 }
 
-// moveMark says in an agent's row that it is waiting to move, and where to.
-func moveMark(m *model, id string) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		mv := signal.Get(m.sessions.Moves)[id].ahead()
-		if mv == nil {
-			return widget.EmptyBox()
-		}
-		return ui.Tooltip(icon("square-arrow-right").Size(12).Color(skin.Muted), Tf("Moves to %s once it is done", mv.name))
-	})
-}
-
 // agentGroupDrop moves an agent, or a new session, dropped anywhere on w, the
 // group of project g in the agents list, to g. The group's own agents only
 // reorder, but one with a move to take back stays by it. rows are the group's

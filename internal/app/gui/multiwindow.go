@@ -2137,7 +2137,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 					line = append(line, agentKeyHint(key))
 				}
 			}
-			line = append(line, moveMark(m, sid), widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
+			line = append(line, widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
 			sub := tag.Where
 			if tag.Host != "" && !tag.Here {
 				sub = joinNonEmpty(sub, tag.Host)

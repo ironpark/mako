@@ -367,15 +367,16 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   to them, as when switching agents. A session at work is listed in the
   other project at once, but works in its old folder until it, its
   background commands and the agents it started have been done for two
-  seconds; then it moves by itself, and its row is marked until then.
-  **Move now**, in the notice and its menu, stops the turn it is on, moves it
-  and tells it to carry on; it is offered while nothing but that turn keeps
-  the session from moving, and only once the agent has written down what it
-  was told, which would be lost. A command that was cut off may go on
-  running in the background; the agent is told to check for it. Cancel move in its menu, Cancel in the notice where
-  Move now is not offered, or dropping it back on its own project leaves it
-  where it is (best effort once the move request is already in flight). This
-  app keeps the move: quit it, switch daemons or close the session, and it is
+  seconds; then it moves by itself. **Move now**, in the notice and its
+  menu, stops the turn it is on, moves it and tells it to carry on; it is
+  offered while nothing but that turn keeps the session from moving, and
+  only once the agent has written down what it was told, which would be
+  lost. A command that was cut off may go on running in the background; the
+  agent is told to check for it. Cancel move in its menu, Cancel in the
+  notice where Move now is not offered, or dropping it back on its own
+  project leaves it where it is (best effort once the move request is
+  already in flight). This app keeps the move: quit it, switch daemons or
+  close the session, and it is
   forgotten, as when the session ends before it could move. A shell, or a
   session dropped on another host's project, starts again there instead.
 - **Tabs and panes.** Open sessions as tabs, and drag them to split, move
