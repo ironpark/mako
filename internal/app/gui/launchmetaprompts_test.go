@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -767,5 +768,29 @@ func TestNewSessionTrustWithdrawnWhileAnswered(t *testing.T) {
 				t.Fatalf("asks again of %v, ran %v", ask.File, ran)
 			}
 		})
+	}
+}
+
+// A first message too long for a cloud session is told in the tab, also when
+// a short call makes it and no files go with it.
+func TestNewSessionCloudPromptTooLong(t *testing.T) {
+	for _, tc := range []struct {
+		made int
+		sent bool
+	}{
+		{cloudFirstArgMax - len("--cloud=") - len(metaPromptMark("automate")+"\n"), true},
+		{cloudFirstArgMax - len("--cloud=") - len(metaPromptMark("automate")+"\n") + 1, false},
+	} {
+		m, id, l, p, _, opened := launchPromptsProbe(t, newSession{Agent: agentcli.CloudAgent, Prompt: "//automate"}, launchTestPrompts, promptOutput(strings.Repeat("x", tc.made)))
+		m.submitLaunch(id)
+		if tc.sent {
+			nextOpen(t, p, opened)
+			continue
+		}
+		probeUntil(t, p, "the length told", func() bool { return signal.Peek(l.Err) != "" })
+		if got := signal.Peek(l.Err); got != T("The first message is too long for a cloud session.") || signal.Peek(l.Starting) || signal.Peek(l.Form).Prompt != "//automate" {
+			t.Errorf("told %q, starting %v, prompt %q", got, signal.Peek(l.Starting), signal.Peek(l.Form).Prompt)
+		}
+		noneOpened(t, opened)
 	}
 }
