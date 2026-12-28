@@ -851,7 +851,7 @@ func TestMoveNow(t *testing.T) {
 			t.Cleanup(func() { m.post = nil })
 			probeUntil(t, p, "the daemon", m.link.isLinked)
 			status := func(id string, st protocol.AgentStatus) {
-				m.editSession(id, func(s *protocol.SessionInfo) { s.Status = st })
+				m.editSession(id, func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
 			}
 
 			if m.canMoveNow("bee") {
@@ -924,7 +924,7 @@ func TestMoveNowComesToNothing(t *testing.T) {
 		bee.Status = protocol.AgentWorking
 		m, p, asked, answers = moveRig(t, bee)
 		status = func(st protocol.AgentStatus) {
-			m.editSession("bee", func(s *protocol.SessionInfo) { s.Status = st })
+			m.editSession("bee", func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
 		}
 		now := time.Now().Add(time.Hour)
 		check = func() { now = now.Add(2 * time.Minute); m.checkMoves(now); p.Frame() }

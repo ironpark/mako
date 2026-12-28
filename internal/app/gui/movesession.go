@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -65,8 +66,8 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	}
 	if under != nil && under.state != moveSending {
 		before = *under
-		if under.state == moveSettled && onTurn(s) { // it has its note
-			before.stopping, before.stopped = false, false
+		if under.state == moveSettled && before.begunSince(s) { // it has its note
+			before.turnStop = turnStop{}
 		}
 		m.dropMove(under)
 		under = nil
@@ -89,7 +90,7 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		m.startSessionFrom(o, newSession{Agent: agentspec.Target(s.GetAgent(), s.GetProfile()), NodeID: g.NodeID, Project: dir}, outgoing{})
 		return
 	}
-	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: before.moved, stopping: before.stopping, stopped: before.stopped}
+	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: before.moved, turnStop: before.turnStop}
 	if at, _ := set.placeOf(g.Key, groupOwners(g)); !g.None && set.spaceID(at) == o.space {
 		mv.section, mv.owners = g.Key, groupOwners(g)
 	}
@@ -161,7 +162,7 @@ func (m *model) moveNow(mv *folderMove) {
 	m.setMove(mv.id, mv)
 	m.interruptTurn(mv.id, func() {
 		if cur := m.moveOf(mv.id); cur != nil { // which may have taken the place of mv
-			cur.stopping, cur.stopped = false, false
+			cur.turnStop = turnStop{}
 			m.setMove(cur.id, cur)
 		}
 	})
@@ -214,12 +215,35 @@ type folderMove struct {
 	// not see.
 	refusals int
 
-	stopping bool // moveNow is stopping the turn it waits for
-	stopped  bool // that turn has ended, and no other has begun since
+	turnStop
 
 	cancelled bool        // taken back while the daemon was at it
 	next      *folderMove // where the user has it go after that
 	moved     time.Time   // when the daemon last moved the session, zero for never
+}
+
+// turnStop is how far moveNow has come with the turn a move waits for.
+type turnStop struct {
+	stopping bool // it is being stopped
+	stopped  bool // it has ended, and no other has begun since
+	// The status of the session as it ended: since when, and the turns ended.
+	at    time.Time
+	turns uint64
+}
+
+// ended has the turn that was being stopped over, as s says.
+func (t *turnStop) ended(s *protocol.SessionInfo) {
+	t.stopped, t.at, t.turns = true, protocol.TimeOf(s.GetStatusAt()), s.GetTurns()
+	if waitsForUser(s) {
+		t.turns++ // the one it is still on
+	}
+}
+
+// begunSince reports whether the agent of s began another turn since the one
+// stopped ended. That its terminal shows it busy does not say so, nor does a
+// status from before: either may come in late.
+func (t *turnStop) begunSince(s *protocol.SessionInfo) bool {
+	return t.stopped && (protocol.AtWork(s.GetStatus()) && protocol.TimeOf(s.GetStatusAt()).After(t.at) || s.GetTurns() > t.turns)
 }
 
 const (
@@ -327,6 +351,7 @@ func (m *model) sendMove(mv *folderMove, s *protocol.SessionInfo) {
 	}
 	if mv.stopped {
 		req.Note = carryOnNote(s.GetProject(), mv.dir)
+		log.Printf("mako: move session %s: asked for with a note to carry on", mv.id)
 	}
 	gen := m.link.generation()
 	signal.Async(func() (*protocol.SwitchSessionAgentResult, error) {
@@ -385,7 +410,7 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 	if now, ok := m.session(mv.id); ok {
 		next.from = m.spaceOfSession(now)
 	}
-	next.moved, next.stopping, next.stopped = mv.moved, mv.stopping, mv.stopped
+	next.moved, next.turnStop = mv.moved, mv.turnStop
 	m.setMove(mv.id, next)
 	m.checkMoves(time.Now())
 }
@@ -439,6 +464,9 @@ func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult)
 	was := m.whereabouts()
 	m.showSwitchedSession(mv.id, res)
 	if now, ok := m.session(mv.id); ok {
+		if mv.stopped { // no turn has begun in the agent started for the move
+			mv.ended(now)
+		}
 		m.updateSpaces(m.holdSpawned(now, was, m.moving(to, nil, []*protocol.SessionInfo{now})))
 		m.moveProjectTab(now, scope, from)
 	}
@@ -621,8 +649,8 @@ func (m *model) checkMovesIn(d time.Duration) {
 func (m *model) checkMoves(now time.Time) {
 	for id, mv := range signal.Peek(m.sessions.Moves) {
 		s, ok := m.session(id)
-		if ok && mv.state == moveSettled && onTurn(s) { // it has its note
-			mv.stopping, mv.stopped = false, false
+		if ok && mv.begunSince(s) { // on something else by now, or on its note
+			mv.turnStop = turnStop{}
 		}
 		if mv.state != moveWaiting {
 			continue
@@ -642,13 +670,14 @@ func (m *model) checkMoves(now time.Time) {
 		}
 		if m.atWork(s) != "" {
 			mv.rested = time.Time{}
-			if mv.stopped && onTurn(s) { // on another turn since
-				mv.stopping, mv.stopped = false, false
+			if mv.stopping && !mv.stopped && !onTurn(s) {
+				mv.ended(s)
 			}
-			mv.stopped = mv.stopped || mv.stopping && !onTurn(s)
 			continue
 		}
-		mv.stopped = mv.stopped || mv.stopping
+		if mv.stopping && !mv.stopped {
+			mv.ended(s)
+		}
 		if mv.rested.IsZero() {
 			mv.rested = now
 			m.checkMovesIn(moveSettle)

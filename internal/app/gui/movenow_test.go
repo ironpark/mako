@@ -85,7 +85,7 @@ func loggedAll(sessions []*protocol.SessionInfo) map[string]bool {
 }
 
 func (r *stopRig) status(st protocol.AgentStatus) {
-	r.m.editSession("bee", func(s *protocol.SessionInfo) { s.Status = st })
+	r.m.editSession("bee", func(s *protocol.SessionInfo) { s.Status, s.StatusAt = st, protocol.Time(time.Now()) })
 }
 
 func (r *stopRig) check() { r.now = r.now.Add(2 * time.Minute); r.m.checkMoves(r.now); r.p.Frame() }
@@ -594,5 +594,56 @@ func TestPollTellsTheConversationsWritten(t *testing.T) {
 	probeUntil(t, p, "the sessions", func() bool { _, ok := m.session("ant"); return ok })
 	if got := signal.Peek(m.sessions.Logged); !got["bee"] || got["ant"] {
 		t.Fatalf("written down: %v", got)
+	}
+}
+
+// A stopped agent has its note though the window hears late that it was busy,
+// before or after it hears that the turn is over. One the user has told
+// something since has not, on that turn still or done with it unseen.
+func TestCarryOnNoteAndALateUpdate(t *testing.T) {
+	const idle, working = protocol.AgentIdle, protocol.AgentWorking
+	type update struct {
+		status protocol.AgentStatus
+		busy   bool
+		at     int // when its status began: 0 as it was stopped, 1 as that ended
+		turns  uint64
+	}
+	done := update{status: idle, at: 1, turns: 1}
+	for name, tt := range map[string]struct {
+		updates []update
+		note    bool
+	}{
+		"busy, then done":                {[]update{{status: working, busy: true}, done}, true},
+		"done, then busy":                {[]update{done, {status: idle, busy: true, at: 1, turns: 1}, done}, true},
+		"done, then its status before":   {[]update{done, {status: working, busy: true}, done}, true},
+		"told something else":            {[]update{done, {status: working, at: 2, turns: 1}, {status: idle, at: 3, turns: 2}}, false},
+		"told something else, unseen":    {[]update{done, {status: idle, at: 3, turns: 2}}, false},
+		"busy late, told something else": {[]update{done, {status: idle, busy: true, at: 1, turns: 1}, {status: working, at: 2, turns: 1}, {status: idle, at: 3, turns: 2}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t, workingBee())
+			began := time.Now()
+			apply := func(u update) {
+				r.m.editSession("bee", func(s *protocol.SessionInfo) {
+					s.Status, s.Busy, s.Turns, s.StatusAt = u.status, u.busy, u.turns, protocol.Time(began.Add(time.Duration(u.at)*time.Second))
+				})
+				r.now = r.now.Add(time.Second)
+				r.m.checkMoves(r.now)
+			}
+			apply(update{status: working})
+			r.m.moveSession("bee", folder("/w/dest"))
+			r.stopped <- nil
+			r.m.moveNow(r.m.moveOf("bee"))
+			probeUntil(t, r.p, "the stop", func() bool { return len(r.stops) == 1 })
+			r.settle()
+			for _, u := range tt.updates {
+				apply(u)
+			}
+			r.check()
+			r.check()
+			if got := r.request(t).GetNote() != ""; got != tt.note {
+				t.Fatalf("told to carry on: %v, want %v", got, tt.note)
+			}
+		})
 	}
 }
