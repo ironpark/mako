@@ -274,6 +274,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	if len(pinned) > 0 {
 		l.groups = append(l.groups, agentGroup{Pinned: true, IDs: sessionIDs(pinned)})
 	}
+	none := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.None })
 	key := func(s *protocol.SessionInfo) string {
 		switch l.by {
 		case agentGroupFolder:
@@ -285,7 +286,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			}
 			g := groups[sectionOf[s.GetId()]]
 			if g.None { // one group, by whichever path of the home folder
-				g = groups[slices.IndexFunc(groups, func(o sessionGroup) bool { return o.None })]
+				g = groups[none]
 			}
 			return g.Key
 		case agentGroupMachine:
@@ -603,8 +604,9 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag := drags.of(name)
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
-			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
+			// Past its ends are the groups of other projects, which take the row,
+			// or new sessions in none, which do not.
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1 || i+1 == ownAt, agentDragSlop, 0)
 		}
 		var in []ggui.Widget
 		for _, id := range groupIDs {

@@ -430,6 +430,31 @@ func TestNewSessionsReorderedBelowTheGroupsKeepTheirPlaces(t *testing.T) {
 	}
 }
 
+// With new sessions in no group below them, the last group's agents can be
+// dropped a little under its last row, as when nothing is below.
+func TestAgentsDropUnderTheLastGroupAboveNewSessions(t *testing.T) {
+	home := setHome(t)
+	for name, dir := range map[string]string{"in no project": home, "in the last project": "/w/b"} {
+		t.Run(name, func(t *testing.T) {
+			m := noProjectModel(t)
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", dir), idleIn("cat", dir)})
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+			m.setScope(scopeKey{})
+			p.Frame()
+			cat := sidebarRowAt(t, p, "cat")
+			row := cat.Y - sidebarRowAt(t, p, "bee").Y
+			dragRow(t, p, sidebarRowAt(t, p, "bee"), cat.Add(ggui.Pt(0, row/2+agentDragSlop/2)))
+			m.setScope(scopeKey{})
+			p.Frame()
+			if got, want := signal.Untrack(m.slotTabs), []string{"ant", "cat", "bee", id}; !slices.Equal(got, want) {
+				t.Fatalf("the rows are %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // Dropped on a project with no agents, a new session is listed under that
 // project's heading, where the tree has it, as an agent moved there is. One
 // not dragged anywhere stays where it was.

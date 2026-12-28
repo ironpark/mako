@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -154,6 +155,36 @@ func TestNewSessionIsListedBelowTheLastGroup(t *testing.T) {
 				t.Fatalf("it is drawn at %v, not below the last agent at %v", row.Y, last.Y)
 			}
 		})
+	}
+}
+
+// One line sets what is in no project apart from the last project: over the
+// chats, with none between them and the new sessions, or else over those.
+func TestOneLineIsBelowTheProjects(t *testing.T) {
+	useEnglish(t)
+	home := setHome(t)
+	m := noProjectModel(t)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("kit", home)})
+	p := newShortcutsProbe(t, m)
+	m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	m.setScope(scopeKey{})
+	p.Frame()
+	gap := func(above, below string) float64 {
+		t.Helper()
+		return math.Round(sidebarRowAt(t, p, below).Y - sidebarRowAt(t, p, above).Y)
+	}
+	rows, line := gap("ant", "bee"), gap("bee", "kit")
+	if line < rows+10 {
+		t.Fatalf("the chats in no project are %v under the last project, its own rows %v apart", line, rows)
+	}
+	if got := gap("kit", "New session"); got != rows {
+		t.Fatalf("the new session is %v under the chats in no project, want %v", got, rows)
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("cat", "/w/b")})
+	p.Frame()
+	if got := gap("cat", "New session"); got != line {
+		t.Fatalf("with no such chats the new session is %v under the last project, want %v", got, line)
 	}
 }
 
