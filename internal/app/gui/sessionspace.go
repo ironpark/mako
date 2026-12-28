@@ -28,6 +28,7 @@ type whereabouts struct {
 	kept    shared.KeptSessions
 	parents shared.SessionParents
 	homes   map[string]int // the space of each section, by its ID
+	moving  map[string]int // the space each session on the move is listed in, by SessionKey
 }
 
 // whereaboutsIn are the whereabouts in the spaces of set of groups, the
@@ -66,8 +67,23 @@ func (m *model) sectionsNow(l spaceList, sessions []*protocol.SessionInfo) []ses
 	return groupProjects(sessions, m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, l.Projects, l.Names)
 }
 
+// with is w with the sessions of moving listed in the spaces it has them in,
+// as previewMoves gives them. Those they spawned stay where they are.
+func (w whereabouts) with(moving map[string]string) whereabouts {
+	w.moving = make(map[string]int, len(moving))
+	for key, space := range moving {
+		if at := spaceIndex(w.set.Spaces, space); at >= 0 {
+			w.moving[key] = at + 1
+		}
+	}
+	return w
+}
+
 // of is the index of the space that lists session s.
 func (w whereabouts) of(s *protocol.SessionInfo) int {
+	if at, ok := w.moving[shared.KeyOf(s)]; ok {
+		return at
+	}
 	if i, ok := w.kept.Space(shared.KeyOf(s), w.parents); ok {
 		return i + 1
 	}
@@ -127,8 +143,10 @@ func (w whereabouts) groups(i int, groups []sessionGroup) []sessionGroup {
 // Moving between spaces -------------------------------------------------------
 
 // moveTo moves the sections of IDs sections, with the sessions listed with
-// them, and sessions, which leave their sections, to the space of ID to.
+// them, and sessions, which leave their sections, to the space of ID to. Of
+// a session listed where it is still to move, only where it goes changes.
 func (m *model) moveTo(to string, sections []string, sessions []*protocol.SessionInfo) {
+	sessions = slices.DeleteFunc(slices.Clone(sessions), func(s *protocol.SessionInfo) bool { return m.moveAhead(to, sections, s) })
 	m.movingTabs(m.withSessions(sessions), func() { m.updateSpaces(m.moving(to, sections, sessions)) })
 }
 
@@ -187,6 +205,59 @@ func (m *model) moving(to string, sections []string, sessions []*protocol.Sessio
 		}
 		return dropRedundant(in(spaces), spaces, all, affected)
 	}
+}
+
+// holdSpawned is edit, a change of the spaces for a move of session s to
+// another folder, which leaves those s spawned, and those they did, in the
+// spaces was has them in.
+func (m *model) holdSpawned(s *protocol.SessionInfo, was whereabouts, edit func([]space) []space) func([]space) []space {
+	l, sessions := signal.Peek(m.Spaces), m.sessions.peekList()
+	groups, remembered := m.sectionsNow(l, sessions), m.sessions.rememberedParents()
+	return func(spaces []space) []space {
+		spaces = edit(spaces)
+		now := func() whereabouts {
+			l.Spaces = spaces
+			return whereaboutsIn(spaceSet{spaceList: l}, groups, remembered)
+		}
+		// Those nearest to s first, as one held holds those below it.
+		for _, o := range spawnedBy(s, sessions, was.parents) {
+			key, at := shared.KeyOf(o), was.of(o)-1
+			if directSSH(o) || at < 0 || at >= len(spaces) || now().of(o) == at+1 {
+				continue
+			}
+			for i := range spaces {
+				spaces[i].Sessions = slices.DeleteFunc(spaces[i].Sessions, func(k string) bool { return k == key })
+			}
+			if now().of(o) != at+1 {
+				spaces[at].Sessions = append(spaces[at].Sessions, key)
+			}
+		}
+		return spaces
+	}
+}
+
+// spawnedBy are those of sessions that s spawned, as parents says, and those
+// they did, the nearest to s first.
+func spawnedBy(s *protocol.SessionInfo, sessions []*protocol.SessionInfo, parents shared.SessionParents) []*protocol.SessionInfo {
+	top, depth := shared.KeyOf(s), map[string]int{}
+	var out []*protocol.SessionInfo
+	for _, o := range sessions {
+		key := shared.KeyOf(o)
+		n, seen := 0, map[string]bool{}
+		at := key
+		for ; at != "" && at != top && !seen[at]; at = parents[at] {
+			seen[at] = true
+			n++
+		}
+		if at == top && key != top {
+			depth[key] = n
+			out = append(out, o)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *protocol.SessionInfo) int {
+		return cmp.Compare(depth[shared.KeyOf(a)], depth[shared.KeyOf(b)])
+	})
+	return out
 }
 
 // dropRedundant takes out of spaces, whose whereabouts w are, the sessions

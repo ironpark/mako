@@ -508,7 +508,7 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 	}
 	info := s.Info()
 	if activity, err := conv.activity.Read(info, path); err == nil {
-		s.ReportActivity(info.GetConversationId(), activity.Status, activity.At, activity.Said, activity.Agents)
+		s.ReportActivity(info.GetConversationId(), activity)
 		authErr := enrichAuthError(info.GetAgent(), d.sessionAuthEnv(s), activity.AuthError)
 		s.ReportLogAuthError(info.GetConversationId(), authErr, activity.AuthErrorAt, activity.AuthClearedAt)
 		s.ReportTasks(info.GetConversationId(), activity.Tasks)
@@ -529,6 +529,20 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		}
 		d.loggedCommands.set(s.ID(), info.GetAgent(), activity.Commands)
 	}
+}
+
+// findConversation has s bound to the log of its conversation now, if its agent
+// has written it, and what that says read, ahead of followConversations.
+func (d *Daemon) findConversation(ctx context.Context, s *session.Session) {
+	if s.IsHeadless() {
+		return
+	}
+	if hooked, _ := d.conversations.claim(s); hooked {
+		d.checkReported(s)
+	} else if s.TranscriptPath() == "" {
+		d.checkConversations(ctx, []*session.Session{s})
+	}
+	d.refreshActivity(s)
 }
 
 // checkConversations binds each session to the log its process has open for

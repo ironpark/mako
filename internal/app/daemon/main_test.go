@@ -135,6 +135,10 @@ func TestMain(m *testing.M) {
 	if zedhost.MaybeRunWorker() {
 		return
 	}
+	if path := os.Getenv("MAKO_TEST_QUEUE_CODEX"); path != "" {
+		runQueueCodex(path)
+		os.Exit(0)
+	}
 	if mode := os.Getenv("MAKO_TEST_ACP_SERVER"); mode != "" {
 		gateACPInitializeFromEnv()
 		runFakeACPTestServer(mode)

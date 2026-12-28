@@ -68,14 +68,18 @@ func tail(path string, n int) string {
 // folders, or taking the folders off the sidebar, their sessions ended
 // too, as they would bring the folders back. Either names the sessions it
 // ends and asks first. Folders with sessions listed in another space are
-// not taken off.
+// not taken off, nor those a session is waiting to move into or out of: one
+// not there yet is not theirs to end.
 func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 	var ids []string
-	apart := false // sessions in the folders are listed in another space
+	coming, apart := m.movers(o.Groups) // apart: sessions of the folders are listed elsewhere, or the other way round
+	apart = apart || len(coming) > 0
 	for _, g := range o.Groups {
 		apart = apart || g.Elsewhere > 0
 		for _, s := range g.Sessions {
-			ids = append(ids, s.GetId())
+			if !slices.Contains(coming, s.GetId()) {
+				ids = append(ids, s.GetId())
+			}
 		}
 	}
 	remove := func() { m.removeOwner(ids, o.Groups) }

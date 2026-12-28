@@ -34,6 +34,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -268,7 +269,12 @@ type Session struct {
 	approvalDone     chan struct{}
 	approvalDetached bool
 	approvalNumber   uint64
-	lastMessage      time.Time // when the conversation last said something, as its log has it
+	convTurns        uint64              // the turns ended before the conversation began
+	lastMessage      time.Time           // when the conversation last said something, as its log has it
+	given            []*given            // what the agent was told and its log lacks; see told.go
+	settled          []transcript.Prompt // those of its log that were in given
+	turn             uint64              // the turn the agent itself is on, as turnLocked names it
+	queuedAt         time.Time           // when the last of what its log says was queued was
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
 	// of the agent's last start of a conversation, and endTold says the
@@ -598,6 +604,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 	if s.spec.Remote {
 		caps = (caps &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents | DynamicSessionCapMask)) | protocol.CapDirectSSH
 	}
+	unlogged, _ := s.unloggedLocked()
 	return &protocol.SessionInfo{
 		Id:               s.spec.ID,
 		NodeId:           s.spec.NodeID,
@@ -625,6 +632,8 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		StatusAt:         protocol.Time(statusAt),
 		LastOutput:       protocol.Time(s.LastOutput()),
 		LastMessage:      protocol.Time(s.lastMessage),
+		Unlogged:         unlogged,
+		Turn:             s.turn,
 		Approval:         s.approval,
 		Worktree:         s.spec.Worktree,
 		Tasks:            s.tasksLocked(),
@@ -1454,6 +1463,22 @@ func (s *Session) endWorkLocked(at time.Time) {
 	}
 }
 
+// Prompted reports whether the agent has ended a turn in its conversation, or
+// is on one: it was told something then.
+func (s *Session) Prompted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pub.turns > s.convTurns || s.pub.inTurn
+}
+
+// Turn names the turn the agent itself is on, its subagents aside: 0 for none.
+func (s *Session) Turn() uint64 {
+	s.mu.Lock()
+	defer s.unlockLifecycle(nil)
+	s.recomputeLocked(time.Now())
+	return s.turn
+}
+
 // Turns is how many turns the agent has ended.
 func (s *Session) Turns() uint64 {
 	s.mu.Lock()
@@ -1472,20 +1497,22 @@ func (s *Session) clearApprovalLocked() {
 	}
 }
 
-// ReportActivity reconciles the bound log and its children independently
-// of whether a client is reading chat. Historical turns never restart work.
-// said is when its latest prompt or reply was written.
-func (s *Session) ReportActivity(id string, status protocol.AgentStatus, at, said time.Time, children []*protocol.SubAgent) {
+// ReportActivity reconciles the bound log and its children, as a has them,
+// independently of whether a client is reading chat. Historical turns never
+// restart work.
+func (s *Session) ReportActivity(id string, a transcript.ActivityState) {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
 	if s.state == protocol.StateExited || s.conversationID != id {
 		return
 	}
-	if status != "" && !at.Before(s.started) {
-		s.reportStatusLocked(status, at.UnixNano())
+	if a.Status != "" && !a.At.Before(s.started) {
+		s.reportStatusLocked(a.Status, a.At.UnixNano())
 	}
-	s.lastMessage = said
-	s.childLogs = children
+	s.lastMessage = a.Said
+	s.queueLocked(a.Queued)
+	s.settleToldLocked(a.Heard, a.Acted)
+	s.childLogs = a.Agents
 	s.recomputeLocked(time.Now())
 }
 
@@ -1735,7 +1762,12 @@ func (s *Session) Send(text string, keys []byte) error {
 	if text != "" {
 		s.recall()
 	}
-	return s.send(text, keys)
+	unsent := s.tell(text, bytes.Equal(keys, []byte{'\r'}) || bytes.Equal(keys, s.EncodeEnter()))
+	if err := s.send(text, keys); err != nil {
+		unsent()
+		return err
+	}
+	return nil
 }
 
 // isTurnActiveForSubmitMode reports whether the session's main agent is
@@ -1771,7 +1803,7 @@ func (s *Session) isTurnActiveForSubmitMode() bool {
 // mode (SubmitDefault, SubmitSteer, or SubmitQueue). If the PTY agent is idle
 // at submission time, it falls back cleanly to normal Enter submission so
 // mid-turn queue keys (e.g. Tab on Codex) never strand text in an idle prompt.
-func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
+func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) (err error) {
 	if mode == agent.SubmitDefault {
 		return s.Send(text, s.EncodeEnter())
 	}
@@ -1785,6 +1817,12 @@ func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
 	if text != "" {
 		s.recall()
 	}
+	unsent := s.tell(text, true)
+	defer func() {
+		if err != nil {
+			unsent()
+		}
+	}()
 	if !s.isTurnActiveForSubmitMode() {
 		return s.send(text, s.EncodeEnter())
 	}

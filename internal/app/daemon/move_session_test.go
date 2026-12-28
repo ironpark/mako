@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -113,6 +115,38 @@ func TestMoveSessionResumesItsConversation(t *testing.T) {
 	}
 }
 
+// A session moved with a note has it typed to its agent, which goes on with
+// the same conversation: one stopped to be moved is told to carry on.
+func TestMoveSessionTypesItsNote(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	waitConversation(t, s)
+	const note = "carry on where you left off"
+	res, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir(), Note: note})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.GetHandoff() != nil {
+		t.Fatalf("handed off %+v", res.GetHandoff())
+	}
+	live, ok := d.sessions.get(s.ID())
+	if !ok {
+		t.Fatal("the session is gone")
+	}
+	// The fake agent echoes what it is sent, and says nothing by itself.
+	if _, err := live.Write([]byte("ready\r")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		text, err := live.PlainTextUnwrapped()
+		if err == nil && strings.Contains(text, note) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the note was not typed: %q, %v", text, err)
+		}
+	}
+}
+
 // An agent that cannot go on with its conversation in the new folder has it
 // handed off instead.
 func TestMoveSessionHandsOff(t *testing.T) {
@@ -203,5 +237,163 @@ func TestMoveSessionRollsBack(t *testing.T) {
 	if rec.Place.Project != before.Place.Project || rec.Def.Request.GetProject() != before.Def.Request.GetProject() ||
 		rec.Conv.ConversationID != before.Conv.ConversationID {
 		t.Fatalf("after a failed move: %+v, want %+v", rec, before)
+	}
+}
+
+// An agent whose conversation mako cannot read has its note all the same.
+func TestMoveSessionTellsTheNoteWithoutAConversation(t *testing.T) {
+	logs := &lockedBuffer{}
+	d, _ := projectMCPDaemonLog(t, slog.New(slog.NewTextHandler(logs, nil)))
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.Agents["other"] = agentspec.Agent{Command: []string{"sh", "-c", "echo ready; exec cat"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "other", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const note = "carry on where you left off"
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "other", Project: t.TempDir(), Note: note}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := d.sessions.get(s.ID())
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		text, _ := live.PlainTextUnwrapped()
+		got := logs.String()
+		if strings.Contains(got, note) {
+			t.Fatalf("the note's text is in the log:\n%s", got)
+		}
+		if strings.Contains(text, note) && strings.Contains(got, "with a note to carry on") && strings.Contains(got, "prompt: typed") {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("typed %q, and logged:\n%s", text, got)
+		}
+	}
+}
+
+// slowLog is a daemon and a session of a Claude Code that has yet to write the
+// log at path, as its hook said when it began.
+func slowLog(t *testing.T) (d *Daemon, s *session.Session, conv, path string) {
+	t.Helper()
+	d, _ = projectMCPDaemon(t)
+	root, command := t.TempDir(), filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf 'ready\\033[?2004h'; exec cat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.updateConfigFile(func(c *config.Config) {
+		c.Agents["claude"] = agentspec.Agent{Command: []string{command}, Env: map[string]string{"CLAUDE_CONFIG_DIR": root}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv = conversationUUID()
+	path = filepath.Join(root, "projects", "project", conv+".jsonl")
+	if err := d.reportConversation(s, time.Now().UnixNano(), agent.Event{SessionID: conv, Transcript: path}); err != nil {
+		t.Fatal(err)
+	}
+	if s.TranscriptPath() != "" {
+		t.Fatal("bound to a log not written yet")
+	}
+	return d, s, conv, path
+}
+
+// turn has the agent of s take a prompt and end its turn.
+func turn(s *session.Session) {
+	s.ReportPrompt(false, time.Now().UnixNano())
+	s.ReportTurnEnd(time.Now().UnixNano())
+}
+
+func writeTurn(t *testing.T, path, conv, cwd string) {
+	t.Helper()
+	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": conversationUUID(), "sessionId": conv, "cwd": cwd, "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "the task"}})
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session moved right after its first turn goes on with its conversation,
+// though the daemon had not come round to bind the log.
+func TestMoveSessionFindsAConversationJustWritten(t *testing.T) {
+	d, s, conv, path := slowLog(t)
+	turn(s)
+	writeTurn(t, path, conv, s.Info().GetProject())
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir(), Note: "carry on"}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := d.savedRecord(s.ID())
+	if rec.Conv.ConversationID != conv || rec.Conv.TranscriptPath != path || len(rec.Conv.Segments) != 0 {
+		t.Fatalf("goes on with %+v, want %s in %s", rec.Conv, conv, path)
+	}
+}
+
+// One whose agent was told something that no log has stays where it is, its
+// agent running: moved, it would start with nothing of that. One told nothing,
+// or nothing since its conversation was cleared, moves.
+func TestMoveSessionNeverLosesItsTask(t *testing.T) {
+	for name, tt := range map[string]struct {
+		told, cleared, headed, moves bool
+	}{
+		"told":                   {told: true},
+		"told, a log without it": {told: true, headed: true},
+		"told nothing":           {moves: true},
+		"cleared since":          {told: true, cleared: true, moves: true},
+	} {
+		for _, note := range []string{"", "carry on"} {
+			t.Run(name+" "+note, func(t *testing.T) {
+				d, s, conv, path := slowLog(t)
+				if tt.told {
+					turn(s)
+				}
+				if tt.headed {
+					writeTurn(t, path, conv, s.Info().GetProject())
+					line, _ := json.Marshal(map[string]any{"type": "mode", "sessionId": conv, "cwd": s.Info().GetProject(), "timestamp": time.Now()})
+					if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tt.cleared {
+					next := conversationUUID()
+					if err := d.reportConversation(s, time.Now().UnixNano(), agent.Event{SessionID: next, Transcript: filepath.Join(filepath.Dir(path), next+".jsonl")}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir(), Note: note})
+				if moved := err == nil; moved != tt.moves {
+					t.Fatalf("moved %v, %v", moved, err)
+				}
+				if live, _ := d.sessions.get(s.ID()); !tt.moves && (live != s || s.Info().GetState() != protocol.StateRunning) {
+					t.Fatal("its agent was stopped")
+				}
+			})
+		}
+	}
+}
+
+// One opened with a prompt waits until its agent has it.
+func TestMoveSessionWaitsForItsFirstPrompt(t *testing.T) {
+	d, _, _, _ := slowLog(t)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir(), Prompt: "the task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir()})
+		if !protocol.HasCode(err, protocol.CodeBusy) {
+			t.Fatalf("moved before it had its prompt: %v", err)
+		}
+		if text, _ := s.PlainTextUnwrapped(); strings.Contains(text, "the task") {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("never typed")
+		}
 	}
 }

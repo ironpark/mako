@@ -176,7 +176,7 @@ func (c codexTurnControl) SubmitUserTurn(ctx context.Context, text string) (Deli
 }
 
 func (c codexTurnControl) SubmitUserTurnWithMode(ctx context.Context, text string, mode agent.SubmitMode) (DeliveryStatus, error) {
-	return c.b.DeliverMessageWithModeStatus(ctx, text, mode)
+	return c.b.DeliverMessageWithModeStatus(ctx, text, mode, func() func() { return c.s.Tell(text) })
 }
 
 func (c codexTurnControl) InterruptTurn(ctx context.Context) (DeliveryStatus, error) {

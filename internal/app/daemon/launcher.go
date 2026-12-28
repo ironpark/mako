@@ -597,6 +597,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 	}
 	if committedRec != nil && committedRec.Outbox.PendingHandoff != "" {
 		if d.deliverSessionNotice(d.ctx, s, committedRec.Outbox.PendingHandoff) {
+			d.log.Info("first prompt: given to the agent", "session", s.ID())
 			d.storeSessions().RunAckHandoff(run, committedRec.Outbox.PendingHandoff)
 		}
 	}

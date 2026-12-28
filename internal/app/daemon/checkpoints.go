@@ -79,6 +79,16 @@ func (t *turnCheckpoints) hold(id string, seq int64) {
 	}
 }
 
+// beganWith reports whether session id is on a turn that started at seq since or
+// later with prompt, or with one the agent does not say.
+func (t *turnCheckpoints) beganWith(id string, since int64, prompt string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	turn, ok := t.open[id]
+	plain := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	return ok && turn.seq >= since && (turn.prompt == "" || strings.Contains(plain(turn.prompt), plain(prompt)))
+}
+
 // resumes reports whether a prompt event goes on with the turn held of
 // session id: the agent repeats the prompt of that one.
 func (t *turnCheckpoints) resumes(id, prompt string) bool {

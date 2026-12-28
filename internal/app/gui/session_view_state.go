@@ -48,6 +48,9 @@ type sessionViewState struct {
 	// toastedNotices tracks the latest session Notice (by session start time
 	// and seq) already surfaced as a toast in this window.
 	toastedNotices map[string]toastedNotice
+	// Logged are the sessions whose agent has all it was told in its log, so
+	// that it finds that again, started anew.
+	Logged *ggui.StateValue[map[string]bool]
 	// Printed is when each session last said something, to the minute, kept
 	// apart from Sessions so a busy program does not redraw every list of them;
 	// Minute moves on each minute, so the times shown age.
@@ -139,6 +142,7 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		Unread:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		seeing:          map[string]uint64{},
 		toastedNotices:  map[string]toastedNotice{},
+		Logged:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
 		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
 		FoldedTeams:     ggui.State(map[string]bool{}).WithEqual(maps.Equal),
