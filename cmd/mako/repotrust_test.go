@@ -26,6 +26,7 @@ func (f *fakeTrust) ask(_ context.Context, r *protocol.RepoTrust) (*protocol.Rep
 // allow shows the file whole, its control characters made visible, and
 // trusts it, by the hash shown, only when the user says yes.
 func TestRepoTrustAllowShowsTheFileAndAsks(t *testing.T) {
+	t.Parallel()
 	file := &protocol.TrustedFile{Root: "/repo", Path: ".mako/worktree.toml", Sha256: "abc123",
 		Content: []byte("setup_cmd = \"make\"\x1b[2K\rsetup_cmd = \"evil\"\n")}
 	for _, tc := range []struct {
@@ -57,6 +58,7 @@ func TestRepoTrustAllowShowsTheFileAndAsks(t *testing.T) {
 // A relative path is taken from the folder mako runs in, and a file
 // already trusted is not asked about again.
 func TestRepoTrustPathsAndTrustedFiles(t *testing.T) {
+	t.Parallel()
 	f := &fakeTrust{file: &protocol.TrustedFile{Root: "/repo", Path: "f", Sha256: "h", Trusted: true}}
 	var out bytes.Buffer
 	if err := repoTrust(t.Context(), f.ask, "", []string{"allow", "f"}, strings.NewReader("y\n"), &out); err != nil {
@@ -83,6 +85,7 @@ func TestRepoTrustPathsAndTrustedFiles(t *testing.T) {
 // A path for another node is sent as it was given: it is of that node's
 // system, which this one cannot make absolute, nor read.
 func TestRepoTrustLeavesAnotherNodesPathAsGiven(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{`C:\src\app\.mako\x.toml`, "/home/me/app/x.toml", "relative/x.toml"} {
 		for _, op := range []string{"show", "allow", "revoke"} {
 			f := &fakeTrust{file: &protocol.TrustedFile{Root: "/repo", Path: "f", Sha256: "h", Trusted: true}}
@@ -101,6 +104,7 @@ func TestRepoTrustLeavesAnotherNodesPathAsGiven(t *testing.T) {
 // so the command pastes as it is into this system's shell, and the node
 // named; a Windows node's file is named with its own separator.
 func TestRepoTrustShowQuotesTheCommandToTrust(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		node, root, want string
 	}{

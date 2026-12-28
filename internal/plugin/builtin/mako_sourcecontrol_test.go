@@ -207,6 +207,7 @@ func waitRunWhere(t *testing.T, ff *fakeForge, match func(*protocol.ForgeRun) bo
 // full, and acts on it; groups runs by commit, handing a failed one's logs
 // to a session; opens what the window asks; and opens a pull request.
 func TestSourceControlForgeTabs(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	ff := &fakeForge{}
@@ -386,6 +387,7 @@ func TestSourceControlForgeTabs(t *testing.T) {
 
 // A conflicted file is listed apart, to hand to an agent.
 func TestSourceControlConflictsGoToAnAgent(t *testing.T) {
+	t.Parallel()
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
 			Root:      "/tmp/fake-repo",
@@ -432,6 +434,7 @@ func TestSourceControlConflictsGoToAnAgent(t *testing.T) {
 // shows what was read without asking the forge again: the click does not
 // wait on the network.
 func TestSourceControlClicksShowWhatWasRead(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	ff := &fakeForge{}
@@ -471,6 +474,7 @@ func TestSourceControlClicksShowWhatWasRead(t *testing.T) {
 // The Releases tab lists releases, shows release notes and downloadable assets,
 // creates new releases from a dialog, and deletes a release after confirmation.
 func TestSourceControlReleases(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	ff := &fakeForge{}
@@ -572,6 +576,7 @@ func TestSourceControlReleases(t *testing.T) {
 }
 
 func TestSourceControlDescriptionsAlwaysVisible(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	r := startSourceControlRig(t, &fakeForge{})

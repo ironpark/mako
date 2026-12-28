@@ -9,6 +9,7 @@ import (
 )
 
 func TestMakoGitWorktreeUXAndNodeBudget(t *testing.T) {
+	t.Parallel()
 	if _, err := fs.ReadFile(builtin.FS, "mako-git/lib/view/worktrees.ts"); err != nil {
 		t.Fatalf("missing embedded worktrees.ts: %v", err)
 	}

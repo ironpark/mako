@@ -11,6 +11,7 @@ import (
 // mako run says when its worktree was made without the repository's
 // setup_cmd, and the command that trusts it, on the node it ran on.
 func TestSkippedHooksNotice(t *testing.T) {
+	t.Parallel()
 	if got := skippedHooksNotice("", &protocol.Worktree{Path: "/w"}); got != "" {
 		t.Fatalf("notice without a skip: %q", got)
 	}
@@ -28,6 +29,7 @@ func TestSkippedHooksNotice(t *testing.T) {
 }
 
 func TestParseWorktreePromoteArgs(t *testing.T) {
+	t.Parallel()
 	got, err := parseWorktreePromoteArgs([]string{"sess-1", "-branch", "feat/x", "-base=main", "-keep-main", "-setup-sync"})
 	if err != nil {
 		t.Fatalf("parseWorktreePromoteArgs: %v", err)
@@ -56,6 +58,7 @@ func TestParseWorktreePromoteArgs(t *testing.T) {
 }
 
 func TestParseWorktreeLeftoversArgs(t *testing.T) {
+	t.Parallel()
 	got, err := parseWorktreeLeftoversArgs(nil)
 	if err != nil || got.sub != "list" {
 		t.Fatalf("default leftovers = %+v, err=%v", got, err)
@@ -85,6 +88,7 @@ func TestParseWorktreeLeftoversArgs(t *testing.T) {
 }
 
 func TestParseRunCmdArgs(t *testing.T) {
+	t.Parallel()
 	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "--wait", "--timeout=30s", "claude:opus", "--", "--verbose"}, false, "", false, false)
 	if err != nil {
 		t.Fatalf("parseRunCmdArgs: %v", err)
@@ -157,6 +161,7 @@ func TestParseRunCmdArgs(t *testing.T) {
 }
 
 func TestCheckWorktreeLifecycleSupport(t *testing.T) {
+	t.Parallel()
 	oldLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionWorktreeLifecycle - 1}
 	newLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionWorktreeLifecycle}
 	oldPeer := &protocol.Node{Id: "peer", Name: "build-box", Revision: protocol.RevisionWorktreeLifecycle - 1}
@@ -177,6 +182,7 @@ func TestCheckWorktreeLifecycleSupport(t *testing.T) {
 }
 
 func TestCheckRevisionSupport(t *testing.T) {
+	t.Parallel()
 	zeroLocal := &protocol.Node{Id: "local", Revision: 0}
 	oldLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionTerminalIO - 1}
 	exactLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionTerminalIO}

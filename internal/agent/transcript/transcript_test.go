@@ -26,6 +26,7 @@ func writeLog(t *testing.T, path, body string) {
 }
 
 func TestClaudeConversationIdentityAndContent(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := filepath.Join(home, "custom-claude")
 	env := map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": root}
@@ -61,6 +62,7 @@ func TestClaudeConversationIdentityAndContent(t *testing.T) {
 }
 
 func TestOMPConversationIdentityAndContent(t *testing.T) {
+	t.Parallel()
 	const titleStart = `{"type":"title","v":1,"title":"Example","source":"user","updatedAt":"2026-12-04T00:00:00.000Z","pad":"`
 	const titleEnd = "\"}\n"
 	title := titleStart + strings.Repeat(" ", 256-len(titleStart)-len(titleEnd)) + titleEnd
@@ -92,6 +94,7 @@ func TestOMPConversationIdentityAndContent(t *testing.T) {
 }
 
 func TestCodexUsesResponseItemsWithoutDuplicateEvents(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	body := `{"type":"session_meta","payload":{"id":"thread","cwd":"/project","source":"cli"}}` + "\n" +
 		`{"type":"event_msg","payload":{"type":"agent_message","message":"duplicated"}}` + "\n" +
@@ -114,6 +117,7 @@ func TestCodexUsesResponseItemsWithoutDuplicateEvents(t *testing.T) {
 }
 
 func TestTailLimitsAndIncompleteAppend(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	message := func(s string) string {
 		data, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": s}})
@@ -143,6 +147,7 @@ func TestTailLimitsAndIncompleteAppend(t *testing.T) {
 }
 
 func TestUnsupportedAndCancelled(t *testing.T) {
+	t.Parallel()
 	chat, err := Read(t.Context(), &protocol.SessionInfo{Agent: "shell"}, nil)
 	if err != nil || chat.GetSupported() {
 		t.Fatalf("shell: %+v %v", chat, err)
@@ -157,6 +162,7 @@ func TestUnsupportedAndCancelled(t *testing.T) {
 }
 
 func TestEnvKeepsOnlyWhereLogsAre(t *testing.T) {
+	t.Parallel()
 	env := Env([]string{"HOME=/h", "OPENAI_API_KEY=secret", "PATH=/bin"}, map[string]string{"CODEX_HOME": "/c", "TOKEN": "t"})
 	if len(env) != 2 || env["HOME"] != "/h" || env["CODEX_HOME"] != "/c" {
 		t.Fatalf("env=%v", env)
@@ -164,6 +170,7 @@ func TestEnvKeepsOnlyWhereLogsAre(t *testing.T) {
 }
 
 func TestLogOfTrustsOnlyTheAgentsOwnPlace(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{"CLAUDE_CONFIG_DIR": "/c"}
 	id := "0b6f4d1e-2f7a-4c55-9a43-2c4f5f6e7a8b"
 	for path, want := range map[string]bool{
@@ -195,6 +202,7 @@ func TestLogOfTrustsOnlyTheAgentsOwnPlace(t *testing.T) {
 }
 
 func TestUpgradeStructuresOlderToolMessages(t *testing.T) {
+	t.Parallel()
 	chat := protocol.Chat{Messages: []*protocol.ChatMessage{
 		{Role: "assistant", Text: "Running it."},
 		{Role: "tool", Text: "Bash\n{\"command\":\"go test ./...\"}"},
@@ -210,6 +218,7 @@ func TestUpgradeStructuresOlderToolMessages(t *testing.T) {
 }
 
 func TestCacheRereadsOnlyAChangedLog(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "projects", "p", "c.jsonl")
 	line := func(text string) string {
 		return `{"type":"user","sessionId":"c","cwd":"/p","message":{"role":"user","content":"` + text + `"}}` + "\n"
@@ -245,6 +254,7 @@ func readMessages(path string, a agent.Logs) ([]*protocol.ChatMessage, bool, err
 // The latest window says where it starts in the log, and a read before
 // there pages back from it, a window at a time, to the beginning.
 func TestWindowsPageBackFromWhereTheyStart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	var body strings.Builder
 	offsets := []int64{}
@@ -286,6 +296,7 @@ func claudeLogs(t *testing.T) agent.Logs {
 // a long record is read whole. What an earlier poll gave out is left as
 // it was.
 func TestCacheReadsOnAsTheLogGrows(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "projects", "p", "c.jsonl")
 	head := `{"type":"user","sessionId":"c","cwd":"/p","uuid":"u0","message":{"role":"user","content":"hi"}}` + "\n"
 	call := `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"main.go"}}]}}` + "\n"
@@ -323,6 +334,7 @@ func TestCacheReadsOnAsTheLogGrows(t *testing.T) {
 // A conversation nobody read for a while is let go, and read again when
 // asked; one read since is kept.
 func TestCacheForgetsAConversationNobodyRead(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "projects", "p", "c.jsonl")
 	writeLog(t, path, `{"type":"user","sessionId":"c","cwd":"/p","uuid":"u0","message":{"role":"user","content":"hi"}}`+"\n")
 	info := &protocol.SessionInfo{Agent: "claude", ConversationId: "c"}
@@ -346,6 +358,7 @@ func TestCacheForgetsAConversationNobodyRead(t *testing.T) {
 }
 
 func TestAWindowsFolderIsOneWhateverItsCaseOrPrefix(t *testing.T) {
+	t.Parallel()
 	if pathKey(`\\?\C:\Users\me\proj`, "windows") != pathKey(`c:\users\me\proj`, "windows") {
 		t.Fatal("a Windows folder named two ways is not one")
 	}
@@ -413,6 +426,7 @@ func TestSandboxTranscriptRejectsEscapingSymlinks(t *testing.T) {
 // A call took as long as its log says passed from the call to its result;
 // one still unanswered has taken nothing yet.
 func TestACallTookFromItsCallToItsResult(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
 	info := &protocol.SessionInfo{Agent: "claude", Project: "/project", ConversationId: "c"}

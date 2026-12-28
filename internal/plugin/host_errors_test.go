@@ -14,6 +14,7 @@ import (
 )
 
 func TestGitTargetErrors(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	h := &host{p}
 	g := newFakeGitHost()
@@ -53,6 +54,7 @@ func TestGitTargetErrors(t *testing.T) {
 }
 
 func TestHostRateLimitsReportRetry(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	cfg := &p.m.cfg
 	cfg.Agents = &fakeAgents{}
@@ -105,6 +107,7 @@ func TestHostRateLimitsReportRetry(t *testing.T) {
 }
 
 func TestDecisionUnavailableCause(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	h := &host{p}
 	for _, d := range []DecisionHost{nil, &fakeDecisions{}} {
@@ -121,6 +124,7 @@ func TestDecisionUnavailableCause(t *testing.T) {
 }
 
 func TestForgeUpstreamRateLimits(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	p.m.cfg.Git = LocalGit{}
 	for _, message := range []string{"gh: HTTP 429", "API rate limit exceeded (HTTP 403)", "You have exceeded a secondary rate limit"} {
@@ -135,6 +139,7 @@ func TestForgeUpstreamRateLimits(t *testing.T) {
 }
 
 func TestAgentHostRejectsInvalidDeniedAndOverQuotaRequests(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	h := &host{p}
 	agents := &inspectableFakeAgents{yolo: map[string]bool{"s": true}}

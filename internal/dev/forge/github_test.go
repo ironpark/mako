@@ -20,6 +20,7 @@ import (
 // A GitHub repository is found as gh finds it: the remote set-default
 // chose, else upstream before origin, else one pushed to.
 func TestGitHubOf(t *testing.T) {
+	t.Parallel()
 	git := func(root string, args ...string) {
 		t.Helper()
 		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
@@ -59,6 +60,7 @@ func TestGitHubOf(t *testing.T) {
 // A job's log is told to its steps by the time each began, and only a
 // failed one's is written.
 func TestWriteFailedSteps(t *testing.T) {
+	t.Parallel()
 	at := func(s string) time.Time { tm, _ := time.Parse(time.RFC3339, s); return tm }
 	j := job{Name: "build", Steps: []step{
 		{Name: "Set up", Conclusion: "success", StartedAt: at("2026-01-01T00:00:00Z")},
@@ -87,6 +89,7 @@ func TestWriteFailedSteps(t *testing.T) {
 }
 
 func TestPullRef(t *testing.T) {
+	t.Parallel()
 	if n, ok := pullRef("refs/pull/12/head"); !ok || n != 12 {
 		t.Errorf("%d %v", n, ok)
 	}
@@ -836,6 +839,7 @@ func TestBranchHeadLookupsMatchesFullOwnerRepoNotOwnerAlone(t *testing.T) {
 // A run's job, as GitHub's REST API gives it, keeps its times and its
 // steps, each with its own.
 func TestGitHubJobKeepsItsStepsAndTimes(t *testing.T) {
+	t.Parallel()
 	var j job
 	if err := json.Unmarshal([]byte(`{"id":1,"name":"check","status":"in_progress","conclusion":null,
 		"html_url":"https://github.com/o/r/actions/runs/9/job/1",

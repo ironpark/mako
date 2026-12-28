@@ -189,6 +189,7 @@ func waitUntil(t *testing.T, timeout time.Duration, what string, cond func() boo
 }
 
 func TestMakoGitAutoFixBackgroundWithoutWatchedBlockAndRestart(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	fg := &fakeGitScenarioHost{
@@ -363,6 +364,7 @@ func TestMakoGitAutoFixBackgroundWithoutWatchedBlockAndRestart(t *testing.T) {
 }
 
 func TestMakoGitAutoFixEmbeddedDaemonRunsWithPanelClosed(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	fg := &fakeGitScenarioHost{
@@ -451,6 +453,7 @@ func TestMakoGitAutoFixEmbeddedDaemonRunsWithPanelClosed(t *testing.T) {
 }
 
 func TestMakoGitAutoFixOlderRecordStaysPanelDrivenUntilOpened(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repoPath)
@@ -520,6 +523,7 @@ func TestMakoGitAutoFixOlderRecordStaysPanelDrivenUntilOpened(t *testing.T) {
 }
 
 func TestMakoGitAutoFixForgeErrorBackoffAndRecovery(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	fg := &fakeGitScenarioHost{
@@ -736,6 +740,7 @@ slots = ["right"]
 }
 
 func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
+	t.Parallel()
 	// Simulate two distinct hosts (hostA and hostB) in a mesh:
 	// - hostB owns repoB locally.
 	// - hostA views repoB as a peer folder (folder:host-b/<repoB>) AND has a forged peer
@@ -894,6 +899,7 @@ func TestMakoGitAutoFixMultiHostConcurrencyNoDuplicateProcessing(t *testing.T) {
 }
 
 func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	subDir := filepath.Join(repoPath, "pkg")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
@@ -1003,6 +1009,7 @@ func TestMakoGitAutoFixDisableStopsBackgroundPollAndSameRepoSubdirDedup(t *testi
 }
 
 func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	fg := &fakeGitScenarioHost{
@@ -1109,6 +1116,7 @@ func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *te
 }
 
 func TestMakoGitBackgroundSkipsYoloExternalPrAndRespectsGlobalCap(t *testing.T) {
+	t.Parallel()
 	// Part 1: YOLO session in folder must never receive background prompts without allowYolo.
 	repoYolo := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
@@ -1357,6 +1365,7 @@ func (f *multiRepoForgeHost) countFor(dir string) int {
 }
 
 func TestMakoGitBackgroundRoundRobinUnderWallBudgetAndSkipsWatchedScope(t *testing.T) {
+	t.Parallel()
 	// 1. Open panel on repo0 must NOT be double-polled by background ticks while watched.
 	// 2. Five enabled repos with slow forge responses must round-robin across ticks
 	//    without exceeding Limits.Wall or killing mako-git.
@@ -1462,6 +1471,7 @@ func TestMakoGitBackgroundRoundRobinUnderWallBudgetAndSkipsWatchedScope(t *testi
 }
 
 func TestMakoGitSiblingSyncForAgentStartedAndRefused(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	subDir := filepath.Join(repoPath, "pkg", "api")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
@@ -1560,6 +1570,7 @@ func TestMakoGitSiblingSyncForAgentStartedAndRefused(t *testing.T) {
 }
 
 func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
+	t.Parallel()
 	// Part A: autofix_default with empty viewer MUST fail closed: never enable,
 	// never arm background.json, and never dispatch.
 	repoDefault := t.TempDir()
@@ -1668,6 +1679,7 @@ func TestMakoGitAutoFixEmptyViewerFailsClosed(t *testing.T) {
 }
 
 func TestMakoGitEvaluateOtherPRsUsesSecondaryPRAuthorship(t *testing.T) {
+	t.Parallel()
 	script := `
 import { createAutoFix } from "./lib/autofix.js";
 
@@ -1798,6 +1810,7 @@ func (g *flakyWorktreeGitHost) Status(ctx context.Context, t plugin.GitTarget, b
 }
 
 func TestMakoGitBackgroundTransientGitErrorAndMidFetchBranchSwitch(t *testing.T) {
+	t.Parallel()
 	repoPath := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	baseGit := &fakeGitScenarioHost{
@@ -1908,6 +1921,7 @@ func TestMakoGitBackgroundTransientGitErrorAndMidFetchBranchSwitch(t *testing.T)
 }
 
 func TestMakoGitAnyAuthorDoesNotBypassBackgroundPROwnership(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		detail plugin.ForgePRDetail
@@ -2020,6 +2034,7 @@ func TestMakoGitAnyAuthorDoesNotBypassBackgroundPROwnership(t *testing.T) {
 }
 
 func TestMakoGitRenamedLocalTrackingBranchBackgroundAutoFix(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	// Local checkout is "local-fix", tracking remote PR head "feat-pr".
@@ -2112,6 +2127,7 @@ func TestMakoGitRenamedLocalTrackingBranchBackgroundAutoFix(t *testing.T) {
 }
 
 func TestMakoGitTransientEmptyViewerDoesNotSuppressAutoFixDefault(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	fg := &fakeGitScenarioHost{
@@ -2188,6 +2204,7 @@ func TestMakoGitTransientEmptyViewerDoesNotSuppressAutoFixDefault(t *testing.T) 
 }
 
 func TestMakoGitNotRepoRequiresConsecutiveStrikesBeforePruning(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "plugin-data")
 	baseGit := &fakeGitScenarioHost{
@@ -2379,6 +2396,7 @@ func enableAutoFixAndClose(t *testing.T, r *testRig, scope string) {
 }
 
 func TestMakoGitAutoFixDispatchFailuresBackOff(t *testing.T) {
+	t.Parallel()
 	// Background ticks come every 80ms here: without a backoff, a failing send
 	// or start would be tried again at each one (a dozen and more a second).
 	t.Run("send_failed", func(t *testing.T) {
@@ -2464,6 +2482,7 @@ func TestMakoGitAutoFixDispatchFailuresBackOff(t *testing.T) {
 }
 
 func TestMakoGitAutoFixViewerUnknownKeepsVerifiedDefaultAndBacksOff(t *testing.T) {
+	t.Parallel()
 	t.Run("verified_default_survives_transient_empty_viewer", func(t *testing.T) {
 		repo, fg, ff := autoFixFixture(t, 161, "feat/verified")
 		dataDir := filepath.Join(t.TempDir(), "data")
@@ -2570,6 +2589,7 @@ func TestMakoGitAutoFixViewerUnknownKeepsVerifiedDefaultAndBacksOff(t *testing.T
 }
 
 func TestMakoGitAutoFixOutdatedCommentLineDoesNotRetrigger(t *testing.T) {
+	t.Parallel()
 	repo, fg, ff := autoFixFixture(t, 171, "feat/outdated")
 	fa := &bgAutoFixAgents{
 		sessions: []*protocol.SessionInfo{{Id: "sess-od", Name: "Claude", Agent: "claude", Project: repo, State: protocol.StateRunning, Status: "idle"}}}
@@ -2611,6 +2631,7 @@ func TestMakoGitAutoFixOutdatedCommentLineDoesNotRetrigger(t *testing.T) {
 }
 
 func TestMakoGitAutoFixRestartKeepsSessionSubscriptionForBackgroundIndex(t *testing.T) {
+	t.Parallel()
 	repoA, git, forgeA := autoFixFixture(t, 181, "feat/pr-181")
 	repoB, _, forgeB := autoFixFixture(t, 182, "feat/pr-182")
 	failCI(forgeA, "failed-head")
@@ -2670,6 +2691,7 @@ func TestMakoGitAutoFixRestartKeepsSessionSubscriptionForBackgroundIndex(t *test
 }
 
 func TestMakoGitAutoFixSiblingCountsAndFixNowKeepsSiblingOn(t *testing.T) {
+	t.Parallel()
 	repo, fg, ff := autoFixFixture(t, 191, "feat/siblings")
 	subDir := filepath.Join(repo, "pkg")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
@@ -2745,6 +2767,7 @@ func TestMakoGitAutoFixSiblingCountsAndFixNowKeepsSiblingOn(t *testing.T) {
 }
 
 func TestMakoGitAutoFixRollsBackMissingJobAfterRestart(t *testing.T) {
+	t.Parallel()
 	repo, git, forge := autoFixFixture(t, 201, "feat/restart")
 	failCI(forge, "broken-head")
 	dataDir := t.TempDir()

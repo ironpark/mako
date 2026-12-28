@@ -12,6 +12,7 @@ import (
 )
 
 func TestBuiltinSkillsHaveFrontmatterFoldersAndMarker(t *testing.T) {
+	t.Parallel()
 	list := Builtin()
 	wantNames := []string{"mako"}
 	if got := Names(); !slices.Equal(got, wantNames) {
@@ -440,6 +441,7 @@ func TestBuiltinCacheImmutabilityAndLookup(t *testing.T) {
 }
 
 func TestBuildBuiltinCatalogFilteringAndSorting(t *testing.T) {
+	t.Parallel()
 	fsys := fstest.MapFS{
 		"builtin/z-skill/SKILL.md":    {Data: []byte("---\nname: z-skill\ndescription: Z desc\n---\nbody\n")},
 		"builtin/z-skill/.hidden.md":  {Data: []byte("hidden")},

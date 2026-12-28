@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 func startTerminalTestDaemon(t *testing.T) (*client.Client, string) {
@@ -260,6 +261,7 @@ func TestRunWaitPropagatesExitStatusAndTimeout(t *testing.T) {
 }
 
 func TestTerminalCLIArgValidation(t *testing.T) {
+	t.Parallel()
 	var out, errBuf bytes.Buffer
 	ctx := context.Background()
 
@@ -327,6 +329,7 @@ func (r *countingRepeatReader) Read(p []byte) (int, error) {
 }
 
 func TestBuildSendRequestContractAndStdinLimit(t *testing.T) {
+	t.Parallel()
 	var errBuf bytes.Buffer
 
 	// Non-raw --enter uses legacy submit contract (Keys: "\r", no KeyNames).
@@ -402,6 +405,7 @@ func dialFakeDaemon(t *testing.T, node *protocol.Node, handle func(s *transport.
 }
 
 func TestTerminalCommandsRevisionGateAndWaitResolveTimeout(t *testing.T) {
+	t.Parallel()
 	oldNode := &protocol.Node{Id: "old-node", Name: "old-box", Revision: protocol.RevisionTerminalIO - 1}
 	var (
 		mu       sync.Mutex
@@ -477,3 +481,5 @@ func TestTerminalCommandsRevisionGateAndWaitResolveTimeout(t *testing.T) {
 		t.Fatalf("waitCmd stalled during sessionNode err = %#v, want exitCodeError(124, timed out)", err)
 	}
 }
+
+func init() { fsutil.DisableSync() }

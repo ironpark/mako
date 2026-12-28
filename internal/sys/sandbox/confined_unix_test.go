@@ -11,6 +11,7 @@ import (
 )
 
 func TestCheckConfinedLeafRejectsFIFO(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(base, "afifo"), 0o644); err != nil {
 		t.Fatal(err)

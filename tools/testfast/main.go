@@ -34,6 +34,10 @@ import (
 // newTest is how long a test that has not run yet is taken to run.
 const newTest = 300 * time.Millisecond
 
+// setup is the name among a package's tests of what each of its processes does
+// before and after them, as a TestMain that builds a program.
+const setup = "setup"
+
 type options struct {
 	jobs    int
 	part    time.Duration
@@ -253,6 +257,8 @@ func (p *pkg) split(took map[string]time.Duration, want time.Duration) []part {
 	for _, test := range p.tests {
 		total += cost(test)
 	}
+	// A process is worth starting for a good while more than it takes to.
+	want = max(want, 2*took[setup])
 	parts := make([]part, min(int((total+want-1)/want), len(p.tests)))
 	if len(parts) == 0 {
 		parts = make([]part, 1)
@@ -292,7 +298,9 @@ func (p part) exec(ctx context.Context, o options) (map[string]time.Duration, st
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = 10 * time.Second // for what a test left running with its output
+	began := time.Now()
 	err := cmd.Run()
+	rest := time.Since(began)
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
@@ -301,8 +309,10 @@ func (p part) exec(ctx context.Context, o options) (map[string]time.Duration, st
 		if m := ended.FindStringSubmatch(sc.Text()); m != nil {
 			s, _ := strconv.ParseFloat(m[2], 64)
 			times[m[1]] = time.Duration(s * float64(time.Second))
+			rest -= times[m[1]]
 		}
 	}
+	times[setup] = max(rest, 0)
 	return times, out.String(), err
 }
 
@@ -314,6 +324,9 @@ func report(o options, results map[string]map[string]time.Duration) {
 	var all []line
 	for k, times := range results {
 		for test, d := range times {
+			if test == setup {
+				continue
+			}
 			all = append(all, line{k + " " + test, d})
 		}
 	}

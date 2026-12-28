@@ -10,6 +10,7 @@ import (
 // A host tested or installed on through the daemon is the one saved: every
 // field a host has, those added later included, comes out as it went in.
 func TestHostSpecCarriesEveryField(t *testing.T) {
+	t.Parallel()
 	var h config.SSHHost
 	v := reflect.ValueOf(&h).Elem()
 	for i := range v.NumField() {

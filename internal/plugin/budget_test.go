@@ -10,6 +10,7 @@ import (
 // The host's time is not counted: a budget paused while the host works
 // runs out only on the time it ran.
 func TestBudgetCountsOnlyItsOwnTime(t *testing.T) {
+	t.Parallel()
 	b := newBudget(context.Background(), 100*time.Millisecond, time.Minute)
 	defer b.release()
 	b.pause()
@@ -56,6 +57,7 @@ func TestStartingARuntimeIsTheHostsTime(t *testing.T) {
 }
 
 func TestBudgetReleaseCancelsDetachedContext(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{nil, errCPU, errWall} {
 		b := newBudget(t.Context(), time.Hour, time.Hour)
 		ctx, cancel := context.WithCancel(b)
@@ -80,6 +82,7 @@ func TestBudgetReleaseCancelsDetachedContext(t *testing.T) {
 }
 
 func TestBudgetDeadlineAndClampCallTimeout(t *testing.T) {
+	t.Parallel()
 	b := newBudget(t.Context(), 5*time.Second, 30*time.Second)
 	defer b.release()
 

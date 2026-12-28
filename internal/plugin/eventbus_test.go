@@ -59,6 +59,7 @@ func statusChange(id string, previous, status hostapi.SessionStatus) BusEvent {
 }
 
 func TestMailboxSealsEntityAtIngress(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -99,6 +100,7 @@ func TestMailboxSealsEntityAtIngress(t *testing.T) {
 }
 
 func TestMailboxOrderedFamilyOverflowAndSleep(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -135,6 +137,7 @@ func TestMailboxOrderedFamilyOverflowAndSleep(t *testing.T) {
 }
 
 func TestMailboxMergedCapsAndDBSummary(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -170,6 +173,7 @@ func TestMailboxMergedCapsAndDBSummary(t *testing.T) {
 }
 
 func TestMailboxGrowingBucketRespectsSharedByteBudget(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -194,6 +198,7 @@ func TestMailboxGrowingBucketRespectsSharedByteBudget(t *testing.T) {
 }
 
 func TestMailboxTargetAndSettingKeyIsolation(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -222,6 +227,7 @@ func TestMailboxTargetAndSettingKeyIsolation(t *testing.T) {
 }
 
 func TestMailboxDenyRegrantPurgesPending(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	handle := recordBus(&got)
@@ -255,6 +261,7 @@ func TestMailboxDenyRegrantPurgesPending(t *testing.T) {
 }
 
 func TestMailboxDisownFencesLateCompletions(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	ev := BusEvent{Topic: "job.completed", Payload: &hostapi.Job{JobId: "old"}, InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch()}
 	var got []BusEvent
@@ -277,6 +284,7 @@ func TestMailboxDisownFencesLateCompletions(t *testing.T) {
 }
 
 func TestMailboxDormantMergePrecedesWakingBoundary(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("wake", listener("wake", `["session.ended"]`))
 	r.state("wake", protocol.PluginWaiting)
@@ -313,6 +321,7 @@ func TestMailboxDormantMergePrecedesWakingBoundary(t *testing.T) {
 }
 
 func TestMailboxGuaranteedRetryAndBreaker(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var tries []string
 	broken := true
@@ -365,6 +374,7 @@ func TestMailboxGuaranteedRetryAndBreaker(t *testing.T) {
 }
 
 func TestMailboxHandlerFailureIsolationAndLimit(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	mockErr := error(errors.New("bad script"))
 	calls := 0
@@ -392,6 +402,7 @@ func TestMailboxHandlerFailureIsolationAndLimit(t *testing.T) {
 }
 
 func TestMailboxLifecycleFanoutAndEnvelopeFilters(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	for _, id := range []string{"a", "b", "unmatched"} {
@@ -417,6 +428,7 @@ func TestMailboxLifecycleFanoutAndEnvelopeFilters(t *testing.T) {
 }
 
 func TestMailboxControlSurvivesFullActorQueueAndPurge(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -488,6 +500,7 @@ func FuzzEventFilterMatch(f *testing.F) {
 }
 
 func TestMailboxReopensWithoutStartedSubscription(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	var got []BusEvent
 	p.subscribeBus(busSubscription{ID: "listener", Topics: []string{TopicSessionEnded, TopicSessionStatus}, Handle: recordBus(&got)})
@@ -508,6 +521,7 @@ func TestMailboxReopensWithoutStartedSubscription(t *testing.T) {
 }
 
 func TestMailboxTerminalBound(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	handle := func(BusEvent) error { return nil }
 	for i := range terminalLimit + 1 {
@@ -531,6 +545,7 @@ func TestMailboxTerminalBound(t *testing.T) {
 }
 
 func TestStandaloneResyncOnNaturalWake(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	p.rt = nil
 	p.running = false
@@ -553,6 +568,7 @@ func TestStandaloneResyncOnNaturalWake(t *testing.T) {
 }
 
 func TestDBSyncEnvelopeClampsRowsAndDropsEmptyNames(t *testing.T) {
+	t.Parallel()
 	if strconv.IntSize < 64 {
 		t.Skip("int cannot exceed uint32")
 	}
@@ -572,6 +588,7 @@ func TestDBSyncEnvelopeClampsRowsAndDropsEmptyNames(t *testing.T) {
 }
 
 func TestMetaPromptBusPublishAndScopeMatching(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	p.m.cfg.NodeID = "here"
 	p.m.cfg.Projects = func() []ProjectRoots {

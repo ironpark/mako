@@ -39,6 +39,7 @@ exec /bin/sh -c "$*"
 }
 
 func TestAgentInfosIncludesShell(t *testing.T) {
+	t.Parallel()
 	infos := AgentInfos([]string{"claude", "codex", "agy"})
 	if len(infos) != 4 || infos[3].GetName() != "shell" {
 		t.Fatalf("AgentInfos = %+v", infos)
@@ -46,6 +47,7 @@ func TestAgentInfosIncludesShell(t *testing.T) {
 }
 
 func TestParseGitStatusAndUnifiedDiff(t *testing.T) {
+	t.Parallel()
 	rawStatus := strings.Join([]string{"ROOT=/repo", "===STATUS===",
 		"# branch.oid 123456",
 		"# branch.head main",
@@ -241,6 +243,7 @@ func TestDirectOpsViaFakeSSH(t *testing.T) {
 }
 
 func TestSanitizeWorktreeSlugAndLeadingDashGuards(t *testing.T) {
+	t.Parallel()
 	if got := sanitizeWorktreeSlug(`feat/$(id);rm -rf /`); strings.ContainsAny(got, `$();" `) {
 		t.Fatalf("unsafe worktree slug: %q", got)
 	}
@@ -259,6 +262,7 @@ func TestSanitizeWorktreeSlugAndLeadingDashGuards(t *testing.T) {
 }
 
 func TestGitRunCommandCheckoutIgnoresOtherWorktrees(t *testing.T) {
+	t.Parallel()
 	cmd, err := gitRunCommand("/srv/repo", &protocol.GitRun{
 		Op:     protocol.GitOpCheckout,
 		Branch: "feat/wt",
@@ -279,6 +283,7 @@ func TestGitRunCommandCheckoutIgnoresOtherWorktrees(t *testing.T) {
 }
 
 func TestBuildSessionCommandRelativePaths(t *testing.T) {
+	t.Parallel()
 	host := config.SSHHost{ID: "h1", Host: "gpu.local", DefaultDir: "./projects/app"}
 
 	// With RemoteHome, relative DefaultDir resolves cleanly under RemoteHome.
@@ -497,6 +502,7 @@ func TestDirectOpsFallbackWhenRemoteHomeEmpty(t *testing.T) {
 // tree as git stash push reads them; a force push is refused rather than
 // sent as a plain one.
 func TestGitRunCommandPathStashAndForcePush(t *testing.T) {
+	t.Parallel()
 	cmd, err := gitRunCommand("/srv/repo/sub", &protocol.GitRun{Op: protocol.GitOpStash, Message: "wip", Paths: []string{"a b.txt", "./dir/c.txt"}})
 	if err != nil {
 		t.Fatal(err)
@@ -522,6 +528,7 @@ func TestGitRunCommandPathStashAndForcePush(t *testing.T) {
 }
 
 func TestGitRunCommandAmendAndConflictGuard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()

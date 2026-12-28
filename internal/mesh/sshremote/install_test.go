@@ -113,6 +113,7 @@ func TestInstallMakodUploadLocalAndVerify(t *testing.T) {
 }
 
 func TestFindSiblingMakoCore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	makodPath := filepath.Join(dir, "makod")
 	if err := os.WriteFile(makodPath, []byte("x"), 0o755); err != nil {
@@ -157,6 +158,7 @@ func TestFindSiblingMakoCore(t *testing.T) {
 }
 
 func TestCrossCompileBuildArgs(t *testing.T) {
+	t.Parallel()
 	args := crossCompileBuildArgs("/tmp/out/mako-core", "./cmd/mako-core", "1.2.3")
 	want := []string{
 		"build",
@@ -172,6 +174,7 @@ func TestCrossCompileBuildArgs(t *testing.T) {
 }
 
 func TestVerifyRemoteBinariesScript(t *testing.T) {
+	t.Parallel()
 	script := verifyRemoteBinariesScript("/home/dev/.mako/bin/makod")
 	for _, want := range []string{
 		`_dst='/home/dev/.mako/bin/makod'`,
@@ -188,6 +191,7 @@ func TestVerifyRemoteBinariesScript(t *testing.T) {
 }
 
 func TestInstallRemoteGoScript(t *testing.T) {
+	t.Parallel()
 	script := installRemoteGoScript("~/.mako/bin/makod", true, true)
 	for _, want := range []string{
 		`CGO_ENABLED=0 GOBIN="$_dir" go install github.com/ironpark/mako/cmd/makod@latest`,

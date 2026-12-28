@@ -9,6 +9,7 @@ import (
 )
 
 func TestOutdatedNote(t *testing.T) {
+	t.Parallel()
 	n := &protocol.Node{Name: "studio", Version: "v0.6.1-50-g9073bd7e", Features: []string{
 		sshremote.FeatureSSH, sshremote.FeatureSSHDaemon, sshremote.FeatureSSHDaemonOutdated + "=v0.6.1-72-g349b7d44",
 	}}
@@ -37,6 +38,7 @@ func TestOutdatedNote(t *testing.T) {
 }
 
 func TestLegacyDaemonNote(t *testing.T) {
+	t.Parallel()
 	n := &protocol.Node{
 		Name:   "studio",
 		Source: "ssh",
@@ -69,6 +71,7 @@ func TestLegacyDaemonNote(t *testing.T) {
 }
 
 func TestMatchNodeTakesShortIDs(t *testing.T) {
+	t.Parallel()
 	nodes := []*protocol.Node{
 		{Id: "19cc8d0c81ca8fe1a8fa0037a8673449", Name: "laptop"},
 		{Id: "68465ef99dbbde2ddea05d54a3f681b6", Name: "studio"},

@@ -344,6 +344,7 @@ func makeValidateProbedRouterInfoProp(lra *foundation.LocalRouterAddress) func(t
 }
 
 func TestValidateProbedRouterInfoHomunDiff(t *testing.T) {
+	t.Parallel()
 	lra, err := foundation.GenerateLocalRouterAddress()
 	if err != nil {
 		t.Fatalf("GenerateLocalRouterAddress: %v", err)
@@ -679,6 +680,7 @@ func waitForDrop(sut *trustSUT) bool {
 }
 
 func TestTrustStateMachineHomunStateful(t *testing.T) {
+	t.Parallel()
 	fx := newTrustKeyFixture(t)
 
 	type settleArgs struct {
@@ -1048,6 +1050,7 @@ func hashTrustParModel(m trustParModel) uint64 {
 }
 
 func TestTrustStateMachineHomunParallel(t *testing.T) {
+	t.Parallel()
 	fx := newTrustKeyFixture(t)
 
 	type queryObs struct {
@@ -1275,6 +1278,7 @@ type probeDeadlineStep struct {
 }
 
 func TestCtrlSessionProbeDeadlineHomunSyncTest(t *testing.T) {
+	t.Parallel()
 	stepGen := homun.Custom(func(s *homun.Source) probeDeadlineStep {
 		return probeDeadlineStep{
 			Sleep: s.Draw(gen.OneOf(

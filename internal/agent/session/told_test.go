@@ -11,6 +11,7 @@ import (
 // What an agent was told is unlogged until its log has it: not another message,
 // nor one from before, nor its own word on what it was at already.
 func TestUnlogged(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	heard := func(text string, after time.Duration) transcript.ActivityState {
 		return transcript.ActivityState{Heard: []transcript.Prompt{{Text: text, At: now.Add(after)}}}
@@ -53,6 +54,7 @@ func TestUnlogged(t *testing.T) {
 // Codex says that a turn began, and its hook, before or after, with what: that
 // is one message.
 func TestToldOfOneMessageTwice(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for _, told := range [][]string{{"", "a"}, {"a", ""}} {
 		s := &Session{state: protocol.StateRunning}
@@ -69,6 +71,7 @@ func TestToldOfOneMessageTwice(t *testing.T) {
 // begins with one, and the other waits in the agent's queue: its word on the
 // first says nothing of that.
 func TestToldTwiceBeforeATurnBegan(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning}
 	s.Tell("a")
@@ -88,6 +91,7 @@ func TestToldTwiceBeforeATurnBegan(t *testing.T) {
 // What the user says to an agent that asks amid its turn does not take from the
 // queue what waits there for the turn to end.
 func TestToldWhileItAsks(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	s := &Session{state: protocol.StateRunning}
 	s.pub.status, s.pub.inTurn = protocol.AgentWorking, true
@@ -104,6 +108,7 @@ func TestToldWhileItAsks(t *testing.T) {
 // A record of the log is one message: the next one waits in the agent's queue
 // though the log has the same text, or part of it, from the one before.
 func TestOneRecordSettlesOneMessage(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ first, second string }{
 		{"run tests", "run tests and commit"},
 		{"continue", "continue"},
@@ -147,6 +152,7 @@ func TestOneRecordSettlesOneMessage(t *testing.T) {
 // A message that was not sent after all is none the agent has yet to write down,
 // and those before it are as they were.
 func TestUnsentIsNotTold(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.Tell("a")()
 	if lacks, _ := s.Unlogged(); lacks {
@@ -161,6 +167,7 @@ func TestUnsentIsNotTold(t *testing.T) {
 
 // The agent's own turn is over when it ends that, though its subagents go on.
 func TestTurnIsTheAgentsOwn(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning, conversationID: "c"}
 	base := time.Now().UnixNano()
 	s.ReportStatus(protocol.AgentWorking, base)

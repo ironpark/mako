@@ -20,6 +20,7 @@ func varyCase(s string, upper bool) string {
 }
 
 func TestProtectedRelPathAndConfinedWriteHomun(t *testing.T) {
+	t.Parallel()
 	homun.Check(t, func(t *homun.T) {
 		prefixSegs := t.Draw("prefix_segs", gen.SliceOf(gen.StringAlphaNum(1, 6), 0, 3))
 		leaf := t.Draw("leaf", gen.StringAlphaNum(1, 8)) + ".txt"

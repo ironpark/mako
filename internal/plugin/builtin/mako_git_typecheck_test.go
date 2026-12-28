@@ -18,6 +18,7 @@ import (
 // against the generated Host API declarations (hostapi.DTS) using ExiTS
 // (pure-Go TypeScript 7 compiler), requiring no external Node/tsc toolchain.
 func TestMakoGitTypeScript(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"node_modules/@mako/plugin/index.d.ts": hostapi.DTS,
 	}

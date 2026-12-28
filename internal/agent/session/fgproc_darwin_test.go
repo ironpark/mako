@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseDarwinProcArgs2Truncation(t *testing.T) {
+	t.Parallel()
 	buildBuf := func(argc int32, body string) []byte {
 		buf := make([]byte, 4+len(body))
 		binary.LittleEndian.PutUint32(buf[:4], uint32(argc))
@@ -40,6 +41,7 @@ func TestParseDarwinProcArgs2Truncation(t *testing.T) {
 }
 
 func TestDarwinProcCWDCapturesCurrentProcess(t *testing.T) {
+	t.Parallel()
 	want, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

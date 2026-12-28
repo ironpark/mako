@@ -10,6 +10,7 @@ import (
 )
 
 func TestCurrentInstallIDDuringDisown(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	m := p.m
 	file := filepath.Join(m.cfg.DataDir, p.id, "install-id")

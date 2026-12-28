@@ -232,6 +232,7 @@ func (f *fakeHost) Tool(ctx context.Context, name string, args map[string]any) (
 }
 
 func TestExpandedHostAPIAndAtUse(t *testing.T) {
+	t.Parallel()
 	src := `---
 args:
   - name: task
@@ -350,6 +351,7 @@ args:
 }
 
 func TestHostNilBehavior(t *testing.T) {
+	t.Parallel()
 	// mako.status is a safe no-op when host is nil.
 	m, err := Parse("status-only", []byte("```js run\nmako.status('ok');\nawait mako.status('ok2');\n```\ndone"))
 	if err != nil {
@@ -371,6 +373,7 @@ func TestHostNilBehavior(t *testing.T) {
 }
 
 func TestWithUseFrameDepthAndCycles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	if UseDepth(ctx) != 0 || UseStack(ctx) != nil {
 		t.Fatalf("initial stack=%v depth=%d", UseStack(ctx), UseDepth(ctx))
@@ -421,6 +424,7 @@ func TestWithUseFrameDepthAndCycles(t *testing.T) {
 }
 
 func TestHostWallTimeoutAndCancelCause(t *testing.T) {
+	t.Parallel()
 	m, err := Parse("wall", []byte(`{{await mako.ask("hang")}}`))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -467,6 +471,7 @@ func TestHostWallTimeoutAndCancelCause(t *testing.T) {
 }
 
 func TestSplitTargetAndSchemaJSON(t *testing.T) {
+	t.Parallel()
 	a, p := SplitTarget("claude:reviewer", "", "")
 	if a != "claude" || p != "reviewer" {
 		t.Fatalf("SplitTarget = (%q, %q)", a, p)
@@ -486,6 +491,7 @@ func TestSplitTargetAndSchemaJSON(t *testing.T) {
 }
 
 func TestUseRootCycleAndDepthEnforcement(t *testing.T) {
+	t.Parallel()
 	t.Run("direct self-cycle a -> a rejected before second run", func(t *testing.T) {
 		var aRuns int
 		prompts := map[string]*MetaPrompt{}
@@ -626,6 +632,7 @@ func TestUseRootCycleAndDepthEnforcement(t *testing.T) {
 }
 
 func TestGitArgumentHardening(t *testing.T) {
+	t.Parallel()
 	badBases := []string{
 		"--output=/tmp/pwn",
 		"-p",
@@ -841,6 +848,7 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 }
 
 func TestDetachedAsyncHostCallCancelledBeforeExpandReturns(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string
@@ -919,6 +927,7 @@ func (e *testTypedHostError) Error() string {
 }
 
 func TestStructuredHostErrorPreservationAcrossQuickJS(t *testing.T) {
+	t.Parallel()
 	t.Run("uncaught typed host error unwraps cleanly via errors.As", func(t *testing.T) {
 		m, err := Parse("err-direct", []byte("```js\nawait mako.ask('boom');\n```"))
 		if err != nil {

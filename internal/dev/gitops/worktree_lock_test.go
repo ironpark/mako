@@ -14,6 +14,7 @@ import (
 // spawn_agent's, bootstrap one at a time: no two setup_cmds run together
 // over the paths they share.
 func TestWorktreesOfARepoBootstrapOneAtATime(t *testing.T) {
+	t.Parallel()
 	setup := `if mkdir "$MAKO_WORKTREE_REPO/.busy" 2>/dev/null; then sleep 0.3; rmdir "$MAKO_WORKTREE_REPO/.busy"; else echo "$MAKO_WORKTREE_BRANCH" >> "$MAKO_WORKTREE_REPO/overlap"; fi`
 	root, _ := bootstrapRepo(t, fmt.Sprintf("setup_cmd = %q\n", setup), "")
 	var wg sync.WaitGroup
@@ -41,6 +42,7 @@ func TestWorktreesOfARepoBootstrapOneAtATime(t *testing.T) {
 // Waiting for a repository another worktree is being made in ends with
 // the caller's context.
 func TestLockRepoEndsWithTheContext(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	unlock, err := lockRepo(context.Background(), repo)
 	if err != nil {

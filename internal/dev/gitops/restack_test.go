@@ -42,6 +42,7 @@ func subjects(git func(args ...string) string, rng string) []string {
 }
 
 func TestRestackMovesEachBranchOntoTheOneBelow(t *testing.T) {
+	t.Parallel()
 	root, git := stackRepo(t)
 	out, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpRestack, Branch: "main", Branches: []string{"a", "b", "c"}})
 	if err != nil {
@@ -76,6 +77,7 @@ func TestRestackMovesEachBranchOntoTheOneBelow(t *testing.T) {
 }
 
 func TestRestackPushesWhatMovedWithALease(t *testing.T) {
+	t.Parallel()
 	root, git := stackRepo(t)
 	remote := t.TempDir()
 	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
@@ -112,6 +114,7 @@ func TestRestackPushesWhatMovedWithALease(t *testing.T) {
 }
 
 func TestRestackStopsAtAConflict(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "f.txt", "base\n")
 	git("add", ".")
@@ -140,6 +143,7 @@ func TestRestackStopsAtAConflict(t *testing.T) {
 }
 
 func TestRestackRefusesWhatIsNoStack(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "f.txt", "base\n")
 	git("add", ".")
@@ -161,6 +165,7 @@ func TestRestackRefusesWhatIsNoStack(t *testing.T) {
 }
 
 func TestTempCheckout(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "f.txt", "one\n")
 	git("add", ".")
@@ -221,6 +226,7 @@ func remoteRev(t *testing.T, remote, ref string) string {
 // TestRestackPushesEachToItsNamesake pushes a branch tracking another, as
 // one made from origin/main does, to its own name, the pull request's.
 func TestRestackPushesEachToItsNamesake(t *testing.T) {
+	t.Parallel()
 	root, git := stackRepo(t)
 	remote := pushedStack(t, root, git)
 	mainBefore := remoteRev(t, remote, "main")
@@ -241,6 +247,7 @@ func TestRestackPushesEachToItsNamesake(t *testing.T) {
 // TestRestackKeepsWhatTheRemoteHasAlone refuses to push over commits of the
 // remote's the work tree never took in, before it moves anything.
 func TestRestackKeepsWhatTheRemoteHasAlone(t *testing.T) {
+	t.Parallel()
 	root, git := stackRepo(t)
 	remote := pushedStack(t, root, git)
 	// A colleague's commit on b, fetched but not taken in.
@@ -272,6 +279,7 @@ func TestRestackKeepsWhatTheRemoteHasAlone(t *testing.T) {
 // TestRestackPushesWhatAnEarlierOneMoved pushes, after a conflict is
 // resolved and the restack run again, the branches the first run moved.
 func TestRestackPushesWhatAnEarlierOneMoved(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "f.txt", "base\n")
 	git("add", ".")
@@ -318,6 +326,7 @@ func TestRestackPushesWhatAnEarlierOneMoved(t *testing.T) {
 // rebase.updateRefs set, and refuses changes in the work tree and a branch
 // another work tree has checked out.
 func TestRestackMovesTheStackAlone(t *testing.T) {
+	t.Parallel()
 	root, git := stackRepo(t)
 	git("config", "rebase.updateRefs", "true")
 	git("branch", "side", "a")
@@ -348,6 +357,7 @@ func TestRestackMovesTheStackAlone(t *testing.T) {
 // TestRestackRemembersWhereEachStarts replays only a branch's own commits
 // though the one below it was rewritten where no reflog says how.
 func TestRestackRemembersWhereEachStarts(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "f.txt", "base\n")
 	git("add", ".")

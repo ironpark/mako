@@ -799,6 +799,7 @@ func TestBranchHeadLookupsAvoidDefaultBranchLeak(t *testing.T) {
 }
 
 func TestBranchPRListNegativeMax(t *testing.T) {
+	t.Parallel()
 	primary := &protocol.ForgeItem{Number: 1, State: "OPEN"}
 	linked := make([]*protocol.ForgeItem, 0, 15)
 	for i := int64(2); i <= 15; i++ {
@@ -814,6 +815,7 @@ func TestBranchPRListNegativeMax(t *testing.T) {
 }
 
 func TestTrackedLookupMemoizesPerHead(t *testing.T) {
+	t.Parallel()
 	var trackingCalls, ownerCalls int
 	tracked := trackedLookup(
 		"/repo",

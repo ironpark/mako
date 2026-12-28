@@ -18,6 +18,7 @@ func goalOf(s *Session) *protocol.GoalStatus {
 }
 
 func TestSessionGoalLifecycleAndDeduplication(t *testing.T) {
+	t.Parallel()
 	var changes atomic.Int32
 	s := &Session{
 		spec:  Spec{ID: "s1", Agent: "claude", OnChange: func() { changes.Add(1) }},
@@ -108,6 +109,7 @@ func TestSessionGoalLifecycleAndDeduplication(t *testing.T) {
 }
 
 func TestSetConversationPreservesGoalForTargetConversation(t *testing.T) {
+	t.Parallel()
 	var changes atomic.Int32
 	s := &Session{
 		spec:  Spec{ID: "codex-1", Agent: "codex", OnChange: func() { changes.Add(1) }},
@@ -162,6 +164,7 @@ func TestSetConversationPreservesGoalForTargetConversation(t *testing.T) {
 }
 
 func TestSetConversationCombinedAuthErrorAndGoalGuards(t *testing.T) {
+	t.Parallel()
 	s := &Session{
 		spec:  Spec{ID: "combo-1", Agent: "codex"},
 		state: protocol.StateRunning,
@@ -221,6 +224,7 @@ func TestSetConversationCombinedAuthErrorAndGoalGuards(t *testing.T) {
 }
 
 func TestSessionRestartFailureClearsGoalAndAuthError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX sh")
 	}

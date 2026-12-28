@@ -9,6 +9,7 @@ import (
 )
 
 func TestPrimitivesM3PreludeAndEvents(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("prim-m3", map[string]string{
 		ManifestName: `id = "prim-m3"
@@ -108,6 +109,7 @@ slots = ["sidebar"]
 }
 
 func TestPrimitivesM3CanvasRejectsRawHexInRuntime(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("prim-m3-bad", map[string]string{
 		ManifestName: `id = "prim-m3-bad"

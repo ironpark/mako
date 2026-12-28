@@ -18,6 +18,7 @@ import (
 // node checks the package against, so that an honest publisher's
 // listing installs.
 func TestIndexListsTheManifestsPermissions(t *testing.T) {
+	t.Parallel()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestIndexListsTheManifestsPermissions(t *testing.T) {
 }
 
 func TestInitPluginScaffoldsValidManifest(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "my-board")
 	if err := initPlugin([]string{"my-board", dir}); err != nil {
 		t.Fatal(err)
@@ -76,6 +78,7 @@ func TestInitPluginScaffoldsValidManifest(t *testing.T) {
 }
 
 func TestParsePluginSetScopeArgs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		args      []string

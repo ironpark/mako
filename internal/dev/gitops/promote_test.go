@@ -56,6 +56,7 @@ func initPromoteTestRepo(t *testing.T, tomlContent string) (string, func(...stri
 }
 
 func TestPrepareAndFinalizePromotionTransfersStateAndPreservesBootstrapSources(t *testing.T) {
+	t.Parallel()
 	toml := `
 copy_paths = [".env"]
 shared_paths = ["shared-cache"]
@@ -189,6 +190,7 @@ shared_paths = ["shared-cache"]
 }
 
 func TestFinalizePromotionCleanMainSkipsWhenMainChangedConcurrently(t *testing.T) {
+	t.Parallel()
 	root, _ := initPromoteTestRepo(t, "")
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("before\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -219,6 +221,7 @@ func TestFinalizePromotionCleanMainSkipsWhenMainChangedConcurrently(t *testing.T
 }
 
 func TestPromotionDetachedHeadSetsEmptyBase(t *testing.T) {
+	t.Parallel()
 	root, git := initPromoteTestRepo(t, "")
 	git("checkout", "-q", "--detach", "HEAD")
 
@@ -240,6 +243,7 @@ func TestPromotionDetachedHeadSetsEmptyBase(t *testing.T) {
 }
 
 func TestPromotionRejectsUnsafeRepoStates(t *testing.T) {
+	t.Parallel()
 	t.Run("unborn_head", func(t *testing.T) {
 		if _, err := exec.LookPath("git"); err != nil {
 			t.Skip("git is not installed")
@@ -312,6 +316,7 @@ func TestPromotionRejectsUnsafeRepoStates(t *testing.T) {
 }
 
 func TestAsyncSetupCmdAndRepoHookLockDoesNotBlockAddWorktree(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell test uses POSIX barrier")
 	}
@@ -417,6 +422,7 @@ setup_cmd = "touch '` + enterFile + `'; while [ ! -f '` + releaseFile + `' ]; do
 }
 
 func TestRunSessionCloseHook(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell test uses POSIX printf")
 	}
@@ -473,6 +479,7 @@ session_close_cmd = "printf '%s|%s|%s' \"$MAKO_SESSION_ID\" \"$MAKO_WORKTREE_BRA
 }
 
 func TestFinalizePromotionCleanMainPreservesObstructedIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	root, git := initPromoteTestRepo(t, "")
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.secret\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -515,6 +522,7 @@ func TestFinalizePromotionCleanMainPreservesObstructedIgnoredFiles(t *testing.T)
 }
 
 func TestFinalizePromotionCleanMainDetectsIndexBranchAndMergeConcurrency(t *testing.T) {
+	t.Parallel()
 	t.Run("index_changed_with_same_worktree", func(t *testing.T) {
 		root, git := initPromoteTestRepo(t, "")
 		if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("dirty\n"), 0o600); err != nil {
@@ -594,6 +602,7 @@ func TestFinalizePromotionCleanMainDetectsIndexBranchAndMergeConcurrency(t *test
 }
 
 func TestVerifyPromotionDestinationDetectsSetupMutation(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell hook test")
 	}
@@ -620,6 +629,7 @@ setup_cmd = "printf 'clobbered-by-setup\n' > \"$MAKO_WORKTREE_PATH/tracked.txt\"
 }
 
 func TestPromotionValidationEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("assume_unchanged_rejected", func(t *testing.T) {
 		root, git := initPromoteTestRepo(t, "")
 		git("update-index", "--assume-unchanged", "tracked.txt")
@@ -697,6 +707,7 @@ func TestPromotionValidationEdgeCases(t *testing.T) {
 }
 
 func TestBoundedTailWriterCapsMemory(t *testing.T) {
+	t.Parallel()
 	w := &boundedTailWriter{limit: 16}
 	_, _ = w.Write([]byte("0123456789"))
 	_, _ = w.Write([]byte("abcdefghij"))

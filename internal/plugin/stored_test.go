@@ -45,6 +45,7 @@ var (
 // read: the save is refused, the reads say why, and once the file reads
 // again everything is as it was.
 func TestSavesDoNotReplaceFilesThatDoNotRead(t *testing.T) {
+	t.Parallel()
 	saves := map[string]struct {
 		file string
 		kc   bool
@@ -137,6 +138,7 @@ func TestSavesDoNotReplaceFilesThatDoNotRead(t *testing.T) {
 // A store that failed to read reads again on the next call, without the
 // daemon starting anew.
 func TestAStoreThatDidNotReadTriesAgain(t *testing.T) {
+	t.Parallel()
 	f := secretFiles{dir: t.TempDir()}
 	f.write(t, "secrets.json", `{"secret:a":`)
 	f.write(t, "settings.json", `{"label":`)
@@ -161,6 +163,7 @@ func TestAStoreThatDidNotReadTriesAgain(t *testing.T) {
 // loses none of them, and a value set since is not undone by the older one
 // the next time they move.
 func TestSecretsThatDidNotMoveAreReadAndNotPutBack(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{Fail: errors.New("the keychain is locked")}
 	f := secretFiles{t.TempDir(), kc}
 	f.write(t, "secrets.json", `{"secret:a":"old","secret:b":"b"}`)
@@ -211,6 +214,7 @@ func TestSecretsThatDidNotMoveAreReadAndNotPutBack(t *testing.T) {
 // Without its index a plugin's removal cannot know what the keychain holds
 // of it: it is refused, rather than leaving the secrets there for good.
 func TestPurgeNeedsTheIndex(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	f := secretFiles{t.TempDir(), kc}
 	if err := f.vault().set("secret:a", "1"); err != nil {
@@ -230,6 +234,7 @@ func TestPurgeNeedsTheIndex(t *testing.T) {
 // Settings a peer sends do not replace a file that does not read, and the
 // front-ends are told why the plugin's settings show as unset.
 func TestSyncedSettingsWaitForAFileThatReads(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	files := secretSetting("sec")
 	path := filepath.Join(r.data, "sec", "settings.json")

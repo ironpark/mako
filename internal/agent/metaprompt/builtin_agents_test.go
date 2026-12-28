@@ -12,6 +12,7 @@ import (
 // Built-in meta prompts (//meta, //plugin) are offered to the agents
 // that get the mako MCP server, and to no other.
 func TestBuiltinsAreForAgentsWithMCP(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, d := range registry.All() {
 		// An unwatched agent leaves the servers out: they can't reach it.

@@ -10,6 +10,7 @@ import (
 // fluent modifiers, wire validation, and event roundtrips end-to-end in the
 // real plugin runtime.
 func TestRev70UIBuildersAndEvents(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("rev70-demo", map[string]string{
 		ManifestName: `

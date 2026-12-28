@@ -241,6 +241,7 @@ func TestDBQueryOversizedValuesFailBeforeGoHeap(t *testing.T) {
 }
 
 func TestDBSyncDeleteNeedsARowAndQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dirty := 0
 	store := newDBStore("p", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("n"), func() { dirty++ })
@@ -294,6 +295,7 @@ func TestDBSyncDeleteNeedsARowAndQuota(t *testing.T) {
 // bucket chunk and one frame converge in bounded messages, and a converged
 // pair stops exchanging.
 func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ra, pa := syncNode(t, "node-a")
 	rb, pb := syncNode(t, "node-b")
@@ -366,6 +368,7 @@ func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
 // TestDBSyncNonConvergentPeersStopChasing: a plugin only one side has keeps
 // digests apart; after one fruitless exchange they are not chased again.
 func TestDBSyncNonConvergentPeersStopChasing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ra, pa := syncNode(t, "node-a")
 	rb := newRig(t, testLimits, nil)
@@ -413,6 +416,7 @@ func TestDBSyncNonConvergentPeersStopChasing(t *testing.T) {
 }
 
 func TestDBSyncMergeCapsTablesScopesAndChunks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := newDBStore("p", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("n"), nil)
 	defer store.closeAll()
@@ -482,6 +486,7 @@ func TestDBSyncMergeCapsTablesScopesAndChunks(t *testing.T) {
 // digest of a whole export, follows every kind of change, and agrees between
 // converged peers.
 func TestDBSyncDigestIsIncrementalAndMatchesFullExport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ra, pa := syncNode(t, "node-a")
 	rb, pb := syncNode(t, "node-b")
@@ -539,6 +544,7 @@ func TestDBSyncDigestIsIncrementalAndMatchesFullExport(t *testing.T) {
 // TestDBSyncTombstonesExpire: tombstones past syncTombstoneTTL are compacted
 // with their projections, and an expired incoming one is not taken back in.
 func TestDBSyncTombstonesExpire(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := newDBStore("p", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("n"), nil)
 	defer store.closeAll()

@@ -92,6 +92,7 @@ func evalMakoGit(t *testing.T, name, script string) string {
 }
 
 func TestBuiltinFSContainsMakoGit(t *testing.T) {
+	t.Parallel()
 	required := []string{
 		"mako-git/plugin.toml",
 		"mako-git/tsconfig.json",
@@ -477,6 +478,7 @@ func findByKeySuffix(n *protocol.UiNode, key string) *protocol.UiNode {
 }
 
 func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	r := startBuiltinRig(t)
@@ -573,6 +575,7 @@ func TestMakoGitCompactStandaloneTreePickAndDiffIntent(t *testing.T) {
 }
 
 func TestMakoGitCommitBranchStashDiscardHistoryAndKorean(t *testing.T) {
+	t.Parallel()
 	repo, git := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	r := startBuiltinRig(t)
@@ -863,6 +866,7 @@ func (g branchDiffGit) ScopedChanges(_ context.Context, _ plugin.GitTarget, req 
 }
 
 func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
+	t.Parallel()
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
 			Root:     "/tmp/fake-repo",
@@ -1031,6 +1035,7 @@ func TestMakoGitForgeThrottleConflictCopyAndBaseContextMenu(t *testing.T) {
 }
 
 func TestMakoGitHTTPSAuthDialogAndRetry(t *testing.T) {
+	t.Parallel()
 	var (
 		mu       sync.Mutex
 		authed   bool
@@ -1359,6 +1364,7 @@ func checkPromptFits(t *testing.T, text string) {
 }
 
 func TestMakoGitAutoFixActiveSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	repoPath := "/tmp/autofix-active-repo"
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
@@ -1663,6 +1669,7 @@ func TestMakoGitAutoFixActiveSessionLifecycle(t *testing.T) {
 }
 
 func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
+	t.Parallel()
 	// A real folder: a plugin starts an agent only in one that exists.
 	repoPath := t.TempDir()
 	fg := &fakeGitScenarioHost{
@@ -1911,6 +1918,7 @@ func TestMakoGitAutoFixFallbackStartSettingsPauseAndKorean(t *testing.T) {
 }
 
 func TestMakoGitSwitchBranchCheckedOutInOtherWorktree(t *testing.T) {
+	t.Parallel()
 	repo, git := initTestRepo(t)
 	// Clean working tree so branch switches succeed without conflict.
 	git("reset", "--hard", "HEAD")
@@ -1960,6 +1968,7 @@ func TestMakoGitSwitchBranchCheckedOutInOtherWorktree(t *testing.T) {
 }
 
 func TestMakoGitAutoFixDefaultSetting(t *testing.T) {
+	t.Parallel()
 	repoA := "/tmp/autofix-default-a"
 	repoB := "/tmp/autofix-default-b"
 	repoMerged := "/tmp/autofix-default-merged"
@@ -2296,6 +2305,7 @@ func countTreeNodes(n *protocol.UiNode) int {
 // Regression test: conflict blocks commit-msg textarea + submit; normal commit
 // always snapshots explicit paths; 0-file amend requires a message and omits paths.
 func TestMakoGitCommitConflictGuardSnapshotAndZeroFileAmend(t *testing.T) {
+	t.Parallel()
 	var (
 		mu      sync.Mutex
 		commits []*protocol.GitRun
@@ -2458,6 +2468,7 @@ func TestMakoGitCommitConflictGuardSnapshotAndZeroFileAmend(t *testing.T) {
 // Regression test: discarding folder group "a/b" only discards direct files in
 // "a/b" and preserves files in nested subdirectory "a/b/c".
 func TestMakoGitFolderDiscardPreservesNestedSubdir(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	writeFile := func(rel, content string) {
 		p := filepath.Join(repo, rel)
@@ -2507,6 +2518,7 @@ func TestMakoGitFolderDiscardPreservesNestedSubdir(t *testing.T) {
 
 // Job completions and failures use the locale of their originating panel.
 func TestMakoGitAsyncHandlersUseKoreanLocale(t *testing.T) {
+	t.Parallel()
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{
 			Root:     "/tmp/ko-async-repo",
@@ -2566,6 +2578,7 @@ func (f *failingRunForge) Run(_ context.Context, _ plugin.GitTarget, _ *protocol
 // Regression test: 500 changed files + 200 local branches + 100 remote branches
 // render cleanly within uiblock.maxNodes(2000) with working pagination.
 func TestMakoGitLargeFilesAndBranchesStayWithinMaxNodes(t *testing.T) {
+	t.Parallel()
 	files := make([]*protocol.GitFile, 0, 500)
 	for i := range 500 {
 		files = append(files, &protocol.GitFile{
@@ -2647,6 +2660,7 @@ func TestMakoGitLargeFilesAndBranchesStayWithinMaxNodes(t *testing.T) {
 // repo switch reset, Windows folder path matching, confirmDialog busy guard,
 // sectionPrompt size cap, and EN/KO i18n 100% key symmetry.
 func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
+	t.Parallel()
 	script := `
 import { catalog } from "./lib/i18n.js";
 import {
@@ -2879,6 +2893,7 @@ export default JSON.stringify({
 }
 
 func TestMakoGitPanelReconcilesMissedJobEvents(t *testing.T) {
+	t.Parallel()
 	const script = `
 import plugin from "./main.js";
 
@@ -2933,6 +2948,7 @@ export default "ok";`
 }
 
 func TestMakoGitLazyHistoryLoading(t *testing.T) {
+	t.Parallel()
 	const script = `
 import { createActions } from "./lib/actions.js";
 import { createPanelRuntime, loadPanel } from "./lib/data.js";
@@ -3167,6 +3183,7 @@ export default JSON.stringify({
 }
 
 func TestMakoGitAdaptiveDagTimeBucket(t *testing.T) {
+	t.Parallel()
 	const script = `
 import { initialState } from "./lib/state.js";
 import { dagRowsOf, dagTimeBucket } from "./lib/view/history.js";
@@ -3275,6 +3292,7 @@ export default JSON.stringify({
 }
 
 func TestMakoGitChangesLiveFilter(t *testing.T) {
+	t.Parallel()
 	repo, _ := initTestRepo(t)
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	r := startBuiltinRig(t)
@@ -3336,6 +3354,7 @@ func (h hangingGitHost) Watch(context.Context, plugin.GitTarget, func()) error {
 // time out inside Limits.Wall and render an error state instead of tripping
 // errWall and killing/restarting mako-git.
 func TestMakoGitSurvivesHangingGitHostWithoutWallKill(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	defer close(release)
 
@@ -3499,6 +3518,7 @@ func (f *gatingForgeHost) FailedLogs(context.Context, plugin.GitTarget, int64, i
 // wall budget, and a subsequent hanging Forge call must fail gracefully
 // without losing Git UI or tripping errWall.
 func TestMakoGitTwoPhaseRendersGitBeforeSlowForge(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	base := t.TempDir()
 	dir := filepath.Join(base, "plugins")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestSetDynamicCapsWakesChangedAndOnChangeAtomically(t *testing.T) {
+	t.Parallel()
 	var onChangeCount atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:       "dyn-1",
@@ -75,6 +76,7 @@ func TestSetDynamicCapsWakesChangedAndOnChangeAtomically(t *testing.T) {
 }
 
 func TestSetDynamicCapsMaskedForRemoteSessions(t *testing.T) {
+	t.Parallel()
 	var onChangeCount atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:       "dyn-remote",

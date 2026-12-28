@@ -37,6 +37,7 @@ func (g *fakeDraftGitHost) DraftText(ctx context.Context, t plugin.GitTarget, re
 }
 
 func TestMakoGitDraftCommitAndPRWithNonOverwriteGuard(t *testing.T) {
+	t.Parallel()
 	repoPath := "/tmp/draft-test-repo"
 	fg := &fakeDraftGitHost{
 		fakeGitScenarioHost: &fakeGitScenarioHost{

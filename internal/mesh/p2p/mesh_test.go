@@ -106,6 +106,7 @@ func roundTripWithin(a, b *Host, d time.Duration) error {
 // node it dials lets its destination in. d, set up as c but allowlisted,
 // shows that what keeps c out is admission and nothing else.
 func TestDedicatedMeshAdmission(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("starts several IVNP routers")
 	}
@@ -190,6 +191,7 @@ func TestDedicatedMeshAdmission(t *testing.T) {
 // rather than kept to stop the router from starting, and its router stays
 // on the allowlist.
 func TestLapsedMeshSeedsAreLeftOut(t *testing.T) {
+	t.Parallel()
 	seedHost := newMeshHost(t, t.TempDir(), MeshConfig{})
 	hash, seed, err := seedHost.MeshRouterInfo()
 	if err != nil {
@@ -253,6 +255,7 @@ func networkNames(rCfg ivnp.RouterConfig) []string {
 }
 
 func TestDedicatedMeshRouterConfig(t *testing.T) {
+	t.Parallel()
 	seedHost := newMeshHost(t, t.TempDir(), MeshConfig{})
 	_, seed, err := seedHost.MeshRouterInfo()
 	if err != nil {
@@ -402,6 +405,7 @@ func TestDedicatedMeshRouterConfig(t *testing.T) {
 // ephemeral port group, or the one p2p.listen port. The router starts on
 // either.
 func TestDedicatedMeshBesidePublicOverlaysStarts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("starts IVNP routers with public overlays")
 	}
@@ -443,6 +447,7 @@ func TestDedicatedMeshBesidePublicOverlaysStarts(t *testing.T) {
 // rather than kept to stop the router from starting, and its router stays
 // on the allowlist.
 func TestUnreachableMeshSeedsAreLeftOut(t *testing.T) {
+	t.Parallel()
 	mesh := MeshConfig{NetID: testMeshNetID, Exclusive: true}
 	phone, err := New(context.Background(), Config{Dir: t.TempDir(), NoNAT: true, Mobile: true, Node: "phone", Name: "phone", Mesh: &mesh})
 	if err != nil {
@@ -466,6 +471,7 @@ func TestUnreachableMeshSeedsAreLeftOut(t *testing.T) {
 
 // Reseed certificates are read only for reseed URLs to check.
 func TestMeshConfigFromReadsCertificatesForReseedsOnly(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "gone.crt")
 	if _, err := MeshConfigFrom(config.P2P{Mesh: config.Mesh{NetID: 42, ReseedCerts: []string{missing}}}); err != nil {
 		t.Fatalf("a mesh without reseed URLs read its certificates: %v", err)
@@ -506,6 +512,7 @@ func testSignerCert(t *testing.T) []byte {
 // IVNP checks the certificate then. A certificate IVNP would refuse is
 // refused when the configuration is read, naming its file.
 func TestDedicatedMeshPrivateReseed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "reseed-rsa.crt")
 	if err := os.WriteFile(certPath, testSignerCert(t), 0o600); err != nil {
@@ -544,6 +551,7 @@ func TestDedicatedMeshPrivateReseed(t *testing.T) {
 // the others to seed the mesh; a seed of another mesh is a mistake found
 // before the host starts.
 func TestMeshConfigFromLeavesOutAFloodfillGone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	newMeshHost(t, dir, MeshConfig{})
 	good := filepath.Join(dir, config.MeshRouterFile)
@@ -571,6 +579,7 @@ func TestMeshConfigFromLeavesOutAFloodfillGone(t *testing.T) {
 // A floodfill file caught half written parses as no RouterInfo and is left
 // out beside a whole one, and a mistake is said of the entry at its place.
 func TestMeshConfigFromLeavesOutAHalfWrittenFloodfill(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	newMeshHost(t, dir, MeshConfig{})
 	good := filepath.Join(dir, config.MeshRouterFile)
@@ -599,6 +608,7 @@ func TestMeshConfigFromLeavesOutAHalfWrittenFloodfill(t *testing.T) {
 // Two reseed certificates of one signer name and two keys are refused: IVNP
 // would keep only the last key to check bundles by.
 func TestMeshConfigFromRefusesTwoKeysOfOneSigner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.crt"), filepath.Join(dir, "b.crt")
 	if err := os.WriteFile(a, testSignerCert(t), 0o600); err != nil {
@@ -620,6 +630,7 @@ func TestMeshConfigFromRefusesTwoKeysOfOneSigner(t *testing.T) {
 // Mako seeds with a RouterInfo up to 85 minutes after its publication, to
 // the millisecond, and no longer; its router stays on the allowlist.
 func TestMeshSeedCutoffIs85Minutes(t *testing.T) {
+	t.Parallel()
 	seedHost := newMeshHost(t, t.TempDir(), MeshConfig{})
 	hash, seed, err := seedHost.MeshRouterInfo()
 	if err != nil {
@@ -643,6 +654,7 @@ func TestMeshSeedCutoffIs85Minutes(t *testing.T) {
 // A p2p.mesh that did not decode fails MeshConfigFrom, which the daemon
 // takes as a mesh it cannot read.
 func TestMeshConfigFromAMeshThatDoesNotDecode(t *testing.T) {
+	t.Parallel()
 	var p config.P2P
 	if err := json.Unmarshal([]byte(`{"mesh": {"net_id": 42, "floodfills": "x"}}`), &p); err != nil {
 		t.Fatal(err)
@@ -656,6 +668,7 @@ func TestMeshConfigFromAMeshThatDoesNotDecode(t *testing.T) {
 // p2p.listen port. A node seeded with its RouterInfo reaches it over the
 // mesh through that shared port.
 func TestBootstrapNodeWithLANOnTheSharedPort(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("starts IVNP routers")
 	}
@@ -684,6 +697,7 @@ func TestBootstrapNodeWithLANOnTheSharedPort(t *testing.T) {
 // A mesh-router.json removed while the host runs is written again at the
 // next check, not only when the router republishes.
 func TestMeshRouterFileIsRewrittenWhenRemoved(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := newMeshHost(t, dir, MeshConfig{})
 	path := filepath.Join(dir, config.MeshRouterFile)
@@ -699,6 +713,7 @@ func TestMeshRouterFileIsRewrittenWhenRemoved(t *testing.T) {
 // A mesh-router.json whose router_hash was blanked, its router_info left,
 // is written whole again at the next check.
 func TestMeshRouterFileIsRewrittenWhenAFieldIsLost(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := newMeshHost(t, dir, MeshConfig{})
 	rec := readMeshRouterFile(t, dir)
@@ -717,6 +732,7 @@ func TestMeshRouterFileIsRewrittenWhenAFieldIsLost(t *testing.T) {
 // A seed's mistake is said of its place in the configuration, not among
 // the RouterInfos read.
 func TestMeshSeedErrorNamesItsPlace(t *testing.T) {
+	t.Parallel()
 	h := &Host{log: discardLogger()}
 	_, err := h.meshNetwork(&MeshConfig{NetID: testMeshNetID, RouterInfos: [][]byte{{1, 2, 3}}, SeedIndex: []int{3}}, nil, netip.AddrPort{})
 	if err == nil || !strings.Contains(err.Error(), "floodfills[3]") {

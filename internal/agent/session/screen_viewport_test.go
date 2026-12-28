@@ -20,6 +20,7 @@ import (
 // keeps it waiting, and one it answered, scrolled up out of the rows on
 // screen, is history and no longer does.
 func TestAnAnsweredDialogScrolledUpDoesNotWait(t *testing.T) {
+	t.Parallel()
 	const cols, rows = 80, 24
 	for _, c := range []struct {
 		name   string

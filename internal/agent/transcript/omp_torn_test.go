@@ -38,6 +38,7 @@ func ids(messages []*protocol.ChatMessage) []string {
 // A line that cannot be read, as one OMP was writing when it stopped, is
 // passed over: what the active branch still reaches is shown.
 func TestOMPTreePassesOverATornLine(t *testing.T) {
+	t.Parallel()
 	const header = `{"type":"session","id":"tree"}` + "\n"
 	info := &protocol.SessionInfo{Agent: "omp", ConversationId: "tree"}
 	a, b, c, d := ompEntry("a", "", "user", 5), ompEntry("b", "a", "assistant", 5), ompEntry("c", "b", "user", 5), ompEntry("d", "c", "assistant", 5)

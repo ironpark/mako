@@ -13,7 +13,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test test-homun-inject homun-gen-check mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
+.PHONY: build app dev test test-fast test-homun-inject homun-gen-check mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -48,6 +48,12 @@ dev:
 test:
 	go test ./...
 	go test -count=1 ./internal/sys/makoenv
+
+# test-fast runs every test, each package's in several processes at once, dealt
+# out by how long each took the last time. ARGS takes its flags and packages:
+# make test-fast ARGS="-race ./internal/app/daemon".
+test-fast:
+	go run ./tools/testfast $(ARGS)
 
 # test-homun-inject runs homun v0.11.0 overlay-injected crash-consistency DST suites.
 # Override HOMUN_CLI=homun when homun v0.11.0+ is already on PATH.

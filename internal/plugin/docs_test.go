@@ -13,6 +13,7 @@ import (
 // docs/plugins.md lists every method of the Host API and every kind of
 // node, so that it cannot fall behind the schema.
 func TestDocsListTheAPI(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../docs/plugins.md")
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestDocsListTheAPI(t *testing.T) {
 
 // Its limits are those a plugin runs under.
 func TestDocsGiveTheLimits(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../docs/plugins.md")
 	if err != nil {
 		t.Fatal(err)

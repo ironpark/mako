@@ -33,6 +33,7 @@ func (r useAwareRuntime) UseWithHost(ctx context.Context, name string, args map[
 }
 
 func TestServicesDelegatesConfiguredDomainsAndRejectsMissing(t *testing.T) {
+	t.Parallel()
 	src := "```js run\n" +
 		"const text = await mako.fs.read(\"README.md\");\n" +
 		"const hits = await mako.fs.grep(\"hello\");\n" +
@@ -68,6 +69,7 @@ func TestServicesDelegatesConfiguredDomainsAndRejectsMissing(t *testing.T) {
 }
 
 func TestDryRunHostWithServicesDelegatesUseHostAwareRuntime(t *testing.T) {
+	t.Parallel()
 	rt := useAwareRuntime{
 		fn: func(ctx context.Context, name string, _ map[string]any, active Host) (string, error) {
 			res, err := active.Spawn(ctx, SpawnRequest{Target: "codex"})
@@ -88,6 +90,7 @@ func TestDryRunHostWithServicesDelegatesUseHostAwareRuntime(t *testing.T) {
 }
 
 func TestDryRunHostWithServicesNilRuntimeStubsUse(t *testing.T) {
+	t.Parallel()
 	// DryRunHost should stub mako.use when Services.Runtime is nil instead of
 	// delegating and returning ErrUnsupported.
 	dry := NewDryRunHost(Services{FS: fsOnlyHost{}})

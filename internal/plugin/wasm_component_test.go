@@ -57,6 +57,7 @@ func spinner(t *testing.T, getCtx func() context.Context) (*wt.Engine, *wt.Store
 }
 
 func TestWasmCallStopsWithItsBudget(t *testing.T) {
+	t.Parallel()
 	b := newBudget(t.Context(), 20*time.Millisecond, time.Minute)
 	defer b.release()
 	engine, store, spin := spinner(t, func() context.Context { return b })
@@ -103,6 +104,7 @@ func (c *lateContext) Err() error {
 }
 
 func TestWasmCallStopsWhenItsEpochWasMissed(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	late := &lateContext{Context: ctx, cancel: cancel}

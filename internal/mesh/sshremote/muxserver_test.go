@@ -145,6 +145,7 @@ func eachMuxServer(t *testing.T, test func(t *testing.T, p *muxPeer, ln net.List
 // TestMuxServerHoldsAWindow fills a stream's window in small frames, and
 // ends it, while the daemon reads nothing: the daemon then gets all of it.
 func TestMuxServerHoldsAWindow(t *testing.T) {
+	t.Parallel()
 	eachMuxServer(t, func(t *testing.T, p *muxPeer, ln net.Listener) {
 		p.send(muxOpOpen, 1, nil)
 		conn, err := ln.Accept()
@@ -179,6 +180,7 @@ func TestMuxServerHoldsAWindow(t *testing.T) {
 // TestMuxServerClosesPastItsWindow sends more than the window lets it: that
 // stream is closed, and no other.
 func TestMuxServerClosesPastItsWindow(t *testing.T) {
+	t.Parallel()
 	eachMuxServer(t, func(t *testing.T, p *muxPeer, ln net.Listener) {
 		p.send(muxOpOpen, 1, nil)
 		conn, err := ln.Accept()
@@ -213,6 +215,7 @@ func TestMuxServerClosesPastItsWindow(t *testing.T) {
 // TestMuxServerCloseWhileOpening closes streams as soon as they are opened,
 // as a dial given up does: the daemon is left with no connection of theirs.
 func TestMuxServerCloseWhileOpening(t *testing.T) {
+	t.Parallel()
 	eachMuxServer(t, func(t *testing.T, p *muxPeer, ln net.Listener) {
 		const n = 20
 		for id := range uint32(n) {

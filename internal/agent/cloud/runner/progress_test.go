@@ -19,6 +19,7 @@ func bashLine(uuid, command string) string {
 }
 
 func TestMarkOf(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, log string
 		want      mark
@@ -37,6 +38,7 @@ func TestMarkOf(t *testing.T) {
 }
 
 func TestOldMarksHaveLessLeft(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for _, tt := range []struct {
 		minutes int
@@ -50,6 +52,7 @@ func TestOldMarksHaveLessLeft(t *testing.T) {
 }
 
 func TestParseProgressLeavesTheRest(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		": mako-progress 3/8 12\ngo test ./...\necho hi": "go test ./...\necho hi",
 		": mako-progress 3/8 12; go vet":                 "go vet",
@@ -66,6 +69,7 @@ func TestParseProgressLeavesTheRest(t *testing.T) {
 // The chat, as Claude's decoder reads it, shows neither the line nor a call
 // that is nothing else, whose result may come in a later copy than the call.
 func TestChatHidesProgress(t *testing.T) {
+	t.Parallel()
 	log, err := openChatLog(t.TempDir(), "conv1", "/work")
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +168,7 @@ func TestSessionsAlreadyThereAreAsked(t *testing.T) {
 }
 
 func TestProgressOnlyConsumesValidLeadingLine(t *testing.T) {
+	t.Parallel()
 	const heredoc = "cat <<'EOF'\n: mako-progress 8/8 0\nEOF"
 	const valid = ": mako-progress 1/3 5\n"
 	for _, command := range []string{heredoc, ": mako-progress 5/4 3\nls", ": mako-progress 0/0\nls", ": mako-progress 1/1001\nls", ": mako-progress 2/4 10081\nls"} {
@@ -184,6 +189,7 @@ func TestProgressOnlyConsumesValidLeadingLine(t *testing.T) {
 }
 
 func TestCopiedProgressNote(t *testing.T) {
+	t.Parallel()
 	log, err := openChatLog(t.TempDir(), "conv1", "/work")
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +219,7 @@ func TestCopiedProgressNote(t *testing.T) {
 }
 
 func TestCopiedCompletion(t *testing.T) {
+	t.Parallel()
 	old := copied{records: records([]byte(userLine("u", "First") + bashLine("a", ": mako-progress 4/4") + replyLine("end", "end_turn", "Finished")))}
 	for _, tc := range []struct {
 		name                     string
@@ -259,6 +266,7 @@ func TestCopiedCompletion(t *testing.T) {
 // A turn that ends while a send is under way tells of its last step once the
 // send is settled, whichever of the two turns it was.
 func TestProgressOfATurnEndingDuringASend(t *testing.T) {
+	t.Parallel()
 	finished := userLine("u", "First") + bashLine("a", ": mako-progress 4/4") + replyLine("end", "end_turn", "Finished")
 	next := finished + userLine("u2", "Next") + bashLine("b", ": mako-progress 2/2") + replyLine("end2", "end_turn", "Finished too")
 	for _, tc := range []struct {

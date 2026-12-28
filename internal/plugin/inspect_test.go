@@ -23,6 +23,7 @@ func inspectForTest(t *testing.T, p *plugin) *protocol.PluginInspection {
 }
 
 func TestInspectSubscriptionsAndWatchers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := mailboxPlugin(t)
 		p.read = true
@@ -81,6 +82,7 @@ func TestInspectSubscriptionsAndWatchers(t *testing.T) {
 }
 
 func TestInspectMailbox(t *testing.T) {
+	t.Parallel()
 	p := mailboxPlugin(t)
 	p.read = true
 	// A failed guaranteed event remains queued behind its circuit breaker.
@@ -106,6 +108,7 @@ func TestInspectMailbox(t *testing.T) {
 }
 
 func TestInspectJobStores(t *testing.T) {
+	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	p.read = true
 	admitGit(t, r, "history", JobRunning)
@@ -154,6 +157,7 @@ func TestInspectJobStores(t *testing.T) {
 }
 
 func TestInspectLegacyAPI(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("old", map[string]string{ManifestName: "api = 1"})
 	listed := r.fails("old", "legacy plugin API")
@@ -173,6 +177,7 @@ func TestInspectLegacyAPI(t *testing.T) {
 // A bad replacement retains the working version while exposing the new
 // manifest's diagnostic. Restoring the working manifest clears the hint.
 func TestInspectLegacyReload(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	const id = "reloadable"
 	current := manifest(id, nil, "")

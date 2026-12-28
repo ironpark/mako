@@ -19,6 +19,7 @@ import (
 )
 
 func TestPluginOfflineCLI(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 	workDir := t.TempDir()
 	keyPath := filepath.Join(workDir, "publisher.key")
@@ -281,6 +282,7 @@ func uiTreeContainsText(n *protocol.UiNode, sub string) bool {
 }
 
 func TestPluginRuntimeExamplesOffline(t *testing.T) {
+	t.Parallel()
 	t.Run("kanban_offline_kv_sqlite_watch_event_tool", func(t *testing.T) {
 		h := newPluginHarness(t, plugin.Limits{})
 		copyDir(t, filepath.Join(repoRootDir, "examples", "plugins", "kanban"), filepath.Join(h.dir, "kanban"))
@@ -344,6 +346,7 @@ func TestPluginRuntimeExamplesOffline(t *testing.T) {
 }
 
 func TestPluginTier2Boundaries(t *testing.T) {
+	t.Parallel()
 	// B10: PluginDeny stops runtime and rejects subsequent calls, even when p.jobs is saturated.
 	t.Run("B10_plugin_deny_normal_and_saturated_jobs", func(t *testing.T) {
 		for _, saturate := range []bool{false, true} {

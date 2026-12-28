@@ -31,6 +31,7 @@ func TestExpandHome(t *testing.T) {
 }
 
 func TestCleanLocalPathResolvesSymlink(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	realDir := filepath.Join(base, "real")
 	if err := os.Mkdir(realDir, 0o755); err != nil {

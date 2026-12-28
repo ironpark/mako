@@ -624,6 +624,7 @@ func TestWhoamiTargetVsSessionSeparationAndUnresolvedFlag(t *testing.T) {
 }
 
 func TestWhoamiTextEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
 	rep := whoamiReport{
 		ConnectionMode: "mesh",
 		Daemon: whoamiDaemon{
@@ -854,6 +855,7 @@ func TestWhoamiConnectedLocalSessionAndRegisteredProject(t *testing.T) {
 }
 
 func TestWhoamiRemoteTargetClassificationAndResolution(t *testing.T) {
+	t.Parallel()
 	local := &protocol.Node{Id: "aaaa1111local", Name: "macbook", Source: "self"}
 	sshDaemon := &protocol.Node{
 		Id:       "ssh:gpu-box",
@@ -933,6 +935,7 @@ func TestWhoamiRemoteTargetClassificationAndResolution(t *testing.T) {
 }
 
 func TestRemoteWorkspaceLexicalMatching(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		candidate string
@@ -1008,6 +1011,7 @@ func TestRemoteWorkspaceLexicalMatching(t *testing.T) {
 }
 
 func TestResolveNodeRef(t *testing.T) {
+	t.Parallel()
 	nodes := []*protocol.Node{
 		nil,
 		{Id: "", Name: "empty-id"},
@@ -1102,6 +1106,7 @@ func FuzzResolveNodeRef(f *testing.F) {
 }
 
 func TestWhoamiPrecedenceAndValidation(t *testing.T) {
+	t.Parallel()
 	id, src := envSessionContext(func(k string) string {
 		if k == "MAKO_SESSION" {
 			return "from-mako"

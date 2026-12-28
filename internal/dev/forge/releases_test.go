@@ -307,6 +307,7 @@ func TestGiteaReleasesListViewCreateDelete(t *testing.T) {
 }
 
 func TestCheckTag(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []string{"v1.0.0", "release/2026.12", "0.1.0-rc.1+build"} {
 		if err := checkTag(valid); err != nil {
 			t.Errorf("checkTag(%q) = %v, want nil", valid, err)

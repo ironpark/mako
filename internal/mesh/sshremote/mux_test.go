@@ -15,6 +15,7 @@ import (
 )
 
 func TestValidateRemoteSockPathAndLocalForwardSafety(t *testing.T) {
+	t.Parallel()
 	if err := validateRemoteSockPath(""); err == nil {
 		t.Fatal("empty path should fail")
 	}
@@ -132,6 +133,7 @@ func exerciseMuxClient(t *testing.T, m *muxClient) {
 }
 
 func TestServeSocketMuxGo(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("AF_UNIX echo server test runs on Unix")
 	}
@@ -166,6 +168,7 @@ func TestServeSocketMuxGo(t *testing.T) {
 }
 
 func TestServeSocketMuxPythonFallback(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("AF_UNIX echo server test runs on Unix")
 	}

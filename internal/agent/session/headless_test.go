@@ -9,6 +9,7 @@ import (
 )
 
 func TestStartHeadlessLifecycle(t *testing.T) {
+	t.Parallel()
 	var closed atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:      "acp-headless-1",

@@ -12,6 +12,7 @@ import (
 // A certificate is good for as long as hosts sign them for, give or take
 // their clocks, and no longer, whoever signed it.
 func TestACertificateHoldsNoLongerThanOneMay(t *testing.T) {
+	t.Parallel()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

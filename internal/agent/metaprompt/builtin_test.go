@@ -10,6 +10,7 @@ import (
 )
 
 func TestBuiltinsRead(t *testing.T) {
+	t.Parallel()
 	got := BuiltinMetaPrompts()
 	if len(got) != len(spec.BuiltinNames()) {
 		t.Fatalf("%d of %d built-in meta prompts read", len(got), len(spec.BuiltinNames()))
@@ -34,6 +35,7 @@ func TestBuiltinsRead(t *testing.T) {
 }
 
 func TestMetaBuiltinExpands(t *testing.T) {
+	t.Parallel()
 	m := BuiltinMetaPrompt(MetaName)
 	if m == nil {
 		t.Fatal("missing //meta built-in")
@@ -61,6 +63,7 @@ func TestMetaBuiltinExpands(t *testing.T) {
 }
 
 func TestPluginBuiltinExpands(t *testing.T) {
+	t.Parallel()
 	m := BuiltinMetaPrompt(PluginName)
 	if m == nil {
 		t.Fatal("missing //plugin built-in")
@@ -84,6 +87,7 @@ func TestPluginBuiltinExpands(t *testing.T) {
 }
 
 func TestUserFileOverridesBuiltin(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	names := func(ms []*MetaPrompt) (out []string) {
 		for _, x := range ms {

@@ -85,6 +85,7 @@ func filePlugin(r *rig, id string, perms []string, load string) *protocol.UiNode
 }
 
 func TestPluginReadsItsProjectsFiles(t *testing.T) {
+	t.Parallel()
 	root, _ := project(t)
 	r := filesRig(t, ProjectRoots{ID: "p1", Name: "proj", Roots: []string{root}})
 	at := `{ project: "p1", root: ` + quote(root) + `, `
@@ -116,6 +117,7 @@ func TestPluginReadsItsProjectsFiles(t *testing.T) {
 func quote(s string) string { return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"` }
 
 func TestFileReadsOutOfTheProjectAreRefused(t *testing.T) {
+	t.Parallel()
 	root, outside := project(t)
 	other := t.TempDir()
 	r := filesRig(t, ProjectRoots{ID: "p1", Roots: []string{root}}, ProjectRoots{ID: "p2", Roots: []string{other}})
@@ -150,6 +152,7 @@ func TestFileReadsOutOfTheProjectAreRefused(t *testing.T) {
 }
 
 func TestPluginWritesItsProjectsFiles(t *testing.T) {
+	t.Parallel()
 	root, outside := project(t)
 	r := filesRig(t, ProjectRoots{ID: "p1", Roots: []string{root}})
 	at := `{ project: "p1", root: ` + quote(root) + `, `
@@ -213,6 +216,7 @@ func TestPluginWritesItsProjectsFiles(t *testing.T) {
 }
 
 func TestPluginWriteFileBlocksControlPathsAndIntraRootSymlinks(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	base, _ = filepath.EvalSymlinks(base)
 	root := filepath.Join(base, "proj")

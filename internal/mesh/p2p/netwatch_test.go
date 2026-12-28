@@ -20,6 +20,7 @@ import (
 )
 
 func TestDebouncedTriggerCoalescesAndDrainsOnStop(t *testing.T) {
+	t.Parallel()
 	var (
 		calls    atomic.Int32
 		active   atomic.Int32
@@ -73,6 +74,7 @@ func TestDebouncedTriggerCoalescesAndDrainsOnStop(t *testing.T) {
 }
 
 func TestDebouncedTriggerStopBlocksInFlightAndSurvivesPanic(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	d := newDebouncedTrigger(10*time.Millisecond, func() {
@@ -133,6 +135,7 @@ func TestDebouncedTriggerStopBlocksInFlightAndSurvivesPanic(t *testing.T) {
 }
 
 func TestStartOSNetWatcherLifecycle(t *testing.T) {
+	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	// Exercise repeated start/stop cycles and context cancellation to verify
 	// clean teardown without callback-table or descriptor leaks.
@@ -154,6 +157,7 @@ func TestStartOSNetWatcherLifecycle(t *testing.T) {
 }
 
 func TestHostNotifyNetworkChangeAndSocketControl(t *testing.T) {
+	t.Parallel()
 	var controlCalls atomic.Int32
 	controlFn := func(network, address string, c syscall.RawConn) error {
 		controlCalls.Add(1)
@@ -225,6 +229,7 @@ func TestHostNotifyNetworkChangeAndSocketControl(t *testing.T) {
 }
 
 func TestSharedPortGroupAcceptsSocketControl(t *testing.T) {
+	t.Parallel()
 	ident, err := ivnp.GenerateIdentity()
 	if err != nil {
 		t.Fatalf("GenerateIdentity: %v", err)
@@ -558,6 +563,7 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 }
 
 func TestTopologyTargetsPreserveStableLAN(t *testing.T) {
+	t.Parallel()
 	primary := netip.MustParseAddr("192.168.1.20")
 	h := &Host{lanLastPrimary: primary, networkNames: []string{"lan", "ivnp_net", "private"}}
 	for _, tc := range []struct {

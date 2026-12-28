@@ -22,6 +22,7 @@ func requireHostCode(t *testing.T, err error, code ErrorCode) {
 }
 
 func TestTypedWindowIntents(t *testing.T) {
+	t.Parallel()
 	m := New(Config{DataDir: t.TempDir(), Sessions: func() []*protocol.SessionInfo {
 		return []*protocol.SessionInfo{{Id: "s", NodeId: "peer"}}
 	}})
@@ -103,6 +104,7 @@ func TestTypedWindowIntents(t *testing.T) {
 }
 
 func TestWindowAggregateIntentLimit(t *testing.T) {
+	t.Parallel()
 	p := &plugin{}
 	h := &host{p: p}
 	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
@@ -147,6 +149,7 @@ func TestWindowAggregateIntentLimit(t *testing.T) {
 }
 
 func TestInvocationGesturePolicy(t *testing.T) {
+	t.Parallel()
 	p := &plugin{}
 	ctx := t.Context()
 	if err := checkGesture(ctx, GestureNone); err != nil {
@@ -180,6 +183,7 @@ func TestInvocationGesturePolicy(t *testing.T) {
 }
 
 func TestClassifyHostError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err  error
 		code ErrorCode
@@ -209,6 +213,7 @@ func TestClassifyHostError(t *testing.T) {
 }
 
 func TestRateLimitRetry(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	r := newRateLimit(2, time.Second)
 	r.now = func() time.Time { return now }
@@ -234,6 +239,7 @@ func TestRateLimitRetry(t *testing.T) {
 }
 
 func TestPluginOwnershipGenerations(t *testing.T) {
+	t.Parallel()
 	m := New(Config{DataDir: t.TempDir()})
 	defer m.stop()
 	p := newPlugin(m, "demo")
@@ -285,6 +291,7 @@ func TestPluginOwnershipGenerations(t *testing.T) {
 // A real qngg.Async bridge call from load waits until the event's host call
 // arrives. Channels fix the ordering independently of goroutine scheduling.
 func TestDetachedQuickJSInvocation(t *testing.T) {
+	t.Parallel()
 	m := New(Config{DataDir: t.TempDir(), Limits: testLimits})
 	defer m.stop()
 	p := newPlugin(m, "detached")
@@ -388,6 +395,7 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 // Even an admitted gesture can be revoked while a window request consults
 // the session list. Its effect must never land in the next response.
 func TestWindowRevokeDuringValidation(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	m := New(Config{DataDir: t.TempDir(), Sessions: func() []*protocol.SessionInfo {
 		close(entered)
@@ -417,6 +425,7 @@ func TestWindowRevokeDuringValidation(t *testing.T) {
 }
 
 func TestWindowRateLimitResponse(t *testing.T) {
+	t.Parallel()
 	m := New(Config{DataDir: t.TempDir()})
 	defer m.stop()
 	p := newPlugin(m, "demo")

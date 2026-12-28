@@ -64,6 +64,7 @@ func TestOpenEnvAllShellsHelpAndOffline(t *testing.T) {
 }
 
 func TestClassifyOpenTarget(t *testing.T) {
+	t.Parallel()
 	nodes := []*protocol.Node{
 		{Id: "node-local-1111", Name: "laptop"},
 		{Id: "node-remote-2222", Name: "prod"},

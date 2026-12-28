@@ -15,6 +15,7 @@ import (
 // GitService.Run restacks the branches it is given, a stack bottom first,
 // and refuses what is no stack of branches.
 func TestGitRunRestack(t *testing.T) {
+	t.Parallel()
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
 	ran := make(chan *protocol.GitRun, 1)

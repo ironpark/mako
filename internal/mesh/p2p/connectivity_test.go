@@ -80,6 +80,7 @@ func buildSignedTestRouterInfo(tb testing.TB, specs []testRouterAddrSpec) []byte
 }
 
 func TestTrustCarriedStandingAndStrictFailClosed(t *testing.T) {
+	t.Parallel()
 	localID := PeerID("local.b32.i2p")
 	remoteID := PeerID("remote.b32.i2p")
 	remoteKey := testSSHKey(t)
@@ -738,6 +739,7 @@ func TestClockSkewWakeAndRevalidateLinks(t *testing.T) {
 }
 
 func TestIsVirtualInterfaceAndPickLANAddrs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		goos string
@@ -788,6 +790,7 @@ func TestIsVirtualInterfaceAndPickLANAddrs(t *testing.T) {
 }
 
 func TestDesktopLANKeepalivesAndI2PDialLegAfter(t *testing.T) {
+	t.Parallel()
 	ident, err := ivnp.GenerateIdentity()
 	if err != nil {
 		t.Fatalf("GenerateIdentity: %v", err)
@@ -861,6 +864,7 @@ func TestDesktopLANKeepalivesAndI2PDialLegAfter(t *testing.T) {
 }
 
 func TestValidateProbedRouterInfoTightened(t *testing.T) {
+	t.Parallel()
 	// 1. Strict socket-IP matching: fd7a:: -> CGNAT must be REJECTED.
 	riCGNAT := buildSignedTestRouterInfo(t, []testRouterAddrSpec{
 		{style: "NTCP2", host: "100.64.10.20", port: "4243"},
@@ -1439,6 +1443,7 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 }
 
 func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
+	t.Parallel()
 	h := newHost(t)
 	remoteID := PeerID("sessionboundpeer.b32.i2p")
 	remoteKey := testSSHKey(t)
@@ -1558,6 +1563,7 @@ func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
 }
 
 func TestClosePeerSessionAtomicDetachmentAndRetireSuperseded(t *testing.T) {
+	t.Parallel()
 	var logBuf bytes.Buffer
 	var logMu sync.Mutex
 	safeWriter := &syncWriter{mu: &logMu, buf: &logBuf}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapToGit(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privileges on Windows")
 	}
@@ -66,6 +67,7 @@ func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapToGit(t *testing.T) {
 }
 
 func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapWhenUnprotected(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privileges on Windows")
 	}
@@ -109,6 +111,7 @@ func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapWhenUnprotected(t *testing.T) {
 }
 
 func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	for _, d := range []string{".git", ".claude", ".mise", ".vscode", ".cargo", "sub/.git", "sub/.mise", "sub/.vscode"} {
 		if err := os.MkdirAll(filepath.Join(base, filepath.FromSlash(d)), 0o755); err != nil {
@@ -192,6 +195,7 @@ func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
 }
 
 func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	for _, rel := range []string{".mcp.json", ".devcontainer.json", "mise.toml", ".mise.toml", ".Rprofile", ".git", ".cargo/config.toml", ".cargo/other.txt", "sub/.Rprofile", "regular.txt"} {
 		p := filepath.Join(base, filepath.FromSlash(rel))
@@ -299,6 +303,7 @@ func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
 }
 
 func TestWriteConfinedFileAndPathValidation(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root, err := os.OpenRoot(base)
 	if err != nil {

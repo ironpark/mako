@@ -12,6 +12,7 @@ import (
 )
 
 func TestReadSandboxedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 
@@ -72,6 +73,7 @@ func TestReadSandboxedFile(t *testing.T) {
 }
 
 func TestGlobSandboxed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 
@@ -150,6 +152,7 @@ func TestGlobSandboxed(t *testing.T) {
 }
 
 func TestGlobSandboxedCap(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := range MaxFSGlobResults + 25 {
 		name := fmt.Sprintf("f%04d.txt", i)
@@ -170,6 +173,7 @@ func TestGlobSandboxedCap(t *testing.T) {
 }
 
 func TestReadSandboxedFileBlocksGitAndSanitizesErrors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 

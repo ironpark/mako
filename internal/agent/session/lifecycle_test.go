@@ -13,6 +13,7 @@ import (
 // both report it, in either order, or a hook repeats; a stale end of the
 // turn before is no end of this one.
 func TestATurnsEndIsToldOnce(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportStatus(protocol.AgentWorking, 10)
 	if !s.ReportTurnEnd(20) {
@@ -61,6 +62,7 @@ func TestATurnsEndIsToldOnce(t *testing.T) {
 // starts, by the first report of it newer than the start; and, when the
 // program exits on its own with no end told, by EndUntold, once.
 func TestASessionsEndIsToldOncePerConversation(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	s.ReportConversationStart(10)
 	if s.ReportSessionEnd(5) {
@@ -99,6 +101,7 @@ func TestASessionsEndIsToldOncePerConversation(t *testing.T) {
 }
 
 func TestHeadlessCloseLeavesDetachedFalseAndCallsOnClose(t *testing.T) {
+	t.Parallel()
 	var closed, detached atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:      "headless-close",
@@ -137,6 +140,7 @@ func TestHeadlessCloseLeavesDetachedFalseAndCallsOnClose(t *testing.T) {
 }
 
 func TestHeadlessDetachCallsOnDetachAndClosesDone(t *testing.T) {
+	t.Parallel()
 	var closed, detached atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:      "headless-detach",
@@ -186,6 +190,7 @@ func TestHeadlessDetachCallsOnDetachAndClosesDone(t *testing.T) {
 }
 
 func TestHeadlessDetachAfterExitIsNoop(t *testing.T) {
+	t.Parallel()
 	var detached atomic.Int32
 	s, err := StartHeadless(Spec{
 		ID:      "headless-exited",
@@ -211,6 +216,7 @@ func TestHeadlessDetachAfterExitIsNoop(t *testing.T) {
 }
 
 func TestPTYDetachClosesDoneAndCloseAfterwardIsNoop(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("PTY cat test requires unix")
 	}

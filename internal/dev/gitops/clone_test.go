@@ -11,6 +11,7 @@ import (
 )
 
 func TestIsGitURLAndParseGitURL(t *testing.T) {
+	t.Parallel()
 	valid := []struct {
 		raw        string
 		wantName   string
@@ -58,6 +59,7 @@ func TestIsGitURLAndParseGitURL(t *testing.T) {
 }
 
 func TestCloneLocalBareRepoAndReuse(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -204,6 +206,7 @@ func TestACloneCutShortIsNotTakenForOne(t *testing.T) {
 
 // A clone of a repository with nothing in it yet is whole, and is reused.
 func TestCloneOfAnEmptyRepositoryIsReused(t *testing.T) {
+	t.Parallel()
 	_, git := cliRepo(t)
 	bare := filepath.Join(t.TempDir(), "empty.git")
 	git("init", "-q", "--bare", bare)

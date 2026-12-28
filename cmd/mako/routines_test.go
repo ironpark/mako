@@ -42,6 +42,7 @@ func (f *fakeRoutines) ActRoutine(_ context.Context, req *protocol.RoutineAction
 }
 
 func TestRoutinesCLIAsksTheDaemon(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f := &fakeRoutines{}
 	var buf bytes.Buffer
@@ -110,6 +111,7 @@ func TestRoutinesCLIAsksTheDaemon(t *testing.T) {
 
 // A routine that is not valid is refused before the daemon is asked.
 func TestRoutinesAddChecksBeforeAsking(t *testing.T) {
+	t.Parallel()
 	f := &fakeRoutines{}
 	var buf bytes.Buffer
 	err := routinesCmd(t.Context(), f, "", []string{"add", "-name", "x", "-project", t.TempDir(), "-schedule", "@every 90s", "-prompt", "p"}, &buf)

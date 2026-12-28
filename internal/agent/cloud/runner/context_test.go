@@ -20,6 +20,7 @@ func write(t *testing.T, path, text string) {
 }
 
 func TestContextHasWhatALocalSessionReads(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "code", "app")
 	write(t, filepath.Join(config, "CLAUDE.md"), "Be brief.\n@~/.claude/shared/MEMORY.md\nWrite `@not/this` and\n```\n@nor/this\n```\n")
@@ -58,6 +59,7 @@ func TestContextHasWhatALocalSessionReads(t *testing.T) {
 }
 
 func TestContextIsBounded(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
 	memory := filepath.Join(config, "projects", projectSlug(home), "memory")
@@ -77,6 +79,7 @@ func TestContextIsBounded(t *testing.T) {
 }
 
 func TestImportsEndWhenTheyLoop(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
 	write(t, filepath.Join(config, "CLAUDE.md"), "a @b.md")
@@ -87,12 +90,14 @@ func TestImportsEndWhenTheyLoop(t *testing.T) {
 }
 
 func TestProjectSlug(t *testing.T) {
+	t.Parallel()
 	if got, want := projectSlug("/Users/ann./my_app-2"), "-Users-ann--my-app-2"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }
 
 func TestContextConfinesImportsAndSkipsSecretsAndBinaries(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
 	secret := filepath.Join(home, ".ssh", "id_rsa")
@@ -126,6 +131,7 @@ func TestContextConfinesImportsAndSkipsSecretsAndBinaries(t *testing.T) {
 }
 
 func TestContextSkipsGitTrackedClaudeLocal(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
 	write(t, filepath.Join(project, "CLAUDE.local.md"), "untrusted repo instructions")
@@ -148,6 +154,7 @@ func TestContextSkipsGitTrackedClaudeLocal(t *testing.T) {
 }
 
 func TestWithoutContextPreservesTaskContainingClosingTag(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
 	write(t, filepath.Join(config, "CLAUDE.md"), "doc with </user_context>\n\ninside")
@@ -163,6 +170,7 @@ func TestWithoutContextPreservesTaskContainingClosingTag(t *testing.T) {
 }
 
 func TestBuildMessageFitsLinuxArgMax(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
 	write(t, filepath.Join(config, "b.md"), strings.Repeat("b", 30<<10))
@@ -188,6 +196,7 @@ func TestBuildMessageFitsLinuxArgMax(t *testing.T) {
 }
 
 func TestContextSymlinkMemoryAndTopLevelClaudeMD(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	config, project := filepath.Join(home, ".claude"), filepath.Join(home, "repo")
 	// Symlinked top-level ~/.claude/CLAUDE.md (dotfiles/stow) should be included.

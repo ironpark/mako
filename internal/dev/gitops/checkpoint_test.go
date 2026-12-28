@@ -35,6 +35,7 @@ func turn(t *testing.T, root, session, prompt string) CheckpointEntry {
 }
 
 func TestCaptureListAndRestoreSnapshot(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 
@@ -117,6 +118,7 @@ func TestCaptureListAndRestoreSnapshot(t *testing.T) {
 }
 
 func TestRestoreSnapshotBeforeTheFirstCommit(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -136,6 +138,7 @@ func TestRestoreSnapshotBeforeTheFirstCommit(t *testing.T) {
 }
 
 func TestRestoreSnapshotOfASubfolder(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "app/a.txt", "a1\n")
@@ -167,6 +170,7 @@ func TestRestoreSnapshotOfASubfolder(t *testing.T) {
 
 // A restore whose safety snapshot fails changes nothing.
 func TestRestoreSnapshotNeedsItsSafetySnapshot(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root reads unreadable files")
 	}
@@ -197,6 +201,7 @@ func TestRestoreSnapshotNeedsItsSafetySnapshot(t *testing.T) {
 // Nothing is changed when a file to restore would take the place of what no
 // snapshot holds.
 func TestRestoreSnapshotKeepsIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -292,6 +297,7 @@ func TestCheckpointsArePruned(t *testing.T) {
 }
 
 func TestCaptureSnapshotRefusesWhatIsNoWorkTree(t *testing.T) {
+	t.Parallel()
 	if _, err := CaptureSnapshot(context.Background(), t.TempDir(), Checkpoint{Kind: CheckpointTurn, Session: "s"}); err == nil {
 		t.Fatal("captured a folder that is no repository")
 	}
@@ -304,6 +310,7 @@ func TestCaptureSnapshotRefusesWhatIsNoWorkTree(t *testing.T) {
 }
 
 func TestCaptureAndRestoreInPathWithSpaces(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "My Repo Space")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -334,6 +341,7 @@ func TestCaptureAndRestoreInPathWithSpaces(t *testing.T) {
 }
 
 func TestPreRestoreCheckpointsIsolatedAcrossWorktrees(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "main-v1\n")
@@ -365,6 +373,7 @@ func TestPreRestoreCheckpointsIsolatedAcrossWorktrees(t *testing.T) {
 }
 
 func TestRestoreRefusedLeavesNoPhantomSafetySnapshot(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "out", "file\n")
@@ -388,6 +397,7 @@ func TestRestoreRefusedLeavesNoPhantomSafetySnapshot(t *testing.T) {
 }
 
 func TestRestoreCaseOnlyRename(t *testing.T) {
+	t.Parallel()
 	root, runGit := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "Foo.txt", "hello\n")
@@ -415,6 +425,7 @@ func TestRestoreCaseOnlyRename(t *testing.T) {
 // size, is one only the index's own time tells git to look for. Snapshots of
 // the work tree have it, as git status does.
 func TestSnapshotsHaveEditMadeAsTheIndexWasWritten(t *testing.T) {
+	t.Parallel()
 	root, git := initPromoteTestRepo(t, "")
 	git("config", "core.trustctime", "false") // the one time a test cannot set
 	then := time.Now().Add(-time.Minute).Truncate(time.Second)

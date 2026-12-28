@@ -59,6 +59,7 @@ func fakeGitHub(t *testing.T) (*httptest.Server, func() []string) {
 // repo override), a tap on one opens it, its command runs the failed one again,
 // and with GitHub gone it shows the runs it kept.
 func TestExamplePlugin(t *testing.T) {
+	t.Parallel()
 	gh, reruns := fakeGitHub(t)
 	r := newRig(t, testLimits, map[string]string{"api.github.com": gh.URL},
 		&protocol.SessionInfo{Id: "s1", Status: protocol.AgentWorking}, &protocol.SessionInfo{Id: "s2", Status: protocol.AgentIdle})
@@ -151,6 +152,7 @@ func TestExamplePlugin(t *testing.T) {
 // mako.blocks.values, UiDrop across columns and cards, compact view ui.tabs,
 // strictly scoped MCP tools (list_cards/add_card/move_card), and scoped commands.
 func TestKanbanExamplePlugin(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{
 		Limits: testLimits,
 		Sessions: func() []*protocol.SessionInfo {
@@ -396,6 +398,7 @@ func TestKanbanExamplePlugin(t *testing.T) {
 }
 
 func TestOKFExamplePlugin(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{
 		Limits: testLimits,
 		ResolveScope: func(scopeKey string) ScopeContext {

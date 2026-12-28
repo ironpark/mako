@@ -13,6 +13,7 @@ import (
 )
 
 func TestUsageAddsUpAsTheLogGrows(t *testing.T) {
+	t.Parallel()
 	claude, _ := logsOf("claude")
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	write := func(lines ...string) {
@@ -60,6 +61,7 @@ func TestUsageAddsUpAsTheLogGrows(t *testing.T) {
 // Records longer than a reader's buffer count as the short ones do, read
 // at once or as the log grows, while other reads use the same readers.
 func TestUsageCountsLongRecords(t *testing.T) {
+	t.Parallel()
 	claude, _ := logsOf("claude")
 	dir := t.TempDir()
 	var lines []string

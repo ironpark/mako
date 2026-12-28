@@ -31,6 +31,7 @@ func metaTestNode() *protocol.Node {
 }
 
 func TestMetaListTableAndJSON(t *testing.T) {
+	t.Parallel()
 	var (
 		mu      sync.Mutex
 		gotReqs []*protocol.ListMetaPrompts
@@ -123,6 +124,7 @@ func TestMetaListTableAndJSON(t *testing.T) {
 }
 
 func TestMetaShowTextAndJSON(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX allow command assertion")
 	}
@@ -195,6 +197,7 @@ func TestMetaShowTextAndJSON(t *testing.T) {
 }
 
 func TestMetaCheckLocalFilesNamedAndAll(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	goodFile := filepath.Join(dir, "good-local.md")
 	badFile := filepath.Join(dir, "bad-js.md")
@@ -280,6 +283,7 @@ func TestMetaCheckLocalFilesNamedAndAll(t *testing.T) {
 }
 
 func TestMetaRunStreamingDryRunAndUntrusted(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX allow command assertion")
 	}
@@ -414,6 +418,7 @@ func TestMetaRunStreamingDryRunAndUntrusted(t *testing.T) {
 }
 
 func TestEncodeMetaPromptArgsRoundTrip(t *testing.T) {
+	t.Parallel()
 	src := `---
 args:
   - name: who
@@ -659,6 +664,7 @@ func TestMetaRunSpawnsWithoutSession(t *testing.T) {
 }
 
 func TestMetaRunRoutesRemoteSessionToOwningNode(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX allow command assertion")
 	}
@@ -767,6 +773,7 @@ func TestMetaRunRoutesRemoteSessionToOwningNode(t *testing.T) {
 }
 
 func TestMetaCheckInvalidFilenameStemStillValidatesContent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	validBodyFile := filepath.Join(dir, "My Draft.md")
 	badBodyFile := filepath.Join(dir, "_bad_draft.md")
@@ -830,6 +837,7 @@ func TestMetaCheckInvalidFilenameStemStillValidatesContent(t *testing.T) {
 }
 
 func TestParseInterleavedDashDashAndHelp(t *testing.T) {
+	t.Parallel()
 	// 1. parseInterleaved stops flag parsing at "--" without consuming flags after "--",
 	// and preserves "--" when it is the value of a preceding value flag.
 	t.Run("dash-dash after positional", func(t *testing.T) {

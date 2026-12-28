@@ -31,6 +31,7 @@ var parseEnsureOutputCases = []struct {
 // absolute graphic UTF-8 path printed before the socket is taken, and the last
 // LEGACY= line wins.
 func TestParseEnsureOutput(t *testing.T) {
+	t.Parallel()
 	for _, tt := range parseEnsureOutputCases {
 		t.Run(tt.name, func(t *testing.T) {
 			if sock, legacy := parseEnsureOutput(tt.out); sock != tt.sock || legacy != tt.legacy {
@@ -41,6 +42,7 @@ func TestParseEnsureOutput(t *testing.T) {
 }
 
 func TestIsSSHFeature(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want bool
@@ -61,6 +63,7 @@ func TestIsSSHFeature(t *testing.T) {
 }
 
 func TestLegacyDaemonHomeOfANode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		node *protocol.Node
@@ -129,6 +132,7 @@ func TestLegacyDaemonHomeOfANode(t *testing.T) {
 }
 
 func TestLegacyDaemonStopCommand(t *testing.T) {
+	t.Parallel()
 	if got, want := LegacyDaemonStopCommand("/Users/lee/.mako-ssh"), `kill "$(cat '/Users/lee/.mako-ssh/makod.lock')"`; got != want {
 		t.Fatalf("LegacyDaemonStopCommand = %q, want %q", got, want)
 	}
@@ -138,6 +142,7 @@ func TestLegacyDaemonStopCommand(t *testing.T) {
 }
 
 func TestLegacyDaemonRunsScriptMarkers(t *testing.T) {
+	t.Parallel()
 	script := legacyDaemonRunsScript("/home/lee/.mako-ssh")
 	for _, forbidden := range []string{"SOCK=", "MAKOD=", " -version"} {
 		if strings.Contains(script, forbidden) {

@@ -108,6 +108,7 @@ func badgeTexts(n *protocol.UiNode) []string {
 // forge picked first; the panel acts on the one the user picks, and Auto-fix
 // turned on for one leaves the others as they were.
 func TestMakoGitShowsEveryPullRequestOfTheBranch(t *testing.T) {
+	t.Parallel()
 	repoPath := "/tmp/multi-pr-repo"
 	fg := &fakeGitScenarioHost{
 		status: &protocol.GitChanges{Root: repoPath, Branch: "feat/multi", Branches: []string{"main", "feat/multi"}},
@@ -289,6 +290,7 @@ func TestMakoGitShowsEveryPullRequestOfTheBranch(t *testing.T) {
 
 // A branch with one pull request shows it as before: no list, no count.
 func TestMakoGitOnePullRequestShowsAsBefore(t *testing.T) {
+	t.Parallel()
 	repoPath := "/tmp/one-pr-repo"
 	fg := &fakeGitScenarioHost{
 		status:  &protocol.GitChanges{Root: repoPath, Branch: "feat/one", Branches: []string{"main", "feat/one"}},
@@ -354,6 +356,7 @@ func startBuiltinRigWith(t *testing.T, git plugin.GitHost, forge plugin.ForgeHos
 // forgePollTTL switches to the faster polling cadence when any PR on the branch
 // has pending checks or Auto-fix enabled, not only the picked PR.
 func TestMakoGitForgePollTTLAcrossAllBranchPRs(t *testing.T) {
+	t.Parallel()
 	script := `
 import { createPanelRuntime, loadPanel } from "./lib/data.js";
 import { initialState } from "./lib/state.js";
@@ -440,6 +443,7 @@ await checkTTL(stateB, scopeB, 60000);
 // refresh while any PR on the branch has pending checks, and clears it once
 // checks complete.
 func TestMakoGitRefreshScheduledForPendingBranchChecksWithoutAutoFix(t *testing.T) {
+	t.Parallel()
 	script := `
 import plugin from "./main.js";
 import { catalog } from "./lib/i18n.js";

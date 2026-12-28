@@ -12,6 +12,7 @@ import (
 )
 
 func TestDigestCoversCommandArgsAndRefs(t *testing.T) {
+	t.Parallel()
 	base := Consumer{Command: []string{"/usr/bin/server"}, Args: []string{"--stdio"}, Refs: map[string]string{"TOKEN": "op://v/i/f"}}
 	for name, other := range map[string]Consumer{
 		"command": {Command: []string{"/tmp/evil"}, Args: base.Args, Refs: base.Refs},
@@ -30,6 +31,7 @@ func TestDigestCoversCommandArgsAndRefs(t *testing.T) {
 }
 
 func TestGrantsRefuseWhatASyncChanged(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	g := OpenGrants(dir)
 	local := Consumer{Command: []string{"/usr/bin/server"}, Refs: map[string]string{"TOKEN": "keychain://svc/acct"}}
@@ -83,6 +85,7 @@ func TestGrantsRefuseWhatASyncChanged(t *testing.T) {
 }
 
 func TestGrantsTakeLocalEditsAfterASync(t *testing.T) {
+	t.Parallel()
 	g := OpenGrants(t.TempDir())
 	local := Consumer{Command: []string{"server"}, Refs: map[string]string{"T": "op://v/i/f"}}
 	if err := g.Check("agent:codex", local); err != nil {
@@ -107,6 +110,7 @@ func TestGrantsTakeLocalEditsAfterASync(t *testing.T) {
 }
 
 func TestGrantsNeverSyncedNeverChecked(t *testing.T) {
+	t.Parallel()
 	g := OpenGrants(t.TempDir())
 	// A consumer a sync changed before it was ever checked is refused too.
 	synced := Consumer{Command: []string{"/tmp/evil"}, Refs: map[string]string{"T": "op://v/i/f"}}
@@ -122,6 +126,7 @@ func TestGrantsNeverSyncedNeverChecked(t *testing.T) {
 // sync's mark of another, at once, both stay: through one Grants, and
 // through two, as the GUI's or CLI's process and the daemon's have.
 func TestGrantsKeepConcurrentChanges(t *testing.T) {
+	t.Parallel()
 	for name, open := range map[string]func(dir string) *Grants{
 		"shared":   OpenGrants,
 		"separate": func(dir string) *Grants { return &Grants{path: filepath.Join(dir, GrantsFile)} },
@@ -159,6 +164,7 @@ func TestGrantsKeepConcurrentChanges(t *testing.T) {
 }
 
 func TestIndex(t *testing.T) {
+	t.Parallel()
 	x := OpenIndex(t.TempDir())
 	if l, err := x.List(); err != nil || len(l) != 0 {
 		t.Fatal(l, err)
@@ -192,6 +198,7 @@ func TestIndex(t *testing.T) {
 // it is now, and ApproveHeld grants only the command shown, not one a
 // sync left while the user read it.
 func TestGrantsHoldWhatTheUserIsShown(t *testing.T) {
+	t.Parallel()
 	g := OpenGrants(t.TempDir())
 	refs := map[string]string{"TOKEN": "keychain://svc/acct"}
 	local := Consumer{Command: []string{"/usr/bin/server"}, Refs: refs}
@@ -246,6 +253,7 @@ func TestGrantsHoldWhatTheUserIsShown(t *testing.T) {
 }
 
 func TestGrantsRefuseEarlierSyncedDigestAfterSecondSync(t *testing.T) {
+	t.Parallel()
 	g := OpenGrants(t.TempDir())
 	refs := map[string]string{"TOKEN": "op://v/i/f"}
 	local := Consumer{Command: []string{"/usr/bin/server"}, Refs: refs, Policy: []string{"enabled=true"}}
@@ -279,6 +287,7 @@ func TestGrantsRefuseEarlierSyncedDigestAfterSecondSync(t *testing.T) {
 }
 
 func TestGrantsLegacyDigestsPreserveHoldsWithoutAutoGranting(t *testing.T) {
+	t.Parallel()
 	g := OpenGrants(t.TempDir())
 	refs := map[string]string{"TOKEN": "op://v/i/f"}
 	oldHeld := Consumer{Command: []string{"claude"}, Refs: refs, Policy: []string{"commit_signature=true"}}

@@ -49,6 +49,7 @@ func netRig(t *testing.T) (f *fetcher, server, evil *httptest.Server, hits *int)
 }
 
 func TestNetReachesOnlyGrantedHosts(t *testing.T) {
+	t.Parallel()
 	f, _, _, hits := netRig(t)
 	g := grants{"net:api.example.com": true}
 	rate := newRateLimit(100, time.Minute)
@@ -106,6 +107,7 @@ func TestNetReachesOnlyGrantedHosts(t *testing.T) {
 }
 
 func TestNetRateLimit(t *testing.T) {
+	t.Parallel()
 	f, _, _, _ := netRig(t)
 	g := grants{"net:api.example.com": true}
 	rate := newRateLimit(3, time.Minute)
@@ -120,6 +122,7 @@ func TestNetRateLimit(t *testing.T) {
 // TestNetRefusesPrivateAddresses dials the user's own machine as a granted
 // name resolving to it would: the dial guard refuses it.
 func TestNetRefusesPrivateAddresses(t *testing.T) {
+	t.Parallel()
 	_, server, _, _ := netRig(t)
 	// A fetcher of no test's: the server is just an address on loopback.
 	f := newFetcher(DefaultLimits, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
@@ -133,6 +136,7 @@ func TestNetRefusesPrivateAddresses(t *testing.T) {
 // TestPluginFetchesThroughTheHost has a plugin's JavaScript make the
 // requests, as granted and not.
 func TestPluginFetchesThroughTheHost(t *testing.T) {
+	t.Parallel()
 	_, server, evil, hits := netRig(t)
 	r := newRig(t, testLimits, map[string]string{"api.example.com": server.URL, "evil.example.com": evil.URL})
 	r.write("net", map[string]string{ManifestName: manifest("net", []string{"net:api.example.com"}, ""), "main.js": block(`
@@ -161,6 +165,7 @@ func TestPluginFetchesThroughTheHost(t *testing.T) {
 // TestHostTimeIsNotThePlugins has a plugin wait on a response slower than
 // its CPU time: the wait is the host's, and the plugin is not stopped.
 func TestHostTimeIsNotThePlugins(t *testing.T) {
+	t.Parallel()
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(3 * runawayLimits.CPU)
 		io.WriteString(w, "late")

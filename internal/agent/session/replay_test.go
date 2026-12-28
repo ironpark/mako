@@ -190,6 +190,7 @@ func replaySlice(chunks ...[]byte) (<-chan []byte, <-chan error) {
 }
 
 func TestFeedReplaySuppressesRepliesBellsNoticesAndProgress(t *testing.T) {
+	t.Parallel()
 	p := newMockProc(4242)
 	frames, done := replaySlice([]byte(
 		"\x1b[c" + // DA1 query
@@ -260,6 +261,7 @@ func TestFeedReplaySuppressesRepliesBellsNoticesAndProgress(t *testing.T) {
 }
 
 func TestSetColorsGuardAfterAttachCore(t *testing.T) {
+	t.Parallel()
 	p := newMockProc(1001)
 	// Enable Mode 2031 (color scheme notifications) during silent replay.
 	frames, done := replaySlice([]byte("\x1b[?2031h"))
@@ -303,6 +305,7 @@ func TestSetColorsGuardAfterAttachCore(t *testing.T) {
 }
 
 func TestActiveScreenCheckpointOmitsScrollbackAndRespectsBudget(t *testing.T) {
+	t.Parallel()
 	p := newMockProc(2002)
 	var streamData strings.Builder
 	for i := range 30 {
@@ -391,6 +394,7 @@ func TestActiveScreenCheckpointOmitsScrollbackAndRespectsBudget(t *testing.T) {
 }
 
 func TestAttachCoreThreeCaseRecovery(t *testing.T) {
+	t.Parallel()
 	t.Run("Case 1 RingStartSeq == 0 replays full ring", func(t *testing.T) {
 		p := newMockProc(3001)
 		frames, done := replaySlice([]byte("line-1\r\nline-2\r\n"), []byte("line-3"))
@@ -538,6 +542,7 @@ func (m *mockSpawner) Spawn(_ context.Context, req SpawnRequest) (proc, error) {
 }
 
 func TestSpawnerStartRestartResizeDetachAnd512KBCheckpoint(t *testing.T) {
+	t.Parallel()
 	sp := &mockSpawner{}
 	s, err := Start(Spec{
 		ID:      "spawner-1",

@@ -13,6 +13,7 @@ import (
 // is not read until the store is opened, and then fails beside itself,
 // not in the log's warnings.
 func TestAnUnreachableDefaultIsQuiet(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "http://127.0.0.1:1/default/mako-registry.json")
 	go r.s.Run(t.Context())
 	regs := r.s.Registries()
@@ -48,6 +49,7 @@ func TestAnUnreachableDefaultIsQuiet(t *testing.T) {
 }
 
 func TestRegistriesAreCheckedAsAdded(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	for raw, want := range map[string]string{
 		"/home/me/registry":                   "not an https URL",

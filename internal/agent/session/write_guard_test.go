@@ -17,6 +17,7 @@ import (
 )
 
 func TestKeyModeMatchesGosttyAcrossAllModes(t *testing.T) {
+	t.Parallel()
 	type modeCase struct {
 		name string
 		seq  string
@@ -85,6 +86,7 @@ func TestKeyModeMatchesGosttyAcrossAllModes(t *testing.T) {
 }
 
 func TestWriteGuardDualGenerationsAndLockOrder(t *testing.T) {
+	t.Parallel()
 	term, err := gostty.New(40, 6)
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +225,7 @@ func TestWriteGuardDualGenerationsAndLockOrder(t *testing.T) {
 }
 
 func TestWriteRepliesAndWriteIfGenNoInterleaving(t *testing.T) {
+	t.Parallel()
 	term, err := gostty.New(80, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +297,7 @@ func TestWriteRepliesAndWriteIfGenNoInterleaving(t *testing.T) {
 }
 
 func TestRestartInvalidatesWriteAndUserGens(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}

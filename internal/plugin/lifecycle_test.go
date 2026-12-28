@@ -9,6 +9,7 @@ import (
 )
 
 func TestEnsureRestoreErrorKeepsSavedAndKillsRuntime(t *testing.T) {
+	t.Parallel()
 	t.Run("non-limit error", func(t *testing.T) {
 		r := newRig(t, testLimits, nil)
 		r.write("rest", map[string]string{
@@ -83,6 +84,7 @@ func TestEnsureRestoreErrorKeepsSavedAndKillsRuntime(t *testing.T) {
 }
 
 func TestEnsureBlockedLogsPluginStoppedBlocked(t *testing.T) {
+	t.Parallel()
 	inst := &quietInstalls{}
 	r := startRig(t, Config{Limits: testLimits, Installs: inst})
 	r.write("blk", map[string]string{

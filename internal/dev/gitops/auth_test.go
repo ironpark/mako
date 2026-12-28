@@ -13,6 +13,7 @@ import (
 )
 
 func TestHTTPSHostAndOrigin(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw        string
 		wantHost   string
@@ -45,6 +46,7 @@ func TestHTTPSHostAndOrigin(t *testing.T) {
 }
 
 func TestIsHTTPSAuthError(t *testing.T) {
+	t.Parallel()
 	yes := []string{
 		"fatal: could not read Username for 'https://github.com': terminal prompts disabled",
 		"fatal: Authentication failed for 'https://git.example.com:3000/team/app.git/'",
@@ -108,6 +110,7 @@ func TestFindGitHubTokenFromEnvAndHosts(t *testing.T) {
 }
 
 func TestDefaultGHKeyringDisabledInTests(t *testing.T) {
+	t.Parallel()
 	if got := defaultGHKeyring("octocat"); got != "" {
 		t.Fatalf("defaultGHKeyring(%q) = %q, want empty under go test", "octocat", got)
 	}

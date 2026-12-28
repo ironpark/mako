@@ -17,6 +17,7 @@ func ringManifest(perms []string) string {
 }
 
 func TestPluginShipsItsIcons(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits})
 	r.write("ringer", map[string]string{
 		"plugin.toml":      ringManifest(nil),
@@ -38,6 +39,7 @@ func TestPluginShipsItsIcons(t *testing.T) {
 // An icon that breaks a rule, whichever, costs the plugin the icon only, and
 // its log says so.
 func TestPluginRunsWithoutABadIcon(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits})
 	r.write("ringer", map[string]string{
 		"plugin.toml":    ringManifest(nil),
@@ -65,6 +67,7 @@ func TestPluginRunsWithoutABadIcon(t *testing.T) {
 // Nor does an icons that is not the folder of icons fail the plugin, on a
 // disk that tells upper case from lower and on one that does not.
 func TestReadVersionWithoutAFolderOfIcons(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ file, want string }{
 		"a file":          {"icons", "icons is not a folder"},
 		"in another case": {"Icons/ring.svg", "the folder Icons is not read"},
@@ -84,6 +87,7 @@ func TestReadVersionWithoutAFolderOfIcons(t *testing.T) {
 }
 
 func TestIconsAreSentOnlyOnceAllowed(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits})
 	r.write("ringer", map[string]string{
 		"plugin.toml":    ringManifest([]string{"storage"}),
@@ -106,6 +110,7 @@ func TestIconsAreSentOnlyOnceAllowed(t *testing.T) {
 }
 
 func TestReadVersionRefusesALinkedIcon(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFiles(t, filepath.Join(dir, "ringer"), map[string]string{"plugin.toml": ringManifest(nil), "main.js": "export default {}", "icons/keep.svg": ringSVG})
 	if err := os.Symlink("keep.svg", filepath.Join(dir, "ringer", "icons", "ring.svg")); err != nil {

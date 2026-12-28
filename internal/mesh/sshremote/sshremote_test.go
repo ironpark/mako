@@ -21,6 +21,7 @@ import (
 )
 
 func TestParseSSHConfigAndInclude(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	incDir := filepath.Join(dir, "config.d")
 	if err := os.MkdirAll(incDir, 0o700); err != nil {
@@ -71,6 +72,7 @@ Host dev-mac
 }
 
 func TestBaseArgsAndShellQuote(t *testing.T) {
+	t.Parallel()
 	h := config.SSHHost{
 		ID:           "h1",
 		Name:         "GPU",
@@ -110,6 +112,7 @@ func TestBaseArgsAndShellQuote(t *testing.T) {
 }
 
 func TestParseProbeOutput(t *testing.T) {
+	t.Parallel()
 	raw := `
 OS=Linux
 ARCH=x86_64
@@ -151,6 +154,7 @@ exec /bin/sh -c "$*"
 }
 
 func TestFindConfigHost(t *testing.T) {
+	t.Parallel()
 	hosts := []ConfigHost{{Alias: "GPU-Box"}, {Alias: "gpu-box"}, {Alias: "dev-mac"}}
 	for _, tc := range []struct{ name, want string }{
 		{"gpu-box", "gpu-box"},   // an exact match wins over an earlier case-folded one
@@ -169,6 +173,7 @@ func TestFindConfigHost(t *testing.T) {
 // A control path with a space or a % reaches ssh whole: ssh -G, which
 // only parses its options, reports the path unchanged.
 func TestBaseArgsControlPathWithSpace(t *testing.T) {
+	t.Parallel()
 	ssh, err := exec.LookPath("ssh")
 	if err != nil {
 		t.Skip("no ssh client")
@@ -188,6 +193,7 @@ func TestBaseArgsControlPathWithSpace(t *testing.T) {
 }
 
 func TestExpandRemotePath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in, home, want string
 	}{
@@ -240,6 +246,7 @@ func TestExpandRemotePath(t *testing.T) {
 }
 
 func TestIsRemoteAbsPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want bool
@@ -270,6 +277,7 @@ func TestIsRemoteAbsPath(t *testing.T) {
 }
 
 func TestShellExpandRemotePath(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh test")
 	}
@@ -430,6 +438,7 @@ func envWithout(base []string, drop ...string) []string {
 }
 
 func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -630,6 +639,7 @@ while True:
 }
 
 func TestProbeDiscoversMacOSAppBundleMakod(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -773,6 +783,7 @@ func cleanupFakePID(t *testing.T, pidFile string) {
 }
 
 func TestEnsureRemoteMakodMakoHomeOverrideAndTrailingSlash(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -831,6 +842,7 @@ func TestEnsureRemoteMakodMakoHomeOverrideAndTrailingSlash(t *testing.T) {
 }
 
 func TestEnsureRemoteMakodSpacesInHome(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -870,6 +882,7 @@ func TestEnsureRemoteMakodSpacesInHome(t *testing.T) {
 }
 
 func TestEnsureRemoteMakodUTF8MultibyteLongPathMatchesMakoenv(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -914,6 +927,7 @@ func TestEnsureRemoteMakodUTF8MultibyteLongPathMatchesMakoenv(t *testing.T) {
 }
 
 func TestEnsureRemoteMakodRejectsSymlinkRunDir(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -960,6 +974,7 @@ func TestEnsureRemoteMakodRejectsSymlinkRunDir(t *testing.T) {
 // while the first still reads the login shell's environment. The script
 // must wait for the first one's socket rather than report a failure.
 func TestEnsureRemoteMakodWaitsForDaemonHoldingLock(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
@@ -1048,6 +1063,7 @@ func TestEnsureRemoteMakodReportsDaemonThatExits(t *testing.T) {
 // TestStartDaemonTunnelStdioBridge to emulate OpenSSH invoking the remote
 // `sh -c <script>` command on the server without opening any local TCP port.
 func TestFakeSSHStdioBridgeHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("MAKO_FAKE_SSH_STDIO_HELPER") != "1" {
 		return
 	}
@@ -1235,6 +1251,7 @@ func TestStartDaemonTunnelStdioBridge(t *testing.T) {
 }
 
 func TestEnsureRemoteMakodHardeningAndParity(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}

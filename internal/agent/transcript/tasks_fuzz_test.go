@@ -421,6 +421,7 @@ func FuzzBackgroundTasks(f *testing.F) {
 }
 
 func TestBackgroundTasksReplayPrunedEndedTaskNotResurrected(t *testing.T) {
+	t.Parallel()
 	var b backgroundTasks
 	at := time.Unix(1_700_000_000, 0)
 
@@ -488,6 +489,7 @@ func TestBackgroundTasksReplayPrunedEndedTaskNotResurrected(t *testing.T) {
 }
 
 func TestBackgroundTasksBoundedEviction(t *testing.T) {
+	t.Parallel()
 	var b backgroundTasks
 	at := time.Unix(2000, 0)
 

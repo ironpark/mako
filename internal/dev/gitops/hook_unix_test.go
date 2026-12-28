@@ -156,6 +156,7 @@ func TestCommitDoesNotWaitOnWhatItsHookLeft(t *testing.T) {
 // A teardown_cmd that runs out of time does not fail the removal: the
 // worktree goes, and the output says the teardown_cmd ran out.
 func TestRemoveWorktreeAfterATeardownThatHangs(t *testing.T) {
+	t.Parallel()
 	_, w := removeRepo(t, `"sleep 60"`)
 	ctx, cancel := context.WithTimeout(context.Background(), removeReserve+2*time.Second)
 	defer cancel()
@@ -176,6 +177,7 @@ func TestRemoveWorktreeAfterATeardownThatHangs(t *testing.T) {
 // worktree of the repository, and a file too large or one through a link
 // out of the repository is refused.
 func TestWorktreeConfigReadIsBounded(t *testing.T) {
+	t.Parallel()
 	for name, mk := range map[string]func(t *testing.T, root string){
 		"fifo": func(t *testing.T, root string) {
 			if err := syscall.Mkfifo(filepath.Join(root, ".mako", "worktree.toml"), 0o600); err != nil {

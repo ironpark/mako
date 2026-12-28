@@ -68,6 +68,7 @@ export default {
 };`
 
 func TestAPluginsLayoutChangeComesBackAsAnEvent(t *testing.T) {
+	t.Parallel()
 	lay := &fakeLayout{answer: make(chan error, 1)}
 	r := startRig(t, Config{Limits: testLimits, Layout: lay})
 	r.write("lay", map[string]string{ManifestName: manifest("lay", []string{"layout:write", "storage"}, ""), "main.js": layoutPlugin})
@@ -103,6 +104,7 @@ func TestAPluginsLayoutChangeComesBackAsAnEvent(t *testing.T) {
 }
 
 func TestPluginLayoutChangesOutOfBoundsAreRefused(t *testing.T) {
+	t.Parallel()
 	lay := &fakeLayout{answer: make(chan error, 100)}
 	for range 100 {
 		lay.answer <- nil

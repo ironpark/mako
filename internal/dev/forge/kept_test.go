@@ -22,6 +22,7 @@ func answer(status int, body string) (*http.Response, error) {
 // One who leaves a lookup does not end it for the others who wait for it, nor
 // leaves them its own end as the answer.
 func TestALookupOutlivesTheOneWhoBeganIt(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		km := newKeptMap(4)
 		gate := make(chan struct{})
@@ -66,6 +67,7 @@ func TestALookupOutlivesTheOneWhoBeganIt(t *testing.T) {
 // A lookup that takes longer than it may ends with an error, which is not
 // kept unless it is asked to be.
 func TestAFailedLookupIsNoValue(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		km := newKeptMap(4)
 		var keep time.Duration

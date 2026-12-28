@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionLifecycleTurnEndWithUnchangedStatus(t *testing.T) {
+	t.Parallel()
 	s := &Session{spec: Spec{ID: "session"}, headless: true, state: protocol.StateRunning}
 	// A running subagent keeps the displayed status working between turns.
 	s.ReportSubagent("", "child", true, time.Now().UnixNano())
@@ -39,6 +40,7 @@ func TestSessionLifecycleTurnEndWithUnchangedStatus(t *testing.T) {
 }
 
 func TestSessionLifecycleAcceptedApprovalAndStatus(t *testing.T) {
+	t.Parallel()
 	s := &Session{spec: Spec{ID: "session"}, headless: true, state: protocol.StateRunning}
 	var events []LifecycleEvent
 	s.spec.OnLifecycleEvent = func(ev LifecycleEvent) {
@@ -82,6 +84,7 @@ func TestSessionLifecycleAcceptedApprovalAndStatus(t *testing.T) {
 }
 
 func TestSessionLifecycleEndOnlyTurns(t *testing.T) {
+	t.Parallel()
 	s := &Session{headless: true, state: protocol.StateRunning}
 	var ids []string
 	s.spec.OnLifecycleEvent = func(ev LifecycleEvent) {
@@ -98,6 +101,7 @@ func TestSessionLifecycleEndOnlyTurns(t *testing.T) {
 }
 
 func TestSessionLifecycleScreenAndTimer(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
 		events := make(chan LifecycleEvent, 3)
@@ -127,6 +131,7 @@ func TestSessionLifecycleScreenAndTimer(t *testing.T) {
 }
 
 func TestSessionProcessHooksOrdering(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell sleep fixture")
 	}
@@ -204,6 +209,7 @@ func TestSessionProcessHooksOrdering(t *testing.T) {
 // Each turn and each move to another conversation is told of as it begins,
 // with the session free to be read, and not what follows within a turn.
 func TestSessionTellsWhatItsAgentWorksOn(t *testing.T) {
+	t.Parallel()
 	s := &Session{headless: true, state: protocol.StateRunning}
 	var told []WorkEvent
 	s.spec.OnWork = func(ev WorkEvent) { s.Info(); told = append(told, ev) }
@@ -246,6 +252,7 @@ func TestSessionTellsWhatItsAgentWorksOn(t *testing.T) {
 // Where only the screen tells, a session that is resumed first shows a prompt
 // at rest, which is no end of the turn that was cut short before it.
 func TestAResumedScreenEndsNoTurn(t *testing.T) {
+	t.Parallel()
 	s := &Session{state: protocol.StateRunning}
 	var told []WorkEvent
 	s.spec.OnWork = func(ev WorkEvent) { told = append(told, ev) }

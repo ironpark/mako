@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseAndEncodeNamedKeys(t *testing.T) {
+	t.Parallel()
 	term, err := gostty.NewTerminal(80, 24)
 	if err != nil {
 		t.Fatalf("NewTerminal: %v", err)
@@ -98,6 +99,7 @@ func TestParseAndEncodeNamedKeys(t *testing.T) {
 }
 
 func TestParseAndEncodeCaretNotation(t *testing.T) {
+	t.Parallel()
 	legacy, err := gostty.New(80, 24)
 	if err != nil {
 		t.Fatalf("gostty.New legacy: %v", err)
@@ -175,6 +177,7 @@ func TestParseAndEncodeCaretNotation(t *testing.T) {
 }
 
 func TestParseAndEncodeKittyMode(t *testing.T) {
+	t.Parallel()
 	kitty5, err := gostty.New(80, 24)
 	if err != nil {
 		t.Fatalf("gostty.New kitty5: %v", err)
@@ -287,6 +290,7 @@ func TestParseAndEncodeKittyMode(t *testing.T) {
 }
 
 func TestAltKeysInLegacyModes(t *testing.T) {
+	t.Parallel()
 	legacyModes := []struct {
 		name string
 		seq  string
@@ -386,6 +390,7 @@ func TestAltKeysInLegacyModes(t *testing.T) {
 }
 
 func TestEncodeNamedKeysZeroByteReturnsError(t *testing.T) {
+	t.Parallel()
 	s, err := StartHeadless(Spec{ID: "keys-zero", NodeID: "local", Agent: "shell", Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)
@@ -625,6 +630,7 @@ func FuzzKittyWithoutText(f *testing.F) {
 }
 
 func TestCaptureFormatsScreenScrollbackAndExited(t *testing.T) {
+	t.Parallel()
 	// Include ANSI color, a soft-wrapped line longer than 40 cols, and 30 lines of scrollback.
 	longLine := "WRAP_START_" + strings.Repeat("0123456789", 5) + "_WRAP_END"
 	cmd := fmt.Sprintf(
@@ -756,6 +762,7 @@ func TestCaptureFormatsScreenScrollbackAndExited(t *testing.T) {
 }
 
 func TestCaptureExitedByteIdenticalToLive(t *testing.T) {
+	t.Parallel()
 	s, err := StartHeadless(Spec{ID: "cap-exact", NodeID: "local", Agent: "shell", Cols: 20, Rows: 5})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)
@@ -810,6 +817,7 @@ func TestCaptureExitedByteIdenticalToLive(t *testing.T) {
 }
 
 func TestCaptureExitedEmptyAndZeroDimensions(t *testing.T) {
+	t.Parallel()
 	s := &Session{
 		spec:  Spec{ID: "empty-exited", Cols: 0, Rows: 0},
 		state: protocol.StateExited,
@@ -836,6 +844,7 @@ func TestCaptureExitedEmptyAndZeroDimensions(t *testing.T) {
 }
 
 func TestCaptureFrameSizeLimit(t *testing.T) {
+	t.Parallel()
 	oversized := &protocol.CapturedScreen{
 		SessionId: "big",
 		Format:    protocol.CaptureFormatHTML,
@@ -870,6 +879,7 @@ func TestCaptureFrameSizeLimit(t *testing.T) {
 }
 
 func TestCaptureExitedConcurrentReplayNoDeadlockOrRace(t *testing.T) {
+	t.Parallel()
 	s, err := StartHeadless(Spec{ID: "cap-race", NodeID: "local", Agent: "shell", Cols: 40, Rows: 10})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)

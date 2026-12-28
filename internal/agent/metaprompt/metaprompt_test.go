@@ -10,6 +10,7 @@ import (
 )
 
 func TestSharedJSRunScope(t *testing.T) {
+	t.Parallel()
 	t.Run("const let function class shared across blocks tags and holes", func(t *testing.T) {
 		src := `---
 args:
@@ -99,6 +100,7 @@ args:
 }
 
 func TestMultiValueFilesAndListArgs(t *testing.T) {
+	t.Parallel()
 	t.Run("scripted files arg is real JS array and renders comma-joined", func(t *testing.T) {
 		src := `---
 args:
@@ -169,6 +171,7 @@ Items={#each files as f}[{{f}}]{/each}`
 }
 
 func TestFrontMatterV2AndValidate(t *testing.T) {
+	t.Parallel()
 	t.Run("choice rejected in v2", func(t *testing.T) {
 		src := "---\nargs:\n  - name: mode\n    type: choice\n    options: [a, b]\n---\n{{mode}}"
 		err := Validate("legacy", []byte(src))
@@ -223,6 +226,7 @@ Check {{entry}} against {{base}} with {{reviewer}}.
 }
 
 func TestLoadDirAndScriptErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "good.md"), []byte("Hello {{agent}}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -265,6 +269,7 @@ func TestLoadDirAndScriptErrors(t *testing.T) {
 }
 
 func TestNeedsTrustUsesImmutableParseSnapshot(t *testing.T) {
+	t.Parallel()
 	t.Run("demoted non-JS hole is plain after Parse", func(t *testing.T) {
 		m, err := Parse("demoted", []byte("Hello {{not valid js ???}}"))
 		if err != nil {

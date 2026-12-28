@@ -58,6 +58,7 @@ func finalizeMain(t *testing.T, prep PreparedPromotion) (string, error) {
 // A file saved in the main checkout while it is cleaned holds work that is
 // nowhere else: it stays, and the warning names it.
 func TestFinalizePromotionCleanMainKeepsFileSavedMeanwhile(t *testing.T) {
+	t.Parallel()
 	const saved = "edit, and more saved while main was cleaned\n"
 	for _, name := range []string{"zz-tracked.txt", "zz-untracked 새.txt"} {
 		t.Run(name, func(t *testing.T) {
@@ -92,6 +93,7 @@ func TestFinalizePromotionCleanMainKeepsFileSavedMeanwhile(t *testing.T) {
 }
 
 func TestRestoreSnapshotKeepsFileSavedMeanwhile(t *testing.T) {
+	t.Parallel()
 	root, git := initPromoteTestRepo(t, "")
 	writeFiles(t, root, map[string]string{"trigger.txt": "one\n", "zz.txt": "one\n"})
 	cp := turn(t, root, "abc123", "p")
@@ -113,6 +115,7 @@ func TestRestoreSnapshotKeepsFileSavedMeanwhile(t *testing.T) {
 
 // What changes after git compared the files is found once moved aside.
 func TestTreeSwapLeavesWhatIsNotAsExpected(t *testing.T) {
+	t.Parallel()
 	newSwap := func(t *testing.T) (*treeSwap, string) {
 		root := t.TempDir()
 		dir, err := os.OpenRoot(root)
@@ -226,6 +229,7 @@ func errorsOf(errs ...error) error {
 // out of HEAD: with its attributes even where the promoted change is to
 // them, its modes, links and names.
 func TestFinalizePromotionCleanMainMatchesCheckout(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX modes, links and filter")
 	}

@@ -16,6 +16,7 @@ import (
 // .gitignore-matched .env file is NEVER deleted without explicit Ignored
 // authorization (closing B1 in both Retire and RemoveWorktree).
 func TestRetireB1IgnoredEnvSurvival(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
 	}
@@ -108,6 +109,7 @@ func TestRetireB1IgnoredEnvSurvival(t *testing.T) {
 // TestRetireB2ExternalReplacementAndLockedWorktree verifies that Retire never
 // deletes a locked worktree or a path replaced by an external Git checkout.
 func TestRetireB2ExternalReplacementAndLockedWorktree(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
 	}
@@ -180,6 +182,7 @@ func TestRetireB2ExternalReplacementAndLockedWorktree(t *testing.T) {
 // deletes a branch ONLY when its single-entry creation reflog matches Token
 // at BaseOID while held by the quarantined worktree registration.
 func TestRetireB3BranchRecreationAndAdvance(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
 	}
@@ -258,6 +261,7 @@ func TestRetireB3BranchRecreationAndAdvance(t *testing.T) {
 // contention and unreadable/missing admin tokens always return errors and
 // never silently report success.
 func TestRetireB4RefLockAndTokenReadErrorsNeverSwallowed(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
 	}
@@ -323,6 +327,7 @@ func TestRetireB4RefLockAndTokenReadErrorsNeverSwallowed(t *testing.T) {
 // created worktree/branch/.env, cleans up only refs/mako/promote/<token>/*, and
 // isolates snapshot refs per token across back-to-back attempts.
 func TestPreparePromotionNonDestructiveAndTokenIsolated(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
 	}
@@ -394,6 +399,7 @@ func TestPreparePromotionNonDestructiveAndTokenIsolated(t *testing.T) {
 // A forced removal that fails part way leaves the worktree where the session
 // has it, so that it can be removed again.
 func TestRemoveWorktreeThatFailsCanBeTriedAgain(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("needs a folder that cannot be written")
 	}

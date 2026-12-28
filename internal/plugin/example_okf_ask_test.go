@@ -95,6 +95,7 @@ func findNode(root *protocol.UiNode, pred func(*protocol.UiNode) bool) *protocol
 // structure, okf: citation navigation into Reader & Back to Ask, .okf/ hiding
 // from Tree/list_docs/lint, and Korean locale 5th tab "AI 질의".
 func TestOKFExampleAsk(t *testing.T) {
+	t.Parallel()
 	decBlock := make(chan struct{})
 	dec := &fakeDecisions{
 		status: DecisionStatus{Available: true, Provider: "typesafe", Model: "jev"},
@@ -445,6 +446,7 @@ func TestOKFExampleAsk(t *testing.T) {
 // no decision model is configured (local ranking), agent refusal -> danger card
 // + Retry, and cancelling an in-flight Stage 2 ask.
 func TestOKFExampleAskFallbackRefusalAndCancel(t *testing.T) {
+	t.Parallel()
 	askBlk := make(chan struct{})
 	asksHost := &fakeAsks{
 		choices: []AgentChoice{
@@ -630,6 +632,7 @@ func TestOKFExampleAskFallbackRefusalAndCancel(t *testing.T) {
 // (with and without decision model), Tree folder selection + newDocInFolder +
 // cancelEdit return to Tree, and Reader -> Edit -> cancelEdit return to Reader.
 func TestOKFExploreToolAndTreeNavigation(t *testing.T) {
+	t.Parallel()
 	dec := &fakeDecisions{
 		status: DecisionStatus{Available: true, Provider: "typesafe", Model: "jev"},
 		respond: func(req []byte) ([]byte, error) {
@@ -918,6 +921,7 @@ func assertAllNodeKeySegmentsWithinLimit(t *testing.T, root *protocol.UiNode, ma
 //  4. Canceling an in-flight Stage 2 ask and immediately starting a follow-up question is immune to a
 //     delayed agentAskFailed from the canceled turn overwriting ask.busy.
 func TestOKFAskStartedStage1CancelAndRaceGuard(t *testing.T) {
+	t.Parallel()
 	decBlock1 := make(chan struct{})
 	var decCalls atomic.Int32
 	dec := &fakeDecisions{
@@ -1232,6 +1236,7 @@ func TestOKFAskStartedStage1CancelAndRaceGuard(t *testing.T) {
 //  5. Editing a >7.5 KiB Korean document opens the Editor safely without exceeding uiblock's 8 KiB textarea cap
 //     and shows the size warning banner.
 func TestOKFLongKoreanSafeKeyLargeAnswerAndHiddenPathGuard(t *testing.T) {
+	t.Parallel()
 	// Build a ~40 KiB Korean Markdown answer (each paragraph ~105 bytes * 400 ≈ 42 KiB).
 	var hugeAnswer strings.Builder
 	hugeAnswer.WriteString("# 대규모 한국어 분석 결과\n\n[[concepts/overview.md]] 문서를 기반으로 상세 분석을 제공합니다.\n\n")

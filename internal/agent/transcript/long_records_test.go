@@ -111,6 +111,7 @@ func equalInts(a, b []int) bool {
 // window is never blank, and paging back from it reaches the start, each
 // page going further back, every prompt read once.
 func TestTranscriptRecordsLongerThanAWindow(t *testing.T) {
+	t.Parallel()
 	sizes := []int{3 << 20, 200, 300, maxRead, 200, maxRead + 1, 100, 2*maxRead + 7, 100, 100, 5 << 20}
 	var body strings.Builder
 	for i, size := range sizes {
@@ -155,6 +156,7 @@ func TestTranscriptRecordsLongerThanAWindow(t *testing.T) {
 // A long record still being written leaves the window to the records
 // before it, rather than blank, and shows once it is.
 func TestTranscriptLongRecordBeingWritten(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	long := userRecord(3, 3<<20)
 	writeLog(t, path, userRecord(0, 100)+userRecord(1, 100)+userRecord(2, 100)+long[:len(long)/2])
@@ -180,6 +182,7 @@ func TestTranscriptLongRecordBeingWritten(t *testing.T) {
 // the latest window is what came before it, in its middle the pages go
 // past it, and either way the read takes no more than agent.MaxRecord.
 func TestTranscriptRecordsTooLongToKeep(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("writes a log of over a hundred megabytes")
 	}
@@ -227,6 +230,7 @@ func TestTranscriptRecordsTooLongToKeep(t *testing.T) {
 // A log whose first record, the one saying whose conversation it is, is
 // longer than a window is still found and verified as that conversation's.
 func TestTranscriptIdentityInALongFirstRecord(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := filepath.Join(home, "claude")
 	env := map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": root}
@@ -253,6 +257,7 @@ func TestTranscriptIdentityInALongFirstRecord(t *testing.T) {
 // A record of more messages than a window keeps is kept whole rather than
 // left out, so the window is not blank and a read before it goes back.
 func TestTranscriptRecordOfMoreMessagesThanAWindow(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "log.jsonl")
 	writeLog(t, path, userRecord(0, 100)+callsRecord(1, 230)+userRecord(2, 100)+callsRecord(3, 201))
 	latest, err := readWindow(path, claudeLogs(t), Span{})

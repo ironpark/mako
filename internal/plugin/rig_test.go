@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // rig is a Manager over a folder of plugins a test writes, polled often,
@@ -319,4 +320,9 @@ func (r *rig) event(block, node, kind, value string) (*protocol.PluginDone, erro
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return r.m.Event(ctx, &protocol.BlockEvent{Block: block, Node: node, Kind: kind, Value: value})
+}
+
+func init() {
+	fsutil.DisableSync()
+	sandboxPragmas = append(sandboxPragmas, "PRAGMA synchronous = OFF")
 }

@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseMakodVersion(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"makod v0.6.1-72-g349b7d44\n": "v0.6.1-72-g349b7d44",
 		"v0.6.1\n":                    "v0.6.1",
@@ -21,6 +22,7 @@ func TestParseMakodVersion(t *testing.T) {
 }
 
 func TestStaleDaemon(t *testing.T) {
+	t.Parallel()
 	cur := &protocol.Node{Version: "v0.6.1-72-g349b7d44", Revision: protocol.Revision}
 	if why := StaleDaemon(cur, "v0.6.1-72-g349b7d44"); why != "" {
 		t.Errorf("same version: %q, want none", why)

@@ -20,6 +20,7 @@ import (
 // An exited session keeps the screen its agent left, so it can still be
 // attached to and read, and resizing it is harmless.
 func TestAnExitedSessionKeepsItsScreen(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "s", Command: []string{"/bin/sh", "-c", "echo goodbye"}, Cols: 40, Rows: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestAnExitedSessionKeepsItsScreen(t *testing.T) {
 // A client attaching after the initial OSC must receive the program's title,
 // including after the process has exited and its terminal has been released.
 func TestSnapshotAndInfoKeepTerminalTitle(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "title", Command: []string{"/bin/sh", "-c", "printf '\033]2;first\007\033]2;작업 제목\007body'"}, Cols: 40, Rows: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +68,7 @@ func TestSnapshotAndInfoKeepTerminalTitle(t *testing.T) {
 }
 
 func TestPTYProgressIsIncludedInReplayAndClearedOnExit(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "progress", Command: []string{"/bin/sh", "-c", "printf '\033]9;4;3\007'; read answer"}, Cols: 40, Rows: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +105,7 @@ func TestPTYProgressIsIncludedInReplayAndClearedOnExit(t *testing.T) {
 // A shell at its prompt is idle; while a command it started runs in front
 // of it, it is not.
 func TestAShellIsIdleOnlyAtItsPrompt(t *testing.T) {
+	t.Parallel()
 	s, err := Start(Spec{ID: "idle", Command: []string{"/bin/sh", "-i"}, Cols: 40, Rows: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +135,7 @@ func TestAShellIsIdleOnlyAtItsPrompt(t *testing.T) {
 // alternate screen that asked for the mouse keeps the wheel when another
 // window attaches to it.
 func TestASnapshotCarriesTheProgramsModes(t *testing.T) {
+	t.Parallel()
 	src, err := gostty.New(40, 6)
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +178,7 @@ func TestASnapshotCarriesTheProgramsModes(t *testing.T) {
 }
 
 func TestSessionRestartKeepsSessionAndSubscribersAlive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	outPath := filepath.Join(dir, "in.txt")
 	s, err := Start(Spec{
@@ -284,6 +290,7 @@ func TestSessionRestartKeepsSessionAndSubscribersAlive(t *testing.T) {
 }
 
 func TestSessionRestartFailureAndCloseCancellation(t *testing.T) {
+	t.Parallel()
 	t.Run("prepare error exits session cleanly", func(t *testing.T) {
 		s, err := Start(Spec{
 			ID:      "restart-fail",

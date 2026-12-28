@@ -14,6 +14,7 @@ import (
 )
 
 func TestWorktreeLifecycle(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\ntwo\n")
@@ -80,6 +81,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 }
 
 func TestForcedRemoveTakesChangesAndUnmergedBranch(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -114,6 +116,7 @@ func TestForcedRemoveTakesChangesAndUnmergedBranch(t *testing.T) {
 }
 
 func TestWorktreeWithoutBranchIsNamedAfterRepo(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -137,6 +140,7 @@ func TestWorktreeWithoutBranchIsNamedAfterRepo(t *testing.T) {
 }
 
 func TestBranchStem(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{
 		"mako":        "mako",
 		"My Repo":     "My-Repo",
@@ -160,6 +164,7 @@ func sameDir(a, b string) bool {
 }
 
 func TestDiscardHunkUndoesOnlyThatHunk(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	var lines []string
 	for i := range 20 {
@@ -211,6 +216,7 @@ func TestDiscardHunkUndoesOnlyThatHunk(t *testing.T) {
 // removed and only some of those added, undoing it would leave the rest of
 // the new lines after the old. It is refused, and the file left alone.
 func TestDiscardHunkRefusesAHunkCutShort(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	numbered := func(word string) string {
 		var b strings.Builder
@@ -241,6 +247,7 @@ func TestDiscardHunkRefusesAHunkCutShort(t *testing.T) {
 // A renamed file's hunk is undone against the path HEAD has it at, down to
 // the line break its last line lacks, and the file keeps its new name.
 func TestDiscardHunkOfARenamedFile(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	old := strings.Repeat("the same line\n", 20) + "last"
 	write(t, root, "before.txt", old)
@@ -267,6 +274,7 @@ func TestDiscardHunkOfARenamedFile(t *testing.T) {
 // A file HEAD has too large to diff has no hunks, as one too large on the
 // disk has none: read as empty there, undoing its one hunk would empty it.
 func TestAFileTooLargeInHEADHasNoHunks(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "big.txt", strings.Repeat("a line\n", maxCounted/7+1))
 	run("add", "-A")

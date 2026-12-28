@@ -104,6 +104,7 @@ func (r *rig) ask(id string) *protocol.PluginAgentAsk {
 }
 
 func TestAPluginsFirstAgentIsTheUsersToAllow(t *testing.T) {
+	t.Parallel()
 	agents := &fakeAgents{}
 	r := agentsRig(t, agents)
 	r.write("ci", starter("ci", "sessions:write,storage"))
@@ -177,6 +178,7 @@ func TestAPluginsFirstAgentIsTheUsersToAllow(t *testing.T) {
 }
 
 func TestAnAskOutlivesNothingThePluginLoses(t *testing.T) {
+	t.Parallel()
 	agents := &fakeAgents{}
 	r := agentsRig(t, agents)
 	r.write("ci", starter("ci", "sessions:write,storage"))
@@ -224,6 +226,7 @@ func TestAnAskOutlivesNothingThePluginLoses(t *testing.T) {
 }
 
 func TestPluginMessagesAndStartsOutOfBoundsAreRefused(t *testing.T) {
+	t.Parallel()
 	agents := &fakeAgents{}
 	r := agentsRig(t, agents)
 	cases := map[string]struct{ load, want string }{
@@ -260,6 +263,7 @@ func TestPluginMessagesAndStartsOutOfBoundsAreRefused(t *testing.T) {
 }
 
 func TestAgentStartHourlyQuota(t *testing.T) {
+	t.Parallel()
 	r := agentsRig(t, &fakeAgents{})
 	r.write("ci", starter("ci", "sessions:write,storage"))
 	r.state("ci", protocol.PluginWaiting)

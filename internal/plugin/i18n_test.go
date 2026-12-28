@@ -11,6 +11,7 @@ import (
 )
 
 func TestNormalizeLocale(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"":              "en",
 		"   ":           "en",
@@ -88,6 +89,7 @@ func (r *rig) watchLocale(block, scope, locale string) *watcher {
 }
 
 func TestI18nCatalogFallbackAndDynamicLocaleSwitch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	man := manifest("i18ndemo", nil, `
 [[contributes.tool]]

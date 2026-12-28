@@ -15,6 +15,7 @@ import (
 )
 
 func TestActionListAndRunWithInputs(t *testing.T) {
+	t.Parallel()
 	var (
 		mu              sync.Mutex
 		promptSubs      []chan *protocol.ActionPromptEvent

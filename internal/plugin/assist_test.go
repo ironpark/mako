@@ -14,6 +14,7 @@ import (
 )
 
 func TestAssistPermissionsDenied(t *testing.T) {
+	t.Parallel()
 	h := &host{}
 	methods := []struct {
 		name string
@@ -34,6 +35,7 @@ func TestAssistPermissionsDenied(t *testing.T) {
 }
 
 func TestAssistDecisionNilAndEvaluate(t *testing.T) {
+	t.Parallel()
 	// 1. Decisions == nil -> unavailable.
 	rNil := startRig(t, Config{Limits: testLimits})
 	rNil.write("dec-nil", map[string]string{
@@ -171,6 +173,7 @@ export default {
 }
 
 func TestAssistDecisionSubmit(t *testing.T) {
+	t.Parallel()
 	blk := make(chan struct{})
 	dec := &fakeDecisions{
 		status: DecisionStatus{Available: true, Provider: "typesafe", Model: "jev"},
@@ -245,6 +248,7 @@ export default {
 }
 
 func TestAssistAgentsAskLifecycle(t *testing.T) {
+	t.Parallel()
 	asksHost := &fakeAsks{
 		choices: []AgentChoice{
 			{Agent: "claude", Profile: "explorer", Description: "Fast explorer", Model: "sonnet", Installed: true, Askable: true},
@@ -609,6 +613,7 @@ export default {
 }
 
 func TestAssistAgentsAskStartedEvent(t *testing.T) {
+	t.Parallel()
 	asksHost := &fakeAsks{
 		choices: []AgentChoice{
 			{Agent: "claude", Profile: "explorer", Installed: true, Askable: true},
@@ -739,6 +744,7 @@ export default {
 }
 
 func TestAssistKillAndReloadCancelPending(t *testing.T) {
+	t.Parallel()
 	waitDrained := func(t *testing.T, p *plugin) {
 		t.Helper()
 		deadline := time.Now().Add(4 * time.Second)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestStashDiscardAndIgnore(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -64,6 +65,7 @@ func TestStashDiscardAndIgnore(t *testing.T) {
 }
 
 func TestBranchesCommitsAndAConflict(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "base\n")
@@ -183,6 +185,7 @@ func TestDiscardFilesPreservesOnCanceledCtxAndGitErrors(t *testing.T) {
 }
 
 func TestDiscardFilesUnbornHead(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "staged.txt", "staged\n")
 	git("add", "staged.txt")
@@ -206,6 +209,7 @@ func TestDiscardFilesUnbornHead(t *testing.T) {
 }
 
 func TestDiscardFilesRejectsSymlinkTraversalAndDotGit(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "a.txt", "one\n")
 	git("add", "a.txt")
@@ -301,6 +305,7 @@ func TestDiscardFilesRejectsSymlinkTraversalAndDotGit(t *testing.T) {
 }
 
 func TestDiscardFilesLiteralPathspecs(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "a.txt", "one\n")
 	git("add", "a.txt")
@@ -339,6 +344,7 @@ func TestDiscardFilesLiteralPathspecs(t *testing.T) {
 }
 
 func TestDiscardFilesRejectsNonDirectoryParent(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	write(t, root, "a.txt", "one\n")
 	git("add", "a.txt")
@@ -362,6 +368,7 @@ func TestDiscardFilesRejectsNonDirectoryParent(t *testing.T) {
 }
 
 func TestContinueRejectsUnresolvedConflictMarkers(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "base\n")
@@ -418,6 +425,7 @@ func TestContinueRejectsUnresolvedConflictMarkers(t *testing.T) {
 }
 
 func TestContinueStagesOnlyConflictedFiles(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "base\n")
@@ -487,6 +495,7 @@ func TestContinueStagesOnlyConflictedFiles(t *testing.T) {
 }
 
 func TestLightweightTagIgnoresTagGPGSign(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -510,6 +519,7 @@ func TestLightweightTagIgnoresTagGPGSign(t *testing.T) {
 }
 
 func TestIgnoreRefusesSymlinkedGitignore(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privileges on Windows")
 	}
@@ -562,6 +572,7 @@ func TestIgnoreRefusesSymlinkedGitignore(t *testing.T) {
 // A file one side changed and the other deleted is resolved to either side:
 // to the change, or to there being no file; along with a file both changed.
 func TestResolveConflictWithADeletedSide(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		side string
 		want map[string]string // "" for no file
@@ -613,6 +624,7 @@ func TestResolveConflictWithADeletedSide(t *testing.T) {
 // Discarding many files, changed, new and staged, takes a few gits, not some
 // for each, and leaves what was not named.
 func TestDiscardManyFiles(t *testing.T) {
+	t.Parallel()
 	root, git := cliRepo(t)
 	const n = 120
 	var paths []string

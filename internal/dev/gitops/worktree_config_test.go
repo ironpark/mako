@@ -17,6 +17,7 @@ import (
 func trustAll(string, string, []byte) bool { return true }
 
 func TestWorktreeBootstrapTOML(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 
@@ -94,6 +95,7 @@ teardown_cmd = "printf 'torn-down' > \"$MAKO_WORKTREE_REPO/teardown.marker\""
 }
 
 func TestWorktreeBootstrapOrcaFallback(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -117,6 +119,7 @@ func TestWorktreeBootstrapOrcaFallback(t *testing.T) {
 }
 
 func TestWorktreeBootstrapFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	ctx := context.Background()
 	write(t, root, "a.txt", "one\n")
@@ -138,6 +141,7 @@ func TestWorktreeBootstrapFailureRollsBack(t *testing.T) {
 }
 
 func TestWorktreeConfigRejectsPathTraversal(t *testing.T) {
+	t.Parallel()
 	root, run := cliRepo(t)
 	write(t, root, "a.txt", "one\n")
 	write(t, root, ".mako/worktree.toml", "shared_paths = [\"../secret\"]\n")
@@ -260,6 +264,7 @@ func TestWorktreeBootstrapRollsBackAfterTheContextEnds(t *testing.T) {
 // config is not read for the folder. From a worktree the repository lists,
 // it runs.
 func TestSpoofedFolderRunsNoTrustedSetup(t *testing.T) {
+	t.Parallel()
 	root, _ := bootstrapRepo(t, "setup_cmd = \"touch \\\"$MAKO_WORKTREE_REPO/setup-$MAKO_WORKTREE_BRANCH\\\"\"\n", "setup-*\n")
 	ctx := context.Background()
 	real, err := AddWorktree(ctx, root, NewWorktree{Branch: "real", Start: "main", Trusted: trustAll})

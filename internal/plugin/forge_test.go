@@ -68,6 +68,7 @@ func (f *fakeForgeActions) waitRuns(t *testing.T, n int) []*protocol.ForgeRun {
 // answer, list only the operations Run does, and act only in answer to the
 // user.
 func TestForgeListViewAndRun(t *testing.T) {
+	t.Parallel()
 	ff := &fakeForgeActions{}
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
@@ -165,6 +166,7 @@ func TestForgeListViewAndRun(t *testing.T) {
 
 // A forge host that only reads has no List, View or Run.
 func TestForgeActionsUnavailable(t *testing.T) {
+	t.Parallel()
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
 	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: &fakeForgeHost{}})
@@ -179,6 +181,7 @@ func TestForgeActionsUnavailable(t *testing.T) {
 // merged, a stack merged bottom first; and a pull request's change read
 // whole, cut at a file's start.
 func TestForgeReviewOperations(t *testing.T) {
+	t.Parallel()
 	ff := &fakeForgeActions{}
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
@@ -235,6 +238,7 @@ func TestForgeReviewOperations(t *testing.T) {
 }
 
 func TestForgeReadsShareConcurrencyBound(t *testing.T) {
+	t.Parallel()
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
 	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: &fakeForgeActions{}})
@@ -255,6 +259,7 @@ func TestForgeReadsShareConcurrencyBound(t *testing.T) {
 }
 
 func TestForgeJobGitInvalidation(t *testing.T) {
+	t.Parallel()
 	ff := &fakeForgeActions{}
 	m := New(Config{DataDir: t.TempDir(), Forge: ff})
 	defer m.shutdown()
@@ -284,6 +289,7 @@ func (f *deadlineForge) List(ctx context.Context, t GitTarget, req *protocol.For
 }
 
 func TestForgeUsesBoundBackgroundPolicy(t *testing.T) {
+	t.Parallel()
 	g := newFakeGitHost()
 	g.allowed[GitTarget{Path: "/repo"}] = true
 	f := &deadlineForge{remaining: make(chan time.Duration, 1)}
@@ -304,6 +310,7 @@ func TestForgeUsesBoundBackgroundPolicy(t *testing.T) {
 }
 
 func TestForgeRunRejectsMalformedOperations(t *testing.T) {
+	t.Parallel()
 	for _, req := range []*hostapi.ForgeServiceRunRequest{
 		{},
 		{Op: &hostapi.ForgeServiceRunRequest_PrCheckout{PrCheckout: &hostapi.ForgePrCheckout{}}},
@@ -389,6 +396,7 @@ func TestForgeRunRejectsMalformedOperations(t *testing.T) {
 }
 
 func TestToHostForgeItemMetadata(t *testing.T) {
+	t.Parallel()
 	entry := toHostForgeItem(&protocol.ForgeItem{
 		Kind:          protocol.ForgePR,
 		Number:        12,

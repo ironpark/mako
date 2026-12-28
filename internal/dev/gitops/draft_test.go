@@ -51,6 +51,7 @@ func runGitCmd(t *testing.T, dir string, args ...string) string {
 }
 
 func TestAddWorktreeSuggestedSlugAndCollisions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepo(t)
 
@@ -123,6 +124,7 @@ func TestAddWorktreeSuggestedSlugAndCollisions(t *testing.T) {
 }
 
 func TestIsExcludedDraftPath(t *testing.T) {
+	t.Parallel()
 	excluded := []string{
 		".env", ".env.local", "config/.env.production",
 		"certs/server.pem", "tls.key", "keystore.p12", "app.pfx",
@@ -147,6 +149,7 @@ func TestIsExcludedDraftPath(t *testing.T) {
 }
 
 func TestCollectCommitDraftContextHardening(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepo(t)
 
@@ -251,6 +254,7 @@ func TestCollectCommitDraftContextHardening(t *testing.T) {
 }
 
 func TestLiteralPathspecsAndSubfolderScoping(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepo(t)
 
@@ -316,6 +320,7 @@ func TestLiteralPathspecsAndSubfolderScoping(t *testing.T) {
 }
 
 func TestPRBasePrefersRemoteTrackingRefOverDivergedLocal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bare := filepath.Join(t.TempDir(), "origin.git")
 	runGitCmd(t, t.TempDir(), "init", "-q", "--bare", bare)
@@ -353,6 +358,7 @@ func TestPRBasePrefersRemoteTrackingRefOverDivergedLocal(t *testing.T) {
 }
 
 func TestCollectPRDraftContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initTestRepo(t)
 

@@ -88,6 +88,7 @@ func treeContainsText(n *protocol.UiNode, want string) bool {
 }
 
 func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
+	t.Parallel()
 	const repo = "/tmp/mako-git-scopes"
 	scope := protocol.FolderScope("local", repo)
 
@@ -293,6 +294,7 @@ func TestMakoGitFourWayDiffScopesMultiSessionAndSearchIntent(t *testing.T) {
 }
 
 func TestMakoGitConcurrentViewersToggleBaseAndSessionsGrant(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	scope := protocol.FolderScope("local", repo)
 

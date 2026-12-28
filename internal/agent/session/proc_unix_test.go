@@ -10,6 +10,7 @@ import (
 )
 
 func TestStartProcPreflightRejectsMissingDirAndBrokenShebang(t *testing.T) {
+	t.Parallel()
 	missingDir := filepath.Join(t.TempDir(), "missing")
 	if _, err := startProc([]string{"/bin/sh", "-c", "true"}, missingDir, os.Environ(), 80, 24); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing dir: err = %v, want os.ErrNotExist", err)

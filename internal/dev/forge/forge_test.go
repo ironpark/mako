@@ -20,6 +20,7 @@ import (
 // A pull request's diff is read a file at a time, each line numbered on
 // its sides.
 func TestParseDiff(t *testing.T) {
+	t.Parallel()
 	files := ParseDiff(`diff --git a/a.go b/a.go
 index 1..2 100644
 --- a/a.go
@@ -68,6 +69,7 @@ deleted file mode 100644
 
 // A pull request's checks sum up as their worst.
 func TestRollup(t *testing.T) {
+	t.Parallel()
 	ok := check{Status: "COMPLETED", Conclusion: "SUCCESS"}
 	for _, c := range []struct {
 		checks []check
@@ -93,6 +95,7 @@ func TestRollup(t *testing.T) {
 // A Forgejo or Gitea run's one status reads as GitHub's status and
 // conclusion, and a pull request's state as GitHub's.
 func TestGiteaReadsAsGitHub(t *testing.T) {
+	t.Parallel()
 	for status, want := range map[string][2]string{
 		"running": {"in_progress", ""}, "waiting": {"queued", ""}, "success": {"completed", "success"}, "failure": {"completed", "failure"},
 	} {
@@ -259,6 +262,7 @@ func TestGiteaViewPopulatesAndCachesViewer(t *testing.T) {
 }
 
 func TestKeptMapBoundedSingleflightAndNonBlocking(t *testing.T) {
+	t.Parallel()
 	km := newKeptMap(4)
 
 	// 1. Concurrent lookups for the same key coalesce into a single invocation.

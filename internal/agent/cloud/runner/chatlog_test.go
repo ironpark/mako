@@ -77,6 +77,7 @@ func opened(t *testing.T, dir string) *chatLog {
 }
 
 func TestConversationGrowsWithItsCopies(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	l := opened(t, dir)
 	if _, err := l.sent("Fix it"); err != nil {
@@ -130,6 +131,7 @@ func containsNumber(b []byte) bool {
 
 // The same words sent twice are two messages.
 func TestEachMessageSentIsShownOnce(t *testing.T) {
+	t.Parallel()
 	l := opened(t, t.TempDir())
 	for range 2 {
 		if _, err := l.sent("go on"); err != nil {
@@ -146,6 +148,7 @@ func TestEachMessageSentIsShownOnce(t *testing.T) {
 }
 
 func TestTurnOf(t *testing.T) {
+	t.Parallel()
 	for want, log := range map[turn][]string{
 		turnWorking: {"", userLine("u", "hi"), replyLine("a", "", "so far"), resultLine("u", "t", "ok")},
 		turnDone:    {replyLine("a", "end_turn", "done"), replyLine("a", "max_tokens", "cut"), userLine("u", interrupted+"]")},
@@ -160,6 +163,7 @@ func TestTurnOf(t *testing.T) {
 }
 
 func TestChatLogRepairsTornTrailingLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	l := opened(t, dir)
 	if err := l.say("first"); err != nil {
@@ -183,6 +187,7 @@ func TestChatLogRepairsTornTrailingLine(t *testing.T) {
 }
 
 func TestChatLogAddDoesNotSettleBeforeAppendSucceeds(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	l := opened(t, dir)
 	if _, err := l.sent("hello"); err != nil {
@@ -211,6 +216,7 @@ func TestChatLogAddDoesNotSettleBeforeAppendSucceeds(t *testing.T) {
 }
 
 func TestConversationOfKeepsUserQuotingPlaceholderText(t *testing.T) {
+	t.Parallel()
 	quoted := userLine("u1", "The log said "+notInCopy+" example]")
 	placeholder := resultLine("u2", "t1", notInCopy+" this session was copied]")
 	got := conversationOf(records([]byte(quoted + placeholder)))

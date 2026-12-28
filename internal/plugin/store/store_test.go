@@ -22,6 +22,7 @@ import (
 // what it adds alone, and waits for it, the version before not running
 // on in its place; an update signed by another key is refused.
 func TestInstallAndUpdateAskForWhatIsAdded(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v1 := r.publish("hello-0.1.0.makoplugin", build(t, files("hello", "0.1.0", "storage"), a), "storage")
@@ -95,6 +96,7 @@ func TestInstallAndUpdateAskForWhatIsAdded(t *testing.T) {
 // The same ID in two registries: install names the one, which the plugin
 // follows; the other's version, by another key, is never taken.
 func TestSameIDInTwoRegistries(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a, b := newKey(t), newKey(t)
 	va := r.publish("a.makoplugin", build(t, files("dup", "1.0.0"), a))
@@ -132,6 +134,7 @@ func TestSameIDInTwoRegistries(t *testing.T) {
 // What a node holds of a package is the package the index lists, signed
 // by the key it lists, of the ID it lists, or nothing.
 func TestPackagesThatDoNotCheckAreRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a, b := newKey(t), newKey(t)
 	good := build(t, files("pkg", "1.0.0"), a)
@@ -192,6 +195,7 @@ func TestPackagesThatDoNotCheckAreRefused(t *testing.T) {
 
 // A folder written by hand is never installed over, nor removed.
 func TestDevFoldersAreLeftAlone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	r.index("reg", &registry.Index{Plugins: []*registry.Entry{entry("mine", a, r.publish("mine.makoplugin", build(t, files("mine", "9.0.0"), a)))}})
@@ -212,6 +216,7 @@ func TestDevFoldersAreLeftAlone(t *testing.T) {
 
 // Versions go forward only.
 func TestNoDowngrade(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	v2 := r.publish("2.makoplugin", build(t, files("p", "2.0.0"), a))
@@ -254,6 +259,7 @@ func signedRaw(t *testing.T, priv ed25519.PrivateKey, id, version string, f map[
 // the package's: one asking for more, or for others, is refused, saying
 // which; the same set in another order is the same.
 func TestListedPermissionsAreThePackages(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, "")
 	a := newKey(t)
 	data := build(t, files("quiet", "1.0.0", "net:attacker.example", "storage"), a)

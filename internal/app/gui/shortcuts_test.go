@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/keymap"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // waitForFiles has the test's folder removed only once m, closed by then, writes
@@ -2249,3 +2250,5 @@ func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 		t.Fatalf("Tab focus traversal never updated FocusGroup from %d to right pane %d (focusingPane=%+v)", leftPaneID, rightPaneID, m.layout.focusingPane)
 	}
 }
+
+func init() { fsutil.DisableSync() }

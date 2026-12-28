@@ -11,6 +11,7 @@ import (
 // A read asked again says the ETag it was answered with, and Not Modified
 // answers it with what it was answered before; a large reply is not kept.
 func TestAReadAskedAgainIsAnsweredFromItsETag(t *testing.T) {
+	t.Parallel()
 	body, unchanged := `{"n":1}`, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		etag := `"` + body[:min(len(body), 16)] + `"`
@@ -58,6 +59,7 @@ func TestAReadAskedAgainIsAnsweredFromItsETag(t *testing.T) {
 // A reply of no stated length, as one sent in chunks or decompressed, is
 // read whole when it is larger than is kept, and is not kept.
 func TestALargeReplyOfNoStatedLengthIsReadWhole(t *testing.T) {
+	t.Parallel()
 	body, unchanged := strings.Repeat("x", etagBody+4096), 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("If-None-Match") != "" {
@@ -93,6 +95,7 @@ func TestALargeReplyOfNoStatedLengthIsReadWhole(t *testing.T) {
 
 // The transport keeps the latest replies, as many as it holds.
 func TestTheETagTransportKeepsTheLatest(t *testing.T) {
+	t.Parallel()
 	c := newETagTransport(nil, 2)
 	c.put(&etagEntry{key: "a"})
 	c.put(&etagEntry{key: "b"})

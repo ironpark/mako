@@ -86,6 +86,7 @@ func TestInjectingHookPrintsAMessageOrNothing(t *testing.T) {
 
 // Arguments that do not read never deny: only a hook that decides does.
 func TestMalformedInjectingHookIsSilent(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	RunHook([]string{"/nowhere/hooks.sock", "Stop", "--inject=yes"}, strings.NewReader(`{}`), &out)
 	if out.Len() != 0 {

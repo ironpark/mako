@@ -54,6 +54,7 @@ func (r *rig) runtimeUp(id string) bool {
 // command, a setting, a block watched, its folder read again. Its
 // runtime is closed at the first.
 func TestABlockedPluginRunsNothingMore(t *testing.T) {
+	t.Parallel()
 	inst := &quietInstalls{}
 	r := startRig(t, Config{Limits: testLimits, Installs: inst})
 	r.write("counter", map[string]string{
@@ -111,6 +112,7 @@ label = { type = "string", label = "Label", default = "the" }
 // front-end tells from a failure that passes: asking again will not
 // change it.
 func TestABlockOfNoPluginIsCoded(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	var coded *protocol.CodedError
 	err := r.m.Watch(context.Background(), "plugin:absent/ui", func(*protocol.BlockUpdate) error { return nil })

@@ -49,6 +49,7 @@ func readFile(t *testing.T, path string) string {
 }
 
 func TestSecretSettingsAreKeptInTheKeychain(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	r := keychainRig(t, kc)
 	r.write("sec", secretSetting("sec"))
@@ -97,6 +98,7 @@ func TestSecretSettingsAreKeptInTheKeychain(t *testing.T) {
 // settings.json or a secret in secrets.json on a node that had no
 // keychain, move into the keychain once there is one.
 func TestFileSecretsMoveIntoTheKeychain(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	base := t.TempDir()
 	data := filepath.Join(base, "plugin-data", "sec")
@@ -138,6 +140,7 @@ func TestFileSecretsMoveIntoTheKeychain(t *testing.T) {
 }
 
 func TestSecretsWithoutAKeychainAreKeptInAFileOfTheUsers(t *testing.T) {
+	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits, KeychainNote: "no Secret Service runs in this session"})
 	r.write("sec", secretSetting("sec"))
 	r.state("sec", protocol.PluginReady)
@@ -168,6 +171,7 @@ func vaultPlugin(id, load string) map[string]string {
 }
 
 func TestPluginSecretsAreItsOwnAndGoWithIt(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	r := keychainRig(t, kc)
 	r.write("sec", vaultPlugin("sec", `
@@ -213,6 +217,7 @@ func TestPluginSecretsAreItsOwnAndGoWithIt(t *testing.T) {
 }
 
 func TestPluginSecretsOutOfBoundsAreRefused(t *testing.T) {
+	t.Parallel()
 	kc := &keychain.Fake{}
 	r := keychainRig(t, kc)
 	cases := map[string]struct{ load, want string }{
@@ -281,6 +286,7 @@ func (k *heldKeychain) Set(service, account, value string) error {
 // While the keychain waits for the user, the plugins are listed, the one
 // that asked it among them.
 func TestListDoesNotWaitForTheKeychain(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"get", "set", "migrate"} {
 		t.Run(op, func(t *testing.T) {
 			kc := newHeldKeychain()
@@ -340,6 +346,7 @@ func TestListDoesNotWaitForTheKeychain(t *testing.T) {
 // A value written while an older one is being read, or moved, is the one
 // that stays, and one read of the keychain answers all who asked.
 func TestVaultUsesOfTheKeychainAreInOrder(t *testing.T) {
+	t.Parallel()
 	kc := newHeldKeychain()
 	f := secretFiles{t.TempDir(), kc}
 	if err := f.vault().set("secret:a", "old"); err != nil {
