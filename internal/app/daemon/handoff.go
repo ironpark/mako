@@ -377,7 +377,7 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 	}
 	if b := d.codexBridge(id); b != nil {
 		if b.ThreadID() == "" {
-			go d.deliverCodexOrInitialPrompt(s, b, prompt)
+			d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
 			return
 		}
 		st, err := d.deliverViaCodexBridgeStatus(d.ctx, id, prompt)
@@ -387,10 +387,10 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 			}
 			return
 		}
-		go d.deliverCodexOrInitialPrompt(s, b, prompt)
+		d.prompting.during(s, func() { d.deliverCodexOrInitialPrompt(s, b, prompt) })
 		return
 	}
-	go d.deliverInitialPrompt(s, prompt)
+	d.prompting.during(s, func() { d.deliverInitialPrompt(s, prompt) })
 }
 
 func buildHandoffSummary(
@@ -1022,6 +1022,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 
+	if moving && hasLive {
+		d.findConversation(ctx, live)
+		info = live.Info()
+	}
 	fromAgent := info.GetAgent()
 	fromProfile := info.GetProfile()
 	fromModel := d.sessionCurrentModel(info, live, hasLive, saved)
@@ -1060,6 +1064,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	var curSegTurns int
 	if !resuming {
 		allTurns, curSegTurns, _ = d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved, fromOMPLeaf, fromOMPLeafKnown)
+	}
+
+	if moving && hasLive && tasked(live) && (resuming && info.GetLastMessage() == nil || !resuming && len(allTurns) == 0) {
+		return nil, fmt.Errorf("move session: %w", errTaskUnfound)
 	}
 
 	budget := d.handoffBudgetTokens()
@@ -1283,7 +1291,23 @@ func (d *Daemon) moveTarget(project, sessionID string, live *session.Session, in
 	if why := busyForPromotion(live, info, d.childAtWork(sessionID)); why != "" {
 		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: why}
 	}
+	if live != nil && d.prompting.has(live) {
+		return "", &protocol.CodedError{Code: protocol.CodeBusy, Message: "its first prompt is yet to be typed"}
+	}
 	return filepath.Clean(project), nil
+}
+
+// errTaskUnfound refuses a move that would start the agent with nothing of
+// what it was told.
+var errTaskUnfound = errors.New("the agent's conversation is not found, so it would lose what you told it")
+
+// tasked reports whether the agent of s was told something. Of one mako
+// follows no turns of, that is whether anything was typed to it.
+func tasked(s *session.Session) bool {
+	if s.Prompted() {
+		return true
+	}
+	return agentreg.Caps(s.Agent())&protocol.CapHooks == 0 && !s.LastInput().IsZero()
 }
 
 // resumesElsewhere reports whether the agent launch starts can go on with a

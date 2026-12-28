@@ -268,6 +268,7 @@ type Session struct {
 	approvalDone     chan struct{}
 	approvalDetached bool
 	approvalNumber   uint64
+	convTurns        uint64    // the turns ended before the conversation began
 	lastMessage      time.Time // when the conversation last said something, as its log has it
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
@@ -1452,6 +1453,14 @@ func (s *Session) endWorkLocked(at time.Time) {
 	if protocol.AtWork(s.status) {
 		s.status, s.statusAt = protocol.AgentIdle, at
 	}
+}
+
+// Prompted reports whether the agent has ended a turn in its conversation, or
+// is on one: it was told something then.
+func (s *Session) Prompted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pub.turns > s.convTurns || s.pub.inTurn
 }
 
 // Turns is how many turns the agent has ended.

@@ -531,6 +531,20 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 	}
 }
 
+// findConversation has s bound to the log of its conversation now, if its agent
+// has written it, and what that says read, ahead of followConversations.
+func (d *Daemon) findConversation(ctx context.Context, s *session.Session) {
+	if s.IsHeadless() {
+		return
+	}
+	if hooked, _ := d.conversations.claim(s); hooked {
+		d.checkReported(s)
+	} else if s.TranscriptPath() == "" {
+		d.checkConversations(ctx, []*session.Session{s})
+	}
+	d.refreshActivity(s)
+}
+
 // checkConversations binds each session to the log its process has open for
 // writing, all of them from one process listing.
 func (d *Daemon) checkConversations(ctx context.Context, sessions []*session.Session) {

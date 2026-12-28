@@ -69,6 +69,7 @@ type Daemon struct {
 	live           liveHub        // the replies streaming, by session
 	mods           modLinks       // the links with the sessions' mods
 	followUps      followUps      // see followup.go
+	prompting      prompting      // the sessions whose first prompt is being typed
 	liveSocket     string         // where they are posted; "" before it listens
 	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens

@@ -1307,7 +1307,7 @@ func (d *Daemon) openDirectSSHSession(ctx context.Context, req *protocol.OpenSes
 		}
 	}
 	if prompt != "" {
-		go d.deliverInitialPrompt(s, prompt)
+		d.prompting.during(s, func() { d.deliverInitialPrompt(s, prompt) })
 	}
 	return s, nil
 }
