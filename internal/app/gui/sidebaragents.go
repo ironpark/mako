@@ -651,7 +651,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			}
 		}
 		arrange := func(moved []string) {
-			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
+			m.arrangeAgents(l.withFolded(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
 		}
 		// A team moves as one row of the group, its agents within it.
 		teams := l.teams(groupIDs)
@@ -707,7 +707,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 					last := teams[at-1]
 					to = slices.Index(others, last[len(last)-1]) + 1
 				}
-				m.arrangeAgents(slices.Insert(others, max(to, 0), id))
+				m.arrangeAgents(l.withFolded(slices.Insert(others, max(to, 0), id)))
 			})
 		}
 		rows = append(rows, w)

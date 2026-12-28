@@ -163,6 +163,31 @@ func (l agentList) foldedUnder(lead string) []string {
 // rows are the agents the list has rows of, from its top.
 func (l agentList) rows() []string { return slices.DeleteFunc(l.ids(), l.hidden) }
 
+// withFolded is rows, those the list has as the user put them, with the agents
+// folded away in their places too: after the one before each in its group, so
+// after its lead, or in a project that all are away in, after those above it.
+func (l agentList) withFolded(rows []string) []string {
+	rows = slices.Clone(rows)
+	end := 0 // of the groups so far
+	for _, g := range l.groups {
+		in := slices.DeleteFunc(slices.Clone(g.IDs), func(id string) bool { return slices.Contains(l.gone, id) })
+		at := end
+		if first := slices.IndexFunc(in, func(id string) bool { return slices.Contains(rows, id) }); first >= 0 {
+			at = slices.Index(rows, in[first])
+		}
+		for _, id := range in {
+			if i := slices.Index(rows, id); i >= 0 {
+				at = i + 1
+			} else {
+				rows = slices.Insert(rows, at, id)
+				at++
+			}
+			end = max(end, at)
+		}
+	}
+	return rows
+}
+
 // teams are the rows ids of a group by team, each lead with those under it,
 // and every other row alone.
 func (l agentList) teams(ids []string) [][]string {

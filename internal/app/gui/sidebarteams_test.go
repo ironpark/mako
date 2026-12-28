@@ -213,7 +213,10 @@ func TestATeamIsDraggedAsOne(t *testing.T) {
 		t.Run(fmt.Sprintf("folded %v", folded), func(t *testing.T) {
 			m := newShortcutsTestModel(t)
 			signal.Set(m.sessions.Sessions, teamSessions())
-			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentCompact = agentSortName, true })
+			m.setAgentView(func(p *prefs) {
+				p.AgentSort, p.AgentCompact = agentSortManual, true
+				p.AgentOrder = []string{"ant000000", "bee000000", "dog000000", "cat000000"}
+			})
 			m.foldTeam("ant000000", folded)
 			p := newShortcutsProbe(t, m)
 			check := func(when string, want ...string) {
@@ -221,6 +224,10 @@ func TestATeamIsDraggedAsOne(t *testing.T) {
 				l := signal.Untrack(func() agentList { return m.listAgents(newSidebarState(m), 0, signal.Peek(newSidebarState(m).view)) })
 				if got := namesOf(l.ids()); !slices.Equal(got, want) {
 					t.Fatalf("%s: %v, want %v", when, got, want)
+				}
+				// So once the lead is closed the others are where they were seen.
+				if got := namesOf(signal.Peek(m.Prefs).AgentOrder); !slices.Equal(got, want) {
+					t.Fatalf("%s: the order kept is %v, want %v", when, got, want)
 				}
 			}
 			dragRow(t, p, sidebarRowAt(t, p, "ant"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, 34)))
@@ -331,6 +338,61 @@ func TestATeamKeepsToItsLeadsProject(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Agents folded away keep their places in the order kept, those of other
+// projects among their own, as a lead or a new session is dropped.
+func TestAFoldedTeamKeepsItsPlaces(t *testing.T) {
+	order := []string{"ant000000", "cat000000", "bee000000", "eel000000", "dog000000", "fox000000"}
+	setup := func(t *testing.T) (*model, *ggui.Probe, func(when string, app, web []string)) {
+		m := newShortcutsTestModel(t)
+		sessions := append(teamSessions(), slotSessions("eel", "fox")...) // ant spawned bee and dog
+		sessions[5].ParentSessionId = sessions[0].Id
+		dirs := []string{"/w/app", "/w/web", "/w/web", "/w/web", "/w/app", "/w/app"}
+		for i, s := range sessions {
+			s.Project, s.Agent, s.Status = dirs[i], "claude", protocol.AgentWorking
+		}
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.Revision}})
+		signal.Set(m.sessions.Sessions, sessions)
+		m.setAgentView(func(p *prefs) {
+			p.AgentGroup, p.AgentSort, p.AgentCompact, p.AgentOrder = agentGroupFolder, agentSortManual, true, order
+		})
+		m.foldTeam("ant000000", true)
+		p := newShortcutsProbe(t, m)
+		return m, p, func(when string, app, web []string) {
+			t.Helper()
+			p.Frame()
+			got := map[string][]string{}
+			for _, id := range signal.Peek(m.Prefs).AgentOrder {
+				s, _ := sessionIn(sessions, id)
+				got[s.Project] = append(got[s.Project], namesOf([]string{id})...)
+			}
+			if !slices.Equal(got["/w/app"], app) || !slices.Equal(got["/w/web"], web) {
+				t.Errorf("%s: the order kept is %v, want %v and %v", when, got, app, web)
+			}
+			for _, s := range sessions {
+				if mv := m.moveOf(s.GetId()); mv != nil {
+					t.Errorf("%s: %s is moved to %s", when, s.GetName(), mv.dir)
+				}
+			}
+		}
+	}
+	t.Run("the lead dragged", func(t *testing.T) {
+		_, p, check := setup(t)
+		dragRow(t, p, sidebarRowAt(t, p, "ant"), sidebarRowAt(t, p, "eel").Add(ggui.Pt(0, 8)))
+		check("ant dragged under eel", []string{"eel", "ant", "fox"}, []string{"cat", "bee", "dog"})
+	})
+	t.Run("a new session dropped", func(t *testing.T) {
+		m, p, check := setup(t)
+		id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/app"})
+		m.setScope(scopeKey{})
+		p.Frame()
+		dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat").Add(ggui.Pt(0, -8)))
+		check("dropped over cat", []string{"ant", "fox", "eel"}, []string{"cat", "bee", "dog"})
+		if got := signal.Untrack(m.slotTabs); !slices.Contains(got, id) {
+			t.Errorf("the new session has no row: %v", got)
+		}
+	})
 }
 
 // A chat in no project folds the agents it started in several: their rows go,
