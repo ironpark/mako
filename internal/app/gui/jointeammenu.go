@@ -117,11 +117,14 @@ func (m *model) joinTeam(id, lead string) {
 // leaveTeam takes agent id out of its team.
 func (m *model) leaveTeam(id string) { m.setTeam(id, "", func() {}) }
 
-// placeLast puts agent id, with its own team, after the others of lead's in the
-// user's order, if the agents are sorted by it.
+// placeLast puts agent id after the others of lead's team in the user's order,
+// which the row over the lead's reply box has whatever the agents are sorted by.
+// Where the sidebar has it too, those of its own team go along.
 func (m *model) placeLast(id, lead string) {
 	p := signal.Peek(m.Prefs)
 	if p.AgentSort != agentSortManual {
+		team := signal.Untrack(func() []string { return sessionIDs(m.teamInOrder(lead)) })
+		m.arrangeTeam(append(slices.DeleteFunc(team, func(o string) bool { return o == id }), id))
 		return
 	}
 	family := indexSessions(m.sessions.peekList())

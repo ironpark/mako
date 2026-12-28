@@ -646,6 +646,32 @@ func TestTeamsFromTheMenu(t *testing.T) {
 	}
 }
 
+// The row over the lead's reply box, which is in the user's order whatever the
+// sidebar is sorted by, has one that joins last, and Undo gives the order back.
+func TestAnAgentJoinsLastInItsLeadsRow(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog")
+	under(list[2], "ant")
+	under(list[3], "ant")
+	r := newTeamRig(t, list...)
+	was := []string{"bee", "ant", "dog", "cat"}
+	r.setAgentView(func(p *prefs) { p.AgentOrder, p.AgentSort = was, agentSortRecent })
+	r.shows(t)
+	row := func() []string { return signal.Untrack(func() []string { return sessionIDs(r.teamInOrder("ant")) }) }
+	r.joinTeam("bee", "ant")
+	r.until(t, "bee put with ant", r.ledBy("bee", "ant"))
+	if got := row(); !slices.Equal(got, []string{"dog", "cat", "bee"}) {
+		t.Fatalf("the row is %v", got)
+	}
+	if by := signal.Peek(r.Prefs).AgentSort; by != agentSortRecent {
+		t.Fatalf("joining sorts the agents by %q", by)
+	}
+	r.p.Tap("Undo")
+	r.until(t, "undone", r.ledBy("bee", ""))
+	if got := signal.Peek(r.Prefs).AgentOrder; !slices.Equal(got, was) {
+		t.Fatalf("undone, the order is %v", got)
+	}
+}
+
 // Deleting a lead warns of the agents it spawned, which go with it, and not of
 // those the user put in its team, which stay.
 func TestDeletingALeadSparesThoseWhoJoined(t *testing.T) {
