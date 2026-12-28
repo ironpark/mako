@@ -1091,23 +1091,28 @@ func (m *model) migrateProjectKeys() {
 // movePins moves the pins of each section in moved, and its place in the
 // archive, to the one it maps to.
 func (m *model) movePins(moved map[string]string) {
-	follow := func(keys []scopeKey) []scopeKey {
-		if !slices.ContainsFunc(keys, func(k scopeKey) bool { _, ok := moved[k.Section]; return ok }) {
-			return keys
-		}
-		out := make([]scopeKey, 0, len(keys))
-		for _, k := range keys {
-			k.Section = cmp.Or(moved[k.Section], k.Section)
-			if !slices.Contains(out, k) {
-				out = append(out, k)
-			}
-		}
-		return out
+	follow := func(k scopeKey) scopeKey {
+		k.Section = cmp.Or(moved[k.Section], k.Section)
+		return k
 	}
 	signal.Update(m.Spaces, func(l spaceList) spaceList {
-		l.PinnedProjects, l.ArchivedProjects = follow(l.PinnedProjects), follow(l.ArchivedProjects)
+		l.PinnedProjects, l.ArchivedProjects = rekeyed(l.PinnedProjects, follow), rekeyed(l.ArchivedProjects, follow)
 		return l
 	})
+}
+
+// rekeyed are keys as now maps them, each once; keys itself if none changes.
+func rekeyed(keys []scopeKey, now func(k scopeKey) scopeKey) []scopeKey {
+	if !slices.ContainsFunc(keys, func(k scopeKey) bool { return now(k) != k }) {
+		return keys
+	}
+	out := make([]scopeKey, 0, len(keys))
+	for _, k := range keys {
+		if k = now(k); !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Daemons --------------------------------------------------------------------

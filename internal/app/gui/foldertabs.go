@@ -144,6 +144,17 @@ func (m *model) followFolders(before []project, moved map[string]string) {
 		}
 		return to
 	})
+	// A folder archived is so by its key there.
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
+		l.ArchivedProjects = rekeyed(l.ArchivedProjects, func(k scopeKey) scopeKey {
+			// As the only folder left it stays one, not its project whole.
+			if to := k.after(before, defs, moved); k.Root != "" && to != (scopeKey{Section: k.Section}) {
+				return to
+			}
+			return k
+		})
+		return l
+	})
 	if len(contexts) > 0 {
 		m.rekeyContexts(contexts)
 	}

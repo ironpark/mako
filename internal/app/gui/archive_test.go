@@ -744,3 +744,32 @@ func TestMergingAProjectOnceArchived(t *testing.T) {
 		t.Errorf("B left with its chats: archived are %q", signal.Peek(m.Spaces).ArchivedProjects)
 	}
 }
+
+// A folder archived stays so as its repository, which keys it, gets known, and
+// as it leaves its project.
+func TestAnArchivedFolderFollowsItsKey(t *testing.T) {
+	m, a, _ := twoFolders(t)
+	m.archive("a", []string{"a"}, []scopeKey{a})
+	st := newSidebarState(m)
+	sections := func() []sessionGroup {
+		return signal.Untrack(func() []sessionGroup { return m.spaceSections(st, 0) })
+	}
+	shown := func() []int { return signal.Untrack(func() []int { return m.shownRoots(sections()[0], "") }) }
+	if got := shown(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("archived, the folders %v show", got)
+	}
+	list := slices.Clone(m.sessions.peekList())
+	list[0] = &protocol.SessionInfo{Id: "a", NodeId: "local", Agent: "claude", Project: "/w/a", Remote: "github.com/me/a", State: protocol.StateRunning}
+	signal.Set(m.sessions.Sessions, list)
+	m.joinClones(list)
+	if got := rootKey(m.projectsNow()[0].Roots[0]); got == a.Root {
+		t.Fatalf("its key is still %q", got)
+	}
+	if got := shown(); !slices.Equal(got, []int{1}) {
+		t.Errorf("its repository known, the folders %v show", got)
+	}
+	m.removeRoot(sections()[0], 0)
+	if got := sections(); len(got) != 1 || got[0].Key != "p" {
+		t.Errorf("out of its project it shows: %d sections", len(got))
+	}
+}
