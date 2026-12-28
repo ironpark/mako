@@ -47,7 +47,6 @@ export default {
 };`
 
 func TestPluginRunsAfterItsPermissionsAreAllowed(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("counter", map[string]string{
 		ManifestName: manifest("counter", []string{"storage"}, `
@@ -109,7 +108,6 @@ secret = { type = "secret", label = "Secret" }
 }
 
 func TestIdlePluginSleepsAndKeepsItsState(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Idle = 200 * time.Millisecond
 	r := newRig(t, lim, nil)
@@ -136,7 +134,6 @@ label = { type = "string", label = "Label" }
 }
 
 func TestMorePermissionsAskAgain(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("p", map[string]string{ManifestName: manifest("p", nil, ""), "main.js": `export default { activate(m) {
 		m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("v1") }) } }`})
@@ -164,7 +161,6 @@ func TestMorePermissionsAskAgain(t *testing.T) {
 }
 
 func TestHotReloadKeepsTheLastGoodVersion(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	v := func(text string) string {
 		return `export default { activate(m) { m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("` + text + `") }) } }`
@@ -199,7 +195,6 @@ func TestHotReloadKeepsTheLastGoodVersion(t *testing.T) {
 }
 
 func TestRemovedPluginLeaves(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("p", map[string]string{ManifestName: manifest("p", nil, ""), "main.js": `export default { activate(m) {
 		m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("x") }) } }`})
@@ -223,7 +218,6 @@ func TestRemovedPluginLeaves(t *testing.T) {
 }
 
 func TestOpenURLOnlyForTheUser(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("p", map[string]string{ManifestName: manifest("p", nil, ""), "main.js": `let mako; export default { activate(m) { mako = m;
 		m.blocks.register("ui", { state: { err: "" },
@@ -245,7 +239,6 @@ func TestOpenURLOnlyForTheUser(t *testing.T) {
 // runs does not start, nor leave the last running in its place: it asks,
 // for what is new alone, and runs once allowed.
 func TestMorePermissionsAskAgainWhileShown(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	v := func(text string) string {
 		return `export default { activate(m) { m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("` + text + `") }) } }`
@@ -268,7 +261,6 @@ func TestMorePermissionsAskAgainWhileShown(t *testing.T) {
 
 // A chart is built as the vocabulary's other nodes are, and drawn.
 func TestAPluginDrawsAChart(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("charts", map[string]string{ManifestName: manifest("charts", nil, ""),
 		"main.js": block(``, `ui.column([ui.chart("bar", [{ name: "passed", tone: "success", values: [3, 5] }], { key: "c", labels: ["mon", 2], caption: "Runs" })])`)})
@@ -281,7 +273,6 @@ func TestAPluginDrawsAChart(t *testing.T) {
 }
 
 func TestPreludeRichUIv2AndI18n(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	src := `
 export default {
@@ -381,7 +372,6 @@ export default {
 }
 
 func TestFullQueuePluginDenyAndDisableTeardown(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name  string
 		perms []string
@@ -450,7 +440,6 @@ func TestFullQueuePluginDenyAndDisableTeardown(t *testing.T) {
 }
 
 func TestCorruptGrantsJSONIsNotOverwritten(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		raw  string
@@ -492,7 +481,6 @@ func TestCorruptGrantsJSONIsNotOverwritten(t *testing.T) {
 }
 
 func TestPluginDisableThenEnableSaturatedAndCommandStarted(t *testing.T) {
-	t.Parallel()
 	t.Run("watched saturated queue 31/32", func(t *testing.T) {
 		r := newRig(t, testLimits, nil)
 		r.write("tog", map[string]string{
@@ -612,7 +600,6 @@ title = "Ping"
 }
 
 func TestPluginDenyVsGrantInterleaving(t *testing.T) {
-	t.Parallel()
 	t.Run("deny then grant with saturated queue", func(t *testing.T) {
 		r := newRig(t, testLimits, nil)
 		r.write("dg", map[string]string{

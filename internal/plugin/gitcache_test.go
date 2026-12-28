@@ -11,7 +11,6 @@ import (
 // settled before the read and quiet since, no job ended since, and the
 // read is recent.
 func TestGitCacheFreshness(t *testing.T) {
-	t.Parallel()
 	repo := gitCacheRepo{node: "local", path: "/r"}
 	key := gitStatusKey{repo: repo}
 	resp := &hostapi.GitServiceStatusResponse{Branch: "main"}
@@ -65,7 +64,6 @@ func TestGitCacheFreshness(t *testing.T) {
 // A history read that knows the fingerprint kept is answered unchanged;
 // one that knows another, or none, is not.
 func TestGitCacheUnchangedHistory(t *testing.T) {
-	t.Parallel()
 	repo := gitCacheRepo{node: "local", path: "/r"}
 	settled := time.Now().Add(-time.Minute)
 	var c gitCache
@@ -90,7 +88,6 @@ func TestGitCacheUnchangedHistory(t *testing.T) {
 // Scoped reads are keyed by (repo, diffScope, base, checkpoint, sessionID) and
 // invalidated on watch change or job completion.
 func TestGitCacheScopedChangesIsolationAndInvalidation(t *testing.T) {
-	t.Parallel()
 	repo := gitCacheRepo{node: "local", path: "/r"}
 	settled := time.Now().Add(-time.Minute)
 	var c gitCache

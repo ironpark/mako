@@ -11,7 +11,6 @@ import (
 )
 
 func TestDatafsCRUDAndScopeIsolation(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("vault", map[string]string{
 		ManifestName: `id = "vault"
@@ -93,7 +92,6 @@ scope = "project"
 }
 
 func TestDatafsSandboxQuotaAndSymlinkRejection(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	store := newDatafsStore(filepath.Join(base, "files"), 128) // tiny 128-byte quota
 
@@ -162,7 +160,6 @@ func TestDatafsSandboxQuotaAndSymlinkRejection(t *testing.T) {
 }
 
 func TestDatafsBinaryWriteRoundTripAndTypeErrors(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("binfs", map[string]string{
 		ManifestName: manifest("binfs", []string{"fs:data"}, ""),
@@ -255,7 +252,6 @@ func TestDatafsBinaryWriteRoundTripAndTypeErrors(t *testing.T) {
 }
 
 func TestDatafsIncrementalQuotaAccuracy(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	store := newDatafsStore(filepath.Join(base, "files"), 1<<20)
 

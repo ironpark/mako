@@ -37,7 +37,6 @@ func (r *rig) queued(p *plugin, n int) {
 // What the user or an agent was told failed does not happen later, when they
 // may have asked for it again.
 func TestCallsGivenUpWhileQueuedDoNotRun(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("count", map[string]string{
 		ManifestName: manifest("count", nil, "[[contributes.tool]]\nid = \"bump\"\ndescription = \"counts\"\n"),
@@ -84,7 +83,6 @@ func TestCallsGivenUpWhileQueuedDoNotRun(t *testing.T) {
 }
 
 func TestFolderChangeIsReadHoweverFullTheQueue(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("sat", map[string]string{ManifestName: manifest("sat", nil, ""), "main.js": block(``, `ui.text("v1")`)})
 	w := r.watch("plugin:sat/ui")

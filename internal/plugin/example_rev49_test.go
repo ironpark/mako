@@ -116,7 +116,6 @@ func (w *viewWatcher) until(desc string, ok func(*protocol.UiNode) bool) *protoc
 // left sidebar page, search + empty state, preview & kept custom workspace tabs,
 // unified/split diff + line comments, all new & enhanced Rev 49 components, and KO i18n.
 func TestUIWorkbenchExamplePlugin(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Events = 100
 	r := newRig(t, lim, nil)
@@ -488,7 +487,6 @@ func TestUIWorkbenchExamplePlugin(t *testing.T) {
 // new comment after reloading persisted comments advances commentSeq past
 // existing IDs (no duplicate key collision on "c1").
 func TestUIWorkbenchStorageAndReloadResilience(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	storeDir := filepath.Join(base, "plugin-data", "ui-workbench")
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
@@ -620,7 +618,6 @@ func TestUIWorkbenchStorageAndReloadResilience(t *testing.T) {
 // examples/plugins/wasm-inspector, runs prime+SHA-256 compute inside wasmtime-pure-go,
 // persists results via storage host_call, and opens a multi-instance custom tab.
 func TestWasmInspectorExamplePlugin(t *testing.T) {
-	t.Parallel()
 	if err := wasmtime.LoadError(); err != nil {
 		t.Skipf("wasmtime unavailable: %v", err)
 	}
@@ -757,7 +754,6 @@ func TestWasmInspectorExamplePlugin(t *testing.T) {
 // minimap, branch/profile/approval badges, drag-drop position persistence,
 // double-tap and context menu session open intents, inspector, and KO i18n.
 func TestAgentMapExamplePlugin(t *testing.T) {
-	t.Parallel()
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-mako-1", Name: "Plugin Architect", Agent: "agy", Project: "/work/oss/mako", State: protocol.StateRunning, Status: protocol.AgentWorking, NodeId: "mac-studio", Branch: "feat/graph-v2", Profile: "architect"},
 		{Id: "s-mako-2", Title: "◐ Claude Code", Agent: "claude", Project: "/work/oss/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, NodeId: "mac-studio", ParentSessionId: "s-mako-1", Approval: &protocol.Approval{Id: "ap-1", Tool: "Bash"}},
@@ -952,7 +948,6 @@ func loadAgentMapFiles(t *testing.T) map[string]string {
 // sessions and fallback), and spawns a subagent with ParentSessionID via the
 // ctx-subagent -> dlg-input -> dlg-submit flow.
 func TestAgentMapSubagentContextMenu(t *testing.T) {
-	t.Parallel()
 	agents := &fakeAgents{}
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-parent", Name: "Parent Agent", Agent: "claude", Project: "/work/oss/mako/sub", State: protocol.StateRunning, Status: protocol.AgentIdle, NodeId: "mac-studio"},
@@ -1066,7 +1061,6 @@ func TestAgentMapSubagentContextMenu(t *testing.T) {
 // machine, project, and session names (>= 30 Korean characters) stay within
 // uiblock UTF-8 byte limits and control-char-only names fall back cleanly.
 func TestAgentMapUTF8TruncationAndControlFallback(t *testing.T) {
-	t.Parallel()
 	longMachine := strings.Repeat("가", 30) + strings.Repeat("🚀", 5)
 	longProject := "/work/" + strings.Repeat("🚀", 8) + strings.Repeat("프", 30)
 	longSession := strings.Repeat("한", 35)
@@ -1232,7 +1226,6 @@ func assertNoSpoofingInTree(t *testing.T, n *protocol.UiNode) {
 // across map, inspector, projects, and table views, and that control-only Os/Link
 // fields do not emit empty badges.
 func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
-	t.Parallel()
 	nodes := []*protocol.Node{
 		{Id: "node-zwj-1", Name: "🧑‍💻 Studio-\u061c\u200b\u200c\u200d\u200e\u200f\ufeffHost", Os: "\x00\u202e", Arch: "arm64", Source: "self", Link: "\u200b\x1f", Trusted: true},
 		{Id: "node-zwj-2", Name: "👨‍👩‍👧‍👦 Family-Node", Os: "linux", Arch: "amd64", Link: "up", Trusted: true},
@@ -1355,7 +1348,6 @@ func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
 // Approval.Tool, Agent, and NodeId render cleanly across map, insp-overview,
 // insp-session, insp-project, insp-machine, board, and table views.
 func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
-	t.Parallel()
 	nodes := []*protocol.Node{
 		{Id: "node-clean", Name: "Clean\x00\u202eStudio", Os: "darwin\x07", Arch: "arm64\u2066", Source: "self", Link: "up\u200f", Trusted: true},
 	}

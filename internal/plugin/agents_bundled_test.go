@@ -33,7 +33,6 @@ func bundledStarter(t *testing.T, shown string, agents *fakeAgents) (*plugin, *h
 // agent as any plugin does, once the user allows it, and in a folder it
 // shows only when the folder is really within, through its links.
 func TestBundledPluginAsksBeforeItStartsAnAgent(t *testing.T) {
-	t.Parallel()
 	shown := t.TempDir()
 	sub := filepath.Join(shown, "worktree")
 	if err := os.Mkdir(sub, 0o755); err != nil {

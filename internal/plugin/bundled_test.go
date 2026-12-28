@@ -53,7 +53,6 @@ func (r *rig) watchScopedView(block, scope, locale string, view View) *watcher {
 }
 
 func TestBundledPluginLifecycleTrustAndHiddenBlocks(t *testing.T) {
-	t.Parallel()
 	bundled := fstest.MapFS{
 		"mako-demo/plugin.toml": &fstest.MapFile{Data: []byte(`
 id = "mako-demo"
@@ -161,7 +160,6 @@ export default {
 }
 
 func TestBundledDevOverrideHotReloads(t *testing.T) {
-	t.Parallel()
 	bundled := fstest.MapFS{
 		"mako-hot/plugin.toml": &fstest.MapFile{Data: []byte(`
 id = "mako-hot"
@@ -223,7 +221,6 @@ title = "Hot"
 }
 
 func TestWatchScopedViewStandaloneAggregation(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("solo", map[string]string{
 		"plugin.toml": manifest("solo", nil, `
@@ -267,7 +264,6 @@ chrome = "toolbar"
 }
 
 func TestBundledWorksWithMinimalConfig(t *testing.T) {
-	t.Parallel()
 	bundled := fstest.MapFS{
 		"mako-min/plugin.toml": &fstest.MapFile{Data: []byte(`
 id = "mako-min"

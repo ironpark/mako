@@ -13,7 +13,6 @@ import (
 // parentSessionId, parentNodeId, branch, profile, approvalTool, startedAt,
 // and lastActivityAt (including zero-timestamp handling without NaN).
 func TestHostSessionEnrichmentM2(t *testing.T) {
-	t.Parallel()
 	started := timestamppb.New(time.UnixMilli(1700000001000))
 	statusAt := timestamppb.New(time.UnixMilli(1700000004000))
 	lastOutput := timestamppb.New(time.UnixMilli(1700000008000))
@@ -99,7 +98,6 @@ export default {
 // mesh.listNodes(), mesh.listSessions(), permission check, remote openSession
 // fallback to MeshSessions, and StartAgentRequest.parentSessionId propagation.
 func TestHostMeshServiceAndOpenSessionM2(t *testing.T) {
-	t.Parallel()
 	agents := &fakeAgents{}
 	nodes := []*protocol.Node{
 		{
@@ -220,7 +218,6 @@ export default {
 
 // TestHostStartAgentRejectsSpoofedParentSessionID verifies invalid parentSessionId values are refused.
 func TestHostStartAgentRejectsSpoofedParentSessionID(t *testing.T) {
-	t.Parallel()
 	agents := &fakeAgents{}
 	r := agentsRig(t, agents)
 	r.write("m2-bad-parent", map[string]string{

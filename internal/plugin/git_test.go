@@ -186,7 +186,6 @@ func (f *fakeForgeHost) FailedLogs(ctx context.Context, t GitTarget, runID int64
 }
 
 func TestGitReadForgeAndAsyncRun(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	var ranWorktree atomic.Bool
 	var ranOp atomic.Value
@@ -434,7 +433,6 @@ scope = "folder"
 }
 
 func TestWindowIntentsGestureAndValidation(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	r := startRig(t, Config{Limits: testLimits, Git: fg})
 	r.write("intents", map[string]string{
@@ -534,7 +532,6 @@ scope = "folder"
 }
 
 func TestOpenDiffRejectsArbitraryAncestorRepo(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	r := startRig(t, Config{Limits: testLimits, Git: fg})
 	r.write("escape", map[string]string{
@@ -634,7 +631,6 @@ scope = "folder"
 }
 
 func TestGitUnavailableAndLimits(t *testing.T) {
-	t.Parallel()
 	// Unavailable when Config.Git / Config.Forge are nil.
 	m := New(Config{DataDir: t.TempDir()})
 	p := newPlugin(m, "test-limits")
@@ -749,7 +745,6 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 // to a worktree with nothing left in it, while Force still reaches the ops
 // a plugin may force, such as deleting a branch.
 func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	ran := make(chan *protocol.GitRun, 2)
 	fg.runFn = func(_ context.Context, _ GitTarget, r *protocol.GitRun, _ bool) (string, error) {
@@ -789,7 +784,6 @@ func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
 // BranchStatus to FailedLogs, and FailedLogs keeps the end of a long log,
 // where the failure is.
 func TestForgeRunIDsPast32Bits(t *testing.T) {
-	t.Parallel()
 	const runID = int64(46100334498)
 	var gotID int64
 	failure := "--- FAIL: TestThing (0.01s)\n    thing_test.go:12: want 2, got 3"
@@ -838,7 +832,6 @@ func TestForgeRunIDsPast32Bits(t *testing.T) {
 }
 
 func TestCutTail(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		n    int
@@ -867,7 +860,6 @@ func TestCutTail(t *testing.T) {
 // the repository, bots, and the viewer through, and answers with the latest
 // comments when there are more than it holds.
 func TestForgePullRequestDetailComments(t *testing.T) {
-	t.Parallel()
 	var comments []ForgeComment
 	for i := range maxForgeComments + 20 {
 		comments = append(comments, ForgeComment{Author: "alice", Body: fmt.Sprintf("comment %d", i), Association: "MEMBER"})
@@ -922,7 +914,6 @@ func TestForgePullRequestDetailComments(t *testing.T) {
 // BranchStatus lists every pull request of the branch, the one its pr_
 // fields describe first; a host that lists none still names that one.
 func TestForgeBranchStatusListsEveryPullRequest(t *testing.T) {
-	t.Parallel()
 	var branch *ForgeBranch
 	ff := &fakeForgeHost{fn: func(context.Context, GitTarget, string) (*ForgeBranch, error) { return branch, nil }}
 	fg := newFakeGitHost()
@@ -962,7 +953,6 @@ func TestForgeBranchStatusListsEveryPullRequest(t *testing.T) {
 }
 
 func TestGitDraftTextRequiresLocalGesture(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	remoteTarget := GitTarget{Node: "peer-1", Path: "/srv/remote-repo"}
 	fg.allowed[remoteTarget] = true
@@ -1092,7 +1082,6 @@ scope = "folder"
 }
 
 func TestGitHostStatusWorktreesAndNewRunOps(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	target := GitTarget{Path: "/repo"}
 	fg.allowed[target] = true
@@ -1187,7 +1176,6 @@ func TestGitHostStatusWorktreesAndNewRunOps(t *testing.T) {
 }
 
 func TestGitReadsClampToWallBudgetEvenWhenHostIgnoresCancel(t *testing.T) {
-	t.Parallel()
 	release := make(chan struct{})
 	defer close(release)
 
@@ -1290,7 +1278,6 @@ func (f *fakeSnapshotGitHost) LogWithBase(ctx context.Context, t GitTarget, max 
 }
 
 func TestGitSnapshotFastPathCacheAndPartialErrors(t *testing.T) {
-	t.Parallel()
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true
 	sg := &fakeSnapshotGitHost{fakeGitHost: fg}
@@ -1394,7 +1381,6 @@ func TestGitSnapshotFastPathCacheAndPartialErrors(t *testing.T) {
 }
 
 func TestGitSnapshotFallbackAndWallBudgetClamp(t *testing.T) {
-	t.Parallel()
 	// Plain GitHost (without GitSnapshotHost): runs Status + Log in parallel and isolates partial errors.
 	fg := newFakeGitHost()
 	fg.allowed[GitTarget{Path: "/repo"}] = true

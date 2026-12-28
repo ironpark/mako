@@ -35,7 +35,6 @@ func agentMapSelect(t *testing.T, r *rig, tree *protocol.UiNode, node string) {
 // need them the moment it does, and what each agent was doing when is kept,
 // so the timeline shows it later.
 func TestAgentMapTriageFollowsStatusEvents(t *testing.T) {
-	t.Parallel()
 	started := timestamppb.New(time.Now().Add(-10 * time.Minute))
 	worker := func(status string, approval *protocol.Approval) *protocol.SessionInfo {
 		return &protocol.SessionInfo{Id: "s-work", Name: "Refactor", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Status: status, NodeId: "n", StartedAt: started, Approval: approval}
@@ -119,7 +118,6 @@ func TestAgentMapTriageFollowsStatusEvents(t *testing.T) {
 // mounting (the exact scheduling order possible on a 2-core CI runner), the map
 // block adopts the shared message log on load and renders the message edge.
 func TestAgentMapLateMountedBlockAdoptsSharedMessages(t *testing.T) {
-	t.Parallel()
 	started := timestamppb.New(time.Now().Add(-5 * time.Minute))
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-a", Name: "Alpha", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Status: protocol.AgentWorking, NodeId: "n", StartedAt: started},
@@ -155,7 +153,6 @@ func TestAgentMapLateMountedBlockAdoptsSharedMessages(t *testing.T) {
 // instead: such a session takes a plugin's message only where the user
 // allowed it.
 func TestAgentMapQuickMessage(t *testing.T) {
-	t.Parallel()
 	agents := &inspectableFakeAgents{yolo: map[string]bool{"s-yolo": true}}
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-safe", Name: "Careful", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Status: protocol.AgentIdle, NodeId: "n"},
@@ -290,7 +287,6 @@ func FuzzAgentMapRendersWhateverItIsGiven(f *testing.F) {
 // inspector is what the map marks, though each block has a state of its
 // own. With nothing picked the inspector is the queue, whole.
 func TestAgentInspectorFollowsTheMap(t *testing.T) {
-	t.Parallel()
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-wait", Name: "Migration", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Status: protocol.AgentWaiting, NodeId: "n", Approval: &protocol.Approval{Id: "ap", Tool: "Bash"}},
 	}

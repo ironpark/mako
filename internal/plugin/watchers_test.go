@@ -38,7 +38,6 @@ func pendingControls(p *plugin) int {
 }
 
 func TestWatcherSharedGit(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := newFakeGitHost()
 		m := New(Config{DataDir: t.TempDir(), Git: g})
@@ -112,7 +111,6 @@ func TestWatcherSharedGit(t *testing.T) {
 }
 
 func TestWatcherSharedAdmission(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := newFakeGitHost()
 		m := New(Config{DataDir: t.TempDir(), Git: g})
@@ -148,7 +146,6 @@ func TestWatcherSharedAdmission(t *testing.T) {
 }
 
 func TestWatcherUnmountGrace(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := newFakeGitHost()
 		m := New(Config{DataDir: t.TempDir(), Git: g})
@@ -183,7 +180,6 @@ func TestWatcherUnmountGrace(t *testing.T) {
 }
 
 func TestWatcherReleaseOrder(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := newFakeGitHost()
 		m := New(Config{DataDir: t.TempDir(), Git: g})
@@ -260,7 +256,6 @@ func (g *retryingGitWatch) Watch(ctx context.Context, _ GitTarget, changed func(
 }
 
 func TestWatcherRetriesAndResyncs(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := &retryingGitWatch{fakeGitHost: newFakeGitHost()}
 		m := New(Config{DataDir: t.TempDir(), Git: g})
@@ -331,7 +326,6 @@ func (g *delayedWatchPolicy) Allowed(GitTarget) bool {
 }
 
 func TestWatcherAdmissionDuringTeardown(t *testing.T) {
-	t.Parallel()
 	for _, teardown := range []string{"unmount", "remount", "close", "disown"} {
 		t.Run(teardown, func(t *testing.T) {
 			g := &delayedWatchPolicy{newFakeGitHost(), make(chan struct{}), make(chan struct{})}
@@ -373,7 +367,6 @@ type workTreeGitWatch struct{ *fakeGitHost }
 func (workTreeGitWatch) WatchesWorkTree() bool { return true }
 
 func TestLateWatcherCannotReusePreSubscriptionRead(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := New(Config{DataDir: t.TempDir(), Git: workTreeGitWatch{newFakeGitHost()}})
 		defer m.shutdown()
@@ -399,7 +392,6 @@ func TestLateWatcherCannotReusePreSubscriptionRead(t *testing.T) {
 }
 
 func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
-	t.Parallel()
 	g := &delayedWatchPolicy{newFakeGitHost(), make(chan struct{}), make(chan struct{})}
 	m := New(Config{DataDir: t.TempDir(), Git: g})
 	defer m.shutdown()
@@ -433,7 +425,6 @@ func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
 }
 
 func TestWatcherMissingCallback(t *testing.T) {
-	t.Parallel()
 	p := &plugin{}
 	sub := &watcherSubscription{plugin: p, pending: true}
 	w := &physicalWatcher{owners: map[watcherHandleID]*watcherSubscription{{}: sub}}
@@ -455,7 +446,6 @@ func watchTarget(ctx context.Context, p *plugin, target *hostapi.GitTarget) (*wa
 }
 
 func TestBlockRoutesExpireWithMount(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := mailboxPlugin(t)
 		key, _, _ := p.subscribe("panel", "", "", View{})

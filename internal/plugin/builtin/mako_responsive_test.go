@@ -29,7 +29,6 @@ func (g *countingGit) Status(ctx context.Context, t plugin.GitTarget, base strin
 // Picking another of the panel's tabs, or a commit, shows it without the
 // work tree read again: the watch reads it again when it changes.
 func TestMakoGitTabsDoNotReadTheWorkTreeAgain(t *testing.T) {
-	t.Parallel()
 	repo, _ := initTestRepo(t)
 	base := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "plugins"), 0o755); err != nil {

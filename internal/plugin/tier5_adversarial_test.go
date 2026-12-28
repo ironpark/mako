@@ -13,7 +13,6 @@ import (
 )
 
 func TestTier5WatchScopedViewParamsLoadedNoRace(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, Limits{}, nil)
 	r.write("probe-race", map[string]string{
 		ManifestName: manifest("probe-race", nil, ""),
@@ -48,7 +47,6 @@ func TestTier5WatchScopedViewParamsLoadedNoRace(t *testing.T) {
 }
 
 func TestTier5StartAgentUnknownParentSessionRejected(t *testing.T) {
-	t.Parallel()
 	agents := &fakeAgents{}
 	sessions := []*protocol.SessionInfo{
 		{Id: "s-real", Name: "Real", Agent: "claude", Project: "/proj", State: protocol.StateRunning},
@@ -102,7 +100,6 @@ func TestTier5StartAgentUnknownParentSessionRejected(t *testing.T) {
 }
 
 func TestTier5UIWorkbenchStorageQuotaErrorResilient(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Storage = 256
 	r := newRig(t, lim, nil)
@@ -213,7 +210,6 @@ func TestTier5UIWorkbenchStorageQuotaErrorResilient(t *testing.T) {
 }
 
 func TestTier5UIWorkbenchCorruptStorageResilient(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	files := map[string]string{}
 	for _, name := range []string{ManifestName, "main.ts"} {

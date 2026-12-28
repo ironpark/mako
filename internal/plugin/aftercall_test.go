@@ -63,7 +63,6 @@ func TestEventShowsBeforeItsLoad(t *testing.T) {
 // runs the next load without any external event; once load() clears refresh
 // back to 0, subsequent ticks stop reloading.
 func TestHostUpdatesRefreshScheduleAfterLoad(t *testing.T) {
-	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits})
 	r.write("p", map[string]string{
 		ManifestName: manifest("p", nil, ""),
@@ -141,7 +140,6 @@ func TestHostUpdatesRefreshScheduleAfterLoad(t *testing.T) {
 // A block goes on loading at its refresh interval through an outage longer than
 // Limits.Failures loads, which neither ends its refreshes nor its plugin.
 func TestRefreshGoesOnAfterFailedLoads(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("p", map[string]string{
 		ManifestName: manifest("p", nil, ""),
@@ -186,7 +184,6 @@ export default {
 }
 
 func TestFirstRenderCanRequestReload(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("initial", map[string]string{ManifestName: manifest("initial", nil, ""), "main.js": `export default {
 	  activate(m) {
@@ -204,7 +201,6 @@ func TestFirstRenderCanRequestReload(t *testing.T) {
 }
 
 func TestRenderRejectsHostCalls(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("draw", map[string]string{ManifestName: manifest("draw", nil, ""), "main.js": `export default {
 	  activate(m) {
@@ -221,7 +217,6 @@ func TestRenderRejectsHostCalls(t *testing.T) {
 }
 
 func TestClosedMountDefersExplicitReload(t *testing.T) {
-	t.Parallel()
 	p := mailboxPlugin(t)
 	key, _, _ := p.subscribe("panel", "project:x", "", View{})
 	in := p.inst[key]
@@ -243,7 +238,6 @@ func (gitSubscriptionRuntime) invoke(context.Context, string, ...any) (string, e
 }
 
 func TestUnmountDuringInitialLoad(t *testing.T) {
-	t.Parallel()
 	g := &delayedWatchPolicy{newFakeGitHost(), make(chan struct{}), make(chan struct{})}
 	p := mailboxPlugin(t)
 	p.m.cfg.Git = g

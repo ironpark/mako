@@ -57,7 +57,6 @@ func (r *rig) watchScoped(block, scope string) *watcher {
 }
 
 func TestParseScopeKeyValidation(t *testing.T) {
-	t.Parallel()
 	good := []struct {
 		raw, kind, id string
 	}{
@@ -108,7 +107,6 @@ func TestParseScopeKeyValidation(t *testing.T) {
 }
 
 func TestScopedStorageIsolationAndQuota(t *testing.T) {
-	t.Parallel()
 	store := newKVStore(filepath.Join(t.TempDir(), "storage.json"), 1024)
 
 	if _, err := store.setScoped("", "k", "global-val"); err != nil {
@@ -187,7 +185,6 @@ func TestScopedStorageIsolationAndQuota(t *testing.T) {
 }
 
 func TestScopedSettingsAndSecrets(t *testing.T) {
-	t.Parallel()
 	kc := &keychain.Fake{}
 	r := keychainRig(t, kc)
 	r.write("scoped-set", map[string]string{
@@ -296,7 +293,6 @@ token = { type = "secret", label = "Token", scope = "project" }
 }
 
 func TestScopedBlocksRuntimeIsolationToolsAndSleepRestore(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Idle = 250 * time.Millisecond
 	r := startRig(t, Config{
@@ -489,7 +485,6 @@ export default {
 }
 
 func TestScopedBlockLRUEvictionCap(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("lru", map[string]string{
 		ManifestName: `id = "lru"
@@ -591,7 +586,6 @@ scope = "project"
 }
 
 func TestScopedBlockPropsSchema(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("props", map[string]string{
 		ManifestName: `id = "props"
@@ -672,7 +666,6 @@ scope = "project"
 }
 
 func TestKVStoreDelRollbackAndCorruptJSON(t *testing.T) {
-	t.Parallel()
 	t.Run("delScoped rolls back on save failure", func(t *testing.T) {
 		dir := t.TempDir()
 		storePath := filepath.Join(dir, "storage.json")
@@ -737,7 +730,6 @@ func TestKVStoreDelRollbackAndCorruptJSON(t *testing.T) {
 }
 
 func TestApplySyncedSettingsReloadsFolderScopedInstance(t *testing.T) {
-	t.Parallel()
 	folderAlpha := protocol.FolderScope("local", "/tmp/alpha")
 	folderBeta := protocol.FolderScope("local", "/tmp/beta")
 

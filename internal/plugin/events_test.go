@@ -66,7 +66,6 @@ const pager = `
 	s.msg = "read " + all.join(",") + " cursors " + cursors.join("|") + " truncated " + trunc;`
 
 func TestPluginReadsATranscriptPageByPage(t *testing.T) {
-	t.Parallel()
 	logs := &fakeLogs{latest: 1000, windows: map[int64]*protocol.Chat{
 		1000: {Supported: true, Start: 500, Messages: messages(10, 45, func(i int) string { return fmt.Sprint(i) })},
 		500:  {Supported: true, Start: 0, Messages: messages(0, 10, func(i int) string { return fmt.Sprint(i) })},
@@ -90,7 +89,6 @@ func TestPluginReadsATranscriptPageByPage(t *testing.T) {
 }
 
 func TestATranscriptPageIsBounded(t *testing.T) {
-	t.Parallel()
 	big := strings.Repeat("é", 6000) // 12 000 bytes, cut at 8 KiB on a rune
 	logs := &fakeLogs{latest: 9, windows: map[int64]*protocol.Chat{
 		9: {Supported: true, Messages: messages(0, 60, func(int) string { return big })},
@@ -108,7 +106,6 @@ func TestATranscriptPageIsBounded(t *testing.T) {
 }
 
 func TestTranscriptReadsOutOfBoundsAreRefused(t *testing.T) {
-	t.Parallel()
 	logs := &fakeLogs{latest: 9, windows: map[int64]*protocol.Chat{9: {Supported: true, Messages: messages(0, 3, func(i int) string { return fmt.Sprint(i) })}}}
 	r := startRig(t, Config{Limits: testLimits, Sessions: func() []*protocol.SessionInfo { return oneSession }, Transcript: logs.read})
 	cases := map[string]struct{ load, want string }{
@@ -212,7 +209,6 @@ func sess(id, state, status string) *protocol.SessionInfo {
 }
 
 func TestEventsReachThePluginsSubscribed(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Idle = 100 * time.Millisecond
 	sessions := &sessionList{}
@@ -263,7 +259,6 @@ func TestEventsReachThePluginsSubscribed(t *testing.T) {
 }
 
 func TestEventsAreBoundedAndGated(t *testing.T) {
-	t.Parallel()
 	sessions := &sessionList{}
 	r := startRig(t, Config{Limits: testLimits, Sessions: sessions.get})
 	r.write("flood", listener("flood", `["session.status"]`))
@@ -343,7 +338,6 @@ func TestHasGrantZeroAllocAndEquivalence(t *testing.T) {
 }
 
 func TestSubscriptionChoiceSurvivesRestartAndPrunes(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	raw := manifest("choice", []string{"sessions:read"}, `
 [[contributes.events]]
@@ -392,7 +386,6 @@ filter.sessions=["one","two"]
 }
 
 func TestGestureContextCannotBorrowNextInvocation(t *testing.T) {
-	t.Parallel()
 	r := startRig(t, Config{Limits: testLimits,
 		Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "p", Roots: []string{"/repo"}}} },
 		Asks:     &fakeAsks{choices: []AgentChoice{{Agent: "a", Askable: true}}},
@@ -436,7 +429,6 @@ func TestGestureContextCannotBorrowNextInvocation(t *testing.T) {
 }
 
 func TestBlockEventsReconcileAfterEveryRender(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("routes", map[string]string{ManifestName: manifest("routes", nil, ""), "main.js": `export default {
 	 activate(m) {
@@ -465,7 +457,6 @@ func TestBlockEventsReconcileAfterEveryRender(t *testing.T) {
 }
 
 func TestLegacyManifestDiagnosticPrecedesGuestLoading(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("legacy", map[string]string{ManifestName: "api = 1\nobsolete_setting = true", "main.js": "throw new Error('evaluated guest')"})
 	info := r.info("legacy", func(p *protocol.PluginInfo) bool { return strings.Contains(p.Error, "legacy plugin API") })
@@ -476,7 +467,6 @@ func TestLegacyManifestDiagnosticPrecedesGuestLoading(t *testing.T) {
 }
 
 func TestProjectBlockReceivesSessionEvents(t *testing.T) {
-	t.Parallel()
 	r := startRig(t, Config{
 		Limits: testLimits,
 		Sessions: func() []*protocol.SessionInfo {
@@ -514,7 +504,6 @@ func TestProjectBlockReceivesSessionEvents(t *testing.T) {
 }
 
 func TestGuestEffectsLimits(t *testing.T) {
-	t.Parallel()
 	p := mailboxPlugin(t)
 	key, _, _ := p.subscribe("panel", "", "", View{})
 	for _, tc := range []struct {
@@ -542,7 +531,6 @@ func TestGuestEffectsLimits(t *testing.T) {
 }
 
 func TestSubscriptionLimitsAndGlobs(t *testing.T) {
-	t.Parallel()
 	var events strings.Builder
 	for i := range 33 {
 		fmt.Fprintf(&events, "\n[[contributes.events]]\nid=\"e%d\"\ntopics=[\"settings.changed\"]\n", i)
@@ -561,7 +549,6 @@ func TestSubscriptionLimitsAndGlobs(t *testing.T) {
 }
 
 func TestSessionBlockScopeMatching(t *testing.T) {
-	t.Parallel()
 	p := mailboxPlugin(t)
 	p.m.cfg.NodeID = "here"
 	p.m.cfg.Projects = func() []ProjectRoots { return []ProjectRoots{{ID: "project-id", Roots: []string{"/checkout"}}} }
@@ -589,7 +576,6 @@ func TestSessionBlockScopeMatching(t *testing.T) {
 }
 
 func TestMetaPromptEventsEndToEnd(t *testing.T) {
-	t.Parallel()
 	r := startRig(t, Config{
 		Limits: testLimits,
 		NodeID: "local-node",

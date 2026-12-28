@@ -33,7 +33,6 @@ func mustExec(t *testing.T, s *dbStore, scope string, stmts ...string) {
 }
 
 func TestDBSQLSandboxGuardrails(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	store := newTestDBStore(t, defaultDBQuota)
 	if err := store.syncEnable(ctx, "", "items"); err != nil {
@@ -181,7 +180,6 @@ func TestDBSQLSandboxGuardrails(t *testing.T) {
 // A statement over its time is interrupted, for which database/sql opens
 // the database anew: what bounds the plugin holds on that connection too.
 func TestDBBoundsOutliveAnInterruptedStatement(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	store := newTestDBStore(t, defaultDBQuota)
 	mustExec(t, store, "", "CREATE TABLE t (v)")
@@ -231,7 +229,6 @@ func fillDB(t *testing.T, s *dbStore, scope, insert string) {
 // and synced tables, and has the space again, in that database and in its
 // others, and never holds more than the quota.
 func TestDBQuotaIsRecoveredByDeleting(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	const quota = 512 << 10
 	big := "INSERT INTO t VALUES (hex(randomblob(4000)))"
@@ -297,7 +294,6 @@ func TestDBQuotaIsRecoveredByDeleting(t *testing.T) {
 
 // Neither a batch nor databases without number go over the quota.
 func TestDBNoWriteGoesOverTheQuota(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	const quota = 512 << 10
 	store := newTestDBStore(t, quota)
@@ -328,7 +324,6 @@ func TestDBNoWriteGoesOverTheQuota(t *testing.T) {
 // A database an older mako made, which keeps the pages it frees, gives
 // them back once this one has opened it, with all it held.
 func TestDBOfAnOlderMakoGivesItsPagesBack(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	store := newTestDBStore(t, defaultDBQuota)
 	path := filepath.Join(store.dir, dbFileName(""))
@@ -359,7 +354,6 @@ func TestDBOfAnOlderMakoGivesItsPagesBack(t *testing.T) {
 }
 
 func TestDBQueryExecBatchFTS5AndScopeIsolation(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	store := newDBStore("notes", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("node-a"), nil)
 	defer store.closeAll()
@@ -410,7 +404,6 @@ func TestDBQueryExecBatchFTS5AndScopeIsolation(t *testing.T) {
 }
 
 func TestDBSyncCRDTMergeAndLiveReload(t *testing.T) {
-	t.Parallel()
 	pluginFiles := map[string]string{
 		ManifestName: `id = "notes"
 version = "0.1.0"
@@ -570,7 +563,6 @@ export default {
 }
 
 func TestDeliverDBSyncCoalescedWhenQueueFull(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("dbsync", map[string]string{
 		ManifestName: manifest("dbsync", []string{"db", "db:sync"}, ""),

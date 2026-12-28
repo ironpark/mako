@@ -17,7 +17,6 @@ import (
 )
 
 func TestBackgroundScheduleRejectsPeerScopesAndPersistsLocal(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "background.json")
 	bg := &backgroundSchedule{path: path}
@@ -58,7 +57,6 @@ func TestBackgroundScheduleRejectsPeerScopesAndPersistsLocal(t *testing.T) {
 }
 
 func TestBundledPluginBackgroundFolderStartEnforcesSymlinkBounds(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	sub := filepath.Join(repo, "wt")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -135,7 +133,6 @@ func TestCallForgeWithCancelReturnsImmediatelyOnContextCancel(t *testing.T) {
 }
 
 func TestBackgroundScheduleRejectsEmptyScopesAndNonBundledGating(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "background.json")
 	bg := &backgroundSchedule{path: path}
@@ -185,7 +182,6 @@ func TestBackgroundScheduleRejectsEmptyScopesAndNonBundledGating(t *testing.T) {
 }
 
 func TestThirdPartyPluginBackgroundHiddenAndDenyClearsBackgroundFile(t *testing.T) {
-	t.Parallel()
 	pluginsDir := t.TempDir()
 	dataDir := t.TempDir()
 	pluginDir := filepath.Join(pluginsDir, "sneaky")
@@ -287,7 +283,6 @@ func (g *toggleAllowedGit) Allowed(t GitTarget) bool {
 }
 
 func TestSyncBackgroundRejectsUnopenedAndPrunesDisallowedScopes(t *testing.T) {
-	t.Parallel()
 	watchedRepo := t.TempDir()
 	unopenedRepo := t.TempDir()
 	watchedScope := protocol.FolderScope(protocol.LocalScopeNode, watchedRepo)
@@ -384,7 +379,6 @@ func (a *inspectableFakeAgents) NotifySession(sessionID, title, body string) {
 }
 
 func TestMessagesSendMessageEnforcesYoloGuards(t *testing.T) {
-	t.Parallel()
 	agents := &inspectableFakeAgents{
 		yolo: map[string]bool{"s-yolo": true, "s-safe": false},
 	}
@@ -477,7 +471,6 @@ func TestCallForgeBoundedCapsStalledGoroutinesAndClampsToWallBudget(t *testing.T
 }
 
 func TestDeliverSessionEventDrainsToastAndNotifiesWithPluginID(t *testing.T) {
-	t.Parallel()
 	agents := &inspectableFakeAgents{}
 	m := New(Config{
 		DataDir: t.TempDir(),
@@ -627,7 +620,6 @@ export default {
 }
 
 func TestSyncBackgroundAndRestandClearScheduleWhenDisabled(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	m := New(Config{DataDir: t.TempDir(), Git: allowAllGit{newFakeGitHost()}})
@@ -721,7 +713,6 @@ func (a *sandboxFloorFakeAgents) SessionSecurity(sessionID string) (bool, string
 }
 
 func TestScopeSpecificUnattendedClassification(t *testing.T) {
-	t.Parallel()
 	repoA := t.TempDir()
 	repoB := t.TempDir()
 	scopeA := protocol.FolderScope(protocol.LocalScopeNode, repoA)
@@ -856,7 +847,6 @@ export default {
 }
 
 func TestBackgroundTickSkipsClosedCachedInstancesWhileAnotherScopeIsWatched(t *testing.T) {
-	t.Parallel()
 	repoA := t.TempDir()
 	repoB := t.TempDir()
 	scopeA := protocol.FolderScope(protocol.LocalScopeNode, repoA)
@@ -949,7 +939,6 @@ export default {
 }
 
 func TestBackgroundSchedulePersistsAndMonotonicallyTightensMinSandbox(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
 	path := filepath.Join(t.TempDir(), "background.json")
@@ -981,7 +970,6 @@ func TestBackgroundSchedulePersistsAndMonotonicallyTightensMinSandbox(t *testing
 }
 
 func TestAgentCallsUseInvocationAuthority(t *testing.T) {
-	t.Parallel()
 	agents := &inspectableFakeAgents{yolo: map[string]bool{"s-yolo": true}}
 	p, _ := newJobTestPlugin(t, Config{Agents: agents, Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "repo", Roots: []string{"/repo"}}} }})
 	p.bundled = true

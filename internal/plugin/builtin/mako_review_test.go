@@ -194,7 +194,6 @@ func nodeByID(n *protocol.UiNode, suffix string) *protocol.UiNode {
 // marked on the forge; and an agent writes a guide to it in a checkout of
 // its head, whose files open its diff.
 func TestSourceControlReviewsAPullRequest(t *testing.T) {
-	t.Parallel()
 	repo, git := initTestRepo(t)
 	git("stash", "-u", "-q") // a rebase needs a clean work tree
 	for _, b := range []string{"s1", "s2", "s3"} {
@@ -350,7 +349,6 @@ func TestSourceControlReviewsAPullRequest(t *testing.T) {
 // a file pushed to as it was marked viewed shows changed since; and a pull
 // request of many files viewed shows them in a tree the window takes.
 func TestSourceControlReviewEdges(t *testing.T) {
-	t.Parallel()
 	repo, git := initTestRepo(t)
 	ff := &reviewForge{head: strings.TrimSpace(git("rev-parse", "HEAD")), dismiss: true, many: 400, fetched: make(chan struct{})}
 	asks := &guideAsks{}
@@ -418,7 +416,6 @@ func TestSourceControlReviewEdges(t *testing.T) {
 // The folder's menu, in a project of several folders, lists them, the one
 // shown checked; one tapped asks the window to show it instead.
 func TestSourceControlPicksAmongTheProjectsFolders(t *testing.T) {
-	t.Parallel()
 	repo, git := initTestRepo(t)
 	other := filepath.Join(t.TempDir(), "docs-site")
 	if err := os.MkdirAll(other, 0o755); err != nil {
@@ -565,7 +562,6 @@ func (f *deepStackForge) View(_ context.Context, _ plugin.GitTarget, req *protoc
 // truncating to PRs #2..#17. Also verifies large PR and Actions run details
 // stay safely within uiblock.maxNodes(2000).
 func TestSourceControlBlocksTruncated17PRStackAndBoundsDetailNodes(t *testing.T) {
-	t.Parallel()
 	repo, _ := initTestRepo(t)
 	ff := &deepStackForge{count: 17, checks: 80, comms: 150, steps: 25}
 	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)

@@ -113,7 +113,6 @@ func admitGit(t *testing.T, r *jobRegistry, id string, status JobStatus) context
 }
 
 func TestJobDeliveryBackpressure(t *testing.T) {
-	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	for range 32 {
 		p.jobs <- func() {}
@@ -162,7 +161,6 @@ func TestJobDeliveryBackpressure(t *testing.T) {
 }
 
 func TestJobHistoryBounds(t *testing.T) {
-	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	now := time.Unix(12345, 0)
 	r.now = func() time.Time { return now }
@@ -202,7 +200,6 @@ func TestJobHistoryBounds(t *testing.T) {
 }
 
 func TestJobAuthorityChanges(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"deny-regrant", "disown"} {
 		t.Run(action, func(t *testing.T) {
 			p, r := newJobTestPlugin(t, Config{})
@@ -267,7 +264,6 @@ func TestJobAuthorityChanges(t *testing.T) {
 }
 
 func TestCancelJobLinearizesWithWorker(t *testing.T) {
-	t.Parallel()
 	_, r := newJobTestPlugin(t, Config{})
 	for i := range 100 {
 		id := fmt.Sprint(i)
@@ -303,7 +299,6 @@ func TestCancelJobLinearizesWithWorker(t *testing.T) {
 }
 
 func TestJobOriginRecipient(t *testing.T) {
-	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	origin := JobOrigin{BlockID: "ui", Scope: "project:sample", InstanceID: "tab2", MountGen: 5}
 	key := instanceKeyOf(origin.BlockID, origin.Scope, origin.InstanceID)
@@ -357,7 +352,6 @@ func TestJobOriginRecipient(t *testing.T) {
 }
 
 func TestJobServicesUnderBackpressure(t *testing.T) {
-	t.Parallel()
 	git := newFakeGitHost()
 	git.allowed[GitTarget{Path: "/repo"}] = true
 	layout := &fakeLayout{answer: make(chan error, 1)}
@@ -461,7 +455,6 @@ func TestJobServicesUnderBackpressure(t *testing.T) {
 }
 
 func TestJobWorkerReleasesSaturatedQueueOnStop(t *testing.T) {
-	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	for range cap(p.jobs) {
 		p.jobs <- func() {}
@@ -533,7 +526,6 @@ func FuzzJobTransitions(f *testing.F) {
 }
 
 func TestJobDeliveryAfterDisownWithOutstandingControl(t *testing.T) {
-	t.Parallel()
 	p, r := newJobTestPlugin(t, Config{})
 	admitGit(t, r, "old", JobRunning)
 	if !r.commitTerminal("old", JobCompleted, &hostapi.GitResult{}, nil) {
@@ -567,7 +559,6 @@ func TestJobDeliveryAfterDisownWithOutstandingControl(t *testing.T) {
 }
 
 func TestBlockedPluginPurgesJobsAndMailbox(t *testing.T) {
-	t.Parallel()
 	inst := &quietInstalls{}
 	p, r := newJobTestPlugin(t, Config{Installs: inst})
 	ctx := admitGit(t, r, "active", JobRunning)
@@ -596,7 +587,6 @@ func (a *canceledStartHost) Start(ctx context.Context, _ string, _ AgentStart) (
 	return "child-late", nil
 }
 func TestCanceledStartStopsChild(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		agents := &canceledStartHost{starting: make(chan struct{})}
 		p, r := newJobTestPlugin(t, Config{Agents: agents})
@@ -617,7 +607,6 @@ func TestCanceledStartStopsChild(t *testing.T) {
 }
 
 func TestJobWorkerParksUntilPluginAvailable(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p, r := newJobTestPlugin(t, Config{})
 		p.rt = nil

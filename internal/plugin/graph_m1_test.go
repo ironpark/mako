@@ -8,7 +8,6 @@ import (
 )
 
 func TestGraphM1PreludeAndEvents(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("graph-m1", map[string]string{
 		ManifestName: `id = "graph-m1"

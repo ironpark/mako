@@ -22,7 +22,6 @@ import (
 const v2Fixture = "testdata/component_v2/component_v2.wasm"
 
 func TestV2WITValidatesWithWasmTools(t *testing.T) {
-	t.Parallel()
 	tool, err := exec.LookPath("wasm-tools")
 	if err != nil {
 		t.Skip("wasm-tools is not on PATH")
@@ -69,7 +68,6 @@ func (*testV2Handler) JobsGetJob(_ context.Context, req *v2.GetJobRequest) (*v2.
 }
 
 func TestV2ComponentRoundTrip(t *testing.T) {
-	t.Parallel()
 	if err := wt.LoadError(); err != nil {
 		t.Fatalf("wasmtime unavailable: %v", err)
 	}
@@ -224,7 +222,6 @@ func TestV2ComponentRoundTrip(t *testing.T) {
 }
 
 func TestV2ComponentRejectsUnknownTags(t *testing.T) {
-	t.Parallel()
 	req := &v2.WriteRequest{Level: v2.LogLevel_LOG_LEVEL_INFO}
 	val, err := lowerRecord(req.ProtoReflect())
 	if err != nil {
@@ -248,7 +245,6 @@ func TestV2ComponentRejectsUnknownTags(t *testing.T) {
 }
 
 func TestComponentRuntimeEntry(t *testing.T) {
-	t.Parallel()
 	bin, err := os.ReadFile(v2Fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +275,6 @@ func TestComponentRuntimeEntry(t *testing.T) {
 }
 
 func TestComponentImportAdmission(t *testing.T) {
-	t.Parallel()
 	p := mailboxPlugin(t)
 	p.bundled = true
 	p.v.man.Permissions = []string{v2.PermStorage}

@@ -17,7 +17,6 @@ import (
 )
 
 func TestJSAsyncConcurrentHostCalls(t *testing.T) {
-	t.Parallel()
 	v := &version{
 		man: &Manifest{
 			ID:      "async-test",
@@ -254,7 +253,6 @@ func TestJSRuntimeCacheDir(t *testing.T) {
 }
 
 func TestTypeScriptPlugin(t *testing.T) {
-	t.Parallel()
 	// Manifest accepts .ts entries and refuses .d.ts entries.
 	if _, err := ParseManifest([]byte("id = \"ts-ok\"\nversion = \"0.1.0\"\npublisher = \"tester\"\napi = 2\nentry = \"main.ts\"\n")); err != nil {
 		t.Fatalf("ParseManifest(.ts): %v", err)
@@ -359,7 +357,6 @@ entry = "main.ts"
 }
 
 func TestCloseRuntimeFencesDetachedLocalDiskWrites(t *testing.T) {
-	t.Parallel()
 	dataDir := t.TempDir()
 	m := New(Config{DataDir: dataDir, Limits: testLimits})
 	p := newPlugin(m, "fence-demo")

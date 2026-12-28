@@ -42,7 +42,6 @@ func healthy(t *testing.T, r *rig) {
 }
 
 func TestCallsWithoutPermissionAreRefused(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	cases := map[string]string{
 		"storage":       `await mako.storage.setItem({ key: "k", value: "v" })`,
@@ -87,7 +86,6 @@ func TestCallsWithoutPermissionAreRefused(t *testing.T) {
 }
 
 func TestRunawayPluginsAreStopped(t *testing.T) {
-	t.Parallel()
 	type runaway struct{ load, render, want string }
 	run := func(r *rig, cases map[string]runaway) {
 		for id, c := range cases {
@@ -124,7 +122,6 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 }
 
 func TestTreesOutOfBoundsAreRefused(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	cases := map[string]struct{ render, want string }{
 		"huge":       {`ui.column(Array.from({ length: 5000 }, (_, i) => ui.text("n" + i)))`, "more than 2000 nodes"},
@@ -156,7 +153,6 @@ func TestTreesOutOfBoundsAreRefused(t *testing.T) {
 }
 
 func TestPathTricksAreRefused(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	outside := filepath.Join(filepath.Dir(r.dir), "outside.js")
 	if err := os.WriteFile(outside, []byte(`export const secret = "outside";`), 0o644); err != nil {
@@ -221,7 +217,6 @@ func TestPathTricksAreRefused(t *testing.T) {
 }
 
 func TestNamespacesAreThePluginsOwn(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	for id, name := range map[string]string{"sys": "mako.sidebar", "other": "plugin:victim/ui", "up": "../victim/ui"} {
 		r.write(id, map[string]string{ManifestName: manifest(id, nil, ""), "main.js": `export default { activate(m) {
@@ -243,7 +238,6 @@ func TestNamespacesAreThePluginsOwn(t *testing.T) {
 }
 
 func TestStorageQuota(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Storage = 1000
 	r := newRig(t, lim, nil)
@@ -266,7 +260,6 @@ func TestStorageQuota(t *testing.T) {
 }
 
 func TestFloodingIsRefused(t *testing.T) {
-	t.Parallel()
 	lim := testLimits
 	lim.Updates = 100 * 1e6 // 100ms
 	r := newRig(t, lim, nil)
@@ -309,7 +302,6 @@ func TestFloodingIsRefused(t *testing.T) {
 }
 
 func TestRepeatedFailuresStopThePlugin(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	r.write("bad", map[string]string{ManifestName: manifest("bad", nil, ""), "main.js": `export default { activate(m) {
 		m.blocks.register("ui", { state: {}, render: (s, ui) => ui.column([ui.button("Go", { key: "go", onTap: ["go"] })]),
@@ -332,7 +324,6 @@ func TestRepeatedFailuresStopThePlugin(t *testing.T) {
 
 // A folder whose name is no plugin ID is passed over, not read.
 func TestFoldersNamedOtherwiseArePassedOver(t *testing.T) {
-	t.Parallel()
 	r := newRig(t, testLimits, nil)
 	for _, name := range []string{"Evil_Plugin", "-x", ".hidden", "a..b"} {
 		r.write(name, map[string]string{ManifestName: manifest("x", nil, ""), "main.js": block(``, `ui.text("x")`)})
