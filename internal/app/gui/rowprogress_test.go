@@ -509,6 +509,17 @@ func TestARowWaitsForWhatGoesWithIt(t *testing.T) {
 		if got := rowShareOf(m, "parent", false).Stage == rowMerged; got != c.want {
 			t.Errorf("%s: can go: %v, want %v", name, got, c.want)
 		}
+		if c.other == nil || c.other.ParentSessionId == "" {
+			continue
+		}
+		// As much holds for one that an agent at rest started in turn.
+		between := child(protocol.StateRunning, protocol.AgentDone, nil)
+		between.Id = "between"
+		c.other.ParentSessionId, c.other.ParentNodeId = between.Id, between.NodeId
+		signal.Set(m.sessions.Sessions, append(list, between))
+		if got := rowShareOf(m, "parent", false).Stage == rowMerged; got != c.want {
+			t.Errorf("%s, started by another: can go: %v, want %v", name, got, c.want)
+		}
 	}
 }
 

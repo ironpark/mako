@@ -182,12 +182,26 @@ func (m *model) startedBy(o, s *protocol.SessionInfo) bool {
 }
 
 // canGo reports whether s, one of list, can be deleted as nothing is left of
-// its work: also not a command it left running, nor an agent it started,
-// which goes with it, that is at work or told of work that is not settled.
+// its work: also not a command it left running, nor an agent that goes with
+// it and is at work or told of work that is not settled.
 func (m *model) canGo(s *protocol.SessionInfo, list []*protocol.SessionInfo) bool {
-	return protocol.WorkSettled(s) && !failed(s) && !midway(s) && !slices.ContainsFunc(list, func(o *protocol.SessionInfo) bool {
-		return m.startedBy(o, s) && (midway(o) || o.GetAgentWork() != nil && !protocol.WorkSettled(o))
+	return protocol.WorkSettled(s) && !failed(s) && !midway(s) && !slices.ContainsFunc(m.goWith(s, list), func(o *protocol.SessionInfo) bool {
+		return midway(o) || o.GetAgentWork() != nil && !protocol.WorkSettled(o)
 	})
+}
+
+// goWith are those of list deleted with s: the agents it started, and those
+// they started in turn.
+func (m *model) goWith(s *protocol.SessionInfo, list []*protocol.SessionInfo) []*protocol.SessionInfo {
+	all := []*protocol.SessionInfo{s}
+	for i := 0; i < len(all); i++ {
+		for _, o := range list {
+			if m.startedBy(o, all[i]) && !slices.Contains(all, o) {
+				all = append(all, o)
+			}
+		}
+	}
+	return all[1:]
 }
 
 // deleteNow deletes chat id, and says so in the window owner once it is gone.
