@@ -101,7 +101,7 @@ func (m *model) setArchived(on bool, ids []string, projects []scopeKey) {
 // their node away.
 func (m *model) leaveArchived(before spaceList) {
 	set := m.spacesNow()
-	if len(without(set.Archived, before.Archived)) == 0 && len(without(set.ArchivedProjects, before.ArchivedProjects)) == 0 {
+	if !anyNew(set.Archived, before.Archived) && !anyNew(set.ArchivedProjects, before.ArchivedProjects) {
 		return
 	}
 	shown := m.shownScopes(set)
@@ -116,8 +116,9 @@ func (m *model) leaveArchived(before spaceList) {
 		if sw == nil {
 			continue
 		}
-		if k := signal.Peek(sw.scope); left(sw.spaceID, k) != k {
-			m.noteSpaceWindowScope(sw, left(sw.spaceID, k))
+		k := signal.Peek(sw.scope)
+		if to := left(sw.spaceID, k); to != k {
+			m.noteSpaceWindowScope(sw, to)
 		}
 	}
 }
@@ -163,6 +164,12 @@ func (m *model) shownScopes(p spaceSet) func(l spaceList, space string, k scopeK
 		}
 		return k
 	}
+}
+
+// anyNew reports whether list has any that before has not. Most often they are
+// the same, as every change of the workspace asks.
+func anyNew[T comparable](list, before []T) bool {
+	return !slices.Equal(list, before) && slices.ContainsFunc(list, func(v T) bool { return !slices.Contains(before, v) })
 }
 
 // without is a copy of list with none of drop in it.

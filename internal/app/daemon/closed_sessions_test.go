@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -337,4 +339,29 @@ func TestADeletedSessionIsNotArchivedLater(t *testing.T) {
 	}
 	archive(&d.workspace, id)
 	archived("reopened", &d.workspace, id, "another node's")
+}
+
+// A session deleted while an edit that archives it is being written down does
+// not stay in the archive either.
+func TestASessionDeletedAsItIsArchivedLeavesTheArchive(t *testing.T) {
+	d, _, _ := closedRig(t)
+	d.workspace.load(d.dir, d.config().NodeID)
+	asked := &protocol.HLC{Logical: 1}
+	for i := range 40 {
+		id := fmt.Sprintf("s%d", i)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := d.workspace.edit(&protocol.WorkspaceState{ArchivedSessions: map[string]*protocol.ElementMeta{id: {AddedAt: asked, Rank: "a", RankClock: asked}}}); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			time.Sleep(time.Duration(i%8) * 50 * time.Microsecond)
+			d.unarchiveDeleted(id)
+		})
+		wg.Wait()
+		if d.archivedAs(id) != nil {
+			t.Fatalf("%s, deleted, is archived", id)
+		}
+	}
 }

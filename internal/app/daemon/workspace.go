@@ -261,19 +261,24 @@ func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bo
 	return true, nil
 }
 
-// noteDeleted has session id of this node, deleted, stay out of the archive
-// from the next change on; or lets it in again, as it is reopened.
-func (w *workspaces) noteDeleted(id string, deleted bool) {
+// noteDeleted takes session id of this node, deleted, out of the archive and
+// keeps it out, and reports whether the state changed. It is a change itself:
+// one being written down as the session is deleted may be archiving it.
+func (w *workspaces) noteDeleted(id string) (bool, error) {
+	return w.change(func(*protocol.WorkspaceState, int64) bool {
+		if w.deleted == nil {
+			w.deleted = map[string]bool{}
+		}
+		w.deleted[id] = true
+		return false // unarchiveDeleted tells
+	})
+}
+
+// noteReopened lets session id, deleted before, in the archive again.
+func (w *workspaces) noteReopened(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !deleted {
-		delete(w.deleted, id)
-		return
-	}
-	if w.deleted == nil {
-		w.deleted = map[string]bool{}
-	}
-	w.deleted[id] = true
+	delete(w.deleted, id)
 }
 
 // unarchiveDeleted takes the sessions deleted here out of st's archive, and

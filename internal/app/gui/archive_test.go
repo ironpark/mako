@@ -1099,6 +1099,24 @@ func TestArchivingSaysSoInItsWindow(t *testing.T) {
 	sw.win, pw.win = nil, nil
 }
 
+// Archiving the last chat of a detached pane closes its window, so the notice
+// is over the main one.
+func TestArchivingTheLastOfAPaneWindowSaysSoInTheMainWindow(t *testing.T) {
+	m := hubAndGame(t, "one")
+	m.toaster = newToaster()
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: 99} // gone from the layout
+	pw := &paneWindow{toaster: newToaster()}
+	app := ggui.New(ggui.Config{}, func() ggui.Widget { return widget.EmptyBox() })
+	t.Cleanup(app.Close)
+	pw.win = app.MainWindow()
+	m.layout.paneWindows[ref] = pw
+	m.toggleArchived("one")
+	pw.win = nil
+	if m.toaster.Len() != 1 || pw.toaster.Len() != 0 {
+		t.Fatalf("the main window has %d notices and the closing one %d", m.toaster.Len(), pw.toaster.Len())
+	}
+}
+
 // Archiving groups the sessions once, however many spaces have a pick, and
 // taking out of the archive, or finding nothing to, not at all.
 func TestArchivingGroupsTheSessionsOnce(t *testing.T) {

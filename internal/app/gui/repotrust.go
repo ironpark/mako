@@ -202,10 +202,11 @@ func (m *model) focusedOwner() string {
 func (m *model) toast(t ui.ToastMessage) { m.toastIn(m.focusedWindow(), t) }
 
 // toastIn shows t over the window owner, "" for the main window, or over
-// the main window once that Space or pane window is closed.
+// the main window once that Space or pane window is closed. A pane window
+// whose pane is gone closes in the next frame, and is passed over already.
 func (m *model) toastIn(owner string, t ui.ToastMessage) {
 	if ref, ok := paneOfOwner(owner); ok {
-		if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
+		if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil && m.peekLayoutForKey(ref.Key).group(ref.GroupID) != nil {
 			pw.toaster.Push(t)
 			return
 		}
