@@ -43,13 +43,13 @@ func agentWork(m sessionstore.Meta) *protocol.AgentWork {
 // only the settled pull requests it names. A report of nothing done begins
 // another job, to which those still open belong only once named again.
 func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
-	var told []string
-	for _, address := range in.PullRequests {
-		url, err := forge.PullRequestURL(address)
-		if err != nil {
-			return err
-		}
-		told = append(told, url)
+	told, err := pullRequestURLs(in.PullRequests)
+	if err != nil {
+		return err
+	}
+	dropped, err := pullRequestURLs(in.DropPullRequests)
+	if err != nil {
+		return err
 	}
 	if len(told) == 0 && !in.CanClose && !d.storeSessions().HasRecord(id) {
 		return nil
@@ -59,6 +59,9 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		var prs []sessionstore.PullRequest
 		for _, pr := range m.PullRequests {
 			named := slices.Contains(told, pr.URL)
+			if !named && slices.Contains(dropped, pr.URL) {
+				continue
+			}
 			if !named && protocol.PullRequestSettled(pr.ForgeState) {
 				continue
 			}
@@ -87,7 +90,7 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 	case err != nil:
 		return err
 	case tooMany:
-		return fmt.Errorf("a session has at most %d pull requests", maxAgentPullRequest)
+		return fmt.Errorf("a session has at most %d pull requests: take back those you do not work on with drop_pull_requests", maxAgentPullRequest)
 	case !changed:
 		return nil
 	}
@@ -99,6 +102,19 @@ func (d *Daemon) noteAgentWork(id string, in reportProgressArgs) error {
 		}
 	}
 	return nil
+}
+
+// pullRequestURLs are the pull requests that addresses are of.
+func pullRequestURLs(addresses []string) ([]string, error) {
+	var urls []string
+	for _, address := range addresses {
+		url, err := forge.PullRequestURL(address)
+		if err != nil {
+			return nil, err
+		}
+		urls = append(urls, url)
+	}
+	return urls, nil
 }
 
 // agentWorkBegan drops what was settled of session id's work, as its agent

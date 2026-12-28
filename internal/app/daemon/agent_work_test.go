@@ -214,6 +214,30 @@ func TestAnUnknownPullRequestIsDropped(t *testing.T) {
 	}
 }
 
+// An agent takes back a pull request it named by mistake, which would hold its
+// session back for as long as it is open.
+func TestAnAgentTakesBackAPullRequest(t *testing.T) {
+	a := newWorkAgent(t)
+	many := make([]string, maxAgentPullRequest)
+	for i := range many {
+		many[i] = fmt.Sprintf("https://github.com/o/r/pull/%d", i+1)
+	}
+	a.report(reportProgressArgs{Done: 0, Total: 2, PullRequests: many})
+	a.become("open")
+	const more = "https://github.com/o/r/pull/99"
+	if a.try(reportProgressArgs{Done: 1, Total: 2, PullRequests: []string{more}}) == nil {
+		t.Fatal("one more than the most was taken")
+	}
+	a.report(reportProgressArgs{Done: 1, Total: 2, PullRequests: []string{more}, DropPullRequests: many[:1]})
+	if prs := a.info().GetAgentWork().GetPullRequests(); len(prs) != maxAgentPullRequest || prs[0].GetUrl() != many[1] || prs[len(prs)-1].GetUrl() != more {
+		t.Fatalf("one for another: %v", prs)
+	}
+	a.report(reportProgressArgs{Done: 2, Total: 2, DropPullRequests: append(many[1:], more+"/files"), CanClose: true})
+	if !protocol.WorkSettled(a.info()) {
+		t.Errorf("all taken back: %v", a.info().GetAgentWork())
+	}
+}
+
 // GitHub refusing one refuses the rest, so the round ends there; one it
 // merely has no answer for does not keep the others from being read.
 func TestARefusedRoundEnds(t *testing.T) {
