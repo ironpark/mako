@@ -76,6 +76,9 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	set := m.spacesNow()
 	o := origin{window: m.dialogOwnerForSpace(m.windowOwnerForSession(id)), shown: set.spaceID(set.Space)}
 	o.space = cmp.Or(o.window, o.shown)
+	if back {
+		m.toastStopped(&before, s) // and goes to another space at most
+	}
 	if back && (o.space == allSpaceID || o.space == m.spaceOfSession(s)) {
 		return
 	}
@@ -135,7 +138,7 @@ func (m *model) toastWaiting(mv *folderMove, why string) {
 	if m.canMoveNow(mv.id) {
 		toast = toast.Action(T("Move now"), signal.Action(func() { m.moveNow(mv) }))
 	} else {
-		toast = toast.Action(T("Cancel"), signal.Action(func() { m.dropMove(mv) }))
+		toast = toast.Action(T("Cancel"), signal.Action(func() { m.takeBack(mv) }))
 	}
 	m.toastIn(mv.window, toast)
 }
@@ -315,7 +318,25 @@ func (m *model) canCancelMove(id string) bool {
 // if that is not refused.
 func (m *model) cancelMove(id string) {
 	if mv := m.moveOf(id); mv != nil {
-		m.dropMove(mv)
+		m.takeBack(mv)
+	}
+}
+
+// takeBack is dropMove of a mv the user takes back, whose session stays where
+// it is.
+func (m *model) takeBack(mv *folderMove) {
+	s, ok := m.session(mv.id)
+	if waits := ok && m.moveOf(mv.id) == mv && mv.state == moveWaiting; waits {
+		m.toastStopped(mv, s)
+	}
+	m.dropMove(mv)
+}
+
+// toastStopped says of session s, which is not to move with mv after all, that
+// moveNow stopped its turn, if it did: the agent does not go on by itself.
+func (m *model) toastStopped(mv *folderMove, s *protocol.SessionInfo) {
+	if mv.stopping {
+		m.toastIn(mv.window, ui.Toast(sessionLabel(s), T("Its turn was stopped. Send it a message to carry on.")))
 	}
 }
 
@@ -408,6 +429,9 @@ func (m *model) moveAnswered(mv *folderMove, res *protocol.SwitchSessionAgentRes
 			m.setMove(mv.id, mv)
 			m.checkMovesIn(wait)
 			return
+		}
+		if next == nil || next.dir == s.GetProject() {
+			m.toastStopped(mv, s)
 		}
 	default:
 		m.moveFailed(mv, s, nodeErr(err))

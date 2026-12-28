@@ -747,3 +747,51 @@ func TestCarryOnNoteSaysWhatToDo(t *testing.T) {
 		at = i
 	}
 }
+
+// An agent that Move now stopped and that stays after all says so, as it does
+// not go on by itself.
+func TestMoveNowTakenBackSaysItWasStopped(t *testing.T) {
+	stopped := func(t *testing.T) *stopRig {
+		r := newStopRig(t, workingBee())
+		r.m.moveSession("bee", folder("/w/dest"))
+		r.stopped <- nil
+		r.m.moveNow(r.m.moveOf("bee"))
+		r.status(protocol.AgentIdle)
+		r.check()
+		return r
+	}
+	for name, back := range map[string]func(r *stopRig){
+		"cancelled":    func(r *stopRig) { r.m.cancelMove("bee") },
+		"dropped back": func(r *stopRig) { r.m.moveSession("bee", folder("/w/from")) },
+		"cancelled on its way, and refused": func(r *stopRig) {
+			r.check()
+			r.request(t)
+			r.m.cancelMove("bee")
+			r.answers <- errMoveBusy
+		},
+		"dropped back on its way, and refused": func(r *stopRig) {
+			r.check()
+			r.request(t)
+			r.m.moveSession("bee", folder("/w/from"))
+			r.answers <- errMoveBusy
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := stopped(t)
+			back(r)
+			probeUntil(t, r.p, "the end of the move", func() bool { return r.m.moveOf("bee") == nil })
+			r.p.Frame()
+			if got := r.p.Semantics().String(); !strings.Contains(got, "Its turn was stopped") {
+				t.Fatalf("says:\n%s", got)
+			}
+		})
+	}
+	t.Run("dropped elsewhere", func(t *testing.T) {
+		r := stopped(t)
+		r.m.moveSession("bee", folder("/w/other"))
+		r.p.Frame()
+		if got := r.p.Semantics().String(); strings.Contains(got, "Its turn was stopped") {
+			t.Fatalf("still to move, it says:\n%s", got)
+		}
+	})
+}
