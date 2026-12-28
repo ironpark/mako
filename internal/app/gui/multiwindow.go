@@ -2081,7 +2081,6 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		v := signal.Get(st.view)
 		l := m.spaceWindowAgents(st, sw, idx)
 		scope := l.scope
-		ids := l.ids()
 		launches := m.spaceWindowLaunches(sw)
 		listed := m.listedRows(l, launches)
 		keys := agentSlotKeys(signal.Get(st.slotLabels), listed)
@@ -2090,7 +2089,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 
 		head := widget.Box(widget.Row(
 			widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
-			widget.Box(widget.Text(fmt.Sprint(len(ids))).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2),
+			widget.Box(widget.Text(fmt.Sprint(l.shown())).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2),
 			widget.Spacer(),
 			iconButton("plus", T("New session"), func() {
 				node, dir := "", ""
@@ -2111,7 +2110,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}),
 		).Gap(4).Align(widget.AlignCenter)).Pad(8, 6, 6, 14)
 
-		if len(ids) == 0 && len(launches) == 0 {
+		if l.shown() == 0 && len(launches) == 0 {
 			empty := widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 			return widget.Column(head, widget.Expanded(skin.Scroll(widget.Padding(empty, 0, 8, 12, 8)))).Stretch()
 		}
@@ -2122,8 +2121,9 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			if !v.Compact {
 				titleText.Weight(ggui.WeightMedium)
 			}
+			tag := agentTagOf(m, l, sess, nodes)
 			line := []ggui.Widget{
-				widget.Expanded(ui.OverflowTooltip(titleText)),
+				widget.Expanded(foldedTeam(m, ui.OverflowTooltip(titleText), tag.Folded)),
 			}
 			ask := signal.Get(m.overlays.Renaming)
 			editing := ask.inRowOf(sw.spaceID, sid)
@@ -2138,7 +2138,6 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				}
 			}
 			line = append(line, moveMark(m, sid), widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(sid)}))).Size(18, 18))
-			tag := agentTagOf(m, l, sess, nodes)
 			sub := tag.Where
 			if tag.Host != "" && !tag.Here {
 				sub = joinNonEmpty(sub, tag.Host)
@@ -2156,8 +2155,8 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			btn := ui.ButtonWith(rowContent, func(ggui.UI) {
 				m.spaceWindowSelectSession(sw, sid)
-			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), 10).Radius(8).Name(label).Key(rowKey)
-			row := rowProgress(m, sid, "space", false, btn)
+			}).Ghost().Pad(pick(v.Compact, 5.0, 7.0), tag.side()).Radius(8).Name(label).Key(rowKey)
+			row := rowProgress(m, sid, "space", tag.InTeam, btn)
 			if sid == activeTab {
 				return widget.Box(row).Fill(skin.SidebarSel).Radius(8)
 			}

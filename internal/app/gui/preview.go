@@ -241,7 +241,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			p = ggui.ProbeBuilder(func() ggui.Widget {
 				if sidebarOnly {
 					sidebarPreview(m)
-					return ggui.Provide(ggui.ReducedMotionKey, true, sidebar(m))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(sidebar(m)))
 				}
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
@@ -250,7 +250,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand()))
 				}
 				if chatOnly {
-					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
+					return ggui.Provide(ggui.ReducedMotionKey, true, m.themed(widget.Box(chatPreview(m)).Fill(skin.Surface0)))
 				}
 				if annotatePath != "" {
 					return annotatePreview(m, annotateState, annotatePath)
@@ -731,6 +731,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { m.setSpace(1) }), frames(5), shot("sidebar-space-light"),
 					do(setTheme("dark")), frames(5), shot("sidebar-space"),
 					do(func() { m.setSpace(2) }), frames(5), shot("sidebar-space-default"),
+					do(func() { m.foldTeam("0b14e2aa00000000", true) }), frames(5), shot("sidebar-team-folded"),
 				}
 			}
 			if settingsOnly {
@@ -1195,6 +1196,9 @@ func sidebarPreview(m *model) {
 			Agent: r.agent, State: protocol.StateRunning, Status: r.status, Branch: r.branch})
 		if r.status != "" {
 			sessions[i].JobProgress = &protocol.JobProgress{Done: uint32(1 + i%4), Total: 4, At: protocol.Time(now), LeftMs: (time.Duration(4+i*9) * time.Minute).Milliseconds()}
+		}
+		if lead := map[string]string{"7e01c9d3": "0b14e2aa", "aa31b7e2": "0b14e2aa"}[r.id]; lead != "" {
+			sessions[i].ParentSessionId = lead + "00000000"
 		}
 		titles[r.id+"00000000"] = r.title
 		printed[r.id+"00000000"] = now.Add(-time.Duration(i*i*17) * time.Minute)

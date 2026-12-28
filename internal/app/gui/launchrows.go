@@ -120,7 +120,8 @@ func (m *model) groupedRows(l agentList, launches []string) (rows [][]string, ow
 		in[at] = append(in[at], id)
 	}
 	for i, g := range l.groups {
-		rows = append(rows, placeRows(g.IDs, in[i], order))
+		shown := slices.DeleteFunc(slices.Clone(g.IDs), l.hidden)
+		rows = append(rows, teamed(placeRows(shown, in[i], order), l.leads, true))
 	}
 	none := in[len(l.groups)]
 	if len(none) == 0 {
