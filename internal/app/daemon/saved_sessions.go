@@ -618,7 +618,6 @@ const (
 	initialPromptPasteQuiet = 800 * time.Millisecond
 	initialPromptQuiet      = 1500 * time.Millisecond
 	initialPromptShellQuiet = 400 * time.Millisecond
-	initialPromptNoPaste    = 5 * time.Second
 	initialPromptTimeout    = 2 * time.Minute
 )
 
@@ -651,11 +650,6 @@ func (d *Daemon) deliverInitialPrompt(s *session.Session, prompt string) {
 	}
 }
 
-// initialPromptReady reports whether the agent of s, just started, takes a
-// prompt typed to it. The agents mako knows ask for bracketed paste as they
-// begin to. What is typed before, while one starts slowly, Claude Code reads
-// together with the Enter after it, and leaves in its input unsent. One that
-// does not ask has its prompt once it has been quiet for initialPromptNoPaste.
 func (d *Daemon) initialPromptReady(s *session.Session, now time.Time) bool {
 	lastOut := s.LastOutput()
 	if lastOut.IsZero() {
@@ -663,9 +657,6 @@ func (d *Daemon) initialPromptReady(s *session.Session, now time.Time) bool {
 	}
 	if s.Agent() == agentspec.ShellName {
 		return now.Sub(lastOut) >= initialPromptShellQuiet
-	}
-	if agentreg.Caps(s.Agent())&protocol.CapHooks != 0 && !s.BracketedPaste() && now.Sub(lastOut) < initialPromptNoPaste {
-		return false
 	}
 	if at, since := s.AtPrompt(); at {
 		return now.Sub(since) >= initialPromptIdleSettle && now.Sub(lastOut) >= initialPromptIdleSettle
