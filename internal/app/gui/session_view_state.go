@@ -53,6 +53,10 @@ type sessionViewState struct {
 	// Minute moves on each minute, so the times shown age.
 	Printed *ggui.StateValue[map[string]time.Time]
 	Minute  *ggui.StateValue[time.Time]
+	// FoldedTeams are the agents whose teams the sidebar has folded; see sidebarteams.go.
+	FoldedTeams *ggui.StateValue[map[string]bool]
+	// foldedLeads are where those agents work, to tell the ones gone for good; see tidyFoldedTeams.
+	foldedLeads map[string]foldedLead
 	// jobClocks time the jobs the agents told of, by session; see rowprogress.go.
 	jobClocks map[string]jobClock
 
@@ -137,6 +141,8 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		toastedNotices:  map[string]toastedNotice{},
 		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
 		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
+		FoldedTeams:     ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		foldedLeads:     map[string]foldedLead{},
 		ChatModes:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		chats:           map[string]*chatState{},
 		keptMissing:     map[string]time.Time{},
