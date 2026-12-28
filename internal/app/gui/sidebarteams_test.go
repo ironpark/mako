@@ -167,6 +167,45 @@ func TestATeamFoldsInTheSidebar(t *testing.T) {
 	}
 }
 
+// Every team is open while a status is picked, so none has a chevron then: it
+// would fold the team only where every status shows.
+func TestATeamHasNoChevronInAStatusTab(t *testing.T) {
+	useEnglish(t)
+	m := newShortcutsTestModel(t)
+	sessions := teamSessions()
+	signal.Set(m.sessions.Sessions, sessions)
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentCompact = agentSortName, true })
+	p := newShortcutsProbe(t, m)
+	for _, c := range []struct {
+		filter string
+		status protocol.AgentStatus
+	}{{"working", protocol.AgentWorking}, {"waiting", protocol.AgentWaiting}, {"done", protocol.AgentDone}} {
+		for _, folded := range []bool{false, true} {
+			next := teamSessions()
+			for _, s := range next {
+				s.Status = c.status
+			}
+			signal.Set(m.sessions.Sessions, next)
+			m.foldTeam("ant000000", folded)
+			m.setAgentView(func(p *prefs) { p.AgentFilter = c.filter })
+			p.Frame()
+			if got := namesOf(signal.Untrack(m.listedAgents)); !slices.Equal(got, []string{"ant", "bee", "dog", "cat"}) {
+				t.Errorf("%s, folded %v: listed %v", c.filter, folded, got)
+			}
+			for _, label := range []string{"Collapse team", "Expand team"} {
+				if _, ok := p.Find(label); ok {
+					t.Errorf("%s, folded %v: a chevron says %s", c.filter, folded, label)
+				}
+			}
+			m.setAgentView(func(p *prefs) { p.AgentFilter = "" })
+			p.Frame()
+			if _, ok := p.Find(pick(folded, "Expand team", "Collapse team")); !ok {
+				t.Errorf("folded %v: no chevron back in All", folded)
+			}
+		}
+	}
+}
+
 // A lead dragged takes its team with it, and an agent dragged in its team
 // stays in it.
 func TestATeamIsDraggedAsOne(t *testing.T) {

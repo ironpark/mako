@@ -87,14 +87,14 @@ func teamed(ids []string, leads map[string]string, byLead bool) []string {
 // those waiting come first, one of its agents brings up the whole team. A
 // status picked shows all of that status, so no team is folded then.
 func (m *model) listTeams(l *agentList, family sessionIndex, projects map[string]string, v agentView) {
-	l.leads, l.folded = map[string]string{}, map[string]bool{}
+	l.leads, l.folded, l.unfolds = map[string]string{}, map[string]bool{}, v.Filter != ""
 	folded := signal.Get(m.sessions.FoldedTeams)
 	for i, g := range l.groups {
 		leads := family.teamLeads(g.IDs, projects)
 		l.groups[i].IDs = teamed(g.IDs, leads, v.Sort == agentSortManual || v.Sort == agentSortName)
 		for id, lead := range leads {
 			l.leads[id] = lead
-			if folded[lead] && v.Filter == "" {
+			if folded[lead] && !l.unfolds {
 				l.folded[lead] = true
 			}
 		}

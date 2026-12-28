@@ -154,6 +154,8 @@ type agentList struct {
 	// each, and folded the leads whose teams are folded; see sidebarteams.go.
 	leads  map[string]string
 	folded map[string]bool
+	// unfolds is whether the list has every team open, whatever is folded.
+	unfolds bool
 	// where is what each session's row says of where it is in the scope:
 	// its folder, or its project, unless its group says so.
 	where map[string]string
@@ -170,7 +172,7 @@ type agentGroup struct {
 // sameRows reports whether l and o list the same rows in the same places,
 // their counts aside.
 func (l agentList) sameRows(o agentList) bool {
-	return l.scope == o.scope && (l.section == nil) == (o.section == nil) && l.by == o.by && l.sort == o.sort &&
+	return l.scope == o.scope && (l.section == nil) == (o.section == nil) && l.by == o.by && l.sort == o.sort && l.unfolds == o.unfolds &&
 		slices.EqualFunc(l.groups, o.groups, func(a, b agentGroup) bool {
 			return a.Key == b.Key && a.Pinned == b.Pinned && slices.Equal(a.IDs, b.IDs)
 		}) &&
@@ -656,7 +658,10 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			case !l.leading(id):
 				in = append(in, row(id, key))
 			default:
-				lead := teamLeadRow(m, row(id, key), key, l.foldedUnder(id))
+				lead := row(id, key)
+				if !l.unfolds {
+					lead = teamLeadRow(m, lead, key, l.foldedUnder(id))
+				}
 				if len(team) == 1 {
 					in = append(in, lead)
 					continue
