@@ -170,16 +170,11 @@ func isSSHWorkspaceKey(key string) bool {
 			key = sec
 		}
 	}
-	key = strings.TrimPrefix(key, "free:")
-	if isSSHNodeID(key) {
-		return true
-	}
-	if first, second, ok := strings.Cut(key, "\x00"); ok {
-		if isSSHNodeID(strings.TrimPrefix(first, "free:")) || isSSHNodeID(strings.TrimPrefix(second, "free:")) {
-			return true
-		}
-	}
-	return false
+	// A project's ID can be a folder's key, with a NUL of its own, so the node
+	// may come after any of them, or after the mark of a folder in a layout key.
+	return slices.ContainsFunc(strings.FieldsFunc(key, func(c rune) bool { return c == 0 || c == '\x1f' }), func(part string) bool {
+		return isSSHNodeID(strings.TrimPrefix(part, "free:"))
+	})
 }
 
 type paneLayoutDoc struct {
