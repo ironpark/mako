@@ -132,7 +132,7 @@ func TestNewSessionStartsWithMetaPrompt(t *testing.T) {
 		t.Fatalf("started with %q, want %q", req.GetPrompt(), want)
 	}
 	run := <-runs
-	if run.GetName() != "automate" || strings.TrimSpace(run.GetArgs()) != "harbor" || run.GetSessionId() != "" || run.GetProjectDir() != "/work/repo" {
+	if run.GetName() != "automate" || strings.TrimSpace(run.GetArgs()) != "harbor" || run.GetSessionId() != "" || !run.GetFirstPrompt() || run.GetProjectDir() != "/work/repo" {
 		t.Fatalf("ran %v", run)
 	}
 	if b := run.GetBuiltins(); b["agent"] != "claude" || b["profile"] != "" || b["model"] != "opus" || b["project"] != "/work/repo" {

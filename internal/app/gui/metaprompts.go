@@ -1381,6 +1381,8 @@ func (m *model) runMetaPromptOnDaemon(by metaPromptCaller, draft string, call sp
 		Name:       call.Name,
 		Args:       call.Args,
 		Builtins:   m.metaPromptBuiltins(by),
+		// The tab of a new session is the one caller without a session.
+		FirstPrompt: by.id == "",
 	}
 
 	ctx, myGen := menu.beginRun()

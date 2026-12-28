@@ -1256,29 +1256,35 @@ func TestMetaPromptsGitHostTruncationHandling(t *testing.T) {
 	}
 }
 
-// Before a session starts, a prompt can't spawn agents, which would report to
-// none; a workflow, whose agents are nobody's, can.
+// A new session's first prompt can't spawn agents, which would report to none;
+// a workflow, whose agents are nobody's, can, and so can a prompt that goes to
+// no session, as `mako meta run` prints one.
 func TestMetaPromptSpawnBeforeSession(t *testing.T) {
 	repo := initMetaPromptTestRepo(t)
 	d, c := startTestMetaPromptDaemon(t, func(cfg *config.Config) {
 		cfg.Agents = map[string]agentspec.Agent{"waiter": {Command: []string{"sleep", "60"}}}
 	})
-	run := func(mode string) (*protocol.MetaPromptEvent, error) {
+	run := func(mode string, first bool) (*protocol.MetaPromptEvent, error) {
 		return c.RunMetaPrompt(t.Context(), &protocol.RunMetaPrompt{
-			ProjectDir: repo,
-			Name:       "workers",
-			Source:     []byte("---\nmode: " + mode + "\n---\n```js\nawait mako.spawn({ agent: 'waiter' });\nreturn 'Wait for them.';\n```\n"),
+			ProjectDir:  repo,
+			Name:        "workers",
+			FirstPrompt: first,
+			Source:      []byte("---\nmode: " + mode + "\n---\n```js\nawait mako.spawn({ agent: 'waiter' });\nreturn 'Wait for them.';\n```\n"),
 		}, nil)
 	}
-	if ev, err := run("prompt"); err == nil || !strings.Contains(err.Error(), "needs an open session") {
+	if ev, err := run("prompt", true); err == nil || !strings.Contains(err.Error(), "needs an open session") {
 		t.Errorf("a prompt spawned %v: %v", ev.GetSpawned(), err)
 	}
 	if n := len(d.sessions.list()); n != 0 {
 		t.Errorf("%d agents started for a prompt", n)
 	}
-	ev, err := run("workflow")
-	if err != nil || len(ev.GetSpawned()) != 1 {
-		t.Fatalf("a workflow spawned %v: %v", ev.GetSpawned(), err)
+	for _, may := range []struct {
+		mode  string
+		first bool
+	}{{"workflow", true}, {"prompt", false}} {
+		if ev, err := run(may.mode, may.first); err != nil || len(ev.GetSpawned()) != 1 {
+			t.Errorf("a %s, first %v, spawned %v: %v", may.mode, may.first, ev.GetSpawned(), err)
+		}
 	}
 }
 
