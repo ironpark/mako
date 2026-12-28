@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -197,6 +198,87 @@ func TestAnAgentDroppedInACardJoinsInPlace(t *testing.T) {
 	}
 }
 
+// While an agent is dragged where it would join, the row or card is outlined,
+// with a line where among its rows it would go, and nothing is while the drop
+// only orders the rows, or could not join.
+func TestATeamIsOutlinedWhileADropWouldJoinIt(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog", "elk")
+	under(list[1], "ant")
+	under(list[2], "ant")
+	r := newTeamRig(t, list...)
+	drags := agentDrags{}
+	r.p = ggui.ProbeBuilder(func() ggui.Widget {
+		st := newSidebarState(r.model)
+		l := r.listAgents(st, allSpace, signal.Get(st.view))
+		return widget.Padding(agentRows(r.model, signal.Get(st.view), l, nil, nil, &rowReveal{}, drags), 120, 0, 0, 0)
+	}, ggui.Sz(190, 600))
+	t.Cleanup(r.p.Close)
+	r.p.Frame()
+	shown := &teamDropRows{drag: drags.of("none:"), teams: [][]string{{"ant", "bee", "cat"}, {"dog"}, {"elk"}}, kids: map[string]*agentDrag{"ant": drags.of("none::ant")}}
+	// over holds agent id at a point, and says what is outlined, and how far
+	// down the list the line is, -1 for none.
+	over := func(id string, at ggui.Point) (string, float64) {
+		t.Helper()
+		from := r.row(t, id)
+		r.p.Press(from)
+		for i := 1; i <= 8; i++ {
+			r.p.Move(ggui.Pt(from.X, from.Y+(at.Y-from.Y)*float64(i)/8))
+			r.p.Frame()
+		}
+		lead, line := "", -1.0
+		if card, _, ok := shown.outlined(); ok {
+			lead = shown.drag.aim.lead
+			if rows := map[string]float64{"ant": 3, "elk": 1}[lead]; card.Size.H < rows*r.p.FindAll(ggui.RoleButton)[0].Rect.Size.H {
+				t.Errorf("the outline of %s is %v", lead, card)
+			}
+		}
+		if y, ok := shown.landsAt(); ok {
+			line = y
+		}
+		r.p.Type(ggui.Mods{}, ggui.KeyEscape)
+		r.p.Release(at)
+		r.p.Frame()
+		r.p.Advance(2 * agentEaseTime)
+		r.p.Frame()
+		if shown.drag.aim != (teamAim{}) {
+			t.Fatal("the outline stays after the drag")
+		}
+		return lead, line
+	}
+	bee, cat, elk := r.row(t, "bee"), r.row(t, "cat"), r.row(t, "elk")
+	height := cat.Y - bee.Y
+	if lead, line := over("dog", r.row(t, "ant")); lead != "ant" || line >= 0 {
+		t.Errorf("over the lead: %q is outlined, a line at %v", lead, line)
+	}
+	lead, line := over("dog", cat.Add(ggui.Pt(0, -5)))
+	above, between := over("dog", bee.Add(ggui.Pt(0, -5)))
+	if lead != "ant" || above != "ant" || line-between < height-1 || line-between > height+1 {
+		t.Errorf("over the card: %q and %q are outlined, lines at %v and %v", lead, above, line, between)
+	}
+	if lead, line := over("dog", elk); lead != "elk" || line >= 0 {
+		t.Errorf("over a row alone: %q is outlined, a line at %v", lead, line)
+	}
+	for what, c := range map[string]struct {
+		id string
+		at ggui.Point
+	}{
+		"between two rows":       {"dog", elk.Add(ggui.Pt(0, height/2))},
+		"in its own card":        {"cat", bee},
+		"its own lead's row":     {"cat", r.row(t, "ant")},
+		"on one of its own team": {"ant", bee},
+	} {
+		if lead, line := over(c.id, c.at); lead != "" || line >= 0 {
+			t.Errorf("%s: %q is outlined, a line at %v", what, lead, line)
+		}
+	}
+	if lead, line := over("cat", elk.Add(ggui.Pt(0, height/2))); lead != "" || line < 0 {
+		t.Errorf("leaving: %q is outlined, a line at %v", lead, line)
+	}
+	if len(r.teams()) != 2 || r.asks() != "" {
+		t.Fatalf("drags taken back changed the teams: %v", r.teams())
+	}
+}
+
 // A folded team takes an agent on its lead's row, which counts it at once.
 func TestAFoldedTeamTakesAnAgentIn(t *testing.T) {
 	list := inFolder("ant", "bee", "cat", "dog")
@@ -356,7 +438,7 @@ func TestJoiningAcrossProjects(t *testing.T) {
 	if r.teams()["dog"] != "" {
 		t.Fatal("dog is in the team it was dragged out of")
 	}
-	r.want(t, "dog dropped under bee", "ant", "cat", "bee", "dog")
+	r.want(t, "dog dropped under bee", "ant", "cat", "dog", "bee")
 }
 
 // A poll begun before the daemon answered has the agent where it was, and is not

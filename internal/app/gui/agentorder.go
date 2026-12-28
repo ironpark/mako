@@ -353,6 +353,7 @@ type agentDrag struct {
 	rects  []ggui.Rect             // where each row is at rest, from the list's top
 	settle bool                    // rows moved: ease them from where they were drawn
 	reveal string                  // the row the keyboard moved, to scroll into view, "" for none
+	aim    teamAim                 // where an agent dragged over the list would join a team or leave one
 }
 
 // rowAt is the index of the row that one dropped foot above the list's end

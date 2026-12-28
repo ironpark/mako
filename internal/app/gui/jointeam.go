@@ -3,6 +3,7 @@ package gui
 import (
 	"cmp"
 	"context"
+	"image/color"
 	"slices"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	shared "github.com/ironpark/mako/internal/wire/workspace"
@@ -250,9 +252,19 @@ type teamDrops struct {
 	list agentList
 	// rows is the list's order without the agents moving, for their new places.
 	rows func() []string
-	// stays hears of an agent dropped back in its project's group, nil where
-	// the group is no project's.
+	// group is the project whose group the list is, nil for none, and stays
+	// hears of an agent dropped in it, to be there.
+	group *sessionGroup
 	stays func(id string)
+}
+
+// here reports whether agent id is one of the list's project, if it has one.
+func (t *teamDrops) here(id string) bool {
+	if t.group == nil {
+		return true
+	}
+	_, ok := sessionIn(t.group.Sessions, id)
+	return ok
 }
 
 // joins reports whether agent id, dropped on the team of lead, joins it. One
@@ -365,6 +377,7 @@ type teamDropRows struct {
 	teams [][]string
 	// kids are the drags of the teams' cards, by lead.
 	kids map[string]*agentDrag
+	line color.Color
 }
 
 // teamEdge is how much of a row, at either end of it or of its card, a drop
@@ -372,6 +385,7 @@ type teamDropRows struct {
 const teamEdge = 0.3
 
 func (w *teamDropRows) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w.line = ggui.ResolveColor(skin.AccentBright, env)
 	return ggui.MeasureWidget(w.child, c, env)
 }
 
@@ -401,8 +415,64 @@ func (w *teamDropRows) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						&joinDrop{list: w, team: team, foot: r.Origin.Y + zone.Origin.Y + zone.Size.H - top})
 				}
 			}
+			if clipped {
+				o = o.Clip(clip)
+			}
+			w.paintAim(o.Inert(), r)
 		})
 	})
+}
+
+// teamAim is what a drag over a list would do there: join the team of lead,
+// before the at-th of the others on its card or, for -1, as the last of them,
+// or leave its own for between two rows, y down the list.
+type teamAim struct {
+	lead   string
+	at     int
+	leaves bool
+	y      float64
+}
+
+// paintAim outlines the row or card of the team the agent dragged would join,
+// and draws a line where it would go among the rows of the card, or of the list
+// for one that leaves.
+func (w *teamDropRows) paintAim(dst *ggui.Canvas, r ggui.Rect) {
+	if card, radius, ok := w.outlined(); ok {
+		dst.StrokeRoundRect(ggui.Rct(r.Origin.Add(card.Origin), card.Size), radius, 1, w.line)
+	}
+	if y, ok := w.landsAt(); ok {
+		dst.FillRoundRect(ggui.Rct(r.Origin.Add(ggui.Pt(agentRowSide, y-1)), ggui.Sz(r.Size.W-2*agentRowSide, 2)), 1, w.line)
+	}
+}
+
+// outlined is where in the list the row or card is that the agent dragged would
+// join, and how round it is.
+func (w *teamDropRows) outlined() (card ggui.Rect, radius float64, ok bool) {
+	lead := w.drag.aim.lead
+	i := slices.IndexFunc(w.teams, func(team []string) bool { return team[0] == lead })
+	if i < 0 {
+		return ggui.Rect{}, 0, false
+	}
+	return w.drag.rects[i], pick(w.kids[lead] != nil, teamFrameRadius, 8.0), true
+}
+
+// landsAt is how far down the list, between two rows, the agent dragged would
+// go, if it would be put between two.
+func (w *teamDropRows) landsAt() (y float64, ok bool) {
+	aim := w.drag.aim
+	if aim.leaves {
+		return aim.y, true
+	}
+	card, _, ok := w.outlined()
+	kids := w.kids[aim.lead]
+	if !ok || kids == nil || aim.at < 0 {
+		return 0, false
+	}
+	y = kids.height()
+	if aim.at < len(kids.rects) {
+		y = kids.rects[aim.at].Origin.Y
+	}
+	return card.Origin.Y + card.Size.H - teamFrameSide - kids.height() + y, true
 }
 
 // leaveZones has the halves of each row, and what is past the list's ends, take
@@ -419,10 +489,10 @@ func (w *teamDropRows) leaveZones(dst *ggui.Canvas, r ggui.Rect) {
 			above := min(w.drag.above, agentHeadingSlop)
 			zone(-above, above, leaveDrop{before: first, end: true})
 		}
-		zone(row.Origin.Y, half, leaveDrop{row: first, before: first})
-		zone(row.Origin.Y+half, half+agentRowGap, leaveDrop{row: first, after: last})
+		zone(row.Origin.Y, half, leaveDrop{row: first, before: first, y: row.Origin.Y})
+		zone(row.Origin.Y+half, half+agentRowGap, leaveDrop{row: first, after: last, y: row.Origin.Y + row.Size.H})
 		if i == len(w.teams)-1 {
-			zone(row.Origin.Y+row.Size.H, w.drag.below, leaveDrop{after: last, end: true})
+			zone(row.Origin.Y+row.Size.H, w.drag.below, leaveDrop{after: last, end: true, y: row.Origin.Y + row.Size.H})
 		}
 	}
 }
@@ -441,8 +511,14 @@ type joinDropKey struct {
 
 func (z *joinDrop) HitID() any                           { return joinDropKey{z.list.drag, z.team[0]} }
 func (z *joinDrop) HandlePointer(ggui.PointerEvent) bool { return false }
-func (z *joinDrop) DropHover(bool)                       {}
-func (z *joinDrop) DropOver(any, ggui.Point)             {}
+func (z *joinDrop) DropOver(_ any, at ggui.Point)        { z.list.drag.aim.at = z.place(at.Y) }
+
+func (z *joinDrop) DropHover(over bool) {
+	z.list.drag.aim = teamAim{}
+	if over {
+		z.list.drag.aim = teamAim{lead: z.team[0], at: -1}
+	}
+}
 
 func (z *joinDrop) AcceptsDrop(v any) bool {
 	d, ok := v.(tabDrag)
@@ -470,11 +546,13 @@ func (z *joinDrop) place(y float64) int {
 
 // leaveDrop is where an agent dragged off its own card is dropped to leave its
 // team: half a row or card, whose first agent is row, or past an end of the
-// list. It goes after the row after, or before the row before.
+// list. It goes after the row after, or before the row before. One of another
+// project is left to the list's group (agentGroupDrop), which it moves to.
 type leaveDrop struct {
 	list               *teamDropRows
 	row, after, before string
 	end                bool
+	y                  float64 // where between the list's rows that is
 }
 
 type leaveDropKey struct {
@@ -485,12 +563,18 @@ type leaveDropKey struct {
 
 func (z *leaveDrop) HitID() any                           { return leaveDropKey{z.list.drag, z.after, z.before, z.end} }
 func (z *leaveDrop) HandlePointer(ggui.PointerEvent) bool { return false }
-func (z *leaveDrop) DropHover(bool)                       {}
 func (z *leaveDrop) DropOver(any, ggui.Point)             {}
+
+func (z *leaveDrop) DropHover(over bool) {
+	z.list.drag.aim = teamAim{}
+	if over {
+		z.list.drag.aim = teamAim{leaves: true, y: z.y}
+	}
+}
 
 func (z *leaveDrop) AcceptsDrop(v any) bool {
 	d, ok := v.(tabDrag)
-	return ok && z.list.leaves(d.ID) && z.list.list.leads[d.ID] != z.row
+	return ok && z.list.here(d.ID) && z.list.leaves(d.ID) && z.list.list.leads[d.ID] != z.row
 }
 
 func (z *leaveDrop) Drop(v any, _ ggui.Point) {

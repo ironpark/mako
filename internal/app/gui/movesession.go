@@ -569,7 +569,7 @@ func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, drop
 			}
 			return
 		}
-		if _, own := sessionIn(g.Sessions, d.Value.ID); !own && drops.leaves(d.Value.ID) {
+		if !drops.here(d.Value.ID) && drops.leaves(d.Value.ID) {
 			drops.leave(d.Value.ID, "", "")
 			return
 		}

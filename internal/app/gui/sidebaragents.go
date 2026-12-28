@@ -669,7 +669,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				}
 				m.moveSession(id, dest)
 			}
-			drops.stays = stays
+			drops.group, drops.stays = &target, stays
 		}
 		arrange := func(moved []string) {
 			m.arrangeAgents(l.withFolded(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
