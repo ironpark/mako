@@ -369,26 +369,30 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 }
 
 // Only a finished job's row takes the colour of done: not one whose agent
-// still wraps up, waits on the user or has steps left.
+// still wraps up, waits on the user, failed or has steps left.
 func TestOnlyAFinishedRowIsDone(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		status   protocol.AgentStatus
 		steps    uint32
 		keepDone bool
+		authErr  *protocol.AuthError
 		want     rowShare
 	}{
-		"part way":         {protocol.AgentWorking, 1, false, rowShare{Of: 0.25}},
-		"wrapping up":      {protocol.AgentWorking, 4, false, rowShare{Of: 1}},
-		"finished":         {protocol.AgentDone, 4, false, rowShare{Of: 1, Done: true}},
-		"waiting":          {protocol.AgentWaiting, 4, false, rowShare{Of: 1}},
-		"in a team":        {protocol.AgentDone, 1, true, rowShare{Of: 1, Done: true}},
-		"tells no status":  {"", 4, false, rowShare{Of: 1, Done: true}},
-		"ended unfinished": {protocol.AgentDone, 1, false, rowShare{}},
+		"part way":         {protocol.AgentWorking, 1, false, nil, rowShare{Of: 0.25}},
+		"wrapping up":      {protocol.AgentWorking, 4, false, nil, rowShare{Of: 1}},
+		"finished":         {protocol.AgentDone, 4, false, nil, rowShare{Of: 1, Done: true}},
+		"waiting":          {protocol.AgentWaiting, 4, false, nil, rowShare{Of: 1}},
+		"in a team":        {protocol.AgentDone, 1, true, nil, rowShare{Of: 1, Done: true}},
+		"tells no status":  {"", 4, false, nil, rowShare{Of: 1, Done: true}},
+		"failed":           {protocol.AgentError, 4, false, nil, rowShare{Of: 1}},
+		"signed out":       {protocol.AgentDone, 4, false, &protocol.AuthError{}, rowShare{Of: 1}},
+		"team signed out":  {protocol.AgentDone, 1, true, &protocol.AuthError{}, rowShare{Of: 1}},
+		"ended unfinished": {protocol.AgentDone, 1, false, nil, rowShare{}},
 	} {
 		m := newShortcutsTestModel(t)
 		m.sessions.advanceMinute(now)
-		next := []*protocol.SessionInfo{{Id: "ant000000", NodeId: "n1", Agent: "claude", State: protocol.StateRunning, Status: c.status, StateSeq: 2, AttentionSeq: 2,
+		next := []*protocol.SessionInfo{{Id: "ant000000", NodeId: "n1", Agent: "claude", State: protocol.StateRunning, Status: c.status, AuthError: c.authErr, StateSeq: 2, AttentionSeq: 2,
 			JobProgress: &protocol.JobProgress{Done: c.steps, Total: 4, At: protocol.Time(now)}}}
 		m.noteStatus(next)
 		signal.Set(m.sessions.Sessions, next)

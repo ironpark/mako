@@ -203,11 +203,11 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	s, _ := m.session(id)
 	if keepDone && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentDone && !waitsOnUser(s) {
-		return rowShare{Of: 1, Done: true}
+		return rowShare{Of: 1, Done: !failed(s)}
 	}
 	now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)
 	share := rowShare{Of: jobShare(s, m.sessions.peekUnread()[id], worked, now)}
-	share.Done = share.Of == 1 && !protocol.AtWork(s.GetStatus()) && !waitsOnUser(s)
+	share.Done = share.Of == 1 && !protocol.AtWork(s.GetStatus()) && !waitsOnUser(s) && !failed(s)
 	if jobTimed(s, now) {
 		share.Creeps = protocol.TimeOf(s.GetJobProgress().GetAt())
 		share.Next = rowCreepEvery - worked%rowCreepEvery
@@ -218,8 +218,8 @@ func rowShareOf(m *model, id string, keepDone bool) rowShare {
 // rowShare is how far a row is filled.
 type rowShare struct {
 	Of float64
-	// Done is whether the agent is through with the job, not wrapping it up
-	// or waiting on the user.
+	// Done is whether the agent is through with the job, not wrapping it up,
+	// waiting on the user or stopped by an error.
 	Done bool
 	// Creeps is the report the fill creeps on from, zero when it stands, and
 	// Next how long until its next step.
