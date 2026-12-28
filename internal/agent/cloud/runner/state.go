@@ -77,9 +77,10 @@ func (s *state) save() error {
 
 // created finds the session claude says it created, in the command it
 // prints to resume it or the link to it. What comes before "Created cloud
-// session" is ignored, and when multiple IDs appear (e.g., if the session
-// title quotes an earlier URL), the last --teleport match wins, falling back
-// to the last claude.ai/code/ match.
+// session" is ignored, as is the rest of that line, the session's title, which
+// may quote another session: claude stopped short of the lines below it has
+// named none. When multiple IDs appear, the last --teleport match wins, falling
+// back to the last claude.ai/code/ match.
 var (
 	createdMarker   = regexp.MustCompile(`Created\s*cloud\s*session`)
 	createdTeleport = regexp.MustCompile(`--teleport\s*((?:session|cse)_[A-Za-z0-9_-]+)`)
@@ -88,11 +89,12 @@ var (
 
 // What claude prints of a permission mode, without its spaces, which may be
 // cursor moves: that it is about one at all, and that a session it created
-// is in another. The session's title, which the task gives it, is left out.
+// is in another. The session's title, which the task gives it and which may hold
+// a link itself, is left out, with all up to where claude names the session.
 var (
 	aboutMode    = regexp.MustCompile(`permission-?mode|automode`)
 	otherMode    = regexp.MustCompile(`didnotapply|wasn.tapplied|couldnotberequested|notamodeacloudsession`)
-	createdTitle = regexp.MustCompile(`createdcloudsession.*?claude\.ai/code/`)
+	createdTitle = regexp.MustCompile(`createdcloudsession.*(?:claude\.ai/code/|--teleport)`)
 	spaces       = regexp.MustCompile(`\s+`)
 )
 
@@ -117,7 +119,7 @@ func createdID(output []byte) string {
 	if loc == nil {
 		return ""
 	}
-	tail := plain[loc[1]:]
+	_, tail, _ := strings.Cut(plain[loc[1]:], "\n")
 	if all := createdTeleport.FindAllStringSubmatch(tail, -1); len(all) > 0 {
 		return all[len(all)-1][1]
 	}

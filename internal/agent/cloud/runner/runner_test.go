@@ -21,7 +21,8 @@ func TestCreatedID(t *testing.T) {
 		"Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01Ab?from=cli&m=0\r\nResume with: claude --teleport session_01Ab":                  "session_01Ab",
 		"Created\x1b[1Ccloud\x1b[1Csession: x\r\n\x1b[2mResume with: claude --teleport cse_9z-a_1\x1b[0m":                                                         "cse_9z-a_1",
 		"Created cloud session: See https://claude.ai/code/session_OLD\r\nView: https://claude.ai/code/session_NEW\r\nResume with: claude --teleport session_NEW": "session_NEW",
-		"Error: see https://claude.ai/code/session_old": "",
+		"Created cloud session: See https://claude.ai/code/session_OLD\r\n":                                                                                       "",
+		"Error: see https://claude.ai/code/session_old":                                                                                                           "",
 		"": "",
 	} {
 		if got := createdID([]byte(out)); got != want {
@@ -347,8 +348,14 @@ func TestModeTheServerChangedIsTold(t *testing.T) {
 
 func TestTitleIsNoRefusal(t *testing.T) {
 	const view = "\r\nView: https://claude.ai/code/session_1?m=0\r\n"
-	if startedInOtherMode([]byte("Created cloud session: Fix: the mode wasn't applied" + view)) {
-		t.Error("the session's title taken for a refusal")
+	for _, out := range []string{
+		"Fix: the mode wasn't applied" + view,
+		"Fix: the mode wasn't applied\r\nResume with: claude --teleport cse_9",
+		"See https://claude.ai/code/session_0, the patch did not apply" + view,
+	} {
+		if startedInOtherMode([]byte("Created cloud session: " + out)) {
+			t.Errorf("the session's title taken for a refusal in %q", out)
+		}
 	}
 	if !startedInOtherMode([]byte("Created cloud session: T" + view + "The auto permission mode wasn’t applied.")) {
 		t.Error("a refusal missed")
