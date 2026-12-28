@@ -673,6 +673,17 @@ something there.
 
 - The first message starts the session. Claude Code may first ask, in the
   session's terminal, whether to trust the folder or upload the repository.
+- **Permission mode**, under **claude cloud** in **Settings → Agents →
+  claude**, is the mode every new cloud session starts in, also one that
+  another agent spawns: Auto, Accept edits or Plan. Without one, Claude Code
+  chooses, and the session may stop to ask for approvals that show only on
+  its page. In the configuration it is
+  `{ "agents": { "claude-cloud": { "permission": "auto" } } }`, with `auto`,
+  `acceptEdits` or `plan`; a profile may have its own. Cloud sessions can't
+  bypass permissions, so `yolo` counts as none chosen. The mode is given once,
+  as the session is created: reopening it changes nothing, and you change the
+  mode of a running session on its page. If Claude Code refuses the mode, or
+  the session starts in another, the chat says so.
 - What you type after that, and what other agents send with `send_message`,
   goes to the same session. `/open` opens its page.
 - Replies come a few seconds after Claude writes them, a message at a time.

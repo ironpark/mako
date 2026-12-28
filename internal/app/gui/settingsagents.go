@@ -535,6 +535,7 @@ func (pg *agentPage) cloudSection(c agentDraft, mono ggui.TextStyle) []ggui.Widg
 			agentOffered(m, c.ID, c.Agent),
 		).Gap(8).Align(widget.AlignCenter)).Pad(20, 0, 0, 0),
 		card(
+			modelEffortPermissionRow(m, c, c.Agent, mono, false),
 			prefSwitch(m, T("Attach pictures and larger files"),
 				T("They go on a temporary branch of the project's GitHub repository, which mako deletes after a day. Only private repositories are used, never public ones."),
 				func(p *prefs) *bool { return &p.CloudFiles }),
