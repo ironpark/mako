@@ -300,7 +300,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		if cur, ok := sessionIn(sessions, g.Active); ok {
 			nodeID, project = localLocationOf(self, cur.GetNodeId(), cur.GetProject(), cur.GetRepo(), cur.GetRemote(), spaces.Projects, sessions, kept)
 			tabLocated = true
-			if scopedHere && !scope.scopeKey.holds(m.shownScope(spaces.Projects, cur)) {
+			if scopedHere && !scope.scopeKey.holds(m.listedScope(spaces.Projects, cur)) {
 				tabLocated = false
 			}
 		} else if d, ok := docs[g.Active]; ok && d.Root.Path != "" {

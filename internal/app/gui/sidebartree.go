@@ -195,7 +195,7 @@ func (m *model) activateScopedSession(k scopeKey) {
 // move out of k is no longer listed there, and one waiting to move into it has
 // its tab where it still is.
 func (m *model) opensIn(k scopeKey, defs []project, s *protocol.SessionInfo) bool {
-	return k.holds(sessionScope(defs, s)) && k.holds(m.shownScope(defs, s))
+	return k.holds(sessionScope(defs, s)) && k.holds(m.listedScope(defs, s))
 }
 
 // locationScope finds the deepest project section (and sub-project root for a
@@ -271,7 +271,7 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 		if !ok {
 			return scopeKey{}, false
 		}
-		k := m.shownScope(defs, s)
+		k := m.listedScope(defs, s)
 		if !slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.Key == k.Section }) {
 			return scopeKey{}, false
 		}

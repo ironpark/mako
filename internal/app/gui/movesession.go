@@ -497,9 +497,7 @@ func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.Sess
 		if i < 0 {
 			continue
 		}
-		s, space := proto.CloneOf(sessions[i]), m.spaceAhead(to, sessions[i])
-		s.Project, s.Worktree, s.Branch = to.dir, nil, ""
-		s.Repo, s.Owner, s.Remote = to.repo, to.owner, to.remote
+		s, space := to.preview(sessions[i]), m.spaceAhead(to, sessions[i])
 		if spaces == nil {
 			spaces, sessions = map[string]string{}, slices.Clone(sessions)
 		}
@@ -508,11 +506,21 @@ func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.Sess
 	return sessions, spaces
 }
 
-// shownScope is the scope the sidebar lists session s in: where it goes,
+// preview is s in the folder mv takes it to.
+func (mv *folderMove) preview(s *protocol.SessionInfo) *protocol.SessionInfo {
+	s = proto.CloneOf(s)
+	s.Project, s.Worktree, s.Branch = mv.dir, nil, ""
+	s.Repo, s.Owner, s.Remote = mv.repo, mv.owner, mv.remote
+	return s
+}
+
+// listedScope is the scope the sidebar lists session s in: where it goes,
 // while it is on the move.
-func (m *model) shownScope(defs []project, s *protocol.SessionInfo) scopeKey {
-	shown, _ := m.previewMoves([]*protocol.SessionInfo{s})
-	return sessionScope(defs, shown[0])
+func (m *model) listedScope(defs []project, s *protocol.SessionInfo) scopeKey {
+	if to := signal.Get(m.sessions.Moves)[s.GetId()].shown(); to != nil {
+		s = to.preview(s)
+	}
+	return sessionScope(defs, s)
 }
 
 // movers are the IDs of the sessions listed in groups that still work

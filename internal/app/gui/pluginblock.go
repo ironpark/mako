@@ -455,7 +455,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			}
 		}
 		if cur, ok := sessionIn(sessions, tabID); ok {
-			if !wc.scopedHere || wc.curScope.holds(m.shownScope(p.Projects, cur)) {
+			if !wc.scopedHere || wc.curScope.holds(m.listedScope(p.Projects, cur)) {
 				if pl := placeSession(p.Projects, cur); pl.At >= 0 {
 					return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
 				}
