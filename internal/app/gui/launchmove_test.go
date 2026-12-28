@@ -148,9 +148,9 @@ func TestNewSessionDraggedToProject(t *testing.T) {
 	}
 }
 
-// With the agents grouped by project, a new session of a group further up is
-// under them all, taking no agent's number, until it is dropped in a group:
-// at that very place, whether it is its own project's or another's.
+// With the agents grouped by project, a new session is above the projects, in
+// none of them, until it is dropped in a group: at that very place, whether it
+// is its own project's or another's.
 func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
 	for _, c := range []struct {
@@ -177,7 +177,7 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 			for range 3 {
 				p.Frame()
 			}
-			if got, want := signal.Untrack(m.slotTabs), []string{ant, bee, cat, id}; !slices.Equal(got, want) {
+			if got, want := signal.Untrack(m.slotTabs), []string{id, ant, bee, cat}; !slices.Equal(got, want) {
 				t.Fatalf("at first the rows are %q, want %q", got, want)
 			}
 			dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, c.on).Add(ggui.Pt(0, c.off)))
@@ -225,7 +225,7 @@ func TestNewSessionDroppedOnEmptyProjectIsListedInIt(t *testing.T) {
 			for _, g := range list.groups {
 				keys = append(keys, g.Key)
 			}
-			rows = m.groupedRows(list, launches)
+			rows, _ = m.groupedRows(list, launches)
 			return true
 		})
 		return keys, rows
@@ -246,10 +246,10 @@ func TestNewSessionDroppedOnEmptyProjectIsListedInIt(t *testing.T) {
 		t.Fatalf("it is to start in %s", got)
 	}
 	keys, rows := groups()
-	if len(keys) != 3 || len(rows) != 4 || !slices.Equal(rows[1], []string{id}) {
-		t.Fatalf("the groups are %q with the rows %q, want %s in the second", keys, rows, id)
+	if len(keys) != 3 || len(rows) != 4 || !slices.Equal(rows[2], []string{id}) {
+		t.Fatalf("the groups are %q with the rows %q, want %s in the second project", keys, rows, id)
 	}
-	if got, want := signal.Untrack(m.slotTabs), []string{ant, id, cat, other}; !slices.Equal(got, want) {
+	if got, want := signal.Untrack(m.slotTabs), []string{other, ant, id, cat}; !slices.Equal(got, want) {
 		t.Fatalf("the rows are %q, want %q", got, want)
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "b"); !ok { // the tree's is a button
@@ -257,7 +257,13 @@ func TestNewSessionDroppedOnEmptyProjectIsListedInIt(t *testing.T) {
 	}
 
 	// Back to a project with agents, the empty one's heading goes.
-	dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat"))
+	var placed ggui.Point // the lower of the two, the other being above the projects
+	for _, f := range p.FindAll(ggui.RoleButton) {
+		if c := f.Center(); f.Label == "New session" && f.Rect.Origin.X < 200 && c.Y > placed.Y {
+			placed = c
+		}
+	}
+	dragRow(t, p, placed, sidebarRowAt(t, p, "cat"))
 	m.setScope(scopeKey{})
 	p.Frame()
 	if keys, _ := groups(); len(keys) != 2 || signal.Peek(l.Form).Project != "/w/c" {
@@ -388,7 +394,7 @@ func TestNewSessionMoveEdgeCases(t *testing.T) {
 		l2, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
 		m.setScope(scopeKey{})
 		p.Frame()
-		want := []string{"ant000000", "bee000000", l1, l2}
+		want := []string{l1, l2, "ant000000", "bee000000"}
 		if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
 			t.Fatalf("slots = %q, want %q", got, want)
 		}

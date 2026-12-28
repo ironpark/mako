@@ -556,16 +556,18 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	l = m.withLaunchGroups(l, launches)
 	var rows []ggui.Widget
-	for i, groupIDs := range m.groupedRows(l, launches) {
+	grouped, ownAt := m.groupedRows(l, launches)
+	groups := l.groups
+	for i, groupIDs := range grouped {
 		var g agentGroup
-		own := i == len(l.groups) // the new sessions'
+		own := i == ownAt // the new sessions'
 		if !own {
-			g = l.groups[i]
+			g, groups = groups[0], groups[1:]
 		}
 		var group []ggui.Widget
 		loose := !own && l.loose(g)
 		switch {
-		case loose && i > 0: // apart from those pinned
+		case i > 0 && (loose || own && l.by != agentGroupNone && l.groups[i-1].Pinned): // apart from those pinned
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -585,7 +587,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick(own || loose && i > 0, 0, pick(loose, agentDragSlop, agentHeadingSlop)), pick(i >= len(l.groups)-1, agentDragSlop, 0)
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
 		}
 		var in []ggui.Widget
 		for _, id := range groupIDs {
