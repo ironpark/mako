@@ -283,8 +283,6 @@ type Envelope struct {
 	//	*Envelope_ForgeBranchStatus
 	//	*Envelope_ForgeBranchStatusResult
 	//	*Envelope_SetSessionParent
-	//	*Envelope_TakeStoppedChats
-	//	*Envelope_StoppedChats
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2510,24 +2508,6 @@ func (x *Envelope) GetSetSessionParent() *SetSessionParent {
 	return nil
 }
 
-func (x *Envelope) GetTakeStoppedChats() *TakeStoppedChats {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_TakeStoppedChats); ok {
-			return x.TakeStoppedChats
-		}
-	}
-	return nil
-}
-
-func (x *Envelope) GetStoppedChats() *StoppedChats {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_StoppedChats); ok {
-			return x.StoppedChats
-		}
-	}
-	return nil
-}
-
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3549,15 +3529,6 @@ type Envelope_SetSessionParent struct {
 	SetSessionParent *SetSessionParent `protobuf:"bytes,306,opt,name=set_session_parent,json=setSessionParent,proto3,oneof"`
 }
 
-type Envelope_TakeStoppedChats struct {
-	// The chats of the user's that their leads closed (revision 110).
-	TakeStoppedChats *TakeStoppedChats `protobuf:"bytes,307,opt,name=take_stopped_chats,json=takeStoppedChats,proto3,oneof"`
-}
-
-type Envelope_StoppedChats struct {
-	StoppedChats *StoppedChats `protobuf:"bytes,308,opt,name=stopped_chats,json=stoppedChats,proto3,oneof"`
-}
-
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -4040,10 +4011,6 @@ func (*Envelope_ForgeBranchStatusResult) isEnvelope_Body() {}
 
 func (*Envelope_SetSessionParent) isEnvelope_Body() {}
 
-func (*Envelope_TakeStoppedChats) isEnvelope_Body() {}
-
-func (*Envelope_StoppedChats) isEnvelope_Body() {}
-
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -4113,7 +4080,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xed\x7f\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xe2~\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4386,9 +4353,7 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x13git_snapshot_result\x18\xaf\x02 \x01(\v2\x1a.mako.v2.GitSnapshotResultH\x00R\x11gitSnapshotResult\x12M\n" +
 	"\x13forge_branch_status\x18\xb0\x02 \x01(\v2\x1a.mako.v2.ForgeBranchStatusH\x00R\x11forgeBranchStatus\x12`\n" +
 	"\x1aforge_branch_status_result\x18\xb1\x02 \x01(\v2 .mako.v2.ForgeBranchStatusResultH\x00R\x17forgeBranchStatusResult\x12J\n" +
-	"\x12set_session_parent\x18\xb2\x02 \x01(\v2\x19.mako.v2.SetSessionParentH\x00R\x10setSessionParent\x12J\n" +
-	"\x12take_stopped_chats\x18\xb3\x02 \x01(\v2\x19.mako.v2.TakeStoppedChatsH\x00R\x10takeStoppedChats\x12=\n" +
-	"\rstopped_chats\x18\xb4\x02 \x01(\v2\x15.mako.v2.StoppedChatsH\x00R\fstoppedChatsB\x06\n" +
+	"\x12set_session_parent\x18\xb2\x02 \x01(\v2\x19.mako.v2.SetSessionParentH\x00R\x10setSessionParentB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4651,8 +4616,6 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*ForgeBranchStatus)(nil),             // 239: mako.v2.ForgeBranchStatus
 	(*ForgeBranchStatusResult)(nil),       // 240: mako.v2.ForgeBranchStatusResult
 	(*SetSessionParent)(nil),              // 241: mako.v2.SetSessionParent
-	(*TakeStoppedChats)(nil),              // 242: mako.v2.TakeStoppedChats
-	(*StoppedChats)(nil),                  // 243: mako.v2.StoppedChats
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4896,13 +4859,11 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	239, // 238: mako.v2.Envelope.forge_branch_status:type_name -> mako.v2.ForgeBranchStatus
 	240, // 239: mako.v2.Envelope.forge_branch_status_result:type_name -> mako.v2.ForgeBranchStatusResult
 	241, // 240: mako.v2.Envelope.set_session_parent:type_name -> mako.v2.SetSessionParent
-	242, // 241: mako.v2.Envelope.take_stopped_chats:type_name -> mako.v2.TakeStoppedChats
-	243, // 242: mako.v2.Envelope.stopped_chats:type_name -> mako.v2.StoppedChats
-	243, // [243:243] is the sub-list for method output_type
-	243, // [243:243] is the sub-list for method input_type
-	243, // [243:243] is the sub-list for extension type_name
-	243, // [243:243] is the sub-list for extension extendee
-	0,   // [0:243] is the sub-list for field type_name
+	241, // [241:241] is the sub-list for method output_type
+	241, // [241:241] is the sub-list for method input_type
+	241, // [241:241] is the sub-list for extension type_name
+	241, // [241:241] is the sub-list for extension extendee
+	0,   // [0:241] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -5177,8 +5138,6 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_ForgeBranchStatus)(nil),
 		(*Envelope_ForgeBranchStatusResult)(nil),
 		(*Envelope_SetSessionParent)(nil),
-		(*Envelope_TakeStoppedChats)(nil),
-		(*Envelope_StoppedChats)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

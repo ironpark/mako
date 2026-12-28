@@ -33,13 +33,14 @@ func (d *Daemon) handleSetSessionParent(ctx context.Context, stream *transport.S
 		return errLeadUserOnly // before it goes to another node, as the user's
 	}
 	return serve(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.SetSessionParent) (*protocol.SessionInfo, error) {
-		return d.setSessionParent(strings.TrimSpace(r.GetSessionId()), strings.TrimSpace(r.GetParentSessionId()))
+		return d.setSessionParent(strings.TrimSpace(r.GetSessionId()), strings.TrimSpace(r.GetParentSessionId()), r.FromSessionId)
 	})
 }
 
 // setSessionParent puts session id in the team of session parent, or in none
-// with "", and tells it, the lead it gets and the one it leaves.
-func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, error) {
+// with "", and tells it, the lead it gets and the one it leaves. With from it
+// does so only while that session leads it, "" for none.
+func (d *Daemon) setSessionParent(id, parent string, from *string) (*protocol.SessionInfo, error) {
 	ids := []string{id}
 	if parent != "" {
 		ids = append(ids, parent)
@@ -59,6 +60,14 @@ func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, err
 	var prev string
 	var changed bool
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) (err error) {
+		for _, one := range ids {
+			if tx.Closing(one) {
+				return fmt.Errorf("session %q is being closed", one)
+			}
+		}
+		if rec, ok := tx.Record(id); ok && from != nil && rec.Def.ParentID != *from {
+			return &protocol.CodedError{Code: protocol.CodeChanged, Message: "the agent's team has changed since"}
+		}
 		if parent != "" {
 			mine, known := tx.Sandbox(id)
 			lead, leadKnown := tx.Sandbox(parent)
@@ -89,9 +98,23 @@ func (d *Daemon) setSessionParent(id, parent string) (*protocol.SessionInfo, err
 // the change.
 func (d *Daemon) leadChanged(id string) {
 	if s, ok := d.sessions.get(id); ok {
-		d.leads.follow(d, s)
+		d.leads.move(d, s)
 	}
 	d.live.notifyChanged(id)
+}
+
+// leadDeleted has the agents led, those session lead led until it was deleted,
+// go on in no team, and tells them so.
+func (d *Daemon) leadDeleted(lead string, led []string) {
+	for _, id := range led {
+		d.leadChanged(id)
+		info, ok := d.storeSessions().Info(id, nil)
+		if !ok || info.GetParentSessionId() != "" || !isAgent(info) || !d.supportsAgentMCP(info.GetAgent(), info.GetProfile(), d.agents()) {
+			continue // another leads it by now, or it reads no notes
+		}
+		// Kept for one not running yet, as when a restarted daemon ends a close.
+		d.noteParent(&protocol.SessionInfo{Id: lead, Project: info.GetProject()}, id, "The agent that led you was closed, and you are in no team now. Report to the user from now on, not to it.")
+	}
 }
 
 // tellMember leaves Mako's note to the agent info that parent leads it now, or
@@ -160,9 +183,17 @@ type leadFollow struct {
 	done chan struct{}
 }
 
-// follow follows s for its lead as its record has it, in place of the one it
+// follow follows s, which just started, for its lead. One that has exited by
+// now is told of too.
+func (l *leadFollows) follow(d *Daemon, s *session.Session) { l.set(d, s, true) }
+
+// move follows s for the lead it has now. Its new lead is not told of an exit
+// from before.
+func (l *leadFollows) move(d *Daemon, s *session.Session) { l.set(d, s, false) }
+
+// set follows s for its lead as its record has it, in place of the one it
 // was followed for, which no longer counts it as at work for it.
-func (l *leadFollows) follow(d *Daemon, s *session.Session) {
+func (l *leadFollows) set(d *Daemon, s *session.Session, exited bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	lead := ""
@@ -181,7 +212,7 @@ func (l *leadFollows) follow(d *Daemon, s *session.Session) {
 			old.ReportSubagent("", s.ID(), false, time.Now().UnixNano())
 		}
 	}
-	if lead == "" {
+	if lead == "" || !exited && s.Info().GetState() == protocol.StateExited {
 		return
 	}
 	d.reportProjectAgent(s, lead)

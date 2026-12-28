@@ -1126,7 +1126,6 @@ func (m *model) pollWith(ctx context.Context, periodic bool) {
 				noteAgents(nodes)
 				signal.Set(m.sessions.Nodes, nodes)
 			}
-			m.tellStoppedChats(nodes)
 		}
 		if fetchAccess {
 			signal.Set(m.settings.Access, access)

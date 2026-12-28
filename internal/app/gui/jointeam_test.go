@@ -25,17 +25,19 @@ type teamRig struct {
 	p          *ggui.Probe
 	led, moved chan string
 	refuse     func(id, lead string) error
+	from       chan *string  // who had to lead it for each change asked for
 	gate       chan struct{} // holds back the answer to a move until closed, nil for not
 }
 
 func newTeamRig(t *testing.T, sessions ...*protocol.SessionInfo) *teamRig {
 	t.Helper()
 	useEnglish(t)
-	rig := &teamRig{led: make(chan string, 64), moved: make(chan string, 64)}
+	rig := &teamRig{from: make(chan *string, 64), led: make(chan string, 64), moved: make(chan string, 64)}
 	rig.model, _ = fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		switch env.Type() {
 		case protocol.TypeSetSessionParent:
 			req, _ := protocol.Body[*protocol.SetSessionParent](env)
+			rig.from <- req.FromSessionId
 			rig.led <- req.GetSessionId() + "<" + req.GetParentSessionId()
 			if rig.refuse != nil {
 				if err := rig.refuse(req.GetSessionId(), req.GetParentSessionId()); err != nil {
@@ -420,6 +422,37 @@ func TestUndoOfATeam(t *testing.T) {
 	}
 }
 
+// A change of a team asked for amid another waits for its answer, and an undo
+// says whose team it takes the agent out of.
+func TestTeamChangesOfAnAgentGoInTurn(t *testing.T) {
+	r := newTeamRig(t, inFolder("ant", "bee", "cat", "dog")...)
+	answer := make(chan struct{})
+	r.refuse = func(string, string) error { <-answer; return nil }
+	r.shows(t)
+	r.setTeam("cat", "ant", func() {})
+	r.setTeam("cat", "bee", func() {})
+	r.setTeam("cat", "dog", func() {})
+	for _, want := range []string{"cat<ant", "cat<bee", "cat<dog"} {
+		if got := []string{r.asks(), r.asks()}; !slices.Equal(got, []string{want, ""}) {
+			t.Fatalf("the daemon was asked for %v, want %s alone", got, want)
+		}
+		if from := <-r.from; from != nil {
+			t.Fatalf("%s only from %q", want, *from)
+		}
+		answer <- struct{}{}
+		r.until(t, want, r.ledBy("cat", want[4:]))
+	}
+	close(answer)
+	if len(r.sessions.teamTurns) != 0 {
+		t.Fatalf("turns are left: %v", r.sessions.teamTurns)
+	}
+	r.p.Tap("Undo") // of the first notice still shown, whose team it has left since
+	r.until(t, "the undo asked", func() bool { return len(r.from) == 1 })
+	if from := <-r.from; from == nil || *from != "ant" {
+		t.Errorf("the undo is not of ant's team alone: %v", from)
+	}
+}
+
 // Grouped by project, joining an agent of another project moves the agent
 // there, once it is done, and stays if that is taken back. Leaving for another
 // project's group moves it too.
@@ -510,6 +543,21 @@ func TestJoiningALeadInAnotherSpace(t *testing.T) {
 	if m.subagentParentID("ant") != "" {
 		t.Fatal("the window remembers the lead ant left")
 	}
+}
+
+// The spaces put in another order while the daemon answers are the same spaces.
+func TestJoiningWhileTheSpacesAreReordered(t *testing.T) {
+	m := hubAndGame(t, "lead", "ant", "kid<ant", "mate")
+	m.keepFor(t, "game", "lead")
+	was := m.whereabouts()
+	m.updateSpaces(func(spaces []space) []space {
+		slices.Reverse(spaces)
+		return spaces
+	})
+	n := len(signal.Peek(m.Spaces).Spaces)
+	m.landTeam(&protocol.SessionInfo{Id: "ant", ParentSessionId: "lead", Joined: true}, was, nil)
+	wantListed(t, "joined", m, n, "mate")
+	wantListed(t, "joined", m, n-1, "ant", "kid", "lead")
 }
 
 // The lead's own space may be its project's, which keeps none of its sessions.

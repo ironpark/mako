@@ -334,11 +334,14 @@ func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map
 	}
 	defer lease.Release()
 	if phase == sessionstore.PhaseClosing {
+		var led []string
 		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			led = tx.LedBy(id)
 			return tx.DeleteSession(lease)
 		}); err != nil {
 			return false, err
 		}
+		d.leadDeleted(id, led)
 		d.unarchiveDeleted(id)
 		return false, nil
 	}

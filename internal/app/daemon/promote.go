@@ -53,7 +53,7 @@ func busyForPromotion(s *session.Session, info *protocol.SessionInfo, childAtWor
 	case s.SubagentsWorking():
 		return "session has a working subagent"
 	case childAtWork:
-		return "a child session is currently at work"
+		return "an agent in its team is currently at work"
 	}
 	return ""
 }

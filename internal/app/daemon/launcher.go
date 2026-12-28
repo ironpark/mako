@@ -350,7 +350,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 	}
 	// The user put a joined one in its lead's team: the lead's sandbox is no
 	// floor for it, as it is for one the lead starts.
-	if parentID := cmp.Or(priorParentID, st.parent); parentID != "" && !(existed && prior.Def.Joined) {
+	if parentID := cmp.Or(priorParentID, st.parent); parentID != "" && (!existed || !prior.Def.Joined) {
 		pluginParent := (st.owner != "" || existed) && strings.HasPrefix(parentID, plugin.ParentOf(""))
 		localParent := !pluginParent && st.parentNode == "" && (!existed || priorParentNodeID == "")
 		if localParent {

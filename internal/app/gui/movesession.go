@@ -792,7 +792,7 @@ func (m *model) leftRunning(s *protocol.SessionInfo) string {
 	case slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
 		return o.GetParentSessionId() == s.GetId() && onTurn(o)
 	}):
-		return T("An agent it started is still working.")
+		return T("An agent in its team is still working.")
 	}
 	return ""
 }

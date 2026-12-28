@@ -40,13 +40,7 @@ func (tx *Tx) SetParent(id, parent string) (prev string, changed bool, err error
 		up = rec.Def.ParentID
 	}
 	rec := tx.mutRecord(id)
-	starter := rec.Def.Starter()
-	rec.Def.ParentID = parent
-	rec.Def.Joined = parent != "" && parent != starter
-	rec.Def.StartedBy = ""
-	if parent != starter {
-		rec.Def.StartedBy = starter
-	}
+	rec.Def.LedBy(parent)
 	rec.Rev++
 	tx.dirty = true
 	return prev, true, nil

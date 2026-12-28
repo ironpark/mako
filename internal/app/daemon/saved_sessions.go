@@ -240,9 +240,6 @@ func (d *Daemon) loadSessions(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := d.keptLoaded(d.closed.load(filepath.Join(dir, "stopped-chats.json"))); err != nil {
-		return err
-	}
 
 	for _, rec := range d.storeSessions().AllRecords() {
 		if rec.Checkpoint != nil && rec.Checkpoint.Captured {
@@ -1183,7 +1180,7 @@ func ignoreUnknown(err error) error {
 func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) error {
 	var errs []error
 	for _, child := range d.storeSessions().LocalChildren(id) {
-		err := ignoreUnknown(d.closeSessionOf(child, id, "", false))
+		err := ignoreUnknown(d.closeSessionOf(child, id, ""))
 		if err != nil && !errors.Is(err, errNotLed) { // the user took it out of the team meanwhile
 			errs = append(errs, fmt.Errorf("close subagent %s: %w", child, err))
 		}
@@ -1208,18 +1205,13 @@ func (d *Daemon) closeSession(id string) error { return d.closeSessionKeeping(id
 func (d *Daemon) closeReopenable(id string) error { return d.closeSessionKeeping(id, true) }
 
 func (d *Daemon) closeSessionKeeping(id string, reopenable bool) error {
-	return d.closeSessionIf(id, reopenable, "", nil)
+	return d.closeSessionIf(id, reopenable, nil)
 }
 
-// closeSessionOf is closeSessionKeeping for the lead of session id, parent of
-// node, "" for this one. It is errNotLed once the session has left its team. A
-// reopenable one is the user's, who is to hear that the lead closed it.
-func (d *Daemon) closeSessionOf(id, parent, node string, reopenable bool) error {
-	stoppedBy := ""
-	if reopenable {
-		stoppedBy = parent
-	}
-	return d.closeSessionIf(id, reopenable, stoppedBy, func(def sessionstore.Definition) error {
+// closeSessionOf is closeSession for the lead of session id, parent of
+// node, "" for this one. It is errNotLed once the session has left its team.
+func (d *Daemon) closeSessionOf(id, parent, node string) error {
+	return d.closeSessionIf(id, false, func(def sessionstore.Definition) error {
 		if def.ParentID != parent || def.ParentNodeID != node {
 			return errNotLed
 		}
@@ -1228,9 +1220,8 @@ func (d *Daemon) closeSessionOf(id, parent, node string, reopenable bool) error 
 }
 
 // closeSessionIf closes session id unless allow, asked as the close begins,
-// refuses it. stoppedBy is the lead that closes a chat of the user's, "" for
-// any other close.
-func (d *Daemon) closeSessionIf(id string, reopenable bool, stoppedBy string, allow func(sessionstore.Definition) error) error {
+// refuses it.
+func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionstore.Definition) error) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
 		return err
@@ -1337,7 +1328,6 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, stoppedBy string, al
 	var closed closedSession
 	if reopenable {
 		closed, reopenable = d.closedCopy(id, s)
-		closed.stoppedBy = d.nameOnly(stoppedBy)
 	}
 	var led []string
 	deleted := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
@@ -1349,7 +1339,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, stoppedBy string, al
 	} else {
 		d.log.Info("session closed", "id", id, "running", running, "undoable", reopenable)
 		if reopenable {
-			d.keepClosed(closed)
+			d.closed.add(closed)
 		}
 	}
 	d.deleteSessionRequestEnv(id)
@@ -1357,9 +1347,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, stoppedBy string, al
 		d.sessions.remove(id)
 	}
 	if deleted == nil {
-		for _, one := range led {
-			d.leadChanged(one)
-		}
+		d.leadDeleted(id, led)
 		d.unarchiveDeleted(id) // once it is listed no more, or it would show again
 	}
 
@@ -1442,9 +1430,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 			}
 		}
 	}
-	configured := d.agents()
-	rec, kept := d.storeSessions().Get(id)
-	if !live || !kept {
+	if !live || !d.storeSessions().HasRecord(id) {
 		return nil, fmt.Errorf("session %q is not running", id)
 	}
 	info := s.Info()
@@ -1452,32 +1438,88 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 		return nil, fmt.Errorf("session %q is not resting: %s", id, why)
 	}
 
-	if title, autoTitle := info.GetTitle(), info.GetAutoTitle(); title != "" || autoTitle != "" {
-		d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
-			changed := false
-			if title != "" && m.Title != title {
-				m.Title = title
-				changed = true
-			}
-			if autoTitle != "" && m.AutoTitle != autoTitle {
-				m.AutoTitle = autoTitle
-				changed = true
-			}
-			return changed
-		})
-	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.MarkStopping(lease, true)
 	}); err != nil {
 		return nil, err
 	}
+	stopped, err := d.endStopping(lease, s)
+	if err != nil {
+		return nil, err
+	}
+	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
+	return stopped, nil
+}
+
+// stopTeamChat stops session id, which the user put in the team of session
+// parent, for that lead. The chat is the user's: it leaves the team and stays,
+// stopped, with those it leads, to go on when next attached. It is errNotLed
+// once it has left the team.
+func (d *Daemon) stopTeamChat(id, parent string) error {
+	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseSleep)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		if rec, ok := tx.Record(id); !ok || rec.Def.ParentID != parent || rec.Def.ParentNodeID != "" {
+			return errNotLed
+		}
+		if _, _, err := tx.SetParent(id, ""); err != nil {
+			return err
+		}
+		return tx.MarkStopping(lease, true)
+	}); err != nil {
+		return err
+	}
+	d.leadChanged(id) // before it ends, which its lead asked for
+	s, _ := d.sessions.get(id)
+	if _, err := d.endStopping(lease, s); err != nil {
+		return err
+	}
+	d.log.Info("chat stopped by its lead", "id", id, "lead", parent)
+	return nil
+}
+
+// endStopping ends the program of the session of lease, marked as stopping,
+// and keeps its record. s is its instance, nil for none.
+func (d *Daemon) endStopping(lease *sessionstore.Lease, s *session.Session) (*protocol.SessionInfo, error) {
+	id := lease.SessionID()
+	if s != nil {
+		info := s.Info()
+		if title, autoTitle := info.GetTitle(), info.GetAutoTitle(); title != "" || autoTitle != "" {
+			d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+				changed := false
+				if title != "" && m.Title != title {
+					m.Title = title
+					changed = true
+				}
+				if autoTitle != "" && m.AutoTitle != autoTitle {
+					m.AutoTitle = autoTitle
+					changed = true
+				}
+				return changed
+			})
+		}
+	}
+	run, hasRun := d.storeSessions().Run(id)
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}
 	d.sessions.remove(id)
 
-	_ = s.Close()
-	d.waitSessionCleanup(s)
+	if s != nil {
+		_ = s.Close()
+		d.waitSessionCleanup(s)
+	}
+	if hasRun && (s == nil || s.TransportLost()) {
+		if rp := run.Persist(); rp.Exec.RunID != "" || rp.Exec.CodexRunID != "" {
+			if err := d.closeUnattachedCores(id, rp); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.EndRun(id, nil, lease, sessionstore.EndRunOpts{ClearRestore: true})
 	}); err != nil {
@@ -1486,12 +1528,12 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	d.endSessionSecrets(id)
 	d.live.forget(id)
 
-	if updated, ok := d.storeSessions().Get(id); ok {
-		rec = updated
+	rec, ok := d.storeSessions().Get(id)
+	if !ok {
+		return nil, fmt.Errorf("%w %q", errUnknownSession, id)
 	}
-	stoppedInfo := d.synthesizeStoppedInfo(rec, configured)
+	stoppedInfo := d.synthesizeStoppedInfo(rec, d.agents())
 	d.publishPluginSession(plugin.TopicSessionSlept, func() *protocol.SessionInfo { return proto.CloneOf(stoppedInfo) })
-	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
 	return proto.CloneOf(stoppedInfo), nil
 }
 
@@ -1607,7 +1649,8 @@ func restless(s *session.Session, info *protocol.SessionInfo, child, canResume b
 	return ""
 }
 
-// childAtWork reports whether a session that session id started runs and is at work.
+// childAtWork reports whether an agent in the team of session id runs and is
+// at work.
 func (d *Daemon) childAtWork(id string) bool {
 	for _, rec := range d.storeSessions().AllRecords() {
 		if rec.Def.ParentID != id {

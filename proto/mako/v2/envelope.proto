@@ -398,9 +398,6 @@ message Envelope {
 
     // Which agent leads a session's, set by the user (revision 110).
     SetSessionParent set_session_parent = 306;
-    // The chats of the user's that their leads closed (revision 110).
-    TakeStoppedChats take_stopped_chats = 307;
-    StoppedChats stopped_chats = 308;
   }
 }
 

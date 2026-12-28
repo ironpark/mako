@@ -317,7 +317,7 @@ func (d *Daemon) noteChild(info *protocol.SessionInfo, parentID string, w *child
 }
 
 // noteExit tells the parent of the agent info that it exited, unless it
-// was stopped, the parent watches it, or it reported to the parent since
+// was stopped or left the team, the parent watches it, or it reported to the parent since
 // its last turn began, at turnBegan.
 func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan time.Time) {
 	if d.ctx.Err() != nil {
@@ -326,8 +326,7 @@ func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan
 	if d.isSwitchClosing(info) {
 		return
 	}
-	kept := d.storeSessions().HasRecord(info.GetId())
-	if !kept || d.projectAgents.waitedOn(parentID, info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
+	if !d.leadsHere(parentID, info.GetId()) || d.projectAgents.waitedOn(parentID, info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
 		return
 	}
 	text := "It exited without reporting."

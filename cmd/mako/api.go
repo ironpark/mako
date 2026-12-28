@@ -400,13 +400,8 @@ func apiCallCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io
 	if err != nil {
 		return err
 	}
-	if os.Getenv("AGENT_MAKO_SESSION") != "" {
-		switch m.Name {
-		case string(protocol.TypeSetSessionParent):
-			return errors.New("an agent cannot change who leads another: only the user can, from a mako window")
-		case string(protocol.TypeTakeStoppedChats):
-			return errors.New("an agent cannot take the notices of the chats that leads closed: they are the user's, for a mako window")
-		}
+	if m.Name == string(protocol.TypeSetSessionParent) && os.Getenv("AGENT_MAKO_SESSION") != "" {
+		return errors.New("an agent cannot change who leads another: only the user can, from a mako window")
 	}
 	if *streamFlag && m.Mode == apicatalog.ModeUnary {
 		return &exitCodeError{

@@ -1101,7 +1101,6 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeKillCoreProcess:          {body: &protocol.KillCoreProcess{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeSearch:                   {body: &protocol.Search{Root: proj, Query: secretMarker}},
 		protocol.TypeSetProjects:              {body: &protocol.SetProjects{}},
-		protocol.TypeTakeStoppedChats:         {body: &protocol.TakeStoppedChats{}},
 		protocol.TypeSyncPluginDB:             {body: &protocol.SyncPluginDB{}},
 		protocol.TypeSyncPluginConfig:         {body: &protocol.SyncPluginConfig{}},
 		protocol.TypeSyncAgentConfig:          {body: &protocol.SyncAgentConfig{}},

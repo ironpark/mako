@@ -29,7 +29,9 @@ public  final class SetSessionParent extends
     nodeId_ = "";
     sessionId_ = "";
     parentSessionId_ = "";
+    fromSessionId_ = "";
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -169,6 +171,91 @@ public  final class SetSessionParent extends
     checkByteStringIsUtf8(value);
     parentSessionId_ = value.toStringUtf8();
 
+  }
+
+  public static final int FROM_SESSION_ID_FIELD_NUMBER = 4;
+  private java.lang.String fromSessionId_;
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return Whether the fromSessionId field is set.
+   */
+  @java.lang.Override
+  public boolean hasFromSessionId() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return The fromSessionId.
+   */
+  @java.lang.Override
+  public java.lang.String getFromSessionId() {
+    return fromSessionId_;
+  }
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return The bytes for fromSessionId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getFromSessionIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(fromSessionId_);
+  }
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @param value The fromSessionId to set.
+   */
+  private void setFromSessionId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    bitField0_ |= 0x00000001;
+    fromSessionId_ = value;
+  }
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   */
+  private void clearFromSessionId() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    fromSessionId_ = getDefaultInstance().getFromSessionId();
+  }
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @param value The bytes for fromSessionId to set.
+   */
+  private void setFromSessionIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    fromSessionId_ = value.toStringUtf8();
+    bitField0_ |= 0x00000001;
   }
 
   public static dev.ironpark.mako.v2.SetSessionParent parseFrom(
@@ -426,6 +513,93 @@ public  final class SetSessionParent extends
       return this;
     }
 
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @return Whether the fromSessionId field is set.
+     */
+    @java.lang.Override
+    public boolean hasFromSessionId() {
+      return instance.hasFromSessionId();
+    }
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @return The fromSessionId.
+     */
+    @java.lang.Override
+    public java.lang.String getFromSessionId() {
+      return instance.getFromSessionId();
+    }
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @return The bytes for fromSessionId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getFromSessionIdBytes() {
+      return instance.getFromSessionIdBytes();
+    }
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @param value The fromSessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFromSessionId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setFromSessionId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearFromSessionId() {
+      copyOnWrite();
+      instance.clearFromSessionId();
+      return this;
+    }
+    /**
+     * <pre>
+     * from_session_id, if set, is who has to lead the session for the change to
+     * be made, "" for nobody. Otherwise it fails with the code "changed".
+     * </pre>
+     *
+     * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+     * @param value The bytes for fromSessionId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setFromSessionIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setFromSessionIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SetSessionParent)
   }
   @java.lang.Override
@@ -442,13 +616,15 @@ public  final class SetSessionParent extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "sessionId_",
             "parentSessionId_",
+            "fromSessionId_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208";
+              "\u0000\u0004\u0000\u0001\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u1208\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

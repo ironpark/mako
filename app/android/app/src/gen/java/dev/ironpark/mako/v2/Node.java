@@ -1793,50 +1793,6 @@ java.lang.String defaultValue) {
     return internalGetMutableAgentSyncConflicts();
   }
 
-  public static final int STOPPED_CHATS_FIELD_NUMBER = 27;
-  private int stoppedChats_;
-  /**
-   * <pre>
-   * stopped_chats is how many chats the user put in a team here were closed by
-   * the agent leading it without any window having said so: TakeStoppedChats
-   * tells which (revision 110).
-   * </pre>
-   *
-   * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-   * @return The stoppedChats.
-   */
-  @java.lang.Override
-  public int getStoppedChats() {
-    return stoppedChats_;
-  }
-  /**
-   * <pre>
-   * stopped_chats is how many chats the user put in a team here were closed by
-   * the agent leading it without any window having said so: TakeStoppedChats
-   * tells which (revision 110).
-   * </pre>
-   *
-   * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-   * @param value The stoppedChats to set.
-   */
-  private void setStoppedChats(int value) {
-    
-    stoppedChats_ = value;
-  }
-  /**
-   * <pre>
-   * stopped_chats is how many chats the user put in a team here were closed by
-   * the agent leading it without any window having said so: TakeStoppedChats
-   * tells which (revision 110).
-   * </pre>
-   *
-   * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-   */
-  private void clearStoppedChats() {
-
-    stoppedChats_ = 0;
-  }
-
   public static dev.ironpark.mako.v2.Node parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3771,52 +3727,6 @@ java.lang.String defaultValue) {
       return this;
     }
 
-    /**
-     * <pre>
-     * stopped_chats is how many chats the user put in a team here were closed by
-     * the agent leading it without any window having said so: TakeStoppedChats
-     * tells which (revision 110).
-     * </pre>
-     *
-     * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-     * @return The stoppedChats.
-     */
-    @java.lang.Override
-    public int getStoppedChats() {
-      return instance.getStoppedChats();
-    }
-    /**
-     * <pre>
-     * stopped_chats is how many chats the user put in a team here were closed by
-     * the agent leading it without any window having said so: TakeStoppedChats
-     * tells which (revision 110).
-     * </pre>
-     *
-     * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-     * @param value The stoppedChats to set.
-     * @return This builder for chaining.
-     */
-    public Builder setStoppedChats(int value) {
-      copyOnWrite();
-      instance.setStoppedChats(value);
-      return this;
-    }
-    /**
-     * <pre>
-     * stopped_chats is how many chats the user put in a team here were closed by
-     * the agent leading it without any window having said so: TakeStoppedChats
-     * tells which (revision 110).
-     * </pre>
-     *
-     * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-     * @return This builder for chaining.
-     */
-    public Builder clearStoppedChats() {
-      copyOnWrite();
-      instance.clearStoppedChats();
-      return this;
-    }
-
     // @@protoc_insertion_point(builder_scope:mako.v2.Node)
   }
   @java.lang.Override
@@ -3863,14 +3773,13 @@ java.lang.String defaultValue) {
             "p2PError_",
             "agentSyncConflicts_",
             AgentSyncConflictsDefaultEntryHolder.defaultEntry,
-            "stoppedChats_",
           };
           java.lang.String info =
-              "\u0000\u001b\u0000\u0001\u0001\u001b\u001b\u0001\u0004\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001a\u0000\u0001\u0001\u001a\u001a\u0001\u0004\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u1009\u0000\t\u021a" +
               "\n\u001b\u000b\u0002\f\u0208\r\u021a\u000e\u0007\u000f\u0007\u0010\u0208\u0011\u0208" +
               "\u0012\u000b\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u1009\u0001\u0017\n\u0018" +
-              "\u001b\u0019\u0208\u001a2\u001b\u000b";
+              "\u001b\u0019\u0208\u001a2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

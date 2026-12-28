@@ -110,7 +110,7 @@ type sessionViewState struct {
 	opened             map[string]openedSession    // sessions just opened here, kept across stale polls until openedLinger
 	subagentParents    map[string]subagentParent   // remembered parent link & node metadata for spawned subagents
 	subagentParentsVer *ggui.StateValue[uint64]    // bumps when subagentParents mutates so memoized whereabouts refreshes
-	takingStopped      map[string]bool             // the nodes being asked for the chats leads closed; see stoppedchats.go
+	teamTurns          map[string][]func()         // the changes that wait for the answer about each agent whose team the user is changing
 	leads              map[string]ledSince         // who leads the agents the user moved between teams, until a poll begun since tells
 	keptMissing        map[string]time.Time        // since when a session a space keeps, or the parent of one, is not listed; see tidyKeptSessions
 	dialing            map[string]bool
@@ -178,8 +178,8 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 		namings:            map[string]*naming{},
 		subagentParents:    map[string]subagentParent{},
 		subagentParentsVer: ggui.State(uint64(0)),
-		takingStopped:      map[string]bool{},
 		leads:              map[string]ledSince{},
+		teamTurns:          map[string][]func(){},
 		dialing:            map[string]bool{},
 		redials:            map[string]redial{},
 	}
@@ -968,6 +968,7 @@ func (s *sessionViewState) clearTransientLifecycle() {
 		s.bumpSubagentParents()
 	}
 	clear(s.leads)
+	clear(s.teamTurns)
 	clear(s.keptMissing)
 }
 

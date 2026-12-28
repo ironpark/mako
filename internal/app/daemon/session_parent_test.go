@@ -3,13 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +32,7 @@ func openClaude(t *testing.T, d *Daemon, project string) *session.Session {
 
 func setParent(t *testing.T, d *Daemon, id, parent string) *protocol.SessionInfo {
 	t.Helper()
-	info, err := d.setSessionParent(id, parent)
+	info, err := d.setSessionParent(id, parent, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +239,7 @@ func TestSetSessionParentRefuses(t *testing.T) {
 		{"gone", "a", "no such agent"},
 		{"", "a", "no agent"},
 	} {
-		if _, err := d.setSessionParent(c.id, c.parent); err == nil {
+		if _, err := d.setSessionParent(c.id, c.parent, nil); err == nil {
 			t.Errorf("%s: %q was put under %q", c.why, c.id, c.parent)
 		}
 	}
@@ -259,7 +257,7 @@ func TestSetSessionParentRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ahp.Close()
+	defer func() { _ = ahp.Close() }()
 	if _, err := ahp.SetSessionParent(t.Context(), &protocol.SetSessionParent{SessionId: "c"}); err == nil || !strings.Contains(err.Error(), "only the user") {
 		t.Fatalf("over AHP: %v", err)
 	}
@@ -275,7 +273,7 @@ func TestAnAgentsTokenChangesNoLead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := json.NewEncoder(conn).Encode(map[string]any{
 		"session": peer.id, "token": peer.token, "op": string(protocol.TypeSetSessionParent),
 		"session_id": other.ID(), "parent_session_id": lead.ID(),
@@ -391,13 +389,17 @@ func TestJoiningATeamReachesNoFurtherOutOfTheSandbox(t *testing.T) {
 	}
 }
 
-// A lead that stops a chat the user put in its team leaves it to reopen. One
-// it started itself goes for good.
-func TestAStoppedChatOfTheUsersCanBeReopened(t *testing.T) {
+// A lead that stops a chat the user put in its team leaves it to them, stopped
+// and in no team, with the agents it started. One it started itself goes for good.
+func TestAStoppedChatOfTheUsersStays(t *testing.T) {
 	d, lead := projectMCPDaemon(t)
 	chat := openClaude(t, d, lead.Info().GetProject())
 	peer := d.projectAgents.peer(lead.ID())
 	own, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Prompt: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, err := d.spawnProjectAgent(t.Context(), d.projectAgents.peer(chat.ID()), spawnAgentArgs{Prompt: "help"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,11 +409,124 @@ func TestAStoppedChatOfTheUsersCanBeReopened(t *testing.T) {
 			t.Fatalf("stopping %s: %+v, %v", id, got, err)
 		}
 	}
-	if _, err := d.reopenSession(t.Context(), chat.ID()); err != nil {
-		t.Errorf("the user's chat is lost: %v", err)
-	}
-	if _, err := d.reopenSession(t.Context(), own.ID); err == nil {
+	if d.storeSessions().HasRecord(own.ID) {
 		t.Error("a stopped agent of the lead's own is kept")
+	}
+	info, ok := d.storeSessions().Info(chat.ID(), nil)
+	if !ok || info.GetState() != protocol.StateStopped || info.GetParentSessionId() != "" {
+		t.Fatalf("the user's chat: %v, %+v", ok, info)
+	}
+	if s, live := d.sessions.get(helper.ID); !live || s.Info().GetState() != protocol.StateRunning || !d.leadsHere(chat.ID(), helper.ID) {
+		t.Error("the agent the chat started did not go on in its team")
+	}
+	if notes := notesTo(d, lead.ID()); slices.ContainsFunc(notes, func(m agentMessage) bool { return strings.Contains(m.Text, "exited") }) {
+		t.Errorf("the lead hears of the exit it asked for: %+v", notes)
+	}
+	if _, err := d.stopProjectAgent(t.Context(), peer, chat.ID()); !errors.Is(err, errNotLed) {
+		t.Errorf("stopped again once out of the team: %v", err)
+	}
+	if s, err := d.resumeSession(t.Context(), chat.ID()); err != nil || s.Info().GetState() != protocol.StateRunning {
+		t.Errorf("the user's chat does not go on: %v", err)
+	}
+}
+
+// A session being closed joins no team, and none joins its.
+func TestAClosingSessionChangesNoTeam(t *testing.T) {
+	d := meshDaemon(t, "node")
+	for _, id := range []string{"one", "other"} {
+		seedTestRecord(t, d, sessionstore.Record{ID: id, Def: sessionstore.Definition{Agent: "claude"}})
+	}
+	lease, err := d.storeSessions().AcquireLease(t.Context(), "one", sessionstore.LeaseClose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"one", "other"}, {"other", "one"}} {
+		if _, err := d.setSessionParent(c[0], c[1], nil); err == nil {
+			t.Errorf("%s joined %s as one closed", c[0], c[1])
+		}
+	}
+	lease.Release()
+	setParent(t, d, "one", "other")
+}
+
+// An undo is of the change it was offered for alone.
+func TestATeamChangedSinceIsNotUndone(t *testing.T) {
+	d := meshDaemon(t, "node")
+	for _, id := range []string{"chat", "a", "b"} {
+		seedTestRecord(t, d, sessionstore.Record{ID: id, Def: sessionstore.Definition{Agent: "claude"}})
+	}
+	setParent(t, d, "chat", "b")
+	for _, from := range []string{"", "a"} {
+		_, err := d.setSessionParent("chat", "", &from)
+		if coded, ok := errors.AsType[*protocol.CodedError](err); !ok || coded.Code != protocol.CodeChanged {
+			t.Errorf("from %q: %v", from, err)
+		}
+	}
+	from := "b"
+	if info, err := d.setSessionParent("chat", "", &from); err != nil || info.GetParentSessionId() != "" {
+		t.Errorf("from its lead: %+v, %v", info, err)
+	}
+}
+
+// The lead of an agent that had exited before it joined is not told of that.
+func TestAnExitFromBeforeTheTeamIsNoNews(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, lead.Info().GetProject())
+	if _, err := other.Write([]byte("\x04")); err != nil {
+		t.Fatal(err)
+	}
+	waitForWithin(t, 5*time.Second, "the agent did not exit", func() bool { return other.Info().GetState() == protocol.StateExited })
+	setParent(t, d, other.ID(), lead.ID())
+	time.Sleep(200 * time.Millisecond)
+	for _, note := range notesTo(d, lead.ID()) {
+		if strings.Contains(note.Text, "exited") {
+			t.Errorf("the lead heard %q", note.Text)
+		}
+	}
+}
+
+// Those a deleted lead led hear that they report to the user, but not once
+// another leads them.
+func TestTheTeamHearsThatItsLeadIsGone(t *testing.T) {
+	told := func(d *Daemon, id string) bool {
+		return slices.ContainsFunc(notesTo(d, id), func(m agentMessage) bool { return strings.Contains(m.Text, "was closed") })
+	}
+	d, lead := projectMCPDaemon(t)
+	joined := openClaude(t, d, lead.Info().GetProject())
+	setParent(t, d, joined.ID(), lead.ID())
+	if err := d.closeSession(lead.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if !told(d, joined.ID()) {
+		t.Error("the agent was not told")
+	}
+
+	second := openClaude(t, d, joined.Info().GetProject())
+	setParent(t, d, joined.ID(), second.ID())
+	d.leadDeleted("gone", []string{joined.ID()})
+	if notes := notesTo(d, joined.ID()); slices.ContainsFunc(notes, func(m agentMessage) bool { return m.From == "gone" }) {
+		t.Errorf("one another leads by now was told: %+v", notes)
+	}
+}
+
+// One that comes back without its lead is still known by who started it.
+func TestReopenedWithoutItsLeadItKeepsItsStarter(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	own, err := d.spawnProjectAgent(t.Context(), d.projectAgents.peer(lead.ID()), spawnAgentArgs{Prompt: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeReopenable(own.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeSession(lead.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.reopenSession(t.Context(), own.ID); err != nil {
+		t.Fatal(err)
+	}
+	if def := mustTestRecord(t, d, own.ID).Def; def.ParentID != "" || def.Joined || def.Starter() != lead.ID() {
+		t.Errorf("led by %q, joined %v, started by %q", def.ParentID, def.Joined, def.Starter())
 	}
 }
 
@@ -504,7 +619,7 @@ func TestAHPChangesNoLeadOnAnotherNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ahp.Close()
+	defer func() { _ = ahp.Close() }()
 	if _, err := ahp.SetSessionParent(t.Context(), &protocol.SetSessionParent{NodeId: "far", SessionId: "c"}); err == nil || !strings.Contains(err.Error(), "only the user") {
 		t.Fatalf("over AHP, for another node: %v", err)
 	}
@@ -525,7 +640,7 @@ func TestALeadSandboxedMeanwhileIsRefused(t *testing.T) {
 	joined := make(chan error, 1)
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		go func() {
-			_, err := d.setSessionParent("chat", "lead")
+			_, err := d.setSessionParent("chat", "lead", nil)
 			joined <- err
 		}()
 		time.Sleep(200 * time.Millisecond) // it waits for this transaction by now
@@ -578,138 +693,4 @@ func TestTheAgentIsToldOfItsLead(t *testing.T) {
 			t.Errorf("under %q the agent heard %+v", c.parent, got)
 		}
 	}
-}
-
-// restarted is the daemon d after a restart, on the same folder.
-func restarted(t *testing.T, d *Daemon) *Daemon {
-	t.Helper()
-	d.sessions.closeAll()
-	again := New(d.config(), slog.New(slog.DiscardHandler))
-	again.dir, again.ctx, again.mcp, again.hookBinary = d.dir, t.Context(), nil, d.hookBinary
-	if err := again.loadSessions(again.dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(again.sessions.closeAll)
-	return again
-}
-
-// A chat of the user's that its lead stopped is told of once, to one window, and
-// comes back with its conversation in no team, over a restart of the daemon as
-// well. One the user closed is not saved.
-func TestAStoppedChatOutlivesTheDaemon(t *testing.T) {
-	d, lead := projectMCPDaemon(t)
-	project := lead.Info().GetProject()
-	chat, mine := openClaude(t, d, project), openClaude(t, d, project)
-	id, conversation := chat.ID(), chat.Info().GetConversationId()
-	if conversation == "" {
-		t.Fatal("no conversation")
-	}
-	for one, name := range map[string]string{lead.ID(): "Boss", id: "Fix the build"} {
-		if _, err := d.renameSession(one, name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setParent(t, d, id, lead.ID())
-	if err := d.closeReopenable(mine.ID()); err != nil {
-		t.Fatal(err)
-	}
-	if n := d.selfForCaller(false).GetStoppedChats(); n != 0 {
-		t.Fatalf("%d chats to tell of, which the user closed", n)
-	}
-	if got, err := d.stopProjectAgent(t.Context(), d.projectAgents.peer(lead.ID()), id); err != nil || !got.Stopped {
-		t.Fatalf("stopping: %+v, %v", got, err)
-	}
-
-	d = restarted(t, d)
-	if n := d.selfForCaller(false).GetStoppedChats(); n != 1 || d.publicSelf().GetStoppedChats() != 0 {
-		t.Fatalf("%d chats to tell of after the restart, want 1, and none to strangers", n)
-	}
-	var mu sync.Mutex
-	var told []*protocol.StoppedChat
-	var windows sync.WaitGroup
-	for range 8 {
-		windows.Go(func() {
-			chats := d.takeStoppedChats().GetChats()
-			mu.Lock()
-			defer mu.Unlock()
-			told = append(told, chats...)
-		})
-	}
-	windows.Wait()
-	if len(told) != 1 || told[0].GetSession().GetId() != id || told[0].GetSession().GetName() != "Fix the build" || told[0].GetLead().GetName() != "Boss" || told[0].GetSession().GetParentSessionId() != "" {
-		t.Fatalf("told of %v", told)
-	}
-
-	d = restarted(t, d)
-	if n := d.selfForCaller(false).GetStoppedChats(); n != 0 {
-		t.Fatalf("%d chats told of again", n)
-	}
-	if _, err := d.reopenSession(t.Context(), mine.ID()); !protocol.HasCode(err, protocol.CodeNotKept) {
-		t.Fatalf("the chat the user closed: %v", err)
-	}
-	back, err := d.reopenSession(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	def := mustTestRecord(t, d, id).Def
-	if got := back.Info().GetConversationId(); got != conversation || def.ParentID != "" || def.Joined || def.Starter() != "" {
-		t.Fatalf("back on conversation %q (want %q), led by %q", got, conversation, def.ParentID)
-	}
-	// Deleted by the user now, it does not come back from the file.
-	if err := d.closeReopenable(id); err != nil {
-		t.Fatal(err)
-	}
-	if d = restarted(t, d); len(d.closed.list) != 0 {
-		t.Fatalf("%d chats still kept", len(d.closed.list))
-	}
-}
-
-// Of the chats leads stopped, the last maxClosedSessions are kept, in the file
-// as in memory.
-func TestStoppedChatsAreBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stopped-chats.json")
-	var c closedSessions
-	if _, err := c.load(path); err != nil {
-		t.Fatal(err)
-	}
-	for i := range maxClosedSessions + 5 {
-		if err := c.add(closedSession{rec: &sessionstore.Record{ID: fmt.Sprint(i)}, stoppedBy: &protocol.SessionInfo{Id: "lead"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var again closedSessions
-	if _, err := again.load(path); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(again.list); n != maxClosedSessions || again.list[0].rec.ID != "5" || again.untold() != maxClosedSessions {
-		t.Fatalf("%d kept, from %s", n, again.list[0].rec.ID)
-	}
-}
-
-// A window on another machine hears of a stopped chat as well, and takes the
-// notice for all of them.
-func TestAStoppedChatIsToldOfOnAnotherNode(t *testing.T) {
-	far := meshDaemon(t, "far")
-	near := meshDaemon(t, "near", p2pAddr(far))
-	letIn(t, near, far)
-	letIn(t, far, near)
-	waitForWithin(t, 10*time.Second, "the two did not link", func() bool { return trustedBy(near, far) && trustedBy(far, near) })
-	far.keepClosed(closedSession{
-		rec:       &sessionstore.Record{ID: "chat", Def: sessionstore.Definition{Agent: "claude", ParentID: "lead", Joined: true}},
-		stoppedBy: &protocol.SessionInfo{Id: "lead", Name: "Boss"},
-	})
-	c, id := dialDaemon(t, near), far.config().NodeID
-	counts := func(want uint32) {
-		t.Helper()
-		waitForWithin(t, 10*time.Second, fmt.Sprintf("the node does not count %d", want), func() bool {
-			nodes, err := c.Nodes(t.Context())
-			return err == nil && slices.ContainsFunc(nodes, func(n *protocol.Node) bool { return n.GetId() == id && n.GetStoppedChats() == want })
-		})
-	}
-	counts(1)
-	took, err := c.TakeStoppedChats(t.Context(), id)
-	if err != nil || len(took.GetChats()) != 1 || took.GetChats()[0].GetLead().GetName() != "Boss" {
-		t.Fatalf("took %v, %v", took, err)
-	}
-	counts(0)
 }

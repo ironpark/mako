@@ -36,8 +36,7 @@ func (n *Node) DialAddrs() []string {
 const Revision = RevisionSessionParent
 
 // RevisionSessionParent adds SetSessionParent, the user putting an agent in
-// another's team, SessionInfo.joined, and TakeStoppedChats, the chats of theirs
-// that a lead closed.
+// another's team, and SessionInfo.joined.
 const RevisionSessionParent = 110
 
 // RevisionAgentWork adds SessionInfo.agent_work, the pull requests of an

@@ -2642,7 +2642,7 @@ var catalogKo = gguii18n.Catalog{
 		"It is waiting for you.":                 "응답을 기다리는 중입니다.",
 		"It is working.":                         "작업 중입니다.",
 		"A command it started is still running.": "시작한 명령이 아직 실행 중입니다.",
-		"An agent it started is still working.":  "시작한 에이전트가 아직 작업 중입니다.",
+		"An agent in its team is still working.": "팀의 에이전트가 아직 작업 중입니다.",
 		"Moving…":                                "이동하는 중…",
 		"Moving to a worktree is not supported for direct SSH sessions.":                                "직접 SSH 세션은 워크트리로 이동할 수 없습니다.",
 		"Moving to a worktree is not supported for sandboxed sessions.":                                 "샌드박스 세션은 워크트리로 이동할 수 없습니다.",
@@ -2965,8 +2965,6 @@ var catalogKo = gguii18n.Catalog{
 		"Could not change the team":            "팀을 바꾸지 못했습니다",
 		"%s is back in the team of %s":         "%s이(가) %s의 팀으로 돌아갔습니다",
 		"%s is in no team again":               "%s이(가) 다시 팀에서 빠졌습니다",
-		"%s closed the chat %s":                "%s이(가) 채팅 %s을(를) 닫았습니다",
-		"Reopen":                               "다시 열기",
 		"%d%% · %s":                            "%d%% · %s",
 		"Open its thread":                      "스레드 열기",
 		"%d in the background":                 "백그라운드 %d",
@@ -3515,7 +3513,5 @@ var catalogKo = gguii18n.Catalog{
 
 		"It had moved to %s already, and stays there.":          "이미 %s(으)로 옮겨져 그대로 둡니다.",
 		"It had left its project already, and stays out of it.": "이미 프로젝트에서 빠져 그대로 둡니다.",
-
-		"You had put it in that agent's team. Reopened, it goes on with its conversation, in no team.": "그 에이전트의 팀에 넣어 둔 채팅입니다. 다시 열면 대화를 이어 가고, 팀에는 들어가지 않습니다.",
 	},
 }

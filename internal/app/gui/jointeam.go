@@ -67,6 +67,30 @@ func leadable(s *protocol.SessionInfo) bool {
 // setTeam puts agent id in the team of lead, or in none with "", then calls
 // then, for what else the user asked for with it, and offers to undo it all.
 func (m *model) setTeam(id, lead string, then func()) {
+	m.inTeamTurn(id, func() { m.setTeamNow(id, lead, then) })
+}
+
+// inTeamTurn calls change, which may ask for a change of the team of agent id,
+// once those asked for before have been answered: the daemon might make them in
+// another order, and each rests on what the one before made.
+func (m *model) inTeamTurn(id string, change func()) {
+	if waiting, asked := m.sessions.teamTurns[id]; asked {
+		m.sessions.teamTurns[id] = append(waiting, change)
+		return
+	}
+	change()
+}
+
+// endTeamTurn has the changes that wait for the answer about agent id go on.
+func (m *model) endTeamTurn(id string) {
+	waiting := m.sessions.teamTurns[id]
+	delete(m.sessions.teamTurns, id)
+	for _, change := range waiting {
+		m.inTeamTurn(id, change)
+	}
+}
+
+func (m *model) setTeamNow(id, lead string, then func()) {
 	s, ok := m.session(id)
 	if !ok {
 		return
@@ -80,7 +104,7 @@ func (m *model) setTeam(id, lead string, then func()) {
 	if lead == "" {
 		title = Tf("Took %s out of the team of %s", name, m.nameOf(prev))
 	}
-	m.askTeam(id, lead, window, func(land func(edit func([]space) []space)) {
+	m.askTeam(id, lead, nil, window, func(land func(edit func([]space) []space)) {
 		was := m.teamPlaces()
 		land(nil)
 		moving := m.moveOf(id).shown()
@@ -94,8 +118,8 @@ func (m *model) setTeam(id, lead string, then func()) {
 			made = nil
 		}
 		now := m.teamPlaces()
-		m.toastIn(window, ui.Toast(title, "").Action(T("Undo"), signal.Action(func() {
-			m.askTeam(id, prev, window, func(land func(edit func([]space) []space)) {
+		undo := func() {
+			m.askTeam(id, prev, &lead, window, func(land func(edit func([]space) []space)) {
 				back := Tf("%s is in no team again", name)
 				if prev != "" {
 					back = Tf("%s is back in the team of %s", name, m.nameOf(prev))
@@ -108,7 +132,8 @@ func (m *model) setTeam(id, lead string, then func()) {
 					m.toastIn(window, ui.Toast(back, staysNote(made)))
 				}
 			})
-		})))
+		}
+		m.toastIn(window, ui.Toast(title, "").Action(T("Undo"), signal.Action(func() { m.inTeamTurn(id, undo) })))
 	})
 }
 
@@ -149,15 +174,17 @@ func (m *model) nameOf(id string) string {
 	return sessionTitle(s, signal.Peek(m.sessions.Titles)[id])
 }
 
-// askTeam has the daemon put agent id in the team of lead, then calls done,
+// askTeam has the daemon put agent id in the team of lead, with from only while
+// that leads it, then calls done,
 // which has land show that, with edit in place of the change of the spaces it
 // makes itself, unless nil.
-func (m *model) askTeam(id, lead, window string, done func(land func(edit func([]space) []space))) {
+func (m *model) askTeam(id, lead string, from *string, window string, done func(land func(edit func([]space) []space))) {
 	s, ok := m.session(id)
 	if !ok {
 		return
 	}
-	req := &protocol.SetSessionParent{NodeId: m.remoteID(s.GetNodeId()), SessionId: id, ParentSessionId: lead}
+	req := &protocol.SetSessionParent{NodeId: m.remoteID(s.GetNodeId()), SessionId: id, ParentSessionId: lead, FromSessionId: from}
+	m.sessions.teamTurns[id] = nil // asked, with none waiting
 	was, gen := m.whereabouts(), m.link.generation()
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		if m.link.generation() != gen {
@@ -168,6 +195,7 @@ func (m *model) askTeam(id, lead, window string, done func(land func(edit func([
 		if m.link.generation() != gen {
 			return
 		}
+		defer m.endTeamTurn(id)
 		if err != nil {
 			m.toastIn(window, ui.Toast(T("Could not change the team"), nodeErr(err)).Destructive())
 			return
@@ -239,6 +267,13 @@ func (m *model) holdTeam(id string, was whereabouts) func([]space) []space {
 		to = spaceIndex(was.set.Spaces, m.listedSpace(was, lead)) + 1
 	}
 	return func(spaces []space) []space {
+		// The spaces may have been put in another order, or removed, since.
+		here := func(n int) int {
+			if n < 1 || n > len(was.set.Spaces) {
+				return n
+			}
+			return spaceIndex(spaces, was.set.spaceID(n)) + 1
+		}
 		at := func(o *protocol.SessionInfo) int {
 			l.Spaces = spaces
 			return whereaboutsIn(spaceSet{spaceList: l}, groups, remembered).of(o)
@@ -248,6 +283,7 @@ func (m *model) holdTeam(id string, was whereabouts) func([]space) []space {
 			if want == from {
 				want = to
 			}
+			want = here(want)
 			if directSSH(o) || want < 1 || want > len(spaces) || o != s && at(o) == want {
 				continue
 			}

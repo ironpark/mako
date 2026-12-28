@@ -509,16 +509,4 @@ java.lang.String defaultValue);
 
   java.lang.String getAgentSyncConflictsOrThrow(
       java.lang.String key);
-
-  /**
-   * <pre>
-   * stopped_chats is how many chats the user put in a team here were closed by
-   * the agent leading it without any window having said so: TakeStoppedChats
-   * tells which (revision 110).
-   * </pre>
-   *
-   * <code>uint32 stopped_chats = 27 [json_name = "stoppedChats"];</code>
-   * @return The stoppedChats.
-   */
-  int getStoppedChats();
 }

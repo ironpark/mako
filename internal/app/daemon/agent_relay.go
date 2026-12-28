@@ -602,7 +602,7 @@ func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited
 	if !owned {
 		return nil, errNotLed
 	}
-	if err := d.closeSessionOf(req.GetSessionId(), parentID, parentNodeID, false); err != nil {
+	if err := d.closeSessionOf(req.GetSessionId(), parentID, parentNodeID); err != nil {
 		return nil, err
 	}
 	d.pokeStatus()
@@ -618,8 +618,11 @@ func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionI
 		if saved.Def.ParentID != peer.id || saved.Def.ParentNodeID != "" {
 			return stopAgentResult{}, errNotLed
 		}
-		// One the user put in the team is theirs, to reopen.
-		err := d.closeSessionOf(sessionID, peer.id, "", saved.Def.Joined)
+		stop := func() error { return d.closeSessionOf(sessionID, peer.id, "") }
+		if saved.Def.Joined {
+			stop = func() error { return d.stopTeamChat(sessionID, peer.id) }
+		}
+		err := stop()
 		return stopAgentResult{Stopped: err == nil}, err
 	}
 	// Check if sessionID is a remote child spawned by this session.

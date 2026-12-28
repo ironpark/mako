@@ -411,7 +411,6 @@ func (d *Daemon) selfWithAgents(forPeer bool, agents []*protocol.AgentInfo) *pro
 		WorkspaceDigest: d.workspace.currentDigest(),
 		Projects:        d.projects.get(),
 		P2PError:        d.p2pError(),
-		StoppedChats:    d.closed.untold(),
 	}
 	if forPeer && cfg.P2P.RelayedOnly {
 		node.Addr, node.Multiaddrs = "", nil
@@ -437,7 +436,6 @@ func (d *Daemon) publicSelf() *protocol.Node {
 	self.Projects = nil
 	self.WorkspaceDigest = nil
 	self.P2PError = ""
-	self.StoppedChats = 0
 	return self
 }
 
@@ -909,7 +907,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeListAgentModels, protocol.TypeListExternalACPSessions, protocol.TypeImportExternalACPSession,
 		protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeListCoreProcesses, protocol.TypeKillCoreProcess, protocol.TypeRewindSession,
 		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
-		protocol.TypeSetSessionParent, protocol.TypeTakeStoppedChats,
+		protocol.TypeSetSessionParent,
 		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
 		protocol.TypeListWorktreeLeftovers, protocol.TypeResolveWorktreeLeftover,
 		protocol.TypeListRoutines, protocol.TypeRoutineAction,
@@ -1162,8 +1160,6 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleOMPAction(ctx, stream, env, fromPeer)
 	case protocol.TypeSetSessionParent:
 		return d.handleSetSessionParent(ctx, stream, env)
-	case protocol.TypeTakeStoppedChats:
-		return d.handleTakeStoppedChats(ctx, stream, env)
 	case protocol.TypeSwitchSessionAgent:
 		return d.handleSwitchSessionAgent(ctx, stream, env)
 	case protocol.TypeBranchSessionFromTurn:

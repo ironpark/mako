@@ -211,6 +211,18 @@ func (d Definition) Starter() string {
 	return d.ParentID
 }
 
+// LedBy puts the session under the lead parent of its node, "" for none. Who
+// started it stays known.
+func (d *Definition) LedBy(parent string) {
+	starter := d.Starter()
+	d.ParentID, d.ParentNodeID = parent, ""
+	d.Joined = parent != "" && parent != starter
+	d.StartedBy = ""
+	if parent != starter {
+		d.StartedBy = starter
+	}
+}
+
 // Lead writes in info who leads the session.
 func (d Definition) Lead(info *protocol.SessionInfo) {
 	info.ParentSessionId, info.ParentNodeId, info.Joined = d.ParentID, d.ParentNodeID, d.Joined

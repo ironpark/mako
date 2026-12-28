@@ -45,4 +45,36 @@ public interface SetSessionParentOrBuilder extends
    */
   com.google.protobuf.ByteString
       getParentSessionIdBytes();
+
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return Whether the fromSessionId field is set.
+   */
+  boolean hasFromSessionId();
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return The fromSessionId.
+   */
+  java.lang.String getFromSessionId();
+  /**
+   * <pre>
+   * from_session_id, if set, is who has to lead the session for the change to
+   * be made, "" for nobody. Otherwise it fails with the code "changed".
+   * </pre>
+   *
+   * <code>optional string from_session_id = 4 [json_name = "fromSessionId"];</code>
+   * @return The bytes for fromSessionId.
+   */
+  com.google.protobuf.ByteString
+      getFromSessionIdBytes();
 }
