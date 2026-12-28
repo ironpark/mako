@@ -132,9 +132,15 @@ func (d *Daemon) reopenSession(ctx context.Context, id string) (*session.Session
 // stopped.
 func (d *Daemon) seedClosed(lease *sessionstore.Lease, closed closedSession) error {
 	rec := closed.rec.Clone()
-	// A subagent whose parent was closed with it comes back on its own.
-	if def := &rec.Def; def.ParentID != "" && def.ParentNodeID == "" && !d.storeSessions().HasRecord(def.ParentID) {
-		def.ParentID, def.Joined = "", false
+	// A subagent whose parent was closed with it comes back on its own, as does
+	// one whose lead the user put in its own team meanwhile.
+	if def := &rec.Def; def.ParentID != "" && def.ParentNodeID == "" {
+		if !d.storeSessions().HasRecord(def.ParentID) {
+			def.ParentID, def.Joined = "", false
+		} else if d.inTeamOf(def.ParentID, rec.ID) {
+			def.StartedBy = def.Starter()
+			def.ParentID, def.Joined = "", false
+		}
 	}
 	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		_, err := tx.SeedRecord(lease, *rec)

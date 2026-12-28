@@ -297,3 +297,67 @@ func TestAnAgentsTokenChangesNoLead(t *testing.T) {
 		t.Fatalf("an agent's token put %s under %q", other.ID(), got)
 	}
 }
+
+// A lead brought back does not go under one that joined its team while it was
+// gone: the two would lead each other.
+func TestALeadBroughtBackMakesNoRing(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	member := openClaude(t, d, lead.Info().GetProject())
+	above := openClaude(t, d, lead.Info().GetProject())
+	setParent(t, d, lead.ID(), above.ID())
+	setParent(t, d, member.ID(), lead.ID())
+	if err := d.closeReopenable(lead.ID()); err != nil {
+		t.Fatal(err)
+	}
+	setParent(t, d, above.ID(), member.ID())
+	if _, err := d.reopenSession(t.Context(), lead.ID()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{lead.ID(): "", member.ID(): lead.ID(), above.ID(): member.ID()}
+	for id, parent := range want {
+		if def := mustTestRecord(t, d, id).Def; def.ParentID != parent || def.Joined != (parent != "") {
+			t.Errorf("%s is led by %q (joined %v), want %q", id, def.ParentID, def.Joined, parent)
+		}
+	}
+}
+
+// An agent whose lead was deleted is on its own: it is not told to report to
+// the one that is gone, for which no messages are left either.
+func TestAJoinedAgentIsOnItsOwnOnceItsLeadIsDeleted(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	joined := openClaude(t, d, lead.Info().GetProject())
+	setParent(t, d, joined.ID(), lead.ID())
+	peer := d.projectAgents.peer(joined.ID())
+	if got := d.agentInstructions(peer); !strings.Contains(got, "Parent session: "+lead.ID()) {
+		t.Fatalf("the agent is not told of its lead: %s", got)
+	}
+	if err := d.closeSession(lead.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.agentInstructions(peer); strings.Contains(got, lead.ID()) || !strings.Contains(got, "mode=main") {
+		t.Errorf("the agent is told of a lead that is gone: %s", got)
+	}
+	d.noteExit(joined.Info(), lead.ID(), time.Time{})
+	if got := notesTo(d, lead.ID()); len(got) != 0 {
+		t.Errorf("notes wait for a deleted agent: %+v", got)
+	}
+}
+
+// The messages of a lead of another project are in the agent's history too.
+func TestHistoryHasTheMessagesOfALeadOfAnotherProject(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	other := openClaude(t, d, t.TempDir())
+	setParent(t, d, other.ID(), lead.ID())
+	leads, joins := projectMCPClient(t, d, lead), projectMCPClient(t, d, other)
+	callProjectTool[agentMessage](t, leads, "send_message", sendMessageArgs{To: other.ID(), Text: "from the lead"})
+	callProjectTool[agentMessage](t, joins, "send_message", sendMessageArgs{To: lead.ID(), Text: "from the team"})
+	for who, c := range map[string]struct {
+		client *sdk.ClientSession
+		text   string
+	}{"the lead": {leads, "from the team"}, "the agent": {joins, "from the lead"}} {
+		got := callProjectTool[readMessagesResult](t, c.client, "read_messages", readMessagesArgs{IncludeHistory: true})
+		if !slices.ContainsFunc(got.Messages, func(m agentMessage) bool { return m.Text == c.text }) {
+			t.Errorf("%s does not find %q in its history: %+v", who, c.text, got.Messages)
+		}
+	}
+}

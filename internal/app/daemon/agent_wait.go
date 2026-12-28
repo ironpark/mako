@@ -328,6 +328,9 @@ func (d *Daemon) noteRemoteExit(info *protocol.SessionInfo, parentID string, tur
 }
 
 func (d *Daemon) noteParent(info *protocol.SessionInfo, parentID, text string) {
+	if rec, ok := d.savedRecord(info.GetId()); ok && d.outlivesLead(rec) {
+		return
+	}
 	project := info.GetProject()
 	if parent, ok := d.sessions.get(parentID); ok {
 		project = d.projectScope(parent.Info())

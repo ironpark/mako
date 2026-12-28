@@ -95,9 +95,19 @@ func (d *Daemon) tellLead(info *protocol.SessionInfo, lead, text string) {
 	d.noteParent(info, lead, text)
 }
 
-// leadOf is the session that leads peer's, and its node when another.
+// outlivesLead reports whether the user put the session of rec in the team of
+// one that is deleted by now. It is back in that team if that is brought back.
+func (d *Daemon) outlivesLead(rec *sessionstore.Record) bool {
+	return rec.Def.Joined && !d.storeSessions().HasRecord(rec.Def.ParentID)
+}
+
+// leadOf is the session that leads peer's, and its node when another; "" for
+// none, or one deleted by now.
 func (d *Daemon) leadOf(peer *agentPeer) (id, node string) {
 	if rec, ok := d.savedRecord(peer.id); ok {
+		if d.outlivesLead(rec) {
+			return "", ""
+		}
 		return rec.Def.ParentID, rec.Def.ParentNodeID
 	}
 	return peer.parent, peer.parentNode
