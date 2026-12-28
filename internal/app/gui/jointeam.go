@@ -34,8 +34,9 @@ func (m *model) canJoinTeam(id, lead string) bool {
 	if !ok || !found || id == lead || !m.changesTeam(s) || !leadable(to) || s.GetNodeId() != to.GetNodeId() {
 		return false
 	}
-	if m.sessionConfiguredSandboxed(to) && !m.sessionConfiguredSandboxed(s) {
-		return false
+	mine, leads := m.sessionConfiguredSandbox(s), m.sessionConfiguredSandbox(to)
+	if leads != "" && agentspec.InheritedSandbox(mine, leads) != mine {
+		return false // the lead's is stricter
 	}
 	family := indexSessions(m.sessions.peekList())
 	if p := family.parent(s); p != nil && p.GetId() == lead {

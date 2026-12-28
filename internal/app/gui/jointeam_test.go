@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -714,5 +715,26 @@ func TestUndoWithNoTeamToGoBackTo(t *testing.T) {
 		r.until(t, "bee put with ant", r.ledBy("bee", "ant"))
 		r.p.Tap("Undo")
 		r.until(t, "undone, once led by "+before, r.ledBy("bee", ""))
+	}
+}
+
+// Not offered: a lead in a stricter sandbox, which the daemon would refuse, also
+// where both are in one.
+func TestAStricterLeadIsNotOffered(t *testing.T) {
+	r := newTeamRig(t, inFolder("open", "ssh", "shut")...)
+	agents := map[string]agentspec.Agent{}
+	for id, mode := range map[string]string{"open": agentspec.SandboxOff, "ssh": agentspec.SandboxWorkspaceSSH, "shut": agentspec.SandboxWorkspace} {
+		agents[id] = agentspec.Agent{Sandbox: mode}
+		s, _ := r.session(id)
+		s.Agent = id
+	}
+	r.cfg.Agents = agents
+	order := []string{"shut", "ssh", "open"}
+	for i, id := range order {
+		for j, lead := range order {
+			if got, want := r.canJoinTeam(id, lead), i < j; i != j && got != want {
+				t.Errorf("%s may join %s: %v, want %v", id, lead, got, want)
+			}
+		}
 	}
 }
