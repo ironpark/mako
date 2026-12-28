@@ -137,7 +137,14 @@ func (m *model) launchCaller(id string, l *launchState, form func() newSession) 
 // formChanged stops a meta prompt called for the form as it was before f, as
 // what it makes would start another session than the tab now shows.
 func (l *launchState) formChanged(f newSession) {
-	if !deepEqual(f, l.submitted) && l.Prompts.cancel() {
+	if !deepEqual(f, l.submitted) {
+		l.stopRun()
+	}
+}
+
+// stopRun stops the meta prompt called for the form, and says so.
+func (l *launchState) stopRun() {
+	if l.Prompts.cancel() {
 		signal.Set(l.Err, T("The meta prompt was stopped, as the new session was changed. Start it again."))
 	}
 }
@@ -199,10 +206,16 @@ func (l *launchState) setCloud(target, local string) {
 	signal.Update(l.Form, func(f newSession) newSession { f.Worktree, f.Team = false, ""; return f })
 }
 
+// taken reports whether the session starts already, with what it goes with.
+// One whose meta prompt still runs does not: a change to it stops that.
+func (l *launchState) taken() bool {
+	return signal.Peek(l.Starting) && !signal.Peek(l.Prompts.running)
+}
+
 // attach adds the files at paths on this machine to what the first prompt
-// goes with. A session already starting has taken what it goes with.
+// goes with.
 func (l *launchState) attach(paths []string) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
 	signal.Update(l.Form, func(f newSession) newSession { f.Attached = withFiles(f.Attached, paths); return f })
@@ -225,10 +238,11 @@ func (l *launchState) attachments(m *model) attachments {
 // machine: files go with the first prompt, and a folder is where the
 // session works, when it starts on this machine.
 func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
 	signal.Set(l.Err, "")
+	refused := ""
 	var files []string
 	for _, p := range paths {
 		info, err := os.Stat(p)
@@ -238,8 +252,14 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 		case m.onThisMachine(signal.Peek(l.Form).NodeID):
 			l.setProject(p)
 		default:
-			signal.Set(l.Err, Tf("%s is a folder; only files can be sent", baseName(p)))
+			refused = Tf("%s is a folder; only files can be sent", baseName(p))
 		}
+	}
+	if len(files) > 0 {
+		l.stopRun() // before the files are kept, or the session starts without
+	}
+	if refused != "" {
+		signal.Set(l.Err, strings.TrimSpace(signal.Peek(l.Err)+" "+refused))
 	}
 	if len(files) == 0 {
 		return
@@ -268,9 +288,10 @@ func (m *model) dropOnLaunch(id string, l *launchState, paths []string) {
 // it is written to a file. A session asked to start meanwhile waits for it,
 // and does not start without it when it cannot be written.
 func (m *model) pasteOnLaunch(id string, l *launchState, png []byte) {
-	if signal.Peek(l.Starting) {
+	if l.taken() {
 		return
 	}
+	l.stopRun() // before the image is written, or the session starts without
 	l.pasting++
 	m.keepImage(png, func(path string) {
 		l.pasting--
@@ -318,7 +339,7 @@ func launchView(m *model, id string) ggui.Widget {
 	).Gap(12).Align(widget.AlignCenter))
 	page := widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
 	return dropOn(framed(page, l.dropOver), l.dropOver, func(d pathDrag) {
-		if signal.Peek(l.Starting) {
+		if l.taken() {
 			return
 		}
 		if !m.onThisMachine(d.Node) {

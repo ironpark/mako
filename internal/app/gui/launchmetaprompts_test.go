@@ -691,3 +691,41 @@ func TestNewSessionCompletesOnceComparisonCleared(t *testing.T) {
 		t.Fatalf("completes with %v of the folder before", got)
 	}
 }
+
+// An image pasted, or a file or folder dropped, while a meta prompt runs is
+// taken as any other change is: it stops the run and says so.
+func TestNewSessionTakesFilesWhileMetaPromptRuns(t *testing.T) {
+	stopped := T("The meta prompt was stopped, as the new session was changed. Start it again.")
+	file, folder := filepath.Join(t.TempDir(), "a.txt"), t.TempDir()
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		how   string
+		give  func(m *model, id string, l *launchState)
+		taken func(f newSession) bool
+	}{
+		{"paste", func(m *model, id string, l *launchState) { m.pasteOnLaunch(id, l, []byte("png")) },
+			func(f newSession) bool { return len(f.Attached) == 1 && filepath.Dir(f.Attached[0]) == clipboardDir() }},
+		{"file", func(m *model, id string, l *launchState) { m.dropOnLaunch(id, l, []string{file}) },
+			func(f newSession) bool { return slices.Equal(f.Attached, []string{file}) }},
+		{"folder", func(m *model, id string, l *launchState) { m.dropOnLaunch(id, l, []string{folder}) },
+			func(f newSession) bool { return f.Project == folder }},
+	} {
+		t.Run(tc.how, func(t *testing.T) {
+			m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Project: "/work/a", Prompt: "//automate"}, launchTestPrompts,
+				func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent { return nil })
+			isolateTemp(t)
+			m.submitLaunch(id)
+			probeUntil(t, p, "the meta prompt running", func() bool { return len(runs) == 1 })
+			<-runs
+			tc.give(m, id, l)
+			probeUntil(t, p, "it taken", func() bool { return tc.taken(signal.Peek(l.Form)) })
+			p.Frame()
+			if signal.Peek(l.Prompts.running) || signal.Peek(l.Starting) || signal.Peek(l.Err) != stopped {
+				t.Fatalf("running %v, starting %v, told %q", signal.Peek(l.Prompts.running), signal.Peek(l.Starting), signal.Peek(l.Err))
+			}
+			noneRun(t, p, runs, opened)
+		})
+	}
+}
