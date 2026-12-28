@@ -260,6 +260,7 @@ func TestNewSessionMetaPromptOnDaemon(t *testing.T) {
 	m := newModel(cfg, d.Socket())
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
 	t.Cleanup(func() { m.link.hangUp() })
 	gitIn(t, repo, "remote", "add", "origin", "https://example.com/acme/app.git")
 	for _, tc := range []struct {
@@ -596,6 +597,38 @@ func TestNewSessionKeepsCallWhenListFails(t *testing.T) {
 			noneRun(t, p, runs, opened)
 			if got := signal.Peek(l.Err); !strings.Contains(got, tc.err.GetMessage()) || signal.Peek(l.Starting) || signal.Peek(l.Form).Prompt != "//automate harbor" {
 				t.Fatalf("told %q, starting %v, prompt %q", got, signal.Peek(l.Starting), signal.Peek(l.Form).Prompt)
+			}
+		})
+	}
+}
+
+// A node too old to be told that a meta prompt makes a first prompt is asked
+// to be updated, and so is the window's own daemon, which passes it on. What
+// only looks like a call starts a session there all the same.
+func TestNewSessionMetaPromptOnOlderNode(t *testing.T) {
+	for _, old := range []string{"local", "remote"} {
+		t.Run(old, func(t *testing.T) {
+			m, id, l, p, runs, opened := launchPromptsProbe(t, newSession{Agent: "claude", Prompt: "//automate"}, launchTestPrompts, promptOutput("no"))
+			nodes := []*protocol.Node{
+				{Id: "local", Name: "laptop", Source: "self", Revision: protocol.Revision},
+				{Id: "remote", Name: "server", Revision: protocol.Revision},
+			}
+			on, _ := nodeIn(nodes, old)
+			on.Revision = protocol.RevisionFirstMetaPrompt - 1
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: nodes[0]})
+			signal.Set(m.sessions.Nodes, nodes)
+			signal.Update(l.Form, func(f newSession) newSession { f.NodeID = "remote"; return f })
+			m.submitLaunch(id)
+			probeUntil(t, p, "the update asked for", func() bool { return signal.Peek(l.Err) != "" })
+			if got, want := signal.Peek(l.Err), Tf("Update Mako on %s to start a session with a meta prompt.", on.GetName()); got != want {
+				t.Fatalf("told %q, want %q", got, want)
+			}
+			noneRun(t, p, runs, opened)
+
+			signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "//nothing here"; return f })
+			m.submitLaunch(id)
+			if req := nextOpen(t, p, opened); req.GetPrompt() != "//nothing here" {
+				t.Fatalf("started with %q", req.GetPrompt())
 			}
 		})
 	}

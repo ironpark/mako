@@ -1373,6 +1373,12 @@ func (m *model) runMetaPromptOnDaemon(by metaPromptCaller, draft string, call sp
 	fail := func(why string) { by.fail(draft, why) }
 	s := by.peek()
 	conn := m.sessions.peekConn()
+	if by.id == "" {
+		if why := m.noFirstMetaPrompt(s.GetNodeId()); why != "" {
+			fail(why)
+			return
+		}
+	}
 	nodeID := cmp.Or(m.remoteID(s.GetNodeId()), conn.Self.GetId())
 	req := &protocol.RunMetaPrompt{
 		NodeId:     m.remoteID(s.GetNodeId()),
@@ -1452,6 +1458,24 @@ func (m *model) runMetaPromptOnDaemon(by metaPromptCaller, draft string, call sp
 			m.completeMetaPromptRun(by, draft, call.Name, res.GetMode(), res.GetOutput(), res.GetSpawned(), send)
 		})
 	}()
+}
+
+// noFirstMetaPrompt is why node can't make a new session's first prompt from a
+// meta prompt, "" when it can. A daemon too old to be told what the prompt is
+// for, this window's or node's, would leave its branch and repository empty
+// and start its agents under no session.
+func (m *model) noFirstMetaPrompt(node string) string {
+	self := m.sessions.peekConn().Self
+	if self == nil {
+		return T("Daemon link is unavailable")
+	}
+	on, _ := nodeIn(m.sessions.peekNodes(), node)
+	for _, n := range []*protocol.Node{self, on} {
+		if rev := n.GetRevision(); rev > 0 && rev < protocol.RevisionFirstMetaPrompt {
+			return Tf("Update Mako on %s to start a session with a meta prompt.", n.GetName())
+		}
+	}
+	return ""
 }
 
 // completeMetaPromptRun attaches spawned child sessions and handles the
