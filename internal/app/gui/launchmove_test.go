@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -170,7 +171,7 @@ func TestNewSessionDropsIntoProjectGroup(t *testing.T) {
 			sessions := slotSessions("ant", "bee", "cat")
 			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
 			signal.Set(m.sessions.Sessions, sessions)
-			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 			p := newShortcutsProbe(t, m)
 			id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/a"})
 			m.setScope(scopeKey{})
@@ -211,7 +212,7 @@ func TestDraggedAgentsLeaveNewSessionUnplaced(t *testing.T) {
 			sessions := slotSessions("ant", "bee", "cat")
 			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
 			signal.Set(m.sessions.Sessions, sessions)
-			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 			p = newShortcutsProbe(t, m)
 			m.selectSession(cat)
 			other, _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
@@ -302,7 +303,7 @@ func TestDraggedAgentsLeaveNewSessionInNoProjectUnplaced(t *testing.T) {
 func TestAgentMovedToProjectLeavesNewSessionUnplaced(t *testing.T) {
 	ant, bee, cat := idleIn("ant", "/w/a"), idleIn("bee", "/w/a"), idleIn("cat", "/w/b")
 	m, p, _, answers := moveRig(t, ant, bee, cat)
-	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
 	id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/b"})
 	m.setScope(scopeKey{})
 	for range 3 {
@@ -360,6 +361,126 @@ func TestDraggedAgentsLeaveNewSessionWhereItWasPlaced(t *testing.T) {
 			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
 			check("in one list", bee, ant, id, cat)
 		})
+	}
+}
+
+// New sessions put in another order below the last group keep the places
+// they have among the agents in one list, one without a place beside the next.
+func TestNewSessionsReorderedBelowTheGroupsKeepTheirPlaces(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	for _, c := range []struct {
+		name   string
+		placed []string // "1" to "3" are the new sessions
+		moved  []string // below the groups, once dragged
+		want   []string // in one list
+	}{
+		{"one placed", []string{ant, "1", bee, cat}, []string{"2", "1", "3"}, []string{ant, "2", "1", bee, cat, "3"}},
+		{"two placed", []string{ant, "1", bee, "2", cat}, []string{"2", "1", "3"}, []string{ant, "2", bee, "1", cat, "3"}},
+		{"those not placed", []string{ant, "1", bee, cat}, []string{"1", "3", "2"}, []string{ant, "1", bee, cat, "3", "2"}},
+		{"none placed", nil, []string{"2", "1", "3"}, []string{ant, bee, cat, "2", "1", "3"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			sessions := slotSessions("ant", "bee", "cat")
+			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
+			signal.Set(m.sessions.Sessions, sessions)
+			p := newShortcutsProbe(t, m)
+			ids := map[string]string{}
+			for _, n := range []string{"1", "2", "3"} {
+				ids[n], _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+			}
+			named := func(rows []string) []string {
+				rows = slices.Clone(rows)
+				for i, r := range rows {
+					rows[i] = cmp.Or(ids[r], r)
+				}
+				return rows
+			}
+			m.setAgentView(func(p *prefs) {
+				p.AgentSort, p.AgentGroup, p.AgentCompact, p.AgentOrder = agentSortManual, agentGroupFolder, true, []string{ant, bee, cat}
+			})
+			if c.placed != nil {
+				m.keepRowOrder(named(c.placed))
+			}
+			check := func(when string, want []string) {
+				t.Helper()
+				m.setScope(scopeKey{})
+				p.Frame()
+				if got := signal.Untrack(m.slotTabs); !slices.Equal(got, named(want)) {
+					t.Fatalf("%s the rows are %q, want %q", when, got, named(want))
+				}
+			}
+			check("at first", []string{ant, bee, cat, "1", "2", "3"})
+			var rows []ggui.Point
+			for _, f := range p.FindAll(ggui.RoleButton) {
+				if at := f.Center(); f.Label == "New session" && f.Rect.Origin.X < 200 && f.Rect.Size.W > 100 {
+					rows = append(rows, at)
+				}
+			}
+			slices.SortFunc(rows, func(a, b ggui.Point) int { return cmp.Compare(a.Y, b.Y) })
+			rows = rows[len(rows)-3:]
+			// The row that goes up one place.
+			from := pick(c.moved[0] == "2", 1, 2)
+			dragRow(t, p, rows[from], rows[from-1].Add(ggui.Pt(0, -14)))
+			check("dragged", append([]string{ant, bee, cat}, c.moved...))
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+			check("in one list", c.want)
+		})
+	}
+}
+
+// With new sessions in no group below them, the last group's agents can be
+// dropped a little under its last row, as when nothing is below.
+func TestAgentsDropUnderTheLastGroupAboveNewSessions(t *testing.T) {
+	home := setHome(t)
+	for name, dir := range map[string]string{"in no project": home, "in the last project": "/w/b"} {
+		t.Run(name, func(t *testing.T) {
+			m := noProjectModel(t)
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", dir), idleIn("cat", dir)})
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+			m.setScope(scopeKey{})
+			p.Frame()
+			cat := sidebarRowAt(t, p, "cat")
+			row := cat.Y - sidebarRowAt(t, p, "bee").Y
+			dragRow(t, p, sidebarRowAt(t, p, "bee"), cat.Add(ggui.Pt(0, row/2+agentDragSlop/2)))
+			m.setScope(scopeKey{})
+			p.Frame()
+			if got, want := signal.Untrack(m.slotTabs), []string{"ant", "cat", "bee", id}; !slices.Equal(got, want) {
+				t.Fatalf("the rows are %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Chats in no project all folded away under a lead elsewhere are not between the
+// last project and the new sessions, so its rows take the same drop.
+func TestAgentsDropUnderTheLastGroupAboveFoldedChats(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	kid := idleIn("kid", home)
+	kid.ParentSessionId = "ant"
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{idleIn("ant", "/w/a"), idleIn("bee", "/w/b"), idleIn("cat", "/w/b"), kid})
+	signal.Set(m.sessions.FoldedTeams, map[string]bool{"ant": true})
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	p := newShortcutsProbe(t, m)
+	m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: "/w/a"})
+	m.setScope(scopeKey{})
+	p.Frame()
+	for _, f := range p.FindAll(ggui.RoleButton) {
+		if f.Label == "kid" {
+			t.Fatal("kid is not folded away")
+		}
+	}
+	cat := sidebarRowAt(t, p, "cat")
+	row := cat.Y - sidebarRowAt(t, p, "bee").Y
+	dragRow(t, p, sidebarRowAt(t, p, "bee"), cat.Add(ggui.Pt(0, row/2+agentDragSlop/2)))
+	m.setScope(scopeKey{})
+	p.Frame()
+	if bee, cat := sidebarRowAt(t, p, "bee").Y, sidebarRowAt(t, p, "cat").Y; bee <= cat {
+		t.Fatalf("bee is at %v, not below cat at %v", bee, cat)
 	}
 }
 
