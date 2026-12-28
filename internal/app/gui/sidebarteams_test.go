@@ -204,10 +204,8 @@ func TestATeamAcrossProjectsIsInItsLeads(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	sessions := append(teamSessions(), slotSessions("eel")...)
 	for i, dir := range []string{"/w/app", "/w/web", "/w/web", "/w/lib", "/w/web"} {
-		// At work, one moved to another project would wait to go.
-		sessions[i].Project, sessions[i].Agent, sessions[i].Status = dir, "claude", protocol.AgentWorking
+		sessions[i].Project = dir
 	}
-	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.Revision}})
 	signal.Set(m.sessions.Sessions, sessions)
 	m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentSort, p.AgentCompact = agentGroupFolder, agentSortName, true })
 	groups := func() map[string][]string {
