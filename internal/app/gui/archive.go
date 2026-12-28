@@ -167,8 +167,9 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 		m.toast(ui.Toast(T("Could not archive"), T("Restart the daemon with this version of mako to archive chats.")))
 		return
 	}
-	shown := m.layout.peekActiveTab()
-	m.dropReturned(ids, projects)
+	shown, before := m.layout.peekActiveTab(), signal.Peek(m.Spaces).ArchivedProjects
+	returned := m.returned(ids, projects)
+	m.setArchived(false, nil, returned)
 	m.setArchived(true, ids, projects)
 	var panes []closedFrom
 	for _, key := range append(slices.Collect(maps.Keys(m.ws.layouts)), m.ws.layoutKey) {
@@ -184,7 +185,20 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 		if len(without(ids, l.Archived)) == len(ids) && len(without(projects, l.ArchivedProjects)) == len(projects) {
 			return false // all taken out meanwhile
 		}
+		// Archived until then too, shown for a chat alone, they are again, but
+		// for those taken out meanwhile, or whose project was.
+		var again []scopeKey
+		for _, k := range before {
+			in := slices.Contains(l.ArchivedProjects, k)
+			if slices.Contains(projects, k) && in || slices.Contains(returned, k) && !in && slices.Contains(l.ArchivedProjects, scopeKey{Section: k.Section}) {
+				again = append(again, k)
+			}
+		}
 		m.setArchived(false, ids, projects)
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
+			l.ArchivedProjects = placeRows(l.ArchivedProjects, again, before)
+			return l
+		})
 		m.putBackTabs(ids, panes)
 		if _, ok := m.session(shown); ok && slices.Contains(ids, shown) {
 			m.openInboxSession(nil, shown, false)
@@ -193,12 +207,11 @@ func (m *model) archive(name string, ids []string, projects []scopeKey) {
 	})
 }
 
-// dropReturned takes the folders of projects out of the archive that one of
-// the chats ids, about to be archived, had brought back: they are archived with
-// their project now, not by themselves.
-func (m *model) dropReturned(ids []string, projects []scopeKey) {
+// returned are the folders of projects in the archive that one of the chats
+// ids, about to be archived, had brought back: they are archived with their
+// project now, not by themselves.
+func (m *model) returned(ids []string, projects []scopeKey) (back []scopeKey) {
 	defs := m.projectsNow()
-	var back []scopeKey
 	for _, id := range ids {
 		if s, ok := m.session(id); ok {
 			if in := sessionScope(defs, s); in.Root != "" && slices.Contains(projects, scopeKey{Section: in.Section}) {
@@ -206,7 +219,7 @@ func (m *model) dropReturned(ids []string, projects []scopeKey) {
 			}
 		}
 	}
-	m.setArchived(false, nil, back)
+	return back
 }
 
 // closedFrom is a pane of the layout of key as it was before tabs of it closed.

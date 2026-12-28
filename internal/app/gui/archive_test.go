@@ -992,3 +992,27 @@ func TestAnArchivedChatTheDaemonLeavesOut(t *testing.T) {
 		t.Error("the window still has it archived")
 	}
 }
+
+// Undoing has a project and a folder archived before, and back only for a chat,
+// archived as they were, but not one whose project was taken out since.
+func TestUndoArchivingBringsBackWhatWasArchived(t *testing.T) {
+	for _, takenOut := range []bool{false, true} {
+		m, a, _ := twoFolders(t)
+		p, c := scopeKey{Section: "p"}, scopeKey{Section: "c"}
+		was := []scopeKey{a, p, c}
+		m.setArchived(true, nil, was)
+		m.archive("P", []string{"a", "b"}, []scopeKey{p})
+		if got := signal.Peek(m.Spaces).ArchivedProjects; !slices.Equal(got, []scopeKey{c, p}) {
+			t.Fatalf("archived are %+v", got)
+		}
+		want := was
+		if takenOut {
+			m.setArchived(false, nil, []scopeKey{p})
+			want = []scopeKey{c}
+		}
+		m.reopenClosedSession()
+		if got := signal.Peek(m.Spaces); !slices.Equal(got.ArchivedProjects, want) || len(got.Archived) != 0 {
+			t.Errorf("undone, taken out %v, archived are %+v and %v, want %+v", takenOut, got.ArchivedProjects, got.Archived, want)
+		}
+	}
+}

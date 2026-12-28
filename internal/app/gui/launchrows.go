@@ -83,7 +83,7 @@ func (m *model) launchContext(spaceID, id string) (context string, ok bool) {
 // placeRows are the rows agents with those of launches among them: each after
 // the nearest row before it in order that is listed, and those order lacks
 // last.
-func placeRows(agents, launches, order []string) []string {
+func placeRows[T comparable](agents, launches, order []T) []T {
 	rows := slices.Clone(agents)
 	for i, id := range order {
 		if !slices.Contains(launches, id) {
