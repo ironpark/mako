@@ -729,10 +729,9 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupNone, true }) }), frames(5), shot("sidebar-compact"),
 					do(setTheme("light")), frames(5), shot("sidebar-light"),
 					do(func() { m.setSpace(1) }), frames(5), shot("sidebar-space-light"),
-					do(func() { m.foldTeam("0b14e2aa00000000", true) }), frames(5), shot("sidebar-team-folded-light"),
-					do(setTheme("dark")), frames(5), shot("sidebar-team-folded"),
-					do(func() { m.foldTeam("0b14e2aa00000000", false) }), frames(5), shot("sidebar-space"),
+					do(setTheme("dark")), frames(5), shot("sidebar-space"),
 					do(func() { m.setSpace(2) }), frames(5), shot("sidebar-space-default"),
+					do(func() { m.foldTeam("0b14e2aa00000000", true) }), frames(5), shot("sidebar-team-folded"),
 				}
 			}
 			if settingsOnly {
