@@ -794,3 +794,28 @@ func TestNewSessionCloudPromptTooLong(t *testing.T) {
 		noneOpened(t, opened)
 	}
 }
+
+// A call to a meta prompt not listed, while a folder of them could not be
+// read, may be to one in it: it is not sent as text, and is looked up again
+// at the next try. Those listed still run.
+func TestNewSessionKeepsCallWhenFolderNotRead(t *testing.T) {
+	readErr := "open meta-prompts: permission denied"
+	m, id, l, p, runs, opened := launchListsProbe(t, newSession{Agent: "claude", Prompt: "//hidden"},
+		func(*protocol.ListMetaPrompts, func(proto.Message)) proto.Message {
+			return &protocol.MetaPrompts{Items: launchTestPrompts, ReadError: readErr}
+		}, promptOutput("Watch."))
+	for range 2 {
+		loads := l.Prompts.loads
+		m.submitLaunch(id)
+		probeUntil(t, p, "the folder told", func() bool { return signal.Peek(l.Err) != "" })
+		if got := signal.Peek(l.Err); got != Tf("Could not read the meta prompts: %s", readErr) || l.Prompts.loads == loads {
+			t.Fatalf("told %q after %d lists", got, l.Prompts.loads-loads)
+		}
+		noneRun(t, p, runs, opened)
+	}
+	signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "//automate"; return f })
+	m.submitLaunch(id)
+	if req := nextOpen(t, p, opened); req.GetPrompt() != metaPromptMark("automate")+"\nWatch." {
+		t.Fatalf("started with %q", req.GetPrompt())
+	}
+}

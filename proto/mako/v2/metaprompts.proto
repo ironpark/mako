@@ -57,6 +57,10 @@ message MetaPrompts {
   reserved 2;
   reserved "migration_items";
   repeated MetaPromptInfo items = 1;
+  // read_error is why the user's or the project's folder of meta prompts could
+  // not be read, which leaves its own out of items; "" when each was, or is
+  // not there (revision 106).
+  string read_error = 3;
 }
 
 // SaveMetaPrompt validates and atomically writes a user or project meta prompt

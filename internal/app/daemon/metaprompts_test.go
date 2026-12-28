@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -1337,5 +1338,44 @@ func TestMetaPromptBuiltinsOfFolder(t *testing.T) {
 		if got := ev.GetOutput(); got != tc.want+"|"+branch {
 			t.Errorf("given %v: %q, want %q", tc.given, got, tc.want)
 		}
+	}
+}
+
+// A folder of meta prompts that can't be read is told, with what the others
+// hold. One that is not there, or is no folder, has none.
+func TestMetaPromptFolderNotRead(t *testing.T) {
+	loop := func(path string) error { return os.Symlink(filepath.Base(path), path) }
+	none := func(string) error { return nil }
+	file := func(path string) error { return os.WriteFile(path, nil, 0o644) }
+	for _, tc := range []struct {
+		name          string
+		user, project func(path string) error
+		told          bool
+	}{
+		{"not there", none, none, false},
+		{"no folder", file, file, false},
+		{"the user's", loop, none, true},
+		{"the project's", none, loop, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initMetaPromptTestRepo(t)
+			d, c := startTestMetaPromptDaemon(t, nil)
+			if err := os.Mkdir(filepath.Join(repo, ".mako"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(d.metaPromptsDir()); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(tc.user(d.metaPromptsDir()), tc.project(filepath.Join(repo, filepath.FromSlash(projectMetaPrompts)))); err != nil {
+				t.Skipf("can't make the folder: %v", err)
+			}
+			res, err := c.ListMetaPrompts(t.Context(), &protocol.ListMetaPrompts{ProjectDir: repo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.GetReadError(); (got != "") != tc.told || len(res.GetItems()) == 0 {
+				t.Errorf("told %q with %d meta prompts", got, len(res.GetItems()))
+			}
+		})
 	}
 }

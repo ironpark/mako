@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -466,24 +467,32 @@ func populateMetaPromptInfoFields(info *protocol.MetaPromptInfo, mp *metaprompt.
 	}
 }
 
-func (d *Daemon) scanProjectMetaPrompts(repoRoot string) []*resolvedMetaPrompt {
-	if repoRoot == "" {
+// unlessAbsent is err of reading a folder, nil when there is none there.
+func unlessAbsent(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil
+	}
+	return err
+}
+
+func (d *Daemon) scanProjectMetaPrompts(repoRoot string) ([]*resolvedMetaPrompt, error) {
+	if repoRoot == "" {
+		return nil, nil
 	}
 	rootFS, err := os.OpenRoot(repoRoot)
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	defer rootFS.Close()
 
 	dirFile, err := rootFS.Open(filepath.FromSlash(projectMetaPrompts))
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	entries, err := dirFile.ReadDir(-1)
 	_ = dirFile.Close()
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -519,17 +528,17 @@ func (d *Daemon) scanProjectMetaPrompts(repoRoot string) []*resolvedMetaPrompt {
 		}
 		out = append(out, res)
 	}
-	return out
+	return out, nil
 }
 
-func (d *Daemon) scanUserMetaPrompts() []*resolvedMetaPrompt {
+func (d *Daemon) scanUserMetaPrompts() ([]*resolvedMetaPrompt, error) {
 	dir := d.metaPromptsDir()
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, unlessAbsent(err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -562,7 +571,7 @@ func (d *Daemon) scanUserMetaPrompts() []*resolvedMetaPrompt {
 		}
 		out = append(out, res)
 	}
-	return out
+	return out, nil
 }
 
 func scopePriority(s string) int {
@@ -578,10 +587,10 @@ func scopePriority(s string) int {
 
 func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.MetaPrompts, error) {
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), nil)
-	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
-
-	projList := d.scanProjectMetaPrompts(repoRoot)
-	userList := d.scanUserMetaPrompts()
+	repoRoot, rootErr := d.resolveMetaPromptRepoRoot(projectDir)
+	projList, projErr := d.scanProjectMetaPrompts(repoRoot)
+	userList, userErr := d.scanUserMetaPrompts()
+	readErr := cmp.Or(unlessAbsent(rootErr), projErr, userErr)
 	builtinMPs := metaprompt.BuiltinMetaPrompts()
 	builtinList := make([]*resolvedMetaPrompt, 0, len(builtinMPs))
 	for _, b := range builtinMPs {
@@ -625,7 +634,11 @@ func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.
 		)
 	})
 
-	return &protocol.MetaPrompts{Items: items}, nil
+	res := &protocol.MetaPrompts{Items: items}
+	if readErr != nil {
+		res.ReadError = readErr.Error()
+	}
+	return res, nil
 }
 
 type validatedMetaPromptWrite struct {

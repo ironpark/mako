@@ -368,8 +368,12 @@ func (x *ListMetaPrompts) GetIncludeShadowed() bool {
 
 // MetaPrompts answers ListMetaPrompts (revision 79).
 type MetaPrompts struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Items []*MetaPromptInfo      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// read_error is why the user's or the project's folder of meta prompts could
+	// not be read, which leaves its own out of items; "" when each was, or is
+	// not there (revision 106).
+	ReadError     string `protobuf:"bytes,3,opt,name=read_error,json=readError,proto3" json:"read_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -409,6 +413,13 @@ func (x *MetaPrompts) GetItems() []*MetaPromptInfo {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *MetaPrompts) GetReadError() string {
+	if x != nil {
+		return x.ReadError
+	}
+	return ""
 }
 
 // SaveMetaPrompt validates and atomically writes a user or project meta prompt
@@ -992,9 +1003,11 @@ const file_mako_v2_metaprompts_proto_rawDesc = "" +
 	"\vproject_dir\x18\x03 \x01(\tR\n" +
 	"projectDir\x12'\n" +
 	"\x0finclude_content\x18\x04 \x01(\bR\x0eincludeContent\x12)\n" +
-	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowedJ\x04\b\x06\x10\aR\x11include_migration\"S\n" +
+	"\x10include_shadowed\x18\x05 \x01(\bR\x0fincludeShadowedJ\x04\b\x06\x10\aR\x11include_migration\"r\n" +
 	"\vMetaPrompts\x12-\n" +
-	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05itemsJ\x04\b\x02\x10\x03R\x0fmigration_items\"\xc7\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.mako.v2.MetaPromptInfoR\x05items\x12\x1d\n" +
+	"\n" +
+	"read_error\x18\x03 \x01(\tR\treadErrorJ\x04\b\x02\x10\x03R\x0fmigration_items\"\xc7\x01\n" +
 	"\x0eSaveMetaPrompt\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vproject_dir\x18\x02 \x01(\tR\n" +

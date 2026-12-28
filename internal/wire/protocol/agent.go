@@ -35,8 +35,9 @@ func (n *Node) DialAddrs() []string {
 // rather than leave the newer parts blank.
 const Revision = RevisionFirstMetaPrompt
 
-// RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt, and has a daemon
-// fill in the branch and repo built-ins a caller with no session leaves out.
+// RevisionFirstMetaPrompt adds RunMetaPrompt.first_prompt and
+// MetaPrompts.read_error, and has a daemon fill in the branch and repo
+// built-ins a caller with no session leaves out.
 const RevisionFirstMetaPrompt = 106
 
 // RevisionAnswersForNodes has a daemon set trusted in its state's peers for

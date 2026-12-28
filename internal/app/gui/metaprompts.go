@@ -100,6 +100,20 @@ func metaPromptFromInfo(info *protocol.MetaPromptInfo) metaPromptEntry {
 	}
 }
 
+// metaPromptList is a daemon's answer to ListMetaPrompts.
+type metaPromptList struct {
+	entries []metaPromptEntry
+	readErr string // why a folder of them could not be read, "" when each was
+}
+
+func metaPromptListOf(res *protocol.MetaPrompts) metaPromptList {
+	list := metaPromptList{entries: make([]metaPromptEntry, len(res.GetItems())), readErr: res.GetReadError()}
+	for i, info := range res.GetItems() {
+		list.entries[i] = metaPromptFromInfo(info)
+	}
+	return list
+}
+
 type fileCandidate struct {
 	name  string
 	isDir bool
@@ -109,6 +123,7 @@ type fileCandidate struct {
 // completion caches (branches and project files), and live execution state.
 type metaPromptMenu struct {
 	entries      *ggui.StateValue[[]metaPromptEntry]
+	readErr      string // metaPromptList's, of entries
 	loaded       bool
 	read         time.Time // when entries were, not when last asked for
 	cacheKey     string    // nodeID + "\x00" + sessionID + "\x00" + projectDir
@@ -250,6 +265,15 @@ func (menu *metaPromptMenu) invalidate() {
 	menu.gen++
 }
 
+// setList takes list as what there is to call now.
+func (menu *metaPromptMenu) setList(list metaPromptList) {
+	menu.loaded = true
+	menu.read = time.Now()
+	menu.loads++
+	menu.readErr = list.readErr
+	signal.Set(menu.entries, list.entries)
+}
+
 // setRunning notes whether a run is active.
 func (menu *metaPromptMenu) setRunning(on bool) {
 	signal.Set(menu.running, on)
@@ -302,24 +326,20 @@ func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
 		ProjectDir: projectDir,
 	}
 	post := m.post
-	run := func() ([]metaPromptEntry, error) {
+	run := func() (metaPromptList, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
 		if err != nil {
-			return nil, err
+			return metaPromptList{}, err
 		}
 		res, err := c.ListMetaPrompts(ctx, req)
 		if err != nil {
-			return nil, err
+			return metaPromptList{}, err
 		}
-		items := make([]metaPromptEntry, len(res.GetItems()))
-		for i, info := range res.GetItems() {
-			items[i] = metaPromptFromInfo(info)
-		}
-		return items, nil
+		return metaPromptListOf(res), nil
 	}
-	apply := func(items []metaPromptEntry, err error) {
+	apply := func(list metaPromptList, err error) {
 		menu.loading = false
 		rerun := menu.pendingForce || menu.gen != reqGen
 		menu.pendingForce = false
@@ -330,20 +350,16 @@ func (m *model) readMetaPrompts(by metaPromptCaller, force bool) {
 			return
 		}
 		if err == nil {
-			menu.loaded = true
-			menu.read = time.Now()
-			menu.loads++
-			signal.Set(menu.entries, items)
+			menu.setList(list)
 		}
 	}
 	if post == nil {
-		items, err := run()
-		apply(items, err)
+		apply(run())
 		return
 	}
 	go func() {
-		items, err := run()
-		post(func() { apply(items, err) })
+		list, err := run()
+		post(func() { apply(list, err) })
 	}()
 }
 
@@ -1300,7 +1316,7 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 		send(draft)
 		return
 	}
-	if cached && menu.loaded && time.Since(menu.read) < metaPromptsStale {
+	if cached && menu.loaded && menu.readErr == "" && time.Since(menu.read) < metaPromptsStale {
 		send(draft)
 		return
 	}
@@ -1344,26 +1360,25 @@ func (m *model) expandDraft(by metaPromptCaller, draft string, send func(string)
 			})
 			return
 		}
-		loaded := make([]metaPromptEntry, len(res.GetItems()))
-		for i, info := range res.GetItems() {
-			loaded[i] = metaPromptFromInfo(info)
-		}
+		list := metaPromptListOf(res)
 		dispatch(func() {
 			if !menu.finishRun(myGen) || !by.alive() {
 				return
 			}
 			menu.cacheKey = cacheKey
-			menu.loaded = true
-			menu.read = time.Now()
-			menu.loads++
-			signal.Set(menu.entries, loaded)
+			menu.setList(list)
 
-			found := find(loaded)
+			found := find(list.entries)
 			if found < 0 {
+				// It may be in the folder that could not be read.
+				if by.id == "" && list.readErr != "" {
+					fail(Tf("Could not read the meta prompts: %s", list.readErr))
+					return
+				}
 				send(draft)
 				return
 			}
-			if why := wrong(loaded[found]); why != "" {
+			if why := wrong(list.entries[found]); why != "" {
 				fail(why)
 				return
 			}
