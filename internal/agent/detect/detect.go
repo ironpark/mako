@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/ggrep/regexp"
 )
@@ -82,11 +83,16 @@ type Rules struct {
 	cursors *cursors // the cursors its agent's dialogs draw
 }
 
-// WithCursors has the agent's dialogs read with cursors of glyphs as well
-// as those most agents draw, as agy's ">".
+// WithCursors returns a copy of r whose dialogs are read with cursors of
+// glyphs as well as those most agents draw, as agy's ">".
 func (r *Rules) WithCursors(glyphs string) *Rules {
-	r.cursors = newCursors("❯›" + glyphs)
-	return r
+	cur := cachedCursors("❯›" + glyphs)
+	if r == nil {
+		return &Rules{cursors: cur}
+	}
+	cp := *r
+	cp.cursors = cur
+	return &cp
 }
 
 // ParseChoice is ParseChoice of the dialog the agent's screen shows, with
@@ -119,7 +125,64 @@ func MustCompile(rules []Rule) *Rules {
 	return r
 }
 
+type cachedRegexp struct {
+	re     *regexp.Regexp
+	single [1]*regexp.Regexp
+}
+
+// regexCache deduplicates compiled regular expressions across all Rules
+// instances and sessions. Compiled ggrep/regexp.Regexp values are safe for
+// concurrent matching (detect never calls mutating methods like Longest).
+var regexCache struct {
+	mu sync.RWMutex
+	m  map[string]*cachedRegexp
+}
+
+func compileRegexpEntry(pattern string) (*cachedRegexp, error) {
+	regexCache.mu.RLock()
+	entry := regexCache.m[pattern]
+	regexCache.mu.RUnlock()
+	if entry != nil {
+		return entry, nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	created := &cachedRegexp{re: re, single: [1]*regexp.Regexp{re}}
+	regexCache.mu.Lock()
+	if existing := regexCache.m[pattern]; existing != nil {
+		regexCache.mu.Unlock()
+		return existing, nil
+	}
+	if regexCache.m == nil {
+		regexCache.m = make(map[string]*cachedRegexp)
+	}
+	regexCache.m[pattern] = created
+	regexCache.mu.Unlock()
+	return created, nil
+}
+
+func compileRegexp(pattern string) (*regexp.Regexp, error) {
+	entry, err := compileRegexpEntry(pattern)
+	if err != nil {
+		return nil, err
+	}
+	return entry.re, nil
+}
+
+func mustCompileRegexp(pattern string) *regexp.Regexp {
+	re, err := compileRegexp(pattern)
+	if err != nil {
+		panic(err)
+	}
+	return re
+}
+
 func compile(rules []Rule) (*Rules, error) {
+	if len(rules) == 0 {
+		return &Rules{}, nil
+	}
 	out := &Rules{rules: make([]compiled, 0, len(rules))}
 	for _, r := range rules {
 		if r.Region == nil {
@@ -137,8 +200,11 @@ func compile(rules []Rule) (*Rules, error) {
 }
 
 func compileGate(g Gate) (out gate, err error) {
-	for _, c := range g.Contains {
-		out.contains = append(out.contains, strings.ToLower(c))
+	if len(g.Contains) > 0 {
+		out.contains = make([]string, len(g.Contains))
+		for i, c := range g.Contains {
+			out.contains[i] = strings.ToLower(c)
+		}
 	}
 	if out.regex, err = compileRes(g.Regex); err != nil {
 		return out, err
@@ -157,46 +223,98 @@ func compileGate(g Gate) (out gate, err error) {
 }
 
 func compileRes(patterns []string) ([]*regexp.Regexp, error) {
-	out := make([]*regexp.Regexp, 0, len(patterns))
-	for _, p := range patterns {
-		re, err := regexp.Compile(p)
+	switch len(patterns) {
+	case 0:
+		return nil, nil
+	case 1:
+		entry, err := compileRegexpEntry(patterns[0])
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, re)
+		return entry.single[:1:1], nil
+	}
+	out := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		re, err := compileRegexp(p)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = re
 	}
 	return out, nil
 }
 
 func compileGates(gates []Gate) ([]gate, error) {
-	out := make([]gate, 0, len(gates))
-	for _, g := range gates {
+	if len(gates) == 0 {
+		return nil, nil
+	}
+	out := make([]gate, len(gates))
+	for i, g := range gates {
 		c, err := compileGate(g)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		out[i] = c
 	}
 	return out, nil
+}
+
+// matchCtx lazily lowercases region text only when a gate actually checks
+// Contains, reusing the result across rules inspecting the same region.
+type matchCtx struct {
+	screen     string
+	screenLow  string
+	screenDone bool
+	last       string
+	lastLow    string
+	lastValid  bool
+}
+
+func (m *matchCtx) lower(text string) string {
+	if text == "" {
+		return ""
+	}
+	if text == m.screen {
+		if !m.screenDone {
+			m.screenLow = strings.ToLower(m.screen)
+			m.screenDone = true
+		}
+		return m.screenLow
+	}
+	if m.lastValid && text == m.last {
+		return m.lastLow
+	}
+	low := strings.ToLower(text)
+	m.last = text
+	m.lastLow = low
+	m.lastValid = true
+	return low
 }
 
 // Detect is the rule of highest priority in's screen matches; the zero
 // Rule, Unknown, for none.
 func (rs *Rules) Detect(in Input) Rule {
+	if rs == nil {
+		return Rule{}
+	}
 	in.Screen = strings.TrimRight(in.Screen, "\n")
+	ctx := matchCtx{screen: in.Screen}
 	for i := range rs.rules {
 		r := &rs.rules[i]
-		if text := r.Region(in); r.gate.match(text, strings.ToLower(text)) {
+		if text := r.Region(in); r.gate.match(text, &ctx) {
 			return r.Rule
 		}
 	}
 	return Rule{}
 }
 
-func (g *gate) match(text, lower string) bool {
-	for _, c := range g.contains {
-		if !strings.Contains(lower, c) {
-			return false
+func (g *gate) match(text string, ctx *matchCtx) bool {
+	if len(g.contains) > 0 {
+		lower := ctx.lower(text)
+		for _, c := range g.contains {
+			if !strings.Contains(lower, c) {
+				return false
+			}
 		}
 	}
 	for _, re := range g.regex {
@@ -209,16 +327,29 @@ func (g *gate) match(text, lower string) bool {
 			return false
 		}
 	}
-	matches := func(sub gate) bool { return sub.match(text, lower) }
-	for _, sub := range g.all {
-		if !matches(sub) {
+	for i := range g.all {
+		if !g.all[i].match(text, ctx) {
 			return false
 		}
 	}
-	if len(g.any) > 0 && !slices.ContainsFunc(g.any, matches) {
-		return false
+	if len(g.any) > 0 {
+		matched := false
+		for i := range g.any {
+			if g.any[i].match(text, ctx) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
-	return !slices.ContainsFunc(g.not, matches)
+	for i := range g.not {
+		if g.not[i].match(text, ctx) {
+			return false
+		}
+	}
+	return true
 }
 
 func anyLine(text string, re *regexp.Regexp) bool {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -35,23 +36,49 @@ const choiceScan = 30
 const choiceText = 8
 
 // checkboxes mark options picked together, which no single pick takes.
-var checkboxes = regexp.MustCompile(`[☐☑☒◻◼]|\[[ xX✔✓]\]`)
+var checkboxes = mustCompileRegexp(`[☐☑☒◻◼]|\[[ xX✔✓]\]`)
 
 // cursors are the lines a dialog's cursor marks, by the glyphs it may be.
 type cursors struct {
 	cursorLine, numberedLine *regexp.Regexp
 }
 
+var cursorsCache struct {
+	mu sync.RWMutex
+	m  map[string]*cursors
+}
+
+func cachedCursors(glyphs string) *cursors {
+	cursorsCache.mu.RLock()
+	cur := cursorsCache.m[glyphs]
+	cursorsCache.mu.RUnlock()
+	if cur != nil {
+		return cur
+	}
+	created := newCursors(glyphs)
+	cursorsCache.mu.Lock()
+	if existing := cursorsCache.m[glyphs]; existing != nil {
+		cursorsCache.mu.Unlock()
+		return existing
+	}
+	if cursorsCache.m == nil {
+		cursorsCache.m = make(map[string]*cursors)
+	}
+	cursorsCache.m[glyphs] = created
+	cursorsCache.mu.Unlock()
+	return created
+}
+
 func newCursors(glyphs string) *cursors {
 	class := "[" + regexp.QuoteMeta(glyphs) + "]"
 	return &cursors{
-		cursorLine:   regexp.MustCompile(`^(\s*)` + class + `\s+(\S.*)$`),
-		numberedLine: regexp.MustCompile(`^(\s*)(?:` + class + `\s+)?(\d+)\.\s+(\S.*)$`),
+		cursorLine:   mustCompileRegexp(`^(\s*)` + class + `\s+(\S.*)$`),
+		numberedLine: mustCompileRegexp(`^(\s*)(?:` + class + `\s+)?(\d+)\.\s+(\S.*)$`),
 	}
 }
 
 // defaultCursors are the cursors most agents draw.
-var defaultCursors = newCursors("❯›")
+var defaultCursors = cachedCursors("❯›")
 
 // ParseChoice reads the dialog of options a screen shows at its foot, cols
 // wide, false for none: a list with no cursor, a single option, or

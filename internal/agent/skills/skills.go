@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -43,6 +44,63 @@ var LegacyBuiltinNames = []string{"mako-plugin", "mako-template"}
 
 //go:embed builtin
 var builtinFS embed.FS
+
+var managedMarkerBytes = []byte(ManagedMarker)
+
+type builtinFile struct {
+	file           SkillFile
+	managedContent []byte // ensureManagedContent(file.Content), precomputed once
+}
+
+type builtinEntry struct {
+	skill  Skill
+	files  []builtinFile        // SKILL.md first, then sorted by Path
+	byPath map[string]SkillFile // normalized relPath -> SkillFile
+}
+
+type builtinCatalog struct {
+	entries []builtinEntry          // sorted by skill Name
+	names   []string                // sorted skill names
+	byName  map[string]builtinEntry // skill Name -> builtinEntry
+}
+
+var (
+	builtinOnce  sync.Once
+	builtinCache builtinCatalog
+)
+
+func loadBuiltinCatalog() *builtinCatalog {
+	builtinOnce.Do(func() {
+		builtinCache = buildBuiltinCatalog(builtinFS)
+	})
+	return &builtinCache
+}
+
+func (c *builtinCatalog) hasFile(name, relPath string) bool {
+	entry, ok := c.byName[name]
+	if !ok {
+		return false
+	}
+	_, ok = entry.byPath[normalizeRelPath(relPath)]
+	return ok
+}
+
+func cloneSkillFile(f SkillFile) SkillFile {
+	f.Content = bytes.Clone(f.Content)
+	return f
+}
+
+func cloneSkill(s Skill) Skill {
+	s.Content = bytes.Clone(s.Content)
+	if len(s.Files) > 0 {
+		files := make([]SkillFile, len(s.Files))
+		for i, f := range s.Files {
+			files[i] = cloneSkillFile(f)
+		}
+		s.Files = files
+	}
+	return s
+}
 
 // SkillFile describes a single file inside a built-in skill's folder tree.
 type SkillFile struct {
@@ -125,13 +183,12 @@ func normalizeRelPath(relPath string) string {
 	return strings.TrimPrefix(clean, "./")
 }
 
-// Builtin returns every built-in skill embedded in Mako, sorted by name.
-func Builtin() []Skill {
-	entries, err := fs.ReadDir(builtinFS, "builtin")
+func buildBuiltinCatalog(fsys fs.FS) builtinCatalog {
+	entries, err := fs.ReadDir(fsys, "builtin")
 	if err != nil {
-		return nil
+		return builtinCatalog{}
 	}
-	var out []Skill
+	var list []Skill
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -139,7 +196,7 @@ func Builtin() []Skill {
 		root := path.Join("builtin", e.Name())
 		var files []SkillFile
 		var rootContent []byte
-		_ = fs.WalkDir(builtinFS, root, func(p string, d fs.DirEntry, err error) error {
+		_ = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil
 			}
@@ -147,7 +204,7 @@ func Builtin() []Skill {
 			if rel == "" || strings.HasPrefix(path.Base(rel), ".") {
 				return nil
 			}
-			data, readErr := builtinFS.ReadFile(p)
+			data, readErr := fs.ReadFile(fsys, p)
 			if readErr != nil {
 				return nil
 			}
@@ -170,43 +227,88 @@ func Builtin() []Skill {
 			return strings.Compare(a.Path, b.Path)
 		})
 		_, desc := Frontmatter(rootContent)
-		out = append(out, Skill{
+		list = append(list, Skill{
 			Name:        e.Name(),
 			Description: desc,
 			Content:     rootContent,
 			Files:       files,
 		})
 	}
-	slices.SortFunc(out, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(list, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
+	if len(list) == 0 {
+		return builtinCatalog{}
+	}
+	names := make([]string, len(list))
+	catalogEntries := make([]builtinEntry, len(list))
+	byName := make(map[string]builtinEntry, len(list))
+	for i, sk := range list {
+		names[i] = sk.Name
+		bfiles := make([]builtinFile, len(sk.Files))
+		byPath := make(map[string]SkillFile, len(sk.Files))
+		for j, f := range sk.Files {
+			bfiles[j] = builtinFile{
+				file:           f,
+				managedContent: ensureManagedContent(f.Content),
+			}
+			byPath[normalizeRelPath(f.Path)] = f
+		}
+		entry := builtinEntry{
+			skill:  sk,
+			files:  bfiles,
+			byPath: byPath,
+		}
+		catalogEntries[i] = entry
+		byName[sk.Name] = entry
+	}
+	return builtinCatalog{
+		entries: catalogEntries,
+		names:   names,
+		byName:  byName,
+	}
+}
+
+// Builtin returns every built-in skill embedded in Mako, sorted by name.
+// Returned slices and file contents are defensive copies of the cached
+// embedded definitions and may be mutated safely by callers.
+func Builtin() []Skill {
+	cat := loadBuiltinCatalog()
+	if len(cat.entries) == 0 {
+		return nil
+	}
+	out := make([]Skill, len(cat.entries))
+	for i, entry := range cat.entries {
+		out[i] = cloneSkill(entry.skill)
+	}
 	return out
 }
 
 // BuiltinByName returns the embedded built-in skill with the given name.
 func BuiltinByName(name string) (Skill, bool) {
-	for _, s := range Builtin() {
-		if s.Name == name {
-			return s, true
-		}
+	entry, ok := loadBuiltinCatalog().byName[name]
+	if !ok {
+		return Skill{}, false
 	}
-	return Skill{}, false
+	return cloneSkill(entry.skill), true
 }
 
 // BuiltinFile returns the embedded file at relPath within built-in skill name.
 func BuiltinFile(name, relPath string) (SkillFile, bool) {
-	sk, ok := BuiltinByName(name)
+	entry, ok := loadBuiltinCatalog().byName[name]
 	if !ok {
 		return SkillFile{}, false
 	}
-	return sk.File(relPath)
+	f, ok := entry.byPath[normalizeRelPath(relPath)]
+	if !ok {
+		return SkillFile{}, false
+	}
+	return cloneSkillFile(f), true
 }
 
 // Names returns the sorted names of all built-in skills.
 func Names() []string {
-	list := Builtin()
-	out := make([]string, len(list))
-	for i, s := range list {
-		out[i] = s.Name
-	}
+	cat := loadBuiltinCatalog()
+	out := make([]string, len(cat.names))
+	copy(out, cat.names)
 	return out
 }
 
@@ -238,7 +340,7 @@ func OverridePath(name string) (string, error) {
 // for a file belonging to a built-in skill.
 func OverrideFilePath(name, relPath string) (string, error) {
 	relPath = normalizeRelPath(relPath)
-	if _, ok := BuiltinFile(name, relPath); !ok {
+	if !loadBuiltinCatalog().hasFile(name, relPath) {
 		return "", fmt.Errorf("unknown built-in skill file %q/%q", name, relPath)
 	}
 	dir, err := OverridesDir()
@@ -258,38 +360,78 @@ func Effective() []Skill {
 // EffectiveFrom returns every built-in skill with overrides read from
 // <overridesDir>/<name>/... applied on top.
 func EffectiveFrom(overridesDir string) []Skill {
-	list := Builtin()
-	if overridesDir == "" {
-		return list
+	cat := loadBuiltinCatalog()
+	if len(cat.entries) == 0 {
+		return nil
 	}
-	for i := range list {
-		for j := range list[i].Files {
-			rel := list[i].Files[j].Path
-			p := filepath.Join(overridesDir, list[i].Name, filepath.FromSlash(rel))
-			if data, err := os.ReadFile(p); err == nil {
-				list[i].Files[j].Content = data
-				list[i].Files[j].Customized = true
-				list[i].Customized = true
-				if rel == "SKILL.md" {
-					list[i].Content = data
-					if _, desc := Frontmatter(data); desc != "" {
-						list[i].Description = desc
-					}
+	out := make([]Skill, len(cat.entries))
+	for i, entry := range cat.entries {
+		out[i] = effectiveSkillFrom(entry.skill, overridesDir)
+	}
+	return out
+}
+
+func effectiveSkillFrom(base Skill, overridesDir string) Skill {
+	if overridesDir == "" {
+		return cloneSkill(base)
+	}
+	out := Skill{
+		Name:        base.Name,
+		Description: base.Description,
+		Files:       make([]SkillFile, len(base.Files)),
+	}
+	rootOverridden := false
+	for i, f := range base.Files {
+		p := filepath.Join(overridesDir, base.Name, filepath.FromSlash(f.Path))
+		if data, err := os.ReadFile(p); err == nil {
+			f.Content = data
+			f.Customized = true
+			out.Customized = true
+			if f.Path == "SKILL.md" {
+				out.Content = bytes.Clone(data)
+				rootOverridden = true
+				if _, desc := Frontmatter(data); desc != "" {
+					out.Description = desc
 				}
 			}
+			out.Files[i] = f
+			continue
 		}
+		f.Content = bytes.Clone(f.Content)
+		out.Files[i] = f
 	}
-	return list
+	if !rootOverridden {
+		out.Content = bytes.Clone(base.Content)
+	}
+	return out
+}
+
+// effectiveDesiredFiles returns the desired managed file payloads for entry
+// with any overrides from overridesDir applied. Unmodified built-in files
+// borrow their cached read-only byte slices, so callers must not mutate them.
+func effectiveDesiredFiles(entry builtinEntry, overridesDir string) map[string][]byte {
+	desired := make(map[string][]byte, len(entry.files))
+	for _, bf := range entry.files {
+		if overridesDir != "" {
+			p := filepath.Join(overridesDir, entry.skill.Name, filepath.FromSlash(bf.file.Path))
+			if data, err := os.ReadFile(p); err == nil {
+				desired[bf.file.Path] = ensureManagedContent(data)
+				continue
+			}
+		}
+		desired[bf.file.Path] = bf.managedContent
+	}
+	return desired
 }
 
 // EffectiveByName returns the effective (possibly customized) skill for name.
 func EffectiveByName(name string) (Skill, bool) {
-	for _, s := range Effective() {
-		if s.Name == name {
-			return s, true
-		}
+	entry, ok := loadBuiltinCatalog().byName[name]
+	if !ok {
+		return Skill{}, false
 	}
-	return Skill{}, false
+	dir, _ := OverridesDir()
+	return effectiveSkillFrom(entry.skill, dir), true
 }
 
 // SaveOverride writes a customized version of a built-in skill's SKILL.md to
@@ -321,12 +463,12 @@ func SaveOverrideFile(name, relPath string, content []byte) error {
 // ResetOverride removes all user overrides for a built-in skill, restoring the
 // embedded defaults across every file in the skill.
 func ResetOverride(name string) error {
-	sk, ok := BuiltinByName(name)
+	entry, ok := loadBuiltinCatalog().byName[name]
 	if !ok {
 		return fmt.Errorf("unknown built-in skill %q", name)
 	}
-	for _, f := range sk.Files {
-		if err := ResetOverrideFile(name, f.Path); err != nil {
+	for _, bf := range entry.files {
+		if err := ResetOverrideFile(name, bf.file.Path); err != nil {
 			return err
 		}
 	}
@@ -363,7 +505,7 @@ func pruneEmptyDirsUpTo(dir, stop string) {
 // agent skill directories so subsequent edits or resets in Mako continue to
 // propagate cleanly while still respecting manually authored files without the marker.
 func ensureManagedContent(content []byte) []byte {
-	if bytes.Contains(content, []byte(ManagedMarker)) {
+	if bytes.Contains(content, managedMarkerBytes) {
 		return content
 	}
 	out := make([]byte, 0, len(content)+len(ManagedMarker)+2)
@@ -491,12 +633,10 @@ func SyncFromOverridesDir(overridesDir, skillsRoot string) error {
 	if isSkillRootOptedOut(makoHomeFromOverridesDir(overridesDir), skillsRoot) {
 		return nil
 	}
-	for _, sk := range EffectiveFrom(overridesDir) {
-		skillDir := filepath.Join(skillsRoot, sk.Name)
-		desired := make(map[string][]byte, len(sk.Files))
-		for _, f := range sk.Files {
-			desired[f.Path] = ensureManagedContent(f.Content)
-		}
+	cat := loadBuiltinCatalog()
+	for _, entry := range cat.entries {
+		skillDir := filepath.Join(skillsRoot, entry.skill.Name)
+		desired := effectiveDesiredFiles(entry, overridesDir)
 		if err := syncManagedSkillDir(skillDir, desired); err != nil {
 			return err
 		}
@@ -504,12 +644,12 @@ func SyncFromOverridesDir(overridesDir, skillsRoot string) error {
 	// Remove superseded managed legacy skill files (e.g. mako-plugin, mako-template)
 	// while leaving user-authored copies without ManagedMarker and symlinked dirs untouched.
 	for _, legacy := range LegacyBuiltinNames {
-		if _, active := BuiltinByName(legacy); active {
+		if _, active := cat.byName[legacy]; active {
 			continue
 		}
 		legacyFile := filepath.Join(skillsRoot, legacy, "SKILL.md")
 		existing, err := homefs.ReadFile(legacyFile)
-		if err != nil || !bytes.Contains(existing, []byte(ManagedMarker)) {
+		if err != nil || !bytes.Contains(existing, managedMarkerBytes) {
 			continue
 		}
 		if homefs.Remove(legacyFile) == nil {
