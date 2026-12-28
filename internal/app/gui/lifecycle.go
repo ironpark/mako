@@ -158,23 +158,35 @@ func midway(s *protocol.SessionInfo) bool {
 			slices.ContainsFunc(s.GetTasks(), (*protocol.BackgroundTask).GetRunning))
 }
 
-// hasChildren reports whether s started sessions that are still listed, on
-// its node or another (including direct-SSH children spawned from the local
-// daemon with an implicit parent node). They are closed with it, for good.
+// hasChildren reports whether s started sessions that are still listed. They
+// are closed with it, for good.
 func (m *model) hasChildren(s *protocol.SessionInfo) bool {
-	self := m.sessions.selfID()
-	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
-		if o.GetParentSessionId() != s.GetId() {
-			return false
+	return slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool { return m.startedBy(o, s) })
+}
+
+// startedBy reports whether s started o, on its node or another (including
+// direct-SSH children spawned from the local daemon with an implicit parent
+// node).
+func (m *model) startedBy(o, s *protocol.SessionInfo) bool {
+	if o.GetParentSessionId() == "" || o.GetParentSessionId() != s.GetId() {
+		return false
+	}
+	parentNode := o.GetParentNodeId()
+	if parentNode == "" {
+		parentNode = o.GetNodeId()
+		if self := m.sessions.selfID(); directSSH(o) && self != "" {
+			parentNode = self
 		}
-		parentNode := o.GetParentNodeId()
-		if parentNode == "" {
-			parentNode = o.GetNodeId()
-			if directSSH(o) && self != "" {
-				parentNode = self
-			}
-		}
-		return parentNode == s.GetNodeId()
+	}
+	return parentNode == s.GetNodeId()
+}
+
+// canGo reports whether s, one of list, can be deleted as nothing is left of
+// its work: also not a command it left running, nor an agent it started,
+// which goes with it, that is at work or told of work that is not settled.
+func (m *model) canGo(s *protocol.SessionInfo, list []*protocol.SessionInfo) bool {
+	return protocol.WorkSettled(s) && !failed(s) && !midway(s) && !slices.ContainsFunc(list, func(o *protocol.SessionInfo) bool {
+		return m.startedBy(o, s) && (midway(o) || o.GetAgentWork() != nil && !protocol.WorkSettled(o))
 	})
 }
 

@@ -199,6 +199,11 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 	m.sessions.minute()
 	// And to the user looking at the agent, which clears a full one.
 	signal.Get(ggui.Map(m.sessions.Unread, func(unread map[string]bool) bool { return unread[id] }))
+	// And to the agents it started, which it waits for until it can go.
+	signal.Get(ggui.Map(m.sessions.Sessions, func(list []*protocol.SessionInfo) bool {
+		s, ok := sessionIn(list, id)
+		return ok && m.canGo(s, list)
+	}))
 	return surface.Widget(&rowFill{child: child, id: id, scope: scope, fill: rowFillColor(p.Color), done: rowDoneColor(p.Color, p.Done), merged: rowMergedColor(p.Color, p.Done, p.Merged), share: func() rowShare { return rowShareOf(m, id, keepDone) }})
 }
 
@@ -206,7 +211,7 @@ func rowProgress(m *model, id, scope string, keepDone bool, child ggui.Widget) g
 func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	s, _ := m.session(id)
 	resting := !busy(s) && !waitsOnUser(s) && !failed(s)
-	if resting && protocol.WorkSettled(s) {
+	if resting && m.canGo(s, m.sessions.peekList()) {
 		return rowShare{Of: 1, Stage: rowMerged} // until it is deleted or at work again
 	}
 	if keepDone && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentDone && !waitsOnUser(s) {

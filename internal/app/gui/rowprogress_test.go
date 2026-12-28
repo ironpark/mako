@@ -471,6 +471,47 @@ func TestARowWithItsWorkMergedCanGo(t *testing.T) {
 	}
 }
 
+// What is deleted with a session, or stops with it, keeps it from going too.
+func TestARowWaitsForWhatGoesWithIt(t *testing.T) {
+	merged := &protocol.AgentWork{PullRequests: []*protocol.AgentPullRequest{{State: "merged"}}}
+	open := &protocol.AgentWork{PullRequests: []*protocol.AgentPullRequest{{State: "open"}}}
+	child := func(state, status string, work *protocol.AgentWork) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: "child", NodeId: "n1", ParentSessionId: "parent", State: state, Status: status, AgentWork: work}
+	}
+	elsewhere := child(protocol.StateRunning, protocol.AgentWorking, nil)
+	elsewhere.NodeId, elsewhere.ParentNodeId = "n2", "n1"
+	another := child(protocol.StateRunning, protocol.AgentWorking, nil)
+	another.ParentSessionId = ""
+	for name, c := range map[string]struct {
+		state string
+		tasks []*protocol.BackgroundTask
+		other *protocol.SessionInfo
+		want  bool
+	}{
+		"nothing":                         {protocol.StateRunning, nil, nil, true},
+		"a command that ended":            {protocol.StateRunning, []*protocol.BackgroundTask{{}}, nil, true},
+		"a command that runs":             {protocol.StateRunning, []*protocol.BackgroundTask{{Running: true}}, nil, false},
+		"an agent at rest":                {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, nil), true},
+		"an agent at work":                {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentWorking, nil), false},
+		"an agent at work, once stopped":  {protocol.StateStopped, nil, child(protocol.StateRunning, protocol.AgentWorking, nil), false},
+		"an agent at work elsewhere":      {protocol.StateRunning, nil, elsewhere, false},
+		"an agent that waits on the user": {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentWaiting, nil), false},
+		"an agent with work open":         {protocol.StateRunning, nil, child(protocol.StateStopped, "", open), false},
+		"an agent with its work merged":   {protocol.StateRunning, nil, child(protocol.StateRunning, protocol.AgentDone, merged), true},
+		"an agent it did not start":       {protocol.StateRunning, nil, another, true},
+	} {
+		m := newShortcutsTestModel(t)
+		list := []*protocol.SessionInfo{{Id: "parent", NodeId: "n1", State: c.state, Tasks: c.tasks, AgentWork: merged}}
+		if c.other != nil {
+			list = append(list, c.other)
+		}
+		signal.Set(m.sessions.Sessions, list)
+		if got := rowShareOf(m, "parent", false).Stage == rowMerged; got != c.want {
+			t.Errorf("%s: can go: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // A row says that its job is finished, or that its session can be deleted,
 // only when its dot is at rest.
 func TestARowThatIsNotAtRestIsNotDone(t *testing.T) {
