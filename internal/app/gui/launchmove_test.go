@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -356,6 +357,72 @@ func TestDraggedAgentsLeaveNewSessionWhereItWasPlaced(t *testing.T) {
 			check("with an agent dragged", c.grouped(id)...)
 			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
 			check("in one list", bee, ant, id, cat)
+		})
+	}
+}
+
+// New sessions put in another order above the first heading keep the places
+// they have among the agents in one list, one without a place beside the next.
+func TestNewSessionsReorderedAboveTheHeadingsKeepTheirPlaces(t *testing.T) {
+	const ant, bee, cat = "ant000000", "bee000000", "cat000000"
+	for _, c := range []struct {
+		name   string
+		placed []string // "1" to "3" are the new sessions
+		moved  []string // above the headings, once dragged
+		want   []string // in one list
+	}{
+		{"one placed", []string{ant, "1", bee, cat}, []string{"2", "1", "3"}, []string{ant, "2", "1", bee, cat, "3"}},
+		{"two placed", []string{ant, "1", bee, "2", cat}, []string{"2", "1", "3"}, []string{ant, "2", bee, "1", cat, "3"}},
+		{"those not placed", []string{ant, "1", bee, cat}, []string{"1", "3", "2"}, []string{ant, "1", bee, cat, "3", "2"}},
+		{"none placed", nil, []string{"2", "1", "3"}, []string{ant, bee, cat, "2", "1", "3"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			sessions := slotSessions("ant", "bee", "cat")
+			sessions[0].Project, sessions[1].Project, sessions[2].Project = "/w/a", "/w/a", "/w/b"
+			signal.Set(m.sessions.Sessions, sessions)
+			p := newShortcutsProbe(t, m)
+			ids := map[string]string{}
+			for _, n := range []string{"1", "2", "3"} {
+				ids[n], _ = m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/b"})
+			}
+			named := func(rows []string) []string {
+				rows = slices.Clone(rows)
+				for i, r := range rows {
+					rows[i] = cmp.Or(ids[r], r)
+				}
+				return rows
+			}
+			m.setAgentView(func(p *prefs) {
+				p.AgentSort, p.AgentGroup, p.AgentOrder = agentSortManual, agentGroupFolder, []string{ant, bee, cat}
+			})
+			if c.placed != nil {
+				m.keepRowOrder(named(c.placed))
+			}
+			check := func(when string, want []string) {
+				t.Helper()
+				m.setScope(scopeKey{})
+				p.Frame()
+				if got := signal.Untrack(m.slotTabs); !slices.Equal(got, named(want)) {
+					t.Fatalf("%s the rows are %q, want %q", when, got, named(want))
+				}
+			}
+			check("at first", []string{"1", "2", "3", ant, bee, cat})
+			var rows []ggui.Point
+			for _, f := range p.FindAll(ggui.RoleButton) {
+				if at := f.Center(); f.Label == "New session" && f.Rect.Origin.X < 200 && f.Rect.Size.W > 100 {
+					rows = append(rows, at)
+				}
+			}
+			slices.SortFunc(rows, func(a, b ggui.Point) int { return cmp.Compare(a.Y, b.Y) })
+			rows = rows[len(rows)-3:]
+			// The row that goes up one place.
+			from := pick(c.moved[0] == "2", 1, 2)
+			dragRow(t, p, rows[from], rows[from-1].Add(ggui.Pt(0, -14)))
+			check("dragged", append(slices.Clone(c.moved), ant, bee, cat))
+			m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupNone })
+			check("in one list", c.want)
 		})
 	}
 }
