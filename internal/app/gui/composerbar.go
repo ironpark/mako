@@ -311,7 +311,10 @@ func (m *model) attachFiles(id string) {
 // daemon's Send RPC when linked (so managed agents such as Codex can run
 // graceful turn/interrupt with force-restart fallback) and falling back to
 // writing the interrupt key directly to the terminal attachment.
-func (m *model) stopTurn(id string) {
+func (m *model) stopTurn(id string) { m.interruptTurn(id, func() {}) }
+
+// interruptTurn is stopTurn, calling failed if the turn could not be stopped.
+func (m *model) interruptTurn(id string, failed func()) {
 	s, ok := m.session(id)
 	if m.ompRPCControls(id) {
 		m.abortOMPQueue(id)
@@ -344,6 +347,7 @@ func (m *model) stopTurn(id string) {
 			conn.Send(keys)
 			return
 		}
+		failed()
 		m.chatState(id).host.setSendNote(Tf("Could not stop the turn: %s", err.Error()))
 	})
 }

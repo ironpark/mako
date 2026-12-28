@@ -1711,20 +1711,20 @@ func (m *model) spaceWindowActivateScopedSession(sw *spaceWindowState, k scopeKe
 	root := m.peekLayoutForKey(key)
 	fg := signal.Peek(sw.focusGroup)
 	if g := root.group(fg); g != nil {
-		if s, ok := m.session(g.Active); ok && k.holds(sessionScope(defs, s)) {
+		if s, ok := m.session(g.Active); ok && m.opensIn(k, defs, s) {
 			return
 		}
 	}
 	for _, g := range root.groups() {
 		for _, id := range g.Tabs {
-			if s, ok := m.session(id); ok && k.holds(sessionScope(defs, s)) {
+			if s, ok := m.session(id); ok && m.opensIn(k, defs, s) {
 				signal.Set(sw.focusGroup, m.activateTabInKey(key, g.ID, id))
 				return
 			}
 		}
 	}
 	for _, s := range m.sessions.peekList() {
-		if k.holds(sessionScope(defs, s)) {
+		if m.opensIn(k, defs, s) {
 			signal.Set(sw.focusGroup, m.activateTabInKey(key, fg, s.GetId()))
 			return
 		}
@@ -2213,7 +2213,11 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			if ok, _ := m.canPromoteToWorktree(sid); ok {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktreeIn(sw.spaceID, sid) }))
 			}
-			if signal.Get(m.sessions.Moves); m.canCancelMove(sid) {
+			signal.Get(m.sessions.Moves)
+			if m.canMoveNow(sid) {
+				menuEntries = append(menuEntries, ui.MenuItem(T("Move now"), func(ggui.UI) { m.moveNow(m.moveOf(sid)) }))
+			}
+			if m.canCancelMove(sid) {
 				menuEntries = append(menuEntries, ui.MenuItem(T("Cancel move"), func(ggui.UI) { m.cancelMove(sid) }))
 			}
 			menuEntries = append(menuEntries,

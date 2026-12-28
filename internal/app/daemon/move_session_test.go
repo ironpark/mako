@@ -113,6 +113,38 @@ func TestMoveSessionResumesItsConversation(t *testing.T) {
 	}
 }
 
+// A session moved with a note has it typed to its agent, which goes on with
+// the same conversation: one stopped to be moved is told to carry on.
+func TestMoveSessionTypesItsNote(t *testing.T) {
+	d, s := projectMCPDaemon(t)
+	waitConversation(t, s)
+	const note = "carry on where you left off"
+	res, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude", Project: t.TempDir(), Note: note})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.GetHandoff() != nil {
+		t.Fatalf("handed off %+v", res.GetHandoff())
+	}
+	live, ok := d.sessions.get(s.ID())
+	if !ok {
+		t.Fatal("the session is gone")
+	}
+	// The fake agent echoes what it is sent, and says nothing by itself.
+	if _, err := live.Write([]byte("ready\r")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		text, err := live.PlainTextUnwrapped()
+		if err == nil && strings.Contains(text, note) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the note was not typed: %q, %v", text, err)
+		}
+	}
+}
+
 // An agent that cannot go on with its conversation in the new folder has it
 // handed off instead.
 func TestMoveSessionHandsOff(t *testing.T) {

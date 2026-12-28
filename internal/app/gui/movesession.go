@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"image/color"
 	"maps"
 	"slices"
@@ -25,9 +26,10 @@ import (
 )
 
 // moveSession moves session id to section g: the same session and its
-// conversation, its agent now working in g's folder. One at work moves once
-// it is done, and one on its way already goes on from there; dropped back
-// where it is, it stays after all. A shell, which has no conversation to take
+// conversation, its agent now working in g's folder. One at work is listed
+// there at once and moves when it is done (moveNow does not wait for that),
+// and one on its way already goes on from there; dropped back where it is, it
+// stays after all. A shell, which has no conversation to take
 // along, and a session of another host start again there instead, and the old
 // one stays. A new session not started yet is to start there.
 func (m *model) moveSession(id string, g sessionGroup) {
@@ -41,23 +43,38 @@ func (m *model) moveSession(id string, g sessionGroup) {
 	}
 	dir := cmp.Or(g.Project, s.GetProject())
 	under := m.moveOf(id)
-	var prevMoved time.Time
-	if under != nil && under.state != moveSending {
-		prevMoved = under.moved
-		m.dropMove(under) // for this one
-		under = nil
-	}
-	if under != nil {
-		if g.Key == sectionID(m.projectsNow(), s) && dir != under.dir {
-			dir = s.GetProject() // back to the very folder it leaves
+	home := g.Key == sectionID(m.projectsNow(), s)
+	listed := slices.ContainsFunc(g.Sessions, func(o *protocol.SessionInfo) bool { return o.GetId() == id })
+	var before folderMove // the one waiting, or through, that this one takes the place of
+	back := false
+	switch {
+	case under == nil || under.state == moveSettled:
+		if listed {
+			return // where it already is
 		}
-	} else if slices.ContainsFunc(g.Sessions, func(o *protocol.SessionInfo) bool { return o.GetId() == id }) {
-		return // where it already is
+	case under.state == moveWaiting:
+		back = home || dir == s.GetProject()
+		if listed && !back {
+			return // where it is to go already
+		}
+		if back {
+			dir = s.GetProject()
+		}
+	case home && dir != under.dir:
+		dir = s.GetProject() // back to the very folder it leaves
+	}
+	if under != nil && under.state != moveSending {
+		before = *under
+		m.dropMove(under)
+		under = nil
 	}
 	window := m.moveWindow(id)
 	set := m.spacesNow()
 	o := origin{window: m.dialogOwnerForSpace(m.windowOwnerForSession(id)), shown: set.spaceID(set.Space)}
 	o.space = cmp.Or(o.window, o.shown)
+	if back && (o.space == allSpaceID || o.space == m.spaceOfSession(s)) {
+		return
+	}
 	if o.space == allSpaceID { // which keeps none: it goes where g is
 		home, _ := set.placeOf(g.Key, groupOwners(g))
 		if g.None { // which is no space's: it stays where it is
@@ -69,7 +86,7 @@ func (m *model) moveSession(id string, g sessionGroup) {
 		m.startSessionFrom(o, newSession{Agent: agentspec.Target(s.GetAgent(), s.GetProfile()), NodeID: g.NodeID, Project: dir}, outgoing{})
 		return
 	}
-	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: prevMoved}
+	mv := &folderMove{id: id, dir: dir, name: groupName(g), none: g.None, owner: g.Owner, remote: g.Remote, space: o.space, from: m.spaceOfSession(s), window: window, moved: before.moved, stopping: before.stopping, stopped: before.stopped}
 	if i := slices.IndexFunc(g.Sessions, func(o *protocol.SessionInfo) bool { return o.GetNodeId() == g.NodeID && o.GetProject() == dir }); i >= 0 {
 		mv.repo, mv.owner, mv.remote = g.Sessions[i].GetRepo(), g.Sessions[i].GetOwner(), g.Sessions[i].GetRemote()
 	}
@@ -107,8 +124,36 @@ func (m *model) redirectMove(mv, next *folderMove) {
 }
 
 func (m *model) toastWaiting(mv *folderMove, why string) {
-	m.toastIn(mv.window, ui.Toast(Tf("Moves to %s once it is done", mv.name), why).
-		Action(T("Cancel"), signal.Action(func() { m.dropMove(mv) })))
+	toast := ui.Toast(Tf("Moves to %s once it is done", mv.name), why)
+	if m.canMoveNow(mv.id) {
+		toast = toast.Action(T("Move now"), signal.Action(func() { m.moveNow(mv) }))
+	} else {
+		toast = toast.Action(T("Cancel"), signal.Action(func() { m.dropMove(mv) }))
+	}
+	m.toastIn(mv.window, toast)
+}
+
+// canMoveNow reports whether session id waits to move for nothing but the
+// turn its agent is on, which moveNow can stop.
+func (m *model) canMoveNow(id string) bool {
+	mv := m.moveOf(id)
+	s, ok := m.session(id)
+	return ok && mv != nil && mv.state == moveWaiting && !waitsForUser(s) && onTurn(s) && m.leftRunning(s) == ""
+}
+
+// moveNow stops the turn the session of mv is on, so that it moves without
+// being done. It is told to carry on once it has moved.
+func (m *model) moveNow(mv *folderMove) {
+	if m.moveOf(mv.id) != mv || !m.canMoveNow(mv.id) {
+		return
+	}
+	mv.stopping = true
+	m.interruptTurn(mv.id, func() { mv.stopping = false })
+}
+
+// carryOnNote is what an agent stopped by moveNow is told in folder to.
+func carryOnNote(from, to string) string {
+	return fmt.Sprintf("The user moved this session from %s to %s, which is now the working directory, and your turn was stopped for that. Nothing in %s was moved or changed. If you had not finished, carry on where you left off, checking first what the step you were on got done.", from, to, from)
 }
 
 // moveWindow is the window that hears of a move of session id: the one the
@@ -128,8 +173,9 @@ const (
 
 // folderMove is a move of a session to another folder of its node. There is
 // one of a session at a time, in sessionViewState.Moves. Until the daemon has
-// moved the session only the sidebar shows it there (previewMoves): its
-// place in the spaces and its tabs change once it has (landMove).
+// moved the session, which may be long if it is at work, only the sidebar
+// shows it there (previewMoves): its place in the spaces and its tabs change
+// once it has (landMove).
 type folderMove struct {
 	id    string
 	state moveState
@@ -145,9 +191,11 @@ type folderMove struct {
 	rested    time.Time // since when nothing keeps it from moving, zero while something does
 	notBefore time.Time // when it may be tried again, once refused
 	// refusals counts how often the daemon refused it for work the window does
-	// not see. Once refused it is no longer shown moved before it has, not to
-	// go back and forth.
+	// not see.
 	refusals int
+
+	stopping bool // moveNow is stopping the turn it waits for
+	stopped  bool // that turn has ended, and no other has begun since
 
 	cancelled bool        // taken back while the daemon was at it
 	next      *folderMove // where the user has it go after that
@@ -165,17 +213,22 @@ const (
 	moveRetryMax = time.Minute
 )
 
-// ahead is the move mv shows as still to come, nil for none.
-func (mv *folderMove) ahead() *folderMove {
-	switch {
-	case mv == nil || mv.state == moveSettled || mv.cancelled:
+// shown is the move that says where the sidebar lists the session of mv, nil
+// for where it is.
+func (mv *folderMove) shown() *folderMove {
+	if mv == nil || mv.state == moveSettled || mv.cancelled {
 		return nil
-	case mv.next != nil:
-		return mv.next
-	case mv.state == moveSending && mv.refusals == 0:
-		return nil // shown moved
 	}
-	return mv
+	return cmp.Or(mv.next, mv)
+}
+
+// ahead is the move mv is marked as waiting for, nil for none.
+func (mv *folderMove) ahead() *folderMove {
+	to := mv.shown()
+	if to != nil && to.state == moveSending && to.refusals == 0 {
+		return nil // under way
+	}
+	return to
 }
 
 // moveOf is the move of session id, nil for none.
@@ -251,6 +304,9 @@ func (m *model) sendMove(mv *folderMove, s *protocol.SessionInfo) {
 		Agent:     s.GetAgent(),
 		Profile:   s.GetProfile(),
 		Project:   mv.dir,
+	}
+	if mv.stopped {
+		req.Note = carryOnNote(s.GetProject(), mv.dir)
 	}
 	gen := m.link.generation()
 	signal.Async(func() (*protocol.SwitchSessionAgentResult, error) {
@@ -398,13 +454,14 @@ func (m *model) carryTab(id, key, dest string) {
 	}
 }
 
-// previewMoves are sessions with those the daemon is moving in the folders
+// previewMoves are sessions with those on the move, or waiting to, in the folders
 // they go to, and the spaces to list those in, by SessionKey. Followed by the
 // reactive context reading it.
 func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.SessionInfo, map[string]string) {
 	var spaces map[string]string
 	for id, mv := range signal.Get(m.sessions.Moves) {
-		if mv.state != moveSending || mv.cancelled || mv.next != nil || mv.refusals > 0 {
+		to := mv.shown()
+		if to == nil {
 			continue
 		}
 		i := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == id })
@@ -412,14 +469,21 @@ func (m *model) previewMoves(sessions []*protocol.SessionInfo) ([]*protocol.Sess
 			continue
 		}
 		s := proto.CloneOf(sessions[i])
-		s.Project, s.Worktree, s.Branch = mv.dir, nil, ""
-		s.Repo, s.Owner, s.Remote = mv.repo, mv.owner, mv.remote
+		s.Project, s.Worktree, s.Branch = to.dir, nil, ""
+		s.Repo, s.Owner, s.Remote = to.repo, to.owner, to.remote
 		if spaces == nil {
 			spaces, sessions = map[string]string{}, slices.Clone(sessions)
 		}
-		sessions[i], spaces[shared.KeyOf(s)] = s, mv.space
+		sessions[i], spaces[shared.KeyOf(s)] = s, to.space
 	}
 	return sessions, spaces
+}
+
+// shownScope is the scope the sidebar lists session s in: where it goes,
+// while it is on the move.
+func (m *model) shownScope(defs []project, s *protocol.SessionInfo) scopeKey {
+	shown, _ := m.previewMoves([]*protocol.SessionInfo{s})
+	return sessionScope(defs, shown[0])
 }
 
 // keepMoving puts the sessions on the move in sessions, those of a poll begun
@@ -451,6 +515,9 @@ func (m *model) keepMoving(sessions []*protocol.SessionInfo, start time.Time) []
 }
 
 func (m *model) moveFailed(mv *folderMove, s *protocol.SessionInfo, why string) {
+	if mv.stopped {
+		why += "\n" + T("Its turn was stopped. Send it a message to carry on.")
+	}
 	m.toastIn(mv.window, ui.Toast(Tf("Could not move %s", sessionLabel(s)), why).Destructive())
 }
 
@@ -487,8 +554,13 @@ func (m *model) checkMoves(now time.Time) {
 		}
 		if m.atWork(s) != "" {
 			mv.rested = time.Time{}
+			if mv.stopped && onTurn(s) { // on another turn since
+				mv.stopping, mv.stopped = false, false
+			}
+			mv.stopped = mv.stopped || mv.stopping && !onTurn(s)
 			continue
 		}
+		mv.stopped = mv.stopped || mv.stopping
 		if mv.rested.IsZero() {
 			mv.rested = now
 			m.checkMovesIn(moveSettle)
@@ -522,20 +594,33 @@ func (m *model) cannotMove(s *protocol.SessionInfo) string {
 // atWork is what a move of s, which starts its agent again, would cut off
 // now, "" for nothing.
 func (m *model) atWork(s *protocol.SessionInfo) string {
-	working := func(s *protocol.SessionInfo) bool {
-		return s.GetState() == protocol.StateRunning && (protocol.AtWork(s.GetStatus()) || s.GetBusy())
-	}
 	switch {
 	case s.GetState() != protocol.StateRunning:
 		return ""
-	case s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting:
+	case waitsForUser(s):
 		return T("It is waiting for you.")
-	case working(s):
+	case onTurn(s):
 		return T("It is working.")
+	}
+	return m.leftRunning(s)
+}
+
+func waitsForUser(s *protocol.SessionInfo) bool {
+	return s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting
+}
+
+// onTurn reports whether the agent of s is on a turn.
+func onTurn(s *protocol.SessionInfo) bool {
+	return s.GetState() == protocol.StateRunning && (protocol.AtWork(s.GetStatus()) || s.GetBusy())
+}
+
+// leftRunning is what goes on of s without a turn of its own, "" for nothing.
+func (m *model) leftRunning(s *protocol.SessionInfo) string {
+	switch {
 	case slices.ContainsFunc(s.GetTasks(), (*protocol.BackgroundTask).GetRunning):
 		return T("A command it started is still running.")
 	case slices.ContainsFunc(m.sessions.peekList(), func(o *protocol.SessionInfo) bool {
-		return o.GetParentSessionId() == s.GetId() && working(o)
+		return o.GetParentSessionId() == s.GetId() && onTurn(o)
 	}):
 		return T("An agent it started is still working.")
 	}

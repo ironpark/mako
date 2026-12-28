@@ -66,6 +66,17 @@ func (m *model) sectionsNow(l spaceList, sessions []*protocol.SessionInfo) []ses
 	return groupProjects(sessions, m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, l.Projects, l.Names)
 }
 
+// with is w with the sessions of moving kept in the spaces it has them in,
+// as previewMoves gives them.
+func (w whereabouts) with(moving map[string]string) whereabouts {
+	for key, space := range moving {
+		if at := spaceIndex(w.set.Spaces, space); at >= 0 {
+			w.kept[key] = at
+		}
+	}
+	return w
+}
+
 // of is the index of the space that lists session s.
 func (w whereabouts) of(s *protocol.SessionInfo) int {
 	if i, ok := w.kept.Space(shared.KeyOf(s), w.parents); ok {

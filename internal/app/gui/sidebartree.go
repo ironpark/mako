@@ -170,13 +170,13 @@ func (m *model) activateScopedSession(k scopeKey) {
 	}
 	defs := m.spacesNow().Projects
 	curTab := m.layout.peekActiveTab()
-	if s, ok := m.session(curTab); ok && k.holds(sessionScope(defs, s)) {
+	if s, ok := m.session(curTab); ok && m.opensIn(k, defs, s) {
 		return // already active in k
 	}
 	// 1. Look for a tab already in the layout that belongs to k.
 	for _, g := range m.layout.peekTree().groups() {
 		for _, id := range g.Tabs {
-			if s, ok := m.session(id); ok && k.holds(sessionScope(defs, s)) {
+			if s, ok := m.session(id); ok && m.opensIn(k, defs, s) {
 				m.showTab(id)
 				return
 			}
@@ -184,11 +184,18 @@ func (m *model) activateScopedSession(k scopeKey) {
 	}
 	// 2. Look for any existing session of k.
 	for _, s := range m.sessions.peekList() {
-		if k.holds(sessionScope(defs, s)) {
+		if m.opensIn(k, defs, s) {
 			m.showTab(s.GetId())
 			return
 		}
 	}
+}
+
+// opensIn reports whether picking scope k may show session s: one waiting to
+// move out of k is no longer listed there, and one waiting to move into it has
+// its tab where it still is.
+func (m *model) opensIn(k scopeKey, defs []project, s *protocol.SessionInfo) bool {
+	return k.holds(sessionScope(defs, s)) && k.holds(m.shownScope(defs, s))
 }
 
 // locationScope finds the deepest project section (and sub-project root for a
@@ -264,7 +271,7 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 		if !ok {
 			return scopeKey{}, false
 		}
-		k := sessionScope(defs, s)
+		k := m.shownScope(defs, s)
 		if !slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.Key == k.Section }) {
 			return scopeKey{}, false
 		}
@@ -279,8 +286,9 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 		return scopeKey{}, false
 	}
 	p := m.spacesNow()
-	all := m.sectionsNow(p.spaceList, m.sessions.peekList())
-	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).groups(spaceIdx, all)
+	sessions, moving := m.previewMoves(m.sessions.peekList())
+	all := m.sectionsNow(p.spaceList, sessions)
+	groups := whereaboutsIn(p, all, m.sessions.rememberedParents()).with(moving).groups(spaceIdx, all)
 	k, ok := m.tabScopeInGroups(id, p.Projects, groups)
 	if slices.ContainsFunc(groups, func(g sessionGroup) bool { return g.None && g.Key == k.Section }) {
 		return scopeKey{}, ok
@@ -344,12 +352,7 @@ func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.Ses
 	} else {
 		all = groupProjects(sessions, m.sessions.nodes(), signal.Get(st.kept), p.Projects, p.Names)
 	}
-	w := whereaboutsIn(p, all, m.sessions.rememberedParents())
-	for key, space := range moving {
-		if at := spaceIndex(p.Spaces, space); at >= 0 {
-			w.kept[key] = at
-		}
-	}
+	w := whereaboutsIn(p, all, m.sessions.rememberedParents()).with(moving)
 	return w.groups(i, all)
 }
 

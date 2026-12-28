@@ -296,7 +296,7 @@ func (m *model) filesRootIn(sw *spaceWindowState) fileRoot {
 	}
 	sessions := m.sessions.list()
 	if s, ok := sessionIn(sessions, sel); ok {
-		if !wc.scopedHere || wc.curScope.holds(sessionScope(wc.spaces.Projects, s)) {
+		if !wc.scopedHere || wc.curScope.holds(m.shownScope(wc.spaces.Projects, s)) {
 			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 		}
 	}
