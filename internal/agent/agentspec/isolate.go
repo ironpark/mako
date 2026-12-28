@@ -2,12 +2,16 @@ package agentspec
 
 import (
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
@@ -37,21 +41,31 @@ func IsolatedHomeDir(name string) (string, error) {
 	return filepath.Join(base, name), nil
 }
 
+// isolatedHomeSpec returns the root environment variable for agent name and
+// whether name supports home isolation. For agy, rootEnv is "HOME".
+func isolatedHomeSpec(name string) (rootEnv string, ok bool) {
+	entry, found := registry.Lookup(name)
+	if !found {
+		return "", false
+	}
+	logs, found := entry.Driver.(agent.Logs)
+	if !found {
+		return "", false
+	}
+	if root := logs.Place().RootEnv; root != "" {
+		return root, true
+	}
+	if name == "agy" && runtime.GOOS != "windows" {
+		return "HOME", true
+	}
+	return "", false
+}
+
 // SupportsHomeIsolation reports whether agent name can have its settings and
 // conversation data isolated into Mako's own home directory.
 func SupportsHomeIsolation(name string) bool {
-	entry, ok := registry.Lookup(name)
-	if !ok {
-		return false
-	}
-	logs, ok := entry.Driver.(agent.Logs)
-	if !ok {
-		return false
-	}
-	if logs.Place().RootEnv != "" {
-		return true
-	}
-	return name == "agy" && runtime.GOOS != "windows"
+	_, ok := isolatedHomeSpec(name)
+	return ok
 }
 
 // IsolatableAgents returns every built-in agent that supports home isolation,
@@ -158,22 +172,20 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 				_ = homefs.Remove(linkPath)
 				continue
 			}
-			wantResolved, wantErr := filepath.EvalSymlinks(wantSrc)
-			if wantErr != nil {
-				_ = homefs.Remove(linkPath)
-				continue
-			}
 			target, rerr := homefs.Readlink(linkPath)
 			if rerr != nil {
 				_ = homefs.Remove(linkPath)
+				continue
+			}
+			if filepath.IsAbs(target) && filepath.Clean(target) == filepath.Clean(wantSrc) {
 				continue
 			}
 			cleanTarget := target
 			if !filepath.IsAbs(cleanTarget) {
 				cleanTarget = filepath.Join(isolatedDir, cleanTarget)
 			}
-			gotResolved, gotErr := filepath.EvalSymlinks(cleanTarget)
-			if gotErr != nil || filepath.Clean(gotResolved) != filepath.Clean(wantResolved) {
+			gotInfo, gotErr := os.Stat(cleanTarget)
+			if gotErr != nil || !os.SameFile(gotInfo, wantInfo) {
 				_ = homefs.Remove(linkPath)
 			}
 		}
@@ -315,33 +327,43 @@ fi
 // writes in its own home runs as one, and a sandboxed session, from which
 // the isolated homes are hidden, can neither change them nor read them. A
 // sandboxed agy is not given them: its commands keep its sandbox home.
-func agyCommandEnv(existing map[string]string, realHome string) (map[string]string, error) {
-	base, err := IsolatedHomeBase()
-	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(base, ".agy-shell")
+func ensureAgyShellFiles(base string) (dir, bashenv string, err error) {
+	dir = filepath.Join(base, ".agy-shell")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("agy shell startup files: %w", err)
+		return "", "", fmt.Errorf("agy shell startup files: %w", err)
 	}
-	bashenv := filepath.Join(dir, "bashenv")
-	for path, content := range map[string]string{filepath.Join(dir, ".zshenv"): agyZshenv, bashenv: agyBashenv} {
-		if err := writeFileIfChanged(path, content); err != nil {
-			return nil, fmt.Errorf("agy shell startup files: %w", err)
-		}
+	bashenv = filepath.Join(dir, "bashenv")
+	if err := writeFileIfChanged(filepath.Join(dir, ".zshenv"), agyZshenv); err != nil {
+		return "", "", fmt.Errorf("agy shell startup files: %w", err)
 	}
-	env := map[string]string{userHomeVar: realHome, "ZDOTDIR": dir, "BASH_ENV": bashenv}
+	if err := writeFileIfChanged(bashenv, agyBashenv); err != nil {
+		return "", "", fmt.Errorf("agy shell startup files: %w", err)
+	}
+	return dir, bashenv, nil
+}
+
+func buildAgyIsolatedEnv(iso, realHome, shellDir, bashenv string, existing map[string]string) map[string]string {
+	env := make(map[string]string, 6)
+	env["HOME"] = iso
+	env[userHomeVar] = realHome
+	env["ZDOTDIR"] = shellDir
+	env["BASH_ENV"] = bashenv
 	// The launch's own value, or else the one agy inherits, is the user's.
-	for key, saved := range map[string]string{"ZDOTDIR": userZdotdirVar, "BASH_ENV": userBashEnvVar} {
-		v, ok := existing[key]
-		if !ok {
-			v = os.Getenv(key)
-		}
+	if v, ok := existing["ZDOTDIR"]; ok {
 		if v != "" {
-			env[saved] = v
+			env[userZdotdirVar] = v
 		}
+	} else if v := os.Getenv("ZDOTDIR"); v != "" {
+		env[userZdotdirVar] = v
 	}
-	return env, nil
+	if v, ok := existing["BASH_ENV"]; ok {
+		if v != "" {
+			env[userBashEnvVar] = v
+		}
+	} else if v := os.Getenv("BASH_ENV"); v != "" {
+		env[userBashEnvVar] = v
+	}
+	return env
 }
 
 // writeFileIfChanged replaces path with content unless it already holds it,
@@ -365,49 +387,244 @@ func writeFileIfChanged(path, content string) error {
 	return os.Rename(f.Name(), path)
 }
 
+type pathStatSnap struct {
+	path   string
+	exists bool
+	isDir  bool
+	isReg  bool
+	mode   fs.FileMode
+	size   int64
+	mod    time.Time
+	fi     fs.FileInfo
+	lstat  bool // use os.Lstat instead of os.Stat
+	chkMod bool // compare ModTime/Size (for regular files and watched dirs)
+}
+
+func capturePathSnap(path string, lstat, chkMod bool) pathStatSnap {
+	var fi fs.FileInfo
+	var err error
+	if lstat {
+		fi, err = os.Lstat(path)
+	} else {
+		fi, err = os.Stat(path)
+	}
+	if err != nil {
+		return pathStatSnap{path: path, lstat: lstat, chkMod: chkMod}
+	}
+	return pathStatSnap{
+		path:   path,
+		exists: true,
+		isDir:  fi.IsDir(),
+		isReg:  fi.Mode().IsRegular(),
+		mode:   fi.Mode(),
+		size:   fi.Size(),
+		mod:    fi.ModTime(),
+		fi:     fi,
+		lstat:  lstat,
+		chkMod: chkMod,
+	}
+}
+
+func (s pathStatSnap) unchanged() bool {
+	var fi fs.FileInfo
+	var err error
+	if s.lstat {
+		fi, err = os.Lstat(s.path)
+	} else {
+		fi, err = os.Stat(s.path)
+	}
+	if err != nil {
+		return !s.exists
+	}
+	if !s.exists || fi.IsDir() != s.isDir || fi.Mode().IsRegular() != s.isReg || !os.SameFile(s.fi, fi) {
+		return false
+	}
+	if s.lstat && fi.Mode() != s.mode {
+		return false
+	}
+	if s.chkMod && (!fi.ModTime().Equal(s.mod) || fi.Size() != s.size) {
+		return false
+	}
+	return true
+}
+
+func snapsUnchanged(snaps []pathStatSnap) bool {
+	for i := range snaps {
+		if !snaps[i].unchanged() {
+			return false
+		}
+	}
+	return true
+}
+
+type isoHomeCacheKey struct {
+	name     string
+	iso      string
+	realHome string
+	extra    string
+}
+
+type isoHomeCacheEntry struct {
+	snaps    []pathStatSnap
+	shellDir string
+	bashenv  string
+	savedAt  time.Time
+}
+
+const maxIsoHomeCacheEntries = 64
+
+type isoHomeCache struct {
+	mu      sync.RWMutex
+	entries map[isoHomeCacheKey]isoHomeCacheEntry
+	ensures atomic.Int64 // number of full filesystem ensures (for tests)
+}
+
+var sharedIsoHomeCache isoHomeCache
+
+func (c *isoHomeCache) lookup(key isoHomeCacheKey) (isoHomeCacheEntry, bool) {
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if !ok {
+		return isoHomeCacheEntry{}, false
+	}
+	if !snapsUnchanged(entry.snaps) {
+		return isoHomeCacheEntry{}, false
+	}
+	return entry, true
+}
+
+func (c *isoHomeCache) store(key isoHomeCacheKey, entry isoHomeCacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[isoHomeCacheKey]isoHomeCacheEntry, 8)
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxIsoHomeCacheEntries {
+		var oldestKey isoHomeCacheKey
+		var oldestAt time.Time
+		first := true
+		for k, v := range c.entries {
+			if first || v.savedAt.Before(oldestAt) {
+				oldestKey, oldestAt, first = k, v.savedAt, false
+			}
+		}
+		if !first {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = entry
+}
+
+func captureAgyIsoSnaps(iso, realHome, shellDir, bashenv string) []pathStatSnap {
+	n := 6 + len(agyIsolatedHomeAllowlist)*2
+	if runtime.GOOS == "darwin" {
+		n += 3
+	}
+	snaps := make([]pathStatSnap, 0, n)
+	// iso dir ModTime catches top-level symlinks added/removed/replaced.
+	snaps = append(snaps,
+		capturePathSnap(iso, false, true),
+		capturePathSnap(filepath.Join(iso, ".gemini", "antigravity-cli"), false, false),
+		capturePathSnap(filepath.Join(iso, ".gemini", "config"), false, false),
+		capturePathSnap(filepath.Join(iso, ".gemini", "config", "skills"), false, false),
+		capturePathSnap(filepath.Join(shellDir, ".zshenv"), false, true),
+		capturePathSnap(bashenv, false, true),
+	)
+	for _, dot := range agyIsolatedHomeAllowlist {
+		snaps = append(snaps,
+			capturePathSnap(filepath.Join(realHome, dot), false, false),
+			capturePathSnap(filepath.Join(iso, dot), true, true),
+		)
+	}
+	if runtime.GOOS == "darwin" {
+		snaps = append(snaps,
+			capturePathSnap(filepath.Join(realHome, "Library", "Keychains"), false, false),
+			capturePathSnap(filepath.Join(iso, "Library"), true, true),
+			capturePathSnap(filepath.Join(iso, "Library", "Keychains"), true, true),
+		)
+	}
+	return snaps
+}
+
+func captureAgentIsoSnaps(name, iso string, env map[string]string) []pathStatSnap {
+	skillDirs := skills.AgentSkillsDirs(name, env)
+	snaps := make([]pathStatSnap, 0, 1+len(skillDirs))
+	snaps = append(snaps, capturePathSnap(iso, false, false))
+	for _, dir := range skillDirs {
+		if dir != "" {
+			snaps = append(snaps, capturePathSnap(dir, false, false))
+		}
+	}
+	return snaps
+}
+
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
 // agent name's home directory, unless the relevant variable is already set in
 // existing. It also ensures the target directory structure exists.
 func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string, error) {
-	if !SupportsHomeIsolation(name) {
+	key, ok := isolatedHomeSpec(name)
+	if !ok || key == "" || existing[key] != "" {
 		return nil, nil
 	}
-	entry, _ := registry.Lookup(name)
-	place := entry.Driver.(agent.Logs).Place()
-	iso, err := IsolatedHomeDir(name)
+	base, err := IsolatedHomeBase()
 	if err != nil {
 		return nil, err
 	}
+	iso := filepath.Join(base, name)
 	if name == "agy" {
-		if existing["HOME"] != "" {
-			return nil, nil
-		}
-		if err := EnsureAgyIsolatedHome(iso); err != nil {
-			return nil, err
-		}
 		realHome, err := os.UserHomeDir()
 		if err != nil {
+			return nil, err
+		}
+		cleanIso := filepath.Clean(iso)
+		cleanRealHome := filepath.Clean(realHome)
+		cacheKey := isoHomeCacheKey{name: "agy", iso: cleanIso, realHome: cleanRealHome, extra: filepath.Clean(base)}
+		if entry, hit := sharedIsoHomeCache.lookup(cacheKey); hit {
+			return buildAgyIsolatedEnv(iso, realHome, entry.shellDir, entry.bashenv, existing), nil
+		}
+		sharedIsoHomeCache.ensures.Add(1)
+		if err := EnsureAgyIsolatedHome(iso); err != nil {
 			return nil, err
 		}
 		if runtime.GOOS == "darwin" {
 			linkUserKeychains(iso, realHome)
 		}
-		env, err := agyCommandEnv(existing, realHome)
+		shellDir, bashenv, err := ensureAgyShellFiles(base)
 		if err != nil {
 			return nil, err
 		}
-		env["HOME"] = iso
-		return env, nil
+		if cleanIso != cleanRealHome && !sameFile(cleanIso, cleanRealHome) {
+			sharedIsoHomeCache.store(cacheKey, isoHomeCacheEntry{
+				snaps:    captureAgyIsoSnaps(cleanIso, cleanRealHome, shellDir, bashenv),
+				shellDir: shellDir,
+				bashenv:  bashenv,
+				savedAt:  time.Now(),
+			})
+		}
+		return buildAgyIsolatedEnv(iso, realHome, shellDir, bashenv, existing), nil
 	}
-	key := place.RootEnv
-	if key == "" || existing[key] != "" {
-		return nil, nil
+
+	var extra string
+	if name == "opencode" {
+		// opencode's RootEnv is XDG_DATA_HOME, while its skills live under
+		// XDG_CONFIG_HOME / HOME.
+		extra = os.Getenv("XDG_CONFIG_HOME") + "\x00" + os.Getenv("HOME")
 	}
+	cacheKey := isoHomeCacheKey{name: name, iso: filepath.Clean(iso), extra: extra}
+	if _, hit := sharedIsoHomeCache.lookup(cacheKey); hit {
+		return map[string]string{key: iso}, nil
+	}
+	sharedIsoHomeCache.ensures.Add(1)
 	if err := os.MkdirAll(iso, 0o700); err != nil {
 		return nil, err
 	}
 	env := map[string]string{key: iso}
 	_ = skills.EnsureAgentSkills(name, env)
+	sharedIsoHomeCache.store(cacheKey, isoHomeCacheEntry{
+		snaps:   captureAgentIsoSnaps(name, filepath.Clean(iso), env),
+		savedAt: time.Now(),
+	})
 	return env, nil
 }
 
@@ -422,7 +639,8 @@ func ApplyIsolatedHome(name string, l *Launch) error {
 		return nil
 	}
 	if l.Env == nil {
-		l.Env = map[string]string{}
+		l.Env = isoEnv
+		return nil
 	}
 	maps.Copy(l.Env, isoEnv)
 	return nil
@@ -435,7 +653,7 @@ func ApplyIsolatedHome(name string, l *Launch) error {
 func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent) map[string]string {
 	a, ok := Lookup(name, agents)
 	var out map[string]string
-	if ok {
+	if ok && len(a.Env) > 0 {
 		out = expandEnv(a.Env)
 	}
 	if !isolate {
@@ -446,7 +664,7 @@ func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent)
 		return out
 	}
 	if out == nil {
-		out = map[string]string{}
+		return iso
 	}
 	maps.Copy(out, iso)
 	return out

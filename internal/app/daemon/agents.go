@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	codexappserver "github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -537,15 +539,23 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 }
 
 func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
-	at, gen := time.Now(), d.followed().gen
-	infos := d.readAgentInfo()
-	d.agentInfoSeen.keep(infos, gen, at)
+	fc := d.followed()
+	envSnap := captureAgentInfoEnv()
+	if infos := d.agentInfoSeen.fresh(fc.gen, d.coreBinary, envSnap); infos != nil {
+		return d.withSyncConflicts(infos, forPeer)
+	}
+	at := time.Now()
+	infos, files := d.readAgentInfo(fc)
+	d.agentInfoSeen.keep(infos, fc.gen, d.coreBinary, envSnap, files, at)
 	return d.withSyncConflicts(infos, forPeer)
 }
 
-// agentInfoFresh is how old what recentAgentInfo gives may be: as often as
-// watchState reads it anew, and tells the front-ends of a change.
-const agentInfoFresh = time.Second
+// agentInfoFresh is how old a cached agentInfo snapshot may be when config,
+// watched environment variables, and native agent settings files have not
+// changed. Within this window, watchState ticks, listNodes RPCs, and request
+// welcomes reuse the immutable snapshot without re-probing PATH or re-reading
+// driver settings.
+const agentInfoFresh = 5 * time.Second
 
 // recentAgentInfo is agentInfoForCaller as last read under the config as it
 // is now, at most agentInfoFresh ago: for the welcome of every request,
@@ -558,20 +568,104 @@ func (d *Daemon) recentAgentInfo(forPeer bool) []*protocol.AgentInfo {
 	return d.agentInfoForCaller(forPeer)
 }
 
-// agentInfoSeen is the agents' info as last read, never changed in place.
-type agentInfoSeen struct {
-	mu    sync.Mutex
-	infos []*protocol.AgentInfo
-	gen   uint64    // the followedConfig's it was read under
-	at    time.Time // when the read began
+type agentInfoEnvSnap struct {
+	path            string
+	home            string
+	userProfile     string
+	makoHome        string
+	codexHome       string
+	claudeConfigDir string
+	claudeEffort    string
+	sshTTY          string
+	sshConnection   string
+	sshClient       string
 }
 
-// keep takes infos, unless a read that began later came first.
-func (a *agentInfoSeen) keep(infos []*protocol.AgentInfo, gen uint64, at time.Time) {
+func captureAgentInfoEnv() agentInfoEnvSnap {
+	return agentInfoEnvSnap{
+		path:            os.Getenv("PATH"),
+		home:            os.Getenv("HOME"),
+		userProfile:     os.Getenv("USERPROFILE"),
+		makoHome:        os.Getenv("MAKO_HOME"),
+		codexHome:       os.Getenv("CODEX_HOME"),
+		claudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
+		claudeEffort:    os.Getenv("CLAUDE_CODE_EFFORT_LEVEL"),
+		sshTTY:          os.Getenv("SSH_TTY"),
+		sshConnection:   os.Getenv("SSH_CONNECTION"),
+		sshClient:       os.Getenv("SSH_CLIENT"),
+	}
+}
+
+type agentInfoFileStat struct {
+	path    string
+	exists  bool
+	modTime time.Time
+	size    int64
+	mode    fs.FileMode
+	fi      fs.FileInfo
+}
+
+func statAgentInfoFile(path string) agentInfoFileStat {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return agentInfoFileStat{path: path}
+	}
+	return agentInfoFileStat{
+		path:    path,
+		exists:  true,
+		modTime: fi.ModTime(),
+		size:    fi.Size(),
+		mode:    fi.Mode(),
+		fi:      fi,
+	}
+}
+
+func agentInfoFilesUnchanged(files []agentInfoFileStat) bool {
+	for i := range files {
+		want := &files[i]
+		fi, err := os.Stat(want.path)
+		if err != nil {
+			if want.exists {
+				return false
+			}
+			continue
+		}
+		if !want.exists ||
+			fi.Size() != want.size ||
+			!fi.ModTime().Equal(want.modTime) ||
+			fi.Mode() != want.mode ||
+			!os.SameFile(want.fi, fi) {
+			return false
+		}
+	}
+	return true
+}
+
+// agentInfoSeen is the agents' info as last read, never changed in place.
+type agentInfoSeen struct {
+	mu         sync.Mutex
+	infos      []*protocol.AgentInfo
+	gen        uint64 // the followedConfig's it was read under
+	coreBinary string
+	env        agentInfoEnvSnap
+	files      []agentInfoFileStat // immutable once stored
+	at         time.Time           // when the read began
+	reads      int                 // total readAgentInfo executions (for tests)
+}
+
+// keep takes infos, unless a newer config generation or a read that began
+// later under the same generation came first.
+func (a *agentInfoSeen) keep(infos []*protocol.AgentInfo, gen uint64, coreBinary string, env agentInfoEnvSnap, files []agentInfoFileStat, at time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if at.After(a.at) {
-		a.infos, a.gen, a.at = infos, gen, at
+	a.reads++
+	if a.infos == nil || gen > a.gen || (gen == a.gen && !at.Before(a.at)) {
+		a.infos = infos
+		a.gen = gen
+		a.coreBinary = coreBinary
+		a.env = env
+		a.files = files
+		a.at = at
 	}
 }
 
@@ -579,10 +673,27 @@ func (a *agentInfoSeen) keep(infos []*protocol.AgentInfo, gen uint64, at time.Ti
 func (a *agentInfoSeen) recent(gen uint64) []*protocol.AgentInfo {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.gen != gen || time.Since(a.at) >= agentInfoFresh {
+	if a.infos == nil || a.gen != gen || time.Since(a.at) >= agentInfoFresh {
 		return nil
 	}
 	return a.infos
+}
+
+// fresh returns the cached info when config gen, coreBinary, watched env,
+// freshness window, and native agent settings file stats all match.
+func (a *agentInfoSeen) fresh(gen uint64, coreBinary string, env agentInfoEnvSnap) []*protocol.AgentInfo {
+	a.mu.Lock()
+	if a.infos == nil || a.gen != gen || a.coreBinary != coreBinary || a.env != env || time.Since(a.at) >= agentInfoFresh {
+		a.mu.Unlock()
+		return nil
+	}
+	infos := a.infos
+	files := a.files
+	a.mu.Unlock()
+	if !agentInfoFilesUnchanged(files) {
+		return nil
+	}
+	return infos
 }
 
 // withSyncConflicts is infos with the conflicts of the agents' settings
@@ -601,24 +712,124 @@ func (d *Daemon) withSyncConflicts(infos []*protocol.AgentInfo, forPeer bool) []
 	return out
 }
 
-func (d *Daemon) readAgentInfo() []*protocol.AgentInfo {
-	configured := d.agents()
+func collectSettingsFlagFiles(args []string, env map[string]string, add func(string)) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		var raw string
+		switch {
+		case arg == "--settings" && i+1 < len(args):
+			i++
+			raw = args[i]
+		case strings.HasPrefix(arg, "--settings="):
+			raw = strings.TrimPrefix(arg, "--settings=")
+		default:
+			continue
+		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" || strings.HasPrefix(raw, "{") {
+			continue
+		}
+		if raw == "~" || strings.HasPrefix(raw, "~/") {
+			if home, err := agent.LaunchHome(env); err == nil && home != "" {
+				raw = home + raw[1:]
+			}
+		}
+		add(raw)
+	}
+}
+
+func collectNativeSettingsFiles(name string, cmd []string, env map[string]string, add func(string)) {
+	switch name {
+	case "codex":
+		if homeDir := codexappserver.HomeDir(env); homeDir != "" {
+			add(filepath.Join(homeDir, "config.toml"))
+		}
+		for _, p := range codexappserver.ConfigModelEffortPaths(cmd, env) {
+			add(p)
+		}
+	case "claude":
+		if len(cmd) > 1 {
+			collectSettingsFlagFiles(cmd[1:], env, add)
+		}
+		configDir := strings.TrimSpace(env["CLAUDE_CONFIG_DIR"])
+		if configDir == "" {
+			home := env["HOME"]
+			if home == "" {
+				home, _ = os.UserHomeDir()
+			}
+			if home != "" {
+				configDir = filepath.Join(home, ".claude")
+			}
+		}
+		if configDir != "" {
+			add(filepath.Join(configDir, "settings.json"))
+		}
+	case "agy":
+		if len(cmd) > 1 {
+			collectSettingsFlagFiles(cmd[1:], env, add)
+		}
+		if home, err := agent.LaunchHome(env); err == nil && home != "" {
+			add(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+		}
+	}
+}
+
+func (d *Daemon) readAgentInfo(fc followedConfig) ([]*protocol.AgentInfo, []agentInfoFileStat) {
+	configured := agentspec.WithShell(fc.agents, fc.shell)
+	isolate := fc.isolateHome
+	defaultAgentMCP := fc.servers[agentMCPName].On()
+	agentMCPEnabled := func(picks *[]string) bool {
+		if picks != nil {
+			return slices.Contains(*picks, agentMCPName)
+		}
+		return defaultAgentMCP
+	}
+
 	names := agentspec.Offered(configured)
 	out := make([]*protocol.AgentInfo, len(names))
+	var watchedFiles []agentInfoFileStat
+	seenFile := map[string]struct{}{}
+	watchFile := func(path string) {
+		if path == "" {
+			return
+		}
+		clean := filepath.Clean(path)
+		if _, dup := seenFile[clean]; dup {
+			return
+		}
+		seenFile[clean] = struct{}{}
+		watchedFiles = append(watchedFiles, statAgentInfoFile(clean))
+	}
+
 	for i, name := range names {
 		a, _ := agentspec.Lookup(name, configured)
 		allowAgent := a.AgentAllowed()
 		allowMetaPrompt := a.MetaPromptAllowed()
 		var nativeModel, nativeEffort, nativePlanner, nativeExecutor string
 		if !a.IsACP() {
-			cmd := append(slices.Clone(a.Command), a.Args...)
-			env := agentspec.IsolatedHomeEnvForAgent(name, d.isolateHome(), configured)
-			l := agent.Launch{Command: cmd, Env: env}
-			if dsr, ok := agentreg.As[agent.DefaultSettingsReader](name); ok {
-				nativeModel, nativeEffort = dsr.DefaultModelEffort(l)
-			}
-			if osr, ok := agentreg.As[agent.Orchestrator](name); ok {
-				nativePlanner, nativeExecutor = osr.DefaultOrchestrator(l)
+			dsr, hasDSR := agentreg.As[agent.DefaultSettingsReader](name)
+			osr, hasOSR := agentreg.As[agent.Orchestrator](name)
+			if hasDSR || hasOSR {
+				cmd := a.Command
+				if len(a.Args) > 0 {
+					cmd = make([]string, 0, len(a.Command)+len(a.Args))
+					cmd = append(cmd, a.Command...)
+					cmd = append(cmd, a.Args...)
+				}
+				env := agentspec.IsolatedHomeEnvForAgent(name, isolate, configured)
+				// Stat native settings files BEFORE reading them so any edit
+				// racing with this read invalidates the cache on the next check.
+				collectNativeSettingsFiles(name, cmd, env, watchFile)
+				l := agent.Launch{Command: cmd, Env: env}
+				if hasDSR {
+					nativeModel, nativeEffort = dsr.DefaultModelEffort(l)
+				}
+				if hasOSR {
+					nativePlanner, nativeExecutor = osr.DefaultOrchestrator(l)
+				}
 			}
 		}
 		info := &protocol.AgentInfo{
@@ -669,7 +880,7 @@ func (d *Daemon) readAgentInfo() []*protocol.AgentInfo {
 		}
 		canSpawn := a.Launchable() && hasServers && hasPrompter
 		// Never one whose session this daemon refuses (sessionlessReason).
-		info.Spawnable = canSpawn && d.sessionlessReason(a, "") == "" && d.agentMCPEnabled(nil) && allowAgent
+		info.Spawnable = canSpawn && d.sessionlessReason(a, "") == "" && agentMCPEnabled(nil) && allowAgent
 		if len(a.Profiles) > 0 {
 			details := make([]*protocol.AgentProfileInfo, len(a.Profiles))
 			for j, p := range a.Profiles {
@@ -684,7 +895,7 @@ func (d *Daemon) readAgentInfo() []*protocol.AgentInfo {
 					OrchestratorPlanner:  cmp.Or(p.Agy.OrchestratorPlanner, a.Agy.OrchestratorPlanner, nativePlanner),
 					OrchestratorExecutor: cmp.Or(p.Agy.OrchestratorExecutor, a.Agy.OrchestratorExecutor, nativeExecutor),
 					Yolo:                 yolo,
-					Spawnable:            canSpawn && d.sessionlessReason(a, p.Name) == "" && d.agentMCPEnabled(p.ContextServers) && allowAgent,
+					Spawnable:            canSpawn && d.sessionlessReason(a, p.Name) == "" && agentMCPEnabled(p.ContextServers) && allowAgent,
 					AllowAgent:           &allowAgent,
 					AllowMetaPrompt:      &allowMetaPrompt,
 				}
@@ -693,7 +904,7 @@ func (d *Daemon) readAgentInfo() []*protocol.AgentInfo {
 		}
 		out[i] = info
 	}
-	return out
+	return out, watchedFiles
 }
 
 func profileContextServers(a agentspec.Agent, profileName string) *[]string {

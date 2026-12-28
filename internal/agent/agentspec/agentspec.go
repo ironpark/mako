@@ -510,12 +510,16 @@ func normalizeOMPMode(command []string, nativeRPC bool) []string {
 func expandEnv(layers ...map[string]string) map[string]string {
 	var merged map[string]string
 	for _, layer := range layers {
+		if len(layer) == 0 {
+			continue
+		}
 		expanded := make(map[string]string, len(layer))
 		for k, v := range layer {
 			expanded[k] = expand(v, func(name string) string { return lookupEnv(merged, name) })
 		}
-		if len(expanded) > 0 && merged == nil {
-			merged = map[string]string{}
+		if merged == nil {
+			merged = expanded
+			continue
 		}
 		maps.Copy(merged, expanded)
 	}
