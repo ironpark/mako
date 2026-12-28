@@ -118,7 +118,8 @@ func (m *model) groupedRows(l agentList, launches []string) [][]string {
 	}
 	var rows [][]string
 	for i, g := range l.groups {
-		rows = append(rows, placeRows(g.IDs, in[i], order))
+		shown := slices.DeleteFunc(slices.Clone(g.IDs), l.hidden)
+		rows = append(rows, teamed(placeRows(shown, in[i], order), l.leads, true))
 	}
 	if own := in[len(l.groups)]; len(own) > 0 {
 		rows = append(rows, placeRows(nil, own, order))

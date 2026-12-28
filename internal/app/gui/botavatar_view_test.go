@@ -246,7 +246,7 @@ func TestDockFrameOffloadsWideRetinaAndReleasesWhenIdle(t *testing.T) {
 	}
 }
 
-func TestDockTeamOffloadsAvatarsAndDockFramesWithoutLayerClip(t *testing.T) {
+func TestTeamCapsuleOffloadsAvatarAndDockFrameWithoutLayerClip(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	defer ggui.SetClock(func() time.Time { return now })()
@@ -257,14 +257,14 @@ func TestDockTeamOffloadsAvatarsAndDockFramesWithoutLayerClip(t *testing.T) {
 		p.BotAvatar.Enabled = true
 		return p
 	})
-	parent := &protocol.SessionInfo{Id: "parent", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWorking}
+	parent := &protocol.SessionInfo{Id: "parent", Agent: "claude", State: protocol.StateRunning}
 	kid := &protocol.SessionInfo{Id: "kid", Agent: "claude", ParentSessionId: "parent", State: protocol.StateRunning, Status: protocol.AgentWorking}
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{parent, kid})
 	signal.Set(m.usageState("kid").usage, &protocol.Usage{Context: 40000, Window: 100000})
 
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Box(dockTeam(m, "parent", m.chatState("parent"))).Width(360)
-	}, ggui.Sz(400, 260))
+		return widget.Box(teamCapsule(m, "parent", "kid")).Width(280)
+	}, ggui.Sz(320, 100))
 	defer p.Close()
 
 	var commits int
@@ -276,32 +276,32 @@ func TestDockTeamOffloadsAvatarsAndDockFramesWithoutLayerClip(t *testing.T) {
 	})
 
 	p.SetFocused(true)
-	// Keep the pointer outside the team card so tooltip overlays do not cover it.
-	p.Move(ggui.Pt(390, 250))
+	// Keep the pointer outside the capsule so its tooltip overlay does not cover it.
+	p.Move(ggui.Pt(310, 90))
 	for range 20 {
 		now = now.Add(16 * time.Millisecond)
 		p.Step(16 * time.Millisecond)
 	}
-	// Must contain offloaded layers for BOTH working rows' bot avatars and breathing dockFrames.
+	// Must contain offloaded layers for BOTH the bot avatar and the breathing dockFrame.
 	roots := 0
 	for _, l := range lastLayers {
 		if l.Parent == 0 {
 			roots++
 		}
 	}
-	if roots < 6 {
-		t.Fatalf("expected dockTeam to offload both avatars and dockFrames (without BoxWidget.Clip blocking), got %d root layers (%d total)", roots, len(lastLayers))
+	if roots < 3 {
+		t.Fatalf("expected teamCapsule to offload both avatar and dockFrame (without BoxWidget.Clip blocking), got %d root layers (%d total)", roots, len(lastLayers))
 	}
 	// Steady-state frames must settle to skipped with zero offload commits.
 	before := commits
 	for range 5 {
 		now = now.Add(16 * time.Millisecond)
 		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
-			t.Fatalf("expected settled dockTeam frame to be skipped, got %v", fr.Painted)
+			t.Fatalf("expected settled teamCapsule frame to be skipped, got %v", fr.Painted)
 		}
 	}
 	if commits != before {
-		t.Fatalf("dockTeam thrashed offload commits at rest: %d -> %d", before, commits)
+		t.Fatalf("teamCapsule thrashed offload commits at rest: %d -> %d", before, commits)
 	}
 }
 
