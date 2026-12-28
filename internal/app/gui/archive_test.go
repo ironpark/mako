@@ -773,3 +773,33 @@ func TestAnArchivedFolderFollowsItsKey(t *testing.T) {
 		t.Errorf("out of its project it shows: %d sections", len(got))
 	}
 }
+
+// An archived chat resumed while no window was open gets no tab as one starts.
+func TestAWindowStartedOpensNoArchivedChat(t *testing.T) {
+	d := newFakeDaemon("a", true)
+	m, p := windowOn(t, d)
+	chat := func(id string, started time.Time) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: "/w/a", State: protocol.StateRunning, StartedAt: protocol.Time(started)}
+	}
+	before := time.UnixMilli(d.phys).Add(-time.Hour)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{chat("put away", before), chat("closed", before)})
+	m.selectSession("put away")
+	m.selectSession("closed")
+	m.saveWorkspace()
+	p.Frame()
+	m.toggleArchived("put away")
+	m.closeTab("closed")
+	m.saveWorkspace()
+	p.Frame()
+
+	next, q := windowOn(t, d)
+	since := time.UnixMilli(d.phys).Add(time.Minute)
+	sessions := []*protocol.SessionInfo{chat("put away", since), chat("closed", since)}
+	signal.Set(next.sessions.Sessions, sessions)
+	next.takeWorkspace(d.get())
+	q.Frame()
+	next.adoptExternalSessions(sessions, map[string]bool{"local": true})
+	if got := next.allTabs(); !next.archived("put away") || !slices.Equal(got, []string{"closed"}) {
+		t.Errorf("opened %v", got)
+	}
+}
