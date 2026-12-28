@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,15 +35,11 @@ func link(ctx context.Context, t *testing.T, a, b *Host) {
 	})
 }
 
-// quit closes h and ends its link to a, which would wait on its silence
-// should its goodbye be lost.
+// quit closes h, which a hears of at once rather than by its silence.
 func quit(t *testing.T, a, h *Host) {
 	t.Helper()
 	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if link := a.getControl(h.ID()); link != nil {
-		link.close()
+		t.Error(err)
 	}
 	waitFor(t, "the closed host to be gone", func() bool {
 		_, ok := a.Peer(h.ID().String())
@@ -291,4 +288,23 @@ func TestAConfiguredPeerHasItsIDOverAStranger(t *testing.T) {
 	if goesBy(a, b) != b.cfg.Node || goesBy(a, stranger) != "" {
 		t.Fatalf("b goes by %q, the stranger by %q", goesBy(a, b), goesBy(a, stranger))
 	}
+}
+
+// A host that closes says so to each peer before its router goes, however
+// busy the machine.
+func TestAHostsGoodbyeIsHeard(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := newHost(t)
+	var others []*Host
+	for range 3 {
+		b := newHost(t)
+		link(ctx, t, a, b)
+		others = append(others, b)
+	}
+	var closing sync.WaitGroup
+	for _, b := range others {
+		closing.Go(func() { quit(t, a, b) })
+	}
+	closing.Wait()
 }

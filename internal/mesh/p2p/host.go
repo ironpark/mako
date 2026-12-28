@@ -74,6 +74,10 @@ const (
 	// wedged writer unblocks deterministically.
 	retireWriteTimeout = 500 * time.Millisecond
 
+	// goodbyeTimeout bounds how long a host that closes waits for a peer to
+	// have heard so.
+	goodbyeTimeout = time.Second
+
 	// preferredDialGrace is how long a dial that wins the simultaneous-dial
 	// tie-break may still complete after an inbound session settled first,
 	// and how long a session the peer superseded holds its place meanwhile.
@@ -698,9 +702,11 @@ func (h *Host) Close() error {
 		}
 		clear(h.ctrlPeers)
 		h.ctrlMu.Unlock()
+		var goodbyes sync.WaitGroup
 		for _, s := range sessions {
-			s.close()
+			goodbyes.Go(s.leave)
 		}
+		goodbyes.Wait()
 
 		h.inboundMu.Lock()
 		h.inboundClosed = true

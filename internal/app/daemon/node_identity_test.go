@@ -188,8 +188,7 @@ func TestANodeMadeAnewIsLetInAgain(t *testing.T) {
 	bID := b.config().NodeID
 	waitForWithin(t, 20*time.Second, "b on a", func() bool { return a.nodeOfPeer(b.peerID()) == bID })
 	_ = b.p2p.Close()
-	// Should its goodbye be lost, a finds it gone by its silence.
-	waitForWithin(t, time.Minute, "b gone from a", func() bool { return !a.p2p.Connected(b.peerID()) })
+	waitForWithin(t, 5*time.Second, "b gone from a", func() bool { return !a.p2p.Connected(b.peerID()) })
 
 	anew, _ := strangerAs(ctx, t, a, b)
 	id := anew.ID().String()
