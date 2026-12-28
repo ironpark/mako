@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"image/color"
 	"maps"
 	"testing"
 
@@ -166,5 +167,83 @@ func TestParsedIconsAreThoseListed(t *testing.T) {
 	m.leaveWorkspace()
 	if n := len(m.plugins.icons); n != 0 {
 		t.Errorf("%d parsed icons outlive the daemon they came from", n)
+	}
+}
+
+func TestAStackTabKeepsNoRoomForAnIconTurnedOff(t *testing.T) {
+	stack := &layoutdoc.Node{ID: "details", Kind: layoutdoc.KindStack, Children: []*layoutdoc.Node{{ID: "player", Kind: layoutdoc.KindBlock, Block: "plugin:music/player"}}}
+	m := newShortcutsTestModel(t)
+	show := func(icon string) {
+		p := musicPlugin(map[string]string{"disc-logo": iconSVG(9), noIcon: iconSVG(5)})
+		p.Blocks[1].Icon = icon
+		m.setPlugins([]*protocol.PluginInfo{p})
+	}
+	show("disc-logo")
+	p, drawn := iconProbe(t, m, func() ggui.Widget {
+		return stackTabs(m, stack, ggui.State(0), func(int) {}, []string{"Player"}, nil)
+	})
+	width := func() float64 {
+		p.Frame()
+		n, ok := p.Find("Player")
+		if !ok {
+			t.Fatal("the tab is not shown")
+		}
+		return n.Rect.Size.W
+	}
+	with := width()
+	show(noIcon)
+	if got := with - width(); got != 17 {
+		t.Errorf("the tab is %v narrower without its icon, want the icon's 12 and its gap's 5", got)
+	}
+	if drawn(iconSVG(5)) {
+		t.Error("an icon turned off is drawn")
+	}
+}
+
+func TestAnAsidesHeaderKeepsNoRoomForAnIconTurnedOff(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	show := func(icon string) {
+		p := musicPlugin(map[string]string{"queue-logo": iconSVG(9), noIcon: iconSVG(5)})
+		p.Blocks[3].Icon = icon
+		m.setPlugins([]*protocol.PluginInfo{p})
+	}
+	show("queue-logo")
+	signal.Set(m.chrome.SidebarPage, "plugin:music/page")
+	p, drawn := iconProbe(t, m, func() ggui.Widget { return asidePanelView(m, "plugin:music/queue") })
+	title := func() ggui.Rect {
+		t.Helper()
+		p.Frame()
+		n, ok := p.FindText("Queue")
+		if !ok {
+			t.Fatal("the header is not shown")
+		}
+		return n.Rect
+	}
+	with := title()
+	show(noIcon)
+	without := title()
+	if got := with.Origin.X - without.Origin.X; got != 20 {
+		t.Errorf("the title is %v further left without the icon, want the icon's 14 and its gap's 6", got)
+	}
+	if without.Origin.Y != with.Origin.Y {
+		t.Errorf("the title went from %v down to %v", with.Origin.Y, without.Origin.Y)
+	}
+	if drawn(iconSVG(5)) {
+		t.Error("an icon turned off is drawn")
+	}
+	show("queue-logo")
+	if got := title(); got != with {
+		t.Errorf("with the icon back the title is at %v, want %v", got, with)
+	}
+}
+
+func TestAPluginsBadgeSkipsABlockWithoutAnIcon(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	pl := musicPlugin(map[string]string{"disc-logo": iconSVG(9), noIcon: iconSVG(5)})
+	pl.Blocks[0].Icon = noIcon
+	m.setPlugins([]*protocol.PluginInfo{pl})
+	_, drawn := iconProbe(t, m, func() ggui.Widget { return pluginBadgeIcon(m, "music", 14, color.NRGBA{A: 255}) })
+	if !drawn(iconSVG(9)) || drawn(iconSVG(5)) {
+		t.Error("the badge is not the next block's icon")
 	}
 }

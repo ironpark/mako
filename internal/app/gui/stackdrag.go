@@ -129,13 +129,19 @@ func stackTabsIn(m *model, sw *spaceWindowState, n *layoutdoc.Node, chosen ggui.
 			idx := i
 			child := n.Children[i]
 			selected := ggui.Map(chosen, func(cur int) bool { return cur == idx })
-			face := ggui.View(selected, func(isCur bool) ggui.Widget {
+			bare := withoutIcon(m, child.Block)
+			type tabLook struct{ current, bare bool }
+			look := ggui.Derived(func(read ggui.Read) tabLook {
+				return tabLook{current: read.Get(selected), bare: read.Get(bare)}
+			})
+			face := ggui.View(look, func(l tabLook) ggui.Widget {
+				isCur := l.current
 				fg := skin.Muted
 				if isCur {
 					fg = skin.Fg
 				}
 				var content []ggui.Widget
-				if isThirdPartyPluginBlock(m, child.Block) {
+				if !l.bare && isThirdPartyPluginBlock(m, child.Block) {
 					content = append(content, blockIcon(m, child.Block, 12, fg))
 				}
 				if glyph := tabGlyph(child.Block, isCur); glyph != nil {

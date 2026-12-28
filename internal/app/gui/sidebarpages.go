@@ -199,10 +199,14 @@ func asidePanelViewIn(m *model, name string, sw *spaceWindowState) ggui.Widget {
 }
 
 func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget {
-	head := widget.Box(widget.Row(
-		blockIcon(m, aside.Block, 14, skin.Muted),
-		widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis(),
-	).Gap(6).Align(widget.AlignCenter)).BindHeight(m.headerHeightVal()).Pad(0, 12)
+	head := widget.Box(ggui.View(withoutIcon(m, aside.Block), func(bare bool) ggui.Widget {
+		var parts []ggui.Widget
+		if !bare {
+			parts = append(parts, blockIcon(m, aside.Block, 14, skin.Muted))
+		}
+		parts = append(parts, widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis())
+		return widget.Row(parts...).Gap(6).Align(widget.AlignCenter)
+	})).BindHeight(m.headerHeightVal()).Pad(0, 12)
 	return widget.Box(widget.Column(
 		head,
 		hline(),
