@@ -90,10 +90,11 @@ func sessionIDs(sessions []*protocol.SessionInfo) []string {
 	return ids
 }
 
-// listedAgents are the agents the main window's sidebar lists, from the top.
+// listedAgents are the agents the main window's sidebar has rows of, from the
+// top.
 func (m *model) listedAgents() []string {
 	st := newSidebarState(m)
-	return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).ids()
+	return m.listAgents(st, m.spaces().Space, signal.Get(st.view)).rows()
 }
 
 // listedSpaceWindowAgents is listedAgents of Space window sw.
@@ -103,7 +104,7 @@ func (m *model) listedSpaceWindowAgents(sw *spaceWindowState) []string {
 		return nil
 	}
 	st := newSidebarState(m)
-	return m.spaceWindowAgents(st, sw, idx).ids()
+	return m.spaceWindowAgents(st, sw, idx).rows()
 }
 
 // slotTabs are what the main window's numbers go to: the agents its sidebar

@@ -500,7 +500,10 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   it yet. The number beside a project counts it too. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
-  back to another. Press a number again, with its agent showing, to
+  back to another. The agents a chat started, in the row above its reply
+  box, are dragged left or right into your order too (or press Alt+Up or
+  Alt+Down on one), which the list takes over while it is sorted by your own
+  order. Press a number again, with its agent showing, to
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
