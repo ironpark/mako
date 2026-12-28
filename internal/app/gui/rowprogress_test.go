@@ -402,6 +402,40 @@ func TestOnlyAFinishedRowIsDone(t *testing.T) {
 	}
 }
 
+// The row of an agent whose dot shows an error, a question or work does not
+// say that it is done, though its job was told of as finished.
+func TestADoneRowAgreesWithItsDot(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	full := &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)}
+	signedOut := &protocol.AuthError{Summary: "signed out"}
+	for name, c := range map[string]struct {
+		s    *protocol.SessionInfo
+		done [2]bool // in the list, and with keepDone
+	}{
+		"finished":            {&protocol.SessionInfo{Status: protocol.AgentDone, JobProgress: full}, [2]bool{true, true}},
+		"at its prompt":       {&protocol.SessionInfo{Status: protocol.AgentIdle, JobProgress: full}, [2]bool{true, true}},
+		"told no job":         {&protocol.SessionInfo{Status: protocol.AgentDone}, [2]bool{false, true}},
+		"failed":              {&protocol.SessionInfo{Status: protocol.AgentError, JobProgress: full}, [2]bool{}},
+		"signed out":          {&protocol.SessionInfo{Status: protocol.AgentDone, AuthError: signedOut, JobProgress: full}, [2]bool{}},
+		"signed out, no job":  {&protocol.SessionInfo{Status: protocol.AgentDone, AuthError: signedOut}, [2]bool{}},
+		"busy, no status":     {&protocol.SessionInfo{Busy: true, JobProgress: full}, [2]bool{}},
+		"busy, at its prompt": {&protocol.SessionInfo{Status: protocol.AgentIdle, Busy: true, JobProgress: full}, [2]bool{}},
+		"asks for approval":   {&protocol.SessionInfo{Status: protocol.AgentDone, Approval: &protocol.Approval{Tool: "Bash"}, JobProgress: full}, [2]bool{}},
+	} {
+		for i, keepDone := range []bool{false, true} {
+			m := newShortcutsTestModel(t)
+			m.sessions.advanceMinute(now)
+			c.s.Id, c.s.NodeId, c.s.Agent, c.s.State, c.s.StateSeq, c.s.AttentionSeq = "ant000000", "n1", "claude", protocol.StateRunning, 2, 2
+			next := []*protocol.SessionInfo{c.s}
+			m.noteStatus(next)
+			signal.Set(m.sessions.Sessions, next)
+			if got := rowShareOf(m, c.s.Id, keepDone); got.Done != c.done[i] {
+				t.Errorf("%s, keepDone %v: %+v beside dot %v, want done %v", name, keepDone, got, m.dotOf(c.s), c.done[i])
+			}
+		}
+	}
+}
+
 // A finished row keeps the fill's colour until one of its own is picked.
 func TestTheDoneColourFollowsTheFill(t *testing.T) {
 	m := newShortcutsTestModel(t)

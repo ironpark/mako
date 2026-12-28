@@ -207,7 +207,7 @@ func rowShareOf(m *model, id string, keepDone bool) rowShare {
 	}
 	now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)
 	share := rowShare{Of: jobShare(s, m.sessions.peekUnread()[id], worked, now)}
-	share.Done = share.Of == 1 && !protocol.AtWork(s.GetStatus()) && !waitsOnUser(s) && !failed(s)
+	share.Done = share.Of == 1 && !busy(s) && !waitsOnUser(s) && !failed(s)
 	if jobTimed(s, now) {
 		share.Creeps = protocol.TimeOf(s.GetJobProgress().GetAt())
 		share.Next = rowCreepEvery - worked%rowCreepEvery
