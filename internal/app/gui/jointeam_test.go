@@ -581,3 +581,79 @@ func TestTeamsLoseNoAgentAsTheyChange(t *testing.T) {
 		}
 	}
 }
+
+// Without dragging: the row's menu, or the command palette, puts an agent in
+// the team picked, last of it, and takes it out.
+func TestTeamsFromTheMenu(t *testing.T) {
+	list := inFolder("ant", "bee", "cat", "dog")
+	under(list[1], "ant")
+	r := newTeamRig(t, list...)
+	r.shows(t)
+	item := func(row, name string) bool {
+		t.Helper()
+		r.p.ClickButton(r.row(t, row), ggui.MouseButtonRight)
+		r.p.Frame()
+		r.p.Frame()
+		_, ok := r.p.Find(name)
+		if ok {
+			r.p.Tap(name)
+		} else {
+			r.p.Type(ggui.Mods{}, ggui.KeyEscape)
+		}
+		for range 3 {
+			r.p.Frame()
+		}
+		return ok
+	}
+	if item("dog", "Take out of team") {
+		t.Fatal("dog, in no team, can be taken out of one")
+	}
+	if !item("dog", "Add to team…") {
+		t.Fatalf("no entry for a team in\n%s", r.p.Semantics().String())
+	}
+	if got := r.pickers.teamPickIn("").leads; !slices.Equal(got, []string{"ant", "bee", "cat"}) {
+		t.Fatalf("dog can join %v", got)
+	}
+	r.p.TypeText(ggui.Mods{}, ggui.KeyA, "an")
+	r.p.Frame()
+	r.p.Type(ggui.Mods{}, ggui.KeyEnter)
+	r.until(t, "ant picked for dog", r.ledBy("dog", "ant"))
+	r.want(t, "ant picked for dog", "ant", "bee", "dog", "cat")
+	if !item("bee", "Take out of team") {
+		t.Fatal("bee cannot be taken out")
+	}
+	r.until(t, "bee taken out", r.ledBy("bee", ""))
+	if got := r.names(); !slices.Equal(slices.Sorted(slices.Values(got)), sessionIDs(list)) {
+		t.Fatalf("the list is %v", got)
+	}
+
+	r.selectSession("cat")
+	for _, c := range r.commands() {
+		switch c.ID {
+		case "Add to team…":
+			if c.Disabled {
+				t.Error("the palette has no team for cat")
+			}
+		case "Take out of team":
+			if !c.Disabled {
+				t.Error("the palette takes cat out of no team")
+			}
+		}
+	}
+}
+
+// Deleting a lead warns of the agents it spawned, which go with it, and not of
+// those the user put in its team, which stay.
+func TestDeletingALeadSparesThoseWhoJoined(t *testing.T) {
+	list := inFolder("ant", "bee")
+	under(list[1], "ant").Joined = true
+	r := newTeamRig(t, list...)
+	ant, _ := r.session("ant")
+	if r.hasChildren(ant) {
+		t.Error("bee is taken for one that goes with ant")
+	}
+	r.editSession("bee", func(s *protocol.SessionInfo) { s.Joined = false })
+	if !r.hasChildren(ant) {
+		t.Error("bee, which ant spawned, does not count")
+	}
+}

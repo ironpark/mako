@@ -2,8 +2,8 @@ package gui
 
 import "github.com/ironpark/ggui"
 
-// pickerState is the command palette's and quick open's, the two pickers
-// over the window; see palette.go and search.go. Its fields are the UI
+// pickerState is the command palette's, quick open's and the leads' pickers
+// over the window; see palette.go, search.go and jointeammenu.go. Its fields are the UI
 // goroutine's.
 type pickerState struct {
 	// The command palette. Each opening gives palette the commands of the
@@ -18,6 +18,8 @@ type pickerState struct {
 	QuickQuery *ggui.StateValue[string]
 	quick      *picker
 	quickFiles quickFiles
+	// The pickers of an agent's lead, by window; see jointeammenu.go.
+	teams map[string]*teamPick
 }
 
 func newPickerState() *pickerState {
@@ -26,5 +28,6 @@ func newPickerState() *pickerState {
 		PaletteQuery: ggui.State(""),
 		QuickOpen:    ggui.State(false),
 		QuickQuery:   ggui.State(""),
+		teams:        map[string]*teamPick{},
 	}
 }

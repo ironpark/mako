@@ -282,12 +282,12 @@ func (t *teamDrops) leaves(id string) bool { return t.list.leads[id] != "" && t.
 func (t *teamDrops) join(id string, team []string, at int) {
 	lead := team[0]
 	t.m.setTeam(id, lead, func() {
-		if at >= 0 || signal.Peek(t.m.Prefs).AgentSort == agentSortManual {
-			before := ""
-			if kids := team[1:]; at >= 0 && at < len(kids) {
-				before = kids[at]
-			}
-			t.place(id, team[len(team)-1], before)
+		if at < 0 {
+			t.m.placeLast(id, lead)
+		} else if kids := team[1:]; at < len(kids) {
+			t.place(id, "", kids[at])
+		} else {
+			t.place(id, kids[len(kids)-1], "")
 		}
 		if !t.list.byProject() {
 			return

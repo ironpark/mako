@@ -504,6 +504,19 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   hide it and go back to the page you had open last in the menu above the
   projects, such as Needs you. Change the keys in
   **Settings ▸ Shortcuts**.
+- **Put an agent in another's team.** Drag an agent onto the middle of
+  another's row in the sidebar's list, or among the rows of its card, and it
+  joins that team; the row or card is outlined while a drop would. A folded
+  team takes it too. The edges of a row, and the space between two, only
+  order the list. Drag it out of the card and it leaves, also one that the
+  lead started itself. **Add to team…** and **Take out of team** in an
+  agent's menu and in the command palette do the same, and the notice has
+  Undo. The agent keeps running, and brings its own team along. Its lead can
+  read, message and stop it as one it started, and is told that it joined or
+  left; closing the lead leaves it open. With the list grouped by project, an
+  agent dropped on a team of another project moves to that project as well.
+  Both have to be on the same machine, whose Mako has to be this new, and an
+  agent cannot join one with a stricter sandbox than its own.
 - **Archive chats for later.** ⌘⇧E (Ctrl+Shift+E on Linux and Windows)
   archives the chat you are in; **Archive** in the menu of a chat, a project
   or a project's folder does the same for it. It leaves the sidebar and its

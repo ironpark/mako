@@ -197,6 +197,8 @@ func (m *model) commands() []command {
 		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Shortcut: shortcutHint(signal.Peek(m.Prefs), signal.Peek(m.customActions.List), "rename_session"), Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
 		{ID: "Fork conversation", Category: "Session", Keys: []string{"clone", "branch", "tip", "duplicate"}, Disabled: !m.canForkConversationTip(selected), Run: func() { m.forkConversationTip(selected) }},
 		{ID: "Move to worktree…", Category: "Session", Keys: []string{"worktree", "promote", "branch", "isolate"}, Disabled: func() bool { ok, _ := m.canPromoteToWorktree(selected); return !ok }(), Run: func() { m.askPromoteWorktree(selected) }},
+		{ID: "Add to team…", Category: "Session", Keys: []string{"join", "lead", "agent"}, Disabled: len(m.teamsToJoin(selected)) == 0, Run: func() { m.askTeamLead(selected) }},
+		{ID: "Take out of team", Category: "Session", Keys: []string{"leave", "lead", "agent"}, Disabled: !m.canLeaveTeam(selected), Run: func() { m.leaveTeam(selected) }},
 		{ID: pick(m.pinned(selected), "Unpin session", "Pin session to the top"), Category: "Session", Keys: []string{"pin", "favorite"},
 			Disabled: !isSessionTab(selected), Run: func() { m.togglePin(selected) }},
 		{ID: "Toggle chat and terminal", Category: "Session", Keys: []string{"conversation"}, Shortcut: m.shortcutChord("toggle_chat"),
