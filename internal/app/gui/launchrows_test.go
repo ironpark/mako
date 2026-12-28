@@ -75,10 +75,9 @@ func TestNewSessionsAreListedUnderTheAgents(t *testing.T) {
 	}
 }
 
-// With the agents grouped by project, a new session is above the first
-// project's heading, after the chats pinned and those in no project, wherever
-// it is to start: under the last project it would look like one of its own.
-func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
+// With the agents grouped by project, a new session is below the
+// projects, after the chats in no project, wherever it is to start.
+func TestNewSessionIsListedBelowTheProjects(t *testing.T) {
 	home := setHome(t)
 	in := func(id, dir string) *protocol.SessionInfo {
 		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
@@ -91,11 +90,11 @@ func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
 		dir      string
 		want     []string // "" is the new session
 	}{
-		{"in no project", []*protocol.SessionInfo{app, web, pinned, loose}, home, []string{"pinned", "loose", "", "ant", "bee"}},
-		{"in the first project", []*protocol.SessionInfo{app, web, pinned, loose}, "/w/app", []string{"pinned", "loose", "", "ant", "bee"}},
-		{"with no chat in no project", []*protocol.SessionInfo{app, web, pinned}, home, []string{"pinned", "", "ant", "bee"}},
-		{"with projects alone", []*protocol.SessionInfo{app, web}, home, []string{"", "ant", "bee"}},
-		{"beside one project", []*protocol.SessionInfo{app}, home, []string{"", "ant"}},
+		{"in no project", []*protocol.SessionInfo{app, web, pinned, loose}, home, []string{"pinned", "ant", "bee", "loose", ""}},
+		{"in the first project", []*protocol.SessionInfo{app, web, pinned, loose}, "/w/app", []string{"pinned", "ant", "bee", "loose", ""}},
+		{"with no chat in no project", []*protocol.SessionInfo{app, web, pinned}, home, []string{"pinned", "ant", "bee", ""}},
+		{"with projects alone", []*protocol.SessionInfo{app, web}, home, []string{"ant", "bee", ""}},
+		{"beside one project", []*protocol.SessionInfo{app}, home, []string{"ant", ""}},
 		{"in the only project", []*protocol.SessionInfo{app}, "/w/app", []string{"ant", ""}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,10 +128,10 @@ func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
 	}
 }
 
-// Grouped by anything else with headings, a new session is above the first of
-// them too: at the end it would look like one of the last group.
-func TestNewSessionIsListedAboveTheFirstHeading(t *testing.T) {
-	for by, heading := range map[string]string{agentGroupMachine: "mac", agentGroupAgent: "claude", agentGroupStatus: "Working"} {
+// Grouped by anything else with headings, a new session is below the last
+// group too.
+func TestNewSessionIsListedBelowTheLastGroup(t *testing.T) {
+	for _, by := range []string{agentGroupMachine, agentGroupAgent, agentGroupStatus} {
 		t.Run(by, func(t *testing.T) {
 			useEnglish(t)
 			m := newShortcutsTestModel(t)
@@ -146,17 +145,11 @@ func TestNewSessionIsListedAboveTheFirstHeading(t *testing.T) {
 			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/app"})
 			m.setScope(scopeKey{})
 			p.Frame()
-			if got := signal.Untrack(m.slotTabs); len(got) != 3 || got[0] != id {
-				t.Fatalf("the rows are %q, want %q first of three", got, id)
+			if got := signal.Untrack(m.slotTabs); len(got) != 3 || got[2] != id {
+				t.Fatalf("the rows are %q, want %q last of three", got, id)
 			}
-			row, first := sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, signal.Untrack(m.slotTabs)[1])
-			headed := false
-			for _, n := range p.Semantics().All() {
-				y := n.Rect.Origin.Y
-				headed = headed || n.Role == ggui.RoleText && n.Name == heading && n.Rect.Origin.X < 200 && y > row.Y && y < first.Y
-			}
-			if !headed {
-				t.Fatalf("no heading %q between the new session and the first agent:\n%s", heading, p.Semantics().String())
+			if row, last := sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "bee"); row.Y <= last.Y {
+				t.Fatalf("it is drawn at %v, not below the last agent at %v", row.Y, last.Y)
 			}
 		})
 	}

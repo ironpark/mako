@@ -699,6 +699,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if m.link.generation() == gen {
 			m.tidyKeptSessions(sessions, live, now)
+			m.tidyFoldedTeams(sessions, live, now)
 			m.adoptExternalSessions(sessions, live)
 		}
 		if plugins != nil && m.link.generation() == gen {

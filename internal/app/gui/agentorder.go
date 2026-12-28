@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"fmt"
 	"image/color"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -26,6 +28,7 @@ const (
 	agentHeadingSlop = 24.0 // agentDragSlop above a project's group: its own heading, short of the group before
 	agentEaseTime    = 200 * time.Millisecond
 	agentDragSlop    = 40.0  // how far past the list's ends a drag still counts as over it
+	agentTeamSlop    = 12.0  // agentDragSlop of a team's agents, short of the rows around it
 	agentScrollEdge  = 48.0  // how near the edge of what shows a drag scrolls the list
 	agentScrollSpeed = 900.0 // logical pixels per second, at the very edge
 )
@@ -185,16 +188,38 @@ func (m *model) noteAgents() {
 func (m *model) tabOrder() []string {
 	sessions := m.sessions.peekList()
 	order := withNewAgents(signal.Peek(m.Prefs).AgentOrder, sessions, m.closedOrderKeep(), m.sessions.departed)
+	family := indexSessions(sessions)
+	lists := m.agentLists(sessions)
+	under := family.underPins(order, signal.Peek(m.Spaces).Pinned, lists)
 	var pinned, rest []string
 	for _, id := range order {
-		if m.pinned(id) {
+		if under[id] {
 			pinned = append(pinned, id)
 		} else {
 			rest = append(rest, id)
 		}
 	}
 	rows := signal.Peek(m.sessions.RowOrder)
-	return append(pinned, placeRows(rest, slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return !isLaunchTab(id) }), rows)...)
+	rest = placeRows(rest, slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return !isLaunchTab(id) }), rows)
+	return append(teamed(pinned, family.teamLeads(pinned, lists), true), teamed(rest, family.teamLeads(rest, lists), true)...)
+}
+
+// agentLists is, of each agent of sessions, the space that lists it, and
+// grouped by project that as well: teams keep to one.
+func (m *model) agentLists(sessions []*protocol.SessionInfo) map[string]string {
+	byProject := signal.Peek(m.Prefs).AgentGroup == agentGroupFolder
+	return signal.Untrack(func() map[string]string {
+		lists := map[string]string{}
+		st, n := newSidebarState(m), len(m.spaces().Spaces)
+		for i := min(allSpace+1, n); i <= n; i++ {
+			for _, g := range m.spaceSectionsOf(st, i, sessions) {
+				for _, s := range g.Sessions {
+					lists[s.GetId()] = fmt.Sprint(i, "|", pick(byProject, projectKey(g), ""))
+				}
+			}
+		}
+		return lists
+	})
 }
 
 // arrangeAgents keeps listed, the agents and new sessions a sidebar lists
@@ -203,18 +228,23 @@ func (m *model) tabOrder() []string {
 // returns to its. Only the agents' order is written down with the settings.
 func (m *model) arrangeAgents(listed []string) {
 	m.keepRowOrder(mergeOrder(signal.Peek(m.sessions.RowOrder), listed))
-	listed = slices.DeleteFunc(slices.Clone(listed), isLaunchTab)
+	m.keepAgentOrder(slices.DeleteFunc(slices.Clone(listed), isLaunchTab), agentSortManual)
+	m.arrangeTabs()
+}
+
+// keepAgentOrder puts the agents ids in that order in the user's order, and
+// sorts the agents as the sort called by has them.
+func (m *model) keepAgentOrder(ids []string, by string) {
 	sessions := m.sessions.peekList()
 	keep := m.closedOrderKeep()
 	signal.Update(m.Prefs, func(p prefs) prefs {
-		merged := mergeOrder(p.AgentOrder, listed)
+		merged := mergeOrder(p.AgentOrder, ids)
 		dep := m.syncDeparted(merged, sessions)
 		p.AgentOrder = withNewAgents(merged, sessions, keep, dep)
 		m.syncDeparted(p.AgentOrder, sessions)
-		p.AgentSort = agentSortManual
+		p.AgentSort = by
 		return p
 	})
-	m.arrangeTabs()
 }
 
 // sortAgentsBy sorts the agents as the sort called by has them. The user's
@@ -297,7 +327,7 @@ func (m *model) newTabPlace(g *tabGroup, id string) int {
 }
 
 // agentDrags are the drags of a sidebar's agents by group, kept while the
-// list is built anew under them.
+// list is built anew under them with the group still in it.
 type agentDrags map[string]*agentDrag
 
 func (d agentDrags) of(group string) *agentDrag {
@@ -305,6 +335,12 @@ func (d agentDrags) of(group string) *agentDrag {
 		d[group] = &agentDrag{above: agentDragSlop, below: agentDragSlop, shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
 	}
 	return d[group]
+}
+
+// keep drops the drags of groups that are not in the list, but for one that
+// has a row picked up.
+func (d agentDrags) keep(groups map[string]bool) {
+	maps.DeleteFunc(d, func(group string, drag *agentDrag) bool { return !groups[group] && drag.id == "" })
 }
 
 // agentDrag is a group's drag and its rows' easing.

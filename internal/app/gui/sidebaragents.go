@@ -150,6 +150,15 @@ type agentList struct {
 	counts   map[string]int
 	groups   []agentGroup
 	gone     []string // the agents only their folding rows still show
+	// leads are the agents listed under the one that leads their team, by
+	// each, under those each lead's chevron folds away, folded the leads whose
+	// teams are folded, and hides the agents that are; see sidebarteams.go.
+	leads  map[string]string
+	under  map[string][]string
+	folded map[string]bool
+	hides  map[string]bool
+	// unfolds is whether the list has every team open, whatever is folded.
+	unfolds bool
 	// where is what each session's row says of where it is in the scope:
 	// its folder, or its project, unless its group says so.
 	where map[string]string
@@ -166,11 +175,12 @@ type agentGroup struct {
 // sameRows reports whether l and o list the same rows in the same places,
 // their counts aside.
 func (l agentList) sameRows(o agentList) bool {
-	return l.scope == o.scope && (l.section == nil) == (o.section == nil) && l.by == o.by && l.sort == o.sort &&
+	return l.scope == o.scope && (l.section == nil) == (o.section == nil) && l.by == o.by && l.sort == o.sort && l.unfolds == o.unfolds &&
 		slices.EqualFunc(l.groups, o.groups, func(a, b agentGroup) bool {
 			return a.Key == b.Key && a.Pinned == b.Pinned && slices.Equal(a.IDs, b.IDs)
 		}) &&
-		slices.Equal(l.gone, o.gone) && maps.Equal(l.where, o.where) && slices.EqualFunc(l.sections, o.sections, sameSection)
+		slices.Equal(l.gone, o.gone) && maps.Equal(l.where, o.where) &&
+		maps.Equal(l.leads, o.leads) && maps.EqualFunc(l.under, o.under, slices.Equal) && maps.Equal(l.folded, o.folded) && slices.EqualFunc(l.sections, o.sections, sameSection)
 }
 
 // sameSection reports whether a and b are one section with the same sessions
@@ -194,7 +204,7 @@ func (l agentList) loose(g agentGroup) bool {
 	return l.byProject() && !g.Pinned && slices.ContainsFunc(l.sections, func(s sessionGroup) bool { return s.None && s.Key == g.Key })
 }
 
-// shown is how many agents the list shows.
+// shown is how many agents the list has, those of folded teams included.
 func (l agentList) shown() int {
 	n := 0
 	for _, g := range l.groups {
@@ -203,7 +213,8 @@ func (l agentList) shown() int {
 	return n
 }
 
-// ids are the agents the list shows, from its top.
+// ids are the agents the list has, from its top, those of folded teams
+// included.
 func (l agentList) ids() []string {
 	var ids []string
 	for _, g := range l.groups {
@@ -220,7 +231,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 // listAgentsOf is listAgents of sessions, folds among them, scoped to scope,
 // beside a project tree with pins at its top.
 func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scopeKey, v agentView, sessions []*protocol.SessionInfo, folds []rowFold) agentList {
-	groups := looseFirst(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
+	groups := looseLast(inTreeOrder(m.spaceSectionsOf(st, i, sessions), pins))
 	l := agentList{scope: scope, counts: map[string]int{}, where: map[string]string{}, by: v.Group, sort: v.Sort, sections: groups}
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == l.scope.Section }); at >= 0 {
@@ -235,7 +246,9 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 		l.by = agentGroupNone
 	}
 	pinnedSessions := signal.Get(st.pinned)
-	var pinned, rest []*protocol.SessionInfo
+	family := indexSessions(sessions)
+	var listed []*protocol.SessionInfo
+	projects := map[string]string{}
 	sectionOf := map[string]int{}
 	for gi, g := range groups {
 		for _, s := range g.Sessions {
@@ -253,11 +266,9 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			if v.Filter != "" && agentFilterStatus[v.Filter] != status {
 				continue
 			}
-			switch {
-			case slices.Contains(pinnedSessions, s.GetId()):
-				pinned = append(pinned, s)
-			case in:
-				rest = append(rest, s)
+			if in || slices.Contains(pinnedSessions, s.GetId()) {
+				listed = append(listed, s)
+				projects[s.GetId()] = projectKey(g)
 			}
 			switch {
 			case multi:
@@ -267,6 +278,18 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 			case l.section == nil && !g.None:
 				l.where[s.GetId()] = groupName(g)
 			}
+		}
+	}
+	if v.Group != agentGroupFolder {
+		projects = nil
+	}
+	var pinned, rest []*protocol.SessionInfo
+	under := family.underPins(sessionIDs(listed), pinnedSessions, projects)
+	for _, s := range listed {
+		if under[s.GetId()] {
+			pinned = append(pinned, s)
+		} else {
+			rest = append(rest, s)
 		}
 	}
 	m.sortAgents(st, pinned, v.Sort, folds...)
@@ -283,10 +306,11 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 				}
 				return ""
 			}
-			if g := groups[sectionOf[s.GetId()]]; !g.None {
-				return g.Key
+			g := groups[sectionOf[s.GetId()]]
+			if g.None { // one group, by whichever path of the home folder
+				g = groups[slices.IndexFunc(groups, func(o sessionGroup) bool { return o.None })]
 			}
-			return groups[0].Key // looseFirst: one group, by whichever path of the home folder
+			return g.Key
 		case agentGroupMachine:
 			return s.GetNodeId()
 		case agentGroupAgent:
@@ -337,6 +361,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 		return cmp.Or(cmp.Compare(ra, rb), cmp.Compare(sa, sb))
 	})
 	l.groups = append(l.groups, order...)
+	m.listTeams(&l, family, projects, v)
 	return l
 }
 
@@ -557,6 +582,8 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	ask := signal.Get(m.overlays.Renaming)
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	l = m.withLaunchGroups(l, launches)
+	var shown []string // the rows of the groups so far
+	dragged := map[string]bool{}
 	var rows []ggui.Widget
 	grouped, ownAt := m.groupedRows(l, launches)
 	// The rows as a drag in group has them ordered, without the new sessions
@@ -572,6 +599,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		})
 	}
 	groups := l.groups
+	lined := false // whether the chats in no project are above, under their line
 	for i, groupIDs := range grouped {
 		var g agentGroup
 		own := i == ownAt // the new sessions'
@@ -579,9 +607,14 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			g, groups = groups[0], groups[1:]
 		}
 		var group []ggui.Widget
+		above := slices.Clone(shown)
+		shown = append(shown, groupIDs...)
 		loose := !own && l.loose(g)
+		if loose && len(groupIDs) == 0 {
+			continue // all folded away, with no heading to stay
+		}
 		switch {
-		case i > 0 && (loose || own && l.by != agentGroupNone && l.groups[i-1].Pinned): // apart from those pinned
+		case i > 0 && (loose || own && l.by != agentGroupNone && !lined): // apart from the group above
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -590,6 +623,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			}
 			group = append(group, heading)
 		}
+		lined = lined || loose
 		name := l.by + ":" + g.Key
 		switch {
 		case g.Pinned:
@@ -598,19 +632,11 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			name = "new"
 		}
 		drag := drags.of(name)
+		dragged[name] = true
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
 			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
-		}
-		var in []ggui.Widget
-		for _, id := range groupIDs {
-			key := agentRowKey{drag: drag, id: id}
-			if slices.Contains(g.IDs, id) {
-				in = append(in, row(id, key))
-			} else {
-				in = append(in, launch(id, key))
-			}
 		}
 		at := slices.IndexFunc(l.sections, func(s sessionGroup) bool { return s.Key == g.Key })
 		if own || g.Pinned || !l.byProject() {
@@ -645,29 +671,70 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 				m.moveSession(id, dest)
 			}
 		}
-		group = append(group, agentOrderRows(m, drag, groupIDs, in, movable, func(moved []string) {
+		arrange := func(moved []string) {
+			m.arrangeAgents(l.withFolded(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) }))))
+		}
+		// A team moves as one row of the group, its agents within it.
+		teams := l.teams(groupIDs)
+		var heads []string
+		var in []ggui.Widget
+		for _, team := range teams {
+			id := team[0]
+			heads = append(heads, id)
+			key := agentRowKey{drag: drag, id: id}
+			switch {
+			case !slices.Contains(g.IDs, id):
+				in = append(in, launch(id, key))
+			case !l.leading(id):
+				in = append(in, row(id, key))
+			default:
+				lead := row(id, key)
+				if !l.unfolds {
+					lead = teamLeadRow(m, lead, key, l.foldedUnder(id), len(team) > 1)
+				}
+				if len(team) == 1 {
+					in = append(in, lead)
+					continue
+				}
+				within := drags.of(name + ":" + id)
+				dragged[name+":"+id] = true
+				within.above, within.below = agentTeamSlop, agentTeamSlop
+				var rows []ggui.Widget
+				for _, kid := range team[1:] {
+					rows = append(rows, row(kid, agentRowKey{drag: within, id: kid}))
+				}
+				in = append(in, teamRows(lead, agentOrderRows(m, within, team[1:], rows, movable, arrange, stays), team, folds))
+			}
+		}
+		group = append(group, agentOrderRows(m, drag, heads, in, movable, func(moved []string) {
 			for _, id := range moved {
 				if isLaunchTab(id) && at >= 0 {
 					signal.Set(m.launchOf(id).Placed, true)
 				}
 			}
-			m.arrangeAgents(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
+			arrange(inTeams(moved, teams))
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
 			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
 				others := slices.DeleteFunc(order(groupIDs), func(o string) bool { return o == id })
 				to := 0
-				if at := min(drag.rowAt(foot), len(groupIDs)); at < len(groupIDs) {
-					to = slices.Index(others, groupIDs[at])
+				if len(teams) == 0 { // all folded away: after the row above
+					for _, o := range above {
+						to = max(to, slices.Index(others, o)+1)
+					}
+				} else if at := min(drag.rowAt(foot), len(teams)); at < len(teams) {
+					to = slices.Index(others, teams[at][0])
 				} else {
-					to = slices.Index(others, groupIDs[at-1]) + 1
+					last := teams[at-1]
+					to = slices.Index(others, last[len(last)-1]) + 1
 				}
-				m.arrangeAgents(slices.Insert(others, max(to, 0), id))
+				m.arrangeAgents(l.withFolded(slices.Insert(others, max(to, 0), id)))
 			})
 		}
 		rows = append(rows, w)
 	}
+	drags.keep(dragged)
 	return widget.Column(rows...).Gap(agentRowGap).Stretch()
 }
 
@@ -776,15 +843,22 @@ func osIcon(goos string) string {
 
 // agentTag is what a row says of where its session is, beyond its group.
 type agentTag struct {
-	Where string // its folder, or its project
-	Host  string // its machine, "" when its group says
-	OS    string
-	Here  bool // the machine is this one
+	Where  string // its folder, or its project
+	Host   string // its machine, "" when its group says
+	OS     string
+	Here   bool     // the machine is this one
+	InTeam bool     // it is under the agent that leads its team
+	InCard bool     // it is a row of an open team, whose card has some of its margin
+	Folded []string // the agents of its own team, while that is folded
 }
+
+// side is the margin in the row, before its icon and after its end.
+func (t agentTag) side() float64 { return pick(t.InCard, agentRowSide-teamFrameSide, agentRowSide) }
 
 // agentTagOf is session s's tag in list l.
 func agentTagOf(m *model, l agentList, s *protocol.SessionInfo, nodes []*protocol.Node) agentTag {
-	t := agentTag{}
+	t := agentTag{InTeam: l.leads[s.GetId()] != "", Folded: l.foldedUnder(s.GetId())}
+	t.InCard = t.InTeam || l.carded(s.GetId())
 	if l.by != agentGroupFolder {
 		t.Where = l.where[s.GetId()]
 	}
@@ -810,7 +884,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 		titleText.Weight(ggui.WeightMedium)
 	}
 	head := []ggui.Widget{
-		widget.Expanded(titleText),
+		widget.Expanded(foldedTeam(m, titleText, tag.Folded)),
 	}
 	if compact {
 		switch {
@@ -866,9 +940,9 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 	if editing {
 		return renamingRow(content, pick(compact, 5.0, 8.0))
 	}
-	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label).Key(rowKey)
+	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), tag.side()).Radius(8).Name(label).Key(rowKey)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false).Key(rowKey.ofMenu())
-	w = rowProgress(m, id, "sidebar", false, w)
+	w = rowProgress(m, id, "sidebar", tag.InTeam, w)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}
@@ -880,6 +954,7 @@ func agentRow(m *model, s *protocol.SessionInfo, rowKey agentRowKey, selected bo
 const (
 	rowButtonSize   = 19.0
 	agentRowButtons = 2
+	agentRowSide    = 10.0 // the margin at either side in a row
 )
 
 // rowEnd is a row's end with room for its buttons kept while they are hidden,

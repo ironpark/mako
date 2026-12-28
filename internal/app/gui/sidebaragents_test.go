@@ -284,7 +284,12 @@ func TestAgentRowsShowWhatAListBuiltAnewWould(t *testing.T) {
 					})
 				},
 				"order": func() { m.arrangeAgents([]string{someone()}) },
-				"scope": func() { m.setScope(scopeKey{Section: of("", dirKey("n1", "/w/a"), dirKey("n1", "/w/b"))}) },
+				"spawned by": func() {
+					by := someone()
+					edit(func(s *protocol.SessionInfo) { s.ParentSessionId = pick(r.IntN(3) == 0, "", by) })
+				},
+				"team folded": func() { m.foldTeam(someone(), r.IntN(3) > 0) },
+				"scope":       func() { m.setScope(scopeKey{Section: of("", dirKey("n1", "/w/a"), dirKey("n1", "/w/b"))}) },
 				"rename": func() {
 					if id := someone(); r.IntN(2) == 0 && id != "" {
 						m.askRenameIn("", id)
