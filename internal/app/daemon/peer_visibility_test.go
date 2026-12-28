@@ -1165,6 +1165,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeGoalAction:              {body: &protocol.GoalAction{SessionId: sshID}, expectDeny: true},
 		protocol.TypeAskSideQuestion:         {body: &protocol.AskSideQuestion{SessionId: sshID, Question: "q"}, expectDeny: true},
 		protocol.TypeOMPAction:               {body: &protocol.OMPAction{SessionId: sshID, Command: "queue.steer"}, expectDeny: true},
+		protocol.TypeSetSessionParent:        {body: &protocol.SetSessionParent{SessionId: sshID}, expectDeny: true},
 		protocol.TypeSwitchSessionAgent:      {body: &protocol.SwitchSessionAgent{SessionId: sshID}, expectDeny: true},
 		protocol.TypeBranchSessionFromTurn:   {body: &protocol.BranchSessionFromTurn{SourceSessionId: sshID}, expectDeny: true},
 		protocol.TypePromoteToWorktree:       {body: &protocol.PromoteToWorktree{SessionId: sshID}, expectDeny: true},

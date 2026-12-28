@@ -681,7 +681,7 @@ func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
 	inbox, _ := d.projectAgents.messages.pending(req.Session)
 	fmt.Fprintf(&b, "Mako session %s (%s) · %d pending message(s)", req.Session, info.GetProject(), len(inbox))
 	for _, other := range d.listSessions() {
-		if !d.inProject(scope, other) {
+		if !d.reachable(scope, req.Session, other) {
 			continue
 		}
 		role := ""

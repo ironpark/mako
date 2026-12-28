@@ -359,11 +359,9 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	}
 	for _, info := range out {
 		if rec := byID[info.GetId()]; rec != nil {
-			info.ParentSessionId = rec.Def.ParentID
-			info.ParentNodeId = rec.Def.ParentNodeID
+			rec.Def.Lead(info)
 		} else if rp, ok := d.storeSessions().RunPersist(info.GetId()); ok {
-			info.ParentSessionId = rp.Launch.ParentID
-			info.ParentNodeId = rp.Launch.ParentNodeID
+			rp.Launch.Lead(info)
 		}
 	}
 	sortByStart(out)
@@ -775,10 +773,7 @@ func (d *Daemon) wireLiveSession(s *session.Session, rec *sessionstore.Record) c
 		go d.deliverAgentMessages(peer)
 	}
 	d.trackConversation(s)
-	if rec != nil && rec.Def.ParentID != "" && rec.Def.ParentNodeID == "" {
-		d.reportProjectAgent(s, rec.Def.ParentID)
-		go d.followProjectAgent(s, rec.Def.ParentID)
-	}
+	d.leads.follow(d, s)
 	return d.registerSessionCleanup(s)
 }
 

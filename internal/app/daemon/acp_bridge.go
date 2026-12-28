@@ -408,8 +408,7 @@ func (d *Daemon) findExistingACPSessionInfo(agentName, acpSessionID string, from
 	var info *protocol.SessionInfo
 	if live, ok := d.sessions.get(matched.ID); ok {
 		info = d.withHead(live.Info())
-		info.ParentSessionId = matched.Def.ParentID
-		info.ParentNodeId = matched.Def.ParentNodeID
+		matched.Def.Lead(info)
 	} else {
 		info = d.withHead(d.synthesizeStoppedInfo(matched, configured))
 	}

@@ -209,6 +209,7 @@ type Daemon struct {
 	uiWatched        onceSet               // the sessions whose end closes their blocks
 	mcp              *mcpresolver.Resolver // nil without a configuration directory
 	projectAgents    projectAgents
+	leads            leadFollows
 
 	// repoTrust keeps the command files of repositories the user trusts,
 	// in the configuration directory; see repo_trust.go. nil before Run,
@@ -895,6 +896,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeListAgentModels, protocol.TypeListExternalACPSessions, protocol.TypeImportExternalACPSession,
 		protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeListCoreProcesses, protocol.TypeKillCoreProcess, protocol.TypeRewindSession,
 		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
+		protocol.TypeSetSessionParent,
 		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
 		protocol.TypeListWorktreeLeftovers, protocol.TypeResolveWorktreeLeftover,
 		protocol.TypeListRoutines, protocol.TypeRoutineAction,
@@ -1145,6 +1147,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleAskSideQuestion(ctx, stream, env)
 	case protocol.TypeOMPAction:
 		return d.handleOMPAction(ctx, stream, env, fromPeer)
+	case protocol.TypeSetSessionParent:
+		return d.handleSetSessionParent(ctx, stream, env)
 	case protocol.TypeSwitchSessionAgent:
 		return d.handleSwitchSessionAgent(ctx, stream, env)
 	case protocol.TypeBranchSessionFromTurn:

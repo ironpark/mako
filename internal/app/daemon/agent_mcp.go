@@ -585,14 +585,14 @@ func (d *Daemon) projectCaller(peer *agentPeer) (*session.Session, error) {
 }
 
 // projectTarget is the session of this daemon's whose agent id is, when it
-// takes messages and is in scope.
-func (d *Daemon) projectTarget(scope, id string) (*session.Session, error) {
+// takes messages and the agent of session from, in scope, reaches it.
+func (d *Daemon) projectTarget(scope, from, id string) (*session.Session, error) {
 	target := d.projectAgents.peer(id)
 	if target == nil {
 		return nil, errNotInProject
 	}
 	s, err := d.projectCaller(target)
-	if err != nil || d.projectScope(s.Info()) != scope {
+	if err != nil || !d.reachable(scope, from, s.Info()) {
 		return nil, errNotInProject
 	}
 	return s, nil

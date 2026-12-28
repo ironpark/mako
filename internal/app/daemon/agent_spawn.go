@@ -364,7 +364,7 @@ func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
 		parents[saved.ID] = saved.Def.ParentID
 	}
 	for _, other := range d.listSessions() {
-		if d.inProject(self, other) {
+		if d.reachable(self, peer.id, other) {
 			out.Agents = append(out.Agents, summarizeAgent(other, parents[other.GetId()], d.canReceiveAgentMessage(other)))
 		}
 	}
@@ -575,7 +575,7 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 
 // Project agents are sessions of their own. Keep the parent's aggregate
 // activity in step with their turns, rather than their process lifetime.
-func (d *Daemon) followProjectAgent(child *session.Session, parentID string) {
+func (d *Daemon) followProjectAgent(ctx context.Context, child *session.Session, parentID string) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var watch childWatch
@@ -592,7 +592,7 @@ func (d *Daemon) followProjectAgent(child *session.Session, parentID string) {
 		select {
 		case <-changed:
 		case <-tick.C:
-		case <-d.ctx.Done():
+		case <-ctx.Done():
 			return
 		}
 	}

@@ -160,9 +160,10 @@ message SessionInfo {
   // controls are what ConfigureAgent may set of the session's agent; unset
   // for an agent with none.
   AgentControls controls = 36;
-  // parent_session_id is the session whose agent spawned this one through
-  // Mako's spawn_agent, on the same node; "" for one the user started. A
-  // front-end shows a spawned session with the one that spawned it.
+  // parent_session_id is the session whose agent leads this one: the one
+  // that spawned it through Mako's spawn_agent, or whose team the user put
+  // it in (SetSessionParent), on the same node; "" for one with no lead. A
+  // front-end shows a session with the one that leads it.
   string parent_session_id = 37;
   // state_seq numbers the changes to the session's status and approval,
   // as the daemon that runs it works them out (revision 36). attention_seq
@@ -216,6 +217,10 @@ message SessionInfo {
   // current job; unset when it told of none, or once the session has ended
   // or moved to another conversation (revision 99).
   JobProgress job_progress = 52;
+  // joined says that the user put the session in the team of
+  // parent_session_id, which did not spawn it: it is not deleted with its
+  // lead, as one spawned is (revision 107).
+  bool joined = 54;
 }
 
 // JobProgress is how much of its job an agent says is done (revision 99).
@@ -507,6 +512,20 @@ message RenameSession {
   string session_id = 1;
   string node_id = 2;
   string name = 3;
+}
+
+// SetSessionParent puts a session's agent in the team of another on the same
+// node, or, with no parent_session_id, takes it out of the one it is in,
+// spawned there or not. Its program and its conversation go on as they were,
+// and its own team comes along. The new lead and the one it left are each
+// told in a message. It is the user's to ask, from a front-end: no agent's
+// or plugin's tool does, and one through AHP is refused. So is a session in
+// its own team, at any depth, and a lead in a stricter sandbox than the
+// session's. The reply is its SessionInfo (revision 107).
+message SetSessionParent {
+  string node_id = 1;
+  string session_id = 2;
+  string parent_session_id = 3;
 }
 
 // SleepSession stops the program of a session whose agent rests: at its

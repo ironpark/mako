@@ -153,14 +153,15 @@ func (s *Store) ClosingOrGone(id string) bool {
 	return s.records[id] == nil || (lease != nil && lease.kind == LeaseClose)
 }
 
-// LocalChildren lists sessions owned by a parent on this node, including
-// launches still in progress. Closing one waits on its launch lease.
+// LocalChildren lists the sessions a parent on this node started and leads,
+// including launches still in progress: they are deleted with it, unlike those
+// the user put in its team. Closing one waits on its launch lease.
 func (s *Store) LocalChildren(parent string) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var ids []string
 	for id, rec := range s.records {
-		if rec.Def.ParentID == parent && rec.Def.ParentNodeID == "" {
+		if rec.Def.ParentID == parent && rec.Def.ParentNodeID == "" && !rec.Def.Joined {
 			ids = append(ids, id)
 		}
 	}
@@ -261,19 +262,9 @@ func (r Reader) Info(id string, live *session.Session) (*protocol.SessionInfo, b
 			info = &protocol.SessionInfo{Id: id}
 		}
 		if recCopy != nil {
-			if info.ParentSessionId == "" {
-				info.ParentSessionId = recCopy.Def.ParentID
-			}
-			if info.ParentNodeId == "" {
-				info.ParentNodeId = recCopy.Def.ParentNodeID
-			}
+			recCopy.Def.Lead(info)
 		} else if runLaunch != nil {
-			if info.ParentSessionId == "" {
-				info.ParentSessionId = runLaunch.ParentID
-			}
-			if info.ParentNodeId == "" {
-				info.ParentNodeId = runLaunch.ParentNodeID
-			}
+			runLaunch.Lead(info)
 		}
 		return info, true
 	}
@@ -299,6 +290,7 @@ func SynthesizeStoppedInfo(rec *Record, defaultNodeID string) *protocol.SessionI
 		Headless:        rec.Def.Headless,
 		ParentSessionId: rec.Def.ParentID,
 		ParentNodeId:    rec.Def.ParentNodeID,
+		Joined:          rec.Def.Joined,
 		Name:            rec.Meta.Name,
 		AutoTitle:       rec.Meta.AutoTitle,
 		Title:           rec.Meta.Title,

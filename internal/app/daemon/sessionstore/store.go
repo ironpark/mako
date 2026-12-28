@@ -306,12 +306,7 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	nextDef := opts.Def.Clone()
 	if prev != nil {
 		nextDef.Sandbox = MonotonicSandbox(prev.Def.Sandbox, nextDef.Sandbox)
-		if nextDef.ParentID == "" {
-			nextDef.ParentID = prev.Def.ParentID
-		}
-		if nextDef.ParentNodeID == "" {
-			nextDef.ParentNodeID = prev.Def.ParentNodeID
-		}
+		nextDef.keepLead(prev.Def)
 		if nextDef.PluginID == "" {
 			nextDef.PluginID = prev.Def.PluginID
 			nextDef.PluginInstallID = prev.Def.PluginInstallID
@@ -745,12 +740,7 @@ func (tx *Tx) CommitSwitch(lease *Lease, opts SwitchOpts) (*Record, error) {
 	}
 	nextDef := opts.Def.Clone()
 	nextDef.Sandbox = MonotonicSandbox(rec.Def.Sandbox, nextDef.Sandbox)
-	if nextDef.ParentID == "" {
-		nextDef.ParentID = rec.Def.ParentID
-	}
-	if nextDef.ParentNodeID == "" {
-		nextDef.ParentNodeID = rec.Def.ParentNodeID
-	}
+	nextDef.keepLead(rec.Def)
 	if nextDef.PluginID == "" {
 		nextDef.PluginID = rec.Def.PluginID
 		nextDef.PluginInstallID = rec.Def.PluginInstallID

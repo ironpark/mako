@@ -77,7 +77,7 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 	scope := d.projectScope(callerInfo)
 	var target waited
 	var localTarget *session.Session
-	if s, ok := d.sessions.get(in.SessionID); ok && d.inProject(scope, s.Info()) {
+	if s, ok := d.sessions.get(in.SessionID); ok && d.reachable(scope, peer.id, s.Info()) {
 		localTarget = s
 		target = waited{info: s.Info, changed: s.Changed}
 	} else if d.remoteAgent(scope, in.SessionID) != nil {
