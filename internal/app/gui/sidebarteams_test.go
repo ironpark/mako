@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
@@ -698,5 +699,47 @@ func TestTabsFollowTheListsTeams(t *testing.T) {
 func TestAnOpenTeamsColorFollowsNoSession(t *testing.T) {
 	if got := teamColor(&model{}, nil); got != skin.Muted { // it has no sessions to ask
 		t.Fatalf("the color is %v", got)
+	}
+}
+
+// A lead gone for good is forgotten, folded or not. One whose node is out of
+// reach, that an undo may bring back, or that is only missing for now is not.
+func TestLeadsGoneAreForgotten(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	all := teamSessions()
+	signal.Set(m.sessions.Sessions, all)
+	lead, left := all[0], all[1:]
+	m.foldTeam(lead.Id, true)
+	now, live := time.Now(), map[string]bool{lead.NodeId: true}
+	poll := func(when string, sessions []*protocol.SessionInfo, live map[string]bool, after time.Duration, want bool) {
+		t.Helper()
+		now = now.Add(after)
+		m.tidyFoldedTeams(sessions, live, now)
+		if got := signal.Peek(m.sessions.FoldedTeams)[lead.Id]; got != want {
+			t.Fatalf("%s: folded %v, want %v", when, got, want)
+		}
+	}
+	poll("listed", all, live, 0, true)
+	poll("its node out of reach", left, nil, time.Hour, true)
+	poll("its node just back", left, live, time.Hour, true)
+	poll("back", all, live, time.Hour, true)
+	m.sessions.closed = []*closedSession{{info: lead}}
+	poll("closed", left, live, time.Hour, true)
+	poll("closed for long", left, live, time.Hour, true)
+	m.sessions.closed = nil
+	poll("not to be brought back", left, live, time.Hour, true)
+	poll("missing for a while", left, live, leftoverAfter-time.Second, true)
+	poll("gone", left, live, time.Second, false)
+	if n := len(m.sessions.foldedLeads); n != 0 {
+		t.Fatalf("%d leads are still known", n)
+	}
+
+	drags := agentDrags{}
+	drags.of("none")
+	drags.of("none:gone")
+	drags.of("none:held").id = "bee"
+	drags.keep(map[string]bool{"none": true})
+	if got, want := slices.Sorted(maps.Keys(drags)), []string{"none", "none:held"}; !slices.Equal(got, want) {
+		t.Fatalf("the drags kept are %v, want %v", got, want)
 	}
 }

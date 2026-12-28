@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -13,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The agents an agent spawned through Mako are listed under it, as its team:
@@ -229,6 +231,39 @@ func (m *model) foldTeam(lead string, fold bool) {
 		}
 		return next
 	})
+}
+
+// foldedLead is the node the lead of a folded team works on, and since when it
+// is missing there, zero while it is not.
+type foldedLead struct {
+	node    string
+	missing time.Time
+}
+
+// tidyFoldedTeams forgets that the teams of leads gone for good are folded:
+// missing for leftoverAfter while their node was live, and not to be brought
+// back with an undo. One whose node is out of reach may come back. UI
+// goroutine.
+func (m *model) tidyFoldedTeams(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
+	folded, leads := signal.Peek(m.sessions.FoldedTeams), m.sessions.foldedLeads
+	maps.DeleteFunc(leads, func(id string, _ foldedLead) bool { return !folded[id] })
+	for id := range folded {
+		lead, known := leads[id]
+		s, listed := sessionIn(sessions, id)
+		switch {
+		case listed:
+			lead = foldedLead{node: s.GetNodeId()}
+		case known && !live[lead.node], m.sessions.canUndoClose(id):
+			lead.missing = time.Time{}
+		case lead.missing.IsZero():
+			lead.missing = now
+		case now.Sub(lead.missing) >= leftoverAfter:
+			delete(leads, id)
+			m.foldTeam(id, false)
+			continue
+		}
+		leads[id] = lead
+	}
 }
 
 // teamColor is the color of what the agents ids, hidden in a folded team, are

@@ -580,6 +580,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	l = m.withLaunchGroups(l, launches)
 	var shown []string // the rows of the groups so far
+	dragged := map[string]bool{}
 	var rows []ggui.Widget
 	for i, groupIDs := range m.groupedRows(l, launches) {
 		var g agentGroup
@@ -612,6 +613,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			name = "new"
 		}
 		drag := drags.of(name)
+		dragged[name] = true
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
@@ -676,6 +678,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 					continue
 				}
 				within := drags.of(name + ":" + id)
+				dragged[name+":"+id] = true
 				within.above, within.below = agentTeamSlop, agentTeamSlop
 				var rows []ggui.Widget
 				for _, kid := range team[1:] {
@@ -712,6 +715,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		}
 		rows = append(rows, w)
 	}
+	drags.keep(dragged)
 	return widget.Column(rows...).Gap(agentRowGap).Stretch()
 }
 

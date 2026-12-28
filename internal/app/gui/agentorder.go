@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -321,7 +322,7 @@ func (m *model) newTabPlace(g *tabGroup, id string) int {
 }
 
 // agentDrags are the drags of a sidebar's agents by group, kept while the
-// list is built anew under them.
+// list is built anew under them with the group still in it.
 type agentDrags map[string]*agentDrag
 
 func (d agentDrags) of(group string) *agentDrag {
@@ -329,6 +330,12 @@ func (d agentDrags) of(group string) *agentDrag {
 		d[group] = &agentDrag{above: agentDragSlop, below: agentDragSlop, shift: map[string]*ggui.Motion{}, drawn: map[string]float64{}}
 	}
 	return d[group]
+}
+
+// keep drops the drags of groups that are not in the list, but for one that
+// has a row picked up.
+func (d agentDrags) keep(groups map[string]bool) {
+	maps.DeleteFunc(d, func(group string, drag *agentDrag) bool { return !groups[group] && drag.id == "" })
 }
 
 // agentDrag is a group's drag and its rows' easing.
