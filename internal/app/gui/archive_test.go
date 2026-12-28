@@ -1060,3 +1060,39 @@ func TestUndoTakingOutAnArchivedFolder(t *testing.T) {
 		}
 	}
 }
+
+// The notice of archiving, and with it its Undo, is over the window it was
+// done in: the main one, a Space window or a detached pane.
+func TestArchivingSaysSoInItsWindow(t *testing.T) {
+	m := hubAndGame(t, "one", "two", "three")
+	m.toaster = newToaster()
+	sw := m.openSpaceWindow("hub")
+	sw.toaster = newToaster()
+	ref := paneRef{Key: sw.peekLayoutKey(), GroupID: 1}
+	pw := &paneWindow{toaster: newToaster()}
+	m.layout.paneWindows[ref] = pw
+	// focused is a window with the keyboard, never run.
+	focused := func() *ggui.Window {
+		app := ggui.New(ggui.Config{}, func() ggui.Widget { return widget.EmptyBox() })
+		t.Cleanup(app.Close)
+		return app.MainWindow()
+	}
+	shown := func() []int { return []int{m.toaster.Len(), sw.toaster.Len(), pw.toaster.Len()} }
+	for _, c := range []struct {
+		id   string
+		sw   *ggui.Window
+		pw   *ggui.Window
+		want []int
+	}{
+		{"one", nil, nil, []int{1, 0, 0}},
+		{"two", focused(), nil, []int{1, 1, 0}},
+		{"three", nil, focused(), []int{1, 1, 1}},
+	} {
+		sw.win, pw.win = c.sw, c.pw
+		m.toggleArchived(c.id)
+		if got := shown(); !slices.Equal(got, c.want) {
+			t.Errorf("%s archived, the main, Space and pane windows have %v notices, want %v", c.id, got, c.want)
+		}
+	}
+	sw.win, pw.win = nil, nil
+}
