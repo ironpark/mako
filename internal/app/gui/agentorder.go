@@ -228,18 +228,23 @@ func (m *model) agentLists(sessions []*protocol.SessionInfo) map[string]string {
 // returns to its. Only the agents' order is written down with the settings.
 func (m *model) arrangeAgents(listed []string) {
 	m.keepRowOrder(mergeOrder(signal.Peek(m.sessions.RowOrder), listed))
-	listed = slices.DeleteFunc(slices.Clone(listed), isLaunchTab)
+	m.keepAgentOrder(slices.DeleteFunc(slices.Clone(listed), isLaunchTab), agentSortManual)
+	m.arrangeTabs()
+}
+
+// keepAgentOrder puts the agents ids in that order in the user's order, and
+// sorts the agents as the sort called by has them.
+func (m *model) keepAgentOrder(ids []string, by string) {
 	sessions := m.sessions.peekList()
 	keep := m.closedOrderKeep()
 	signal.Update(m.Prefs, func(p prefs) prefs {
-		merged := mergeOrder(p.AgentOrder, listed)
+		merged := mergeOrder(p.AgentOrder, ids)
 		dep := m.syncDeparted(merged, sessions)
 		p.AgentOrder = withNewAgents(merged, sessions, keep, dep)
 		m.syncDeparted(p.AgentOrder, sessions)
-		p.AgentSort = agentSortManual
+		p.AgentSort = by
 		return p
 	})
-	m.arrangeTabs()
 }
 
 // sortAgentsBy sorts the agents as the sort called by has them. The user's
