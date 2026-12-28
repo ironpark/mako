@@ -491,8 +491,11 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   agents in the sidebar's list, counted from the top as it is sorted,
   grouped and filtered; each row shows its shortcut. A new session not
   started yet is listed under them, with the number after theirs, while the
-  list shows All. It moves as they do: drag it among them, where the session
-  started from it then stays, into a pane, or onto a project to start it
+  list shows All; with the agents grouped, it is above the first group's
+  heading, after the chats pinned and those in no project. Grouped by
+  project, a new session for the one project whose group has all the agents
+  listed goes under them, in that group. It moves as they do: drag it
+  among them, where the session started from it then stays, into a pane, or onto a project to start it
   there, where it is listed under the project's name even if no agent is in
   it yet. The number beside a project counts it too. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,

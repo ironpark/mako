@@ -556,16 +556,30 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 	movable := func(id string) bool { return listed(id) && !ask.inRowOf(owner, id) }
 	l = m.withLaunchGroups(l, launches)
 	var rows []ggui.Widget
-	for i, groupIDs := range m.groupedRows(l, launches) {
+	grouped, ownAt := m.groupedRows(l, launches)
+	// The rows as a drag in group has them ordered, without the new sessions
+	// whose place is none the user gave them: those in no group, and those the
+	// list put in another by itself.
+	order := func(group []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			if ownAt >= 0 && slices.Contains(grouped[ownAt], id) {
+				return true
+			}
+			launch := m.sessions.peekLaunch(id)
+			return launch != nil && !signal.Peek(launch.Placed) && !slices.Contains(group, id)
+		})
+	}
+	groups := l.groups
+	for i, groupIDs := range grouped {
 		var g agentGroup
-		own := i == len(l.groups) // the new sessions'
+		own := i == ownAt // the new sessions'
 		if !own {
-			g = l.groups[i]
+			g, groups = groups[0], groups[1:]
 		}
 		var group []ggui.Widget
 		loose := !own && l.loose(g)
 		switch {
-		case loose && i > 0: // apart from those pinned
+		case i > 0 && (loose || own && l.by != agentGroupNone && l.groups[i-1].Pinned): // apart from those pinned
 			group = append(group, widget.Box(hline()).Pad(6, 10))
 		case g.Pinned || l.by != agentGroupNone && !own && !loose:
 			heading := agentGroupHeading(m, l, g, staying(g, folds), nodes, looks)
@@ -585,7 +599,7 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 		drag.above, drag.below = agentDragSlop, agentDragSlop
 		if l.byProject() {
 			// Past its ends are the groups of other projects, which take the row.
-			drag.above, drag.below = pick(own || loose && i > 0, 0, pick(loose, agentDragSlop, agentHeadingSlop)), pick(i >= len(l.groups)-1, agentDragSlop, 0)
+			drag.above, drag.below = pick((own || loose) && i > 0, 0, pick(own || loose, agentDragSlop, agentHeadingSlop)), pick(i == len(grouped)-1, agentDragSlop, 0)
 		}
 		var in []ggui.Widget
 		for _, id := range groupIDs {
@@ -635,12 +649,12 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 					signal.Set(m.launchOf(id).Placed, true)
 				}
 			}
-			m.arrangeAgents(mergeOrder(ids, slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
+			m.arrangeAgents(mergeOrder(order(groupIDs), slices.DeleteFunc(moved, func(id string) bool { return !listed(id) })))
 		}, stays))
 		w := ggui.Widget(widget.Column(group...).Gap(agentRowGap).Stretch())
 		if at >= 0 {
 			w = agentGroupDrop(m, w, target, groupIDs, func(id string, foot float64) {
-				others := slices.DeleteFunc(slices.Clone(ids), func(o string) bool { return o == id })
+				others := slices.DeleteFunc(order(groupIDs), func(o string) bool { return o == id })
 				to := 0
 				if at := min(drag.rowAt(foot), len(groupIDs)); at < len(groupIDs) {
 					to = slices.Index(others, groupIDs[at])
