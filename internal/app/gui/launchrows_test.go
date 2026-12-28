@@ -129,6 +129,39 @@ func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
 	}
 }
 
+// Grouped by anything else with headings, a new session is above the first of
+// them too: at the end it would look like one of the last group.
+func TestNewSessionIsListedAboveTheFirstHeading(t *testing.T) {
+	for by, heading := range map[string]string{agentGroupMachine: "mac", agentGroupAgent: "claude", agentGroupStatus: "Working"} {
+		t.Run(by, func(t *testing.T) {
+			useEnglish(t)
+			m := newShortcutsTestModel(t)
+			signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "n1", Name: "mac", Source: "self"}, {Id: "n2", Name: "box"}})
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+				{Id: "ant", Name: "ant", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentWorking},
+				{Id: "bee", Name: "bee", NodeId: "n2", Agent: "codex", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentIdle},
+			})
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, by })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/w/app"})
+			m.setScope(scopeKey{})
+			p.Frame()
+			if got := signal.Untrack(m.slotTabs); len(got) != 3 || got[0] != id {
+				t.Fatalf("the rows are %q, want %q first of three", got, id)
+			}
+			row, first := sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, signal.Untrack(m.slotTabs)[1])
+			headed := false
+			for _, n := range p.Semantics().All() {
+				y := n.Rect.Origin.Y
+				headed = headed || n.Role == ggui.RoleText && n.Name == heading && n.Rect.Origin.X < 200 && y > row.Y && y < first.Y
+			}
+			if !headed {
+				t.Fatalf("no heading %q between the new session and the first agent:\n%s", heading, p.Semantics().String())
+			}
+		})
+	}
+}
+
 // With no agent yet the new session is the list, and its row goes to it.
 func TestNewSessionRowWithNoAgents(t *testing.T) {
 	m := newShortcutsTestModel(t)
