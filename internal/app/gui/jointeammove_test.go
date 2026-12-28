@@ -140,18 +140,40 @@ func TestUndoOfATeamWhoseMoveStoppedATurn(t *testing.T) {
 	}
 }
 
-// An agent the user put in a team holds up no deletion of its lead, which it
-// outlives.
-func TestAJoinedAgentsWorkIsNotItsLeads(t *testing.T) {
-	lead, member := idleIn("lead", "/w/a"), under(idleIn("member", "/w/a"), "lead")
-	lead.AgentWork, member.Status = &protocol.AgentWork{CanClose: true}, protocol.AgentWorking
-	r := newTeamRig(t, lead, member)
-	can := func() bool { return r.canGo(lead, signal.Peek(r.sessions.byParent)) }
-	if can() {
-		t.Fatal("a lead can be deleted with an agent it started at work")
-	}
-	member.Joined = true
-	if !can() {
-		t.Fatal("an agent that joined holds its lead back")
+// The tint of a lead's row, that it can be deleted, follows the agents deleted
+// with it: those it started, and those they did, but none the user put in a team
+// of theirs, nor what such a one started.
+func TestALeadsTintFollowsOnlyThoseThatGoWithIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		atWork string
+		joined []string
+		want   bool
+	}{
+		"one it started":                {"kid", nil, false},
+		"one that joined":               {"kid", []string{"kid"}, true},
+		"one below one it started":      {"grandkid", nil, false},
+		"one that joined below":         {"grandkid", []string{"grandkid"}, true},
+		"one below one that joined":     {"grandkid", []string{"kid"}, true},
+		"one it started beside another": {"mate", []string{"kid"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := inFolder("lead", "kid", "grandkid", "mate")
+			under(list[1], "lead")
+			under(list[2], "kid")
+			under(list[3], "lead")
+			for _, s := range list {
+				s.AgentWork = &protocol.AgentWork{CanClose: true}
+				s.Joined = slices.Contains(c.joined, s.GetId())
+			}
+			r := newTeamRig(t, list...)
+			tinted := func() bool { return rowShareOf(r.model, "lead", false).Stage == rowMerged }
+			if !tinted() {
+				t.Fatal("with all of them done the lead's row has no tint")
+			}
+			r.editSession(c.atWork, func(s *protocol.SessionInfo) { s.Status = protocol.AgentWorking })
+			if got := tinted(); got != c.want {
+				t.Errorf("with %s at work the lead's row is tinted: %v, want %v", c.atWork, got, c.want)
+			}
+		})
 	}
 }
