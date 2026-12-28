@@ -797,6 +797,20 @@ func TestLeadsGoneAreForgotten(t *testing.T) {
 	}
 }
 
+// A lead gone before the first poll after its team was folded is forgotten too.
+func TestALeadGoneBeforeAnyPollIsForgotten(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	all := teamSessions()
+	signal.Set(m.sessions.Sessions, all)
+	m.foldTeam("ant000000", true)
+	now, live := time.Now(), map[string]bool{all[0].NodeId: true}
+	m.tidyFoldedTeams(all[1:], live, now)
+	m.tidyFoldedTeams(all[1:], live, now.Add(leftoverAfter))
+	if folded := signal.Peek(m.sessions.FoldedTeams); len(folded) != 0 {
+		t.Fatalf("still folded: %v", folded)
+	}
+}
+
 // A title without room for its count is no wider than it is alone.
 func TestATitleWithoutItsCountHasNoGap(t *testing.T) {
 	box := func(w float64) ggui.Widget { return widget.EmptyBox().Width(w).Height(10) }
