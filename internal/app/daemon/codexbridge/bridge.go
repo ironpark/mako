@@ -340,7 +340,7 @@ type Bridge struct {
 	lastSeq                   int64
 	activeTurn                string          // active liveHub step label
 	activeTurnID              string          // server-assigned turn ID when known
-	pausedQueueThread         string          // interrupted thread awaiting an explicit turn/start
+	heldQueueThread           string          // the thread that may hold its queue until a turn begins; see holdQueueLocked
 	turnActive                bool            // true while a turn is in flight
 	turnDone                  chan struct{}   // closed when active turn settles
 	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
@@ -878,7 +878,7 @@ func (b *Bridge) resetTurnLocked(turnID string) {
 func (b *Bridge) noteTurnStartedLocked(turnID string) {
 	b.turnActive = true
 	if turnID != "" {
-		b.pausedQueueThread = ""
+		b.heldQueueThread = ""
 		b.activeTurnID = turnID
 		delete(b.completedTurns, turnID)
 	}
@@ -886,6 +886,12 @@ func (b *Bridge) noteTurnStartedLocked(turnID string) {
 		b.turnDone = make(chan struct{})
 	}
 }
+
+// holdQueueLocked takes the thread to hold its queue. Codex does so from an
+// interrupted turn until another begins, through a restart as well, and does not
+// say so: what is added meanwhile waits there. So the next message to a thread
+// interrupted, or resumed without a turn on, starts a turn itself.
+func (b *Bridge) holdQueueLocked() { b.heldQueueThread = b.tid }
 
 func (b *Bridge) settleTurnLocked() {
 	b.turnActive = false
@@ -1467,9 +1473,8 @@ func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bo
 	return nil
 }
 
-// DeliverMessage normally uses the FIFO queue. After an interrupt Codex
-// accepts new entries without draining them, so explicitly start the next
-// idle turn, just as we do when applying deferred settings.
+// DeliverMessage normally uses the FIFO queue. While the thread may hold that,
+// it starts the next idle turn, just as it does to apply deferred settings.
 func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 	_, err := b.DeliverMessageStatus(ctx, text)
 	return err
@@ -1557,7 +1562,7 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	input := []appserver.UserInput{{Type: "text", Text: text}}
 
 	b.mu.Lock()
-	paused := b.pausedQueueThread == tid
+	paused := b.heldQueueThread == tid
 	startDirectly := !b.turnActive && (paused || b.hasPendingSettingsLocked())
 	var turnParams appserver.TurnStartParams
 	var sentModel, sentEffort, sentMode, sentTier string

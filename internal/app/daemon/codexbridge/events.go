@@ -278,7 +278,7 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			if b.epoch == epoch {
 				// Idle can release the abort waiter before turn/completed.
 				if aborting && wasActive {
-					b.pausedQueueThread = b.tid
+					b.holdQueueLocked()
 				}
 				b.settleTurnLocked()
 			}
@@ -772,7 +772,7 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 	// Some servers send turn/completed without the last item/completed.
 	completedBefore := b.nextBlock
 	if status == "interrupted" {
-		b.pausedQueueThread = b.tid
+		b.holdQueueLocked()
 	}
 	b.settleTurnLocked()
 	b.fgItems = map[string]bool{}
@@ -853,6 +853,7 @@ func (m *Manager) maybeSwitchThread(s *session.Session, b *Bridge, threadID, sta
 		switchUsage.FastMode = new(fastModeVal)
 	}
 	b.settleTurnLocked()
+	b.holdQueueLocked()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()
