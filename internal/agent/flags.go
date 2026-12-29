@@ -129,6 +129,16 @@ func (f *Flags) Picks(command []string) bool {
 	})
 }
 
+// Continues reports whether command goes on with a conversation that already
+// exists, or forks one, rather than starting a new one.
+func (f *Flags) Continues(command []string) bool {
+	return slices.ContainsFunc(command[1:], func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		picks, _ := f.picker(name)
+		return picks && name != f.PinFlag
+	})
+}
+
 // Pin starts command as conversation id, an ID chosen before the agent
 // writes anything. It reports false for an agent that picks its own.
 func (f *Flags) Pin(command []string, id string) ([]string, bool) {

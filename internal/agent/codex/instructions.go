@@ -31,6 +31,12 @@ func (*Agent) InstructionDeliveryDetail() string {
 	return "developer_instructions"
 }
 
+// RecordedInstructions reports that a resumed Codex thread keeps the
+// developer instructions it started with; Codex has no option to replace them.
+func (a *Agent) RecordedInstructions(command []string) (recorded bool, fresh []string) {
+	return len(command) > 0 && a.Continues(command), nil
+}
+
 // WithInstructions merges any existing user developer_instructions (from CLI
 // `-c`/`--config`, `-p`/`--profile` layered config, and `$CODEX_HOME/config.toml`)
 // with text, strips prior `developer_instructions` CLI overrides so the merged

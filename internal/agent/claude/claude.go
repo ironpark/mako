@@ -69,6 +69,7 @@ var (
 	_ agent.TUIActions             = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
 	_ agent.InstructionDeliverer   = (*Agent)(nil)
+	_ agent.InstructionRecorder    = (*Agent)(nil)
 	_ agent.WaitGuidanceProvider   = (*Agent)(nil)
 )
 

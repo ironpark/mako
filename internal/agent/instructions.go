@@ -50,6 +50,18 @@ type InstructionDeliverer interface {
 	WithInstructions(l *Launch, text, dir string) bool
 }
 
+// InstructionRecorder is an optional driver capability for an agent that
+// records the instructions a conversation starts with, and keeps to them when
+// a later launch continues the conversation with others.
+type InstructionRecorder interface {
+	// RecordedInstructions reports whether command continues a conversation
+	// that keeps its recorded instructions. fresh is the option, and its
+	// value, that makes the agent read the launch's instructions instead; nil
+	// when it has none. An agent version without that option must be one that
+	// does not record instructions.
+	RecordedInstructions(command []string) (recorded bool, fresh []string)
+}
+
 // InstructionDeliveryOf returns d's native instruction delivery mechanism, or
 // DeliveryNone if d is nil or does not implement InstructionDeliverer.
 func InstructionDeliveryOf(d Driver) InstructionDelivery {

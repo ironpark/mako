@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -992,5 +995,65 @@ func TestInstructionsHooksAttachedStaleSeqRestartAndACPDelivery(t *testing.T) {
 		if prev.GetDelivery() != "mcp" || prev.GetDeliveryDetail() != "Mako tools (MCP)" {
 			t.Errorf("PreviewInstructions(%q) delivery = (%q, %q), want (mcp, Mako tools (MCP))", ag, prev.GetDelivery(), prev.GetDeliveryDetail())
 		}
+	}
+}
+
+// Claude Code and Codex keep the instructions a conversation started with, so
+// a launch that continues one must not claim to have delivered its own.
+func TestAttachSessionInstructionsToContinuedConversation(t *testing.T) {
+	const id = "0f0e6c5e-6f0a-4a53-9d0b-0f4a5d1c2b3a"
+	const snapshotHelp = "  --system-prompt-snapshot <on|off>  Record the system prompt"
+	fresh := []string{"--system-prompt-snapshot", "off"}
+	for _, tc := range []struct {
+		name    string
+		command []string
+		help    agent.ProbeOutput
+		native  bool
+		fresh   bool
+	}{
+		{"claude new", []string{"claude", "--session-id", id}, agent.ProbeOutput{Stdout: snapshotHelp}, true, false},
+		{"claude resume", []string{"claude", "--resume", id}, agent.ProbeOutput{Stdout: snapshotHelp}, true, true},
+		{"claude fork", []string{"claude", "--resume", id, "--fork-session"}, agent.ProbeOutput{Stdout: snapshotHelp}, true, true},
+		{"claude continue", []string{"claude", "--continue"}, agent.ProbeOutput{Stdout: snapshotHelp}, true, true},
+		{"claude resume before snapshots", []string{"claude", "--resume", id}, agent.ProbeOutput{Stdout: "Usage: claude"}, true, false},
+		{"claude resume, help fails", []string{"claude", "--resume", id}, agent.ProbeOutput{Err: errors.New("exit status 1")}, false, false},
+		{"claude resume, user keeps snapshot", []string{"claude", "--resume", id, "--system-prompt-snapshot", "on"}, agent.ProbeOutput{Stdout: snapshotHelp}, false, false},
+		{"claude resume, user turned snapshot off", []string{"claude", "--resume", id, "--system-prompt-snapshot=off"}, agent.ProbeOutput{Stdout: snapshotHelp}, true, false},
+		{"codex new", []string{"codex"}, agent.ProbeOutput{}, true, false},
+		{"codex resume", []string{"codex", "resume", id}, agent.ProbeOutput{}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := meshDaemon(t, "inst-continue")
+			d.probes.SetRunner(agent.ProbeRunnerFunc(func(context.Context, string, []string, time.Duration, map[string]string) agent.ProbeOutput {
+				return tc.help
+			}))
+			launch := &agentspec.Launch{Launch: agent.Launch{
+				Command: slices.Clone(tc.command), Dir: t.TempDir(), Env: map[string]string{"CODEX_HOME": t.TempDir()},
+			}}
+			cleanup := d.attachSessionInstructions(t.Context(), "s-cont", &protocol.OpenSession{
+				Agent: tc.command[0], Project: "/work/demo",
+			}, launch, "", "", false, true)
+			defer cleanup()
+
+			if got := len(launch.Command) >= 5 && slices.Equal(launch.Command[3:5], fresh); got != tc.fresh {
+				t.Errorf("snapshot turned off = %v, want %v: %q", got, tc.fresh, launch.Command)
+			}
+			sess, err := session.StartHeadless(session.Spec{ID: "s-cont", NodeID: d.config().NodeID, Agent: tc.command[0], Project: "/work/demo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sess.Close()
+			check := func(when string) {
+				t.Helper()
+				text := d.mcpServerInstructions(&agentPeer{id: "s-cont", session: sess})
+				if full := strings.Contains(text, "typesets TeX"); full == tc.native {
+					t.Errorf("%s: MCP carries the full instructions = %v, want %v", when, full, !tc.native)
+				}
+			}
+			check("after launch")
+			// The daemon restarts and reads the marker back.
+			d.sessionInst.delete("s-cont")
+			check("after a daemon restart")
+		})
 	}
 }
