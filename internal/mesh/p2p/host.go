@@ -383,6 +383,7 @@ type Host struct {
 	ctrlDialing map[PeerID]*ctrlDialAttempt
 	hintProbing map[PeerID]*hintProbeFlight
 	peerHints   map[PeerID]string // peer ID -> last probed local host:port hint
+	peerHintGen map[PeerID]uint64 // peer ID -> monotonic count of successful LAN RouterInfo imports
 
 	inboundMu     sync.Mutex // guards outbound too
 	inboundClosed bool
@@ -442,6 +443,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		ctrlDialing:       map[PeerID]*ctrlDialAttempt{},
 		hintProbing:       map[PeerID]*hintProbeFlight{},
 		peerHints:         map[PeerID]string{},
+		peerHintGen:       map[PeerID]uint64{},
 		inbound:           map[PeerID]map[*Stream]struct{}{},
 		outbound:          map[PeerID]map[*Stream]struct{}{},
 		stateConns:        map[PeerID]map[net.Conn]stateConnEntry{},

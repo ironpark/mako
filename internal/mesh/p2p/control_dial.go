@@ -222,6 +222,10 @@ func (h *Host) runHintProbe(target PeerID, hints []string, flight *hintProbeFlig
 				h.peerHints = map[PeerID]string{}
 			}
 			h.peerHints[target] = out.raw
+			if h.peerHintGen == nil {
+				h.peerHintGen = map[PeerID]uint64{}
+			}
+			h.peerHintGen[target]++
 			h.ctrlMu.Unlock()
 			flight.finish()
 			budgetCancel()
@@ -274,6 +278,41 @@ func (h *Host) dialControl(ctx context.Context, target PeerID) (*ctrlSession, er
 	}
 }
 
+func (h *Host) hintProbeSnapshot(target PeerID) (*hintProbeFlight, uint64) {
+	h.ctrlMu.Lock()
+	defer h.ctrlMu.Unlock()
+	return h.hintProbing[target], h.peerHintGen[target]
+}
+
+func (h *Host) hintImportGen(target PeerID) uint64 {
+	h.ctrlMu.Lock()
+	defer h.ctrlMu.Unlock()
+	return h.peerHintGen[target]
+}
+
+// waitForNewHintImport reports whether a LAN RouterInfo import for target
+// completed since genBefore, either during the failed dial attempt or once an
+// in-flight hint probe finishes.
+func (h *Host) waitForNewHintImport(ctx context.Context, target PeerID, flight *hintProbeFlight, genBefore uint64) bool {
+	if h.hintImportGen(target) != genBefore {
+		return true
+	}
+	if flight == nil {
+		flight, _ = h.hintProbeSnapshot(target)
+		if flight == nil {
+			return h.hintImportGen(target) != genBefore
+		}
+	}
+	select {
+	case <-flight.done:
+	case <-ctx.Done():
+		return false
+	case <-h.done:
+		return false
+	}
+	return h.hintImportGen(target) != genBefore
+}
+
 func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *ctrlDialAttempt) {
 	defer h.sessionWG.Done()
 	addr := net.JoinHostPort(target.String(), strconv.Itoa(portControl))
@@ -282,18 +321,30 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 		sess *ctrlSession
 		err  error
 	)
-	for range 3 {
+	const (
+		maxNetDBRetries = 2
+		maxHintRetries  = 2
+	)
+	netdbRetries := 0
+	hintRetries := 0
+	for {
 		if existing := h.getControl(target); existing != nil {
 			sess, err = existing, nil
 			break
 		}
+		flight, genBefore := h.hintProbeSnapshot(target)
 		conn, err = h.dest.DialStream(dialCtx, addr)
 		if err == nil || dialCtx.Err() != nil {
 			break
 		}
-		if !isRetryableNetDBLookupErr(err) {
+		if hintRetries < maxHintRetries && h.waitForNewHintImport(dialCtx, target, flight, genBefore) {
+			hintRetries++
+			continue
+		}
+		if !isRetryableNetDBLookupErr(err) || netdbRetries >= maxNetDBRetries {
 			break
 		}
+		netdbRetries++
 		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-timer.C:

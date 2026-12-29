@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -1865,5 +1866,114 @@ func TestRefreshLANAddrsRetainsFailedChangesOnRetryAndClearsOnSupersede(t *testi
 	evs = takeEvents()
 	if len(evs) != 1 || evs[0].Kind != NetworkChangeDown || len(evs[0].Networks) != 0 {
 		t.Fatalf("superseding transition events = %+v, want single host-wide Down", evs)
+	}
+}
+
+// A LAN hint probe that finishes after hintProbeHeadStart must still satisfy an
+// in-flight control dial rather than failing with a missing netdb route, while
+// an unreachable hint still fails cleanly once the probe budget ends or ctx is
+// canceled.
+func TestSlowHintProbeRetriesControlDial(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	server := newHost(t)
+	dialer := newHost(t)
+	echo(server)
+	letIn(t, server, dialer)
+
+	// Proxy the probe connection to server after exceeding hintProbeHeadStart.
+	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	defer proxyLn.Close()
+	go func() {
+		for {
+			c, err := proxyLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(client net.Conn) {
+				defer client.Close()
+				timer := time.NewTimer(hintProbeHeadStart + 150*time.Millisecond)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				}
+				up, err := (&net.Dialer{}).DialContext(ctx, "tcp", server.HostPort())
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				done := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(up, client)
+					if tc, ok := up.(*net.TCPConn); ok {
+						_ = tc.CloseWrite()
+					}
+					close(done)
+				}()
+				_, _ = io.Copy(client, up)
+				if tc, ok := client.(*net.TCPConn); ok {
+					_ = tc.CloseWrite()
+				}
+				<-done
+			}(c)
+		}
+	}()
+
+	if err := roundTrip(ctx, dialer, server, []string{proxyLn.Addr().String()}); err != nil {
+		t.Fatalf("roundTrip via slow hint probe failed: %v", err)
+	}
+
+	// Verify a hung hint still respects caller cancellation promptly instead of
+	// blocking for the full probe budget.
+	hungDialer := newHost(t)
+	hungLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen hung: %v", err)
+	}
+	defer hungLn.Close()
+	go func() {
+		for {
+			c, err := hungLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				<-ctx.Done()
+			}(c)
+		}
+	}()
+	shortCtx, shortCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer shortCancel()
+	start := time.Now()
+	if err := roundTrip(shortCtx, hungDialer, server, []string{hungLn.Addr().String()}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hung hint dial = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1200*time.Millisecond {
+		t.Fatalf("hung hint dial canceled in %v, expected prompt cancellation", elapsed)
+	}
+
+	// A refused hint completes quickly without importing a RouterInfo and must
+	// fail without retrying or stalling.
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen dead: %v", err)
+	}
+	deadAddr := deadLn.Addr().String()
+	_ = deadLn.Close()
+	deadDialer := newHost(t)
+	deadStart := time.Now()
+	if err := roundTrip(ctx, deadDialer, server, []string{deadAddr}); err == nil {
+		t.Fatal("dead hint dial unexpectedly succeeded")
+	}
+	if elapsed := time.Since(deadStart); elapsed > 1200*time.Millisecond {
+		t.Fatalf("dead hint dial took %v, expected prompt failure", elapsed)
 	}
 }
