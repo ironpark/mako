@@ -11,7 +11,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
@@ -286,6 +288,116 @@ func TestTheChatMovesOnceForTheImagesAttached(t *testing.T) {
 	}
 	if len(at) != 2 {
 		t.Fatalf("the end of the conversation was at %v, want it moved once", at)
+	}
+}
+
+func TestThumbSizesPartialAndDeduplicated(t *testing.T) {
+	m, _ := launchTestModel(t)
+	origWait := thumbSizesWait
+	origProbe := probeLocalImageSize
+	t.Cleanup(func() {
+		thumbSizesWait = origWait
+		probeLocalImageSize = origProbe
+	})
+	thumbSizesWait = 25 * time.Millisecond
+
+	releaseSlow := make(chan struct{})
+	defer close(releaseSlow)
+	var slowCalls atomic.Int32
+	probeLocalImageSize = func(path string) (ggui.Size, error) {
+		if strings.HasSuffix(path, "slow.png") {
+			slowCalls.Add(1)
+			<-releaseSlow
+			return ggui.Sz(800, 600), nil
+		}
+		return ggui.Sz(1600, 900), nil
+	}
+
+	fast, slow := "/tmp/fast.png", "/tmp/slow.png"
+	sizes := m.thumbSizes("local", []string{fast, slow})
+	if sizes[fast] != ggui.Sz(1600, 900) {
+		t.Fatalf("fast sibling size lost on slow timeout: got %+v", sizes)
+	}
+	if _, ok := sizes[slow]; ok {
+		t.Fatalf("slow sibling should be omitted on timeout: got %+v", sizes)
+	}
+
+	// Second call while slow is still in flight must reuse fast's cached size,
+	// avoid spawning another slow probe, and return immediately without stalling.
+	start := time.Now()
+	sizes2 := m.thumbSizes("local", []string{fast, slow})
+	if elapsed := time.Since(start); elapsed > 15*time.Millisecond {
+		t.Fatalf("second thumbSizes call stalled for %v on already in-flight slow probe", elapsed)
+	}
+	if sizes2[fast] != ggui.Sz(1600, 900) {
+		t.Fatalf("cached fast size lost on rebuild: got %+v", sizes2)
+	}
+	if got := slowCalls.Load(); got != 1 {
+		t.Fatalf("slow probe spawned %d times, want 1", got)
+	}
+
+	// Remote nodes and SVGs must not invoke local probes.
+	if got := m.thumbSizes("remote-node", []string{fast}); got != nil {
+		t.Fatalf("remote node probed locally: %+v", got)
+	}
+	if got := m.thumbSizes("local", []string{"/tmp/vector.svg"}); got != nil {
+		t.Fatalf("SVG probed locally: %+v", got)
+	}
+}
+
+func TestLocalImageSizeBounds(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := localImageSize(dir); err == nil {
+		t.Fatal("expected error for directory")
+	}
+
+	// Valid small PNG succeeds.
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rectangle{Max: image.Point{X: 320, Y: 200}})); err != nil {
+		t.Fatal(err)
+	}
+	okPath := filepath.Join(dir, "ok.png")
+	if err := os.WriteFile(okPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sz, err := localImageSize(okPath); err != nil || sz != ggui.Sz(320, 200) {
+		t.Fatalf("localImageSize(ok) = %v, %v; want 320x200", sz, err)
+	}
+
+	// Minimal PNG header declaring 8192x8192 pixels (> svgdraw.ImagePixels) is rejected.
+	hugeHeader := []byte{
+		0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n',
+		0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R',
+		0x00, 0x00, 0x20, 0x00, // width = 8192
+		0x00, 0x00, 0x20, 0x00, // height = 8192
+		0x08, 0x06, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+	}
+	hugePath := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(hugePath, hugeHeader, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := localImageSize(hugePath); err == nil {
+		t.Fatal("expected error for image header exceeding svgdraw.ImagePixels")
+	}
+
+	// Minimal JPEG SOF0 header with width=100, height=0 is rejected.
+	zeroHeightJPEG := []byte{
+		0xff, 0xd8, // SOI
+		0xff, 0xc0, // SOF0
+		0x00, 0x0b, // length = 11
+		0x08,       // precision
+		0x00, 0x00, // height = 0
+		0x00, 0x64, // width = 100
+		0x01, // components
+		0x01, 0x11, 0x00,
+	}
+	zeroPath := filepath.Join(dir, "zero.jpg")
+	if err := os.WriteFile(zeroPath, zeroHeightJPEG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := localImageSize(zeroPath); err == nil {
+		t.Fatal("expected error for 0-height JPEG header")
 	}
 }
 
