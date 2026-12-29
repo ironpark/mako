@@ -37,12 +37,12 @@ func afterLoss(t *testing.T, r *Runtime, l *Language, tree *Tree) {
 	}
 }
 
-// builtinGo is the Go grammar mako ships, with its highlights, which take
+// builtinJava is the Java grammar mako ships, with its highlights, which take
 // time in the square of the length of a text that is all "(".
-func builtinGo(t *testing.T, r *Runtime) (*Language, *Query) {
+func builtinJava(t *testing.T, r *Runtime) (*Language, *Query) {
 	t.Helper()
-	dir := filepath.Join("builtin", "grammars", "go")
-	f, err := os.Open(filepath.Join(dir, "go.wasm.gz"))
+	dir := filepath.Join("builtin", "grammars", "java")
+	f, err := os.Open(filepath.Join(dir, "java.wasm.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func builtinGo(t *testing.T, r *Runtime) (*Language, *Query) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := r.LoadLanguage("go", wasm)
+	l, err := r.LoadLanguage("java", wasm)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func builtinGo(t *testing.T, r *Runtime) (*Language, *Query) {
 
 func TestAQueryPastItsBudgetIsStopped(t *testing.T) {
 	r := newRuntime(t)
-	l, q := builtinGo(t, r)
+	l, q := builtinJava(t, r)
 	// A runtime beside it, whose ticks reach this one's calls.
 	other := newRuntime(t)
 	html := load(t, other, "html")

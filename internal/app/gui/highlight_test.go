@@ -167,6 +167,24 @@ func TestBuiltinLanguagesAndInjections(t *testing.T) {
 	if colorAt(spans, doc, "code") == nil {
 		t.Fatal("the inline code has no colour")
 	}
+
+	// HTML, TOML, and SQL are now built-in via ggui/syntax/builtin.
+	for _, tc := range []struct {
+		path, src, token string
+	}{
+		{"/p/index.html", "<div class=\"hero\">hi</div>", "div"},
+		{"/p/config.toml", "[server]\nname = \"mako\"\n", "\"mako\""},
+		{"/p/query.sql", "SELECT id FROM users WHERE active = TRUE;", "SELECT"},
+	} {
+		gl, ok := h.languageFor(tc.path, "")
+		if !ok {
+			t.Fatalf("%s: no builtin language resolved", tc.path)
+		}
+		got := awaitColors(t, &docSyntax{h: h, lang: gl, wake: wake}, woke, tc.src)
+		if colorAt(got, tc.src, tc.token) == nil {
+			t.Fatalf("%s: %q has no highlight colour", tc.path, tc.token)
+		}
+	}
 }
 
 // A language is looked up, as the window's goroutine does, while a grammar
@@ -175,7 +193,7 @@ func TestBuiltinLanguagesAndInjections(t *testing.T) {
 func TestLookupsDoNotWaitOnACompile(t *testing.T) {
 	h := newHighlighter()
 	defer h.close()
-	l, _ := h.languageFor("/p/main.go", "")
+	l, _ := h.languageFor("/p/Main.java", "")
 	h.rtMu.Lock() // a compile under way
 	loads := make(chan *loadedLanguage, 2)
 	for range 2 {
@@ -301,9 +319,9 @@ func awaitIdle(t *testing.T, d *docSyntax) {
 func TestTypingInAStringKeepsItsColour(t *testing.T) {
 	h := newHighlighter()
 	defer h.close()
-	l, _ := h.languageFor("/p/main.go", "")
+	l, _ := h.languageFor("/p/Main.java", "")
 	d := &docSyntax{h: h, lang: l, wake: func() {}}
-	text := "package x\n\nvar s = \"a long string literal\"\n"
+	text := "class X {\nString s = \"a long string literal\";\n}\n"
 	d.colors(text, skin.Dark)
 	awaitIdle(t, d)
 	str := captureColor("string", skin.Dark)
@@ -396,23 +414,23 @@ func TestASlowTextDoesNotHoldUpTheOthers(t *testing.T) {
 		return &docSyntax{h: h, lang: l, wake: func() {}}
 	}
 	keyword := captureColor("keyword", skin.Dark)
-	src := "package x\n\nfunc f() {}\n"
+	src := "class X { void f() {} }\n"
 	slowText := src + strings.Repeat("(", 300<<10)
 	prompt := "```go\nfunc g() {}\n```\n"
 
-	before, slow, beside := doc("/p/a.go"), doc("/p/slow.go"), doc("/p/b.py")
+	before, slow, beside := doc("/p/a.java"), doc("/p/slow.java"), doc("/p/b.rb")
 	before.colors(src, skin.Dark)
 	awaitIdle(t, before)
 	slow.colors(src, skin.Dark)
 	awaitIdle(t, slow)
-	if colorAt(slow.colors(src, skin.Dark), src, "func") != keyword {
-		t.Fatal("func is no keyword")
+	if colorAt(slow.colors(src, skin.Dark), src, "class") != keyword {
+		t.Fatal("class is no keyword")
 	}
 	rt := h.rt
 
 	slow.colors(slowText, skin.Dark)
-	py := "def f():\n    return 1\n"
-	beside.colors(py, skin.Dark)
+	rb := "def f\n  return 1\nend\n"
+	beside.colors(rb, skin.Dark)
 	code := &metaPromptCodeHighlighter{h: h}
 	code.colors(prompt, skin.Dark)
 	awaitIdle(t, slow)
@@ -420,14 +438,14 @@ func TestASlowTextDoesNotHoldUpTheOthers(t *testing.T) {
 	if got := slow.colors(slowText, skin.Dark); len(got) != 0 {
 		t.Errorf("the slow text has %d colours", len(got))
 	}
-	if colorAt(beside.colors(py, skin.Dark), py, "def") != keyword {
+	if colorAt(beside.colors(rb, skin.Dark), rb, "def") != keyword {
 		t.Error("the file beside it was not highlighted")
 	}
 	// One parsed before goes on in the new runtime, in the same language.
-	typed := src + "\nvar y = 1\n"
+	typed := src + "\nclass Y {}\n"
 	before.colors(typed, skin.Dark)
 	awaitIdle(t, before)
-	if colorAt(before.colors(typed, skin.Dark), typed, "var") != keyword {
+	if colorAt(before.colors(typed, skin.Dark), typed, "class") != keyword {
 		t.Error("a file edited after it was not highlighted")
 	}
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -446,7 +464,7 @@ func TestASlowTextDoesNotHoldUpTheOthers(t *testing.T) {
 }
 
 // A grammar that crashes is turned off, alone: a file in it has no colours,
-// a file with a part in it goes without that part's.
+// while files in other languages continue to highlight normally.
 func TestACrashingGrammarIsTurnedOff(t *testing.T) {
 	h := newHighlighter()
 	defer h.close()
@@ -454,7 +472,7 @@ func TestACrashingGrammarIsTurnedOff(t *testing.T) {
 	var lang language
 	for i := range h.langs {
 		l := &h.langs[i]
-		if l.Grammar != "python" {
+		if l.Grammar != "ruby" {
 			continue
 		}
 		wasm := l.wasm
@@ -466,16 +484,7 @@ func TestACrashingGrammarIsTurnedOff(t *testing.T) {
 		}
 		lang = *l
 	}
-	block := "def f(x):\n    return \"a\"\n"
-	doc := "# Title\n\n```python\n" + block + "```\n\n```go\nfunc f() {}\n```\n"
-	md, _ := h.languageFor("/p/README.md", "")
-	d := &docSyntax{h: h, lang: md, wake: func() {}}
-	d.colors(doc, skin.Dark)
-	awaitIdle(t, d)
-	spans := d.colors(doc, skin.Dark)
-	if colorAt(spans, doc, "func") != captureColor("keyword", skin.Dark) || colorAt(spans, doc, "Title") == nil {
-		t.Fatalf("the rest of the file is not highlighted: %+v", spans)
-	}
+	block := "def f(x)\n  return \"a\"\nend\n"
 	f := &docSyntax{h: h, lang: lang, wake: func() {}}
 	f.colors(block, skin.Dark)
 	awaitIdle(t, f)
@@ -484,5 +493,13 @@ func TestACrashingGrammarIsTurnedOff(t *testing.T) {
 	}
 	if _, err := h.load(lang); !errors.Is(err, syntax.ErrTrap) || loads != 1 {
 		t.Fatalf("loaded %d times, now with %v", loads, err)
+	}
+	javaLang, _ := h.languageFor("/p/App.java", "")
+	javaSrc := "class App { void run() {} }\n"
+	jd := &docSyntax{h: h, lang: javaLang, wake: func() {}}
+	jd.colors(javaSrc, skin.Dark)
+	awaitIdle(t, jd)
+	if colorAt(jd.colors(javaSrc, skin.Dark), javaSrc, "class") != captureColor("keyword", skin.Dark) {
+		t.Fatal("other languages did not recover after a grammar crashed")
 	}
 }

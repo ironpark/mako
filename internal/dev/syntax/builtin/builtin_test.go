@@ -13,25 +13,10 @@ import (
 // samples is a small, valid program per grammar, with one capture name
 // its highlights must produce.
 var samples = map[string]struct{ src, want string }{
-	"go":              {"package main\n\nimport \"fmt\"\n\n// main says hi.\nfunc main() {\n\tx := []int{1, 2}\n\tfmt.Println(\"hi\", x[0], true)\n}\n", "function"},
-	"rust":            {"use std::fmt;\n\n/// Doc.\nfn main() {\n    let v: Vec<u8> = vec![1, 2];\n    println!(\"{}\", v.len());\n}\n", "function"},
-	"python":          {"import os\n\n\nclass A:\n    def f(self, x: int) -> str:\n        \"\"\"Doc.\"\"\"\n        return f\"{x} {os.sep}\"  # c\n", "function"},
-	"javascript":      {"import x from \"y\";\n// c\nconst f = async (a, b = 2) => {\n  const el = <div className=\"a\">{a}</div>;\n  return `t${b}`;\n};\nclass A extends B { m() { return this.x; } }\n", "function"},
-	"typescript":      {"interface P { name: string; age?: number }\nexport function f<T>(p: P, t: T): T {\n  const n: number = 1 as number;\n  return t;\n}\nenum E { A = 1 }\n", "type"},
-	"tsx":             {"type Props = { title: string };\nexport const C = ({ title }: Props) => <h1 className=\"t\">{title}</h1>;\n", "type"},
-	"json":            {"{\"a\": [1, 2.5, true, null], \"b\": {\"c\": \"d\"}}\n", "string"},
-	"bash":            {"#!/bin/sh\nset -eu\nfor f in *.go; do\n  echo \"$f ${HOME}\" | grep -v x > /dev/null\ndone\ncat <<EOF\nhi\nEOF\n", "function"},
-	"css":             {"@media (min-width: 10px) {\n  .a > #b:hover, a[href] { color: #fff; margin: 0 auto !important; }\n}\n", "property"},
-	"yaml":            {"# c\nkey: value\nlist:\n  - 1\n  - \"two\"\nmap: {a: b}\nblock: |\n  text\n", "property"},
-	"c":               {"#include <stdio.h>\n\n/* c */\nstatic int add(int a, int b) { return a + b; }\nint main(void) { printf(\"%d\\n\", add(1, 2)); return 0; }\n", "function"},
-	"cpp":             {"#include <vector>\n\nnamespace n {\ntemplate <typename T> class A : public B {\n public:\n  auto f() const -> T { return std::vector<T>{}.size(); }\n};\n}  // namespace n\n", "type"},
-	"markdown":        {"# Title\n\nSome *text* and `code`.\n\n- item\n- item\n\n```go\nfunc main() {}\n```\n\n> quote\n", "text.title"},
-	"markdown_inline": {"Some *em* and **strong** with `code` and [a link](https://x.y).", "text.emphasis"},
-	"diff":            {"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n context\n-old\n+new\n", "diff.plus"},
-	"dockerfile":      {"FROM golang:1.22 AS build\n# c\nRUN go build -o /app .\nENV A=b\nCOPY --from=build /app /app\nCMD [\"/app\"]\n", "keyword"},
-	"java":            {"package a;\n\nimport java.util.List;\n\npublic class A<T> {\n  @Override\n  public String toString() { return \"a\" + List.of(1).size(); }\n}\n", "type"},
-	"ruby":            {"require 'set'\n\nclass A < B\n  def f(x, *rest)\n    @y = x.map { |v| v * 2 } # c\n    \"#{x}\"\n  end\nend\n", "function.method"},
-	"php":             {"<?php\nnamespace A;\n\nclass B {\n  public function f(int $x): string { return \"v{$x}\"; }\n}\necho (new B)->f(1);\n", "function.method"},
+	"dockerfile": {"FROM golang:1.22 AS build\n# c\nRUN go build -o /app .\nENV A=b\nCOPY --from=build /app /app\nCMD [\"/app\"]\n", "keyword"},
+	"java":       {"package a;\n\nimport java.util.List;\n\npublic class A<T> {\n  @Override\n  public String toString() { return \"a\" + List.of(1).size(); }\n}\n", "type"},
+	"ruby":       {"require 'set'\n\nclass A < B\n  def f(x, *rest)\n    @y = x.map { |v| v * 2 } # c\n    \"#{x}\"\n  end\nend\n", "function.method"},
+	"php":        {"<?php\nnamespace A;\n\nclass B {\n  public function f(int $x): string { return \"v{$x}\"; }\n}\necho (new B)->f(1);\n", "function.method"},
 }
 
 func TestBuiltinLanguages(t *testing.T) {
@@ -167,14 +152,10 @@ func TestAPartIsColouredAsInTheWhole(t *testing.T) {
 
 func TestForPath(t *testing.T) {
 	for p, want := range map[string]string{
-		"main.go":          "go",
-		"a/b/App.TSX":      "tsx",
 		"Dockerfile":       "dockerfile",
 		"x/Gemfile":        "ruby",
-		"/home/u/.bashrc":  "bash",
-		"lib.h":            "c",
-		"lib.hpp":          "cpp",
-		"README.md":        "markdown",
+		"Main.java":        "java",
+		"index.php":        "php",
 		"build.dockerfile": "dockerfile",
 	} {
 		l, ok := ForPath(p)
@@ -187,7 +168,7 @@ func TestForPath(t *testing.T) {
 			t.Errorf("%s: got %s", p, l.Grammar)
 		}
 	}
-	if l, ok := ByGrammar("markdown_inline"); !ok || len(l.Suffixes) != 0 {
-		t.Errorf("markdown_inline: %+v %v", l, ok)
+	if l, ok := ByGrammar("ruby"); !ok || len(l.Suffixes) == 0 {
+		t.Errorf("ruby: %+v %v", l, ok)
 	}
 }

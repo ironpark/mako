@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggrep/regexp"
+	gguisyn "github.com/ironpark/ggui/syntax"
+	gguisynbuiltin "github.com/ironpark/ggui/syntax/builtin"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/syntax"
@@ -38,12 +40,13 @@ type language struct {
 	Grammar    string // as in tree_sitter_<Grammar>
 	Comment    string // its line comment
 	TabSize    int    // 0 is the editor's default
+	gguiKey    string // non-empty when backed by ggui/syntax/builtin (wasm2go)
 	wasm       func() ([]byte, error)
 	highlights func() (string, error)
 	injections func() (string, error)
 	// matches is a Zed language's test of a file's name and first line;
-	// a builtin one, nil, is found through builtin.ForPath, and firstLine
-	// is its test of a script's first line.
+	// a builtin one, nil, is found through ggui/syntax/builtin or builtin.ForPath,
+	// and firstLine is its test of a script's first line.
 	matches   func(name, firstLine string) bool
 	firstLine *regexp.Regexp
 }
@@ -60,11 +63,25 @@ func zedLanguage(l zed.Language) language {
 	}
 }
 
-// builtinLanguages are the languages mako ships, for the ones Zed builds
-// in rather than taking from extensions. One without file names, as
-// markdown's inline grammar, is reached only from another's injections.
+// builtinLanguages are the languages mako ships: ggui/syntax/builtin's
+// 18 ahead-of-time compiled tree-sitter languages plus mako's extra wasmtime
+// grammars (Dockerfile, Java, Ruby, PHP).
 func builtinLanguages() []language {
 	var out []language
+	for _, key := range gguisynbuiltin.Languages() {
+		info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Language: key})
+		if !ok {
+			continue
+		}
+		out = append(out, language{
+			Key:     "builtin:" + info.Key,
+			Name:    info.Meta.Name,
+			Grammar: info.Key,
+			Comment: info.Meta.Comment,
+			TabSize: info.Meta.TabSize,
+			gguiKey: info.Key,
+		})
+	}
 	for _, l := range builtin.Languages() {
 		lang := language{
 			Key: "builtin:" + l.Grammar, Name: l.Name, Grammar: l.Grammar, Comment: l.LineComment,
@@ -78,6 +95,59 @@ func builtinLanguages() []language {
 		out = append(out, lang)
 	}
 	return out
+}
+
+func gguiBuiltinEngine() *gguisynbuiltin.Engine {
+	return gguisynbuiltin.Registry().(*gguisynbuiltin.Engine)
+}
+
+// gguiTokenNames maps each ggui/syntax.Token index to the capture name
+// expected by Mako's One Dark / One Light syntaxColors table.
+var gguiTokenNames = [...]string{
+	gguisyn.TokenPlain:        "",
+	gguisyn.TokenComment:      "comment",
+	gguisyn.TokenKeyword:      "keyword",
+	gguisyn.TokenOperator:     "operator",
+	gguisyn.TokenPunctuation:  "punctuation",
+	gguisyn.TokenString:       "string",
+	gguisyn.TokenStringEscape: "string.escape",
+	gguisyn.TokenNumber:       "number",
+	gguisyn.TokenConstant:     "constant",
+	gguisyn.TokenType:         "type",
+	gguisyn.TokenFunction:     "function",
+	gguisyn.TokenMethod:       "method",
+	gguisyn.TokenProperty:     "property",
+	gguisyn.TokenVariable:     "",
+	gguisyn.TokenParameter:    "variable.parameter",
+	gguisyn.TokenTag:          "tag",
+	gguisyn.TokenAttribute:    "attribute",
+	gguisyn.TokenNamespace:    "namespace",
+	gguisyn.TokenDiffAdd:      "diff.plus",
+	gguisyn.TokenDiffDelete:   "diff.minus",
+	gguisyn.TokenHeading:      "text.title",
+	gguisyn.TokenEmphasis:     "emphasis",
+	gguisyn.TokenStrong:       "emphasis.strong",
+	gguisyn.TokenLink:         "link_uri",
+	gguisyn.TokenCode:         "text.literal",
+}
+
+func gguiHighlightLayer(key, text string, from, to int) (hlLayer, error) {
+	spans, err := gguiBuiltinEngine().HighlightRange(key, text, from, to)
+	if err != nil {
+		return hlLayer{}, err
+	}
+	caps := make([]syntax.Capture, 0, len(spans))
+	for _, s := range spans {
+		if int(s.Token) >= len(gguiTokenNames) || gguiTokenNames[s.Token] == "" {
+			continue
+		}
+		caps = append(caps, syntax.Capture{
+			Start: s.Start,
+			End:   s.End,
+			Index: int(s.Token),
+		})
+	}
+	return hlLayer{spans: caps, names: gguiTokenNames[:]}, nil
 }
 
 // extensionsDir is where the Zed extensions are installed.
@@ -156,6 +226,13 @@ func match(langs []language, name, first string) (language, bool) {
 			return l, true
 		}
 	}
+	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Path: name}); ok && !info.InternalOnly {
+		for _, l := range langs {
+			if l.matches == nil && l.gguiKey == info.Key {
+				return l, true
+			}
+		}
+	}
 	if b, ok := builtin.ForPath(name); ok {
 		for _, l := range langs {
 			if l.matches == nil && l.Grammar == b.Grammar {
@@ -167,7 +244,19 @@ func match(langs []language, name, first string) (language, bool) {
 		return language{}, false
 	}
 	for _, l := range langs {
-		if l.matches != nil && l.matches(name, first) || l.firstLine != nil && l.firstLine.MatchString(first) {
+		if l.matches != nil && l.matches(name, first) {
+			return l, true
+		}
+	}
+	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{FirstLine: first}); ok && !info.InternalOnly {
+		for _, l := range langs {
+			if l.matches == nil && l.gguiKey == info.Key {
+				return l, true
+			}
+		}
+	}
+	for _, l := range langs {
+		if l.firstLine != nil && l.firstLine.MatchString(first) {
 			return l, true
 		}
 	}
@@ -183,6 +272,13 @@ func (h *highlighter) languageNamed(name string) (language, bool) {
 	for _, l := range langs {
 		if strings.EqualFold(l.Grammar, name) || strings.EqualFold(l.Name, name) {
 			return l, true
+		}
+	}
+	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Language: name}); ok && !info.InternalOnly {
+		for _, l := range langs {
+			if l.matches == nil && l.gguiKey == info.Key {
+				return l, true
+			}
 		}
 	}
 	return match(langs, "x."+strings.ToLower(name), "")
@@ -320,6 +416,9 @@ func (ll *loadedLanguage) spans(tree *syntax.Tree, src []byte, from, to int) ([]
 
 // highlight is all of src in a language, without its injections.
 func (h *highlighter) highlight(l language, src []byte) (hlLayer, error) {
+	if l.gguiKey != "" {
+		return gguiHighlightLayer(l.gguiKey, string(src), 0, len(src))
+	}
 	for {
 		ll, err := h.load(l)
 		if err != nil {
@@ -585,6 +684,13 @@ func (d *docSyntax) work() {
 // before, if it is the text's already, or one parsed from it. There is no
 // tree with an error.
 func (d *docSyntax) parse(want hlRequest, last *parsedText) (*parsedText, []hlLayer, error) {
+	if d.lang.gguiKey != "" {
+		layer, err := gguiHighlightLayer(d.lang.gguiKey, want.text, want.from, want.to)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, []hlLayer{layer}, nil
+	}
 	ll, err := d.h.load(d.lang)
 	if err != nil {
 		return nil, nil, err

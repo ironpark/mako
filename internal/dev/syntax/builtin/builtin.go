@@ -55,24 +55,9 @@ func (l Language) Wasm() ([]byte, error) {
 	return b.Bytes(), zr.Close()
 }
 
-// table lists the builtin languages; queries are filled in from files.
+// table lists the extra builtin languages mako ships on top of
+// github.com/ironpark/ggui/syntax/builtin; queries are filled in from files.
 var table = []Language{
-	{Name: "Go", Grammar: "go", Suffixes: []string{"go"}, LineComment: "// "},
-	{Name: "Rust", Grammar: "rust", Suffixes: []string{"rs"}, LineComment: "// "},
-	{Name: "Python", Grammar: "python", Suffixes: []string{"py", "pyi", "pyw"}, LineComment: "# ", FirstLine: `^#!.*\bpython[0-9.]*\b`},
-	{Name: "JavaScript", Grammar: "javascript", Suffixes: []string{"js", "mjs", "cjs", "jsx"}, LineComment: "// ", FirstLine: `^#!.*\b(node|deno|bun)\b`},
-	{Name: "TypeScript", Grammar: "typescript", Suffixes: []string{"ts", "mts", "cts"}, LineComment: "// "},
-	{Name: "TSX", Grammar: "tsx", Suffixes: []string{"tsx"}, LineComment: "// "},
-	{Name: "JSON", Grammar: "json", Suffixes: []string{"json", "jsonc", "json5"}},
-	{Name: "Shell Script", Grammar: "bash", Suffixes: []string{"sh", "bash", "zsh", ".bashrc", ".bash_profile", ".zshrc", ".profile"}, LineComment: "# ", FirstLine: `^#!.*\b(ba|z|k)?sh\b`},
-	{Name: "CSS", Grammar: "css", Suffixes: []string{"css"}},
-	{Name: "YAML", Grammar: "yaml", Suffixes: []string{"yaml", "yml"}, LineComment: "# "},
-	{Name: "C", Grammar: "c", Suffixes: []string{"c", "h"}, LineComment: "// "},
-	{Name: "C++", Grammar: "cpp", Suffixes: []string{"cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "inl"}, LineComment: "// "},
-	{Name: "Markdown", Grammar: "markdown", Suffixes: []string{"md", "markdown", "mdown", "mkd"}},
-	// Only reached through markdown's injections of (inline) nodes.
-	{Name: "Markdown Inline", Grammar: "markdown_inline"},
-	{Name: "Diff", Grammar: "diff", Suffixes: []string{"diff", "patch"}},
 	{Name: "Dockerfile", Grammar: "dockerfile", Suffixes: []string{"Dockerfile", "Containerfile", "dockerfile"}, LineComment: "# "},
 	{Name: "Java", Grammar: "java", Suffixes: []string{"java"}, LineComment: "// "},
 	{Name: "Ruby", Grammar: "ruby", Suffixes: []string{"rb", "rake", "gemspec", "ru", "Gemfile", "Rakefile"}, LineComment: "# ", FirstLine: `^#!.*\bruby\b`},
