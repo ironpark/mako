@@ -536,3 +536,61 @@ func TestChatsInNoProjectAreOneGroupThroughALink(t *testing.T) {
 		t.Fatal("Undo did not restore Added onto re-kept home folder")
 	}
 }
+
+// A notification names the project of the chat it is about, and has its text
+// alone for a chat in none.
+func TestNotificationNamesOnlyAProject(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Notify = true; return p })
+	host := &recordingHost{}
+	m.host = host
+
+	chat := func(dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: "chat", NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentDone}
+	}
+	check := func(t *testing.T, tell func(), want string) {
+		t.Helper()
+		host.notices = nil
+		tell()
+		if len(host.notices) != 1 || host.notices[0].Body != want {
+			t.Errorf("notifications %+v, want one that says %q", host.notices, want)
+		}
+	}
+	for _, tt := range []struct {
+		name, dir string
+		homeAdded bool
+		project   string
+	}{
+		{name: "in a project", dir: "/w/app", project: "app"},
+		{name: "in none", dir: home},
+		{name: "home folder added", dir: home, homeAdded: true, project: filepath.Base(home)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			signal.Update(m.Prefs, func(p prefs) prefs {
+				p.Projects = nil
+				if tt.homeAdded {
+					p.Projects = []keptProject{{Node: "local", Path: home, Added: true}}
+				}
+				return p
+			})
+			with := func(text string) string {
+				if tt.project == "" {
+					return text
+				}
+				return tt.project + " · " + text
+			}
+			s := chat(tt.dir)
+			check(t, func() { m.announce(s) }, with("Finished its turn"))
+
+			posted := func(body string) func() {
+				now := chat(tt.dir)
+				now.Notice = &protocol.Notice{Seq: 1, Title: "Build", Body: body}
+				return func() { m.noteProgram(s, now) }
+			}
+			check(t, posted("All green"), with("All green"))
+			check(t, posted(""), tt.project)
+			check(t, posted(" \n"), tt.project)
+		})
+	}
+}

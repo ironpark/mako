@@ -508,15 +508,24 @@ func (m *model) leavesProject(id string) (sessionGroup, bool) {
 	return m.noProject(s.GetNodeId())
 }
 
-// sessionPlace names where session s works: its folder, or that it is in no
-// project.
-func (m *model) sessionPlace(s *protocol.SessionInfo) string {
+// sessionProject names the project session s works in, by its folder; false if
+// it is in none.
+func (m *model) sessionProject(s *protocol.SessionInfo) (string, bool) {
 	defs := m.projectsNow()
 	self := m.sessions.selfID()
 	if inNoProject(self, defs, s.GetNodeId(), s.GetProject(), s.GetRepo(), s.GetRemote()) && !homeAdded(self, signal.Peek(m.Prefs).Projects) {
-		return T("No project")
+		return "", false
 	}
-	return projectName(s.GetProject())
+	return projectName(s.GetProject()), true
+}
+
+// sessionPlace names where session s works: its folder, or that it is in no
+// project.
+func (m *model) sessionPlace(s *protocol.SessionInfo) string {
+	if name, ok := m.sessionProject(s); ok {
+		return name
+	}
+	return T("No project")
 }
 
 // homeFolder is what a new session's folder is set to for node's home, and
