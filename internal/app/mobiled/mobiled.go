@@ -26,6 +26,7 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshreach"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/sys/accept"
@@ -479,12 +480,9 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	if hops >= maxHops {
 		return nil, fmt.Errorf("%s is more than %d nodes away", node.GetName(), maxHops)
 	}
-	to := node
-	if via := d.routing()[node.GetId()].via; via != "" {
-		var err error
-		if to, err = d.node(via); err != nil {
-			return nil, err
-		}
+	to, err := d.hopTo(node)
+	if err != nil {
+		return nil, err
 	}
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
@@ -498,30 +496,40 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	} else if errors.Is(err, p2p.ErrNotNode) {
 		return nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
 	} else if err != nil {
-		return nil, err
+		return nil, meshreach.Unreached(d.log, to, protocol.ReachStream, err)
 	}
 	stream := transport.NewPeerStream(s)
 	hello := d.hello()
 	hello.Hops = hops
 	if err := stream.Hail(hello); err != nil {
 		_ = s.Reset()
-		return nil, err
+		return nil, meshreach.Unreached(d.log, to, protocol.ReachStream, err)
 	}
 	return stream, nil
 }
 
+// hopTo is the node a request for node is sent to: node itself, or the
+// peer this daemon reaches it through.
+func (d *Daemon) hopTo(node *protocol.Node) (*protocol.Node, error) {
+	if via := d.routing()[node.GetId()].via; via != "" {
+		return d.node(via)
+	}
+	return node, nil
+}
+
 // forwardUnary forwards any routed unary RPC envelope verbatim to its target
-// peer node and relays the reply (or coded error) back to stream.
+// peer node and relays the reply (or coded error) back to stream. The peer
+// is given the asker's bound less this daemon's margin of it
+// (meshreach.Bound), in which a request that failed on the way, or was not
+// answered, is told to the asker as a protocol.NodeUnreachable.
 func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, req routed) error {
 	if within := transport.Within(env); within > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, within)
 		defer cancel()
-	} else if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, forwardWithin)
-		defer cancel()
 	}
+	ctx, cancel := meshreach.Bound(ctx, forwardWithin)
+	defer cancel()
 	node, err := d.node(req.GetNodeId())
 	if err != nil {
 		return err
@@ -531,6 +539,12 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 		return err
 	}
 	defer peer.Close()
+	// The one that does not answer is the one asked: a node past it that
+	// does not is said so by it, within its own margin.
+	to, err := d.hopTo(node)
+	if err != nil {
+		return err
+	}
 
 	outEnv, err := protocol.Encode(env.Type(), "", req)
 	if err != nil {
@@ -547,10 +561,10 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 		return peer.Recv()
 	}()
 	if !stop() {
-		return ctx.Err()
+		return meshreach.Unreached(d.log, to, protocol.ReachReply, ctx.Err())
 	}
 	if callErr != nil {
-		return callErr
+		return meshreach.Unreached(d.log, to, protocol.ReachReply, callErr)
 	}
 	replyEnv.Id = env.GetId()
 	return protocol.WriteFrame(stream, replyEnv, stream.Packs())

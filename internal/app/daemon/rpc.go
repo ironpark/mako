@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/mesh/meshreach"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -299,13 +300,13 @@ func serve[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stre
 const forwardWithin = 2 * time.Minute
 
 // forward makes a request of a peer for the node it is addressed to,
-// telling the peer how long it is waited for.
+// telling the peer how long it is waited for: the asker's bound less this
+// daemon's margin of it (meshreach.Bound). A request that fails on the way,
+// or is not answered, is a protocol.NodeUnreachable; what the node itself
+// answers, an error too, is passed on as it is.
 func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, req routed) (R, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, forwardWithin)
-		defer cancel()
-	}
+	ctx, cancel := meshreach.Bound(ctx, forwardWithin)
+	defer cancel()
 	var zero R
 	stream, err := d.streamFor(ctx, req)
 	if err != nil {
@@ -319,7 +320,16 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 	}
 	reply, err := transport.Ask[R](ctx, stream, typ, wireReq)
 	if err != nil {
-		return zero, err
+		if meshreach.Answered(err) {
+			return zero, err
+		}
+		// The one that did not answer is the one asked: a node past it
+		// that did not is said so by it, within its own margin.
+		to, known := d.asked(req.GetNodeId())
+		if !known { // forgotten since the stream to it was opened
+			return zero, err
+		}
+		return zero, d.unreached(to, protocol.ReachReply, err)
 	}
 	if tunneled {
 		reply = stampTunnelReply(d, req.GetNodeId(), reply)

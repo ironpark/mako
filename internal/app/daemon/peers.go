@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/ironpark/mako/internal/mesh/meshreach"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -39,12 +40,9 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	if hops >= maxHops {
 		return nil, fmt.Errorf("%s is more than %d nodes away", node.GetName(), maxHops)
 	}
-	to := node
-	if via := d.routing()[node.GetId()].via; via != "" {
-		var err error
-		if to, err = d.node(via); err != nil {
-			return nil, err
-		}
+	to, err := d.hopTo(node)
+	if err != nil {
+		return nil, err
 	}
 	if to.GetPeerId() == "" || d.p2p == nil {
 		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
@@ -58,7 +56,7 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	} else if errors.Is(err, p2p.ErrNotNode) {
 		return nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
 	} else if err != nil {
-		return nil, err
+		return nil, d.unreached(to, protocol.ReachStream, err)
 	}
 	stream := transport.NewPeerStream(s)
 	hello := d.hello()
@@ -69,13 +67,38 @@ func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transpor
 	hailErr := stream.Hail(hello)
 	if !stopHail() {
 		_ = s.Reset()
-		return nil, ctx.Err()
+		return nil, d.unreached(to, protocol.ReachStream, ctx.Err())
 	}
 	if hailErr != nil {
 		_ = s.Reset()
-		return nil, hailErr
+		return nil, d.unreached(to, protocol.ReachStream, hailErr)
 	}
 	return stream, nil
+}
+
+// hopTo is the node a request for node is sent to: node itself, or the
+// peer this daemon reaches it through.
+func (d *Daemon) hopTo(node *protocol.Node) (*protocol.Node, error) {
+	if via := d.routing()[node.GetId()].via; via != "" {
+		return d.node(via)
+	}
+	return node, nil
+}
+
+// asked is the node a request for the node id is sent to (hopTo).
+func (d *Daemon) asked(id string) (*protocol.Node, bool) {
+	node, err := d.node(id)
+	if err != nil {
+		return nil, false
+	}
+	to, err := d.hopTo(node)
+	return to, err == nil
+}
+
+// unreached is a request that failed on its way to the node to, as its
+// asker is told (meshreach.Unreached).
+func (d *Daemon) unreached(to *protocol.Node, stage string, err error) error {
+	return meshreach.Unreached(d.log, to, stage, err)
 }
 
 // node resolves a node ID to its record.
