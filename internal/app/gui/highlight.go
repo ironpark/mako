@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
+	ggcodesyn "github.com/ggstaxx/ggcode/syntax"
+	ggcodets "github.com/ggstaxx/ggcode/treesitter"
 	"github.com/ironpark/ggrep/regexp"
-	gguisyn "github.com/ironpark/ggui/syntax"
-	gguisynbuiltin "github.com/ironpark/ggui/syntax/builtin"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/syntax"
@@ -63,23 +63,23 @@ func zedLanguage(l zed.Language) language {
 	}
 }
 
-// builtinLanguages are the languages mako ships: ggui/syntax/builtin's
+// builtinLanguages are the languages mako ships: ggcode/treesitter's
 // 18 ahead-of-time compiled tree-sitter languages plus mako's extra wasmtime
 // grammars (Dockerfile, Java, Ruby, PHP).
 func builtinLanguages() []language {
 	var out []language
-	for _, key := range gguisynbuiltin.Languages() {
-		info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Language: key})
+	for _, key := range ggcodets.Languages() {
+		cfg, ok := ggcodets.Lookup(ggcodesyn.DocumentSpec{Language: key})
 		if !ok {
 			continue
 		}
 		out = append(out, language{
-			Key:     "builtin:" + info.Key,
-			Name:    info.Meta.Name,
-			Grammar: info.Key,
-			Comment: info.Meta.Comment,
-			TabSize: info.Meta.TabSize,
-			gguiKey: info.Key,
+			Key:     "builtin:" + cfg.Key,
+			Name:    cfg.Info.Name,
+			Grammar: cfg.Key,
+			Comment: cfg.Comment,
+			TabSize: cfg.TabSize,
+			gguiKey: cfg.Key,
 		})
 	}
 	for _, l := range builtin.Languages() {
@@ -97,38 +97,38 @@ func builtinLanguages() []language {
 	return out
 }
 
-func gguiBuiltinEngine() *gguisynbuiltin.Engine {
-	return gguisynbuiltin.Registry().(*gguisynbuiltin.Engine)
+func gguiBuiltinEngine() *ggcodets.Engine {
+	return ggcodets.Registry().(*ggcodets.Engine)
 }
 
-// gguiTokenNames maps each ggui/syntax.Token index to the capture name
+// gguiTokenNames maps each ggcode/syntax.Token index to the capture name
 // expected by Mako's One Dark / One Light syntaxColors table.
 var gguiTokenNames = [...]string{
-	gguisyn.TokenPlain:        "",
-	gguisyn.TokenComment:      "comment",
-	gguisyn.TokenKeyword:      "keyword",
-	gguisyn.TokenOperator:     "operator",
-	gguisyn.TokenPunctuation:  "punctuation",
-	gguisyn.TokenString:       "string",
-	gguisyn.TokenStringEscape: "string.escape",
-	gguisyn.TokenNumber:       "number",
-	gguisyn.TokenConstant:     "constant",
-	gguisyn.TokenType:         "type",
-	gguisyn.TokenFunction:     "function",
-	gguisyn.TokenMethod:       "method",
-	gguisyn.TokenProperty:     "property",
-	gguisyn.TokenVariable:     "",
-	gguisyn.TokenParameter:    "variable.parameter",
-	gguisyn.TokenTag:          "tag",
-	gguisyn.TokenAttribute:    "attribute",
-	gguisyn.TokenNamespace:    "namespace",
-	gguisyn.TokenDiffAdd:      "diff.plus",
-	gguisyn.TokenDiffDelete:   "diff.minus",
-	gguisyn.TokenHeading:      "text.title",
-	gguisyn.TokenEmphasis:     "emphasis",
-	gguisyn.TokenStrong:       "emphasis.strong",
-	gguisyn.TokenLink:         "link_uri",
-	gguisyn.TokenCode:         "text.literal",
+	ggcodesyn.TokenPlain:        "",
+	ggcodesyn.TokenComment:      "comment",
+	ggcodesyn.TokenKeyword:      "keyword",
+	ggcodesyn.TokenOperator:     "operator",
+	ggcodesyn.TokenPunctuation:  "punctuation",
+	ggcodesyn.TokenString:       "string",
+	ggcodesyn.TokenStringEscape: "string.escape",
+	ggcodesyn.TokenNumber:       "number",
+	ggcodesyn.TokenConstant:     "constant",
+	ggcodesyn.TokenType:         "type",
+	ggcodesyn.TokenFunction:     "function",
+	ggcodesyn.TokenMethod:       "method",
+	ggcodesyn.TokenProperty:     "property",
+	ggcodesyn.TokenVariable:     "",
+	ggcodesyn.TokenParameter:    "variable.parameter",
+	ggcodesyn.TokenTag:          "tag",
+	ggcodesyn.TokenAttribute:    "attribute",
+	ggcodesyn.TokenNamespace:    "namespace",
+	ggcodesyn.TokenDiffAdd:      "diff.plus",
+	ggcodesyn.TokenDiffDelete:   "diff.minus",
+	ggcodesyn.TokenHeading:      "text.title",
+	ggcodesyn.TokenEmphasis:     "emphasis",
+	ggcodesyn.TokenStrong:       "emphasis.strong",
+	ggcodesyn.TokenLink:         "link_uri",
+	ggcodesyn.TokenCode:         "text.literal",
 }
 
 func gguiHighlightLayer(key, text string, from, to int) (hlLayer, error) {
@@ -226,9 +226,9 @@ func match(langs []language, name, first string) (language, bool) {
 			return l, true
 		}
 	}
-	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Path: name}); ok && !info.InternalOnly {
+	if cfg, ok := ggcodets.Lookup(ggcodesyn.DocumentSpec{Path: name}); ok && !cfg.InternalOnly {
 		for _, l := range langs {
-			if l.matches == nil && l.gguiKey == info.Key {
+			if l.matches == nil && l.gguiKey == cfg.Key {
 				return l, true
 			}
 		}
@@ -248,9 +248,9 @@ func match(langs []language, name, first string) (language, bool) {
 			return l, true
 		}
 	}
-	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{FirstLine: first}); ok && !info.InternalOnly {
+	if cfg, ok := ggcodets.Lookup(ggcodesyn.DocumentSpec{FirstLine: first}); ok && !cfg.InternalOnly {
 		for _, l := range langs {
-			if l.matches == nil && l.gguiKey == info.Key {
+			if l.matches == nil && l.gguiKey == cfg.Key {
 				return l, true
 			}
 		}
@@ -274,9 +274,9 @@ func (h *highlighter) languageNamed(name string) (language, bool) {
 			return l, true
 		}
 	}
-	if info, ok := gguisynbuiltin.Resolve(gguisyn.DocumentSpec{Language: name}); ok && !info.InternalOnly {
+	if cfg, ok := ggcodets.Lookup(ggcodesyn.DocumentSpec{Language: name}); ok && !cfg.InternalOnly {
 		for _, l := range langs {
-			if l.matches == nil && l.gguiKey == info.Key {
+			if l.matches == nil && l.gguiKey == cfg.Key {
 				return l, true
 			}
 		}

@@ -1,16 +1,18 @@
 package mdview
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/gif"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/yuin/goldmark/text"
 
-	"github.com/ironpark/mako/internal/app/gui/imganim"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
@@ -116,18 +118,30 @@ func TestAnimatedMediaWidgetsAndProbe(t *testing.T) {
 		t.Fatalf("unexpected animated SVG Image: %+v", sv)
 	}
 
-	// 2. Animated raster frames via ImageOfAnim.
-	f0 := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	f1 := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	for y := range 16 {
-		for x := range 16 {
-			f0.SetRGBA(x, y, color.RGBA{255, 0, 0, 255})
-			f1.SetRGBA(x, y, color.RGBA{0, 255, 0, 255})
-		}
+	// 2. Animated raster frames via ImageOfAnim (streaming widget.Animation).
+	pal := color.Palette{color.RGBA{255, 0, 0, 255}, color.RGBA{0, 255, 0, 255}}
+	f0 := image.NewPaletted(image.Rect(0, 0, 32, 32), pal)
+	f1 := image.NewPaletted(image.Rect(0, 0, 32, 32), pal)
+	for i := range f1.Pix {
+		f1.Pix[i] = 1
 	}
-	anim := imganim.NewAnimation([]*image.RGBA{f0, f1}, []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, 0, image.Pt(32, 32))
+	var gbuf bytes.Buffer
+	if err := gif.EncodeAll(&gbuf, &gif.GIF{
+		Image: []*image.Paletted{f0, f1},
+		Delay: []int{5, 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := widget.DecodeFrames(gbuf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	anim, ok := decoded.(*widget.Animation)
+	if !ok {
+		t.Fatalf("DecodeFrames returned %T, want *widget.Animation", decoded)
+	}
 	av := ImageOfAnim(anim)
-	if !av.Ready() || av.Anim != anim || av.Size != ggui.Sz(32, 32) || av.ByteSize() != 16*16*4*2 {
+	if !av.Ready() || av.Anim != anim || av.Size != ggui.Sz(32, 32) || av.ByteSize() <= 0 {
 		t.Fatalf("unexpected animated raster Image: %+v (bytes=%d)", av, av.ByteSize())
 	}
 

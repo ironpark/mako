@@ -19,10 +19,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ggstaxx/ggcode"
+	ggcodets "github.com/ggstaxx/ggcode/treesitter"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
-	gguisyn "github.com/ironpark/ggui/syntax"
-	gguisynbuiltin "github.com/ironpark/ggui/syntax/builtin"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
@@ -493,6 +493,6 @@ func (m *model) themed(child ggui.Widget) ggui.Widget {
 			With(ggui.TextScaleKey, a.scale).
 			With(fontEnvKey, a.fonts).
 			With(ggui.ReducedMotionKey, a.reduced).
-			With(gguisyn.RegistryKey, gguisynbuiltin.Registry())
+			With(ggcode.RegistryKey, ggcodets.Registry())
 	}, skin.ScrollControls(child))
 }

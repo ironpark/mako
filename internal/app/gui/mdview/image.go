@@ -12,7 +12,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/svgx"
 
-	"github.com/ironpark/mako/internal/app/gui/imganim"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
@@ -26,9 +25,9 @@ import (
 // it is drawn at its own size, which an SVG's pixels are twice of.
 type Image struct {
 	Loading bool
-	Img     *ggfx.Image        // static raster or static SVG pixels; nil when SVG/Anim is used or unreadable
-	SVG     *svgx.Document     // live animated SVG document (SMIL / CSS @keyframes)
-	Anim    *imganim.Animation // decoded animated GIF / WebP frames
+	Img     *ggfx.Image       // static raster or static SVG pixels; nil when SVG/Anim is used or unreadable
+	SVG     *svgx.Document    // live animated SVG document (SMIL / CSS @keyframes)
+	Anim    *widget.Animation // streaming animated GIF / APNG / WebP
 	Size    ggui.Size
 	// Labels are an SVG's text, set over Img/SVG; Origin is its view box's
 	// corner, which they are placed from.
@@ -49,7 +48,7 @@ func (v Image) Ready() bool {
 func (v Image) ByteSize() int {
 	switch {
 	case v.Anim != nil:
-		return v.Anim.ByteSize()
+		return int(v.Anim.ByteSize())
 	case v.Img != nil:
 		b := v.Img.Bounds()
 		return b.Dx() * b.Dy() * 4
@@ -109,14 +108,15 @@ func fit(v Image, want ggui.Size, alt string) *fitImage {
 	return &fitImage{media: v, size: v.Size, want: want, alt: alt}
 }
 
-// ImageOfAnim wraps a decoded GIF/WebP Animation as a page/chat Image.
-func ImageOfAnim(anim *imganim.Animation) Image {
-	if anim == nil || len(anim.Frames) == 0 {
+// ImageOfAnim wraps a streaming GIF/APNG/WebP Animation as a page/chat Image.
+func ImageOfAnim(anim *widget.Animation) Image {
+	if anim == nil || anim.FirstFrame() == nil {
 		return Image{}
 	}
+	s := anim.Size()
 	return Image{
 		Anim: anim,
-		Size: ggui.Sz(float64(anim.Natural.X), float64(anim.Natural.Y)),
+		Size: ggui.Sz(float64(s.X), float64(s.Y)),
 	}
 }
 
@@ -163,11 +163,11 @@ func RenderMediaKeyed(v Image, alt string, w, h float64, key any) ggui.Widget {
 	var base ggui.Widget
 	switch {
 	case v.Anim != nil:
-		aw := AnimatedImage(v.Anim).Alt(alt).Size(w, h)
+		aw := widget.AnimatedImage(v.Anim).Alt(alt).Size(w, h)
 		if key != nil {
 			aw = aw.Key(key)
 		}
-		base = aw.Widget()
+		base = aw
 	case v.SVG != nil:
 		sw := widget.SVG(v.SVG).Alt(alt).Size(w, h).Key(cmp.Or[any](key, v.SVG))
 		base = sw

@@ -7,11 +7,10 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/svgx"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/math/f64"
-
-	"github.com/ironpark/mako/internal/app/gui/imganim"
 )
 
 // Scale is how many pixels an SVG is drawn with for each of its own, to
@@ -188,5 +187,5 @@ const ImagePixels = 1 << 25
 // DecodeImage decodes the first frame of a picture, refusing one whose header
 // says it is larger than max pixels before its pixels are allocated.
 func DecodeImage(data []byte, max int) (image.Image, error) {
-	return imganim.DecodeFirstFrame(data, max)
+	return widget.DecodeFirstFrame(data, max)
 }

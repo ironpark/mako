@@ -9,6 +9,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
+	github.com/ggstaxx/ggcode v0.1.1
 	github.com/ggstaxx/ggpdf v0.0.0-20261228142356-5f3f9b8b45b2
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
@@ -20,9 +21,9 @@ require (
 	github.com/ironpark/acp-go v0.10.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.20.0
+	github.com/ironpark/ggfx v0.22.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.42.0
+	github.com/ironpark/ggui v0.44.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/homun v0.16.1

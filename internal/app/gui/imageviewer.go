@@ -32,8 +32,8 @@ func (m *model) showChatImageIn(owner, node, path string, thumb mdview.Image) {
 	switch {
 	case thumb.SVG != nil:
 		return // live vector AST is already resolution-independent
-	case thumb.Anim != nil && len(thumb.Anim.Frames) > 0:
-		b := thumb.Anim.Frames[0].Bounds()
+	case thumb.Anim != nil && thumb.Anim.FirstFrame() != nil:
+		b := thumb.Anim.FirstFrame().Bounds()
 		if float64(b.Dx()) >= thumb.Size.W && float64(b.Dy()) >= thumb.Size.H {
 			return
 		}
@@ -369,7 +369,8 @@ func (v *imageCanvas) mediaSize(media mdview.Image) ggui.Size {
 		return media.Size
 	}
 	if media.Anim != nil {
-		return ggui.Sz(float64(media.Anim.Natural.X), float64(media.Anim.Natural.Y))
+		s := media.Anim.Size()
+		return ggui.Sz(float64(s.X), float64(s.Y))
 	}
 	if media.Img != nil {
 		b := media.Img.Bounds()

@@ -196,7 +196,7 @@ func TestAnimatedMediaInChatAndImageViewer(t *testing.T) {
 					t.Fatalf("expected live SVG in viewer for %s", tc.name)
 				}
 			} else {
-				if media.Anim == nil || len(media.Anim.Frames) != 2 {
+				if media.Anim == nil || media.Anim.Frames() != 2 {
 					t.Fatalf("expected 2-frame Anim in viewer for %s, got %+v", tc.name, media)
 				}
 			}
@@ -245,7 +245,7 @@ func TestAnimatedFilesPreviewAndMarkdown(t *testing.T) {
 	p.Frame()
 
 	pv := signal.Peek(m.files.Preview)
-	if pv.Anim == nil || pv.Anim.Natural != image.Pt(48, 32) {
+	if pv.Anim == nil || pv.Anim.Size() != image.Pt(48, 32) {
 		t.Fatalf("preview did not load animated webp: %+v", pv)
 	}
 	p.Advance(70 * time.Millisecond)

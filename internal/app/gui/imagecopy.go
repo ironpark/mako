@@ -12,9 +12,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/annotate"
-	"github.com/ironpark/mako/internal/app/gui/imganim"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
@@ -74,7 +74,7 @@ func (m *model) copyImageFile(node, path string, marked *markedImage) {
 			r.png = data
 			return r, nil
 		}
-		img, err := imganim.DecodeFirstFrame(data, svgdraw.ImagePixels)
+		img, err := widget.DecodeFirstFrame(data, svgdraw.ImagePixels)
 		if err != nil {
 			return r, err
 		}
@@ -126,8 +126,8 @@ func (m *model) putCopied(clip platform.Clipboard, data []byte, err error) {
 // mediaPixels are media's pixels, an SVG's text painted in, or nil for
 // media with none. It reads them off the GPU and so runs on the UI goroutine.
 func mediaPixels(media mdview.Image) image.Image {
-	if media.Anim != nil && len(media.Anim.Frames) > 0 {
-		return media.Anim.Frames[0]
+	if first := media.Anim.FirstFrame(); first != nil {
+		return first
 	}
 	if media.Img == nil {
 		return nil
