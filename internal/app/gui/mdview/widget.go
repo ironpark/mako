@@ -3,13 +3,13 @@ package mdview
 import (
 	"strings"
 
+	"github.com/ggstaxx/ggtex/texview"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
 // Widget builds a ggui/ui.MarkdownWidget configured with Mako's opt-in
@@ -88,17 +88,17 @@ func Widget(h Host, src string) *ui.MarkdownWidget {
 			}
 			r := &mdRenderer{host: h}
 			if display {
-				return r.math(tex, true, func() ggui.Widget {
+				return r.displayed(f, tex, func() ggui.Widget {
 					return widget.RichText(widget.Span("$$" + tex + "$$")).Size(mdBodySize).Selectable()
 				})
 			}
-			return ggui.View(f, func(v Formula) ggui.Widget {
-				if v.List != nil {
-					return surface.Widget(texmath.View(v.List, mdBodySize*mathScale, skin.Fg).Named(tex))
+			return ggui.View(f, func(v texview.Result) ggui.Widget {
+				if v.Formula != nil {
+					return formulaView(v.Formula, mdBodySize, skin.Fg, tex)
 				}
 				src := widget.RichText(widget.Span("$" + tex + "$")).Size(mdBodySize)
-				if v.Err != "" {
-					return ui.Tooltip(src, v.Err)
+				if v.Err != nil {
+					return ui.Tooltip(src, v.Err.Error())
 				}
 				return src
 			})

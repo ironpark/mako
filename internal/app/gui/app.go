@@ -28,7 +28,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/app/gui/texmath"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -108,8 +107,9 @@ func Run(cfg *config.Config, addr string) error {
 	ossignal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer ossignal.Stop(sigs)
 	// The typesetter of mathematics takes a while to be ready: before the
-	// first formula is, rather than when it is shown.
-	go texmath.Warm()
+	// first formula is, rather than when it is shown. A failure is the
+	// first formula's to report.
+	go typesetter().Warm()
 	go func() {
 		select {
 		case <-sigs:

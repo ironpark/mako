@@ -11,6 +11,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/ggstaxx/ggcode v0.1.1
 	github.com/ggstaxx/ggpdf v0.0.0-20261228142356-5f3f9b8b45b2
+	github.com/ggstaxx/ggtex v0.0.0-20261229181551-753eb6f20ff6
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
@@ -83,6 +84,7 @@ require (
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/skeema/knownhosts v1.3.3 // indirect
+	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/zeebo/xxh3 v1.2.0 // indirect

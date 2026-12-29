@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"math"
 
+	"github.com/ggstaxx/ggtex"
+	"github.com/ggstaxx/ggtex/texview"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
@@ -13,19 +15,16 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
 // mathScale is a formula's em, of the text's around it: Computer Modern
 // runs smaller than the interface's font at the same size.
 const mathScale = 1.12
 
-// Formula is a formula as the host has it: laid out, or Err, why it is
-// not; neither while it is Loading.
-type Formula struct {
-	Loading bool
-	List    *texmath.List
-	Err     string
+// formulaView is the formula f drawn in a line of text of size, in ink,
+// read out as its TeX.
+func formulaView(f *ggtex.Formula, size float64, ink color.Color, tex string) ggui.Widget {
+	return texview.View(f, texview.Options{Size: size * mathScale, Ink: ink, Label: tex})
 }
 
 // mathSpan is the formula n in a line of text of style: a widget the line
@@ -36,11 +35,10 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 	size := cmp.Or(style.size, mdBodySize)
 	code := style
 	code.code = true
-	mh, ok := r.host.(MathHost)
-	if !ok {
+	f := r.formula(n.tex, n.display)
+	if f == nil {
 		return code.span(n.source)
 	}
-	f := mh.Math(n.tex, n.display)
 	ink := color.Color(skin.Fg)
 	switch {
 	case style.link != "":
@@ -48,13 +46,13 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 	case style.text.Color != nil:
 		ink = style.text.Color
 	}
-	return widget.WidgetSpan(ggui.View(f, func(v Formula) ggui.Widget {
-		if v.List != nil {
-			return surface.Widget(texmath.View(v.List, size*mathScale, ink).Named(n.tex))
+	return widget.WidgetSpan(ggui.View(f, func(v texview.Result) ggui.Widget {
+		if v.Formula != nil {
+			return formulaView(v.Formula, size, ink, n.tex)
 		}
 		src := widget.RichText(code.span(n.source)).Size(size)
-		if v.Err != "" {
-			return ui.Tooltip(src, v.Err)
+		if v.Err != nil {
+			return ui.Tooltip(src, v.Err.Error())
 		}
 		return src
 	})).Alt(n.source)
@@ -67,25 +65,43 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 // host is no MathHost or the formula is not closed: one still being
 // written is no TeX yet, and would be refused at every word.
 func (r *mdRenderer) math(tex string, closed bool, block func() ggui.Widget) ggui.Widget {
-	mh, ok := r.host.(MathHost)
-	if !ok || !closed {
+	if !closed {
 		return block()
 	}
-	f := mh.Math(tex, true)
+	f := r.formula(tex, true)
+	if f == nil {
+		return block()
+	}
+	return r.displayed(f, tex, block)
+}
+
+// displayed is the formula f on lines of its own, as math has it: tex is
+// what it was laid out from, and block its source.
+func (r *mdRenderer) displayed(f *ggui.StateValue[texview.Result], tex string, block func() ggui.Widget) ggui.Widget {
 	written := "$$" + tex + "$$"
 	r.noteText(written, true)
-	return ggui.View(f, func(v Formula) ggui.Widget {
+	return ggui.View(f, func(v texview.Result) ggui.Widget {
 		switch {
-		case v.List != nil:
-			view := texmath.View(v.List, mdBodySize*mathScale, skin.Fg).Named(tex)
-			line := widget.RichText(widget.WidgetSpan(surface.Widget(view)).Alt(written)).NoWrap().Selectable()
+		case v.Formula != nil:
+			view := formulaView(v.Formula, mdBodySize, skin.Fg, tex)
+			line := widget.RichText(widget.WidgetSpan(view).Alt(written)).NoWrap().Selectable()
 			return surface.Widget(&centred{child: widget.Padding(line, 4, 0, 4, 0)})
-		case v.Err == "":
+		case v.Err == nil:
 			return block()
 		}
-		why := widget.Text(v.Err).Size(12).Color(skin.DiffRemoved).Selectable()
+		why := widget.Text(v.Err.Error()).Size(12).Color(skin.DiffRemoved).Selectable()
 		return widget.Column(block(), why).Gap(6).Stretch()
 	})
+}
+
+// formula is the formula tex lays out, as the host has it; nil where the
+// host typesets none.
+func (r *mdRenderer) formula(tex string, display bool) *ggui.StateValue[texview.Result] {
+	mh, ok := r.host.(MathHost)
+	if !ok {
+		return nil
+	}
+	return mh.Math(tex, display)
 }
 
 // fenceClosed reports whether the fenced code block n is whole, which the
