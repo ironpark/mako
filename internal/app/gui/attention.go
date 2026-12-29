@@ -317,7 +317,20 @@ func (m *model) announce(s *protocol.SessionInfo) {
 			body = T("Finished its turn")
 		}
 	}
-	m.notify(title, m.sessionPlace(s)+" · "+body, sessionTarget(s.GetId()))
+	m.notifySession(s, title, body)
+}
+
+// notifySession tells the desktop text about session s, after the name of its
+// project if it is in one.
+func (m *model) notifySession(s *protocol.SessionInfo, title, text string) {
+	body := strings.TrimSpace(text)
+	if name, ok := m.sessionProject(s); ok {
+		if body != "" {
+			name += " · " + body
+		}
+		body = name
+	}
+	m.notify(title, body, sessionTarget(s.GetId()))
 }
 
 // usesProgramStatus reports whether s is a non-agent (plain shell / general
@@ -414,7 +427,7 @@ func (m *model) noteProgram(old, s *protocol.SessionInfo) bool {
 	if signal.Peek(m.Prefs).Notify {
 		n := s.GetNotice()
 		title := cmp.Or(n.GetTitle(), sessionTitle(s, m.sessions.titleOf(s.GetId())))
-		m.notify(title, m.sessionPlace(s)+" · "+n.GetBody(), sessionTarget(s.GetId()))
+		m.notifySession(s, title, n.GetBody())
 	}
 	return true
 }
