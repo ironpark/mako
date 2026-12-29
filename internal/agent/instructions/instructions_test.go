@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	instspec "github.com/ironpark/mako/internal/agent/instructions/spec"
 )
 
 func TestValidFilenameAndPartial(t *testing.T) {
@@ -816,7 +818,7 @@ func TestReadBoundedFileNonRegular(t *testing.T) {
 	if err := os.Mkdir(subDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBoundedFile(subDir, MaxFileBytes); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-		t.Fatalf("readBoundedFile(dir) err = %v, want not a regular file", err)
+	if _, err := instspec.ReadBoundedFile(subDir, MaxFileBytes); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("ReadBoundedFile(dir) err = %v, want not a regular file", err)
 	}
 }

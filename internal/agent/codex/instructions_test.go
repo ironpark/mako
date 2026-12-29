@@ -22,6 +22,9 @@ func TestCodexInstructionDelivery(t *testing.T) {
 	if got := agent.InstructionDeliveryOf(a); got != agent.DeliverySystemAppend {
 		t.Fatalf("InstructionDeliveryOf(codex) = %v, want %v", got, agent.DeliverySystemAppend)
 	}
+	if got := agent.InstructionDeliveryDetailOf(a); got != "developer_instructions" {
+		t.Fatalf("InstructionDeliveryDetailOf(codex) = %q, want %q", got, "developer_instructions")
+	}
 }
 
 func TestCodexWithInstructionsEmptyNoOp(t *testing.T) {

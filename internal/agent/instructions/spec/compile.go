@@ -1,4 +1,4 @@
-package instructions
+package spec
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggrep/regexp"
-	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	mpspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
 
 // forbiddenPureIdents lists host, I/O, network, module, timer, and dynamic code
@@ -62,14 +62,18 @@ var compilerInternalNames = map[string]bool{
 
 var pureRangeWord = regexp.MustCompile(`^(-?\d+(?:\.\d+)?)?\.\.(=)?(-?\d+(?:\.\d+)?)?$`)
 
-type jsCheck struct {
+// JSCheck is an individual JS expression or declaration snippet validated by
+// QuickJS during full Parse.
+type JSCheck struct {
 	What string
 	Code string
 }
 
-type compiledProgram struct {
+// CompiledProgram holds a compiled synchronous pure-JS template IIFE and its
+// syntax check snippets.
+type CompiledProgram struct {
 	Program string
-	Checks  []jsCheck
+	Checks  []JSCheck
 }
 
 type scopeFrame struct {
@@ -80,7 +84,7 @@ type scopeFrame struct {
 type pureCompiler struct {
 	b         strings.Builder
 	scopes    []scopeFrame
-	checks    []jsCheck
+	checks    []JSCheck
 	isPartial bool
 }
 
@@ -101,10 +105,10 @@ const __tagged = new WeakSet();
 const __tagErr = (__e, w) => { if (w && __e instanceof Error && !__tagged.has(__e)) { __tagged.add(__e); if (!__e.message.startsWith(w + ": ")) __e.message = w + ": " + __e.message; } return __e; };
 `
 
-// isPlainNodes reports whether nodes consist solely of literal text, simple
+// IsPlainNodes reports whether nodes consist solely of literal text, simple
 // known context variable placeholders ({{var}}), and argument-free {@use name}
 // inclusions, which can execute in pure Go without QuickJS.
-func isPlainNodes(nodes []*spec.Node) bool {
+func IsPlainNodes(nodes []*mpspec.Node) bool {
 	for _, n := range nodes {
 		switch n.Kind {
 		case "text":
@@ -112,7 +116,7 @@ func isPlainNodes(nodes []*spec.Node) bool {
 			if !n.Name || !IsContextVar(n.Text) {
 				return false
 			}
-		case spec.TagUse:
+		case mpspec.TagUse:
 			if len(n.UseArgs) > 0 {
 				return false
 			}
@@ -123,10 +127,10 @@ func isPlainNodes(nodes []*spec.Node) bool {
 	return true
 }
 
-// compilePure statically validates purity and compiles nodes into a synchronous,
+// CompilePure statically validates purity and compiles nodes into a synchronous,
 // host-free JavaScript IIFE program. extraVars lists optional {@use} argument
 // keys bound in the top scope when rendering a partial.
-func compilePure(nodes []*spec.Node, isPartial bool, extraVars []string) (*compiledProgram, error) {
+func CompilePure(nodes []*mpspec.Node, isPartial bool, extraVars []string) (*CompiledProgram, error) {
 	c := &pureCompiler{
 		scopes: []scopeFrame{
 			{bindings: map[string]string{}, fnBoundary: true},
@@ -144,7 +148,7 @@ func compilePure(nodes []*spec.Node, isPartial bool, extraVars []string) (*compi
 		if IsContextVar(name) {
 			continue
 		}
-		if !spec.IsJSIdent(name) || spec.IsJSReserved(name) {
+		if !mpspec.IsJSIdent(name) || mpspec.IsJSReserved(name) {
 			return nil, fmt.Errorf("{@use} argument %q is not a valid identifier", name)
 		}
 		if err := c.declareBinding(name, "{@use} argument"); err != nil {
@@ -159,7 +163,7 @@ func compilePure(nodes []*spec.Node, isPartial bool, extraVars []string) (*compi
 	c.line(`} catch (__e) {`)
 	c.line(`throw __tagErr(__e, __where);`)
 	c.line(`}`)
-	return &compiledProgram{
+	return &CompiledProgram{
 		Program: purePrelude + c.b.String() + "})()",
 		Checks:  c.checks,
 	}, nil
@@ -168,7 +172,7 @@ func compilePure(nodes []*spec.Node, isPartial bool, extraVars []string) (*compi
 func (c *pureCompiler) line(s string) { c.b.WriteString(s + "\n") }
 
 func (c *pureCompiler) check(what, code string) {
-	c.checks = append(c.checks, jsCheck{What: what, Code: code})
+	c.checks = append(c.checks, JSCheck{What: what, Code: code})
 }
 
 func (c *pureCompiler) pushScope(fnBoundary bool) {
@@ -203,13 +207,13 @@ func (c *pureCompiler) isBound(name string) bool {
 	return false
 }
 
-func (c *pureCompiler) compileNodes(nodes []*spec.Node, newScope bool) error {
+func (c *pureCompiler) compileNodes(nodes []*mpspec.Node, newScope bool) error {
 	if newScope {
 		c.pushScope(false)
 		defer c.popScope()
 	}
 	for _, n := range nodes {
-		if n.Kind == spec.TagSnippet {
+		if n.Kind == mpspec.TagSnippet {
 			if err := c.declareBinding(n.Expr, "{#snippet "+n.Expr+"("+n.As+")}"); err != nil {
 				return err
 			}
@@ -223,14 +227,14 @@ func (c *pureCompiler) compileNodes(nodes []*spec.Node, newScope bool) error {
 	return nil
 }
 
-func (c *pureCompiler) block(nodes []*spec.Node) error {
+func (c *pureCompiler) block(nodes []*mpspec.Node) error {
 	c.line("{")
 	err := c.compileNodes(nodes, true)
 	c.line("}")
 	return err
 }
 
-func (c *pureCompiler) compileNode(n *spec.Node) error {
+func (c *pureCompiler) compileNode(n *mpspec.Node) error {
 	switch n.Kind {
 	case "text":
 		c.line("__o += " + jsQuote(n.Text) + ";")
@@ -257,7 +261,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`__where = "";`)
 		return nil
 
-	case spec.TagConst:
+	case mpspec.TagConst:
 		what := "{@const " + n.Text + "}"
 		if err := checkPureExpr(what, n.Text); err != nil {
 			return err
@@ -267,7 +271,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 			lhs = lhs[:eq]
 		}
 		c.check(what, "{ const "+n.Text+"; }")
-		for _, id := range spec.ExtractBindingIdents(spec.LexJS(lhs)) {
+		for _, id := range mpspec.ExtractBindingIdents(mpspec.LexJS(lhs)) {
 			if err := c.declareBinding(id, what); err != nil {
 				return err
 			}
@@ -277,7 +281,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`__where = "";`)
 		return nil
 
-	case spec.TagRender:
+	case mpspec.TagRender:
 		what := "{@render " + n.Text + "}"
 		if err := checkPureExpr(what, n.Text); err != nil {
 			return err
@@ -292,7 +296,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`__where = "";`)
 		return nil
 
-	case spec.TagUse:
+	case mpspec.TagUse:
 		what := "{@use " + n.Expr + "}"
 		if !ValidName(n.Expr) {
 			return fmt.Errorf("%s: invalid instruction name %q", what, n.Expr)
@@ -303,7 +307,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 			if err := checkPureExpr(what, expr); err != nil {
 				return err
 			}
-			if spec.IsName(expr) && !isJSLiteralName(expr) {
+			if mpspec.IsName(expr) && !isJSLiteralName(expr) {
 				if err := c.checkSimpleName(expr, what); err != nil {
 					return err
 				}
@@ -325,7 +329,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`__where = "";`)
 		return nil
 
-	case spec.TagIf:
+	case mpspec.TagIf:
 		for i, br := range n.Branches {
 			switch {
 			case i == 0:
@@ -362,7 +366,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`__where = "";`)
 		return nil
 
-	case spec.TagEach:
+	case mpspec.TagEach:
 		what := "{#each " + n.Expr + " as " + n.As + "}"
 		if err := checkPureExpr(what, n.Expr); err != nil {
 			return err
@@ -385,7 +389,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.pushScope(false)
 		c.line("__where = " + jsQuote(what) + ";")
 		c.line("const " + n.As + " = __a[__i];")
-		for _, id := range spec.ExtractBindingIdents(spec.LexJS(n.As)) {
+		for _, id := range mpspec.ExtractBindingIdents(mpspec.LexJS(n.As)) {
 			if err := c.declareBinding(id, what); err != nil {
 				c.popScope()
 				return err
@@ -411,10 +415,10 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line("}")
 		return nil
 
-	case spec.TagMatch:
+	case mpspec.TagMatch:
 		return c.compileMatch(n)
 
-	case spec.TagSnippet:
+	case mpspec.TagSnippet:
 		what := "{#snippet " + n.Expr + "(" + n.As + ")}"
 		if err := checkPureExpr(what, n.As); err != nil {
 			return err
@@ -425,7 +429,7 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 		c.line(`let __o = "";`)
 		c.line(`try {`)
 		c.pushScope(true)
-		for _, id := range spec.ExtractBindingIdents(spec.LexJS(n.As)) {
+		for _, id := range mpspec.ExtractBindingIdents(mpspec.LexJS(n.As)) {
 			if err := c.declareBinding(id, what); err != nil {
 				c.popScope()
 				return err
@@ -448,12 +452,12 @@ func (c *pureCompiler) compileNode(n *spec.Node) error {
 	return fmt.Errorf("unsupported template node kind %q", n.Kind)
 }
 
-func (c *pureCompiler) compileMatch(n *spec.Node) error {
+func (c *pureCompiler) compileMatch(n *mpspec.Node) error {
 	what := "{#match " + n.Expr + "}"
 	if err := checkPureExpr(what, n.Expr); err != nil {
 		return err
 	}
-	if spec.IsName(n.Expr) && !isJSLiteralName(n.Expr) {
+	if mpspec.IsName(n.Expr) && !isJSLiteralName(n.Expr) {
 		if err := c.checkSimpleName(n.Expr, what); err != nil {
 			return err
 		}
@@ -513,27 +517,27 @@ func checkPureExpr(what, expr string) error {
 	if strings.TrimSpace(expr) == "" {
 		return nil
 	}
-	toks, err := spec.LexJSWithErrors(expr)
+	toks, err := mpspec.LexJSWithErrors(expr)
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	for i, tok := range toks {
 		switch tok.Kind {
-		case spec.JSTokIdent:
+		case mpspec.JSTokIdent:
 			if tok.Text == "await" || tok.Text == "import" {
 				return fmt.Errorf("%s: %q is not allowed in pure instruction templates", what, tok.Text)
 			}
 			// Reject direct property access to forbidden host globals such as globalThis.mako.
-			if i >= 2 && toks[i-1].Kind == spec.JSTokPunct && (toks[i-1].Text == "." || toks[i-1].Text == "?.") &&
-				toks[i-2].Kind == spec.JSTokIdent && toks[i-2].Text == "globalThis" {
+			if i >= 2 && toks[i-1].Kind == mpspec.JSTokPunct && (toks[i-1].Text == "." || toks[i-1].Text == "?.") &&
+				toks[i-2].Kind == mpspec.JSTokIdent && toks[i-2].Text == "globalThis" {
 				if forbiddenPureIdents[tok.Text] || tok.Text == "os" {
 					return fmt.Errorf("%s: globalThis.%s is forbidden in pure instruction templates", what, tok.Text)
 				}
 			}
-		case spec.JSTokLiteral:
+		case mpspec.JSTokLiteral:
 			// Reject obvious bracket access like globalThis["mako"] / globalThis['fetch'].
-			if i >= 2 && toks[i-1].Kind == spec.JSTokPunct && toks[i-1].Text == "[" &&
-				toks[i-2].Kind == spec.JSTokIdent && toks[i-2].Text == "globalThis" {
+			if i >= 2 && toks[i-1].Kind == mpspec.JSTokPunct && toks[i-1].Text == "[" &&
+				toks[i-2].Kind == mpspec.JSTokIdent && toks[i-2].Text == "globalThis" {
 				unq := unquoteSimpleJSString(tok.Text)
 				if forbiddenPureIdents[unq] || unq == "os" {
 					return fmt.Errorf("%s: globalThis[%q] is forbidden in pure instruction templates", what, unq)
@@ -541,7 +545,7 @@ func checkPureExpr(what, expr string) error {
 			}
 		}
 	}
-	for _, id := range spec.FreeJSIdentifiers(toks) {
+	for _, id := range mpspec.FreeJSIdentifiers(toks) {
 		if forbiddenPureIdents[id] {
 			return fmt.Errorf("%s: %q is forbidden in pure instruction templates", what, id)
 		}

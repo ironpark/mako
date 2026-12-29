@@ -179,50 +179,37 @@ func (d *Daemon) sessionDeliveredNativeInstructions(id string) bool {
 	return true
 }
 
-func instructionDeliveryDetail(agentName string, delivery agent.InstructionDelivery) string {
-	switch delivery {
-	case agent.DeliverySystemAppend:
-		switch agentName {
-		case "claude":
-			return "--append-system-prompt-file"
-		case "codex":
-			return "developer_instructions"
-		case "pi", "omp", "omo":
-			return "--append-system-prompt"
-		default:
-			return "system prompt"
-		}
-	case agent.DeliverySessionHook:
-		return "SessionStart hook"
-	default:
-		return "Mako tools (MCP)"
+func instructionDeliveryDetail(drv agent.Driver, delivery agent.InstructionDelivery) string {
+	if delivery == agent.DeliveryNone {
+		return agent.DefaultInstructionDeliveryDetail
 	}
+	return agent.InstructionDeliveryDetailOf(drv)
 }
 
 // effectiveInstructionDelivery determines how instructions will actually be
 // delivered for agentName under configured: ACP protocol agents and non-native
 // wrapper commands fall back to MCP rather than native system/hook delivery.
-func (d *Daemon) effectiveInstructionDelivery(agentName string, configured map[string]agentspec.Agent) (string, agent.InstructionDelivery) {
+func (d *Daemon) effectiveInstructionDelivery(agentName string, configured map[string]agentspec.Agent) (agent.Driver, agent.InstructionDelivery) {
 	if a, ok := agentspec.Lookup(agentName, configured); ok {
 		if a.IsACP() || len(a.Command) == 0 {
-			return agentName, agent.DeliveryNone
+			return nil, agent.DeliveryNone
 		}
 		progEntry, ok := agentreg.ByProgram(a.Command[0])
 		if !ok || progEntry.Driver == nil {
-			return agentName, agent.DeliveryNone
+			return nil, agent.DeliveryNone
 		}
 		deliv := agent.InstructionDeliveryOf(progEntry.Driver)
 		if deliv == agent.DeliverySessionHook {
 			if _, nativeOK := agentreg.Native(agentName, a.Command[0]); !nativeOK {
-				return agentName, agent.DeliveryNone
+				return nil, agent.DeliveryNone
 			}
 		}
-		return progEntry.Info.Name, deliv
+		return progEntry.Driver, deliv
 	}
 	if drvEntry, ok := agentreg.Lookup(agentName); ok && drvEntry.Driver != nil {
-		return drvEntry.Info.Name, agent.InstructionDeliveryOf(drvEntry.Driver)
+		return drvEntry.Driver, agent.InstructionDeliveryOf(drvEntry.Driver)
 	}
-	return agentName, agent.DeliveryNone
+	return nil, agent.DeliveryNone
 }
 
 func (d *Daemon) instructionDeliveries() []*protocol.InstructionAgentDelivery {
@@ -233,22 +220,22 @@ func (d *Daemon) instructionDeliveries() []*protocol.InstructionAgentDelivery {
 	for _, drv := range all {
 		name := drv.Info().Name
 		seen[name] = true
-		driverName, deliv := d.effectiveInstructionDelivery(name, configured)
+		effDrv, deliv := d.effectiveInstructionDelivery(name, configured)
 		out = append(out, &protocol.InstructionAgentDelivery{
 			Agent:    name,
 			Delivery: deliv.String(),
-			Detail:   instructionDeliveryDetail(driverName, deliv),
+			Detail:   instructionDeliveryDetail(effDrv, deliv),
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(configured)) {
 		if seen[name] || name == "" || name == agentspec.ShellName {
 			continue
 		}
-		driverName, deliv := d.effectiveInstructionDelivery(name, configured)
+		effDrv, deliv := d.effectiveInstructionDelivery(name, configured)
 		out = append(out, &protocol.InstructionAgentDelivery{
 			Agent:    name,
 			Delivery: deliv.String(),
-			Detail:   instructionDeliveryDetail(driverName, deliv),
+			Detail:   instructionDeliveryDetail(effDrv, deliv),
 		})
 	}
 	return out
@@ -357,13 +344,16 @@ func (d *Daemon) coreAgentInstructions(req SessionInstructionRequest) string {
 		progressTool = "`mako.agents.progress`"
 		listTool, readTool = "`mako.agents.list`", "`mako.agents.read`"
 	}
+	waitTools := agent.WaitGuidanceTools{
+		Watch:       watchTool,
+		ReadMessage: readMsgTool,
+		ReadHistory: readMsgHist,
+	}
 	var waitGuidance string
-	switch req.Agent {
-	case "agy":
-		waitGuidance = fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications reach you automatically: with your next model call while you work, or as a new prompt once your turn has ended. NEVER poll %s in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use %s (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or %s to inspect your own delivered/uncertain message history read-only.", watchTool, readMsgTool, watchTool, readMsgHist)
-	case "claude":
-		waitGuidance = fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll %s in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use %s (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn.", watchTool, readMsgTool, watchTool)
-	default:
+	if entry, ok := agentreg.Lookup(req.Agent); ok {
+		waitGuidance = agent.WaitGuidanceOf(entry.Driver, waitTools)
+	}
+	if waitGuidance == "" {
 		waitGuidance = fmt.Sprintf("NEVER poll %s in a loop. Incoming messages, child status notes, and %s notifications are delivered automatically once your turn ends. Use %s (non-blocking) to register a one-shot push notification when another agent finishes a turn or prints specific terminal text, or run `mako-msg wait --all-children` as a background shell command for event-driven waiting.", readMsgTool, watchTool, watchTool)
 	}
 	pluginHint := ""
@@ -1203,7 +1193,7 @@ func (d *Daemon) deleteInstructionLocal(req *protocol.DeleteInstruction) (*proto
 func (d *Daemon) previewInstructionsLocal(ctx context.Context, req *protocol.PreviewInstructions) (*protocol.InstructionPreview, error) {
 	agentName := strings.TrimSpace(req.GetAgent())
 	profile := strings.TrimSpace(req.GetProfile())
-	driverName, delivery := d.effectiveInstructionDelivery(agentName, d.agents())
+	effDrv, delivery := d.effectiveInstructionDelivery(agentName, d.agents())
 
 	mcpEnabled := d.effectiveAgentMCPEnabled(agentName, profile)
 	if req.McpEnabled != nil {
@@ -1244,7 +1234,7 @@ func (d *Daemon) previewInstructionsLocal(ctx context.Context, req *protocol.Pre
 	return &protocol.InstructionPreview{
 		Text:            composed.Text,
 		Delivery:        delivery.String(),
-		DeliveryDetail:  instructionDeliveryDetail(driverName, delivery),
+		DeliveryDetail:  instructionDeliveryDetail(effDrv, delivery),
 		EstimatedTokens: int32(composed.EstimatedTokens),
 		Truncated:       composed.Truncated,
 		Sections:        composed.Sections,

@@ -22,6 +22,9 @@ func TestPiAndOMPInstructionDelivery(t *testing.T) {
 		if got := agent.InstructionDeliveryOf(tc.drv); got != agent.DeliverySystemAppend {
 			t.Errorf("%s InstructionDeliveryOf = %v, want %v", tc.name, got, agent.DeliverySystemAppend)
 		}
+		if got := agent.InstructionDeliveryDetailOf(tc.drv); got != "--append-system-prompt" {
+			t.Errorf("%s InstructionDeliveryDetailOf = %q, want %q", tc.name, got, "--append-system-prompt")
+		}
 	}
 }
 

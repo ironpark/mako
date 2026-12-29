@@ -69,6 +69,7 @@ var (
 	_ agent.TUIActions             = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
 	_ agent.InstructionDeliverer   = (*Agent)(nil)
+	_ agent.WaitGuidanceProvider   = (*Agent)(nil)
 )
 
 // New is the agy driver. agy picks a new conversation's ID itself.
@@ -84,7 +85,7 @@ func New() *Agent {
 
 func (*Agent) Info() agent.Info {
 	return agent.Info{
-		Name: "agy", Programs: []string{"agy"}, Command: []string{"agy"},
+		Name: "agy", DisplayName: "AGY", Programs: []string{"agy"}, Command: []string{"agy"},
 		Icon: "agent-agy", Color: color.NRGBA{0x3e, 0x8b, 0xff, 0xff},
 	}
 }

@@ -16,6 +16,13 @@ func TestAgyInstructionDeliveryAndWithInstructions(t *testing.T) {
 	if got := agent.InstructionDeliveryOf(a); got != agent.DeliverySessionHook {
 		t.Fatalf("InstructionDeliveryOf(agy) = %v, want %v", got, agent.DeliverySessionHook)
 	}
+	if got := agent.InstructionDeliveryDetailOf(a); got != "SessionStart hook" {
+		t.Fatalf("InstructionDeliveryDetailOf(agy) = %q, want %q", got, "SessionStart hook")
+	}
+	wg := agent.WaitGuidanceOf(a, agent.WaitGuidanceTools{Watch: "watch_agent", ReadMessage: "read_messages", ReadHistory: "read_messages(include_history=true)"})
+	if !strings.Contains(wg, "with your next model call") || !strings.Contains(wg, "read_messages(include_history=true)") {
+		t.Fatalf("WaitGuidanceOf(agy) = %q", wg)
+	}
 
 	l := agent.Launch{Command: []string{"agy", "--model", "gemini"}}
 	if a.WithInstructions(&l, "", "") {

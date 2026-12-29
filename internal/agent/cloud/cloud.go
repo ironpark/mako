@@ -57,7 +57,7 @@ func New() *Agent {
 func (a *Agent) Info() agent.Info {
 	of := a.claude.Info()
 	return agent.Info{
-		Name: Name, Programs: []string{agentcli.CloudProgram}, Command: []string{agentcli.CloudProgram},
+		Name: Name, DisplayName: "Claude Cloud", Programs: []string{agentcli.CloudProgram}, Command: []string{agentcli.CloudProgram},
 		Icon: of.Icon, Color: of.Color,
 	}
 }

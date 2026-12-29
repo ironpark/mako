@@ -69,6 +69,7 @@ var (
 	_ agent.TUIActions             = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
 	_ agent.InstructionDeliverer   = (*Agent)(nil)
+	_ agent.WaitGuidanceProvider   = (*Agent)(nil)
 )
 
 var claudeValueFlags = strings.Fields("--model --effort --settings --setting-sources --system-prompt --system-prompt-file --append-system-prompt --append-system-prompt-file --permission-mode --permission-prompts --permission-prompt-tool --plugin-dir --plugin-url --agent --agents --name -n --debug-file --input-format --output-format --json-schema --max-budget-usd --max-turns --fallback-model --system-prompt-snapshot --remote-control-session-name-prefix")
@@ -84,7 +85,7 @@ func New() *Agent {
 
 func (*Agent) Info() agent.Info {
 	return agent.Info{
-		Name: "claude", Programs: []string{"claude"}, Command: []string{"claude"},
+		Name: "claude", DisplayName: "Claude Code", Programs: []string{"claude"}, Command: []string{"claude"},
 		// The local install it made before its native installer, whose
 		// ~/.local/bin every agent's search takes in.
 		Dirs: []string{filepath.Join(".claude", "local")},

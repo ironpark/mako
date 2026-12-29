@@ -19,6 +19,13 @@ func TestClaudeInstructionDelivery(t *testing.T) {
 	if got := agent.InstructionDeliveryOf(a); got != agent.DeliverySystemAppend {
 		t.Fatalf("InstructionDeliveryOf(claude) = %v, want %v", got, agent.DeliverySystemAppend)
 	}
+	if got := agent.InstructionDeliveryDetailOf(a); got != "--append-system-prompt-file" {
+		t.Fatalf("InstructionDeliveryDetailOf(claude) = %q, want %q", got, "--append-system-prompt-file")
+	}
+	wg := agent.WaitGuidanceOf(a, agent.WaitGuidanceTools{Watch: "watch_agent", ReadMessage: "read_messages", ReadHistory: "read_messages(include_history=true)"})
+	if !strings.Contains(wg, "Claude Code session by the Mako mod") || !strings.Contains(wg, "watch_agent") {
+		t.Fatalf("WaitGuidanceOf(claude) = %q", wg)
+	}
 }
 
 func TestClaudeWithInstructionsBasicAndEmptyNoOp(t *testing.T) {

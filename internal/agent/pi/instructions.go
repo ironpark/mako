@@ -31,6 +31,11 @@ func (*Agent) InstructionDelivery() agent.InstructionDelivery {
 	return agent.DeliverySystemAppend
 }
 
+// InstructionDeliveryDetail describes pi/omo/omp's native instruction flag.
+func (*Agent) InstructionDeliveryDetail() string {
+	return appendSystemPromptFlag
+}
+
 type promptSpan struct {
 	start, end int
 	raw        string

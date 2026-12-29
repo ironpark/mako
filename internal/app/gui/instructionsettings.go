@@ -17,8 +17,10 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/instructions"
+	instructions "github.com/ironpark/mako/internal/agent/instructions/spec"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -65,15 +67,17 @@ func equalInstructionDeliveries(a, b []*protocol.InstructionAgentDelivery) bool 
 }
 
 func defaultInstructionDeliveries() []*protocol.InstructionAgentDelivery {
-	return []*protocol.InstructionAgentDelivery{
-		{Agent: "claude", Delivery: "system", Detail: "--append-system-prompt-file"},
-		{Agent: "codex", Delivery: "system", Detail: "developer_instructions"},
-		{Agent: "agy", Delivery: "hook", Detail: "SessionStart hook"},
-		{Agent: "pi", Delivery: "system", Detail: "--append-system-prompt"},
-		{Agent: "omp", Delivery: "system", Detail: "--append-system-prompt"},
-		{Agent: "omo", Delivery: "system", Detail: "--append-system-prompt"},
-		{Agent: "opencode", Delivery: "mcp", Detail: "Mako tools (MCP)"},
+	all := registry.All()
+	out := make([]*protocol.InstructionAgentDelivery, 0, len(all))
+	for _, drv := range all {
+		deliv := agent.InstructionDeliveryOf(drv)
+		out = append(out, &protocol.InstructionAgentDelivery{
+			Agent:    drv.Info().Name,
+			Delivery: deliv.String(),
+			Detail:   agent.InstructionDeliveryDetailOf(drv),
+		})
 	}
+	return out
 }
 
 func agentDeliveryInfo(deliveries []*protocol.InstructionAgentDelivery, agentName string) (delivery, detail string) {
@@ -85,7 +89,7 @@ func agentDeliveryInfo(deliveries []*protocol.InstructionAgentDelivery, agentNam
 			return d.GetDelivery(), d.GetDetail()
 		}
 	}
-	return "mcp", "Mako tools (MCP)"
+	return agent.DeliveryNone.String(), agent.DefaultInstructionDeliveryDetail
 }
 
 func formatInstructionDelivery(delivery, detail string) string {
@@ -96,7 +100,7 @@ func formatInstructionDelivery(delivery, detail string) string {
 		}
 		return T("Native")
 	default:
-		if detail != "" && detail != "Mako tools (MCP)" {
+		if detail != "" && detail != agent.DefaultInstructionDeliveryDetail {
 			return Tf("Via %s", detail)
 		}
 		return T("Via Mako tools (MCP)")
@@ -104,29 +108,15 @@ func formatInstructionDelivery(delivery, detail string) string {
 }
 
 func deliveryAgentDisplayName(agentName string) string {
-	switch agentName {
-	case "claude":
-		return "Claude Code"
-	case "codex":
-		return "Codex"
-	case "agy":
-		return "AGY"
-	case "pi":
-		return "Pi"
-	case "omp":
-		return "OMP"
-	case "omo":
-		return "OMO"
-	case "opencode":
-		return "OpenCode"
-	default:
-		return agentName
+	if e, ok := registry.Lookup(agentName); ok && e.Info.DisplayName != "" {
+		return e.Info.DisplayName
 	}
+	return agentName
 }
 
 func localInstructionsSnapshot() ([]*protocol.InstructionInfo, []*protocol.InstructionAgentDelivery, string) {
 	dir, _ := config.InstructionsDir()
-	files, broken := instructions.LoadAll(dir)
+	files, broken := instructions.LoadAllStatic(dir)
 	items := make([]*protocol.InstructionInfo, 0, len(files)+len(broken))
 	for _, inst := range files {
 		info := &protocol.InstructionInfo{
@@ -646,7 +636,10 @@ func defaultPreviewTarget(m *model) string {
 			return agents[0]
 		}
 	}
-	return "claude"
+	if all := registry.All(); len(all) > 0 {
+		return all[0].Info().Name
+	}
+	return ""
 }
 
 func (ps *instructionPreviewState) openFor(m *model, target, draftFile, draftBody string) {
@@ -751,7 +744,9 @@ func instructionTargetOptions(m *model, current string) []string {
 		opts = slices.Clone(signal.Get(m.sessions.Agents))
 	}
 	if len(opts) == 0 {
-		opts = []string{"claude", "codex", "agy", "pi"}
+		for _, drv := range registry.All() {
+			opts = append(opts, drv.Info().Name)
+		}
 	}
 	if current != "" && !slices.Contains(opts, current) {
 		opts = append([]string{current}, opts...)

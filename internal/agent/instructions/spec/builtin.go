@@ -1,7 +1,6 @@
-package instructions
+package spec
 
 import (
-	"cmp"
 	"embed"
 	"slices"
 	"sync"
@@ -60,7 +59,7 @@ var parsedBuiltins = sync.OnceValue(func() []*Instruction {
 		inst.Path = ""
 		out = append(out, inst)
 	}
-	sortInstructions(out)
+	SortInstructions(out)
 	return out
 })
 
@@ -84,13 +83,4 @@ func Builtin(filename string) *Instruction {
 		}
 	}
 	return nil
-}
-
-func sortInstructions(list []*Instruction) {
-	slices.SortFunc(list, func(a, b *Instruction) int {
-		if c := cmp.Compare(a.Order, b.Order); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Filename, b.Filename)
-	})
 }

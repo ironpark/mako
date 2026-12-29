@@ -26,6 +26,11 @@ func (*Agent) InstructionDelivery() agent.InstructionDelivery {
 	return agent.DeliverySystemAppend
 }
 
+// InstructionDeliveryDetail describes Codex's native instruction config key.
+func (*Agent) InstructionDeliveryDetail() string {
+	return "developer_instructions"
+}
+
 // WithInstructions merges any existing user developer_instructions (from CLI
 // `-c`/`--config`, `-p`/`--profile` layered config, and `$CODEX_HOME/config.toml`)
 // with text, strips prior `developer_instructions` CLI overrides so the merged

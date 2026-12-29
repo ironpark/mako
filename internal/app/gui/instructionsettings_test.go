@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/instructions"
+	instructions "github.com/ironpark/mako/internal/agent/instructions/spec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -204,7 +204,7 @@ func TestInstructionSettingsUserTemplateCRUDChipsAndValidation(t *testing.T) {
 		t.Fatal("draft still reports edited after save")
 	}
 
-	files, broken := instructions.LoadDir(dir)
+	files, broken := instructions.LoadDirStatic(dir)
 	if len(files) != 1 || len(broken) != 0 {
 		t.Fatalf("LoadDir = %v, broken = %v", files, broken)
 	}

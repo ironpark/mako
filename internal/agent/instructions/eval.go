@@ -11,7 +11,8 @@ import (
 
 	"github.com/ironpark/qngg"
 
-	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	instspec "github.com/ironpark/mako/internal/agent/instructions/spec"
+	mpspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/sys/jsrt"
 )
 
@@ -24,7 +25,7 @@ func newPureRuntime(noAOT bool) (*qngg.Runtime, error) {
 	})
 }
 
-func checkPureJS(filename string, comp *compiledProgram) error {
+func checkPureJS(filename string, comp *instspec.CompiledProgram) error {
 	if comp == nil || (len(comp.Checks) == 0 && comp.Program == "") {
 		return nil
 	}
@@ -90,21 +91,21 @@ func Render(goCtx context.Context, inst *Instruction, ctx Context, library map[s
 }
 
 func (s *renderState) renderOne(inst *Instruction, extraArgs map[string]any) (string, error) {
-	nodes := inst.nodes
-	comp := inst.compiled
+	nodes := inst.Nodes()
+	comp := inst.Compiled()
 	if nodes == nil {
 		var err error
-		nodes, err = spec.ParseBodyWith(inst.Body, ValidName)
+		nodes, err = mpspec.ParseBodyWith(inst.Body, ValidName)
 		if err != nil {
 			return "", err
 		}
 		if nodes == nil {
-			nodes = []*spec.Node{}
+			nodes = []*mpspec.Node{}
 		}
 	}
 
 	// Fast pure-Go path: plain text, {#raw}, {{context_var}}, and arg-free {@use}.
-	if len(extraArgs) == 0 && isPlainNodes(nodes) {
+	if len(extraArgs) == 0 && instspec.IsPlainNodes(nodes) {
 		return s.renderPlain(nodes)
 	}
 
@@ -115,13 +116,13 @@ func (s *renderState) renderOne(inst *Instruction, extraArgs map[string]any) (st
 		}
 		slices.Sort(keys)
 		var err error
-		comp, err = compilePure(nodes, inst.Partial, keys)
+		comp, err = instspec.CompilePure(nodes, inst.Partial, keys)
 		if err != nil {
 			return "", err
 		}
 	} else if comp == nil {
 		var err error
-		comp, err = compilePure(nodes, inst.Partial, nil)
+		comp, err = instspec.CompilePure(nodes, inst.Partial, nil)
 		if err != nil {
 			return "", err
 		}
@@ -130,7 +131,7 @@ func (s *renderState) renderOne(inst *Instruction, extraArgs map[string]any) (st
 	return s.evalJS(inst.Filename, comp.Program, extraArgs)
 }
 
-func (s *renderState) renderPlain(nodes []*spec.Node) (string, error) {
+func (s *renderState) renderPlain(nodes []*mpspec.Node) (string, error) {
 	if err := s.goCtx.Err(); err != nil {
 		return "", err
 	}
@@ -140,8 +141,8 @@ func (s *renderState) renderPlain(nodes []*spec.Node) (string, error) {
 		case "text":
 			b.WriteString(n.Text)
 		case "hole":
-			b.WriteString(s.ctx.stringVar(n.Text))
-		case spec.TagUse:
+			b.WriteString(s.ctx.StringVar(n.Text))
+		case mpspec.TagUse:
 			sub, err := s.resolveUse(n.Expr, nil)
 			if err != nil {
 				return "", err
@@ -214,7 +215,7 @@ func (s *renderState) evalJS(filename, program string, extraArgs map[string]any)
 	}
 	defer closeQuietly(rt)
 
-	ctxVars := s.ctx.toJSMap()
+	ctxVars := s.ctx.ToJSMap()
 	for k, v := range extraArgs {
 		if !IsContextVar(k) {
 			ctxVars[k] = v
@@ -289,7 +290,7 @@ func ComposeWithContext(goCtx context.Context, files []*Instruction, ctx Context
 	for _, f := range byFile {
 		candidates = append(candidates, f)
 	}
-	sortInstructions(candidates)
+	instspec.SortInstructions(candidates)
 
 	var (
 		res     ComposeResult

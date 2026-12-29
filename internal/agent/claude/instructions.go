@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +24,16 @@ const (
 // instructions natively via --append-system-prompt-file.
 func (*Agent) InstructionDelivery() agent.InstructionDelivery {
 	return agent.DeliverySystemAppend
+}
+
+// InstructionDeliveryDetail describes Claude Code's native instruction flag.
+func (*Agent) InstructionDeliveryDetail() string {
+	return appendSystemPromptFileFlag
+}
+
+// WaitGuidance returns Claude Code's native push-delivery wait guidance.
+func (*Agent) WaitGuidance(tools agent.WaitGuidanceTools) string {
+	return fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll %s in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use %s (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn.", tools.Watch, tools.ReadMessage, tools.Watch)
 }
 
 type appendPromptSpan struct {

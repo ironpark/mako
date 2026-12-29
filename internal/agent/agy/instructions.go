@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -12,6 +13,16 @@ import (
 // through its SessionStart hook's injectSteps systemMessage reply.
 func (*Agent) InstructionDelivery() agent.InstructionDelivery {
 	return agent.DeliverySessionHook
+}
+
+// InstructionDeliveryDetail describes agy's native SessionStart hook delivery.
+func (*Agent) InstructionDeliveryDetail() string {
+	return "SessionStart hook"
+}
+
+// WaitGuidance returns agy's native wake-up wait guidance.
+func (*Agent) WaitGuidance(tools agent.WaitGuidanceTools) string {
+	return fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications reach you automatically: with your next model call while you work, or as a new prompt once your turn has ended. NEVER poll %s in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use %s (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or %s to inspect your own delivered/uncertain message history read-only.", tools.Watch, tools.ReadMessage, tools.Watch, tools.ReadHistory)
 }
 
 // WithInstructions reports whether non-empty composed instructions should be
