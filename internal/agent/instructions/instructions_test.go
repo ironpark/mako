@@ -583,3 +583,240 @@ func TestComposedSizeCapAndWithDraft(t *testing.T) {
 		t.Fatalf("unexpected WithDraft preview: %+v", preview)
 	}
 }
+
+func TestBOMFrontMatterAndInvalidUTF8(t *testing.T) {
+	// UTF-8 BOM before LF and CRLF frontmatter must not drop frontmatter directives.
+	bomLF := "\xef\xbb\xbf---\nname: BOM Test\nenabled: false\nagents: [claude]\nexclude_agents: [claude:review]\n---\nShould stay disabled\n"
+	inst, err := Parse("bom-lf.md", []byte(bomLF))
+	if err != nil {
+		t.Fatalf("Parse BOM LF: %v", err)
+	}
+	if inst.Enabled {
+		t.Fatalf("Enabled = true, want false (BOM must not drop frontmatter)")
+	}
+	if inst.Name != "BOM Test" {
+		t.Fatalf("Name = %q, want %q", inst.Name, "BOM Test")
+	}
+	if len(inst.Agents) != 1 || inst.Agents[0] != "claude" {
+		t.Fatalf("Agents = %v, want [claude]", inst.Agents)
+	}
+	if len(inst.ExcludeAgents) != 1 || inst.ExcludeAgents[0] != "claude:review" {
+		t.Fatalf("ExcludeAgents = %v, want [claude:review]", inst.ExcludeAgents)
+	}
+	if inst.Body != "Should stay disabled\n" {
+		t.Fatalf("Body = %q, want %q", inst.Body, "Should stay disabled\n")
+	}
+	if res := Compose([]*Instruction{inst}, Context{Agent: "claude"}); len(res.Sections) != 0 || res.Text != "" {
+		t.Fatalf("disabled BOM file should not compose, got %+v", res)
+	}
+
+	bomCRLF := "\xef\xbb\xbf---\r\nenabled: false\r\nagents: [codex]\r\n---\r\nCRLF body\r\n"
+	instCRLF, err := Parse("bom-crlf.md", []byte(bomCRLF))
+	if err != nil {
+		t.Fatalf("Parse BOM CRLF: %v", err)
+	}
+	if instCRLF.Enabled || len(instCRLF.Agents) != 1 || instCRLF.Agents[0] != "codex" || instCRLF.Body != "CRLF body\n" {
+		t.Fatalf("unexpected BOM CRLF parse: %+v", instCRLF)
+	}
+
+	// Plain body with leading BOM strips the BOM cleanly.
+	bomPlain, err := Parse("bom-plain.md", []byte("\xef\xbb\xbfHello {{agent}}"))
+	if err != nil {
+		t.Fatalf("Parse BOM plain: %v", err)
+	}
+	if bomPlain.Body != "Hello {{agent}}" {
+		t.Fatalf("Body = %q, want %q", bomPlain.Body, "Hello {{agent}}")
+	}
+
+	// Invalid UTF-8 bytes must be rejected by ParseStatic/Parse and fail-open in LoadDir.
+	invalidSamples := [][]byte{
+		{0xff, 0xfe, 'a'},
+		[]byte("---\nname: bad\n---\nhello \x80world"),
+		[]byte("bad \xc3\x28 sequence"),
+	}
+	for i, sample := range invalidSamples {
+		if _, err := ParseStatic("bad.md", sample); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+			t.Errorf("sample %d: ParseStatic err = %v, want UTF-8 error", i, err)
+		}
+		if _, err := Parse("bad.md", sample); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+			t.Errorf("sample %d: Parse err = %v, want UTF-8 error", i, err)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad-utf8.md"), []byte{0xff, 0xfe, 0x00}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good.md"), []byte("Healthy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, broken := LoadDir(dir)
+	if len(broken) != 1 || broken[0].Filename != "bad-utf8.md" || !strings.Contains(broken[0].Err.Error(), "UTF-8") {
+		t.Fatalf("expected bad-utf8.md in broken with UTF-8 error, got %+v", broken)
+	}
+	if len(files) != 1 || files[0].Filename != "good.md" {
+		t.Fatalf("expected good.md loaded despite invalid UTF-8 sibling, got %+v", files)
+	}
+}
+
+func TestUseFilteringDisabledAndExcluded(t *testing.T) {
+	disabled, err := Parse("_disabled.md", []byte("---\nenabled: false\n---\nDISABLED"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeOnly, err := Parse("_claude.md", []byte("---\nagents: [claude]\n---\nCLAUDE_ONLY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noReview, err := Parse("_no-review.md", []byte("---\nexclude_agents: [claude:review]\n---\nNO_REVIEW {{who}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledFile, err := Parse("off.md", []byte("---\nenabled: false\n---\nOFF_FILE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain fast-path {@use} must skip disabled and non-matching partials/files.
+	plainRoot, err := Parse("plain.md", []byte("Start\n{@use _disabled}\n{@use _claude}\n{@use off}\nEnd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plainRoot.IsPlain() {
+		t.Fatalf("expected plain.md to take pure-Go fast path")
+	}
+	allFiles := []*Instruction{plainRoot, disabled, claudeOnly, noReview, disabledFile}
+
+	resClaude := Compose(allFiles, Context{Agent: "claude"})
+	if len(resClaude.Errors) != 0 {
+		t.Fatalf("Compose claude errors: %v", resClaude.Errors)
+	}
+	if resClaude.Text != "Start\nCLAUDE_ONLY\nEnd" {
+		t.Fatalf("claude plain render = %q, want %q", resClaude.Text, "Start\nCLAUDE_ONLY\nEnd")
+	}
+
+	resCodex := Compose(allFiles, Context{Agent: "codex"})
+	if len(resCodex.Errors) != 0 {
+		t.Fatalf("Compose codex errors: %v", resCodex.Errors)
+	}
+	if resCodex.Text != "Start\nEnd" {
+		t.Fatalf("codex plain render = %q, want %q", resCodex.Text, "Start\nEnd")
+	}
+
+	// JS {@use} path (with args & control flow) must also skip disabled and excluded partials.
+	jsRoot, err := Parse("js.md", []byte("{#if true}A\n{@use _disabled}\n{@use _no-review who=agent}\nB{/if}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jsRoot.IsPlain() {
+		t.Fatalf("expected js.md to take QuickJS path")
+	}
+	jsFiles := []*Instruction{jsRoot, disabled, noReview}
+
+	resAllowed := Compose(jsFiles, Context{Agent: "claude", Profile: "default"})
+	if len(resAllowed.Errors) != 0 {
+		t.Fatalf("Compose js allowed errors: %v", resAllowed.Errors)
+	}
+	if resAllowed.Text != "A\nNO_REVIEW claude\nB" {
+		t.Fatalf("js allowed render = %q, want %q", resAllowed.Text, "A\nNO_REVIEW claude\nB")
+	}
+
+	resExcluded := Compose(jsFiles, Context{Agent: "claude", Profile: "review"})
+	if len(resExcluded.Errors) != 0 {
+		t.Fatalf("Compose js excluded errors: %v", resExcluded.Errors)
+	}
+	if resExcluded.Text != "A\nB" {
+		t.Fatalf("js excluded render = %q, want %q", resExcluded.Text, "A\nB")
+	}
+}
+
+func TestNestedUseSharedDeadline(t *testing.T) {
+	// Each call to _burn spins for 35ms (< 100ms DefaultEvalTimeout individually),
+	// so a single call succeeds, but 8 chained/repeated hops (280ms total) must
+	// hit the single shared DefaultEvalTimeout deadline instead of getting a fresh
+	// 100ms budget per hop.
+	burn, err := Parse("_burn.md", []byte(`{{(() => { const end = Date.now() + 35; while (Date.now() < end) {} return "ok"; })()}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Render(context.Background(), burn, Context{Agent: "claude"}, nil); err != nil || out != "ok" {
+		t.Fatalf("single _burn render failed: out=%q err=%v", out, err)
+	}
+
+	// Repeated {@use} inside JS loop sharing one deadline in Render.
+	loopRoot, err := Parse("loop.md", []byte(`{#each [1, 2, 3, 4, 5, 6, 7, 8] as _}{@use _burn}{/each}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = Render(context.Background(), loopRoot, Context{Agent: "claude"}, map[string]*Instruction{
+		burn.Filename: burn,
+	})
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "timed out") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected shared deadline timeout error, got err=%v (elapsed=%v)", err, elapsed)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("nested {@use} loop took %v, expected interruption near %v", elapsed, DefaultEvalTimeout)
+	}
+
+	// Nested hop chain (root -> _h1 -> _h2 -> _h3 -> _h4) in ComposeWithContext.
+	h4, err := Parse("_h4.md", []byte(`{{(() => { const end = Date.now() + 45; while (Date.now() < end) {} return "4"; })()}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h3, err := Parse("_h3.md", []byte(`{{(() => { const end = Date.now() + 45; while (Date.now() < end) {} return ""; })()}}{@use _h4}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := Parse("_h2.md", []byte(`{{(() => { const end = Date.now() + 45; while (Date.now() < end) {} return ""; })()}}{@use _h3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, err := Parse("_h1.md", []byte(`{{(() => { const end = Date.now() + 45; while (Date.now() < end) {} return ""; })()}}{@use _h2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainRoot, err := Parse("chain.md", []byte(`{@use _h1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okSibling, err := Parse("ok.md", []byte("---\norder: 10\n---\nOK"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res := ComposeWithContext(context.Background(), []*Instruction{chainRoot, h1, h2, h3, h4, okSibling}, Context{Agent: "claude"})
+	if len(res.Errors) != 1 || res.Errors[0].Filename != "chain.md" || !strings.Contains(res.Errors[0].Err.Error(), "timed out") {
+		t.Fatalf("expected chain.md timeout error, got %+v", res.Errors)
+	}
+	if res.Text != "OK" {
+		t.Fatalf("expected fail-open ok.md after chain timeout, got %q", res.Text)
+	}
+
+	// Already-canceled context is checked immediately at renderPlain and resolveUse entry.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	plainUse, err := Parse("plain-use.md", []byte("{@use _p}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := Parse("_p.md", []byte("hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Render(canceledCtx, plainUse, Context{Agent: "claude"}, map[string]*Instruction{part.Filename: part}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled plain render err = %v, want context.Canceled", err)
+	}
+}
+
+func TestReadBoundedFileNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	subDir := filepath.Join(dir, "subdir.md")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBoundedFile(subDir, MaxFileBytes); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("readBoundedFile(dir) err = %v, want not a regular file", err)
+	}
+}

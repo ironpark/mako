@@ -45,4 +45,53 @@ public interface SaveInstructionOrBuilder extends
    * @return The checkOnly.
    */
   boolean getCheckOnly();
+
+  /**
+   * <pre>
+   * fail if destination file already exists on disk (including broken files)
+   * </pre>
+   *
+   * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+   * @return The createOnly.
+   */
+  boolean getCreateOnly();
+
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @return The replaceFile.
+   */
+  java.lang.String getReplaceFile();
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @return The bytes for replaceFile.
+   */
+  com.google.protobuf.ByteString
+      getReplaceFileBytes();
+
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   * @return Whether the setEnabled field is set.
+   */
+  boolean hasSetEnabled();
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   * @return The setEnabled.
+   */
+  boolean getSetEnabled();
 }

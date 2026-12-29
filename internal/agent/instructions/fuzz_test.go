@@ -16,11 +16,20 @@ func FuzzParse(f *testing.F) {
 	f.Add("match.md", "{#match agent}{:\"claude\"}C{:else}O{/match}")
 	f.Add("each.md", "{@const xs = [1,2]}{#each xs as x, i}{{i}}:{{x}}{/each}")
 	f.Add("snippet.md", "{#snippet hi(n)}Hi {{n}}{/snippet}{@render hi(agent)}")
+	f.Add("bom.md", "\xef\xbb\xbf---\nenabled: false\nagents: [claude]\n---\nBody\n")
+	f.Add("bom-crlf.md", "\xef\xbb\xbf---\r\nenabled: false\r\n---\r\nBody\r\n")
+	f.Add("bad-utf8.md", string([]byte{0xff, 0xfe, 'a'}))
 
 	f.Fuzz(func(t *testing.T, filename, raw string) {
 		inst, err := ParseStatic(filename, []byte(raw))
 		if err != nil {
 			return
+		}
+		if !utf8.ValidString(raw) {
+			t.Fatalf("ParseStatic accepted invalid UTF-8 input")
+		}
+		if !utf8.ValidString(inst.Body) {
+			t.Fatalf("ParseStatic produced invalid UTF-8 body")
 		}
 		if !ValidFilename(inst.Filename) {
 			t.Fatalf("ParseStatic accepted invalid filename %q", inst.Filename)
@@ -44,10 +53,15 @@ func FuzzRender(f *testing.F) {
 	f.Add("{#match agent}{:\"claude\"}C{:\"codex\"}X{:else}Other{/match}", "codex", "fast", "repo", true)
 	f.Add("{#raw}$x^2 + y^2 = z^2${/raw} \\frac{a}{b}", "pi", "", "math", false)
 	f.Add("{@use _part}", "claude", "", "demo", true)
+	f.Add("{@use _disabled}", "claude", "", "demo", true)
 	f.Add("```js\nreturn 1;\n```", "claude", "", "demo", true)
 	f.Add("{{mako.ask('x')}}", "claude", "", "demo", true)
 
 	part, err := ParseStatic("_part.md", []byte("Partial: {{project}}"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	disabledPart, err := ParseStatic("_disabled.md", []byte("---\nenabled: false\n---\nSECRET_DISABLED"))
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -76,9 +90,12 @@ func FuzzRender(f *testing.F) {
 			Delivery:   "system",
 		}
 		if inst.IsPlain() {
-			res := Compose([]*Instruction{inst, part}, ctx)
+			res := Compose([]*Instruction{inst, part, disabledPart}, ctx)
 			if res.Bytes > MaxComposedBytes {
 				t.Fatalf("Compose exceeded MaxComposedBytes: %d", res.Bytes)
+			}
+			if !strings.Contains(body, "SECRET_DISABLED") && strings.Contains(res.Text, "SECRET_DISABLED") {
+				t.Fatalf("Compose leaked disabled partial via {@use}")
 			}
 			if utf8.ValidString(body) && utf8.ValidString(agentName) && utf8.ValidString(profile) && utf8.ValidString(project) && !utf8.ValidString(res.Text) {
 				t.Fatalf("Compose produced invalid UTF-8: %q", res.Text)
@@ -90,9 +107,17 @@ func FuzzRender(f *testing.F) {
 		if strings.Contains(body, "while") || strings.Contains(body, "for") || strings.Contains(body, "repeat") {
 			return
 		}
-		out, err := Render(context.Background(), inst, ctx, map[string]*Instruction{part.Filename: part})
-		if err == nil && len(out) > MaxComposedBytes {
-			t.Fatalf("Render exceeded MaxComposedBytes: %d", len(out))
+		out, err := Render(context.Background(), inst, ctx, map[string]*Instruction{
+			part.Filename:         part,
+			disabledPart.Filename: disabledPart,
+		})
+		if err == nil {
+			if len(out) > MaxComposedBytes {
+				t.Fatalf("Render exceeded MaxComposedBytes: %d", len(out))
+			}
+			if !strings.Contains(body, "SECRET_DISABLED") && strings.Contains(out, "SECRET_DISABLED") {
+				t.Fatalf("Render leaked disabled partial via {@use}")
+			}
 		}
 	})
 }

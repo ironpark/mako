@@ -1033,8 +1033,9 @@ func (d *Daemon) waitSessionCleanupByID(ctx context.Context, id string) (*sessio
 }
 
 // conversationFor binds a native agent's command to the conversation the
-// session should resume, returning the ID and log path to persist.
-func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession, launch *agentspec.Launch, previous *sessionstore.Record, existed bool, claimed map[string]bool) (string, string, error) {
+// session should resume, returning the ID, log path, and whether native hooks
+// were actually attached.
+func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession, launch *agentspec.Launch, previous *sessionstore.Record, existed bool, claimed map[string]bool) (string, string, bool, error) {
 	var conversationID, transcriptPath string
 	if previous != nil {
 		conversationID, transcriptPath = previous.Conv.ConversationID, previous.Conv.TranscriptPath
@@ -1049,18 +1050,18 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 	_, logs := driver.(agent.Logs)
 	ok = ok && launches && logs
 	if existed && conversationID != "" && !ok {
-		return "", "", fmt.Errorf("cannot resume %s through a custom wrapper; configure the native %s command", conversationID, req.GetAgent())
+		return "", "", false, fmt.Errorf("cannot resume %s through a custom wrapper; configure the native %s command", conversationID, req.GetAgent())
 	}
 	if !ok {
 		if _, isPreTool := agentreg.As[agent.PreToolHooks](req.GetAgent()); isPreTool {
 			if err := d.checkPreToolGateFailure(req.GetAgent(), req.GetProject(), "custom wrapper bypasses native hook installation"); err != nil {
-				return "", "", err
+				return "", "", false, err
 			}
 		}
 		if isSwitching(ctx) {
-			return "", "", nil
+			return "", "", false, nil
 		}
-		return conversationID, transcriptPath, nil
+		return conversationID, transcriptPath, false, nil
 	}
 	env := transcript.Env(os.Environ(), launch.Env)
 	if isSwitching(ctx) {
@@ -1075,7 +1076,7 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		var err error
 		conversationID, transcriptPath, err = transcript.Recover(ctx, prevInfo, env, claimed)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 	}
 	if existed && conversationID != "" && !isSwitching(ctx) {
@@ -1085,18 +1086,18 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 			var err error
 			transcriptPath, err = transcript.Locate(ctx, lookup, env)
 			if err != nil {
-				return "", "", err
+				return "", "", false, err
 			}
 		}
 		if transcriptPath != "" {
 			if err := transcript.Verify(lookup, transcriptPath); err != nil {
-				return "", "", fmt.Errorf("cannot resume saved conversation: %w", err)
+				return "", "", false, fmt.Errorf("cannot resume saved conversation: %w", err)
 			}
 			launch.Command = native.Resume(launch.Command, conversationID)
 		} else if command, ok := native.Pin(launch.Command, conversationID); ok {
 			launch.Command = command
 		} else {
-			return "", "", fmt.Errorf("saved conversation %s is unavailable; refusing to start a new conversation", conversationID)
+			return "", "", false, fmt.Errorf("saved conversation %s is unavailable; refusing to start a new conversation", conversationID)
 		}
 	} else if conversationID == "" && !native.Picks(launch.Command) {
 		id := conversationUUID()
@@ -1108,10 +1109,11 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		launch.Command = d.withOptionalFlag(ctx, launch.Command, launch.Env, flag)
 	}
 	launch.Shown = slices.Clone(launch.Command)
-	if err := d.attachHooksWithPreToolGate(ctx, req.GetAgent(), req.GetProject(), &launch.Launch, driver, true); err != nil {
-		return "", "", err
+	hooksAttached, err := d.attachHooksWithPreToolGate(ctx, req.GetAgent(), req.GetProject(), &launch.Launch, driver, true)
+	if err != nil {
+		return "", "", false, err
 	}
-	return conversationID, transcriptPath, nil
+	return conversationID, transcriptPath, hooksAttached, nil
 }
 
 func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
@@ -1383,6 +1385,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	d.removeLiveToken(id)
 	d.removeHookToken(id)
 	d.sessionInst.delete(id)
+	d.removeSessionInstructionsDir(id)
 	d.releaseMCPLease(id)
 	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)

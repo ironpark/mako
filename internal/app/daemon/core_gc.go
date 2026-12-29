@@ -76,6 +76,7 @@ func gcCoreArtifacts(runDir, currentBuildHash string, keepSessionIDs, keepRunKey
 
 	var errs []error
 	errs = append(errs, gcRunSessionFiles(cleanRun, keepSessionIDs))
+	errs = append(errs, gcRunInstructionsDir(cleanRun, keepSessionIDs))
 	errs = append(errs, gcSessionSSHAgentSockets(cleanRun, keepSessionIDs))
 	for _, subdir := range []string{hookTokenDir, liveTokenDir, agentTokenDir} {
 		errs = append(errs, gcTokenDir(cleanRun, subdir, keepSessionIDs))
@@ -109,6 +110,27 @@ func gcRunSessionFiles(runDir string, keepSessionIDs map[string]bool) error {
 			continue
 		}
 		if err := os.Remove(filepath.Join(runDir, name)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func gcRunInstructionsDir(runDir string, keepSessionIDs map[string]bool) error {
+	dir := filepath.Join(runDir, "instructions")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		if keepSessionIDs[e.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) {
 			errs = append(errs, err)
 		}
 	}

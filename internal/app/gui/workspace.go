@@ -1294,8 +1294,9 @@ func (m *model) removeProjectDir(dir string) {
 }
 
 // reloadSyncedConfig reloads config.json after the daemon applies peer-synced
-// agents, MCP servers, skills, or prompt templates, rebasing any unsaved local
-// edits in Settings onto the new base.
+// agents, MCP servers, skills, instructions, or prompt templates, rebasing any
+// unsaved local edits in Settings onto the new base.
 func (m *model) reloadSyncedConfig() {
 	m.rebaseFromDisk()
+	m.invalidateInstructions(false)
 }

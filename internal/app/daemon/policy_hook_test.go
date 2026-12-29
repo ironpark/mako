@@ -678,7 +678,7 @@ func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
 	launch := &agent.Launch{Command: []string{goodAgy}, Env: map[string]string{"HOME": home}}
 
 	// 1. Missing hookCommand (listener not active) MUST fail closed!
-	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil {
+	if _, err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil {
 		t.Fatal("expected fail-closed error when d.hookCommand is empty under active deny rules")
 	}
 
@@ -694,7 +694,7 @@ func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
 	d.hookBinary = oldBin
 	d.listenHooks(t.Context(), runDir)
-	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil || !strings.Contains(err.Error(), "PreTool") {
+	if _, err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil || !strings.Contains(err.Error(), "PreTool") {
 		t.Fatalf("old hook binary error = %v, want PreTool capability rejection", err)
 	}
 
@@ -702,8 +702,8 @@ func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
 	goodBin := writeHookProgram(t)
 	d.hookBinary = goodBin
 	d.listenHooks(t.Context(), runDir)
-	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err != nil {
-		t.Fatalf("compatible hook binary failed launch gate: %v", err)
+	if attached, err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err != nil || !attached {
+		t.Fatalf("compatible hook binary failed launch gate: attached=%v err=%v", attached, err)
 	}
 
 	// 4. One-shot RunAgentPrompt refuses when hooks cannot be attached under active deny rules!

@@ -372,6 +372,9 @@ type SaveInstruction struct {
 	File          string                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
 	CheckOnly     bool                   `protobuf:"varint,4,opt,name=check_only,json=checkOnly,proto3" json:"check_only,omitempty"`
+	CreateOnly    bool                   `protobuf:"varint,5,opt,name=create_only,json=createOnly,proto3" json:"create_only,omitempty"`       // fail if destination file already exists on disk (including broken files)
+	ReplaceFile   string                 `protobuf:"bytes,6,opt,name=replace_file,json=replaceFile,proto3" json:"replace_file,omitempty"`     // atomic rename: write file and remove replace_file
+	SetEnabled    *bool                  `protobuf:"varint,7,opt,name=set_enabled,json=setEnabled,proto3,oneof" json:"set_enabled,omitempty"` // daemon-side toggle when content is empty
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -430,6 +433,27 @@ func (x *SaveInstruction) GetContent() []byte {
 func (x *SaveInstruction) GetCheckOnly() bool {
 	if x != nil {
 		return x.CheckOnly
+	}
+	return false
+}
+
+func (x *SaveInstruction) GetCreateOnly() bool {
+	if x != nil {
+		return x.CreateOnly
+	}
+	return false
+}
+
+func (x *SaveInstruction) GetReplaceFile() string {
+	if x != nil {
+		return x.ReplaceFile
+	}
+	return ""
+}
+
+func (x *SaveInstruction) GetSetEnabled() bool {
+	if x != nil && x.SetEnabled != nil {
+		return *x.SetEnabled
 	}
 	return false
 }
@@ -601,6 +625,7 @@ type PreviewInstructions struct {
 	McpEnabled    *bool                  `protobuf:"varint,7,opt,name=mcp_enabled,json=mcpEnabled,proto3,oneof" json:"mcp_enabled,omitempty"`
 	DraftFile     string                 `protobuf:"bytes,8,opt,name=draft_file,json=draftFile,proto3" json:"draft_file,omitempty"` // optional filename overlaid in-memory with draft_body
 	DraftBody     []byte                 `protobuf:"bytes,9,opt,name=draft_body,json=draftBody,proto3" json:"draft_body,omitempty"`
+	ReplaceFile   string                 `protobuf:"bytes,10,opt,name=replace_file,json=replaceFile,proto3" json:"replace_file,omitempty"` // optional filename omitted before overlaying draft_file (rename preview)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -696,6 +721,13 @@ func (x *PreviewInstructions) GetDraftBody() []byte {
 		return x.DraftBody
 	}
 	return nil
+}
+
+func (x *PreviewInstructions) GetReplaceFile() string {
+	if x != nil {
+		return x.ReplaceFile
+	}
+	return ""
 }
 
 // InstructionPreviewSection describes one rendered layer or file included in an
@@ -962,13 +994,19 @@ const file_mako_v2_instructions_proto_rawDesc = "" +
 	"deliveries\x12\x1d\n" +
 	"\n" +
 	"read_error\x18\x03 \x01(\tR\treadError\x12\x10\n" +
-	"\x03dir\x18\x04 \x01(\tR\x03dir\"w\n" +
+	"\x03dir\x18\x04 \x01(\tR\x03dir\"\xf1\x01\n" +
 	"\x0fSaveInstruction\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\tR\x04file\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\fR\acontent\x12\x1d\n" +
 	"\n" +
-	"check_only\x18\x04 \x01(\bR\tcheckOnly\"@\n" +
+	"check_only\x18\x04 \x01(\bR\tcheckOnly\x12\x1f\n" +
+	"\vcreate_only\x18\x05 \x01(\bR\n" +
+	"createOnly\x12!\n" +
+	"\freplace_file\x18\x06 \x01(\tR\vreplaceFile\x12$\n" +
+	"\vset_enabled\x18\a \x01(\bH\x00R\n" +
+	"setEnabled\x88\x01\x01B\x0e\n" +
+	"\f_set_enabled\"@\n" +
 	"\x10InstructionSaved\x12,\n" +
 	"\x04item\x18\x01 \x01(\v2\x18.mako.v2.InstructionInfoR\x04item\"@\n" +
 	"\x11DeleteInstruction\x12\x17\n" +
@@ -976,7 +1014,7 @@ const file_mako_v2_instructions_proto_rawDesc = "" +
 	"\x04file\x18\x02 \x01(\tR\x04file\"S\n" +
 	"\x12InstructionDeleted\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\x12)\n" +
-	"\x10restored_builtin\x18\x02 \x01(\bR\x0frestoredBuiltin\"\x96\x02\n" +
+	"\x10restored_builtin\x18\x02 \x01(\bR\x0frestoredBuiltin\"\xb9\x02\n" +
 	"\x13PreviewInstructions\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
@@ -989,7 +1027,9 @@ const file_mako_v2_instructions_proto_rawDesc = "" +
 	"\n" +
 	"draft_file\x18\b \x01(\tR\tdraftFile\x12\x1d\n" +
 	"\n" +
-	"draft_body\x18\t \x01(\fR\tdraftBodyB\x0e\n" +
+	"draft_body\x18\t \x01(\fR\tdraftBody\x12!\n" +
+	"\freplace_file\x18\n" +
+	" \x01(\tR\vreplaceFileB\x0e\n" +
 	"\f_mcp_enabled\"\x94\x01\n" +
 	"\x19InstructionPreviewSection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1054,6 +1094,7 @@ func file_mako_v2_instructions_proto_init() {
 	if File_mako_v2_instructions_proto != nil {
 		return
 	}
+	file_mako_v2_instructions_proto_msgTypes[4].OneofWrappers = []any{}
 	file_mako_v2_instructions_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

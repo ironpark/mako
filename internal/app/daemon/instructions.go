@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -91,9 +93,90 @@ func (d *Daemon) instructionsDir() string {
 	return dir
 }
 
+const sessionNativeMarkerFile = ".native"
+
+func validSessionInstID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
+}
+
+func (d *Daemon) sessionInstructionsDir(id string) string {
+	if !validSessionInstID(id) {
+		return ""
+	}
+	runDir, err := d.runDir()
+	if err != nil || runDir == "" {
+		return ""
+	}
+	return filepath.Join(runDir, "instructions", id)
+}
+
+func (d *Daemon) writeSessionNativeMarker(id string, delivery agent.InstructionDelivery) {
+	instDir := d.sessionInstructionsDir(id)
+	if instDir == "" {
+		return
+	}
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		d.log.Warn("instructions: failed to create native marker directory", "session", id, "err", err)
+		return
+	}
+	if err := fsutil.WriteMode(filepath.Join(instDir, sessionNativeMarkerFile), []byte(delivery.String()+"\n"), 0o600); err != nil {
+		d.log.Warn("instructions: failed to persist native delivery marker", "session", id, "err", err)
+	}
+}
+
+func readSessionNativeMarker(instDir string) (agent.InstructionDelivery, bool) {
+	if raw, err := os.ReadFile(filepath.Join(instDir, sessionNativeMarkerFile)); err == nil {
+		switch strings.TrimSpace(string(raw)) {
+		case agent.DeliverySessionHook.String():
+			return agent.DeliverySessionHook, true
+		default:
+			return agent.DeliverySystemAppend, true
+		}
+	}
+	// Backward compatibility with sessions started before .native was written.
+	if fi, err := os.Stat(filepath.Join(instDir, "instructions.md")); err == nil && !fi.IsDir() {
+		return agent.DeliverySystemAppend, true
+	}
+	return agent.DeliveryNone, false
+}
+
+func (d *Daemon) restoreSessionInstructions(run, id string) {
+	if run == "" || !validSessionInstID(id) {
+		return
+	}
+	deliv, ok := readSessionNativeMarker(filepath.Join(run, "instructions", id))
+	if !ok {
+		return
+	}
+	d.sessionInst.set(id, sessionInstructionState{
+		delivery:        deliv,
+		deliveredNative: true,
+	})
+}
+
+func (d *Daemon) removeSessionInstructionsDir(id string) {
+	if instDir := d.sessionInstructionsDir(id); instDir != "" {
+		_ = os.RemoveAll(instDir)
+	}
+}
+
 func (d *Daemon) sessionDeliveredNativeInstructions(id string) bool {
-	st, ok := d.sessionInst.get(id)
-	return ok && st.deliveredNative
+	if st, ok := d.sessionInst.get(id); ok {
+		return st.deliveredNative
+	}
+	instDir := d.sessionInstructionsDir(id)
+	if instDir == "" {
+		return false
+	}
+	deliv, ok := readSessionNativeMarker(instDir)
+	if !ok {
+		return false
+	}
+	d.sessionInst.set(id, sessionInstructionState{
+		delivery:        deliv,
+		deliveredNative: true,
+	})
+	return true
 }
 
 func instructionDeliveryDetail(agentName string, delivery agent.InstructionDelivery) string {
@@ -116,16 +199,56 @@ func instructionDeliveryDetail(agentName string, delivery agent.InstructionDeliv
 	}
 }
 
+// effectiveInstructionDelivery determines how instructions will actually be
+// delivered for agentName under configured: ACP protocol agents and non-native
+// wrapper commands fall back to MCP rather than native system/hook delivery.
+func (d *Daemon) effectiveInstructionDelivery(agentName string, configured map[string]agentspec.Agent) (string, agent.InstructionDelivery) {
+	if a, ok := agentspec.Lookup(agentName, configured); ok {
+		if a.IsACP() || len(a.Command) == 0 {
+			return agentName, agent.DeliveryNone
+		}
+		progEntry, ok := agentreg.ByProgram(a.Command[0])
+		if !ok || progEntry.Driver == nil {
+			return agentName, agent.DeliveryNone
+		}
+		deliv := agent.InstructionDeliveryOf(progEntry.Driver)
+		if deliv == agent.DeliverySessionHook {
+			if _, nativeOK := agentreg.Native(agentName, a.Command[0]); !nativeOK {
+				return agentName, agent.DeliveryNone
+			}
+		}
+		return progEntry.Info.Name, deliv
+	}
+	if drvEntry, ok := agentreg.Lookup(agentName); ok && drvEntry.Driver != nil {
+		return drvEntry.Info.Name, agent.InstructionDeliveryOf(drvEntry.Driver)
+	}
+	return agentName, agent.DeliveryNone
+}
+
 func (d *Daemon) instructionDeliveries() []*protocol.InstructionAgentDelivery {
+	configured := d.agents()
 	all := agentreg.All()
+	seen := make(map[string]bool, len(all))
 	out := make([]*protocol.InstructionAgentDelivery, 0, len(all))
 	for _, drv := range all {
 		name := drv.Info().Name
-		deliv := agent.InstructionDeliveryOf(drv)
+		seen[name] = true
+		driverName, deliv := d.effectiveInstructionDelivery(name, configured)
 		out = append(out, &protocol.InstructionAgentDelivery{
 			Agent:    name,
 			Delivery: deliv.String(),
-			Detail:   instructionDeliveryDetail(name, deliv),
+			Detail:   instructionDeliveryDetail(driverName, deliv),
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(configured)) {
+		if seen[name] || name == "" || name == agentspec.ShellName {
+			continue
+		}
+		driverName, deliv := d.effectiveInstructionDelivery(name, configured)
+		out = append(out, &protocol.InstructionAgentDelivery{
+			Agent:    name,
+			Delivery: deliv.String(),
+			Detail:   instructionDeliveryDetail(driverName, deliv),
 		})
 	}
 	return out
@@ -134,22 +257,23 @@ func (d *Daemon) instructionDeliveries() []*protocol.InstructionAgentDelivery {
 // SessionInstructionRequest holds the inputs to ComposeSessionInstructions
 // across live session launches, MCP fallbacks, and PreviewInstructions RPCs.
 type SessionInstructionRequest struct {
-	SessionID  string
-	Agent      string
-	Profile    string
-	Project    string
-	Space      string
-	Mode       string // "main" (default) or "subagent"
-	ParentID   string
-	ParentNode string
-	AutoName   bool
-	MCPEnabled bool
-	MCPMode    string
-	Delivery   agent.InstructionDelivery
-	PluginIDs  []string
-	SpaceHint  string
-	DraftFile  string
-	DraftBody  []byte
+	SessionID   string
+	Agent       string
+	Profile     string
+	Project     string
+	Space       string
+	Mode        string // "main" (default) or "subagent"
+	ParentID    string
+	ParentNode  string
+	AutoName    bool
+	MCPEnabled  bool
+	MCPMode     string
+	Delivery    agent.InstructionDelivery
+	PluginIDs   []string
+	SpaceHint   string
+	DraftFile   string
+	DraftBody   []byte
+	ReplaceFile string
 }
 
 // ComposedSessionInstructions is the 3-layer assembled instruction output.
@@ -307,8 +431,19 @@ func (d *Daemon) ComposeSessionInstructions(ctx context.Context, req SessionInst
 	// Layer 2 (built-in Chat Capabilities) + Layer 3 (user instructions).
 	files, broken := instructions.LoadAll(d.instructionsDir())
 	draftFile := strings.TrimSpace(req.DraftFile)
+	replaceFile := strings.TrimSpace(req.ReplaceFile)
+	if replaceFile != "" {
+		filtered := make([]*instructions.Instruction, 0, len(files))
+		for _, f := range files {
+			if f != nil && f.Filename == replaceFile {
+				continue
+			}
+			filtered = append(filtered, f)
+		}
+		files = filtered
+	}
 	for _, b := range broken {
-		if draftFile != "" && b.Filename == draftFile {
+		if (draftFile != "" && b.Filename == draftFile) || (replaceFile != "" && b.Filename == replaceFile) {
 			continue
 		}
 		out.Errors = append(out.Errors, &protocol.InstructionFileError{
@@ -382,6 +517,25 @@ func (d *Daemon) ComposeSessionInstructions(ctx context.Context, req SessionInst
 	return out
 }
 
+func (d *Daemon) usablePluginIDsForSession(id string, info *protocol.SessionInfo, sandboxed bool) []string {
+	if d.plugins == nil || sandboxed || info == nil {
+		return nil
+	}
+	allow := d.sessionPluginAllowByID(id)
+	scopeCtx := d.sessionScopeContext(id, info)
+	seen := map[string]bool{}
+	var pluginIDs []string
+	for _, tl := range d.plugins.Tools() {
+		if !allow(tl.PluginID, tl.ID) || !toolUsableInScope(tl.Scope, scopeCtx) || seen[tl.PluginID] {
+			continue
+		}
+		seen[tl.PluginID] = true
+		pluginIDs = append(pluginIDs, tl.PluginID)
+	}
+	slices.Sort(pluginIDs)
+	return pluginIDs
+}
+
 func (d *Daemon) sessionInstructionRequestForPeer(peer *agentPeer) SessionInstructionRequest {
 	info := peer.session.Info()
 	parent, parentNode := d.leadOf(peer)
@@ -395,7 +549,10 @@ func (d *Daemon) sessionInstructionRequestForPeer(peer *agentPeer) SessionInstru
 		listTool = "`mako.agents.list`"
 	}
 	spaceName, spaceHint := d.spaceHintForSession(info, listTool)
-	drvEntry, _ := agentreg.Lookup(info.GetAgent())
+	_, delivery := d.effectiveInstructionDelivery(info.GetAgent(), d.agents())
+	if st, ok := d.sessionInst.get(peer.id); ok && st.deliveredNative {
+		delivery = st.delivery
+	}
 	return SessionInstructionRequest{
 		SessionID:  peer.id,
 		Agent:      info.GetAgent(),
@@ -408,7 +565,7 @@ func (d *Daemon) sessionInstructionRequestForPeer(peer *agentPeer) SessionInstru
 		AutoName:   d.sessionAutoNameEnabled(peer.id) && !d.sessionHasCustomUserName(peer.id),
 		MCPEnabled: d.sessionAgentMCPEnabled(info),
 		MCPMode:    mcpMode,
-		Delivery:   agent.InstructionDeliveryOf(drvEntry.Driver),
+		Delivery:   delivery,
 		PluginIDs:  d.usablePluginIDs(peer),
 		SpaceHint:  spaceHint,
 	}
@@ -434,21 +591,7 @@ func (d *Daemon) sessionInstructionRequestForLaunch(id string, req *protocol.Ope
 		ParentNodeId:    parentNode,
 	}
 	spaceName, spaceHint := d.spaceHintForSession(synthInfo, listTool)
-
-	var pluginIDs []string
-	if d.plugins != nil && !sandboxed {
-		allow := d.sessionPluginAllowByID(id)
-		scopeCtx := d.sessionScopeContext(id, synthInfo)
-		seen := map[string]bool{}
-		for _, tl := range d.plugins.Tools() {
-			if !allow(tl.PluginID, tl.ID) || !toolUsableInScope(tl.Scope, scopeCtx) || seen[tl.PluginID] {
-				continue
-			}
-			seen[tl.PluginID] = true
-			pluginIDs = append(pluginIDs, tl.PluginID)
-		}
-		slices.Sort(pluginIDs)
-	}
+	pluginIDs := d.usablePluginIDsForSession(id, synthInfo, sandboxed)
 
 	mode := "main"
 	if parent != "" {
@@ -474,8 +617,10 @@ func (d *Daemon) sessionInstructionRequestForLaunch(id string, req *protocol.Ope
 
 // attachSessionInstructions composes Layer 1 + Layer 2 + Layer 3 instructions
 // and attaches them to launch via the driver's native InstructionDeliverer
-// when supported. Returns a cleanup function for per-session files/state.
-func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *protocol.OpenSession, launch *agentspec.Launch, parent, parentNode string, sandboxed bool) func() {
+// when supported. hooksAttached reports whether native hooks were actually
+// installed on launch (required for DeliverySessionHook). Returns a cleanup
+// function for per-session files/state.
+func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *protocol.OpenSession, launch *agentspec.Launch, parent, parentNode string, sandboxed, hooksAttached bool) func() {
 	noop := func() {}
 	if len(launch.Command) == 0 {
 		return noop
@@ -504,12 +649,11 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 
 	switch delivery {
 	case agent.DeliverySystemAppend:
-		runDir, err := d.runDir()
-		if err != nil || runDir == "" {
-			d.log.Warn("instructions: no run directory for session instructions", "session", id, "err", err)
+		instDir := d.sessionInstructionsDir(id)
+		if instDir == "" {
+			d.log.Warn("instructions: no run directory for session instructions", "session", id)
 			return noop
 		}
-		instDir := filepath.Join(runDir, "instructions", id)
 		if err := os.MkdirAll(instDir, 0o700); err != nil {
 			d.log.Warn("instructions: failed to create session instructions directory", "session", id, "err", err)
 			return noop
@@ -520,6 +664,7 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 				delivery:        delivery,
 				deliveredNative: true,
 			})
+			d.writeSessionNativeMarker(id, delivery)
 			return func() {
 				d.sessionInst.delete(id)
 				_ = os.RemoveAll(instDir)
@@ -529,9 +674,10 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 		return noop
 
 	case agent.DeliverySessionHook:
-		// Hook-based delivery (e.g. agy SessionStart --inject) requires an
-		// active hook listener; without one, fall back to MCP instructions.
-		if d.hookCommand == "" || d.hookRun == "" {
+		// Hook-based delivery (e.g. agy SessionStart --inject) requires both an
+		// active hook listener and hooks actually attached to this launch;
+		// without them, fall back to MCP instructions.
+		if !hooksAttached || d.hookCommand == "" || d.hookRun == "" {
 			return noop
 		}
 		if deliverer.WithInstructions(&launch.Launch, composed.Text, "") {
@@ -540,8 +686,10 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 				delivery:        delivery,
 				deliveredNative: true,
 			})
+			d.writeSessionNativeMarker(id, delivery)
 			return func() {
 				d.sessionInst.delete(id)
+				d.removeSessionInstructionsDir(id)
 			}
 		}
 		return noop
@@ -555,7 +703,7 @@ type sessionStartInstructionReplier interface {
 
 // replySessionStartInstructions serves composed session instructions on a
 // DeliverySessionHook driver's SessionStart --inject hook (e.g. agy).
-func (d *Daemon) replySessionStartInstructions(conn net.Conn, s *session.Session, agentName string, msg hookMessage) {
+func (d *Daemon) replySessionStartInstructions(ctx context.Context, conn net.Conn, s *session.Session, agentName string, msg hookMessage) {
 	if !msg.Inject || s == nil {
 		return
 	}
@@ -574,6 +722,7 @@ func (d *Daemon) replySessionStartInstructions(conn net.Conn, s *session.Session
 		var sreq SessionInstructionRequest
 		if peer != nil && peer.session != nil {
 			sreq = d.sessionInstructionRequestForPeer(peer)
+			sreq.Delivery = agent.DeliverySessionHook
 		} else {
 			mcpMode := d.effectiveAgentMCPMode(info.GetAgent(), info.GetProfile())
 			listTool := "list_agents"
@@ -599,17 +748,27 @@ func (d *Daemon) replySessionStartInstructions(conn net.Conn, s *session.Session
 				MCPEnabled: d.sessionAgentMCPEnabled(info),
 				MCPMode:    mcpMode,
 				Delivery:   agent.DeliverySessionHook,
+				PluginIDs:  d.usablePluginIDsForSession(s.ID(), info, d.sandboxed(s.ID())),
 				SpaceHint:  spaceHint,
 			}
 		}
-		text = d.ComposeSessionInstructions(context.Background(), sreq).Text
+		text = d.ComposeSessionInstructions(ctx, sreq).Text
 	}
 	out := replier.SessionStartReply(text)
 	if len(out) == 0 {
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(offerBudget))
-	_ = json.NewEncoder(conn).Encode(hookReply{Output: out})
+	if err := json.NewEncoder(conn).Encode(hookReply{Output: out}); err != nil {
+		d.log.Warn("instructions: failed to send SessionStart hook reply", "session", s.ID(), "err", err)
+		return
+	}
+	d.sessionInst.set(s.ID(), sessionInstructionState{
+		text:            text,
+		delivery:        agent.DeliverySessionHook,
+		deliveredNative: true,
+	})
+	d.writeSessionNativeMarker(s.ID(), agent.DeliverySessionHook)
 }
 
 // --- RPC Handlers ---
@@ -745,11 +904,73 @@ func (d *Daemon) listInstructionsLocal(req *protocol.ListInstructions) (*protoco
 	}, nil
 }
 
+func checkInstructionLibraryBudget(dir, targetFile, replaceFile string, newBytes int64) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			if newBytes > syncstate.MaxSyncedInstructionsBytes {
+				return fmt.Errorf("instruction library size limit exceeded: maximum %d bytes total", syncstate.MaxSyncedInstructionsBytes)
+			}
+			return nil
+		}
+		return err
+	}
+	count := 0
+	var totalBytes int64
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !syncstate.ValidInstructionFilename(name) {
+			continue
+		}
+		if name == targetFile || (replaceFile != "" && name == replaceFile) {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		count++
+		totalBytes += fi.Size()
+	}
+	if count+1 > syncstate.MaxSyncedInstructions {
+		return fmt.Errorf("instruction library limit exceeded: maximum %d files allowed", syncstate.MaxSyncedInstructions)
+	}
+	if totalBytes+newBytes > syncstate.MaxSyncedInstructionsBytes {
+		return fmt.Errorf("instruction library size limit exceeded: maximum %d bytes total", syncstate.MaxSyncedInstructionsBytes)
+	}
+	return nil
+}
+
 func (d *Daemon) saveInstructionLocal(req *protocol.SaveInstruction) (*protocol.InstructionSaved, error) {
 	file := strings.TrimSpace(req.GetFile())
 	if !instructions.ValidFilename(file) {
 		return nil, fmt.Errorf("invalid instruction filename %q: must match ^_?[a-z0-9][a-z0-9._-]{0,63}\\.md$", req.GetFile())
 	}
+	replaceFile := strings.TrimSpace(req.GetReplaceFile())
+	if replaceFile == file {
+		replaceFile = ""
+	}
+	if replaceFile != "" && !instructions.ValidFilename(replaceFile) {
+		return nil, fmt.Errorf("invalid replace_file filename %q: must match ^_?[a-z0-9][a-z0-9._-]{0,63}\\.md$", req.GetReplaceFile())
+	}
+
+	checkOnly := req.GetCheckOnly()
+	createOnly := req.GetCreateOnly()
+	hasSetEnabled := req.SetEnabled != nil
+
+	if hasSetEnabled {
+		if len(req.GetContent()) > 0 {
+			return nil, errors.New("set_enabled cannot be combined with non-empty content")
+		}
+		if createOnly {
+			return nil, errors.New("set_enabled cannot be combined with create_only")
+		}
+		if replaceFile != "" {
+			return nil, errors.New("set_enabled cannot be combined with replace_file")
+		}
+		return d.toggleInstructionEnabledLocal(file, req.GetSetEnabled(), checkOnly)
+	}
+
 	content := req.GetContent()
 	if len(content) > instructions.MaxFileBytes {
 		return nil, fmt.Errorf("instruction %q is %d bytes; maximum allowed is %d bytes", file, len(content), instructions.MaxFileBytes)
@@ -762,7 +983,7 @@ func (d *Daemon) saveInstructionLocal(req *protocol.SaveInstruction) (*protocol.
 		inst.Builtin = true
 		inst.Overridden = true
 	}
-	if req.GetCheckOnly() {
+	if checkOnly && !createOnly && replaceFile == "" {
 		return &protocol.InstructionSaved{Item: instructionInfoProto(inst, false)}, nil
 	}
 
@@ -770,22 +991,180 @@ func (d *Daemon) saveInstructionLocal(req *protocol.SaveInstruction) (*protocol.
 	if dir == "" {
 		return nil, errors.New("no instructions directory configured")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+
+	// Refresh config before acquiring applyMu (followed() must not run under applyMu).
+	_ = d.followed()
+	d.agentSync.applyMu.Lock()
+
+	dst := filepath.Join(dir, file)
+	if fi, err := os.Lstat(dst); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("refusing to overwrite symlink at %s", file)
+		}
+		if createOnly || replaceFile != "" {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("instruction %q already exists", file)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		d.agentSync.applyMu.Unlock()
 		return nil, err
 	}
-	dst := filepath.Join(dir, file)
-	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing to overwrite symlink at %s", file)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+
+	if replaceFile != "" {
+		src := filepath.Join(dir, replaceFile)
+		fi, err := os.Lstat(src)
+		if err != nil {
+			d.agentSync.applyMu.Unlock()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("instruction %q does not exist", replaceFile)
+			}
+			return nil, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("refusing to remove symlink at %s", replaceFile)
+		}
+	}
+
+	if err := checkInstructionLibraryBudget(dir, file, replaceFile, int64(len(content))); err != nil {
+		d.agentSync.applyMu.Unlock()
+		return nil, err
+	}
+	if checkOnly {
+		d.agentSync.applyMu.Unlock()
+		return &protocol.InstructionSaved{Item: instructionInfoProto(inst, false)}, nil
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		d.agentSync.applyMu.Unlock()
 		return nil, err
 	}
 	if err := fsutil.Write(dst, content); err != nil {
+		d.agentSync.applyMu.Unlock()
+		return nil, err
+	}
+	if replaceFile != "" {
+		src := filepath.Join(dir, replaceFile)
+		if err := os.Remove(src); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			_ = os.Remove(dst)
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("remove %s during rename: %w", replaceFile, err)
+		}
+	}
+	inst.Path = dst
+	if d.syncsAgentsSnapshot() {
+		d.captureLocalAgentConfigLocked()
+	}
+	d.agentSync.applyMu.Unlock()
+
+	d.changes.fireConfig()
+	d.pokeStatus()
+	return &protocol.InstructionSaved{Item: instructionInfoProto(inst, true)}, nil
+}
+
+func (d *Daemon) toggleInstructionEnabledLocal(file string, targetEnabled, checkOnly bool) (*protocol.InstructionSaved, error) {
+	dir := d.instructionsDir()
+	if dir == "" {
+		return nil, errors.New("no instructions directory configured")
+	}
+
+	_ = d.followed()
+	d.agentSync.applyMu.Lock()
+
+	dst := filepath.Join(dir, file)
+	fi, err := os.Lstat(dst)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		d.agentSync.applyMu.Unlock()
+		return nil, err
+	}
+
+	var inst *instructions.Instruction
+	if err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("refusing to modify symlink at %s", file)
+		}
+		raw, rerr := readBoundedRegularFile(dst, instructions.MaxFileBytes)
+		if rerr != nil {
+			d.agentSync.applyMu.Unlock()
+			return nil, rerr
+		}
+		parsed, perr := instructions.Parse(file, raw)
+		if perr != nil {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("cannot toggle broken instruction %q: %w", file, perr)
+		}
+		parsed.Enabled = targetEnabled
+
+		// When toggling an unmodified built-in override back to enabled,
+		// remove the override file so the clean built-in default is restored.
+		if builtinInst := instructions.Builtin(file); builtinInst != nil && targetEnabled && builtinInst.Enabled &&
+			bytes.Equal(instructions.Format(parsed), instructions.Format(builtinInst)) {
+			if checkOnly {
+				d.agentSync.applyMu.Unlock()
+				return &protocol.InstructionSaved{Item: instructionInfoProto(builtinInst, false)}, nil
+			}
+			if rerr := os.Remove(dst); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+				d.agentSync.applyMu.Unlock()
+				return nil, rerr
+			}
+			if d.syncsAgentsSnapshot() {
+				d.captureLocalAgentConfigLocked()
+			}
+			d.agentSync.applyMu.Unlock()
+			d.changes.fireConfig()
+			d.pokeStatus()
+			return &protocol.InstructionSaved{Item: instructionInfoProto(builtinInst, true)}, nil
+		}
+		inst = parsed
+	} else {
+		builtinInst := instructions.Builtin(file)
+		if builtinInst == nil {
+			d.agentSync.applyMu.Unlock()
+			return nil, fmt.Errorf("instruction %q does not exist", file)
+		}
+		if builtinInst.Enabled == targetEnabled {
+			d.agentSync.applyMu.Unlock()
+			return &protocol.InstructionSaved{Item: instructionInfoProto(builtinInst, !checkOnly)}, nil
+		}
+		inst = builtinInst.Clone()
+		inst.Enabled = targetEnabled
+	}
+
+	formatted := instructions.Format(inst)
+	if len(formatted) > instructions.MaxFileBytes {
+		d.agentSync.applyMu.Unlock()
+		return nil, fmt.Errorf("instruction %q is %d bytes; maximum allowed is %d bytes", file, len(formatted), instructions.MaxFileBytes)
+	}
+	if err := checkInstructionLibraryBudget(dir, file, "", int64(len(formatted))); err != nil {
+		d.agentSync.applyMu.Unlock()
+		return nil, err
+	}
+	inst.Raw = formatted
+	if instructions.IsBuiltin(file) {
+		inst.Builtin = true
+		inst.Overridden = true
+	}
+	if checkOnly {
+		d.agentSync.applyMu.Unlock()
+		return &protocol.InstructionSaved{Item: instructionInfoProto(inst, false)}, nil
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		d.agentSync.applyMu.Unlock()
+		return nil, err
+	}
+	if err := fsutil.Write(dst, formatted); err != nil {
+		d.agentSync.applyMu.Unlock()
 		return nil, err
 	}
 	inst.Path = dst
-	if d.syncsAgents() {
-		d.captureLocalAgentConfig()
+	if d.syncsAgentsSnapshot() {
+		d.captureLocalAgentConfigLocked()
 	}
+	d.agentSync.applyMu.Unlock()
+
 	d.changes.fireConfig()
 	d.pokeStatus()
 	return &protocol.InstructionSaved{Item: instructionInfoProto(inst, true)}, nil
@@ -800,13 +1179,19 @@ func (d *Daemon) deleteInstructionLocal(req *protocol.DeleteInstruction) (*proto
 	if dir == "" {
 		return nil, errors.New("no instructions directory configured")
 	}
+
+	_ = d.followed()
+	d.agentSync.applyMu.Lock()
 	dst := filepath.Join(dir, file)
 	if err := os.Remove(dst); err != nil {
+		d.agentSync.applyMu.Unlock()
 		return nil, err
 	}
-	if d.syncsAgents() {
-		d.captureLocalAgentConfig()
+	if d.syncsAgentsSnapshot() {
+		d.captureLocalAgentConfigLocked()
 	}
+	d.agentSync.applyMu.Unlock()
+
 	d.changes.fireConfig()
 	d.pokeStatus()
 	return &protocol.InstructionDeleted{
@@ -818,8 +1203,7 @@ func (d *Daemon) deleteInstructionLocal(req *protocol.DeleteInstruction) (*proto
 func (d *Daemon) previewInstructionsLocal(ctx context.Context, req *protocol.PreviewInstructions) (*protocol.InstructionPreview, error) {
 	agentName := strings.TrimSpace(req.GetAgent())
 	profile := strings.TrimSpace(req.GetProfile())
-	drvEntry, _ := agentreg.Lookup(agentName)
-	delivery := agent.InstructionDeliveryOf(drvEntry.Driver)
+	driverName, delivery := d.effectiveInstructionDelivery(agentName, d.agents())
 
 	mcpEnabled := d.effectiveAgentMCPEnabled(agentName, profile)
 	if req.McpEnabled != nil {
@@ -843,23 +1227,24 @@ func (d *Daemon) previewInstructionsLocal(ctx context.Context, req *protocol.Pre
 	}
 
 	sreq := SessionInstructionRequest{
-		Agent:      agentName,
-		Profile:    profile,
-		Project:    strings.TrimSpace(req.GetProject()),
-		Space:      space,
-		Mode:       cmp.Or(strings.TrimSpace(req.GetMode()), "main"),
-		MCPEnabled: mcpEnabled,
-		MCPMode:    mcpMode,
-		Delivery:   delivery,
-		SpaceHint:  spaceHint,
-		DraftFile:  strings.TrimSpace(req.GetDraftFile()),
-		DraftBody:  req.GetDraftBody(),
+		Agent:       agentName,
+		Profile:     profile,
+		Project:     strings.TrimSpace(req.GetProject()),
+		Space:       space,
+		Mode:        cmp.Or(strings.TrimSpace(req.GetMode()), "main"),
+		MCPEnabled:  mcpEnabled,
+		MCPMode:     mcpMode,
+		Delivery:    delivery,
+		SpaceHint:   spaceHint,
+		DraftFile:   strings.TrimSpace(req.GetDraftFile()),
+		DraftBody:   req.GetDraftBody(),
+		ReplaceFile: strings.TrimSpace(req.GetReplaceFile()),
 	}
 	composed := d.ComposeSessionInstructions(ctx, sreq)
 	return &protocol.InstructionPreview{
 		Text:            composed.Text,
 		Delivery:        delivery.String(),
-		DeliveryDetail:  instructionDeliveryDetail(agentName, delivery),
+		DeliveryDetail:  instructionDeliveryDetail(driverName, delivery),
 		EstimatedTokens: int32(composed.EstimatedTokens),
 		Truncated:       composed.Truncated,
 		Sections:        composed.Sections,

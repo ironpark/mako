@@ -23,7 +23,9 @@ public  final class SaveInstruction extends
     nodeId_ = "";
     file_ = "";
     content_ = com.google.protobuf.ByteString.EMPTY;
+    replaceFile_ = "";
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -169,6 +171,161 @@ public  final class SaveInstruction extends
   private void clearCheckOnly() {
 
     checkOnly_ = false;
+  }
+
+  public static final int CREATE_ONLY_FIELD_NUMBER = 5;
+  private boolean createOnly_;
+  /**
+   * <pre>
+   * fail if destination file already exists on disk (including broken files)
+   * </pre>
+   *
+   * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+   * @return The createOnly.
+   */
+  @java.lang.Override
+  public boolean getCreateOnly() {
+    return createOnly_;
+  }
+  /**
+   * <pre>
+   * fail if destination file already exists on disk (including broken files)
+   * </pre>
+   *
+   * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+   * @param value The createOnly to set.
+   */
+  private void setCreateOnly(boolean value) {
+    
+    createOnly_ = value;
+  }
+  /**
+   * <pre>
+   * fail if destination file already exists on disk (including broken files)
+   * </pre>
+   *
+   * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+   */
+  private void clearCreateOnly() {
+
+    createOnly_ = false;
+  }
+
+  public static final int REPLACE_FILE_FIELD_NUMBER = 6;
+  private java.lang.String replaceFile_;
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @return The replaceFile.
+   */
+  @java.lang.Override
+  public java.lang.String getReplaceFile() {
+    return replaceFile_;
+  }
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @return The bytes for replaceFile.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getReplaceFileBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(replaceFile_);
+  }
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @param value The replaceFile to set.
+   */
+  private void setReplaceFile(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    replaceFile_ = value;
+  }
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   */
+  private void clearReplaceFile() {
+
+    replaceFile_ = getDefaultInstance().getReplaceFile();
+  }
+  /**
+   * <pre>
+   * atomic rename: write file and remove replace_file
+   * </pre>
+   *
+   * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+   * @param value The bytes for replaceFile to set.
+   */
+  private void setReplaceFileBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    replaceFile_ = value.toStringUtf8();
+
+  }
+
+  public static final int SET_ENABLED_FIELD_NUMBER = 7;
+  private boolean setEnabled_;
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   * @return Whether the setEnabled field is set.
+   */
+  @java.lang.Override
+  public boolean hasSetEnabled() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   * @return The setEnabled.
+   */
+  @java.lang.Override
+  public boolean getSetEnabled() {
+    return setEnabled_;
+  }
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   * @param value The setEnabled to set.
+   */
+  private void setSetEnabled(boolean value) {
+    bitField0_ |= 0x00000001;
+    setEnabled_ = value;
+  }
+  /**
+   * <pre>
+   * daemon-side toggle when content is empty
+   * </pre>
+   *
+   * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+   */
+  private void clearSetEnabled() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    setEnabled_ = false;
   }
 
   public static dev.ironpark.mako.v2.SaveInstruction parseFrom(
@@ -427,6 +584,167 @@ public  final class SaveInstruction extends
       return this;
     }
 
+    /**
+     * <pre>
+     * fail if destination file already exists on disk (including broken files)
+     * </pre>
+     *
+     * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+     * @return The createOnly.
+     */
+    @java.lang.Override
+    public boolean getCreateOnly() {
+      return instance.getCreateOnly();
+    }
+    /**
+     * <pre>
+     * fail if destination file already exists on disk (including broken files)
+     * </pre>
+     *
+     * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+     * @param value The createOnly to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCreateOnly(boolean value) {
+      copyOnWrite();
+      instance.setCreateOnly(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * fail if destination file already exists on disk (including broken files)
+     * </pre>
+     *
+     * <code>bool create_only = 5 [json_name = "createOnly"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCreateOnly() {
+      copyOnWrite();
+      instance.clearCreateOnly();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * atomic rename: write file and remove replace_file
+     * </pre>
+     *
+     * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+     * @return The replaceFile.
+     */
+    @java.lang.Override
+    public java.lang.String getReplaceFile() {
+      return instance.getReplaceFile();
+    }
+    /**
+     * <pre>
+     * atomic rename: write file and remove replace_file
+     * </pre>
+     *
+     * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+     * @return The bytes for replaceFile.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getReplaceFileBytes() {
+      return instance.getReplaceFileBytes();
+    }
+    /**
+     * <pre>
+     * atomic rename: write file and remove replace_file
+     * </pre>
+     *
+     * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+     * @param value The replaceFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReplaceFile(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setReplaceFile(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * atomic rename: write file and remove replace_file
+     * </pre>
+     *
+     * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReplaceFile() {
+      copyOnWrite();
+      instance.clearReplaceFile();
+      return this;
+    }
+    /**
+     * <pre>
+     * atomic rename: write file and remove replace_file
+     * </pre>
+     *
+     * <code>string replace_file = 6 [json_name = "replaceFile"];</code>
+     * @param value The bytes for replaceFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReplaceFileBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setReplaceFileBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * daemon-side toggle when content is empty
+     * </pre>
+     *
+     * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+     * @return Whether the setEnabled field is set.
+     */
+    @java.lang.Override
+    public boolean hasSetEnabled() {
+      return instance.hasSetEnabled();
+    }
+    /**
+     * <pre>
+     * daemon-side toggle when content is empty
+     * </pre>
+     *
+     * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+     * @return The setEnabled.
+     */
+    @java.lang.Override
+    public boolean getSetEnabled() {
+      return instance.getSetEnabled();
+    }
+    /**
+     * <pre>
+     * daemon-side toggle when content is empty
+     * </pre>
+     *
+     * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+     * @param value The setEnabled to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSetEnabled(boolean value) {
+      copyOnWrite();
+      instance.setSetEnabled(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * daemon-side toggle when content is empty
+     * </pre>
+     *
+     * <code>optional bool set_enabled = 7 [json_name = "setEnabled"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSetEnabled() {
+      copyOnWrite();
+      instance.clearSetEnabled();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SaveInstruction)
   }
   @java.lang.Override
@@ -443,14 +761,18 @@ public  final class SaveInstruction extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "file_",
             "content_",
             "checkOnly_",
+            "createOnly_",
+            "replaceFile_",
+            "setEnabled_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\n\u0004\u0007";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\n\u0004\u0007\u0005\u0007\u0006\u0208\u0007\u1007\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

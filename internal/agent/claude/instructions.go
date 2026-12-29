@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,9 +13,10 @@ import (
 )
 
 const (
-	appendSystemPromptFlag     = "--append-system-prompt"
-	appendSystemPromptFileFlag = "--append-system-prompt-file"
-	instructionsFileName       = "instructions.md"
+	appendSystemPromptFlag      = "--append-system-prompt"
+	appendSystemPromptFileFlag  = "--append-system-prompt-file"
+	instructionsFileName        = "instructions.md"
+	maxUserInstructionFileBytes = 512 << 10
 )
 
 // InstructionDelivery reports that Claude Code accepts appended system
@@ -174,9 +176,40 @@ func readClaudeInstructionFile(raw string, env map[string]string, workDir string
 		}
 		p = filepath.Join(workDir, p)
 	}
-	body, err := os.ReadFile(p)
+	info, err := os.Stat(p)
 	if err != nil {
 		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("instruction file is not a regular file")
+	}
+	if info.Size() > maxUserInstructionFileBytes {
+		return "", errors.New("instruction file exceeds size limit")
+	}
+
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("instruction file is not a regular file")
+	}
+	if fi.Size() > maxUserInstructionFileBytes {
+		return "", errors.New("instruction file exceeds size limit")
+	}
+
+	body, err := io.ReadAll(io.LimitReader(f, maxUserInstructionFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > maxUserInstructionFileBytes {
+		return "", errors.New("instruction file exceeds size limit")
 	}
 	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
 	return string(body), nil

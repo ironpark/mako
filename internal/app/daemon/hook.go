@@ -753,7 +753,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			}
 			d.conversations.binding.Unlock()
 			if ev.Kind == agent.Started && msg.Inject && (!pinnedElsewhere || msg.Seq > statusSeq) {
-				d.replySessionStartInstructions(conn, s, name, msg)
+				d.replySessionStartInstructions(ctx, conn, s, name, msg)
 			}
 			// Turn-1 Stop(ERROR) may arrive before the agent creates or flushes
 			// its transcript file; surface the Idle status and AuthError rather
@@ -794,11 +794,11 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	switch ev.Kind {
 	case agent.Started:
-		if msg.Inject {
-			d.replySessionStartInstructions(conn, s, name, msg)
-		}
 		if !s.ReportConversationStart(msg.Seq) {
 			return
+		}
+		if msg.Inject {
+			d.replySessionStartInstructions(ctx, conn, s, name, msg)
 		}
 		s.ClearAuthError(msg.Seq)
 		if err := d.reportConversation(s, msg.Seq, ev); err != nil {
@@ -1003,14 +1003,14 @@ func probeFailureReason(subject string, res agent.ProbeResult) string {
 // attachHooksWithPreToolGate attaches hooks for driver and evaluates one
 // unified fail-closed gate for every PreToolHooks driver across missing hook
 // listeners, unsupported or inconclusive agent/helper probes, and WithHooks
-// write failures.
-func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, project string, launch *agent.Launch, driver agent.Driver, includeStatus bool) error {
+// write failures. It reports whether hooks were actually attached.
+func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, project string, launch *agent.Launch, driver agent.Driver, includeStatus bool) (bool, error) {
 	hooks, ok := driver.(agent.Hooks)
 	if !ok {
-		return nil
+		return false, nil
 	}
 	_, isPreTool := hooks.(agent.PreToolHooks)
-	preToolGateActive := false
+	hooksAttached := false
 	var reason string
 
 	if d.hookCommand == "" || d.hookRun == "" {
@@ -1049,7 +1049,7 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 			d.log.Warn("hooks: no directory for the agent's files", "err", err)
 		}
 		if hooks.WithHooks(launch, d.hookCommand, status, run) {
-			preToolGateActive = true
+			hooksAttached = true
 			d.attachInterruptHook(ctx, agentName, launch, driver)
 		} else {
 			reason = "failed to install hooks"
@@ -1057,10 +1057,10 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 		}
 	}
 
-	if isPreTool && !preToolGateActive {
-		return d.checkPreToolGateFailure(agentName, project, reason)
+	if isPreTool && !hooksAttached {
+		return false, d.checkPreToolGateFailure(agentName, project, reason)
 	}
-	return nil
+	return hooksAttached, nil
 }
 
 // attachInterruptHook has launch's agent say when a turn is cut short, where

@@ -3,12 +3,16 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -358,7 +362,7 @@ func TestAttachSessionInstructionsNativeAndMCPDeduplication(t *testing.T) {
 	cleanupClaude := d.attachSessionInstructions(t.Context(), "s-claude", &protocol.OpenSession{
 		Agent:   "claude",
 		Project: "/work/demo",
-	}, claudeLaunch, "", "", false)
+	}, claudeLaunch, "", "", false, true)
 	defer cleanupClaude()
 
 	var promptFile string
@@ -408,7 +412,7 @@ func TestAttachSessionInstructionsNativeAndMCPDeduplication(t *testing.T) {
 	cleanupCodex := d.attachSessionInstructions(t.Context(), "s-codex", &protocol.OpenSession{
 		Agent:   "codex",
 		Project: "/work/demo",
-	}, codexLaunch, "", "", false)
+	}, codexLaunch, "", "", false, true)
 	defer cleanupCodex()
 
 	split := appserver.SplitRemoteLaunch(codexLaunch.Command)
@@ -430,7 +434,7 @@ func TestAttachSessionInstructionsNativeAndMCPDeduplication(t *testing.T) {
 	cleanupOpen := d.attachSessionInstructions(t.Context(), "s-open", &protocol.OpenSession{
 		Agent:   "opencode",
 		Project: "/work/demo",
-	}, openLaunch, "", "", false)
+	}, openLaunch, "", "", false, true)
 	defer cleanupOpen()
 	if d.sessionDeliveredNativeInstructions("s-open") {
 		t.Fatal("opencode (DeliveryNone) should not be marked as natively delivered")
@@ -475,7 +479,7 @@ func TestAgySessionStartHookInjectsInstructionsWhenMCPOff(t *testing.T) {
 	cleanup := d.attachSessionInstructions(t.Context(), "s-agy", &protocol.OpenSession{
 		Agent:   "agy",
 		Project: "/work/demo",
-	}, agyLaunch, "", "", false)
+	}, agyLaunch, "", "", false, true)
 	defer cleanup()
 	if !d.sessionDeliveredNativeInstructions("s-agy") {
 		t.Fatal("expected s-agy recorded as natively delivered via SessionStart hook")
@@ -564,6 +568,9 @@ func TestAgySessionStartHookInjectsInstructionsWhenMCPOff(t *testing.T) {
 }
 
 func TestSyncStateAndInstructionsFilenameParity(t *testing.T) {
+	if syncstate.MaxInstructionFileBytes != instructions.MaxFileBytes {
+		t.Fatalf("MaxInstructionFileBytes = %d, instructions.MaxFileBytes = %d", syncstate.MaxInstructionFileBytes, instructions.MaxFileBytes)
+	}
 	cases := []string{
 		"chat-tex.md", "korean.md", "_common.md", "_0.md", "a.b-c_1.md",
 		"", ".md", "_.md", "__a.md", "Upper.md", "_Upper.md", "../a.md", "a/b.md", `a\b.md`,
@@ -575,6 +582,415 @@ func TestSyncStateAndInstructionsFilenameParity(t *testing.T) {
 	for _, tc := range cases {
 		if got, want := syncstate.ValidInstructionFilename(tc), instructions.ValidFilename(tc); got != want {
 			t.Errorf("ValidInstructionFilename(%q) = %v, instructions.ValidFilename = %v", tc, got, want)
+		}
+	}
+}
+
+func TestInstructionsSetEnabledCreateOnlyAtomicRenameAndPreviewDedup(t *testing.T) {
+	d := meshDaemon(t, "inst-mut")
+	c, err := client.Dial(t.Context(), d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// 1. Daemon-side set_enabled on unmodified built-in chat-tex.md:
+	// toggling false writes override; toggling back true deletes override and restores default!
+	dis, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(false),
+	})
+	if err != nil {
+		t.Fatalf("set_enabled=false on builtin: %v", err)
+	}
+	if !dis.GetItem().GetBuiltin() || !dis.GetItem().GetOverridden() || dis.GetItem().GetEnabled() {
+		t.Fatalf("unexpected disabled builtin item: %+v", dis.GetItem())
+	}
+	texPath := filepath.Join(d.instructionsDir(), instructions.BuiltinChatTex)
+	if _, err := os.Stat(texPath); err != nil {
+		t.Fatalf("expected override file created on disk: %v", err)
+	}
+	en, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(true),
+	})
+	if err != nil {
+		t.Fatalf("set_enabled=true on unmodified builtin override: %v", err)
+	}
+	if !en.GetItem().GetBuiltin() || en.GetItem().GetOverridden() || !en.GetItem().GetEnabled() || en.GetItem().GetPath() != "" {
+		t.Fatalf("expected clean built-in restored: %+v", en.GetItem())
+	}
+	if _, err := os.Stat(texPath); !os.IsNotExist(err) {
+		t.Fatalf("expected unmodified built-in override file removed, err=%v", err)
+	}
+
+	// 2. Daemon-side set_enabled on customized built-in preserves custom content and keeps override!
+	customTex := "---\nname: Custom TeX\ndescription: Custom desc\nenabled: true\norder: 3\n---\nCustom TeX body.\n"
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:    instructions.BuiltinChatTex,
+		Content: []byte(customTex),
+	}); err != nil {
+		t.Fatalf("save customized builtin: %v", err)
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(false),
+	}); err != nil {
+		t.Fatalf("disable customized builtin: %v", err)
+	}
+	reEnabled, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(true),
+	})
+	if err != nil {
+		t.Fatalf("re-enable customized builtin: %v", err)
+	}
+	if !reEnabled.GetItem().GetOverridden() || !reEnabled.GetItem().GetEnabled() || !strings.Contains(string(reEnabled.GetItem().GetContent()), "Custom TeX body.") {
+		t.Fatalf("expected customized built-in preserved: %+v", reEnabled.GetItem())
+	}
+
+	// 3. Daemon-side set_enabled refuses broken built-in override and broken user file without clobbering.
+	brokenRaw := []byte("---\nunknown_field: nope\n---\nBroken.\n")
+	if err := os.WriteFile(texPath, brokenRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(false),
+	}); err == nil {
+		t.Fatal("expected set_enabled on broken built-in override to fail")
+	}
+	if got, err := os.ReadFile(texPath); err != nil || !bytes.Equal(got, brokenRaw) {
+		t.Fatalf("broken built-in override was altered: %q, err=%v", string(got), err)
+	}
+	if _, err := c.DeleteInstruction(t.Context(), &protocol.DeleteInstruction{File: instructions.BuiltinChatTex}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid flag combinations with set_enabled are rejected.
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       "bad.md",
+		Content:    []byte("hi"),
+		SetEnabled: proto.Bool(true),
+	}); err == nil {
+		t.Fatal("expected set_enabled + non-empty content rejected")
+	}
+
+	// 4. create_only collides with both valid and broken existing files on disk.
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       "fresh.md",
+		Content:    []byte("Fresh content.\n"),
+		CreateOnly: true,
+	}); err != nil {
+		t.Fatalf("create_only new file: %v", err)
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       "fresh.md",
+		Content:    []byte("Overwrite attempt.\n"),
+		CreateOnly: true,
+	}); err == nil {
+		t.Fatal("expected create_only collision with existing valid file")
+	}
+
+	brokenUser := filepath.Join(d.instructionsDir(), "broken-dup.md")
+	if err := os.WriteFile(brokenUser, brokenRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       "broken-dup.md",
+		Content:    []byte("Replacement.\n"),
+		CreateOnly: true,
+	}); err == nil {
+		t.Fatal("expected create_only collision with existing broken file")
+	}
+	if got, err := os.ReadFile(brokenUser); err != nil || !bytes.Equal(got, brokenRaw) {
+		t.Fatalf("broken-dup.md should remain untouched: %q, err=%v", string(got), err)
+	}
+
+	// 5. PreviewInstructions with replace_file omits old file before overlaying draft_file (no double-inclusion).
+	mcpOff := false
+	prevRename, err := c.PreviewInstructions(t.Context(), &protocol.PreviewInstructions{
+		Agent:       "claude",
+		McpEnabled:  &mcpOff,
+		DraftFile:   "renamed.md",
+		DraftBody:   []byte("Renamed content.\n"),
+		ReplaceFile: "fresh.md",
+	})
+	if err != nil {
+		t.Fatalf("PreviewInstructions(replace_file): %v", err)
+	}
+	if strings.Contains(prevRename.GetText(), "Fresh content.") {
+		t.Fatalf("expected old fresh.md omitted from rename preview: %s", prevRename.GetText())
+	}
+	if !strings.Contains(prevRename.GetText(), "Renamed content.") {
+		t.Fatalf("expected new renamed.md included in rename preview: %s", prevRename.GetText())
+	}
+
+	// 6. Atomic replace_file rename: collision fails cleanly, valid rename writes new & deletes old.
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:        "broken-dup.md",
+		ReplaceFile: "fresh.md",
+		Content:     []byte("Should fail.\n"),
+	}); err == nil {
+		t.Fatal("expected replace_file collision against existing destination to fail")
+	}
+	if _, err := os.Stat(filepath.Join(d.instructionsDir(), "fresh.md")); err != nil {
+		t.Fatalf("fresh.md should remain after failed rename: %v", err)
+	}
+	renamed, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:        "renamed.md",
+		ReplaceFile: "fresh.md",
+		Content:     []byte("Renamed content.\n"),
+	})
+	if err != nil {
+		t.Fatalf("atomic replace_file rename: %v", err)
+	}
+	if renamed.GetItem().GetFile() != "renamed.md" {
+		t.Fatalf("unexpected renamed item: %+v", renamed.GetItem())
+	}
+	if _, err := os.Stat(filepath.Join(d.instructionsDir(), "fresh.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected fresh.md removed after atomic rename, err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(d.instructionsDir(), "renamed.md")); err != nil || string(got) != "Renamed content.\n" {
+		t.Fatalf("renamed.md = %q, err=%v", string(got), err)
+	}
+}
+
+func TestInstructionsSyncEmptyProtectionBudgetAndApplyMuSerialization(t *testing.T) {
+	d := meshDaemon(t, "inst-sync-prot")
+	c, err := client.Dial(t.Context(), d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// 1. Empty-file protection: transient 0-byte file on disk preserves previous baseline bytes.
+	orig := []byte("Keep my instructions.\n")
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:    "keep.md",
+		Content: orig,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keepPath := filepath.Join(d.instructionsDir(), "keep.md")
+	if err := os.WriteFile(keepPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.captureLocalAgentConfig()
+	snap, _ := d.agentSync.snapshot()
+	reg := snap.GetInstructions()["keep.md"]
+	if reg == nil || reg.GetDeleted() || !bytes.Equal(reg.GetValue(), orig) {
+		t.Fatalf("0-byte transient file clobbered synced register: %+v", reg)
+	}
+	// Restore file so subsequent tests see clean content.
+	if err := os.WriteFile(keepPath, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Concurrent SaveInstruction / DeleteInstruction / applyAgentConfigSync under -race.
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			name := fmt.Sprintf("race-%d.md", i)
+			for j := range 4 {
+				_, _ = c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+					File:    name,
+					Content: []byte(fmt.Sprintf("Iter %d-%d.\n", i, j)),
+				})
+				d.applyAgentConfigSync()
+			}
+			_, _ = c.DeleteInstruction(t.Context(), &protocol.DeleteInstruction{File: name})
+		})
+	}
+	wg.Wait()
+
+	// 3. Aggregate library count budget enforced in saveInstructionLocal.
+	// Remove keep.md first, then fill up to MaxSyncedInstructions files.
+	if _, err := c.DeleteInstruction(t.Context(), &protocol.DeleteInstruction{File: "keep.md"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range syncstate.MaxSyncedInstructions {
+		p := filepath.Join(d.instructionsDir(), fmt.Sprintf("cap-%02d.md", i))
+		if err := os.WriteFile(p, []byte("ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:    "over-cap.md",
+		Content: []byte("overflow\n"),
+	}); err == nil {
+		t.Fatal("expected SaveInstruction to reject 65th instruction file over library limit")
+	}
+	// Updating an existing file within the 64-file cap still succeeds!
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:    "cap-00.md",
+		Content: []byte("updated\n"),
+	}); err != nil {
+		t.Fatalf("updating existing file at cap should succeed: %v", err)
+	}
+}
+
+func TestInstructionsHooksAttachedStaleSeqRestartAndACPDelivery(t *testing.T) {
+	d := meshDaemon(t, "inst-delivery")
+	d.hookCommand = "/bin/mako hook /tmp/hooks.sock"
+	d.hookRun = t.TempDir()
+
+	// 1. DeliverySessionHook (agy) with hooksAttached=false must NOT mark deliveredNative.
+	agyLaunch := &agentspec.Launch{
+		Launch: agent.Launch{Command: []string{"agy"}, Dir: t.TempDir()},
+	}
+	cleanupNoHooks := d.attachSessionInstructions(t.Context(), "s-agy-nohook", &protocol.OpenSession{
+		Agent:   "agy",
+		Project: "/work/demo",
+	}, agyLaunch, "", "", false, false)
+	defer cleanupNoHooks()
+	if d.sessionDeliveredNativeInstructions("s-agy-nohook") {
+		t.Fatal("agy with hooksAttached=false must not be marked deliveredNative")
+	}
+
+	// 2. Restart persistence: native delivery marker survives clearing in-memory sessionInst
+	// and deduplicates mcpServerInstructions after daemon restart; close cleanup removes dir.
+	claudeLaunch := &agentspec.Launch{
+		Launch: agent.Launch{Command: []string{"claude"}, Dir: t.TempDir()},
+	}
+	_ = d.attachSessionInstructions(t.Context(), "s-restart", &protocol.OpenSession{
+		Agent:   "claude",
+		Project: "/work/demo",
+	}, claudeLaunch, "", "", false, true)
+	if !d.sessionDeliveredNativeInstructions("s-restart") {
+		t.Fatal("expected s-restart natively delivered")
+	}
+	// Simulate daemon restart: drop in-memory map, then restore from runDir.
+	d.sessionInst.delete("s-restart")
+	runDir, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.restoreSessionInstructions(runDir, "s-restart")
+	if !d.sessionDeliveredNativeInstructions("s-restart") {
+		t.Fatal("expected s-restart native delivery restored across restart")
+	}
+	// Also test lazy fallback when sessionInst is empty without explicit restoreSessionInstructions.
+	d.sessionInst.delete("s-restart")
+	if !d.sessionDeliveredNativeInstructions("s-restart") {
+		t.Fatal("expected lazy marker check to reconstruct deliveredNative")
+	}
+	d.removeSessionInstructionsDir("s-restart")
+	d.sessionInst.delete("s-restart")
+	if d.sessionDeliveredNativeInstructions("s-restart") {
+		t.Fatal("expected deliveredNative false after instructions dir removed")
+	}
+
+	// 3. Stale-seq SessionStart ordering: after a newer SessionStart (seq=200),
+	// a stale SessionStart (seq=100) on the known conversation must NOT reply.
+	s, err := session.StartHeadless(session.Spec{
+		ID:      "s-agy-seq",
+		NodeID:  d.config().NodeID,
+		Agent:   "agy",
+		Project: "/work/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d.sessions.add(s)
+	defer d.sessions.remove("s-agy-seq")
+	tok := d.hookToken("s-agy-seq")
+	const convID = "33333333-3333-3333-3333-333333333333"
+	// Pin conversation so ev takes the known-conversation switch branch.
+	s.SetConversation(convID, "")
+	if !s.ReportConversationStart(200) {
+		t.Fatal("expected initial ReportConversationStart(200) to succeed")
+	}
+
+	sendSeqHook := func(seq int64) hookReply {
+		t.Helper()
+		serverConn, clientConn := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.serveHook(t.Context(), serverConn)
+		}()
+		msg := hookMessage{
+			Session: "s-agy-seq",
+			Token:   tok,
+			Agent:   "agy",
+			Inject:  true,
+			Seq:     seq,
+			Input:   json.RawMessage(fmt.Sprintf(`{"hook_event_name":"SessionStart","conversationId":%q}`, convID)),
+		}
+		line, _ := json.Marshal(msg)
+		line = append(line, '\n')
+		_, _ = clientConn.Write(line)
+		var reply hookReply
+		_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_ = json.NewDecoder(clientConn).Decode(&reply)
+		_ = clientConn.Close()
+		<-done
+		return reply
+	}
+
+	staleReply := sendSeqHook(100)
+	if len(staleReply.Output) != 0 {
+		t.Fatalf("stale SessionStart (seq=100 < 200) should not receive instructions: %q", string(staleReply.Output))
+	}
+	if d.sessionDeliveredNativeInstructions("s-agy-seq") {
+		t.Fatal("stale SessionStart must not mark deliveredNative")
+	}
+
+	// Fresh newer seq (300 > 200) composes on-the-fly, replies, and records sessionInst!
+	freshReply := sendSeqHook(300)
+	if len(freshReply.Output) == 0 {
+		t.Fatal("fresh SessionStart (seq=300 > 200) should receive instructions on the fly")
+	}
+	if !d.sessionDeliveredNativeInstructions("s-agy-seq") {
+		t.Fatal("successful SessionStart reply should record deliveredNative")
+	}
+	d.removeSessionInstructionsDir("s-agy-seq")
+
+	// 4. ACP and non-native wrapper agents accurately report Delivery: "mcp" in
+	// both ListInstructions and PreviewInstructions.
+	if err := d.updateConfigFile(func(cfg *config.Config) {
+		if cfg.Agents == nil {
+			cfg.Agents = map[string]agentspec.Agent{}
+		}
+		cfg.Agents["claude"] = agentspec.Agent{
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{"claude-acp"},
+		}
+		cfg.Agents["codex"] = agentspec.Agent{
+			Command: []string{"my-custom-codex-wrapper"},
+		}
+		cfg.Agents["agy"] = agentspec.Agent{
+			Command: []string{"my-agy-wrapper"},
+		}
+	}); err != nil {
+		t.Fatalf("updateConfigFile: %v", err)
+	}
+	c, err := client.Dial(t.Context(), d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	list, err := c.ListInstructions(t.Context(), &protocol.ListInstructions{})
+	if err != nil {
+		t.Fatalf("ListInstructions: %v", err)
+	}
+	delivMap := map[string]string{}
+	for _, del := range list.GetDeliveries() {
+		delivMap[del.GetAgent()] = del.GetDelivery()
+	}
+	for _, ag := range []string{"claude", "codex", "agy"} {
+		if got := delivMap[ag]; got != "mcp" {
+			t.Errorf("ListInstructions delivery[%q] = %q, want mcp", ag, got)
+		}
+		prev, err := c.PreviewInstructions(t.Context(), &protocol.PreviewInstructions{Agent: ag})
+		if err != nil {
+			t.Fatalf("PreviewInstructions(%q): %v", ag, err)
+		}
+		if prev.GetDelivery() != "mcp" || prev.GetDeliveryDetail() != "Mako tools (MCP)" {
+			t.Errorf("PreviewInstructions(%q) delivery = (%q, %q), want (mcp, Mako tools (MCP))", ag, prev.GetDelivery(), prev.GetDeliveryDetail())
 		}
 	}
 }

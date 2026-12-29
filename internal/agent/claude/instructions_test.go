@@ -200,6 +200,62 @@ func TestClaudeWithInstructionsRespectsOtherValueFlagsAndFailsClosed(t *testing.
 	}
 }
 
+func TestClaudeWithInstructionsBoundedRegularFileGuard(t *testing.T) {
+	a := New()
+	workDir := t.TempDir()
+
+	// Directory (non-regular file) fails closed without mutating l.Command.
+	subDir := filepath.Join(workDir, "rules-dir")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	origDir := []string{"claude", "--append-system-prompt-file", subDir}
+	lDir := agent.Launch{Dir: workDir, Command: slices.Clone(origDir)}
+	outDir := t.TempDir()
+	if a.WithInstructions(&lDir, "mako rule", outDir) {
+		t.Fatal("expected directory to fail closed")
+	}
+	if !slices.Equal(lDir.Command, origDir) {
+		t.Fatalf("directory mutated command: %q", lDir.Command)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, instructionsFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected no session file on failure, stat err=%v", err)
+	}
+
+	// Oversized regular file (> maxUserInstructionFileBytes) fails closed.
+	overFile := filepath.Join(workDir, "oversized.md")
+	if err := os.WriteFile(overFile, []byte(strings.Repeat("a", maxUserInstructionFileBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origOver := []string{"claude", "--append-system-prompt-file", overFile}
+	lOver := agent.Launch{Dir: workDir, Command: slices.Clone(origOver)}
+	if a.WithInstructions(&lOver, "mako rule", t.TempDir()) {
+		t.Fatal("expected oversized file to fail closed")
+	}
+	if !slices.Equal(lOver.Command, origOver) {
+		t.Fatalf("oversized file mutated command: %q", lOver.Command)
+	}
+
+	// Regular file exactly at maxUserInstructionFileBytes succeeds.
+	exactContent := strings.Repeat("b", maxUserInstructionFileBytes)
+	exactFile := filepath.Join(workDir, "exact.md")
+	if err := os.WriteFile(exactFile, []byte(exactContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exactOutDir := t.TempDir()
+	lExact := agent.Launch{Dir: workDir, Command: []string{"claude", "--append-system-prompt-file", exactFile}}
+	if !a.WithInstructions(&lExact, "mako rule", exactOutDir) {
+		t.Fatal("expected file at exact byte cap to succeed")
+	}
+	gotBody, err := os.ReadFile(filepath.Join(exactOutDir, instructionsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotBody) != exactContent+"\n\nmako rule" {
+		t.Fatalf("exact file merged len = %d, want %d", len(gotBody), len(exactContent)+len("\n\nmako rule"))
+	}
+}
+
 func FuzzClaudeWithInstructions(f *testing.F) {
 	f.Add("--append-system-prompt\x00hello\x00--model\x00opus", "mako text")
 	f.Add("--system-prompt\x00--append-system-prompt\x00--\x00--append-system-prompt\x00pos", "mako text")

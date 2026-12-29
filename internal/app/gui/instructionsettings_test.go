@@ -5,12 +5,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/instructions"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -19,8 +23,25 @@ import (
 
 func newInstructionTestModel(t *testing.T) (*model, string) {
 	t.Helper()
-	m, _ := newDaemonBackedModel(t)
+	t.Setenv("MAKO_HOME", t.TempDir())
+	d, cfg := startTestMetaDaemon(t, func(c *config.Config) {
+		c.Agents = map[string]agentspec.Agent{
+			"claude": {
+				Command: []string{"claude"},
+				Profiles: []agentspec.Profile{
+					{Name: "reviewer"},
+				},
+			},
+			"codex": {Command: []string{"codex"}},
+		}
+	})
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{d.Self()})
 	signal.Set(m.sessions.Agents, []string{"claude", "claude:reviewer", "codex", "agy"})
+	t.Cleanup(func() { m.link.hangUp() })
 	dir, err := config.InstructionsDir()
 	if err != nil {
 		t.Fatal(err)
@@ -519,5 +540,589 @@ func TestInstructionDeliveryFormatting(t *testing.T) {
 		if got := formatInstructionDelivery(deliv, detail); got != tc.want {
 			t.Errorf("agent %q: delivery = %q, want %q", tc.agent, got, tc.want)
 		}
+	}
+}
+
+func TestInstructionSavePreservesInFlightEditsAndUsesAtomicFields(t *testing.T) {
+	saveStarted := make(chan *protocol.SaveInstruction, 4)
+	releaseSave := make(chan struct{}, 4)
+
+	var (
+		mu       sync.Mutex
+		savedReq []*protocol.SaveInstruction
+		items    = []*protocol.InstructionInfo{
+			{
+				File:    instructions.BuiltinChatTex,
+				Name:    "TeX math in Chat",
+				Enabled: true,
+				Builtin: true,
+				Content: instructions.BuiltinSource(instructions.BuiltinChatTex),
+			},
+		}
+	)
+
+	m, run := answeredModel(t, func(a asked) {
+		switch a.Type() {
+		case protocol.TypeListInstructions:
+			mu.Lock()
+			list := slices.Clone(items)
+			mu.Unlock()
+			a.reply(protocol.TypeInstructions, &protocol.Instructions{
+				Items:      list,
+				Deliveries: defaultInstructionDeliveries(),
+			})
+		case protocol.TypeSaveInstruction:
+			req := proto.Clone(a.GetSaveInstruction()).(*protocol.SaveInstruction)
+			saveStarted <- req
+			<-releaseSave
+			mu.Lock()
+			savedReq = append(savedReq, req)
+			item := &protocol.InstructionInfo{
+				File:    req.GetFile(),
+				Name:    instructions.Stem(req.GetFile()),
+				Enabled: true,
+				Content: slices.Clone(req.GetContent()),
+				Path:    "/tmp/instructions/" + req.GetFile(),
+			}
+			items = slices.DeleteFunc(items, func(it *protocol.InstructionInfo) bool {
+				return it.GetFile() == req.GetFile() || (req.GetReplaceFile() != "" && it.GetFile() == req.GetReplaceFile())
+			})
+			items = append(items, item)
+			mu.Unlock()
+			a.reply(protocol.TypeInstructionSaved, &protocol.InstructionSaved{Item: item})
+		}
+	})
+
+	pg := newInstructionPage(m)
+	run("initial list", func() bool { return !signal.Peek(pg.loading) && len(signal.Peek(pg.drafts)) == 1 })
+
+	// 1. Create a new draft and start saving it.
+	id := pg.addNew()
+	pg.update(id, func(d *instructionDraft) {
+		d.Name = "Alpha"
+		d.Stem = "alpha"
+		d.AutoStem = false
+		d.Body = "Submitted body v1"
+	})
+	pg.save(id)
+
+	// Wait until SaveInstruction is in flight.
+	req1 := <-saveStarted
+	if req1.GetFile() != "alpha.md" || !req1.GetCreateOnly() || req1.GetReplaceFile() != "" {
+		t.Fatalf("create SaveInstruction = (file=%q createOnly=%v replace=%q), want (alpha.md, true, \"\")",
+			req1.GetFile(), req1.GetCreateOnly(), req1.GetReplaceFile())
+	}
+
+	// Edit body, name, and stem while the RPC is in flight.
+	pg.update(id, func(d *instructionDraft) {
+		d.Name = "Alpha v2"
+		d.Stem = "alpha-v2"
+		d.Body = "In-flight body v2"
+	})
+
+	// Release RPC and wait for save + post-save refresh to finish.
+	releaseSave <- struct{}{}
+	run("save complete", func() bool {
+		return !pg.peekDraft(id).Saving && !signal.Peek(m.settings.InstructionsLoading)
+	})
+
+	cur := pg.peekDraft(id)
+	if cur.File != "alpha.md" {
+		t.Fatalf("cur.File = %q, want alpha.md", cur.File)
+	}
+	if cur.Body != "In-flight body v2" || cur.Name != "Alpha v2" || cur.Stem != "alpha-v2" {
+		t.Fatalf("in-flight edits lost: %+v", cur.instructionFields)
+	}
+	if cur.Saved.Body != "Submitted body v1" || cur.Saved.Name != "Alpha" || cur.Saved.Stem != "alpha" {
+		t.Fatalf("cur.Saved = %+v, want submitted v1 fields", cur.Saved)
+	}
+	if !cur.edited() {
+		t.Fatal("draft with in-flight edits should remain marked edited after save completes")
+	}
+
+	// 2. Saving again performs an atomic rename with CreateOnly=true and ReplaceFile="alpha.md".
+	pg.save(id)
+	req2 := <-saveStarted
+	if req2.GetFile() != "alpha-v2.md" || !req2.GetCreateOnly() || req2.GetReplaceFile() != "alpha.md" {
+		t.Fatalf("rename SaveInstruction = (file=%q createOnly=%v replace=%q), want (alpha-v2.md, true, alpha.md)",
+			req2.GetFile(), req2.GetCreateOnly(), req2.GetReplaceFile())
+	}
+	releaseSave <- struct{}{}
+	run("rename save complete", func() bool {
+		return !pg.peekDraft(id).Saving && !signal.Peek(m.settings.InstructionsLoading)
+	})
+	if cur = pg.peekDraft(id); cur.File != "alpha-v2.md" || cur.edited() {
+		t.Fatalf("after rename save: File=%q edited=%v", cur.File, cur.edited())
+	}
+}
+
+func TestInstructionLoadFalsePreservesDirtySiblingDrafts(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		texEnabled = true
+		notePath   = "/old/notes.md"
+	)
+
+	m, run := answeredModel(t, func(a asked) {
+		if a.Type() != protocol.TypeListInstructions {
+			return
+		}
+		mu.Lock()
+		en := texEnabled
+		np := notePath
+		mu.Unlock()
+		a.reply(protocol.TypeInstructions, &protocol.Instructions{
+			Items: []*protocol.InstructionInfo{
+				{
+					File:       instructions.BuiltinChatTex,
+					Name:       "TeX math in Chat",
+					Enabled:    en,
+					Builtin:    true,
+					Overridden: !en,
+					Content:    instructions.Format(&instructions.Instruction{Filename: instructions.BuiltinChatTex, Name: "TeX math in Chat", Enabled: en, Body: "TeX body"}),
+				},
+				{
+					File:    "notes.md",
+					Name:    "Notes",
+					Enabled: true,
+					Path:    np,
+					Content: []byte("---\nname: Notes\nenabled: true\norder: 10\n---\nSaved body.\n"),
+				},
+			},
+			Deliveries: defaultInstructionDeliveries(),
+		})
+	})
+
+	pg := newInstructionPage(m)
+	run("initial load", func() bool { return !signal.Peek(pg.loading) && len(signal.Peek(pg.drafts)) == 2 })
+
+	var notesID int
+	for _, d := range signal.Peek(pg.drafts) {
+		if d.File == "notes.md" {
+			notesID = d.ID
+		}
+	}
+	if notesID == 0 {
+		t.Fatal("notes.md draft not found")
+	}
+
+	// Make unsaved edits on notes.md and also open a brand-new unsaved draft.
+	pg.update(notesID, func(d *instructionDraft) {
+		d.Body = "Unsaved local sibling edit"
+		d.Err = "local validation note"
+	})
+	unsavedID := pg.addNew()
+	pg.update(unsavedID, func(d *instructionDraft) {
+		d.Body = "Brand new draft body"
+	})
+
+	// Simulate external update to chat-tex and metadata update to notes.md, then reload(false).
+	mu.Lock()
+	texEnabled = false
+	notePath = "/new/notes.md"
+	mu.Unlock()
+
+	pg.load(false)
+	run("reload false", func() bool { return !signal.Peek(pg.loading) })
+
+	notes := pg.peekDraft(notesID)
+	if notes.Body != "Unsaved local sibling edit" || notes.Err != "local validation note" || !notes.edited() {
+		t.Fatalf("load(false) discarded dirty sibling edits: %+v", notes)
+	}
+	if notes.Path != "/new/notes.md" {
+		t.Fatalf("load(false) did not refresh metadata Path: got %q", notes.Path)
+	}
+	if got := pg.peekDraft(unsavedID); got.Body != "Brand new draft body" {
+		t.Fatalf("load(false) discarded new unsaved draft: %+v", got)
+	}
+	for _, d := range signal.Peek(pg.drafts) {
+		if d.File == instructions.BuiltinChatTex && d.Enabled {
+			t.Fatal("expected clean built-in draft to refresh Enabled=false")
+		}
+	}
+}
+
+func TestInstructionBrokenFilenameCollisionBlocked(t *testing.T) {
+	var saveCalls atomic.Int32
+	m, run := answeredModel(t, func(a asked) {
+		switch a.Type() {
+		case protocol.TypeListInstructions:
+			a.reply(protocol.TypeInstructions, &protocol.Instructions{
+				Items: []*protocol.InstructionInfo{
+					{
+						File:    "good.md",
+						Name:    "Good",
+						Enabled: true,
+						Content: []byte("---\nname: Good\nenabled: true\n---\nHello.\n"),
+					},
+					{
+						File:       "broken.md",
+						Name:       "broken",
+						ParseError: "yaml parse error",
+					},
+				},
+				Deliveries: defaultInstructionDeliveries(),
+			})
+		case protocol.TypeSaveInstruction:
+			saveCalls.Add(1)
+			a.reply(protocol.TypeInstructionSaved, &protocol.InstructionSaved{})
+		}
+	})
+
+	pg := newInstructionPage(m)
+	run("initial load", func() bool { return !signal.Peek(pg.loading) && len(signal.Peek(pg.broken)) == 1 })
+
+	// 1. New draft colliding with broken.md is blocked locally.
+	newID := pg.addNew()
+	pg.update(newID, func(d *instructionDraft) {
+		d.Stem = "broken"
+		d.AutoStem = false
+		d.Body = "Trying to overwrite broken."
+	})
+	pg.save(newID)
+	if errText := pg.peekDraft(newID).Err; !strings.Contains(errText, "broken.md") {
+		t.Fatalf("expected broken filename collision error, got %q", errText)
+	}
+
+	// 2. Renaming an existing draft onto broken.md is also blocked.
+	var goodID int
+	for _, d := range signal.Peek(pg.drafts) {
+		if d.File == "good.md" {
+			goodID = d.ID
+		}
+	}
+	pg.update(goodID, func(d *instructionDraft) { d.Stem = "broken" })
+	pg.save(goodID)
+	if errText := pg.peekDraft(goodID).Err; !strings.Contains(errText, "broken.md") {
+		t.Fatalf("expected rename collision error against broken.md, got %q", errText)
+	}
+	if saveCalls.Load() != 0 {
+		t.Fatalf("expected 0 SaveInstruction RPCs on broken filename collision, got %d", saveCalls.Load())
+	}
+}
+
+func TestInstructionTexToggleDisabledWhenBrokenOrUnloadedAndUsesSetEnabled(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		saveReqs    []*protocol.SaveInstruction
+		deleteCalls atomic.Int32
+		texBroken   = true
+		texEnabled  = true
+	)
+	listGate := make(chan struct{})
+
+	m, run := answeredModel(t, func(a asked) {
+		switch a.Type() {
+		case protocol.TypeListInstructions:
+			<-listGate
+			mu.Lock()
+			broken := texBroken
+			en := texEnabled
+			mu.Unlock()
+			it := &protocol.InstructionInfo{
+				File:    instructions.BuiltinChatTex,
+				Name:    "TeX math in Chat",
+				Enabled: en,
+				Builtin: true,
+			}
+			if broken {
+				it.Overridden = true
+				it.ParseError = "invalid frontmatter"
+			} else {
+				it.Overridden = !en
+				it.Content = instructions.BuiltinSource(instructions.BuiltinChatTex)
+			}
+			a.reply(protocol.TypeInstructions, &protocol.Instructions{
+				Items:      []*protocol.InstructionInfo{it},
+				Deliveries: defaultInstructionDeliveries(),
+			})
+		case protocol.TypeSaveInstruction:
+			req := proto.Clone(a.GetSaveInstruction()).(*protocol.SaveInstruction)
+			mu.Lock()
+			saveReqs = append(saveReqs, req)
+			if req.SetEnabled != nil {
+				texEnabled = req.GetSetEnabled()
+			}
+			mu.Unlock()
+			a.reply(protocol.TypeInstructionSaved, &protocol.InstructionSaved{})
+		case protocol.TypeDeleteInstruction:
+			deleteCalls.Add(1)
+			a.reply(protocol.TypeInstructionDeleted, &protocol.InstructionDeleted{})
+		}
+	})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(instructionsSummaryCard(m)))
+	}, ggui.Sz(800, 400))
+	defer p.Close()
+	p.Frame()
+
+	// 1. Before InstructionsLoaded becomes true, the TeX switch must be disabled.
+	sw, ok := p.Semantics().Find(ggui.RoleSwitch, T("TeX math in Chat"))
+	if !ok {
+		t.Fatalf("missing TeX switch:\n%s", p.Semantics().String())
+	}
+	if !sw.Disabled {
+		t.Fatal("expected TeX switch disabled while !InstructionsLoaded")
+	}
+	p.Click(sw.Rect.Center())
+	p.Frame()
+
+	// 2. Load completes with chat-tex.md broken (ParseError != ""): switch must STAY disabled.
+	close(listGate)
+	run("broken load", func() bool { return signal.Peek(m.settings.InstructionsLoaded) })
+	p.Frame()
+	sw, ok = p.Semantics().Find(ggui.RoleSwitch, T("TeX math in Chat"))
+	if !ok || !sw.Disabled {
+		t.Fatalf("expected TeX switch disabled on broken override, found=%v disabled=%v", ok, sw.Disabled)
+	}
+	p.Click(sw.Rect.Center())
+	p.Frame()
+	mu.Lock()
+	nSaves := len(saveReqs)
+	mu.Unlock()
+	if nSaves != 0 || deleteCalls.Load() != 0 {
+		t.Fatalf("clicking disabled broken TeX switch sent RPCs: saves=%d deletes=%d", nSaves, deleteCalls.Load())
+	}
+
+	// 3. Once chat-tex.md is healthy, toggling OFF and ON calls SaveInstruction(SetEnabled) (never DeleteInstruction).
+	mu.Lock()
+	texBroken = false
+	mu.Unlock()
+	m.loadInstructions(true, nil)
+	run("healthy load", func() bool {
+		return !signal.Peek(m.settings.InstructionsLoading) && !chatTexBroken(signal.Peek(m.settings.Instructions))
+	})
+	p.Frame()
+	sw, ok = p.Semantics().Find(ggui.RoleSwitch, T("TeX math in Chat"))
+	if !ok || sw.Disabled {
+		t.Fatalf("expected TeX switch enabled when healthy, found=%v disabled=%v", ok, sw.Disabled)
+	}
+
+	p.Click(sw.Rect.Center())
+	run("toggle off", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(saveReqs) == 1 && !signal.Peek(m.settings.InstructionsLoading) && !chatTexEnabled(signal.Peek(m.settings.Instructions))
+	})
+	p.Frame()
+
+	p.Click(sw.Rect.Center())
+	run("toggle on", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(saveReqs) == 2 && !signal.Peek(m.settings.InstructionsLoading) && chatTexEnabled(signal.Peek(m.settings.Instructions))
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if deleteCalls.Load() != 0 {
+		t.Fatalf("expected 0 DeleteInstruction calls from toggle, got %d", deleteCalls.Load())
+	}
+	if saveReqs[0].SetEnabled == nil || saveReqs[0].GetSetEnabled() != false || len(saveReqs[0].GetContent()) != 0 {
+		t.Fatalf("toggle OFF req = %+v, want SetEnabled=false and empty Content", saveReqs[0])
+	}
+	if saveReqs[1].SetEnabled == nil || saveReqs[1].GetSetEnabled() != true || len(saveReqs[1].GetContent()) != 0 {
+		t.Fatalf("toggle ON req = %+v, want SetEnabled=true and empty Content", saveReqs[1])
+	}
+}
+
+func TestInstructionDelayedChipNavigationSelectsRightFile(t *testing.T) {
+	listGate := make(chan struct{})
+	m, run := answeredModel(t, func(a asked) {
+		if a.Type() != protocol.TypeListInstructions {
+			return
+		}
+		<-listGate
+		a.reply(protocol.TypeInstructions, &protocol.Instructions{
+			Items: []*protocol.InstructionInfo{
+				{
+					File:    instructions.BuiltinChatTex,
+					Name:    "TeX math in Chat",
+					Enabled: true,
+					Builtin: true,
+					Content: instructions.BuiltinSource(instructions.BuiltinChatTex),
+				},
+				{
+					File:    "claude-only.md",
+					Name:    "Claude Rule",
+					Enabled: true,
+					Content: []byte("---\nname: Claude Rule\nenabled: true\norder: 10\n---\nUnique Claude Body Marker.\n"),
+				},
+			},
+			Deliveries: defaultInstructionDeliveries(),
+		})
+	})
+
+	// Chip click sets InstructionSelect before the Instructions tab mounts.
+	m.openInstruction("claude-only.md")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(instructionSettings(m)))
+	}, ggui.Sz(1200, 1000))
+	defer p.Close()
+	p.Frame()
+
+	// While drafts are still loading/empty, InstructionSelect MUST NOT be cleared.
+	if got := signal.Peek(m.settings.InstructionSelect); got != "claude-only.md" {
+		t.Fatalf("InstructionSelect cleared prematurely while loading: got %q, want claude-only.md", got)
+	}
+
+	// Complete the async ListInstructions RPC.
+	close(listGate)
+	run("delayed load", func() bool {
+		return signal.Peek(m.settings.InstructionsLoaded) && signal.Peek(m.settings.InstructionSelect) == ""
+	})
+	p.Frame()
+
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, "(claude-only.md)") {
+		t.Fatalf("delayed chip navigation did not select claude-only.md:\n%s", sem)
+	}
+}
+
+func TestInstructionRenamePreviewPassesReplaceFile(t *testing.T) {
+	previewReqs := make(chan *protocol.PreviewInstructions, 4)
+
+	m, run := answeredModel(t, func(a asked) {
+		switch a.Type() {
+		case protocol.TypeListInstructions:
+			a.reply(protocol.TypeInstructions, &protocol.Instructions{
+				Items: []*protocol.InstructionInfo{
+					{
+						File:    "old-rule.md",
+						Name:    "Old Rule",
+						Enabled: true,
+						Content: []byte("---\nname: Old Rule\nenabled: true\norder: 10\n---\nRule text.\n"),
+					},
+				},
+				Deliveries: defaultInstructionDeliveries(),
+			})
+		case protocol.TypePreviewInstructions:
+			req := proto.Clone(a.GetPreviewInstructions()).(*protocol.PreviewInstructions)
+			previewReqs <- req
+			a.reply(protocol.TypeInstructionPreview, &protocol.InstructionPreview{
+				Delivery: "system",
+				Sections: []*protocol.InstructionPreviewSection{
+					{Layer: "user", Id: req.GetDraftFile(), Name: "Renamed Rule", Text: "Rule text."},
+				},
+			})
+		}
+	})
+
+	pg := newInstructionPage(m)
+	run("initial load", func() bool { return !signal.Peek(pg.loading) && len(signal.Peek(pg.drafts)) == 1 })
+	id := signal.Peek(pg.drafts)[0].ID
+
+	// Rename draft stem before saving.
+	pg.update(id, func(d *instructionDraft) {
+		d.Stem = "new-rule"
+		d.Name = "Renamed Rule"
+	})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(instructionEditorDetail(m, pg, id)))
+	}, ggui.Sz(1000, 1200))
+	defer p.Close()
+	p.Frame()
+
+	prevBtn, ok := p.Semantics().Find(ggui.RoleButton, T("Preview assembled"))
+	if !ok {
+		t.Fatalf("missing Preview assembled button:\n%s", p.Semantics().String())
+	}
+	p.Click(prevBtn.Rect.Center())
+
+	req := <-previewReqs
+	if req.GetDraftFile() != "new-rule.md" || req.GetReplaceFile() != "old-rule.md" {
+		t.Fatalf("PreviewInstructions = (draftFile=%q replaceFile=%q), want (new-rule.md, old-rule.md)",
+			req.GetDraftFile(), req.GetReplaceFile())
+	}
+	run("preview done", func() bool { return !signal.Peek(pg.preview.loading) && signal.Peek(pg.preview.result) != nil })
+}
+
+func TestInstructionLoadCoalescingConfigRefreshAndAsyncUnlinked(t *testing.T) {
+	// 1. Overlapping forced refresh coalesces callbacks so earlier callers are never stranded.
+	req1Started := make(chan struct{})
+	req1Release := make(chan struct{})
+	req2Release := make(chan struct{})
+	var listCall atomic.Int32
+	m, run := answeredModel(t, func(a asked) {
+		if a.Type() != protocol.TypeListInstructions {
+			return
+		}
+		n := int(listCall.Add(1))
+		switch n {
+		case 1:
+			close(req1Started)
+			<-req1Release
+		case 2:
+			<-req2Release
+		}
+		a.reply(protocol.TypeInstructions, &protocol.Instructions{
+			Items: []*protocol.InstructionInfo{
+				{
+					File:    instructions.BuiltinChatTex,
+					Name:    "TeX math in Chat",
+					Enabled: n >= 2,
+					Builtin: true,
+					Content: instructions.BuiltinSource(instructions.BuiltinChatTex),
+				},
+			},
+			Deliveries: defaultInstructionDeliveries(),
+		})
+	})
+
+	var cb1Called, cb2Called bool
+	var cb1Enabled bool
+	m.loadInstructions(true, func(res *protocol.Instructions, err error) {
+		cb1Called = true
+		if err == nil {
+			cb1Enabled = chatTexEnabled(res.GetItems())
+		}
+	})
+	<-req1Started
+	// Second forced refresh supersedes the first while first is still in flight.
+	m.loadInstructions(true, func(_ *protocol.Instructions, _ error) {
+		cb2Called = true
+	})
+
+	// Release first (stale) then second (latest).
+	close(req1Release)
+	close(req2Release)
+	run("coalesced callbacks", func() bool { return cb1Called && cb2Called })
+	if !cb1Enabled {
+		t.Fatal("expected earlier coalesced callback to receive the latest snapshot")
+	}
+
+	// 2. reloadSyncedConfig refreshes m.settings.Instructions when loaded.
+	beforeCalls := listCall.Load()
+	beforeSeq := signal.Peek(m.settings.InstructionsSeq)
+	m.reloadSyncedConfig()
+	run("config refresh", func() bool { return signal.Peek(m.settings.InstructionsSeq) > beforeSeq })
+	if listCall.Load() <= beforeCalls {
+		t.Fatal("expected reloadSyncedConfig to trigger ListInstructions refresh")
+	}
+
+	// 3. Unlinked loadInstructions with m.post != nil runs off-thread and delivers via m.post.
+	t.Setenv("MAKO_HOME", t.TempDir())
+	unlinked := newModel(config.Default(), "")
+	uiCh := make(chan func(), 16)
+	unlinked.post = func(fn func()) { uiCh <- fn }
+	unlinked.loadInstructions(true, nil)
+	if signal.Peek(unlinked.settings.InstructionsLoaded) {
+		t.Fatal("unlinked loadInstructions ran synchronously on UI thread instead of posting asynchronously")
+	}
+	if !signal.Peek(unlinked.settings.InstructionsLoading) {
+		t.Fatal("expected InstructionsLoading=true while unlinked snapshot runs in background")
+	}
+	select {
+	case fn := <-uiCh:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background unlinked snapshot")
+	}
+	if !signal.Peek(unlinked.settings.InstructionsLoaded) || signal.Peek(unlinked.settings.InstructionsLoading) {
+		t.Fatalf("after posted unlinked snapshot: loaded=%v loading=%v",
+			signal.Peek(unlinked.settings.InstructionsLoaded), signal.Peek(unlinked.settings.InstructionsLoading))
 	}
 }

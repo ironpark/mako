@@ -54,6 +54,9 @@ message SaveInstruction {
   string file = 2;
   bytes content = 3;
   bool check_only = 4;
+  bool create_only = 5;           // fail if destination file already exists on disk (including broken files)
+  string replace_file = 6;        // atomic rename: write file and remove replace_file
+  optional bool set_enabled = 7;  // daemon-side toggle when content is empty
 }
 
 // InstructionSaved answers SaveInstruction (revision 111).
@@ -86,8 +89,9 @@ message PreviewInstructions {
   string space = 5;
   string mode = 6; // "main" (default) or "subagent"
   optional bool mcp_enabled = 7;
-  string draft_file = 8; // optional filename overlaid in-memory with draft_body
+  string draft_file = 8;    // optional filename overlaid in-memory with draft_body
   bytes draft_body = 9;
+  string replace_file = 10; // optional filename omitted before overlaying draft_file (rename preview)
 }
 
 // InstructionPreviewSection describes one rendered layer or file included in an

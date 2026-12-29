@@ -29,6 +29,7 @@ public  final class PreviewInstructions extends
     mode_ = "";
     draftFile_ = "";
     draftBody_ = com.google.protobuf.ByteString.EMPTY;
+    replaceFile_ = "";
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -459,6 +460,73 @@ public  final class PreviewInstructions extends
   private void clearDraftBody() {
 
     draftBody_ = getDefaultInstance().getDraftBody();
+  }
+
+  public static final int REPLACE_FILE_FIELD_NUMBER = 10;
+  private java.lang.String replaceFile_;
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @return The replaceFile.
+   */
+  @java.lang.Override
+  public java.lang.String getReplaceFile() {
+    return replaceFile_;
+  }
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @return The bytes for replaceFile.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getReplaceFileBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(replaceFile_);
+  }
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @param value The replaceFile to set.
+   */
+  private void setReplaceFile(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    replaceFile_ = value;
+  }
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   */
+  private void clearReplaceFile() {
+
+    replaceFile_ = getDefaultInstance().getReplaceFile();
+  }
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @param value The bytes for replaceFile to set.
+   */
+  private void setReplaceFileBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    replaceFile_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.PreviewInstructions parseFrom(
@@ -1011,6 +1079,75 @@ public  final class PreviewInstructions extends
       return this;
     }
 
+    /**
+     * <pre>
+     * optional filename omitted before overlaying draft_file (rename preview)
+     * </pre>
+     *
+     * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+     * @return The replaceFile.
+     */
+    @java.lang.Override
+    public java.lang.String getReplaceFile() {
+      return instance.getReplaceFile();
+    }
+    /**
+     * <pre>
+     * optional filename omitted before overlaying draft_file (rename preview)
+     * </pre>
+     *
+     * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+     * @return The bytes for replaceFile.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getReplaceFileBytes() {
+      return instance.getReplaceFileBytes();
+    }
+    /**
+     * <pre>
+     * optional filename omitted before overlaying draft_file (rename preview)
+     * </pre>
+     *
+     * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+     * @param value The replaceFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReplaceFile(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setReplaceFile(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * optional filename omitted before overlaying draft_file (rename preview)
+     * </pre>
+     *
+     * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReplaceFile() {
+      copyOnWrite();
+      instance.clearReplaceFile();
+      return this;
+    }
+    /**
+     * <pre>
+     * optional filename omitted before overlaying draft_file (rename preview)
+     * </pre>
+     *
+     * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+     * @param value The bytes for replaceFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReplaceFileBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setReplaceFileBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PreviewInstructions)
   }
   @java.lang.Override
@@ -1037,10 +1174,11 @@ public  final class PreviewInstructions extends
             "mcpEnabled_",
             "draftFile_",
             "draftBody_",
+            "replaceFile_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1007\u0000\b\u0208\t\n";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1007\u0000\b\u0208\t\n\n\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

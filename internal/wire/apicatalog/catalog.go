@@ -296,6 +296,10 @@ var rawDefs = []methodDef{
 			return ok && ev.GetDone()
 		},
 	},
+	{req: protocol.TypeListInstructions, resps: []protocol.Type{protocol.TypeInstructions}, mode: ModeUnary, minRev: protocol.RevisionInstructions, category: "agents", summary: "List built-in and user agent instruction files and per-agent delivery mechanisms"},
+	{req: protocol.TypeSaveInstruction, resps: []protocol.Type{protocol.TypeInstructionSaved}, mode: ModeUnary, minRev: protocol.RevisionInstructions, category: "agents", summary: "Validate, toggle, rename, or atomically save a user agent instruction file"},
+	{req: protocol.TypeDeleteInstruction, resps: []protocol.Type{protocol.TypeInstructionDeleted}, mode: ModeUnary, minRev: protocol.RevisionInstructions, category: "agents", summary: "Delete a user agent instruction file or restore a built-in default"},
+	{req: protocol.TypePreviewInstructions, resps: []protocol.Type{protocol.TypeInstructionPreview}, mode: ModeUnary, minRev: protocol.RevisionInstructions, category: "agents", summary: "Render and assemble effective agent instructions for a target agent and profile"},
 
 	// Plugins, blocks, panels, CRDT sync
 	{req: protocol.TypeJSCacheRequest, resps: []protocol.Type{protocol.TypeJSCacheResult}, mode: ModeUnary, minRev: protocol.RevisionJSCache, category: "plugins", localOnly: true, summary: "Inspect or clear the local compiled JS cache"},

@@ -173,69 +173,152 @@ func localInstructionsSnapshot() ([]*protocol.InstructionInfo, []*protocol.Instr
 }
 
 // ensureInstructionsLoaded populates the shared instruction snapshot once if
-// not yet loaded.
+// not yet loaded (or if only an unlinked local snapshot was loaded before the
+// daemon link became ready).
 func (m *model) ensureInstructionsLoaded() {
 	if m == nil || m.settings == nil {
 		return
 	}
-	if signal.Peek(m.settings.InstructionsLoaded) || signal.Peek(m.settings.InstructionsLoading) {
+	if signal.Peek(m.settings.InstructionsLoading) {
+		return
+	}
+	linked := m.link != nil && m.link.isLinked()
+	if signal.Peek(m.settings.InstructionsLoaded) && (!linked || m.settings.instructionsLoadedLinked) {
 		return
 	}
 	m.loadInstructions(false, nil)
 }
 
+// currentInstructionsSnapshot returns the latest cached snapshot on m.settings.
+func (m *model) currentInstructionsSnapshot() *protocol.Instructions {
+	if m == nil || m.settings == nil {
+		return &protocol.Instructions{}
+	}
+	return &protocol.Instructions{
+		Items:      signal.Peek(m.settings.Instructions),
+		Deliveries: signal.Peek(m.settings.InstructionDeliveries),
+		ReadError:  signal.Peek(m.settings.InstructionsErr),
+	}
+}
+
+// invalidateInstructions refreshes the shared instruction snapshot when
+// daemon config changes or when the daemon link connects/relinks.
+func (m *model) invalidateInstructions(resetLoaded bool) {
+	if m == nil || m.settings == nil {
+		return
+	}
+	wasLoaded := signal.Peek(m.settings.InstructionsLoaded)
+	wasLoading := signal.Peek(m.settings.InstructionsLoading)
+	viewing := m.settings.showingSection("agents") || m.settings.showingSection("instructions")
+	if resetLoaded {
+		m.settings.instructionsLoadedLinked = false
+		signal.Set(m.settings.InstructionsLoaded, false)
+	}
+	if m.link == nil || !m.link.isLinked() {
+		if wasLoaded {
+			m.settings.instructionsLoadedLinked = false
+			signal.Set(m.settings.InstructionsLoaded, false)
+		}
+		return
+	}
+	if wasLoaded || wasLoading || viewing {
+		m.loadInstructions(true, nil)
+	}
+}
+
+// unlinkInstructions clears loaded instruction state on daemon disconnect and
+// fails any queued callbacks so page loaders are never stranded.
+func (m *model) unlinkInstructions() {
+	if m == nil || m.settings == nil {
+		return
+	}
+	m.settings.instructionsGen++
+	m.settings.instructionsLoadedLinked = false
+	signal.Set(m.settings.InstructionsLoaded, false)
+	signal.Set(m.settings.InstructionsLoading, false)
+	if waiters := m.settings.instructionsWaiters; len(waiters) > 0 {
+		m.settings.instructionsWaiters = nil
+		err := errors.New(T("Daemon link is unavailable"))
+		for _, fn := range waiters {
+			fn(nil, err)
+		}
+	}
+}
+
 // loadInstructions refreshes the shared instruction snapshot from the daemon
-// (or falls back to local disk when not linked).
+// (or falls back to local disk off the UI goroutine when not linked).
+// Callbacks passed as onDone are coalesced across overlapping refreshes so a
+// newer forced refresh never strands earlier callers.
 func (m *model) loadInstructions(force bool, onDone func(*protocol.Instructions, error)) {
 	if m == nil || m.settings == nil {
 		return
 	}
+	if onDone != nil {
+		m.settings.instructionsWaiters = append(m.settings.instructionsWaiters, onDone)
+	}
 	if !force && signal.Peek(m.settings.InstructionsLoading) {
 		return
 	}
-	if m.link == nil || !m.link.isLinked() {
-		items, deliveries, readErr := localInstructionsSnapshot()
-		signal.Set(m.settings.Instructions, items)
-		signal.Set(m.settings.InstructionDeliveries, deliveries)
-		signal.Set(m.settings.InstructionsLoaded, true)
-		signal.Set(m.settings.InstructionsLoading, false)
-		signal.Set(m.settings.InstructionsErr, readErr)
-		if onDone != nil {
-			onDone(&protocol.Instructions{
-				Items:      items,
-				Deliveries: deliveries,
-				ReadError:  readErr,
-			}, nil)
-		}
-		return
-	}
+
 	m.settings.instructionsGen++
 	gen := m.settings.instructionsGen
+	linked := m.link != nil && m.link.isLinked()
 	signal.Set(m.settings.InstructionsLoading, true)
 	signal.Set(m.settings.InstructionsErr, "")
-	req := &protocol.ListInstructions{IncludeContent: true}
 
 	apply := func(res *protocol.Instructions, err error) {
 		if m.settings.instructionsGen != gen {
 			return
 		}
+		waiters := m.settings.instructionsWaiters
+		m.settings.instructionsWaiters = nil
 		signal.Set(m.settings.InstructionsLoading, false)
 		if err != nil {
 			signal.Set(m.settings.InstructionsErr, err.Error())
-			if onDone != nil {
-				onDone(nil, err)
+			for _, fn := range waiters {
+				fn(nil, err)
 			}
 			return
 		}
+		m.settings.instructionsSeqVal++
+		seq := m.settings.instructionsSeqVal
 		signal.Set(m.settings.Instructions, res.GetItems())
 		signal.Set(m.settings.InstructionDeliveries, res.GetDeliveries())
 		signal.Set(m.settings.InstructionsLoaded, true)
+		m.settings.instructionsLoadedLinked = linked
 		signal.Set(m.settings.InstructionsErr, res.GetReadError())
-		if onDone != nil {
-			onDone(res, nil)
+		for _, fn := range waiters {
+			fn(res, nil)
 		}
+		signal.Set(m.settings.InstructionsSeq, seq)
 	}
 
+	if !linked {
+		if m.post == nil {
+			items, deliveries, readErr := localInstructionsSnapshot()
+			apply(&protocol.Instructions{
+				Items:      items,
+				Deliveries: deliveries,
+				ReadError:  readErr,
+			}, nil)
+			return
+		}
+		post := m.post
+		go func() {
+			items, deliveries, readErr := localInstructionsSnapshot()
+			res := &protocol.Instructions{
+				Items:      items,
+				Deliveries: deliveries,
+				ReadError:  readErr,
+			}
+			post(func() {
+				apply(res, nil)
+			})
+		}()
+		return
+	}
+
+	req := &protocol.ListInstructions{IncludeContent: true}
 	if m.post == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -310,8 +393,18 @@ func activeUserInstructionCount(items []*protocol.InstructionInfo) int {
 	return n
 }
 
+func chatTexBroken(items []*protocol.InstructionInfo) bool {
+	if it := instructionInfoByFile(items, instructions.BuiltinChatTex); it != nil {
+		return it.GetParseError() != ""
+	}
+	return false
+}
+
 func chatTexEnabled(items []*protocol.InstructionInfo) bool {
 	if it := instructionInfoByFile(items, instructions.BuiltinChatTex); it != nil {
+		if it.GetParseError() != "" {
+			return false
+		}
 		return it.GetEnabled()
 	}
 	return true
@@ -348,24 +441,8 @@ func builtinFieldsMatchDefault(file string, f instructionFields) bool {
 	return normalizeInstructionBody(f.Body) == normalizeInstructionBody(b.Body)
 }
 
-func builtinInfoMatchesDefault(info *protocol.InstructionInfo) bool {
-	if info == nil || !info.GetBuiltin() {
-		return false
-	}
-	if !info.GetOverridden() {
-		return true
-	}
-	inst, err := instructions.ParseStatic(info.GetFile(), info.GetContent())
-	if err != nil {
-		return false
-	}
-	return builtinFieldsMatchDefault(info.GetFile(), instructionFieldsFromInst(inst))
-}
-
 // setBuiltinInstructionEnabled toggles a built-in instruction ON or OFF via the
-// daemon RPCs. Turning OFF writes an override with enabled: false; turning ON
-// restores the clean embedded built-in via DeleteInstruction when there are no
-// content/metadata customizations, or updates enabled: true while preserving edits.
+// daemon's atomic SaveInstruction(SetEnabled) RPC.
 func (m *model) setBuiltinInstructionEnabled(file string, enabled bool, onDone func(error)) {
 	if m == nil || m.link == nil || !m.link.isLinked() {
 		err := errors.New(T("Daemon link is unavailable"))
@@ -374,44 +451,21 @@ func (m *model) setBuiltinInstructionEnabled(file string, enabled bool, onDone f
 		}
 		return
 	}
-	b := instructions.Builtin(file)
-	if b == nil {
+	if !instructions.IsBuiltin(file) {
 		err := fmt.Errorf("unknown built-in instruction %q", file)
 		if onDone != nil {
 			onDone(err)
 		}
 		return
 	}
-	var current *instructions.Instruction
-	if info := instructionInfoByFile(signal.Peek(m.settings.Instructions), file); info != nil && len(info.GetContent()) > 0 {
-		if parsed, err := instructions.ParseStatic(file, info.GetContent()); err == nil {
-			current = parsed
-		}
-	}
-	if current == nil {
-		current = b.Clone()
-	}
 
-	restoreClean := enabled && builtinFieldsMatchDefault(file, instructionFieldsFromInst(current))
-	current.Enabled = enabled
-	formatted := instructions.Format(current)
+	req := &protocol.SaveInstruction{
+		File:       file,
+		SetEnabled: proto.Bool(enabled),
+	}
 
 	work := func(ctx context.Context, c *client.Client) error {
-		if restoreClean {
-			_, err := c.DeleteInstruction(ctx, &protocol.DeleteInstruction{File: file})
-			if err != nil {
-				// Already restored (no override file on disk): treat as success.
-				low := strings.ToLower(err.Error())
-				if !strings.Contains(low, "no such file") && !strings.Contains(low, "not exist") {
-					return err
-				}
-			}
-			return nil
-		}
-		_, err := c.SaveInstruction(ctx, &protocol.SaveInstruction{
-			File:    file,
-			Content: formatted,
-		})
+		_, err := c.SaveInstruction(ctx, req)
 		return err
 	}
 
@@ -455,11 +509,20 @@ func (m *model) setBuiltinInstructionEnabled(file string, enabled bool, onDone f
 // instructionsSummaryCard is the compact instructions card on Settings ▸ Agents ▸ Every agent.
 func instructionsSummaryCard(m *model) ggui.Widget {
 	m.ensureInstructionsLoaded()
+	texDisabled := ggui.Derived(func(read ggui.Read) bool {
+		if !read.Get(m.settings.InstructionsLoaded) {
+			return true
+		}
+		return chatTexBroken(read.Get(m.settings.Instructions))
+	})
 	texOn := ggui.Bind(
 		func(read ggui.Read) bool {
 			return chatTexEnabled(read.Get(m.settings.Instructions))
 		},
 		func(_ ggui.UI, v bool) {
+			if !signal.Peek(m.settings.InstructionsLoaded) || chatTexBroken(signal.Peek(m.settings.Instructions)) {
+				return
+			}
 			m.setBuiltinInstructionEnabled(instructions.BuiltinChatTex, v, nil)
 		},
 	)
@@ -475,7 +538,7 @@ func instructionsSummaryCard(m *model) ggui.Widget {
 		row(
 			T("TeX math in Chat"),
 			T("Tell agents Mako's Chat view typesets TeX math instead of Unicode."),
-			ui.Switch(texOn, "").Name(T("TeX math in Chat")),
+			ui.Switch(texOn, "").BindDisabled(texDisabled).Name(T("TeX math in Chat")),
 		),
 		row(
 			T("Agent instructions"),
@@ -553,25 +616,27 @@ func agentInstructionsSection(m *model, agentName, profile, target string) ggui.
 // Preview Modal ---------------------------------------------------------------
 
 type instructionPreviewState struct {
-	open      *ggui.StateValue[bool]
-	target    *ggui.StateValue[string]
-	draftFile *ggui.StateValue[string]
-	draftBody *ggui.StateValue[string]
-	loading   *ggui.StateValue[bool]
-	result    *ggui.StateValue[*protocol.InstructionPreview]
-	err       *ggui.StateValue[string]
-	seq       uint64
+	open        *ggui.StateValue[bool]
+	target      *ggui.StateValue[string]
+	draftFile   *ggui.StateValue[string]
+	draftBody   *ggui.StateValue[string]
+	replaceFile *ggui.StateValue[string]
+	loading     *ggui.StateValue[bool]
+	result      *ggui.StateValue[*protocol.InstructionPreview]
+	err         *ggui.StateValue[string]
+	seq         uint64
 }
 
 func newInstructionPreviewState(initialTarget string) *instructionPreviewState {
 	return &instructionPreviewState{
-		open:      ggui.State(false),
-		target:    ggui.State(initialTarget),
-		draftFile: ggui.State(""),
-		draftBody: ggui.State(""),
-		loading:   ggui.State(false),
-		result:    ggui.State((*protocol.InstructionPreview)(nil)).WithEqual(func(a, b *protocol.InstructionPreview) bool { return proto.Equal(a, b) }),
-		err:       ggui.State(""),
+		open:        ggui.State(false),
+		target:      ggui.State(initialTarget),
+		draftFile:   ggui.State(""),
+		draftBody:   ggui.State(""),
+		replaceFile: ggui.State(""),
+		loading:     ggui.State(false),
+		result:      ggui.State((*protocol.InstructionPreview)(nil)).WithEqual(func(a, b *protocol.InstructionPreview) bool { return proto.Equal(a, b) }),
+		err:         ggui.State(""),
 	}
 }
 
@@ -585,12 +650,17 @@ func defaultPreviewTarget(m *model) string {
 }
 
 func (ps *instructionPreviewState) openFor(m *model, target, draftFile, draftBody string) {
+	ps.openForDraft(m, target, draftFile, draftBody, "")
+}
+
+func (ps *instructionPreviewState) openForDraft(m *model, target, draftFile, draftBody, replaceFile string) {
 	if strings.TrimSpace(target) == "" {
 		target = defaultPreviewTarget(m)
 	}
 	signal.Set(ps.target, target)
 	signal.Set(ps.draftFile, draftFile)
 	signal.Set(ps.draftBody, draftBody)
+	signal.Set(ps.replaceFile, replaceFile)
 	signal.Set(ps.open, true)
 	ps.run(m)
 }
@@ -609,12 +679,13 @@ func (ps *instructionPreviewState) run(m *model) {
 	}
 	agentName, profile := agentspec.SplitTarget(target)
 	req := &protocol.PreviewInstructions{
-		Agent:     agentName,
-		Profile:   profile,
-		Project:   activeLocalProjectDir(m),
-		Mode:      "main",
-		DraftFile: strings.TrimSpace(signal.Peek(ps.draftFile)),
-		DraftBody: []byte(signal.Peek(ps.draftBody)),
+		Agent:       agentName,
+		Profile:     profile,
+		Project:     activeLocalProjectDir(m),
+		Mode:        "main",
+		DraftFile:   strings.TrimSpace(signal.Peek(ps.draftFile)),
+		DraftBody:   []byte(signal.Peek(ps.draftBody)),
+		ReplaceFile: strings.TrimSpace(signal.Peek(ps.replaceFile)),
 	}
 	ps.seq++
 	seq := ps.seq
@@ -898,6 +969,7 @@ type instructionPage struct {
 	previewTarget *ggui.StateValue[string]
 	preview       *instructionPreviewState
 	nextID        int
+	appliedSeq    uint64
 }
 
 func newInstructionPage(m *model) *instructionPage {
@@ -956,16 +1028,17 @@ func (pg *instructionPage) field(id int, f func(*instructionDraft) *string) ggui
 	)
 }
 
-func (pg *instructionPage) selectByFile(file string) {
+func (pg *instructionPage) selectByFile(file string) bool {
 	if file == "" {
-		return
+		return false
 	}
 	for _, d := range signal.Peek(pg.drafts) {
 		if d.File == file || d.filename() == file {
 			signal.Set(pg.open, d.ID)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (pg *instructionPage) load(dropUnsaved bool) {
@@ -981,101 +1054,135 @@ func (pg *instructionPage) load(dropUnsaved bool) {
 			signal.Set(pg.loadErr, err.Error())
 			return
 		}
-		if res.GetReadError() != "" {
-			signal.Set(pg.loadErr, res.GetReadError())
+		if pg.m != nil && pg.m.settings != nil {
+			pg.appliedSeq = pg.m.settings.instructionsSeqVal
 		}
-		signal.Set(pg.deliveries, res.GetDeliveries())
+		pg.applySnapshot(res, dropUnsaved)
+	})
+}
 
-		prevByFile := map[string]instructionDraft{}
-		prevOpenFile := ""
-		openID := signal.Peek(pg.open)
-		for _, old := range signal.Peek(pg.drafts) {
-			if old.File != "" {
-				prevByFile[old.File] = old
-			}
-			if old.ID == openID {
-				prevOpenFile = cmp.Or(old.File, old.filename())
-			}
+func (pg *instructionPage) applySnapshot(res *protocol.Instructions, dropUnsaved bool) {
+	signal.Set(pg.loadErr, res.GetReadError())
+	signal.Set(pg.deliveries, res.GetDeliveries())
+
+	prevDrafts := signal.Peek(pg.drafts)
+	prevByFile := map[string]instructionDraft{}
+	prevOpenID := signal.Peek(pg.open)
+	prevOpenFile := ""
+	for _, old := range prevDrafts {
+		if old.File != "" {
+			prevByFile[old.File] = old
 		}
+		if old.ID == prevOpenID {
+			prevOpenFile = cmp.Or(old.File, old.filename())
+		}
+	}
 
-		var drafts []instructionDraft
-		var broken []brokenInstruction
-		for _, info := range res.GetItems() {
-			if info.GetParseError() != "" {
+	var drafts []instructionDraft
+	var broken []brokenInstruction
+	seenFiles := map[string]bool{}
+	brokenFiles := map[string]bool{}
+	for _, info := range res.GetItems() {
+		if info.GetParseError() != "" {
+			broken = append(broken, brokenInstruction{
+				File:    info.GetFile(),
+				Path:    info.GetPath(),
+				Builtin: info.GetBuiltin(),
+				Err:     info.GetParseError(),
+			})
+			brokenFiles[info.GetFile()] = true
+			continue
+		}
+		var fields instructionFields
+		if len(info.GetContent()) > 0 {
+			if parsed, perr := instructions.ParseStatic(info.GetFile(), info.GetContent()); perr == nil {
+				fields = instructionFieldsFromInst(parsed)
+			} else {
 				broken = append(broken, brokenInstruction{
 					File:    info.GetFile(),
 					Path:    info.GetPath(),
 					Builtin: info.GetBuiltin(),
-					Err:     info.GetParseError(),
+					Err:     perr.Error(),
 				})
+				brokenFiles[info.GetFile()] = true
 				continue
 			}
-			var fields instructionFields
-			if len(info.GetContent()) > 0 {
-				if parsed, perr := instructions.ParseStatic(info.GetFile(), info.GetContent()); perr == nil {
-					fields = instructionFieldsFromInst(parsed)
-				} else {
-					broken = append(broken, brokenInstruction{
-						File:    info.GetFile(),
-						Path:    info.GetPath(),
-						Builtin: info.GetBuiltin(),
-						Err:     perr.Error(),
-					})
-					continue
-				}
-			} else {
-				fields = instructionFields{
-					Stem:          instructions.Stem(info.GetFile()),
-					Name:          info.GetName(),
-					Description:   info.GetDescription(),
-					Enabled:       info.GetEnabled(),
-					Order:         int(info.GetOrder()),
-					Agents:        strings.Join(info.GetAgents(), ", "),
-					ExcludeAgents: strings.Join(info.GetExcludeAgents(), ", "),
-				}
+		} else {
+			fields = instructionFields{
+				Stem:          instructions.Stem(info.GetFile()),
+				Name:          info.GetName(),
+				Description:   info.GetDescription(),
+				Enabled:       info.GetEnabled(),
+				Order:         int(info.GetOrder()),
+				Agents:        strings.Join(info.GetAgents(), ", "),
+				ExcludeAgents: strings.Join(info.GetExcludeAgents(), ", "),
 			}
+		}
 
-			d := instructionDraft{
-				ID:                pg.id(),
-				File:              info.GetFile(),
-				Builtin:           info.GetBuiltin(),
-				Overridden:        info.GetOverridden(),
-				BuiltinContent:    string(info.GetBuiltinContent()),
-				Path:              info.GetPath(),
-				instructionFields: fields,
-				Saved:             fields,
-			}
-			if prev, ok := prevByFile[d.File]; ok {
-				d.ID = prev.ID
+		d := instructionDraft{
+			ID:                pg.id(),
+			File:              info.GetFile(),
+			Builtin:           info.GetBuiltin(),
+			Overridden:        info.GetOverridden(),
+			BuiltinContent:    string(info.GetBuiltinContent()),
+			Path:              info.GetPath(),
+			instructionFields: fields,
+			Saved:             fields,
+		}
+		if prev, ok := prevByFile[d.File]; ok {
+			d.ID = prev.ID
+			if !dropUnsaved && (prev.edited() || prev.Saving) {
+				d.Customizing = prev.Customizing
+				d.instructionFields = prev.instructionFields
+				d.Err = prev.Err
+				d.Saving = prev.Saving
+				d.AutoStem = prev.AutoStem
+				if prev.Saving {
+					d.Saved = prev.Saved
+				}
+			} else if d.Builtin && prev.Overridden && !d.Overridden {
+				d.Customizing = false
+			} else {
 				d.Customizing = prev.Customizing
 			}
-			if d.Builtin && d.Overridden && !builtinFieldsMatchDefault(d.File, d.instructionFields) {
-				d.Customizing = true
-			}
-			drafts = append(drafts, d)
 		}
+		if d.Builtin && d.Overridden && !builtinFieldsMatchDefault(d.File, d.Saved) {
+			d.Customizing = true
+		}
+		seenFiles[d.File] = true
+		drafts = append(drafts, d)
+	}
 
-		if !dropUnsaved {
-			for _, old := range signal.Peek(pg.drafts) {
-				if old.File == "" {
-					drafts = append(drafts, old)
+	if !dropUnsaved {
+		for _, old := range prevDrafts {
+			if old.File == "" {
+				drafts = append(drafts, old)
+				continue
+			}
+			if !seenFiles[old.File] && (old.Saving || (old.edited() && !brokenFiles[old.File])) {
+				if !old.Saving {
+					old.File = ""
 				}
+				drafts = append(drafts, old)
 			}
 		}
-		sortInstructionDrafts(drafts)
-		signal.Set(pg.drafts, drafts)
-		signal.Set(pg.broken, broken)
+	}
+	sortInstructionDrafts(drafts)
+	signal.Set(pg.drafts, drafts)
+	signal.Set(pg.broken, broken)
 
-		// Honor pending navigation jump from an agent/profile chip.
+	// Honor pending navigation jump from an agent/profile chip once drafts are loaded.
+	if pg.m != nil && pg.m.settings != nil {
 		if want := signal.Peek(pg.m.settings.InstructionSelect); want != "" {
-			signal.Set(pg.m.settings.InstructionSelect, "")
-			pg.selectByFile(want)
+			if pg.selectByFile(want) || !signal.Peek(pg.loading) {
+				signal.Set(pg.m.settings.InstructionSelect, "")
+			}
 			return
 		}
-		if prevOpenFile != "" {
-			pg.selectByFile(prevOpenFile)
-		}
-	})
+	}
+	if !slices.ContainsFunc(drafts, func(d instructionDraft) bool { return d.ID == prevOpenID }) && prevOpenFile != "" {
+		pg.selectByFile(prevOpenFile)
+	}
 }
 
 func sortInstructionDrafts(drafts []instructionDraft) {
@@ -1179,9 +1286,29 @@ func (pg *instructionPage) customizeBuiltin(id int) {
 	})
 }
 
+func (pg *instructionPage) isBrokenFile(file string) bool {
+	if file == "" {
+		return false
+	}
+	for _, b := range signal.Peek(pg.broken) {
+		if strings.EqualFold(b.File, file) {
+			return true
+		}
+	}
+	if pg.m != nil && pg.m.settings != nil {
+		if info := instructionInfoByFile(signal.Peek(pg.m.settings.Instructions), file); info != nil && info.GetParseError() != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (pg *instructionPage) toggleBuiltin(id int, enabled bool) {
 	d := pg.peekDraft(id)
-	if !d.Builtin || d.File == "" {
+	if !d.Builtin || d.File == "" || d.Saving {
+		return
+	}
+	if pg.m == nil || pg.m.settings == nil || !signal.Peek(pg.m.settings.InstructionsLoaded) || pg.isBrokenFile(d.File) {
 		return
 	}
 	pg.update(id, func(cur *instructionDraft) {
@@ -1196,7 +1323,14 @@ func (pg *instructionPage) toggleBuiltin(id int, enabled bool) {
 			})
 			return
 		}
-		pg.load(false)
+		pg.update(id, func(cur *instructionDraft) {
+			cur.Saving = false
+			cur.Err = ""
+		})
+		if pg.m != nil && pg.m.settings != nil {
+			pg.appliedSeq = pg.m.settings.instructionsSeqVal
+			pg.applySnapshot(pg.m.currentInstructionsSnapshot(), false)
+		}
 	})
 }
 
@@ -1211,6 +1345,11 @@ func (pg *instructionPage) checkFilename(id int, stem string, isBuiltin bool) (s
 	}
 	for _, other := range signal.Peek(pg.drafts) {
 		if other.ID != id && (other.File == file || other.filename() == file) {
+			return "", fmt.Errorf(T("There is already an instruction file named %s."), file)
+		}
+	}
+	for _, b := range signal.Peek(pg.broken) {
+		if strings.EqualFold(b.File, file) {
 			return "", fmt.Errorf(T("There is already an instruction file named %s."), file)
 		}
 	}
@@ -1234,7 +1373,8 @@ func (pg *instructionPage) save(id int) {
 		return
 	}
 	d.Stem = instructions.Stem(file)
-	inst := d.toInstruction()
+	submitted := d.instructionFields
+	inst := submitted.toInstruction()
 	data := instructions.Format(inst)
 	if len(data) > instructions.MaxFileBytes {
 		fail(fmt.Errorf(T("Instruction is %d bytes; maximum allowed is %d bytes."), len(data), instructions.MaxFileBytes))
@@ -1250,30 +1390,26 @@ func (pg *instructionPage) save(id int) {
 	}
 
 	oldFile := d.File
+	renameFrom := ""
+	if oldFile != "" && oldFile != file && !d.Builtin {
+		renameFrom = oldFile
+	}
+	createOnly := oldFile == "" || oldFile != file
+
 	pg.update(id, func(cur *instructionDraft) {
 		cur.Saving = true
 		cur.Err = ""
-		cur.Stem = instructions.Stem(file)
+		cur.Stem = submitted.Stem
 		cur.AutoStem = false
 	})
 
 	work := func(ctx context.Context, c *client.Client) (*protocol.InstructionSaved, error) {
-		saved, err := c.SaveInstruction(ctx, &protocol.SaveInstruction{
-			File:    file,
-			Content: data,
+		return c.SaveInstruction(ctx, &protocol.SaveInstruction{
+			File:        file,
+			Content:     data,
+			CreateOnly:  createOnly,
+			ReplaceFile: renameFrom,
 		})
-		if err != nil {
-			return nil, err
-		}
-		if oldFile != "" && oldFile != file && !d.Builtin {
-			if _, derr := c.DeleteInstruction(ctx, &protocol.DeleteInstruction{File: oldFile}); derr != nil {
-				low := strings.ToLower(derr.Error())
-				if !strings.Contains(low, "no such file") && !strings.Contains(low, "not exist") {
-					return saved, derr
-				}
-			}
-		}
-		return saved, nil
 	}
 
 	finish := func(saved *protocol.InstructionSaved, err error) {
@@ -1284,19 +1420,22 @@ func (pg *instructionPage) save(id int) {
 		pg.update(id, func(cur *instructionDraft) {
 			cur.Saving = false
 			cur.File = file
-			cur.Stem = instructions.Stem(file)
 			cur.AutoStem = false
 			cur.Err = ""
+			cur.Saved = submitted
 			if cur.Builtin {
-				cur.Overridden = true
-				if builtinFieldsMatchDefault(cur.File, cur.instructionFields) && cur.Enabled {
+				if item := saved.GetItem(); item != nil {
+					cur.Overridden = item.GetOverridden()
+				} else {
+					cur.Overridden = true
+				}
+				if !cur.edited() && builtinFieldsMatchDefault(cur.File, submitted) && submitted.Enabled {
 					cur.Customizing = false
 				}
 			}
 			if item := saved.GetItem(); item != nil && item.GetPath() != "" {
 				cur.Path = item.GetPath()
 			}
-			cur.Saved = cur.instructionFields
 		})
 		list := slices.Clone(signal.Peek(pg.drafts))
 		sortInstructionDrafts(list)
@@ -1349,9 +1488,19 @@ func (pg *instructionPage) resetBuiltin(id int) {
 			pg.update(id, func(cur *instructionDraft) { cur.Err = err.Error() })
 			return
 		}
+		b := instructions.Builtin(d.File)
 		pg.update(id, func(cur *instructionDraft) {
+			if b != nil {
+				fields := instructionFieldsFromInst(b)
+				cur.instructionFields = fields
+				cur.Saved = fields
+			} else {
+				cur.instructionFields = cur.Saved
+			}
 			cur.Customizing = false
 			cur.Overridden = false
+			cur.Saving = false
+			cur.Err = ""
 		})
 		pg.load(false)
 	})
@@ -1406,18 +1555,34 @@ func (pg *instructionPage) deleteFile(file string, done func(error)) {
 func instructionSettings(m *model) ggui.Widget {
 	pg := newInstructionPage(m)
 
-	// Re-check InstructionSelect if updated while already mounted.
+	// Re-check InstructionSelect once drafts are loaded or when updated while mounted.
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		if m == nil || m.settings == nil {
 			return nil
 		}
 		want := read.Get(m.settings.InstructionSelect)
-		if want != "" {
-			signal.Set(m.settings.InstructionSelect, "")
-			pg.selectByFile(want)
+		if want == "" {
+			return nil
 		}
+		if read.Get(pg.loading) || len(read.Get(pg.drafts)) == 0 {
+			return nil
+		}
+		signal.Set(m.settings.InstructionSelect, "")
+		pg.selectByFile(want)
 		return nil
 	})
+
+	// Mirror external snapshot refreshes (Changed.Config P2P sync, relink, Every agent toggle)
+	// into the open Instructions tab while preserving unsaved local edits.
+	if m != nil && m.settings != nil {
+		signal.Watch(m.settings.InstructionsSeq, func(seq uint64) {
+			if seq == 0 || seq == pg.appliedSeq {
+				return
+			}
+			pg.appliedSeq = seq
+			pg.applySnapshot(m.currentInstructionsSnapshot(), false)
+		})
+	}
 
 	shape := ggui.Derived(func(read ggui.Read) string {
 		var b strings.Builder
@@ -1630,14 +1795,33 @@ func builtinInstructionDetail(m *model, pg *instructionPage, id int) ggui.Widget
 		func(ggui.Read) bool { return pg.draft(id).Enabled },
 		func(_ ggui.UI, v bool) { pg.toggleBuiltin(id, v) },
 	)
-	saving := ggui.Derived(func(ggui.Read) bool { return pg.draft(id).Saving })
+	disabled := ggui.Derived(func(read ggui.Read) bool {
+		cur := pg.draft(id)
+		if cur.Saving {
+			return true
+		}
+		if m != nil && m.settings != nil {
+			if !read.Get(m.settings.InstructionsLoaded) {
+				return true
+			}
+			if info := instructionInfoByFile(read.Get(m.settings.Instructions), cur.File); info != nil && info.GetParseError() != "" {
+				return true
+			}
+		}
+		for _, b := range read.Get(pg.broken) {
+			if strings.EqualFold(b.File, cur.File) {
+				return true
+			}
+		}
+		return false
+	})
 	head := ggui.Reactive(func() ggui.Widget {
 		cur := pg.draft(id)
 		return widget.Row(
 			widget.Text(cur.displayName()).Size(16).Weight(ggui.WeightSemibold).NoWrap(),
 			builtinTag(),
 			widget.Spacer(),
-			ui.Switch(enabledBind, "").BindDisabled(saving).Name(Tf("Toggle %s", cur.displayName())),
+			ui.Switch(enabledBind, "").BindDisabled(disabled).Name(Tf("Toggle %s", cur.displayName())),
 		).Gap(10).Align(widget.AlignCenter)
 	})
 	return detail(head, builtinInstructionBody(m, pg, id))
@@ -1892,7 +2076,11 @@ func instructionEditor(m *model, pg *instructionPage, id int) ggui.Widget {
 				cur := pg.peekDraft(id)
 				file := cmp.Or(cur.filename(), cur.File, "draft.md")
 				body := string(instructions.Format(cur.toInstruction()))
-				pg.preview.openFor(m, signal.Peek(pg.previewTarget), file, body)
+				replaceFile := ""
+				if cur.File != "" && cur.File != file {
+					replaceFile = cur.File
+				}
+				pg.preview.openForDraft(m, signal.Peek(pg.previewTarget), file, body, replaceFile)
 			}).Outline().Name(T("Preview assembled")),
 			widget.Box(ui.Select(targetBind).Options(opts).Format(targetLabel).Name(T("Preview agent"))).Width(160),
 		).Gap(6).Align(widget.AlignCenter)
@@ -2094,15 +2282,17 @@ func instructionLiveValidation(m *model, pg *instructionPage, id int) *ggui.Stat
 
 // instructionTargetsMenu mirrors metaPromptAgents for Applies to / Exclude target selection.
 func instructionTargetsMenu(m *model, targetsBind ggui.Binding[string], emptyLabel, menuName string, includeEvery bool) ggui.Widget {
-	picked := func() []string {
+	parsePicked := func(raw string) []string {
 		var out []string
-		for _, a := range splitList(signal.Get(targetsBind)) {
+		for _, a := range splitList(raw) {
 			if !slices.Contains(out, a) {
 				out = append(out, a)
 			}
 		}
 		return out
 	}
+	picked := func() []string { return parsePicked(signal.Get(targetsBind)) }
+	peekPicked := func() []string { return parsePicked(signal.Peek(targetsBind)) }
 	set := func(list []string) { signal.Set(targetsBind, strings.Join(list, ", ")) }
 	face := widget.Row(
 		widget.Expanded(ggui.Reactive(func() ggui.Widget {
@@ -2117,12 +2307,12 @@ func instructionTargetsMenu(m *model, targetsBind ggui.Binding[string], emptyLab
 
 	return ggui.Reactive(func() ggui.Widget {
 		targets := instructionTargetOptions(m, "")
-		for _, a := range picked() {
+		for _, a := range peekPicked() {
 			if !slices.Contains(targets, a) {
 				targets = append(targets, a)
 			}
 		}
-		clearBind := ggui.Bind(func(ggui.Read) bool { return len(picked()) == 0 }, func(ggui.UI, bool) { set(nil) })
+		clearBind := ggui.Bind(func(read ggui.Read) bool { return len(parsePicked(read.Get(targetsBind))) == 0 }, func(ggui.UI, bool) { set(nil) })
 		clearLabel := emptyLabel
 		if includeEvery {
 			clearLabel = T("Every agent")
@@ -2130,8 +2320,8 @@ func instructionTargetsMenu(m *model, targetsBind ggui.Binding[string], emptyLab
 		items := []ui.MenuEntry{ui.MenuCheck(clearLabel, clearBind), ui.MenuSeparator()}
 		for _, target := range targets {
 			tgt := target
-			on := ggui.Bind(func(ggui.Read) bool { return slices.Contains(picked(), tgt) }, func(_ ggui.UI, v bool) {
-				list := slices.DeleteFunc(picked(), func(a string) bool { return a == tgt })
+			on := ggui.Bind(func(read ggui.Read) bool { return slices.Contains(parsePicked(read.Get(targetsBind)), tgt) }, func(_ ggui.UI, v bool) {
+				list := slices.DeleteFunc(peekPicked(), func(a string) bool { return a == tgt })
 				if v {
 					list = append(list, tgt)
 				}

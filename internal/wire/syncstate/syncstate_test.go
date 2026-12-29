@@ -3,6 +3,7 @@ package syncstate
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -774,6 +775,107 @@ func TestValidInstructionFilenameAndMerge(t *testing.T) {
 	}
 	if _, ok := ab.GetInstructions()["UpperCase.md"]; ok {
 		t.Fatal("uppercase instruction key must be ignored on merge")
+	}
+}
+
+func TestInstructionSyncLimitsOversizedAndTombstonePayloads(t *testing.T) {
+	now := int64(1_700_000_000_000)
+	clk := crdt.NewClock("node-a", true)
+	t1 := FromHLC(clk.Now(now))
+	t2 := FromHLC(clk.Now(now + 10))
+
+	// 1. Oversized live instruction (>32 KiB) is rejected on merge and tombstones
+	// have any stray payload discarded.
+	dst := &protocol.AgentSyncState{}
+	src := &protocol.AgentSyncState{
+		Instructions: map[string]*protocol.BytesReg{
+			"too-big.md": {Value: bytes.Repeat([]byte("x"), MaxInstructionFileBytes+1), Clock: t1},
+			"max-ok.md":  {Value: bytes.Repeat([]byte("y"), MaxInstructionFileBytes), Clock: t1},
+			"deleted.md": {Deleted: true, Value: []byte("stray tombstone bytes"), Clock: t1},
+		},
+	}
+	if !MergeAgentConfig(dst, src, nil, now+50) {
+		t.Fatal("expected merge changed")
+	}
+	if _, ok := dst.GetInstructions()["too-big.md"]; ok {
+		t.Fatal("expected >32 KiB live instruction rejected during merge")
+	}
+	if len(dst.GetInstructions()["max-ok.md"].GetValue()) != MaxInstructionFileBytes {
+		t.Fatalf("max-ok.md len = %d, want %d", len(dst.GetInstructions()["max-ok.md"].GetValue()), MaxInstructionFileBytes)
+	}
+	delReg := dst.GetInstructions()["deleted.md"]
+	if delReg == nil || !delReg.GetDeleted() || len(delReg.GetValue()) != 0 {
+		t.Fatalf("tombstone should have empty payload, got %+v", delReg)
+	}
+
+	// 2. SanitizeAgentConfig cleans loaded disk state (oversized live, tombstone
+	// payload, invalid key, and >MaxSyncedInstructions count / >MaxSyncedInstructionsBytes).
+	loaded := &protocol.AgentSyncState{
+		Instructions: map[string]*protocol.BytesReg{
+			"../bad.md":  {Value: []byte("x"), Clock: t1},
+			"too-big.md": {Value: bytes.Repeat([]byte("x"), MaxInstructionFileBytes+5), Clock: t1},
+			"tomb.md":    {Deleted: true, Value: []byte("junk"), Clock: t1},
+		},
+	}
+	for i := range MaxSyncedInstructions + 5 {
+		name := fmt.Sprintf("f%03d.md", i)
+		loaded.Instructions[name] = &protocol.BytesReg{Value: []byte("ok"), Clock: t1}
+	}
+	if !SanitizeAgentConfig(loaded) {
+		t.Fatal("expected SanitizeAgentConfig to report changes")
+	}
+	if _, ok := loaded.Instructions["../bad.md"]; ok {
+		t.Fatal("expected invalid key removed by SanitizeAgentConfig")
+	}
+	if _, ok := loaded.Instructions["too-big.md"]; ok {
+		t.Fatal("expected oversized live instruction removed by SanitizeAgentConfig")
+	}
+	if len(loaded.Instructions["tomb.md"].GetValue()) != 0 {
+		t.Fatal("expected tombstone payload cleared by SanitizeAgentConfig")
+	}
+	liveCount := 0
+	for _, r := range loaded.Instructions {
+		if !r.GetDeleted() {
+			liveCount++
+		}
+	}
+	if liveCount != MaxSyncedInstructions {
+		t.Fatalf("live instruction count after sanitize = %d, want %d", liveCount, MaxSyncedInstructions)
+	}
+	if SanitizeAgentConfig(loaded) {
+		t.Fatal("expected SanitizeAgentConfig to be idempotent")
+	}
+
+	// 3. MergeAgentConfig enforces aggregate byte budget (MaxSyncedInstructionsBytes)
+	// and remains idempotent and commutative at the budget cap.
+	a := &protocol.AgentSyncState{Instructions: map[string]*protocol.BytesReg{}}
+	b := &protocol.AgentSyncState{Instructions: map[string]*protocol.BytesReg{}}
+	chunk := bytes.Repeat([]byte("a"), MaxInstructionFileBytes) // 32 KiB each; 32 files = 1 MiB
+	for i := range 20 {
+		a.Instructions[fmt.Sprintf("a%02d.md", i)] = &protocol.BytesReg{Value: chunk, Clock: t1}
+		b.Instructions[fmt.Sprintf("b%02d.md", i)] = &protocol.BytesReg{Value: chunk, Clock: t2}
+	}
+	ab := &protocol.AgentSyncState{}
+	MergeAgentConfig(ab, a, nil, now+50)
+	MergeAgentConfig(ab, b, nil, now+50)
+	ba := &protocol.AgentSyncState{}
+	MergeAgentConfig(ba, b, nil, now+50)
+	MergeAgentConfig(ba, a, nil, now+50)
+
+	totalBytes := 0
+	for _, r := range ab.GetInstructions() {
+		if !r.GetDeleted() {
+			totalBytes += len(r.GetValue())
+		}
+	}
+	if totalBytes > MaxSyncedInstructionsBytes {
+		t.Fatalf("merged live instruction bytes = %d, exceeds %d", totalBytes, MaxSyncedInstructionsBytes)
+	}
+	if !proto.Equal(ab, ba) {
+		t.Fatal("budget-capped instruction merge must be commutative")
+	}
+	if MergeAgentConfig(ab, b, nil, now+50) {
+		t.Fatal("budget-capped instruction merge must be idempotent")
 	}
 }
 

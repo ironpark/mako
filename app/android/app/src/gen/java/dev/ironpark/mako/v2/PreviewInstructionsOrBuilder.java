@@ -126,4 +126,24 @@ public interface PreviewInstructionsOrBuilder extends
    * @return The draftBody.
    */
   com.google.protobuf.ByteString getDraftBody();
+
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @return The replaceFile.
+   */
+  java.lang.String getReplaceFile();
+  /**
+   * <pre>
+   * optional filename omitted before overlaying draft_file (rename preview)
+   * </pre>
+   *
+   * <code>string replace_file = 10 [json_name = "replaceFile"];</code>
+   * @return The bytes for replaceFile.
+   */
+  com.google.protobuf.ByteString
+      getReplaceFileBytes();
 }

@@ -781,6 +781,7 @@ func (m *model) watch(ctx context.Context) {
 func (m *model) reconnect(daemon string) {
 	m.leaveWorkspace()
 	m.link.setDaemon(daemon)
+	m.invalidateInstructions(true)
 }
 
 // unlink leaves the window with no daemon, as when the app's own stops.
@@ -788,6 +789,7 @@ func (m *model) unlink(reason string) {
 	m.leaveWorkspace()
 	m.link.setUnlinked()
 	m.link.setEmbedded("")
+	m.unlinkInstructions()
 	m.dropConns()
 	m.sessions.clearAttached()
 	m.sessions.setConnError(reason)
@@ -802,6 +804,7 @@ func (m *model) setLink(embedAddr string) {
 	m.sessions.clearConnError()
 	m.sessions.clearRedials()
 	m.link.pollNow()
+	m.invalidateInstructions(true)
 	// Terminals attached through the old link went with it.
 	for _, id := range m.layout.peekTabs() {
 		m.dropConn(id)
@@ -1119,7 +1122,12 @@ func (m *model) pollWith(ctx context.Context, periodic bool) {
 
 	m.post(func() {
 		if cur := m.sessions.peekConn(); !cur.OK || cur.Err != "" || cur.Self != self {
+			wasDisconnected := !cur.OK || cur.Err != ""
+			prevSelfID := cur.Self.GetId()
 			m.sessions.setConnected(self)
+			if wasDisconnected || (prevSelfID != "" && prevSelfID != self.GetId()) {
+				m.invalidateInstructions(true)
+			}
 		}
 		if fetchNodes {
 			if nodesChanged || !samePtrSlice(m.sessions.peekNodes(), nodes) {

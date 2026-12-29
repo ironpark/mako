@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,7 +265,7 @@ func TestCodexWithInstructionsFlowsThroughSplitRemoteLaunch(t *testing.T) {
 	}
 }
 
-func TestCodexAppServerDeveloperInstructionsParamsAndHelpers(t *testing.T) {
+func TestCodexAppServerMergeDeveloperInstructions(t *testing.T) {
 	if got := appserver.MergeDeveloperInstructions("", "mako"); got != "mako" {
 		t.Fatalf("MergeDeveloperInstructions(empty, mako) = %q", got)
 	}
@@ -276,35 +275,124 @@ func TestCodexAppServerDeveloperInstructionsParamsAndHelpers(t *testing.T) {
 	if got := appserver.MergeDeveloperInstructions("user\n", "mako"); got != "user\n\nmako" {
 		t.Fatalf("MergeDeveloperInstructions(user, mako) = %q", got)
 	}
+}
 
-	rawStart, err := json.Marshal(appserver.ThreadStartParams{
-		Cwd:                   "/work",
-		DeveloperInstructions: "merged instructions",
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestCodexTOMLStringCompactEscapes(t *testing.T) {
+	in := "line1\nline2\r\n\tindented \"q\" \\slash \x00\x1b\x7f"
+	got := tomlString(in)
+	want := `"line1\nline2\r\n\tindented \"q\" \\slash \u0000\u001B\u007F"`
+	if got != want {
+		t.Fatalf("tomlString() = %s, want %s", got, want)
 	}
-	if !strings.Contains(string(rawStart), `"developerInstructions":"merged instructions"`) {
-		t.Fatalf("ThreadStartParams JSON = %s", rawStart)
+	for _, legacy := range []string{`\u000A`, `\u000D`, `\u0009`} {
+		if strings.Contains(got, legacy) {
+			t.Fatalf("tomlString() used verbose escape %s in %s", legacy, got)
+		}
+	}
+	var doc struct {
+		V string `toml:"v"`
+	}
+	if _, err := toml.Decode("v = "+got, &doc); err != nil {
+		t.Fatalf("toml.Decode failed: %v", err)
+	}
+	if doc.V != in {
+		t.Fatalf("round-trip = %q, want %q", doc.V, in)
+	}
+}
+
+func TestCodexWithInstructionsUnixArgvSizeLimit(t *testing.T) {
+	prevGOOS := targetGOOS
+	targetGOOS = "linux"
+	t.Cleanup(func() { targetGOOS = prevGOOS })
+
+	a := New()
+	emptyHome := t.TempDir()
+	env := map[string]string{"CODEX_HOME": emptyHome}
+
+	// Single encoded arg ("developer_instructions=" + quoted text) exactly at maxUnixArgBytes succeeds.
+	overhead := len(`developer_instructions=""`)
+	fitText := strings.Repeat("x", maxUnixArgBytes-overhead)
+	lFit := agent.Launch{Env: env, Command: []string{"codex", "--model", "gpt-5"}}
+	if !a.WithInstructions(&lFit, fitText, "") {
+		t.Fatal("expected exact maxUnixArgBytes arg to succeed")
+	}
+	if got := extractSingleDevInstructions(t, lFit.Command); got != fitText {
+		t.Fatalf("fit text len = %d, want %d", len(got), len(fitText))
 	}
 
-	rawResume, err := json.Marshal(appserver.ThreadResumeParams{
-		ThreadID:              "t1",
-		DeveloperInstructions: "merged resume",
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Exceeding maxUnixArgBytes by 1 byte fails closed without mutating l.Command.
+	overText := strings.Repeat("x", maxUnixArgBytes-overhead+1)
+	orig := []string{"codex", "--model", "gpt-5"}
+	lOver := agent.Launch{Env: env, Command: slices.Clone(orig)}
+	if a.WithInstructions(&lOver, overText, "") {
+		t.Fatal("expected oversized Unix arg to return false")
 	}
-	if !strings.Contains(string(rawResume), `"developerInstructions":"merged resume"`) {
-		t.Fatalf("ThreadResumeParams JSON = %s", rawResume)
+	if !slices.Equal(lOver.Command, orig) {
+		t.Fatalf("oversized Unix arg mutated command: %q", lOver.Command)
+	}
+}
+
+func TestCodexWithInstructionsWindowsBatchShimAndCmdLineLimit(t *testing.T) {
+	prevGOOS := targetGOOS
+	t.Cleanup(func() { targetGOOS = prevGOOS })
+
+	a := New()
+	emptyHome := t.TempDir()
+	env := map[string]string{"CODEX_HOME": emptyHome}
+
+	// On Windows, .cmd/.bat argv[0] shims fall back to MCP without mutating l.Command.
+	targetGOOS = "windows"
+	for _, shim := range []string{
+		`codex.cmd`,
+		`codex.CMD`,
+		`codex.bat`,
+		`codex.BAT`,
+		`C:\Users\dev\AppData\Roaming\npm\codex.cmd`,
+		`C:\tools\bin\codex.Bat`,
+	} {
+		orig := []string{shim, "--model", "gpt-5"}
+		l := agent.Launch{Env: env, Command: slices.Clone(orig)}
+		if a.WithInstructions(&l, "mako rule", "") {
+			t.Fatalf("Windows shim %q returned true, want false", shim)
+		}
+		if !slices.Equal(l.Command, orig) {
+			t.Fatalf("Windows shim %q mutated command: %q", shim, l.Command)
+		}
 	}
 
-	var cfg appserver.ConfigReadResult
-	if err := json.Unmarshal([]byte(`{"config":{"developer_instructions":"from server"}}`), &cfg); err != nil {
-		t.Fatal(err)
+	// Native .exe on Windows succeeds when within the 24 KiB command-line cap.
+	lExe := agent.Launch{Env: env, Command: []string{`C:\Program Files\codex\codex.exe`, "--model", "gpt-5"}}
+	if !a.WithInstructions(&lExe, "mako rule", "") {
+		t.Fatal("Windows .exe within limit returned false")
 	}
-	if cfg.Config.DeveloperInstructions != "from server" {
-		t.Fatalf("ConfigReadResult.Config.DeveloperInstructions = %q", cfg.Config.DeveloperInstructions)
+	if got := extractSingleDevInstructions(t, lExe.Command); got != "mako rule" {
+		t.Fatalf("Windows .exe merged = %q", got)
+	}
+
+	// Exceeding the 24 KiB Windows command-line cap fails closed without mutating l.Command.
+	origWin := []string{`C:\Program Files\codex\codex.exe`, "--model", "gpt-5"}
+	lWinOver := agent.Launch{Env: env, Command: slices.Clone(origWin)}
+	if a.WithInstructions(&lWinOver, strings.Repeat("a", maxWindowsCmdLineUnits), "") {
+		t.Fatal("expected oversized Windows command line to return false")
+	}
+	if !slices.Equal(lWinOver.Command, origWin) {
+		t.Fatalf("oversized Windows command line mutated command: %q", lWinOver.Command)
+	}
+
+	// Non-BMP runes count as 2 UTF-16 code units on Windows.
+	lSurrogate := agent.Launch{Env: env, Command: slices.Clone(origWin)}
+	if a.WithInstructions(&lSurrogate, strings.Repeat("😀", maxWindowsCmdLineUnits/2), "") {
+		t.Fatal("expected surrogate-pair Windows command line over limit to return false")
+	}
+	if !slices.Equal(lSurrogate.Command, origWin) {
+		t.Fatalf("surrogate-pair overflow mutated command: %q", lSurrogate.Command)
+	}
+
+	// On Unix, a binary named codex.cmd is not a Windows cmd.exe shim.
+	targetGOOS = "linux"
+	lUnixCmd := agent.Launch{Env: env, Command: []string{"/usr/local/bin/codex.cmd"}}
+	if !a.WithInstructions(&lUnixCmd, "mako rule", "") {
+		t.Fatal("Unix binary ending in .cmd should not be rejected")
 	}
 }
 
@@ -323,12 +411,17 @@ func FuzzCodexWithInstructions(f *testing.F) {
 		if rawArgs != "" {
 			args = strings.Split(rawArgs, "\x00")
 		}
+		orig := append([]string{"codex"}, args...)
 		l := agent.Launch{
 			Env:     map[string]string{"CODEX_HOME": emptyHome},
-			Command: append([]string{"codex"}, args...),
+			Command: slices.Clone(orig),
 		}
-		if !a.WithInstructions(&l, text, "") {
-			t.Fatal("WithInstructions returned false for non-empty text")
+		ok := a.WithInstructions(&l, text, "")
+		if !ok {
+			if !slices.Equal(l.Command, orig) {
+				t.Fatalf("failed WithInstructions mutated command: %q vs %q", l.Command, orig)
+			}
+			return
 		}
 		got := extractSingleDevInstructions(t, l.Command)
 		if !strings.HasSuffix(got, text) {

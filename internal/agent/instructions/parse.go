@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -35,6 +36,9 @@ func ParseStatic(filename string, content []byte) (*Instruction, error) {
 	}
 	if len(content) > MaxFileBytes {
 		return nil, fmt.Errorf("instruction %q exceeds maximum size (%d > %d bytes)", filename, len(content), MaxFileBytes)
+	}
+	if !utf8.Valid(content) {
+		return nil, fmt.Errorf("instruction %q is not valid UTF-8", filename)
 	}
 	front, body, err := splitFrontMatter(content)
 	if err != nil {
@@ -186,6 +190,24 @@ func LoadAll(dir string) ([]*Instruction, []Broken) {
 }
 
 func readBoundedFile(path string, maxBytes int) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	preInfo := linfo
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		preInfo, err = os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !preInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", path)
+	}
+	if preInfo.Size() > int64(maxBytes) {
+		return nil, fmt.Errorf("file exceeds maximum size (%d > %d bytes)", preInfo.Size(), maxBytes)
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -195,8 +217,8 @@ func readBoundedFile(path string, maxBytes int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("%q is a directory", path)
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", path)
 	}
 	if info.Size() > int64(maxBytes) {
 		return nil, fmt.Errorf("file exceeds maximum size (%d > %d bytes)", info.Size(), maxBytes)
@@ -212,6 +234,7 @@ func readBoundedFile(path string, maxBytes int) ([]byte, error) {
 }
 
 func splitFrontMatter(content []byte) (front []byte, body string, err error) {
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	s := strings.ReplaceAll(string(content), "\r\n", "\n")
 	if !strings.HasPrefix(s, "---\n") {
 		return nil, s, nil

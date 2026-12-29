@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -64,6 +63,8 @@ func Render(goCtx context.Context, inst *Instruction, ctx Context, library map[s
 	if goCtx == nil {
 		goCtx = context.Background()
 	}
+	evalCtx, cancel := context.WithTimeout(goCtx, DefaultEvalTimeout)
+	defer cancel()
 	lib := make(map[string]*Instruction, len(library)+1)
 	for k, v := range library {
 		if v == nil {
@@ -80,7 +81,7 @@ func Render(goCtx context.Context, inst *Instruction, ctx Context, library map[s
 		lib[inst.Filename] = inst
 	}
 	st := &renderState{
-		goCtx:   goCtx,
+		goCtx:   evalCtx,
 		ctx:     ctx,
 		library: lib,
 		stack:   []string{inst.Filename},
@@ -130,6 +131,9 @@ func (s *renderState) renderOne(inst *Instruction, extraArgs map[string]any) (st
 }
 
 func (s *renderState) renderPlain(nodes []*spec.Node) (string, error) {
+	if err := s.goCtx.Err(); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	for _, n := range nodes {
 		switch n.Kind {
@@ -157,6 +161,9 @@ func (s *renderState) renderPlain(nodes []*spec.Node) (string, error) {
 }
 
 func (s *renderState) resolveUse(target string, extraArgs map[string]any) (string, error) {
+	if err := s.goCtx.Err(); err != nil {
+		return "", err
+	}
 	if !ValidName(target) {
 		return "", fmt.Errorf("{@use %s}: invalid instruction name", target)
 	}
@@ -178,6 +185,9 @@ func (s *renderState) resolveUse(target string, extraArgs map[string]any) (strin
 	if !ok || ref == nil {
 		return "", fmt.Errorf("{@use %s}: file %q not found", target, fname)
 	}
+	if !ref.Enabled || !ref.Matches(s.ctx.Agent, s.ctx.Profile) {
+		return "", nil
+	}
 	s.stack = append(s.stack, fname)
 	defer func() { s.stack = s.stack[:len(s.stack)-1] }()
 	out, err := s.renderOne(ref, extraArgs)
@@ -194,8 +204,9 @@ func (s *renderState) evalJS(filename, program string, extraArgs map[string]any)
 		}
 	}()
 
-	evalCtx, cancel := context.WithTimeout(s.goCtx, DefaultEvalTimeout)
-	defer cancel()
+	if err := s.goCtx.Err(); err != nil {
+		return "", formatJSError(err)
+	}
 
 	rt, err := newPureRuntime(true)
 	if err != nil {
@@ -224,8 +235,14 @@ func (s *renderState) evalJS(filename, program string, extraArgs map[string]any)
 		return "", err
 	}
 
-	v, err := rt.Eval(evalCtx, program, qngg.WithFilename(filename))
+	v, err := rt.Eval(s.goCtx, program, qngg.WithFilename(filename))
 	if err != nil {
+		if errors.Is(s.goCtx.Err(), context.DeadlineExceeded) {
+			return "", formatJSError(context.DeadlineExceeded)
+		}
+		if errors.Is(s.goCtx.Err(), context.Canceled) {
+			return "", context.Canceled
+		}
 		return "", formatJSError(err)
 	}
 	defer v.Free()
@@ -286,13 +303,15 @@ func ComposeWithContext(goCtx context.Context, files []*Instruction, ctx Context
 		if !inst.Matches(ctx.Agent, ctx.Profile) {
 			continue
 		}
+		evalCtx, cancel := context.WithTimeout(goCtx, DefaultEvalTimeout)
 		st := &renderState{
-			goCtx:   goCtx,
+			goCtx:   evalCtx,
 			ctx:     ctx,
-			library: maps.Clone(byFile),
+			library: byFile,
 			stack:   []string{inst.Filename},
 		}
 		rendered, err := st.renderOne(inst, nil)
+		cancel()
 		if err != nil {
 			res.Errors = append(res.Errors, FileError{
 				Filename: inst.Filename,
@@ -379,7 +398,7 @@ func formatJSError(err error) error {
 	var jsErr *qngg.Error
 	switch {
 	case errors.Is(err, qngg.ErrInterrupted), errors.Is(err, context.DeadlineExceeded):
-		return errors.New("instruction template evaluation timed out")
+		return fmt.Errorf("instruction template evaluation timed out: %w", context.DeadlineExceeded)
 	case errors.Is(err, qngg.ErrWasmTrap):
 		return errors.New("instruction template exceeded runtime resource limit")
 	case errors.As(err, &jsErr):

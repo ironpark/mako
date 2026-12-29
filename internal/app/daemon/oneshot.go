@@ -328,12 +328,12 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 				} else {
 					launch.SetEnv("MAKO_SESSION", runID)
 					launch.SetEnv("AGENT_MAKO_SESSION", runID)
-					if err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
+					if _, err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
 						return nil, err
 					}
 				}
 			} else {
-				if err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
+				if _, err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
 					return nil, err
 				}
 			}
