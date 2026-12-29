@@ -180,6 +180,20 @@ var catalogKo = gguii18n.Catalog{
 		"Insert path in the message":            "메시지에 경로 넣기",
 		"Copy path":                             "경로 복사",
 		"The mako on this node is older and cannot do this. Update it there.": "이 노드의 mako가 이전 버전이라 할 수 없습니다. 그 노드의 mako를 업데이트하세요.",
+
+		// Why a request to a node failed (nodeErr).
+		"The daemon did not answer in time.":                  "데몬이 제시간에 응답하지 않았습니다.",
+		"%s did not answer in time.":                          "%s 노드가 제시간에 응답하지 않았습니다.",
+		"No answer came from %s.":                             "%s 노드에서 응답이 오지 않았습니다.",
+		"Could not connect to %s in time.":                    "%s 노드에 제시간에 연결하지 못했습니다.",
+		"Could not connect to %s.":                            "%s 노드에 연결하지 못했습니다.",
+		"%s did not confirm who it is in time.":               "%s 노드가 제시간에 신원 확인을 마치지 않았습니다.",
+		"%s did not confirm who it is.":                       "%s 노드가 신원 확인을 마치지 않았습니다.",
+		"The connection to %s is not responding.":             "%s 노드와의 연결이 응답하지 않습니다.",
+		"Could not open a request to %s over its connection.": "%s 노드와의 연결로 요청을 보내지 못했습니다.",
+		"Could not reach %s.":                                 "%s 노드에 닿지 못했습니다.",
+		"%s Trying again…":                                    "%s 다시 시도하는 중…",
+
 		"Copy":                     "복사",
 		"overdue":                  "예상보다 늦음",
 		"<1m left":                 "1분 미만 남음",

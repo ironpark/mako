@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -100,13 +102,55 @@ func ago(t time.Time) string {
 	return t.Local().Format("2006-01-02")
 }
 
-// nodeErr says why a request to a node failed, in words for one whose
-// daemon predates the request.
+// nodeErr says why a request to a node failed, in the user's words where
+// the failure is one a front-end knows: a daemon that predates the request,
+// a node the request did not reach or had no answer from, and a daemon that
+// did not answer in the time the request was given. Another is said as the
+// daemon said it.
 func nodeErr(err error) string {
 	if protocol.HasCode(err, protocol.CodeUnsupported) {
 		return T("The mako on this node is older and cannot do this. Update it there.")
 	}
+	if node, stage, why, ok := protocol.NodeUnreachableOf(err); ok {
+		return unreachedText(node, stage, why)
+	}
+	// The front-end's own bound, which no daemon's answer is: one that
+	// says its work ran out of time says so in words of its own.
+	if _, answered := errors.AsType[*protocol.CodedError](err); !answered && errors.Is(err, context.DeadlineExceeded) {
+		return T("The daemon did not answer in time.")
+	}
 	return err.Error()
+}
+
+// unreachedText says a protocol.NodeUnreachable: which node, and how far
+// the request got, why being what stopped it when that was not time.
+func unreachedText(node, stage, why string) string {
+	timed := why == ""
+	var said string
+	switch {
+	case stage == protocol.ReachReply && timed:
+		said = Tf("%s did not answer in time.", node)
+	case stage == protocol.ReachReply:
+		said = Tf("No answer came from %s.", node)
+	case stage == protocol.ReachLink && timed:
+		said = Tf("Could not connect to %s in time.", node)
+	case stage == protocol.ReachLink:
+		said = Tf("Could not connect to %s.", node)
+	case stage == protocol.ReachTrust && timed:
+		said = Tf("%s did not confirm who it is in time.", node)
+	case stage == protocol.ReachTrust:
+		said = Tf("%s did not confirm who it is.", node)
+	case stage == protocol.ReachStream && timed:
+		said = Tf("The connection to %s is not responding.", node)
+	case stage == protocol.ReachStream:
+		said = Tf("Could not open a request to %s over its connection.", node)
+	default: // a stage of a newer daemon's
+		said = Tf("Could not reach %s.", node)
+	}
+	if !timed {
+		said += " (" + why + ")"
+	}
+	return said
 }
 
 // repoStamp is the stamps of the sessions on root's node in its

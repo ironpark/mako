@@ -166,6 +166,10 @@ type chatState struct {
 	// for; reread asks for one more read, the one out having gone first.
 	afterRead []func()
 	reread    bool
+	// failed counts the reads that failed since the last that did not, and
+	// retryAt is when the next is due (pollChat).
+	failed  int
+	retryAt time.Time
 	// host is what the chat keeps of its session's host, while it shows
 	// (followHost).
 	host hostShare
@@ -328,6 +332,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 			return
 		}
 		state.loading = false
+		state.readEnded(err, time.Now())
 		defer func() {
 			if state.reread {
 				state.reread = false
@@ -360,8 +365,10 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 		}
 		next := chatResult{Chat: chat, Loaded: true}
 		if err != nil {
+			// What was read stays on show under why no more is: the read
+			// is asked again by itself (pollChat).
 			next.Chat = signal.Peek(state.result).Chat
-			next.Err = err.Error()
+			next.Err = nodeErr(err)
 		}
 		signal.Set(state.result, next)
 		if err == nil && agent == "" && chat.GetUsage() != nil {
@@ -830,6 +837,9 @@ func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(v.child, r)
 }
 
+// chatPollInterval is how often a conversation on show is read anyway.
+const chatPollInterval = 2 * time.Second
+
 // followConversation reads session id's conversation into state, and
 // follows it, for as long as the view being built shows.
 func followConversation(m *model, id string, state *chatState) {
@@ -842,7 +852,7 @@ func followConversation(m *model, id string, state *chatState) {
 		unhost := m.followHost(id, state)
 		// Read every few seconds too, for a node that cannot be followed,
 		// and now and then in case a word of it is lost.
-		stop := m.every(2*time.Second, func() {
+		stop := m.every(chatPollInterval, func() {
 			if signal.Untrack(func() bool { return m.chatOn(id) }) && pollChat(state) {
 				m.loadChat(id, state)
 			}
@@ -900,7 +910,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		}
 		var rows []ggui.Widget
 		if v.Err != "" {
-			rows = append(rows, widget.Text(v.Err).Size(13).Color(skin.Muted).Selectable())
+			rows = append(rows, widget.Text(Tf("%s Trying again…", v.Err)).Size(13).Color(skin.Muted).Selectable())
 		}
 		switch {
 		case !v.Loaded:
