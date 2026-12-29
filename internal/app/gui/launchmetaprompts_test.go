@@ -34,6 +34,7 @@ func launchPromptsProbe(t *testing.T, f newSession, items []*protocol.MetaPrompt
 func launchListsProbe(t *testing.T, f newSession, list func(req *protocol.ListMetaPrompts, later func(proto.Message)) proto.Message, run func(*protocol.RunMetaPrompt) *protocol.MetaPromptEvent) (m *model, id string, l *launchState, p *ggui.Probe, runs <-chan *protocol.RunMetaPrompt, opened <-chan *protocol.OpenSession) {
 	t.Helper()
 	asked := make(chan *protocol.RunMetaPrompt, 4)
+	var heldList atomic.Bool
 	m, opened = fakeDaemonModel(t, func(s *transport.Stream, env *protocol.Envelope) bool {
 		switch env.Type() {
 		case protocol.TypeListMetaPrompts:
@@ -46,7 +47,11 @@ func launchListsProbe(t *testing.T, f newSession, list func(req *protocol.ListMe
 					_ = s.Send(protocol.TypeError, env.GetId(), res)
 				}
 			}
-			answer(list(req, answer))
+			res := list(req, answer)
+			if res == nil {
+				heldList.Store(true)
+			}
+			answer(res)
 		case protocol.TypeRunMetaPrompt:
 			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
 			asked <- req
@@ -66,6 +71,14 @@ func launchListsProbe(t *testing.T, f newSession, list func(req *protocol.ListMe
 	t.Cleanup(p.Close)
 	m.post = p.Post
 	p.Frame()
+	// Let any immediate ListMetaPrompts reply settle before clicking so the
+	// suggestion popup above the composer box cannot shift the "Working
+	// directory" menu under the click mid-dispatch.
+	if l.Prompts.loading {
+		probeUntil(t, p, "the initial meta prompts settled", func() bool {
+			return !l.Prompts.loading || heldList.Load()
+		})
+	}
 	focusLaunchField(t, p, T("First prompt"))
 	return m, id, l, p, asked, opened
 }
