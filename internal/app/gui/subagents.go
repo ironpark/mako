@@ -2,7 +2,6 @@ package gui
 
 import (
 	"cmp"
-	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -57,8 +56,9 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.loadAgentChat(id, agent, sub)
 		unfollow := m.followChat(id, agent, sub, func(then func()) { readThen(sub, then, func() { m.loadAgentChat(id, agent, sub) }) })
-		stop := m.every(2*time.Second, func() {
-			if a := signal.Untrack(func() *protocol.SubAgent { return agentOf(state, agent) }); (a.GetRunning() || !signal.Peek(sub.result).Loaded) && pollChat(sub) {
+		stop := m.every(chatPollInterval, func() {
+			// One at rest is read once; one whose read failed, until it lands.
+			if a := signal.Untrack(func() *protocol.SubAgent { return agentOf(state, agent) }); (a.GetRunning() || !signal.Peek(sub.result).Loaded || sub.failed > 0) && pollChat(sub) {
 				m.loadAgentChat(id, agent, sub)
 			}
 		})
@@ -86,7 +86,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		v := signal.Get(sub.result)
 		switch {
 		case v.Err != "":
-			return widget.Text(v.Err).Size(13).Color(skin.Muted).Selectable()
+			return widget.Text(Tf("%s Trying again…", v.Err)).Size(13).Color(skin.Muted).Selectable()
 		case !v.Loaded:
 			return muted(widget.Text(T("Loading conversation…")))
 		case len(v.Chat.GetMessages()) == 0:

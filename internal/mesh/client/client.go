@@ -539,7 +539,7 @@ func (c *Client) Attach(ctx context.Context, req *protocol.Attach) error {
 			fmt.Fprintf(os.Stderr, "\r\n[mako] session %s exited (%d)\r\n", req.GetSessionId(), ev.ExitCode)
 			return nil
 		case protocol.EventError:
-			return fmt.Errorf("remote: %s", ev.Err)
+			return errors.New(protocol.RemoteMessage(ev.Err))
 		}
 	}
 }
@@ -1096,7 +1096,7 @@ func (c *Client) WatchClientActions(
 			return err
 		}
 		if e := env.GetError(); e != nil {
-			return &protocol.CodedError{Code: e.GetCode(), Message: "remote: " + e.GetMessage(), Args: e.GetArgs()}
+			return &protocol.CodedError{Code: e.GetCode(), Message: protocol.RemoteMessage(e.GetMessage()), Args: e.GetArgs()}
 		}
 		if env.Type() != protocol.TypeClientActionRequest {
 			continue

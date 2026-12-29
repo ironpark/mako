@@ -317,11 +317,22 @@ func (m *model) stopTurn(id string) { m.interruptTurn(id, 0, func(error, bool) {
 // errUnsent is that a turn could not be asked to stop.
 var errUnsent = errors.New("the agent is not reached")
 
+// isDeliveryUncertain reports whether a coded error means the request may
+// already have reached the remote daemon without a confirmed refusal
+// (CodeDeliveryUncertain, or CodeNodeUnreachable after the request was sent).
+func isDeliveryUncertain(err error) bool {
+	if protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
+		return true
+	}
+	_, stage, _, ok := protocol.NodeUnreachableOf(err)
+	return ok && stage != protocol.ReachLink && stage != protocol.ReachTrust && stage != protocol.ReachStream
+}
+
 // mayHaveSent reports whether what a request that failed with err asks for may
 // have been done all the same: the daemon did not say no.
 func mayHaveSent(err error) bool {
 	_, answered := errors.AsType[*protocol.CodedError](err)
-	return !client.Unreachable(err) && (!answered || protocol.HasCode(err, protocol.CodeDeliveryUncertain))
+	return !client.Unreachable(err) && (!answered || isDeliveryUncertain(err))
 }
 
 // interruptTurn is stopTurn, calling failed if it is not known to have stopped

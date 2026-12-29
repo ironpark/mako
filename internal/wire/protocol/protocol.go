@@ -11,10 +11,12 @@
 package protocol
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -571,6 +573,22 @@ type CodedError struct {
 
 func (e *CodedError) Error() string { return e.Message }
 
+// RemotePrefix marks what a daemon said of a request, as its asker reads it,
+// from the request failing on the way to the daemon.
+const RemotePrefix = "remote: "
+
+// RemoteMessage is a daemon's error msg as its asker reads it: marked once,
+// however many daemons passed it on, as how many did says nothing to act on.
+func RemoteMessage(msg string) string {
+	for {
+		rest, ok := strings.CutPrefix(msg, RemotePrefix)
+		if !ok {
+			return RemotePrefix + msg
+		}
+		msg = rest
+	}
+}
+
 // HasCode reports whether err is a CodedError with code.
 func HasCode(err error, code string) bool {
 	var ce *CodedError
@@ -628,7 +646,103 @@ const (
 	// CodeBusy is a move of a session refused because something in it is at
 	// work, which the move would cut off: asked again later, it may go.
 	CodeBusy = "busy"
+	// CodeNodeUnreachable is a request a daemon could not pass on to the
+	// node it names, or had no answer to from it: see NodeUnreachable.
+	// Asked again, it may go: the link is made anew meanwhile.
+	CodeNodeUnreachable = "node_unreachable"
 )
+
+// How far a request passed on to a node got, a CodeNodeUnreachable's second
+// arg. Only at ReachReply was the request sent: at the others the node was
+// asked nothing.
+const (
+	ReachLink   = "link"   // no link to the node
+	ReachTrust  = "trust"  // the node did not introduce itself over it
+	ReachStream = "stream" // the link carried no stream for the request
+	ReachReply  = "reply"  // the request went, and no answer came
+)
+
+// NodeUnreachable is the failure of a request passed on to the node named
+// node, at stage, by cause: a CodeNodeUnreachable whose args are the node's
+// name, the stage, and what cause says when it is not that time ran out,
+// "" when it is. Its message says the same in English, for a front-end that
+// does not know the code.
+//
+// A request that fails on its way to a node fails most often by a deadline,
+// its asker's own passed on, and "context deadline exceeded" says neither
+// which node nor how far the request got: no link, a link that carries no
+// stream, or a node that took the request and did not answer. The cause is
+// not kept, only said: the error is what the asker is told, and is not
+// taken for the asker's own stream closing, as an io.EOF from the node's is.
+func NodeUnreachable(node, stage string, cause error) *CodedError {
+	why := ""
+	if !timedOut(cause) {
+		why = BriefCause(cause)
+	}
+	var msg string
+	switch {
+	case stage == ReachReply && why == "":
+		msg = node + " did not answer in time"
+	case stage == ReachReply:
+		msg = "no answer from " + node + ": " + why
+	case stage == ReachLink && why == "":
+		msg = "could not reach " + node + ": linking to it timed out"
+	case stage == ReachLink:
+		msg = "could not reach " + node + ": no link to it: " + why
+	case stage == ReachTrust && why == "":
+		msg = "could not reach " + node + ": it did not introduce itself in time"
+	case stage == ReachTrust:
+		msg = "could not reach " + node + ": it did not introduce itself: " + why
+	case why == "":
+		msg = "could not reach " + node + ": opening a stream to it timed out"
+	default:
+		msg = "could not reach " + node + ": no stream to it: " + why
+	}
+	return &CodedError{Code: CodeNodeUnreachable, Message: msg, Args: []string{node, stage, why}}
+}
+
+// NodeUnreachableOf is what a CodeNodeUnreachable says: the node, the stage,
+// and the cause, "" for time run out; false for another error.
+func NodeUnreachableOf(err error) (node, stage, why string, ok bool) {
+	ce, isCoded := errors.AsType[*CodedError](err)
+	if !isCoded || ce.Code != CodeNodeUnreachable || len(ce.Args) < 2 {
+		return "", "", "", false
+	}
+	if len(ce.Args) > 2 {
+		why = ce.Args[2]
+	}
+	return ce.Args[0], ce.Args[1], why, true
+}
+
+// timedOut reports whether err is time running out: a context's deadline,
+// a connection's, or a timer of the failing side's own.
+func timedOut(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var t interface{ Timeout() bool }
+	return errors.As(err, &t) && t.Timeout()
+}
+
+// BriefCause is what err says, on one line, each thing once: a dial that
+// tries several ways at once joins what each said to what ended them all,
+// as many lines saying the same.
+func BriefCause(err error) string {
+	if err == nil {
+		return ""
+	}
+	var said []string
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || slices.ContainsFunc(said, func(s string) bool { return s == line || strings.HasSuffix(s, ": "+line) }) {
+			continue
+		}
+		// A line that says more of one already said takes its place.
+		said = slices.DeleteFunc(said, func(s string) bool { return strings.HasSuffix(line, ": "+s) })
+		said = append(said, line)
+	}
+	return strings.Join(said, "; ")
+}
 
 // HasFeature reports whether a node speaks a protocol extension.
 func (n *Node) HasFeature(feature string) bool {

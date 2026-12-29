@@ -31,17 +31,24 @@ func (f *hintProbeFlight) finish() {
 }
 
 func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, error) {
+	p, _, err := h.linkStaged(ctx, id, addrs)
+	return p, err
+}
+
+// linkStaged is linkTo, saying which stage an error came of: the link
+// itself, or the introduction over it.
+func (h *Host) linkStaged(ctx context.Context, id string, addrs []string) (Peer, OpenStage, error) {
 	pid, err := ParsePeerID(id)
 	if err != nil {
-		return Peer{}, err
+		return Peer{}, StageLink, err
 	}
 	if pid == h.id {
-		return Peer{}, errors.New("p2p: a link to itself")
+		return Peer{}, StageLink, errors.New("p2p: a link to itself")
 	}
 	h.importPeerHints(ctx, pid, addrs)
 	sess, err := h.dialControl(ctx, pid)
 	if err != nil {
-		return Peer{}, err
+		return Peer{}, StageLink, err
 	}
 	h.trust.begin(pid, sess)
 	p, err := h.trust.wait(ctx, pid, sess)
@@ -55,10 +62,10 @@ func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, err
 		}
 		if live != nil && live != sess {
 			h.trust.begin(pid, live)
-			return h.trust.wait(ctx, pid, live)
+			p, err = h.trust.wait(ctx, pid, live)
 		}
 	}
-	return p, err
+	return p, StageTrust, err
 }
 
 // liveControl is p's control session, waiting briefly for the replacement of

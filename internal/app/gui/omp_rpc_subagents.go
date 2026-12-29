@@ -140,12 +140,12 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 			if !visible() {
 				return
 			}
-			settled = !active
 			old := signal.Peek(sub.result)
 			if err != nil {
 				signal.Set(sub.result, chatResult{Chat: old.Chat, Err: nodeErr(err), Loaded: true})
 				return
 			}
+			settled = !active
 			from = page.NextByte
 			if old.Loaded && old.Err == "" && !page.Reset && len(page.Messages) == 0 {
 				return

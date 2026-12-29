@@ -102,26 +102,10 @@ func startMobileDaemon(t *testing.T, name string) (*mobiled.Daemon, *config.Conf
 	return d, cfg, dir
 }
 
-func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
-	desk, deskCfg, _ := startFullDaemon(t, "desktop")
-	mob, mobCfg, _ := startMobileDaemon(t, "phone")
-
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-
-	deskClient, err := client.Dial(ctx, desk.Socket())
-	if err != nil {
-		t.Fatalf("dial desktop: %v", err)
-	}
-	defer deskClient.Close()
-
-	mobClient, err := client.Dial(ctx, mob.Socket())
-	if err != nil {
-		t.Fatalf("dial mobile: %v", err)
-	}
-	defer mobClient.Close()
-
-	// 1. Pair phone with desktop via Access pair + join.
+// pairPhone pairs the phone's daemon with the desktop's by a pairing link,
+// and waits until the phone sees the desktop linked and trusting it.
+func pairPhone(ctx context.Context, t *testing.T, deskClient, mobClient *client.Client, deskNode string) {
+	t.Helper()
 	pairInfo, err := deskClient.Access(ctx, &protocol.Access{Op: "pair"})
 	if err != nil {
 		t.Fatalf("desktop pair: %v", err)
@@ -147,19 +131,100 @@ func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
 		}
 		found := false
 		for _, n := range nodes {
-			if n.GetId() == deskCfg.NodeID && n.GetTrustsUs() && n.GetLink() == protocol.LinkUp {
+			if n.GetId() == deskNode && n.GetTrustsUs() && n.GetLink() == protocol.LinkUp {
 				found = true
 				break
 			}
 		}
 		if found {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for mobile -> desktop link; nodes=%+v", nodes)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// A phone asks everything of other nodes. What a node itself answers, an
+// error too, is passed on as it said it; a request that cannot reach the
+// node says which node, while its asker still waits, and not that a
+// deadline of the asker's own passed.
+func TestMobiledSaysWhichNodeARequestDidNotReach(t *testing.T) {
+	desk, deskCfg, _ := startFullDaemon(t, "desktop")
+	mob, _, _ := startMobileDaemon(t, "phone")
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	deskClient, err := client.Dial(ctx, desk.Socket())
+	if err != nil {
+		t.Fatalf("dial desktop: %v", err)
+	}
+	defer deskClient.Close()
+	mobClient, err := client.Dial(ctx, mob.Socket())
+	if err != nil {
+		t.Fatalf("dial mobile: %v", err)
+	}
+	defer mobClient.Close()
+	pairPhone(ctx, t, deskClient, mobClient, deskCfg.NodeID)
+
+	_, err = mobClient.ReadFile(ctx, &protocol.ReadFile{NodeId: deskCfg.NodeID, Path: filepath.Join(t.TempDir(), "none.txt")})
+	if err == nil || protocol.HasCode(err, protocol.CodeNodeUnreachable) || !strings.HasPrefix(err.Error(), protocol.RemotePrefix) ||
+		strings.HasPrefix(err.Error(), protocol.RemotePrefix+protocol.RemotePrefix) {
+		t.Fatalf("the desktop's own error, through the phone: %v, want it as the desktop said it, marked once", err)
+	}
+
+	if _, err := deskClient.ShutdownDaemon(ctx, true); err != nil {
+		t.Fatalf("stop the desktop: %v", err)
+	}
+	const bound = 3 * time.Second
+	// The desktop answers until it has stopped. The first requests after
+	// that may still find its link up, and fail by the stream; once the
+	// link is known gone, by the link. One that failed to reach it is not
+	// followed by one that did.
+	gone := false
+	for stage := ""; stage != protocol.ReachLink; time.Sleep(100 * time.Millisecond) {
+		asked, stop := context.WithTimeout(ctx, bound)
+		_, err := mobClient.ReadFile(asked, &protocol.ReadFile{NodeId: deskCfg.NodeID, Path: "/none.txt"})
+		late := asked.Err() != nil
+		stop()
+		if ctx.Err() != nil {
+			t.Fatalf("the desktop never came to be without a link: last %v", err)
+		}
+		node, at, _, ok := protocol.NodeUnreachableOf(err)
+		if !ok && !gone && err != nil && strings.HasPrefix(err.Error(), protocol.RemotePrefix) {
+			continue // its own answer still
+		}
+		if !ok || node != "desktop" {
+			t.Fatalf("a request to a desktop that is gone: %v, want desktop unreachable", err)
+		}
+		if late {
+			t.Fatalf("the phone said so past the asker's own %v: %v", bound, err)
+		}
+		gone, stage = true, at
+	}
+}
+
+func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
+	desk, deskCfg, _ := startFullDaemon(t, "desktop")
+	mob, mobCfg, _ := startMobileDaemon(t, "phone")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	deskClient, err := client.Dial(ctx, desk.Socket())
+	if err != nil {
+		t.Fatalf("dial desktop: %v", err)
+	}
+	defer deskClient.Close()
+
+	mobClient, err := client.Dial(ctx, mob.Socket())
+	if err != nil {
+		t.Fatalf("dial mobile: %v", err)
+	}
+	defer mobClient.Close()
+
+	// 1. Pair phone with desktop via Access pair + join.
+	pairPhone(ctx, t, deskClient, mobClient, deskCfg.NodeID)
 
 	// 2. Watch stream delivers initial Changed event.
 	watchCtx, watchCancel := context.WithCancel(ctx)

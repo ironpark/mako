@@ -118,13 +118,44 @@ func readThen(state *chatState, then func(), read func()) {
 }
 
 // pollChat reports whether a chat's read every few seconds is due: always
-// while it is not followed, else once in watchedPollInterval.
+// while it is not followed, else once in watchedPollInterval. One whose
+// last read failed is due when its wait is over (readEnded), followed or
+// not: a follow says when the log grows, and a read that failed is of a
+// log that may not, which would leave why it failed over a chat long after
+// its node answers again.
 func pollChat(state *chatState) bool {
-	if state.follow.on && time.Since(state.follow.polled) < watchedPollInterval {
+	now := time.Now()
+	if state.failed > 0 {
+		if now.Before(state.retryAt) {
+			return false
+		}
+	} else if state.follow.on && now.Sub(state.follow.polled) < watchedPollInterval {
 		return false
 	}
-	state.follow.polled = time.Now()
+	state.follow.polled = now
 	return true
+}
+
+// chatRetryWait is how long after a chat's read failed, the failed-th in a
+// row, its next is due: the poll's own pace at first, then twice as long
+// each time, up to watchedPollInterval. A node that is down fails each read
+// at once, and each read asked has its daemon dial the node anew.
+func chatRetryWait(failed int) time.Duration {
+	wait := chatPollInterval
+	for range min(failed, 8) - 1 {
+		wait *= 2
+	}
+	return min(wait, watchedPollInterval)
+}
+
+// readEnded takes a read of the chat that ended at now, by err.
+func (state *chatState) readEnded(err error, now time.Time) {
+	if err == nil {
+		state.failed, state.retryAt = 0, time.Time{}
+		return
+	}
+	state.failed++
+	state.retryAt = now.Add(chatRetryWait(state.failed))
 }
 
 // splitLiveBlocks separates reply streaming blocks from any inline ghost text

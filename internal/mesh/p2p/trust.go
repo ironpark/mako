@@ -38,6 +38,18 @@ var ErrNotNode = errors.New("p2p: the peer is not the node")
 // errGone is an introduction cut short by the peer's link going.
 var errGone = errors.New("p2p: the peer's link went")
 
+// ErrIntroTimeout is a peer that did not answer an introduction within
+// trustTimeout. It is the host's own bound, which passes whatever time the
+// asker of a stream has left, and so is told from the asker's: it is a
+// context.DeadlineExceeded to errors.Is, as it was before it had a name.
+var ErrIntroTimeout error = introTimeout{}
+
+type introTimeout struct{}
+
+func (introTimeout) Error() string   { return "p2p: the peer did not introduce itself in time" }
+func (introTimeout) Timeout() bool   { return true }
+func (introTimeout) Is(e error) bool { return e == context.DeadlineExceeded }
+
 // errTrustRejected is returned when a peer declines trust introductions.
 var errTrustRejected = errors.New("p2p: peer rejected trust introduction")
 
@@ -699,7 +711,7 @@ func (t *trust) exchange(p PeerID, sess *ctrlSession, st *trustState) {
 		t.settle(p, sess, st, 0, errGone)
 		return
 	case <-timer.C:
-		t.settle(p, sess, st, 0, context.DeadlineExceeded)
+		t.settle(p, sess, st, 0, ErrIntroTimeout)
 		return
 	}
 	if resp.err != nil {

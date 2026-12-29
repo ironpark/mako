@@ -353,6 +353,7 @@ type Host struct {
 	netWatchStop          func()
 	notifyNetChangeFunc   func(context.Context, NetworkChange) error
 	dialLegsFunc          func(context.Context, PeerID, []ivnp.DialLeg, string) (net.Conn, error)
+	dialAllFunc           func(context.Context, string) (net.Conn, error)
 
 	admittedLANMu  sync.RWMutex
 	admittedLANIPs map[netip.Addr]struct{}
@@ -930,12 +931,46 @@ func (h *Host) HandleAccess(fn func(from Peer, note, token string)) {
 	h.handlersMu.Unlock()
 }
 
+// OpenStage is how far opening a stream to a peer got.
+type OpenStage string
+
+const (
+	// StageLink is reaching the peer at all: the control session to it.
+	StageLink OpenStage = "link"
+	// StageTrust is the two saying who they are over that session.
+	StageTrust OpenStage = "trust"
+	// StageStream is opening the stream itself over a link that stands.
+	StageStream OpenStage = "stream"
+)
+
+// OpenError is a stream that could not be opened to a peer, and the stage
+// it failed at: which says what to look at, a peer that is off or a link
+// that only looks alive, where the cause alone, most often a deadline that
+// passed, says nothing of it.
+type OpenError struct {
+	Stage OpenStage
+	Err   error
+}
+
+func (e *OpenError) Error() string {
+	switch e.Stage {
+	case StageLink:
+		return "p2p: no link to the peer: " + e.Err.Error()
+	case StageTrust:
+		return "p2p: the peer did not introduce itself: " + e.Err.Error()
+	default:
+		return "p2p: no stream to the peer: " + e.Err.Error()
+	}
+}
+
+func (e *OpenError) Unwrap() error { return e.Err }
+
 // OpenNode is Open to the peer id as the node: a peer that does not go by
 // that node ID is asked nothing, and returns ErrNotNode.
 func (h *Host) OpenNode(ctx context.Context, node, id string, addrs []string) (*Stream, error) {
-	p, err := h.linkTo(ctx, id, addrs)
+	p, stage, err := h.linkStaged(ctx, id, addrs)
 	if err != nil {
-		return nil, err
+		return nil, &OpenError{Stage: stage, Err: err}
 	}
 	if p.Node == "" || p.Node != node {
 		return nil, ErrNotNode
@@ -945,12 +980,13 @@ func (h *Host) OpenNode(ctx context.Context, node, id string, addrs []string) (*
 
 // Open opens a mako protocol stream to peer id, importing any local host:port
 // hints in addrs first if needed. A peer that does not let this host in
-// returns ErrNotTrusted. The stream is reset when the link to the peer goes:
-// nothing else ends a read from a peer that is no longer there.
+// returns ErrNotTrusted, and one a stream could not be opened to an
+// OpenError. The stream is reset when the link to the peer goes: nothing
+// else ends a read from a peer that is no longer there.
 func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, error) {
-	p, err := h.linkTo(ctx, id, addrs)
+	p, stage, err := h.linkStaged(ctx, id, addrs)
 	if err != nil {
-		return nil, err
+		return nil, &OpenError{Stage: stage, Err: err}
 	}
 	return h.openTo(ctx, p)
 }
@@ -962,14 +998,14 @@ func (h *Host) openTo(ctx context.Context, p Peer) (*Stream, error) {
 	}
 	conn, err := h.dialPeerStream(ctx, p.ID, portMako)
 	if err != nil {
-		return nil, err
+		return nil, &OpenError{Stage: StageStream, Err: err}
 	}
 	s := &Stream{Conn: conn, remote: p.ID}
 	s.onClose = func() { h.unregisterStream(h.outbound, p.ID, s) }
 	// The link may have gone before the stream was kept to be reset with it.
 	if !h.registerStream(h.outbound, p.ID, s) || h.liveControl(ctx, p.ID) == nil {
 		_ = s.Reset()
-		return nil, errGone
+		return nil, &OpenError{Stage: StageStream, Err: errGone}
 	}
 	return s, nil
 }
@@ -977,18 +1013,48 @@ func (h *Host) openTo(ctx context.Context, p Peer) (*Stream, error) {
 // Follow a working LAN control path before racing all networks for every
 // request. A one-leg schedule still allows the stream to migrate later.
 // Only stream establishment may be repeated, never an RPC or its payload.
+//
+// A stream that cannot be opened over a link that stands asks the link to
+// prove it does (requestProbe): a link whose other end is gone, as after a
+// sleep or a change of network, still looks up until its next keepalive
+// goes unanswered, and every request meanwhile waits out its whole bound.
+// Asked now, a dead one is closed within revalidateProbeTimeout and linked
+// anew; one that answers is left as it is. A stream its asker gave up says
+// nothing of the link, and asks nothing of it.
 func (h *Host) dialPeerStream(ctx context.Context, id PeerID, port int) (net.Conn, error) {
 	addr := net.JoinHostPort(id.String(), strconv.Itoa(port))
-	if sess := h.getControl(id); sess != nil {
+	sess := h.getControl(id)
+	prove := func() {
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			sess.requestProbe()
+		}
+	}
+	if sess != nil {
 		if info, ok := ivnp.ConnInfo(sess.conn); ok && info.Network == lanNetworkName {
 			local, cancel := context.WithTimeout(ctx, lanStreamTimeout)
 			conn, err := h.dialLegs(local, id, []ivnp.DialLeg{{Network: lanNetworkName}}, addr)
 			cancel()
-			if err == nil || ctx.Err() != nil {
-				return conn, err
+			if err == nil {
+				return conn, nil
+			}
+			prove()
+			if ctx.Err() != nil {
+				return nil, err
 			}
 			h.logger().Debug("LAN stream dial failed, trying all networks", "peer", id, "port", port, "err", err)
 		}
+	}
+	conn, err := h.dialAll(ctx, addr)
+	if err != nil {
+		prove()
+	}
+	return conn, err
+}
+
+// dialAll opens a stream to addr over whichever network gets there first.
+func (h *Host) dialAll(ctx context.Context, addr string) (net.Conn, error) {
+	if h.dialAllFunc != nil {
+		return h.dialAllFunc(ctx, addr)
 	}
 	return h.dest.DialStream(ctx, addr)
 }
