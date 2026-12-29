@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -230,6 +231,62 @@ func TestALargeImageDroppedShowsItsPicture(t *testing.T) {
 		_, ok := p.Semantics().Find(ggui.RoleImage, "shot.png")
 		return ok
 	})
+}
+
+// The chat makes room for the images attached once: it does not move again
+// as each is read and shows.
+func TestTheChatMovesOnceForTheImagesAttached(t *testing.T) {
+	m, _ := launchTestModel(t)
+	dir := t.TempDir()
+	var shots []string
+	for name, size := range map[string]image.Point{"wide.png": {1600, 900}, "tall.png": {900, 1400}} {
+		var data bytes.Buffer
+		if err := png.Encode(&data, image.NewRGBA(image.Rectangle{Max: size})); err != nil {
+			t.Fatal(err)
+		}
+		shot := filepath.Join(dir, name)
+		if err := os.WriteFile(shot, data.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		shots = append(shots, shot)
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
+	state := m.chatState("s")
+	state.loading = true
+	messages := []*protocol.ChatMessage{{Role: "assistant", Text: strings.Repeat("A line.\n\n", 60) + "The end."}}
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
+	defer p.Close()
+	m.post = p.Post
+	end := func() float64 {
+		n, ok := p.FindText("The end.")
+		if !ok {
+			t.Fatal("the end of the conversation is not in view")
+		}
+		return n.Rect.Origin.Y
+	}
+	for range 10 {
+		p.Frame()
+	}
+	at := []float64{end()}
+	p.DropPaths(ggui.Pt(450, 250), shots...)
+	probeUntil(t, p, "both thumbnails", func() bool {
+		if y := end(); y != at[len(at)-1] {
+			at = append(at, y)
+		}
+		return !slices.ContainsFunc(shots, func(shot string) bool {
+			_, ok := p.Semantics().Find(ggui.RoleImage, filepath.Base(shot))
+			return !ok
+		})
+	})
+	p.Frame()
+	if y := end(); y != at[len(at)-1] {
+		at = append(at, y)
+	}
+	if len(at) != 2 {
+		t.Fatalf("the end of the conversation was at %v, want it moved once", at)
+	}
 }
 
 // probed is m's UI goroutine, for tests of what comes back to it.

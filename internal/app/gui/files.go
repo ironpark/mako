@@ -555,6 +555,24 @@ func readLocalImage(path string) ([]byte, error) {
 	return data, nil
 }
 
+// localImageSize is the size of the image file at path on this machine, read
+// from its start alone.
+func localImageSize(path string) (ggui.Size, error) {
+	// Before it is opened, which waits on a pipe for a writer.
+	if info, err := os.Stat(path); err != nil {
+		return ggui.Size{}, err
+	} else if !info.Mode().IsRegular() {
+		return ggui.Size{}, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ggui.Size{}, err
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	return ggui.Sz(float64(cfg.Width), float64(cfg.Height)), err
+}
+
 // fetchImage reads an image file from its node and decodes it, off the
 // window's goroutine, shrunk to fit box (none for an empty one). One too
 // large to send is read from the disk when it is on this machine, as a

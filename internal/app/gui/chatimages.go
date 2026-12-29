@@ -65,13 +65,14 @@ func chatImageKey(node, path string) string { return node + "\x00" + path }
 // shows it as a thumbnail. One that cannot be read shows its name, or
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
-	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil)
+	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil, ggui.Size{})
 }
 
 // chatThumb is chatImage opened by show, with what over puts on the picture
 // when it is not nil. marked, when not nil, is what is drawn on the image,
-// which a copy of it has too.
-func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage) ggui.Widget {
+// which a copy of it has too. size is the image's where it is known before
+// the image is read, which holds its place until then.
+func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage, size ggui.Size) ggui.Widget {
 	key := chatImageKey(node, path)
 	if isSVG(path) {
 		key += "\x00" + svgThemeKey(m.svgDrawOptions())
@@ -84,6 +85,9 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {
+		case v.Loading && size.W > 0:
+			held := thumbSize(size)
+			w = widget.Box(widget.Center(ui.Spinner())).Size(held.W, held.H)
 		case v.Loading:
 			w = widget.Box(ui.Spinner()).Size(64, 64)
 		case !v.Ready() && named:
@@ -92,8 +96,8 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
 		default:
 			// Size, not the pixels: an SVG's are drawn at twice it.
-			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
-			w = mdview.RenderMedia(v, name, v.Size.W*scale, v.Size.H*scale)
+			shown := thumbSize(v.Size)
+			w = mdview.RenderMedia(v, name, shown.W, shown.H)
 			if over != nil {
 				w = over(v, w)
 			}
@@ -106,6 +110,50 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 			return m.imageMenu(node, path, open, marked)
 		})
 	})
+}
+
+// thumbSize is how large the thumbnail of an image of size shows.
+func thumbSize(size ggui.Size) ggui.Size {
+	scale := min(1, thumbW/max(size.W, 1), thumbH/max(size.H, 1))
+	return ggui.Sz(size.W*scale, size.H*scale)
+}
+
+// thumbSizesWait is how long the window waits for the sizes of the images
+// attached: far longer than a disk takes for them, and too short to be felt
+// where the disk is slow, as for a file that is still in the cloud.
+const thumbSizesWait = 20 * time.Millisecond
+
+// thumbSizes are the sizes of the images at paths on node that are yet to
+// be read, for the draft to make room for all of them once: the chat over it
+// would move again as each came. Those of another node, or not known in
+// time, are left out.
+func (m *model) thumbSizes(node string, paths []string) map[string]ggui.Size {
+	if !m.onThisMachine(node) {
+		return nil
+	}
+	unread := slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
+		img, ok := m.sessions.chatImages.get(chatImageKey(node, p))
+		return !isImage(p) || ok && signal.Peek(img).Ready()
+	})
+	if len(unread) == 0 {
+		return nil
+	}
+	read := make(chan map[string]ggui.Size, 1)
+	go func() {
+		sizes := map[string]ggui.Size{}
+		for _, p := range unread {
+			if size, err := localImageSize(p); err == nil {
+				sizes[p] = size
+			}
+		}
+		read <- sizes
+	}()
+	select {
+	case sizes := <-read:
+		return sizes
+	case <-time.After(thumbSizesWait):
+		return nil
+	}
 }
 
 // chatImages shows the images at paths on node, wrapped in rows: those
@@ -132,6 +180,7 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 			return widget.EmptyBox()
 		}
 		node := signal.Untrack(a.node)
+		sizes := signal.Untrack(func() map[string]ggui.Size { return m.thumbSizes(node, paths) })
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
 			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { a.detach(m, p) }).
@@ -144,7 +193,7 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 							return w
 						}
 						return surface.Widget(&markedThumb{child: w, image: a.marks.of(p), tag: markTag(a.marks.of(p))})
-					}, a.marks.of(p))
+					}, a.marks.of(p), sizes[p])
 			} else {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),
