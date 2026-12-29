@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,17 +20,81 @@ import (
 // agent's own record of it stands in its place; or, as a command the
 // agent does not log, once a while has passed.
 
-// pendingMessage is a message sent and not yet in the log. It is in the
-// log once the log says it after the user message that was the latest
-// when it was sent, After's Occurrence-th of that key (none for ""), or
-// has more user messages there than Ahead, those sent before it and still
-// waiting then, which come first.
+// pendingMessage is a message sent and not yet in the log.
 type pendingMessage struct {
-	Text       string
-	After      string
-	Occurrence int
-	Ahead      int
-	At         time.Time
+	Text string
+	At   time.Time
+}
+
+// sentWindow is the user messages of one read of a log's latest window. A
+// window is the log's end: the log only grows, and the window's start moves
+// on with it, so two windows of one log tell what the log gained between
+// them by where they meet. No single message of the first does: a turn of a
+// few hundred calls leaves every message of it behind, the one a message
+// sent followed among them.
+type sentWindow struct {
+	Conversation string
+	Start        int64
+	Marks        []string // each user message's, told from another saying the same
+	Texts        []string // what each says
+}
+
+// windowOf is the window r read, nil for a read that has none.
+func windowOf(r chatResult) *sentWindow {
+	if !r.Loaded || r.Chat == nil {
+		return nil
+	}
+	w := &sentWindow{Conversation: r.Chat.GetConversation(), Start: r.Chat.GetStart()}
+	for _, msg := range r.Chat.GetMessages() {
+		if msg.GetRole() != "user" {
+			continue
+		}
+		w.Marks = append(w.Marks, chatMessageKey(msg)+"@"+strconv.FormatInt(msg.GetAt(), 36))
+		w.Texts = append(w.Texts, strings.TrimSpace(msg.GetText()))
+	}
+	return w
+}
+
+// since is what now's user messages say that the log gained after w. It is
+// false when the two cannot be told to be of one log: another conversation,
+// or a window that does not hold what w's would leave it.
+//
+// Where the same words said twice leave more than one way for the windows
+// to meet, the one that leaves the fewest gained is taken: a message shows
+// as sent a little longer, rather than going before the log has it.
+func (w *sentWindow) since(now *sentWindow) ([]string, bool) {
+	if w.Conversation != "" && now.Conversation != w.Conversation {
+		return nil, false
+	}
+	switch {
+	case now.Start == w.Start:
+		// The same window, grown.
+		if len(now.Marks) < len(w.Marks) || !slices.Equal(now.Marks[:len(w.Marks)], w.Marks) {
+			return nil, false
+		}
+		return now.Texts[len(w.Marks):], true
+	case now.Start > w.Start:
+		// The window moved on: it begins with what it kept of w's, which
+		// may be nothing.
+		for left := w.Marks; ; left = left[1:] {
+			if len(left) <= len(now.Marks) && slices.Equal(now.Marks[:len(left)], left) {
+				return now.Texts[len(left):], true
+			}
+		}
+	default:
+		// A window read anew may reach further back: w's are within it.
+		// With none to find, what came before w is not told from what
+		// came after.
+		if len(w.Marks) == 0 {
+			return nil, false
+		}
+		for at := len(now.Marks) - len(w.Marks); at >= 0; at-- {
+			if slices.Equal(now.Marks[at:at+len(w.Marks)], w.Marks) {
+				return now.Texts[at+len(w.Marks):], true
+			}
+		}
+		return nil, false
+	}
 }
 
 // pendingFor is how long a message sent waits for the log, a command less
@@ -51,88 +116,56 @@ func (m *model) notePending(id, text string) {
 		return
 	}
 	state := m.chatState(id)
+	// What the log holds as of now came before the message.
 	settlePending(state)
-	after, occurrence := latestUser(loadedMessages(state))
-	pending := signal.Peek(state.pending)
-	signal.Set(state.pending, append(pending, pendingMessage{Text: text, After: after, Occurrence: occurrence, Ahead: len(pending), At: time.Now()}))
-}
-
-// loadedMessages are the messages of the session's chat as read.
-func loadedMessages(state *chatState) []*protocol.ChatMessage {
-	return chatMessages(signal.Peek(state.result), signal.Peek(state.older))
-}
-
-// latestUser is the key of the latest user message of messages, and which
-// of the user messages of that key it is, from 1.
-func latestUser(messages []*protocol.ChatMessage) (string, int) {
-	key := ""
-	for _, message := range slices.Backward(messages) {
-		if message.GetRole() == "user" {
-			key = chatMessageKey(message)
-			break
-		}
-	}
-	if key == "" {
-		return "", 0
-	}
-	n := 0
-	for _, msg := range messages {
-		if msg.GetRole() == "user" && chatMessageKey(msg) == key {
-			n++
-		}
-	}
-	return key, n
-}
-
-// usersAfter counts the user messages of messages after p's anchor, and
-// reports whether one of them says what p does.
-func usersAfter(messages []*protocol.ChatMessage, p pendingMessage) (int, bool) {
-	start, seen := 0, 0
-	if p.After != "" {
-		start = -1
-		for i, msg := range messages {
-			if msg.GetRole() == "user" && chatMessageKey(msg) == p.After {
-				if seen++; seen == p.Occurrence {
-					start = i + 1
-					break
-				}
-			}
-		}
-		if start < 0 {
-			return 0, false // the anchor is not read yet, or gone
-		}
-	}
-	n, said := 0, false
-	want := strings.TrimSpace(p.Text)
-	for _, msg := range messages[start:] {
-		if msg.GetRole() == "user" {
-			n++
-			said = said || strings.TrimSpace(msg.GetText()) == want
-		}
-	}
-	return n, said
+	signal.Set(state.pending, append(slices.Clip(signal.Peek(state.pending)), pendingMessage{Text: text, At: time.Now()}))
 }
 
 // settlePending drops the messages sent that the log has now, and those
 // that waited too long.
+//
+// The log has a message sent once it gained a user message since: each one
+// gained is one message sent, the first that says it, or, saying none of
+// them, as the agent may write a message down in other words, the first
+// sent. What the log gained is told from the window read when a message
+// was last sent or settled (sentWindow.since), which this read then is.
 func settlePending(state *chatState) {
+	now := windowOf(signal.Peek(state.result))
 	pending := signal.Peek(state.pending)
 	if len(pending) == 0 {
+		state.sentSeen = now
 		return
 	}
-	messages := loadedMessages(state)
-	var kept []pendingMessage
-	for _, p := range pending {
-		n, said := usersAfter(messages, p)
+	kept := slices.Clone(pending)
+	if now != nil {
+		gained, told := []string(nil), false
+		if state.sentSeen != nil {
+			gained, told = state.sentSeen.since(now)
+		}
+		state.sentSeen = now
+		if !told {
+			// Nothing to tell them from: sent before the chat was read, or
+			// into a log since replaced. Only the latest messages, as many
+			// as wait, can be theirs, and only by saying what they do.
+			gained = now.Texts[max(len(now.Texts)-len(kept), 0):]
+		}
+		for _, text := range gained {
+			at := slices.IndexFunc(kept, func(p pendingMessage) bool { return strings.TrimSpace(p.Text) == text })
+			if at < 0 && told && len(kept) > 0 {
+				at = 0
+			}
+			if at >= 0 {
+				kept = slices.Delete(kept, at, at+1)
+			}
+		}
+	}
+	kept = slices.DeleteFunc(kept, func(p pendingMessage) bool {
 		wait := pendingFor
 		if strings.HasPrefix(strings.TrimSpace(p.Text), "/") {
 			wait = pendingCommandFor
 		}
-		if said || n > p.Ahead || time.Since(p.At) > wait {
-			continue
-		}
-		kept = append(kept, p)
-	}
+		return time.Since(p.At) > wait
+	})
 	if len(kept) != len(pending) {
 		signal.Set(state.pending, kept)
 	}

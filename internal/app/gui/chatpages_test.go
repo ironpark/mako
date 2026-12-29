@@ -97,7 +97,7 @@ func TestOlderPageMeetsALatestThatMovedOn(t *testing.T) {
 			}
 
 			var shown strings.Builder
-			for _, msg := range loadedMessages(st) {
+			for _, msg := range chatMessages(signal.Peek(st.result), signal.Peek(st.older)) {
 				shown.WriteString(msg.GetText())
 			}
 			if got, want := shown.String(), "FGHIJKLMNOPQRST"; got != want {

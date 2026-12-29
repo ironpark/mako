@@ -133,8 +133,11 @@ type chatState struct {
 	agent *ggui.StateValue[string]
 	sub   *chatState
 	subID string
-	// pending are the messages sent and not yet in the log.
-	pending *ggui.StateValue[[]pendingMessage]
+	// pending are the messages sent and not yet in the log, and sentSeen the
+	// log's latest window as of the last of them sent or settled, which
+	// what the log gained since is told from (settlePending).
+	pending  *ggui.StateValue[[]pendingMessage]
+	sentSeen *sentWindow
 	// live is the reply streaming and not yet in the log, as the
 	// session's node says while the chat follows it (followChat).
 	live   *ggui.StateValue[[]*protocol.LiveBlock]
