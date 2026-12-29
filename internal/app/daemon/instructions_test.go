@@ -610,8 +610,13 @@ func TestInstructionsSetEnabledCreateOnlyAtomicRenameAndPreviewDedup(t *testing.
 		t.Fatalf("unexpected disabled builtin item: %+v", dis.GetItem())
 	}
 	texPath := filepath.Join(d.instructionsDir(), instructions.BuiltinChatTex)
-	if _, err := os.Stat(texPath); err != nil {
-		t.Fatalf("expected override file created on disk: %v", err)
+	// The override holds the switch alone: a copy of the text would not follow
+	// the built-in of a later Mako version.
+	if got, err := os.ReadFile(texPath); err != nil || string(got) != "---\nenabled: false\n---\n" {
+		t.Fatalf("override file = %q, %v; want only enabled: false", got, err)
+	}
+	if text := d.ComposeSessionInstructions(t.Context(), SessionInstructionRequest{Agent: "claude"}).Text; text != "" {
+		t.Fatalf("switched-off built-in still composed: %q", text)
 	}
 	en, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
 		File:       instructions.BuiltinChatTex,
@@ -625,6 +630,21 @@ func TestInstructionsSetEnabledCreateOnlyAtomicRenameAndPreviewDedup(t *testing.
 	}
 	if _, err := os.Stat(texPath); !os.IsNotExist(err) {
 		t.Fatalf("expected unmodified built-in override file removed, err=%v", err)
+	}
+
+	// A full copy of the shipped text, disabled again, becomes the switch too.
+	full := instructions.Builtin(instructions.BuiltinChatTex)
+	if err := os.WriteFile(texPath, instructions.Format(full), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveInstruction(t.Context(), &protocol.SaveInstruction{
+		File:       instructions.BuiltinChatTex,
+		SetEnabled: proto.Bool(false),
+	}); err != nil {
+		t.Fatalf("set_enabled=false on a copy of the builtin: %v", err)
+	}
+	if got, err := os.ReadFile(texPath); err != nil || !bytes.Equal(got, instructions.FormatSwitch(false)) {
+		t.Fatalf("override file = %q, %v; want only enabled: false", got, err)
 	}
 
 	// 2. Daemon-side set_enabled on customized built-in preserves custom content and keeps override!

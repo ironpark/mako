@@ -2,6 +2,7 @@ package spec
 
 import (
 	"embed"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -50,7 +51,7 @@ var parsedBuiltins = sync.OnceValue(func() []*Instruction {
 		if err != nil {
 			continue
 		}
-		inst, err := ParseStatic(filename, data)
+		inst, _, err := parseFile(filename, data)
 		if err != nil {
 			continue
 		}
@@ -72,6 +73,12 @@ func Builtins() []*Instruction {
 		out[i] = inst.Clone()
 	}
 	return out
+}
+
+// FormatSwitch returns the file that turns a built-in on or off and otherwise
+// leaves it as shipped, so it follows the text of later Mako versions.
+func FormatSwitch(enabled bool) []byte {
+	return fmt.Appendf(nil, "---\nenabled: %t\n---\n", enabled)
 }
 
 // Builtin returns a fresh clone of the embedded built-in instruction with the
