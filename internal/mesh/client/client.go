@@ -1096,7 +1096,7 @@ func (c *Client) WatchClientActions(
 			return err
 		}
 		if e := env.GetError(); e != nil {
-			return &protocol.CodedError{Code: e.GetCode(), Message: "remote: " + e.GetMessage(), Args: e.GetArgs()}
+			return &protocol.CodedError{Code: e.GetCode(), Message: protocol.RemoteMessage(e.GetMessage()), Args: e.GetArgs()}
 		}
 		if env.Type() != protocol.TypeClientActionRequest {
 			continue
