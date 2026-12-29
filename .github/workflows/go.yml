@@ -128,12 +128,6 @@ jobs:
           GOWORK: off
         run: go vet ./...
 
-      - name: Install and run staticcheck
-        run: |
-          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-          staticcheck ./...
-          (cd app/mobile && GOWORK=off staticcheck ./...)
-
       - name: Lint protobuf schemas
         uses: bufbuild/buf-setup-action@v1
         with:
@@ -142,6 +136,50 @@ jobs:
           # unauthenticated GitHub API limit fails this step at random.
           github_token: ${{ github.token }}
       - run: buf lint
+
+  staticcheck:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - id: sc-paths
+        run: |
+          set -euo pipefail
+          sc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/staticcheck"
+          sc_bin="$(go env GOPATH)/bin/staticcheck"
+          mkdir -p "$sc_cache" "$(dirname "$sc_bin")"
+          echo "cache=$sc_cache" >> "$GITHUB_OUTPUT"
+          echo "bin=$sc_bin" >> "$GITHUB_OUTPUT"
+          echo "prefix=staticcheck-v0.8.2-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-cgo0" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/go-cache
+        with:
+          path: |
+            ${{ steps.sc-paths.outputs.cache }}
+            ${{ steps.sc-paths.outputs.bin }}
+          prefix: ${{ steps.sc-paths.outputs.prefix }}
+          generation: ${{ steps.sc-paths.outputs.week }}
+          writer: 'true'
+
+      - name: Install and run staticcheck
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          if [ ! -x "${{ steps.sc-paths.outputs.bin }}" ]; then
+            go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          fi
+          staticcheck ./...
+          (cd app/mobile && GOWORK=off staticcheck ./...)
 
   cross:
     needs: scope
