@@ -121,62 +121,88 @@ func TestEditedTextSettles(t *testing.T) {
 }
 
 // Scrolled to, text far from what was highlighted gets its colours, from the
-// tree the text has already.
+// tree the text has already (for wasmtime-backed grammars) and via range
+// highlighting (for ggui/syntax/builtin grammars).
 func TestScrollingHighlightsWhatShows(t *testing.T) {
-	h := newHighlighter()
-	defer h.close()
-	l, _ := h.languageFor("a.go", "")
-	text := strings.Repeat(editSources["a.go"], 2000)
-	woke := make(chan struct{}, 8)
-	d := &docSyntax{h: h, lang: l, wake: func() { woke <- struct{}{} }}
-	d.colorsIn(text, 0, 2000, skin.Dark)
-	awaitIdle(t, d)
-	spans := d.colorsIn(text, 0, 2000, skin.Dark)
-	if n := len(spans); n == 0 || spans[n-1].End > 2000+hlMargin {
-		t.Fatalf("highlighted up to %d", spans[n-1].End)
+	cases := []struct {
+		file      string
+		keyword   string
+		keepsTree bool
+	}{
+		{file: "a.go", keyword: "func", keepsTree: false},
+		{file: "a.java", keyword: "public", keepsTree: true},
 	}
-	tree := d.h.trees.kept[0].tree
-	// Scrolled a little, there is nothing to ask for.
-	d.colorsIn(text, 1000, 3000, skin.Dark)
-	if len(woke) != 1 || d.running {
-		t.Fatalf("%d results, running %v", len(woke), d.running)
-	}
-	for _, from := range []int{len(text) / 2, len(text) - 2000, 0} {
-		at := from + strings.Index(text[from:], "func")
-		d.colorsIn(text, from, from+2000, skin.Dark)
-		awaitIdle(t, d)
-		for _, s := range d.colorsIn(text, from, from+2000, skin.Dark) {
-			if s.Start == at && s.Color == captureColor("keyword", skin.Dark) {
-				at = -1
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			h := newHighlighter()
+			defer h.close()
+			l, ok := h.languageFor(tc.file, "")
+			if !ok {
+				t.Fatalf("no language for %s", tc.file)
 			}
-		}
-		if at >= 0 {
-			t.Errorf("shown from %d, func at %d is not coloured", from, at)
-		}
-	}
-	if d.h.trees.kept[0].tree != tree {
-		t.Error("scrolling parsed the text again")
+			text := strings.Repeat(editSources[tc.file], 2000)
+			woke := make(chan struct{}, 8)
+			d := &docSyntax{h: h, lang: l, wake: func() { woke <- struct{}{} }}
+			d.colorsIn(text, 0, 2000, skin.Dark)
+			awaitIdle(t, d)
+			spans := d.colorsIn(text, 0, 2000, skin.Dark)
+			if n := len(spans); n == 0 || spans[n-1].End > 2000+hlMargin {
+				t.Fatalf("highlighted up to %d", spans[n-1].End)
+			}
+			var tree any
+			if tc.keepsTree {
+				if len(d.h.trees.kept) == 0 {
+					t.Fatal("expected cached tree for wasmtime grammar")
+				}
+				tree = d.h.trees.kept[0].tree
+			}
+			// Scrolled a little, there is nothing to ask for.
+			d.colorsIn(text, 1000, 3000, skin.Dark)
+			if len(woke) != 1 || d.running {
+				t.Fatalf("%d results, running %v", len(woke), d.running)
+			}
+			for _, from := range []int{len(text) / 2, len(text) - 2000, 0} {
+				at := from + strings.Index(text[from:], tc.keyword)
+				d.colorsIn(text, from, from+2000, skin.Dark)
+				awaitIdle(t, d)
+				for _, s := range d.colorsIn(text, from, from+2000, skin.Dark) {
+					if s.Start == at && s.Color == captureColor("keyword", skin.Dark) {
+						at = -1
+					}
+				}
+				if at >= 0 {
+					t.Errorf("shown from %d, %s at %d is not coloured", from, tc.keyword, at)
+				}
+			}
+			if tc.keepsTree && d.h.trees.kept[0].tree != tree {
+				t.Error("scrolling parsed the text again")
+			}
+		})
 	}
 }
 
 func TestTheTreesKeptAreBounded(t *testing.T) {
 	h := newHighlighter()
 	defer h.close()
-	l, _ := h.languageFor("a.go", "")
+	// Java uses the wasmtime syntax runtime whose parsed trees live in h.trees.
+	l, ok := h.languageFor("a.java", "")
+	if !ok {
+		t.Fatal("no language for a.java")
+	}
 	docs := make([]*docSyntax, maxTrees+3)
 	for i := range docs {
 		docs[i] = &docSyntax{h: h, lang: l, wake: func() {}}
-		docs[i].colors(fmt.Sprintf("package p%d\n", i), skin.Dark)
+		docs[i].colors(fmt.Sprintf("class P%d {}\n", i), skin.Dark)
 		awaitIdle(t, docs[i])
 	}
 	if n := len(h.trees.kept); n != maxTrees || h.trees.kept[n-1].of != docs[len(docs)-1] || h.trees.kept[0].of != docs[3] {
 		t.Fatalf("%d trees kept", n)
 	}
 	// One pushed out is parsed from its start, and edited as any other.
-	typed := "package p0\n\nvar x = 1\n"
+	typed := "class P0 {}\n\npublic class X {}\n"
 	docs[0].colors(typed, skin.Dark)
 	awaitIdle(t, docs[0])
-	if colorAt(docs[0].colors(typed, skin.Dark), typed, "var") != captureColor("keyword", skin.Dark) {
+	if colorAt(docs[0].colors(typed, skin.Dark), typed, "public") != captureColor("keyword", skin.Dark) {
 		t.Fatal("the text was not highlighted")
 	}
 	// Large ones push out more, and one too large by itself is not kept.
