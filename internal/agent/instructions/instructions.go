@@ -91,6 +91,7 @@ func BuiltinFilenames() []string           { return instspec.BuiltinFilenames() 
 func BuiltinSource(filename string) []byte { return instspec.BuiltinSource(filename) }
 func Builtins() []*Instruction             { return instspec.Builtins() }
 func Builtin(filename string) *Instruction { return instspec.Builtin(filename) }
+func FormatSwitch(enabled bool) []byte     { return instspec.FormatSwitch(enabled) }
 func ParseStatic(filename string, content []byte) (*Instruction, error) {
 	return instspec.ParseStatic(filename, content)
 }

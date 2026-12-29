@@ -1678,6 +1678,61 @@ without forcing an empty chat turn. A meta prompt not matching the session's
 agent is filtered out, and a `//` draft naming no meta prompt is sent as typed.
 <!-- /metaprompt:reference -->
 
+### Agent instructions
+
+Agent instructions are Markdown files that Mako adds to the system prompt of
+the agents it starts. Manage them in **Settings ▸ Agents ▸ Instructions**, or
+edit `~/.mako/instructions/*.md` directly. They sync with your mutually trusted
+devices.
+
+An agent gets, in this order:
+
+1. **Mako Core**: how to use Mako's tools, when those are on.
+2. **Built-in**: **TeX math in Chat** (`chat-tex.md`), which tells agents that
+   Chat typesets TeX. It is on by default.
+3. **Yours**: every enabled file that matches the agent, by `order`, then name.
+
+**Preview assembled** shows the instructions for the agent you choose.
+
+```markdown
+---
+name: House style
+description: How I like replies
+enabled: true                  # true when omitted
+order: 10                      # lower comes first
+agents: [claude, codex:fast]   # agent or agent:profile; omit for every agent
+exclude_agents: [claude:quick] # wins over agents
+---
+Reply in Korean.
+{#if project === "mako"}
+Follow AGENTS.md before anything else.
+{/if}
+{@use _common}
+```
+
+A name uses lowercase letters, digits, `.`, `_` and `-`. A file whose name
+starts with `_` is a partial: it is only included where another file has
+`{@use _name}`. There is no front matter field for projects; test `project` or
+`project_path` in the body as above.
+
+The body uses the markup of [Meta prompts](#markup-control-flow-and-composition)
+without script blocks or `mako.*` calls. It can read `agent`, `profile`,
+`target`, `mode` (`main` or `subagent`), `project`, `project_path`, `space`,
+`node`, `os`, `arch`, `date`, `mcp_enabled`, `mcp_mode` and `delivery`. Put text
+that has `{{` or `{#` of its own between `{#raw}` and `{/raw}`.
+
+A file can be up to 32 KiB, and a library up to 64 files and 1 MiB. A file with
+an error is skipped and listed in Settings.
+
+To change a built-in's text, choose **Customize copy** in Settings, which saves your copy
+under its file name. **Reset to default** removes the copy. Turning an unchanged
+built-in off saves only `enabled: false`, so it still follows the text of later
+Mako versions.
+
+Claude Code, Codex, Antigravity, Pi and OMP get the instructions directly, even
+with Mako's tools off. Other agents get them through Mako's tools. Changes apply
+to sessions started afterwards.
+
 ### Lifecycle hooks
 
 Lifecycle hooks are shell commands that mako runs on the events of an

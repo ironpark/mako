@@ -1119,6 +1119,7 @@ func (d *Daemon) toggleInstructionEnabledLocal(file string, targetEnabled, check
 	}
 
 	var inst *instructions.Instruction
+	unmodified := false // a built-in as shipped, but for being on or off
 	if err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			d.agentSync.applyMu.Unlock()
@@ -1134,12 +1135,16 @@ func (d *Daemon) toggleInstructionEnabledLocal(file string, targetEnabled, check
 			d.agentSync.applyMu.Unlock()
 			return nil, fmt.Errorf("cannot toggle broken instruction %q: %w", file, perr)
 		}
+		builtinInst := instructions.Builtin(file)
+		if builtinInst != nil {
+			parsed.Enabled = builtinInst.Enabled
+			unmodified = bytes.Equal(instructions.Format(parsed), instructions.Format(builtinInst))
+		}
 		parsed.Enabled = targetEnabled
 
-		// When toggling an unmodified built-in override back to enabled,
-		// remove the override file so the clean built-in default is restored.
-		if builtinInst := instructions.Builtin(file); builtinInst != nil && targetEnabled && builtinInst.Enabled &&
-			bytes.Equal(instructions.Format(parsed), instructions.Format(builtinInst)) {
+		// When toggling an unmodified built-in override back to its default,
+		// remove the override file so the clean built-in is restored.
+		if unmodified && targetEnabled == builtinInst.Enabled {
 			if checkOnly {
 				d.agentSync.applyMu.Unlock()
 				return &protocol.InstructionSaved{Item: instructionInfoProto(builtinInst, false)}, nil
@@ -1167,11 +1172,16 @@ func (d *Daemon) toggleInstructionEnabledLocal(file string, targetEnabled, check
 			d.agentSync.applyMu.Unlock()
 			return &protocol.InstructionSaved{Item: instructionInfoProto(builtinInst, !checkOnly)}, nil
 		}
-		inst = builtinInst.Clone()
+		inst = builtinInst
 		inst.Enabled = targetEnabled
+		unmodified = true
 	}
 
 	formatted := instructions.Format(inst)
+	if unmodified {
+		// A copy of the text would keep it from following later versions.
+		formatted = instructions.FormatSwitch(targetEnabled)
+	}
 	if len(formatted) > instructions.MaxFileBytes {
 		d.agentSync.applyMu.Unlock()
 		return nil, fmt.Errorf("instruction %q is %d bytes; maximum allowed is %d bytes", file, len(formatted), instructions.MaxFileBytes)

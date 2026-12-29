@@ -44,3 +44,26 @@ func TestSpecStaticLoadAndBuiltin(t *testing.T) {
 		t.Fatalf("ReadBoundedFile(dir) err = %v, want not a regular file", err)
 	}
 }
+
+func TestSwitchFileKeepsBuiltinText(t *testing.T) {
+	shipped := Builtin(BuiltinChatTex)
+	for _, enabled := range []bool{false, true} {
+		got, err := ParseStatic(BuiltinChatTex, FormatSwitch(enabled))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Enabled != enabled || got.Body != shipped.Body || got.Name != shipped.Name {
+			t.Errorf("enabled=%v: got %+v, want the shipped built-in switched", enabled, got)
+		}
+	}
+	// A file that says anything more is the user's own.
+	for _, src := range []string{"", "---\nenabled: false\n---\nMine.\n", "---\nname: Mine\nenabled: false\n---\n"} {
+		if got, err := ParseStatic(BuiltinChatTex, []byte(src)); err != nil || got.Body == shipped.Body {
+			t.Errorf("ParseStatic(%q) = %+v, %v; want the file's own text", src, got, err)
+		}
+	}
+	// Only a built-in has text to fall back on.
+	if got, err := ParseStatic("mine.md", FormatSwitch(true)); err != nil || got.Body != "" {
+		t.Errorf("ParseStatic(mine.md) = %+v, %v; want an empty body", got, err)
+	}
+}

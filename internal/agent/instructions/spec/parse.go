@@ -30,36 +30,54 @@ type rawFrontMatter struct {
 // without instantiating a QuickJS runtime. It checks filename rules, MaxFileBytes,
 // YAML frontmatter, template tag structure, pure/side-effect-free constraints,
 // lexical scopes, and match exhaustiveness.
+//
+// A file for a built-in that says nothing but whether it is enabled is that
+// built-in switched on or off, with the text this version of Mako ships.
 func ParseStatic(filename string, content []byte) (*Instruction, error) {
+	inst, onlySwitch, err := parseFile(filename, content)
+	if err != nil || !onlySwitch {
+		return inst, err
+	}
+	b := Builtin(filename)
+	if b == nil {
+		return inst, nil
+	}
+	b.Enabled, b.Raw = inst.Enabled, inst.Raw
+	return b, nil
+}
+
+// parseFile is ParseStatic for the file alone. onlySwitch reports whether the
+// file sets enabled and nothing else.
+func parseFile(filename string, content []byte) (_ *Instruction, onlySwitch bool, _ error) {
 	if !ValidFilename(filename) {
-		return nil, fmt.Errorf("invalid instruction filename %q", filename)
+		return nil, false, fmt.Errorf("invalid instruction filename %q", filename)
 	}
 	if len(content) > MaxFileBytes {
-		return nil, fmt.Errorf("instruction %q exceeds maximum size (%d > %d bytes)", filename, len(content), MaxFileBytes)
+		return nil, false, fmt.Errorf("instruction %q exceeds maximum size (%d > %d bytes)", filename, len(content), MaxFileBytes)
 	}
 	if !utf8.Valid(content) {
-		return nil, fmt.Errorf("instruction %q is not valid UTF-8", filename)
+		return nil, false, fmt.Errorf("instruction %q is not valid UTF-8", filename)
 	}
 	front, body, err := splitFrontMatter(content)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var raw rawFrontMatter
 	if len(front) > 0 {
 		dec := yaml.NewDecoder(bytes.NewReader(front))
 		dec.KnownFields(true)
 		if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("front matter: %w", err)
+			return nil, false, fmt.Errorf("front matter: %w", err)
 		}
 	}
 
 	agents, err := normalizeTargets("agents", raw.Agents)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	excludeAgents, err := normalizeTargets("exclude_agents", raw.ExcludeAgents)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	enabled := true
@@ -69,7 +87,7 @@ func ParseStatic(filename string, content []byte) (*Instruction, error) {
 
 	nodes, err := mpspec.ParseBodyWith(body, ValidName)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if nodes == nil {
 		nodes = []*mpspec.Node{}
@@ -92,10 +110,13 @@ func ParseStatic(filename string, content []byte) (*Instruction, error) {
 
 	comp, err := CompilePure(nodes, inst.Partial, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	inst.compiled = comp
-	return inst, nil
+	onlySwitch = raw.Enabled != nil && strings.TrimSpace(body) == "" &&
+		inst.Name == "" && inst.Description == "" && inst.Order == 0 &&
+		len(agents) == 0 && len(excludeAgents) == 0
+	return inst, onlySwitch, nil
 }
 
 // LoadDirWith reads and validates every *.md file directly inside dir using
