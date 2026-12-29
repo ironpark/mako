@@ -44,18 +44,36 @@ func (a *Agent) RecordedInstructions(command []string) (recorded bool, fresh []s
 	if len(command) == 0 || !a.Continues(command) {
 		return false, nil
 	}
-	for i, arg := range command {
+	args := command[1:]
+	var (
+		found     bool
+		lastValue string
+	)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
 		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		if name != systemPromptSnapshotFlag {
-			continue
+		switch {
+		case arg == systemPromptSnapshotFlag:
+			found = true
+			if i+1 < len(args) {
+				lastValue = args[i+1]
+				i++
+			} else {
+				lastValue = ""
+			}
+		case strings.HasPrefix(arg, systemPromptSnapshotFlag+"="):
+			found = true
+			lastValue = strings.TrimPrefix(arg, systemPromptSnapshotFlag+"=")
+		case strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && a.takesNextValue(arg):
+			if i+1 < len(args) {
+				i++
+			}
 		}
-		if !hasValue && i+1 < len(command) {
-			value = command[i+1]
-		}
-		return value != "off", nil
+	}
+	if found {
+		return lastValue != "off", nil
 	}
 	return true, []string{systemPromptSnapshotFlag, "off"}
 }

@@ -31,10 +31,10 @@ func (*Agent) InstructionDeliveryDetail() string {
 	return "developer_instructions"
 }
 
-// RecordedInstructions reports that a resumed Codex thread keeps the
+// RecordedInstructions reports that a resumed or forked Codex thread keeps the
 // developer instructions it started with; Codex has no option to replace them.
 func (a *Agent) RecordedInstructions(command []string) (recorded bool, fresh []string) {
-	return len(command) > 0 && a.Continues(command), nil
+	return len(command) > 0 && (a.Continues(command) || a.Subcommand(command) == "fork"), nil
 }
 
 // WithInstructions merges any existing user developer_instructions (from CLI
