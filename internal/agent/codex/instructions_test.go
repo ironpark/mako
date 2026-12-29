@@ -530,4 +530,31 @@ func TestCodexWithInstructionsKeepsProjectInstructions(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("symlinked CODEX_HOME is not treated as a project config", func(t *testing.T) {
+		alias := filepath.Join(root, "codex-home-link")
+		if err := os.Symlink(filepath.Join(root, "home/.codex"), alias); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		l := agent.Launch{
+			Env:     map[string]string{"CODEX_HOME": alias},
+			Dir:     filepath.Join(root, "home"),
+			Command: []string{"codex"},
+		}
+		if got := New().WithInstructions(&l, "mako rule", ""); !got {
+			t.Fatalf("WithInstructions = false, want true when CODEX_HOME aliases home/.codex")
+		}
+	})
+
+	t.Run("relative dir still walks up to project root", func(t *testing.T) {
+		t.Chdir(filepath.Join(root, "repo"))
+		l := agent.Launch{
+			Env:     map[string]string{"CODEX_HOME": filepath.Join(root, "home/.codex")},
+			Dir:     "sub",
+			Command: []string{"codex"},
+		}
+		if got := New().WithInstructions(&l, "mako rule", ""); got {
+			t.Fatalf("WithInstructions = true, want false for relative dir below repo root")
+		}
+	})
 }

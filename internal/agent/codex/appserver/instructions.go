@@ -113,8 +113,12 @@ func ResolveDeveloperInstructions(command []string, env map[string]string, dir s
 	homeDir := codexHomeFromEnv(env)
 	if filepath.IsAbs(cliDir) {
 		dir = cliDir
-	} else if cliDir != "" && dir != "" {
-		dir = filepath.Join(dir, cliDir)
+	} else if cliDir != "" {
+		if dir != "" {
+			dir = filepath.Join(dir, cliDir)
+		} else {
+			dir = cliDir
+		}
 	}
 	if projectSetsDeveloperInstructions(dir, homeDir) {
 		return "", false
@@ -155,7 +159,24 @@ func projectSetsDeveloperInstructions(dir, codexHome string) bool {
 	if dir == "" {
 		return false
 	}
-	dirs := []string{filepath.Clean(dir)}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	} else {
+		dir = filepath.Clean(dir)
+	}
+	var homeClean string
+	var homeInfo os.FileInfo
+	if codexHome != "" {
+		if abs, err := filepath.Abs(codexHome); err == nil {
+			homeClean = abs
+		} else {
+			homeClean = filepath.Clean(codexHome)
+		}
+		if fi, err := os.Stat(homeClean); err == nil {
+			homeInfo = fi
+		}
+	}
+	dirs := []string{dir}
 	for d := dirs[0]; ; {
 		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
 			break
@@ -170,8 +191,15 @@ func projectSetsDeveloperInstructions(dir, codexHome string) bool {
 	}
 	return slices.ContainsFunc(dirs, func(d string) bool {
 		conf := filepath.Join(d, ".codex")
-		if codexHome != "" && conf == filepath.Clean(codexHome) {
-			return false // the user's own config, not a project's
+		if homeClean != "" {
+			if conf == homeClean {
+				return false // the user's own config, not a project's
+			}
+			if homeInfo != nil {
+				if fi, err := os.Stat(conf); err == nil && os.SameFile(homeInfo, fi) {
+					return false
+				}
+			}
 		}
 		doc, status := sharedCodexTOMLCache.load(filepath.Join(conf, "config.toml"))
 		return status == codexTOMLOK && doc.hasDeveloperInstructions
