@@ -399,6 +399,43 @@ func TestCodexWithInstructionsWindowsBatchShimAndCmdLineLimit(t *testing.T) {
 	}
 }
 
+func TestCodexRecordedInstructions(t *testing.T) {
+	a := New()
+	const id = "11111111-1111-4111-8111-111111111111"
+
+	for _, tc := range []struct {
+		name         string
+		cmd          []string
+		wantRecorded bool
+	}{
+		{"empty", nil, false},
+		{"new session", []string{"codex"}, false},
+		{"profile named resume", []string{"codex", "-p", "resume"}, false},
+		{"profile named fork", []string{"codex", "--profile", "fork"}, false},
+		{"model named resume", []string{"codex", "-m", "resume"}, false},
+		{"image named resume", []string{"codex", "-i", "resume"}, false},
+		{"double-dash resume", []string{"codex", "--", "resume", id}, false},
+		{"double-dash fork", []string{"codex", "--", "fork", id}, false},
+		{"positional prompt before resume", []string{"codex", "explain", "resume"}, false},
+		{"positional prompt before fork", []string{"codex", "explain", "fork"}, false},
+		{"resume subcommand", []string{"codex", "resume", id}, true},
+		{"resume after valued flags", []string{"codex", "-p", "work", "resume", id}, true},
+		{"fork subcommand", []string{"codex", "fork", id}, true},
+		{"fork after valued flags", []string{"codex", "-c", "model=\"o3\"", "fork", id}, true},
+		{"last picker flag", []string{"codex", "--last"}, true},
+		{"all picker flag", []string{"codex", "--all"}, true},
+		{"fork flag", []string{"codex", "--fork"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotRecorded, gotFresh := a.RecordedInstructions(tc.cmd)
+			if gotRecorded != tc.wantRecorded || len(gotFresh) != 0 {
+				t.Errorf("RecordedInstructions(%q) = (%v, %q), want (%v, nil)",
+					tc.cmd, gotRecorded, gotFresh, tc.wantRecorded)
+			}
+		})
+	}
+}
+
 func FuzzCodexWithInstructions(f *testing.F) {
 	f.Add("-c\x00developer_instructions=\"a\"\x00--model\x00gpt-5", "TeX $x^2$")
 	f.Add("--config=developer_instructions=raw\x00--\x00-c\x00developer_instructions=pos", "line1\nline2")

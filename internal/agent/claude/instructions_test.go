@@ -263,6 +263,44 @@ func TestClaudeWithInstructionsBoundedRegularFileGuard(t *testing.T) {
 	}
 }
 
+func TestClaudeRecordedInstructions(t *testing.T) {
+	a := New()
+	const id = "0f0e6c5e-6f0a-4a53-9d0b-0f4a5d1c2b3a"
+	fresh := []string{systemPromptSnapshotFlag, "off"}
+
+	for _, tc := range []struct {
+		name         string
+		cmd          []string
+		wantRecorded bool
+		wantFresh    []string
+	}{
+		{"empty", nil, false, nil},
+		{"new session", []string{"claude", "--session-id", id}, false, nil},
+		{"double-dash literal resume", []string{"claude", "--", "--resume", id}, false, nil},
+		{"valued flag operand continue", []string{"claude", "--name", "--continue"}, false, nil},
+		{"append prompt operand resume", []string{"claude", "--append-system-prompt", "--resume"}, false, nil},
+		{"resume injects snapshot off", []string{"claude", "--resume", id}, true, fresh},
+		{"continue injects snapshot off", []string{"claude", "--continue"}, true, fresh},
+		{"fork injects snapshot off", []string{"claude", "--resume", id, "--fork-session"}, true, fresh},
+		{"append prompt operand matching snapshot=off", []string{"claude", "--resume", id, "--append-system-prompt", "--system-prompt-snapshot=off"}, true, fresh},
+		{"name operand matching snapshot flag", []string{"claude", "--resume", id, "--name", "--system-prompt-snapshot", "off"}, true, fresh},
+		{"snapshot flag after double-dash ignored", []string{"claude", "--resume", id, "--", "--system-prompt-snapshot=off"}, true, fresh},
+		{"user snapshot on stays recorded", []string{"claude", "--resume", id, "--system-prompt-snapshot", "on"}, true, nil},
+		{"user snapshot off clears recorded", []string{"claude", "--resume", id, "--system-prompt-snapshot=off"}, false, nil},
+		{"repeated snapshot last-wins on", []string{"claude", "--resume", id, "--system-prompt-snapshot", "off", "--system-prompt-snapshot", "on"}, true, nil},
+		{"repeated snapshot last-wins off", []string{"claude", "--resume", id, "--system-prompt-snapshot=on", "--system-prompt-snapshot", "off"}, false, nil},
+		{"dangling snapshot flag fails safe", []string{"claude", "--resume", id, "--system-prompt-snapshot"}, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotRecorded, gotFresh := a.RecordedInstructions(tc.cmd)
+			if gotRecorded != tc.wantRecorded || !slices.Equal(gotFresh, tc.wantFresh) {
+				t.Errorf("RecordedInstructions(%q) = (%v, %q), want (%v, %q)",
+					tc.cmd, gotRecorded, gotFresh, tc.wantRecorded, tc.wantFresh)
+			}
+		})
+	}
+}
+
 func FuzzClaudeWithInstructions(f *testing.F) {
 	f.Add("--append-system-prompt\x00hello\x00--model\x00opus", "mako text")
 	f.Add("--system-prompt\x00--append-system-prompt\x00--\x00--append-system-prompt\x00pos", "mako text")

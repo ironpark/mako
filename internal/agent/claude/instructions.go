@@ -16,6 +16,7 @@ import (
 const (
 	appendSystemPromptFlag      = "--append-system-prompt"
 	appendSystemPromptFileFlag  = "--append-system-prompt-file"
+	systemPromptSnapshotFlag    = "--system-prompt-snapshot"
 	instructionsFileName        = "instructions.md"
 	maxUserInstructionFileBytes = 512 << 10
 )
@@ -34,6 +35,47 @@ func (*Agent) InstructionDeliveryDetail() string {
 // WaitGuidance returns Claude Code's native push-delivery wait guidance.
 func (*Agent) WaitGuidance(tools agent.WaitGuidanceTools) string {
 	return fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll %s in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use %s (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn.", tools.Watch, tools.ReadMessage, tools.Watch)
+}
+
+// RecordedInstructions reports that Claude Code reuses the system prompt a
+// conversation began with, appended text included, on every resume and fork
+// unless --system-prompt-snapshot is off. A value the user chose stays.
+func (a *Agent) RecordedInstructions(command []string) (recorded bool, fresh []string) {
+	if len(command) == 0 || !a.Continues(command) {
+		return false, nil
+	}
+	args := command[1:]
+	var (
+		found     bool
+		lastValue string
+	)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		switch {
+		case arg == systemPromptSnapshotFlag:
+			found = true
+			if i+1 < len(args) {
+				lastValue = args[i+1]
+				i++
+			} else {
+				lastValue = ""
+			}
+		case strings.HasPrefix(arg, systemPromptSnapshotFlag+"="):
+			found = true
+			lastValue = strings.TrimPrefix(arg, systemPromptSnapshotFlag+"=")
+		case strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && a.takesNextValue(arg):
+			if i+1 < len(args) {
+				i++
+			}
+		}
+	}
+	if found {
+		return lastValue != "off", nil
+	}
+	return true, []string{systemPromptSnapshotFlag, "off"}
 }
 
 type appendPromptSpan struct {

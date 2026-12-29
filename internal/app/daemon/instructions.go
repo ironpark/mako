@@ -124,11 +124,13 @@ func (d *Daemon) writeSessionNativeMarker(id string, delivery agent.InstructionD
 	}
 }
 
-func readSessionNativeMarker(instDir string) (agent.InstructionDelivery, bool) {
+func readSessionNativeMarker(instDir string) (delivery agent.InstructionDelivery, found bool) {
 	if raw, err := os.ReadFile(filepath.Join(instDir, sessionNativeMarkerFile)); err == nil {
 		switch strings.TrimSpace(string(raw)) {
 		case agent.DeliverySessionHook.String():
 			return agent.DeliverySessionHook, true
+		case agent.DeliveryNone.String():
+			return agent.DeliveryNone, true
 		default:
 			return agent.DeliverySystemAppend, true
 		}
@@ -144,13 +146,13 @@ func (d *Daemon) restoreSessionInstructions(run, id string) {
 	if run == "" || !validSessionInstID(id) {
 		return
 	}
-	deliv, ok := readSessionNativeMarker(filepath.Join(run, "instructions", id))
-	if !ok {
+	deliv, found := readSessionNativeMarker(filepath.Join(run, "instructions", id))
+	if !found {
 		return
 	}
 	d.sessionInst.set(id, sessionInstructionState{
 		delivery:        deliv,
-		deliveredNative: true,
+		deliveredNative: deliv != agent.DeliveryNone,
 	})
 }
 
@@ -168,15 +170,16 @@ func (d *Daemon) sessionDeliveredNativeInstructions(id string) bool {
 	if instDir == "" {
 		return false
 	}
-	deliv, ok := readSessionNativeMarker(instDir)
-	if !ok {
+	deliv, found := readSessionNativeMarker(instDir)
+	if !found {
 		return false
 	}
+	deliveredNative := deliv != agent.DeliveryNone
 	d.sessionInst.set(id, sessionInstructionState{
 		delivery:        deliv,
-		deliveredNative: true,
+		deliveredNative: deliveredNative,
 	})
-	return true
+	return deliveredNative
 }
 
 func instructionDeliveryDetail(drv agent.Driver, delivery agent.InstructionDelivery) string {
@@ -540,7 +543,12 @@ func (d *Daemon) sessionInstructionRequestForPeer(peer *agentPeer) SessionInstru
 	}
 	spaceName, spaceHint := d.spaceHintForSession(info, listTool)
 	_, delivery := d.effectiveInstructionDelivery(info.GetAgent(), d.agents())
-	if st, ok := d.sessionInst.get(peer.id); ok && st.deliveredNative {
+	st, ok := d.sessionInst.get(peer.id)
+	if !ok {
+		d.sessionDeliveredNativeInstructions(peer.id)
+		st, ok = d.sessionInst.get(peer.id)
+	}
+	if ok {
 		delivery = st.delivery
 	}
 	return SessionInstructionRequest{
@@ -596,7 +604,8 @@ func (d *Daemon) sessionInstructionRequestForLaunch(id string, req *protocol.Ope
 		Mode:       mode,
 		ParentID:   parent,
 		ParentNode: parentNode,
-		AutoName:   req.GetAutoName() && strings.TrimSpace(req.GetName()) == "",
+		AutoName: (req.GetAutoName() || d.sessionAutoNameEnabled(id)) &&
+			strings.TrimSpace(req.GetName()) == "" && !d.sessionHasCustomUserName(id),
 		MCPEnabled: mcpEnabled,
 		MCPMode:    mcpMode,
 		Delivery:   delivery,
@@ -648,11 +657,22 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 			d.log.Warn("instructions: failed to create session instructions directory", "session", id, "err", err)
 			return noop
 		}
-		if deliverer.WithInstructions(&launch.Launch, composed.Text, instDir) {
+		recorded, fresh := d.keepsRecordedInstructions(ctx, entry.Driver, &launch.Launch)
+		candidate := launch.Launch
+		if len(fresh) > 0 {
+			candidate.Command = slices.Insert(slices.Clone(candidate.Command), 1, fresh...)
+		}
+		if deliverer.WithInstructions(&candidate, composed.Text, instDir) {
+			launch.Launch = candidate
+			if recorded {
+				// The agent may pass over what was just attached, so MCP
+				// goes on carrying the full instructions.
+				delivery = agent.DeliveryNone
+			}
 			d.sessionInst.set(id, sessionInstructionState{
 				text:            composed.Text,
 				delivery:        delivery,
-				deliveredNative: true,
+				deliveredNative: !recorded,
 			})
 			d.writeSessionNativeMarker(id, delivery)
 			return func() {
@@ -685,6 +705,35 @@ func (d *Daemon) attachSessionInstructions(ctx context.Context, id string, req *
 		return noop
 	}
 	return noop
+}
+
+// keepsRecordedInstructions reports whether l continues a conversation that
+// keeps the instructions it started with over l's. When the agent has a
+// supported option to read l's instead, it returns recorded=false and the
+// option tokens in fresh without mutating l.
+func (d *Daemon) keepsRecordedInstructions(ctx context.Context, driver agent.Driver, l *agent.Launch) (recorded bool, fresh []string) {
+	recorder, ok := driver.(agent.InstructionRecorder)
+	if !ok {
+		return false, nil
+	}
+	recorded, fresh = recorder.RecordedInstructions(l.Command)
+	if !recorded || len(fresh) == 0 {
+		return recorded, nil
+	}
+	res := d.probes.ProbeFlag(ctx, agent.ProbeRequest{
+		Program: l.Command[0],
+		Env:     agent.SanitizeEnvMap(l.Env),
+	}, fresh[0])
+	switch res.Status {
+	case agent.SupportedFalse:
+		// A version without the option does not record instructions either.
+		return false, nil
+	case agent.SupportedUnknown:
+		d.log.Warn("instructions: agent may keep the instructions its conversation started with",
+			"program", l.Command[0], "flag", fresh[0], "status", res.Status.String(), "detail", res.Detail)
+		return true, nil
+	}
+	return false, fresh
 }
 
 type sessionStartInstructionReplier interface {

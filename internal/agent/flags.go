@@ -122,11 +122,87 @@ func (f *Flags) picker(name string) (picks, takesValue bool) {
 // Picks reports whether command already chooses which conversation it
 // starts or continues.
 func (f *Flags) Picks(command []string) bool {
-	return slices.ContainsFunc(command[1:], func(arg string) bool {
-		name, _, _ := strings.Cut(arg, "=")
-		picks, _ := f.picker(name)
-		return picks
+	return f.hasPicker(command, true)
+}
+
+// Continues reports whether command goes on with a conversation that already
+// exists, or forks one, rather than starting a new one.
+func (f *Flags) Continues(command []string) bool {
+	return f.hasPicker(command, false)
+}
+
+// Subcommand returns the first non-flag positional token before "--" in
+// command, skipping operands of valued/variadic/input flags, or "" if none
+// exists.
+func (f *Flags) Subcommand(command []string) string {
+	var sub string
+	f.walkArgs(command, func(arg, name string, equals, isPositional bool) bool {
+		if isPositional {
+			sub = arg
+			return true
+		}
+		return false
 	})
+	return sub
+}
+
+func (f *Flags) hasPicker(command []string, includePin bool) bool {
+	found := false
+	seenPositional := false
+	f.walkArgs(command, func(arg, name string, equals, isPositional bool) bool {
+		if isPositional {
+			if !seenPositional && !equals {
+				if picks, _ := f.picker(name); picks && (includePin || name != f.PinFlag) {
+					found = true
+					return true
+				}
+			}
+			seenPositional = true
+			return false
+		}
+		if picks, _ := f.picker(name); picks && (includePin || name != f.PinFlag) {
+			found = true
+			return true
+		}
+		return false
+	})
+	return found
+}
+
+// walkArgs visits each option and positional token in command[1:] before "--",
+// skipping operands of valued, variadic, input, prompt, and valued-picker
+// flags. Returning true from visit stops the walk.
+func (f *Flags) walkArgs(command []string, visit func(arg, name string, equals, isPositional bool) bool) {
+	if len(command) <= 1 {
+		return
+	}
+	for i := 1; i < len(command); i++ {
+		arg := command[i]
+		if arg == "--" {
+			break
+		}
+		name, _, equals := strings.Cut(arg, "=")
+		isFlag := strings.HasPrefix(arg, "-")
+		if visit(arg, name, equals, !isFlag) {
+			return
+		}
+		if !isFlag {
+			continue
+		}
+		nonFlagValues := func() int {
+			n := 0
+			for !equals && i+n+1 < len(command) && !strings.HasPrefix(command[i+n+1], "-") {
+				n++
+			}
+			return n
+		}
+		switch picks, takesValue := f.picker(name); {
+		case slices.Contains(f.Inputs, name), slices.Contains(f.Variadic, name):
+			i += nonFlagValues()
+		case !equals && i+1 < len(command) && ((picks && takesValue) || slices.Contains(f.Values, name) || (f.PromptFlag != "" && name == f.PromptFlag)):
+			i++
+		}
+	}
 }
 
 // Pin starts command as conversation id, an ID chosen before the agent

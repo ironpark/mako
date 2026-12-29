@@ -21,6 +21,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
@@ -499,6 +500,11 @@ func TestProjectMCPRenameSessionGatingAndUserNames(t *testing.T) {
 	client := projectMCPClient(t, d, sess)
 	if !strings.Contains(d.agentInstructions(peer), toolRenameSession) {
 		t.Fatalf("expected auto-name instructions to mention rename_session:\n%s", d.agentInstructions(peer))
+	}
+	launched := d.sessionInstructionRequestForLaunch(sess.ID(), &protocol.OpenSession{Agent: "claude"},
+		&agentspec.Launch{}, "", "", false, agent.DeliverySystemAppend)
+	if !launched.AutoName {
+		t.Fatal("instructions composed at launch leave out rename_session under auto_name_sessions")
 	}
 	if !strings.Contains(client.InitializeResult().Instructions, "already provided in system instructions") {
 		t.Fatalf("expected native-delivered claude MCP instructions to be deduplicated:\n%s", client.InitializeResult().Instructions)
