@@ -451,7 +451,7 @@ func (c *codexTOMLCache) load(path string) (*parsedCodexTOML, codexTOMLStatus) {
 		}
 		return nil, codexTOMLInvalid
 	}
-	if fi.IsDir() || fi.Size() > maxProfileConfigBytes {
+	if !fi.Mode().IsRegular() || fi.Size() > maxProfileConfigBytes {
 		c.evict(key)
 		return nil, codexTOMLInvalid
 	}
@@ -481,9 +481,14 @@ func (c *codexTOMLCache) load(path string) (*parsedCodexTOML, codexTOMLStatus) {
 		return nil, codexTOMLInvalid
 	}
 	readInfo, statErr := fh.Stat()
+	if statErr != nil || !readInfo.Mode().IsRegular() || readInfo.Size() > maxProfileConfigBytes {
+		_ = fh.Close()
+		c.evict(key)
+		return nil, codexTOMLInvalid
+	}
 	raw, readErr := io.ReadAll(io.LimitReader(fh, maxProfileConfigBytes+1))
 	_ = fh.Close()
-	if statErr != nil || readErr != nil || readInfo.IsDir() || readInfo.Size() > maxProfileConfigBytes || len(raw) > maxProfileConfigBytes {
+	if readErr != nil || len(raw) > maxProfileConfigBytes {
 		c.evict(key)
 		return nil, codexTOMLInvalid
 	}

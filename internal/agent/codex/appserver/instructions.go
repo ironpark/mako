@@ -1,7 +1,9 @@
 package appserver
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -26,7 +28,11 @@ func MergeDeveloperInstructions(existing, extra string) string {
 //  2. Active `-p` / `--profile` layered `<CODEX_HOME>/<profile>.config.toml`
 //     (or legacy `[profiles.<name>]` table in `config.toml`).
 //  3. Top-level `developer_instructions` in `<CODEX_HOME>/config.toml`.
-func ResolveDeveloperInstructions(command []string, env map[string]string) string {
+//
+// ok is false when a project config between dir's project root and dir sets
+// developer_instructions and no CLI override outranks it. Whether Codex applies
+// that file depends on its project trust, so the text is not guessed at here.
+func ResolveDeveloperInstructions(command []string, env map[string]string, dir string) (text string, ok bool) {
 	_, codexArgs := SplitCommandPrefix(command)
 
 	var (
@@ -34,6 +40,7 @@ func ResolveDeveloperInstructions(command []string, env map[string]string) strin
 		cliVal         string
 		cliProfile     string
 		profileInvalid bool
+		cliDir         string
 	)
 
 	for i := 0; i < len(codexArgs); i++ {
@@ -71,9 +78,16 @@ func ResolveDeveloperInstructions(command []string, env map[string]string) strin
 			} else {
 				profileInvalid = true
 			}
+		case "-C", "--cd":
+			if v, ok := nextVal(); ok {
+				cliDir = v
+			}
 		default:
 			if !strings.HasPrefix(arg, "--") && len(arg) > 2 {
 				switch arg[:2] {
+				case "-C":
+					cliDir = arg[2:]
+					continue
 				case "-c":
 					if parsed, matched := parseDeveloperInstructionsOverride(arg[2:]); matched {
 						cliVal = parsed
@@ -93,12 +107,24 @@ func ResolveDeveloperInstructions(command []string, env map[string]string) strin
 	}
 
 	if hasCLI {
-		return cliVal
+		return cliVal, true
 	}
 
 	homeDir := codexHomeFromEnv(env)
+	if filepath.IsAbs(cliDir) {
+		dir = cliDir
+	} else if cliDir != "" {
+		if dir != "" {
+			dir = filepath.Join(dir, cliDir)
+		} else {
+			dir = cliDir
+		}
+	}
+	if projectSetsDeveloperInstructions(dir, homeDir) {
+		return "", false
+	}
 	if homeDir == "" {
-		return ""
+		return "", true
 	}
 	cfgDoc, cfgStatus := sharedCodexTOMLCache.load(filepath.Join(homeDir, "config.toml"))
 	hasCfg := cfgStatus == codexTOMLOK
@@ -112,18 +138,72 @@ func ResolveDeveloperInstructions(command []string, env map[string]string) strin
 	}
 	if validCodexProfileName(profName) {
 		if pdoc, pstatus := sharedCodexTOMLCache.load(filepath.Join(homeDir, profName+".config.toml")); pstatus == codexTOMLOK && pdoc.hasDeveloperInstructions {
-			return pdoc.developerInstructions
+			return pdoc.developerInstructions, true
 		}
 		if hasCfg {
 			if s, ok := cfgDoc.profileDevInstructions[profName]; ok {
-				return s
+				return s, true
 			}
 		}
 	}
 	if hasCfg && cfgDoc.hasDeveloperInstructions {
-		return cfgDoc.developerInstructions
+		return cfgDoc.developerInstructions, true
 	}
-	return ""
+	return "", true
+}
+
+// projectSetsDeveloperInstructions reports whether a .codex/config.toml that
+// Codex layers for a session in dir sets developer_instructions: those from the
+// project root, which holds .git, down to dir, or dir's alone outside one.
+func projectSetsDeveloperInstructions(dir, codexHome string) bool {
+	if dir == "" {
+		return false
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	} else {
+		dir = filepath.Clean(dir)
+	}
+	var homeClean string
+	var homeInfo os.FileInfo
+	if codexHome != "" {
+		if abs, err := filepath.Abs(codexHome); err == nil {
+			homeClean = abs
+		} else {
+			homeClean = filepath.Clean(codexHome)
+		}
+		if fi, err := os.Stat(homeClean); err == nil {
+			homeInfo = fi
+		}
+	}
+	dirs := []string{dir}
+	for d := dirs[0]; ; {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			break
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			dirs = dirs[:1]
+			break
+		}
+		d = parent
+		dirs = append(dirs, d)
+	}
+	return slices.ContainsFunc(dirs, func(d string) bool {
+		conf := filepath.Join(d, ".codex")
+		if homeClean != "" {
+			if conf == homeClean {
+				return false // the user's own config, not a project's
+			}
+			if homeInfo != nil {
+				if fi, err := os.Stat(conf); err == nil && os.SameFile(homeInfo, fi) {
+					return false
+				}
+			}
+		}
+		doc, status := sharedCodexTOMLCache.load(filepath.Join(conf, "config.toml"))
+		return status == codexTOMLOK && doc.hasDeveloperInstructions
+	})
 }
 
 // StripDeveloperInstructionsArgs removes every `-c` / `--config` override for

@@ -43,7 +43,8 @@ func (a *Agent) RecordedInstructions(command []string) (recorded bool, fresh []s
 // value is never shadowed, and inserts `-c developer_instructions=<toml-quoted>`
 // before any subcommand.
 //
-// Returns false without mutating l.Command when text is empty, when launching
+// Returns false without mutating l.Command when text is empty, when the project
+// has developer_instructions of its own that the override would replace, when launching
 // through a Windows .cmd/.bat batch shim, or when the encoded argument or
 // formatted Windows command line would exceed safe OS limits.
 func (*Agent) WithInstructions(l *agent.Launch, text, _ string) bool {
@@ -53,7 +54,10 @@ func (*Agent) WithInstructions(l *agent.Launch, text, _ string) bool {
 	if targetGOOS == "windows" && isWindowsBatchShim(l.Command[0]) {
 		return false
 	}
-	existing := appserver.ResolveDeveloperInstructions(l.Command, l.Env)
+	existing, ok := appserver.ResolveDeveloperInstructions(l.Command, l.Env, l.Dir)
+	if !ok {
+		return false
+	}
 	merged := appserver.MergeDeveloperInstructions(existing, text)
 
 	prefix, codexArgs := appserver.SplitCommandPrefix(l.Command)

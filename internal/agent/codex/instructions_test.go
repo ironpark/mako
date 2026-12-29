@@ -469,3 +469,92 @@ func FuzzCodexWithInstructions(f *testing.F) {
 		}
 	})
 }
+
+// An override would replace a project's own developer_instructions, so where
+// Codex reads some from the project, delivery is left to MCP.
+func TestCodexWithInstructionsKeepsProjectInstructions(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const own = "developer_instructions = \"project rule\"\n"
+	write("home/.codex/config.toml", "developer_instructions = \"user rule\"\n")
+	write("home/plain/.git/HEAD", "")
+	write("home/plain/.codex/config.toml", "model = \"gpt-5\"\n")
+	write("repo/.git/HEAD", "")
+	write("repo/.codex/config.toml", own)
+	write("repo/sub/file", "")
+	write("loose/.codex/config.toml", own)
+	write("loose/sub/file", "")
+
+	for _, tc := range []struct {
+		name, dir string
+		args      []string
+		native    bool
+	}{
+		{"project without instructions", "home/plain", nil, true},
+		{"the user's config is not a project's", "home", nil, true},
+		{"project root", "repo", nil, false},
+		{"below the project root", "repo/sub", nil, false},
+		{"profile", "repo", []string{"-p", "work"}, false},
+		{"command line outranks the project", "repo", []string{"-c", `developer_instructions="cli rule"`}, true},
+		{"--cd into the project", "home/plain", []string{"--cd", filepath.Join(root, "repo")}, false},
+		{"relative -C into the project", "home/plain", []string{"-C", "../../repo"}, false},
+		{"outside a repository, own config", "loose", nil, false},
+		{"outside a repository, parent's config", "loose/sub", nil, true},
+		{"no directory", "", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.dir
+			if dir != "" {
+				dir = filepath.Join(root, dir)
+			}
+			command := append([]string{"codex"}, tc.args...)
+			l := agent.Launch{
+				Env:     map[string]string{"CODEX_HOME": filepath.Join(root, "home/.codex")},
+				Dir:     dir,
+				Command: slices.Clone(command),
+			}
+			if got := New().WithInstructions(&l, "mako rule", ""); got != tc.native {
+				t.Fatalf("WithInstructions = %v, want %v", got, tc.native)
+			}
+			if !tc.native && !slices.Equal(l.Command, command) {
+				t.Fatalf("command changed: %q", l.Command)
+			}
+		})
+	}
+
+	t.Run("symlinked CODEX_HOME is not treated as a project config", func(t *testing.T) {
+		alias := filepath.Join(root, "codex-home-link")
+		if err := os.Symlink(filepath.Join(root, "home/.codex"), alias); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		l := agent.Launch{
+			Env:     map[string]string{"CODEX_HOME": alias},
+			Dir:     filepath.Join(root, "home"),
+			Command: []string{"codex"},
+		}
+		if got := New().WithInstructions(&l, "mako rule", ""); !got {
+			t.Fatalf("WithInstructions = false, want true when CODEX_HOME aliases home/.codex")
+		}
+	})
+
+	t.Run("relative dir still walks up to project root", func(t *testing.T) {
+		t.Chdir(filepath.Join(root, "repo"))
+		l := agent.Launch{
+			Env:     map[string]string{"CODEX_HOME": filepath.Join(root, "home/.codex")},
+			Dir:     "sub",
+			Command: []string{"codex"},
+		}
+		if got := New().WithInstructions(&l, "mako rule", ""); got {
+			t.Fatalf("WithInstructions = true, want false for relative dir below repo root")
+		}
+	})
+}
