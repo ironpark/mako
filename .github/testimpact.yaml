@@ -1,0 +1,69 @@
+# Mako repository configuration for github.com/ggstaxx/tools/cmd/testimpact.
+unindexed_packages:
+  - e2e/core
+  - e2e/gui
+  - internal/sys/makoenv
+  - internal/wire/apicatalog
+
+executable_consumers:
+  - binary: cmd/mako-core
+    consumers:
+      - internal/app/daemon
+      - internal/agent/core
+      - internal/agent/session
+      - e2e/core
+  - binary: cmd/makod
+    consumers:
+      - cmd/makod
+      - cmd/mako-gui
+      - e2e/core
+  - binary: internal/app/daemon/testdata/fakecodex
+    consumers:
+      - internal/app/daemon
+  - binary: internal/app/daemon/testdata/mockacp
+    consumers:
+      - internal/app/daemon
+
+non_import_assets:
+  - exact: docs/plugins.md
+    consumers:
+      - internal/plugin
+  - prefix: examples/
+    consumers:
+      - internal/plugin
+  - prefix: app/android/app/src/test/resources/
+    consumers:
+      - internal/wire/layoutdoc
+      - internal/wire/uiblock
+      - internal/wire/workspace
+      - internal/app/gui
+  - prefix: internal/plugin/builtin/
+    consumers:
+      - internal/plugin/builtin
+  - prefix: internal/plugin/hostapi/
+    consumers:
+      - internal/plugin/builtin
+      - internal/plugin/hostapi
+
+global_invalidation_exact:
+  - release/toolchain.env
+  - .github/workflows/go.yml
+  - .github/workflows/tia-index.yml
+  - .github/ci-scope.sh
+  - .github/test-shard.sh
+global_invalidation_prefixes:
+  - .github/actions/
+
+doc_only_exact:
+  - README.md
+  - README.ko.md
+  - CHANGELOG.md
+  - DEVELOP.md
+  - SECURITY.md
+  - AGENTS.md
+  - app/README.md
+doc_only_prefixes:
+  - docs/
+
+uncertain_test_substrings:
+  - Homun

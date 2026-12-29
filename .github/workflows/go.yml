@@ -223,6 +223,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
 
       - id: cache-key
         env:
@@ -259,7 +260,8 @@ jobs:
             index_args=(-index "$RUNNER_TEMP/tia-index/tia-index.json.gz")
           fi
           read -ra pkgs <<<"$TEST_PACKAGES"
-          go run ./tools/testimpact plan \
+          testimpact plan \
+            -config .github/testimpact.yaml \
             -mode "$TIA_MODE" \
             -base "$BASE_SHA" \
             -head "$HEAD_SHA" \
@@ -286,6 +288,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -313,6 +316,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -340,6 +344,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -31,6 +31,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
 
       - name: Collect cohort coverage index (${{ matrix.shard }})
         env:
@@ -45,7 +46,8 @@ jobs:
           fi
           mapfile -t pkgs <<<"$pkg_out"
           mkdir -p "$RUNNER_TEMP/tia-shards"
-          go run ./tools/testimpact index \
+          testimpact index \
+            -config .github/testimpact.yaml \
             -shard "${{ matrix.shard }}" \
             -j 4 \
             -out "$RUNNER_TEMP/tia-shards/tia-shard-${{ matrix.shard }}.json.gz" \
@@ -68,6 +70,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - uses: ggstaxx/tools@v0.2.2
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -82,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/tia-index"
-          go run ./tools/testimpact merge \
+          testimpact merge \
             -out "$RUNNER_TEMP/tia-index/tia-index.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-daemon/tia-shard-daemon.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-gui/tia-shard-gui.json.gz" \

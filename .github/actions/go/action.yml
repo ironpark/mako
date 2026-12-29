@@ -20,24 +20,63 @@ runs:
         cache: false
     # Rotate large snapshots weekly, not on every dependency bump. Go
     # validates individual entries when restoring an older snapshot.
+    # Export cache paths and keys via GITHUB_ENV rather than nested composite
+    # action inputs so actions/cache's Post step always resolves `path` and `key`.
     - id: paths
       shell: bash
+      env:
+        INPUT_SAVE: ${{ inputs.save }}
+        INPUT_BUILD: ${{ inputs.build }}
+        IS_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       run: |
+        set -euo pipefail
         grep '^GOEXPERIMENT=' release/toolchain.env >> "$GITHUB_ENV"
-        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-        echo "prefix=go-v1-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
-        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-    - uses: ./.github/actions/go-cache
+        mod_dir=$(go env GOMODCACHE)
+        build_dir=$(go env GOCACHE)
+        prefix="go-v1-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)"
+        week=$(date -u +%G-%V)
+        save_mod=false
+        save_build=false
+        if [ "$IS_MAIN_PUSH" = "true" ] && [ "$INPUT_SAVE" = "true" ]; then
+          save_build=true
+          if [ "$INPUT_BUILD" = "linux" ]; then
+            save_mod=true
+          fi
+        fi
+        {
+          echo "MAKO_GO_MOD_DIR=$mod_dir"
+          echo "MAKO_GO_BUILD_DIR=$build_dir"
+          echo "MAKO_GO_CACHE_PREFIX=$prefix"
+          echo "MAKO_GO_BUILD_RESTORE=${prefix}-build-${INPUT_BUILD}-"
+          echo "MAKO_GO_BUILD_KEY=${prefix}-build-${INPUT_BUILD}-${week}"
+        } >> "$GITHUB_ENV"
+        {
+          echo "save_mod=$save_mod"
+          echo "save_build=$save_build"
+        } >> "$GITHUB_OUTPUT"
+
+    - if: steps.paths.outputs.save_mod == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.paths.outputs.modules }}
-        prefix: ${{ steps.paths.outputs.prefix }}-modules
-        generation: ${{ hashFiles('go.sum', 'app/mobile/go.sum', 'release/toolchain.env') }}
-        writer: ${{ inputs.save == 'true' && inputs.build == 'linux' }}
-    - if: inputs.build != ''
-      uses: ./.github/actions/go-cache
+        path: ${{ env.MAKO_GO_MOD_DIR }}
+        key: ${{ env.MAKO_GO_CACHE_PREFIX }}-modules-${{ hashFiles('go.sum', 'app/mobile/go.sum', 'release/toolchain.env') }}
+        restore-keys: ${{ env.MAKO_GO_CACHE_PREFIX }}-modules-
+    - if: steps.paths.outputs.save_mod != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.paths.outputs.build }}
-        prefix: ${{ steps.paths.outputs.prefix }}-build-${{ inputs.build }}
-        generation: ${{ steps.paths.outputs.week }}
-        writer: ${{ inputs.save }}
+        path: ${{ env.MAKO_GO_MOD_DIR }}
+        key: ${{ env.MAKO_GO_CACHE_PREFIX }}-modules-${{ hashFiles('go.sum', 'app/mobile/go.sum', 'release/toolchain.env') }}
+        restore-keys: ${{ env.MAKO_GO_CACHE_PREFIX }}-modules-
+
+    - if: inputs.build != '' && steps.paths.outputs.save_build == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.MAKO_GO_BUILD_DIR }}
+        key: ${{ env.MAKO_GO_BUILD_KEY }}
+        restore-keys: ${{ env.MAKO_GO_BUILD_RESTORE }}
+    - if: inputs.build != '' && steps.paths.outputs.save_build != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.MAKO_GO_BUILD_DIR }}
+        key: ${{ env.MAKO_GO_BUILD_KEY }}
+        restore-keys: ${{ env.MAKO_GO_BUILD_RESTORE }}

@@ -9,7 +9,7 @@
 #   other   everything else
 #
 # With --list, prints the resolved import paths in the shard (one per line).
-# Otherwise runs tools/testfast on the shard's packages.
+# Otherwise runs testfast (from ggstaxx/tools) on the shard's packages.
 set -euo pipefail
 
 list_only=false
@@ -83,6 +83,22 @@ if (( ${#pkgs[@]} == 0 )); then
   exit 0
 fi
 
+run_testfast() {
+  if command -v testfast >/dev/null 2>&1; then
+    testfast "$@"
+  else
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.2.2 "$@"
+  fi
+}
+
+run_testimpact() {
+  if command -v testimpact >/dev/null 2>&1; then
+    testimpact "$@"
+  else
+    go run github.com/ggstaxx/tools/cmd/testimpact@v0.2.2 "$@"
+  fi
+}
+
 args=(-j "${TESTFAST_JOBS:-4}" -count=1 -title "test-$shard")
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(-summary "$GITHUB_STEP_SUMMARY")
@@ -93,7 +109,8 @@ tia_plan="${TIA_PLAN:-}"
 
 if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "impact" ]; then
   args+=(-plan "$tia_plan")
-  exec go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
+  run_testfast "${args[@]}" "${pkgs[@]}"
+  exit $?
 fi
 
 if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
@@ -101,11 +118,11 @@ if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
   trap 'rm -f "$events_file"' EXIT
   args+=(-events "$events_file")
   set +e
-  go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
+  run_testfast "${args[@]}" "${pkgs[@]}"
   rc=$?
   set -e
   if [ -f "$events_file" ]; then
-    shadow_json=$(go run ./tools/testimpact shadow -plan "$tia_plan" -events "$events_file" || true)
+    shadow_json=$(run_testimpact shadow -plan "$tia_plan" -events "$events_file" || true)
     if [ -n "$shadow_json" ]; then
       echo "test-shard($shard) shadow evaluation:"
       echo "$shadow_json"
@@ -123,4 +140,4 @@ if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
   exit "$rc"
 fi
 
-exec go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
+run_testfast "${args[@]}" "${pkgs[@]}"

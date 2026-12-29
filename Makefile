@@ -52,8 +52,11 @@ test:
 # test-fast runs every test, each package's in several processes at once, dealt
 # out by how long each took the last time. ARGS takes its flags and packages:
 # make test-fast ARGS="-race ./internal/app/daemon".
+# Override TESTFAST=testfast when testfast is already on PATH.
+TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.2.2
+
 test-fast:
-	go run ./tools/testfast $(ARGS)
+	$(TESTFAST) $(ARGS)
 
 # test-homun-inject runs homun v0.11.0 overlay-injected crash-consistency DST suites.
 # Override HOMUN_CLI=homun when homun v0.11.0+ is already on PATH.
