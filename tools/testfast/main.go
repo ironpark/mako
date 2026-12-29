@@ -43,17 +43,20 @@ const setup = "setup"
 const maxRunArgBytes = 32 * 1024
 
 type options struct {
-	jobs    int
-	part    time.Duration
-	race    bool
-	short   bool
-	count   int
-	tags    string
-	run     string
-	timeout time.Duration
-	slowest int
-	summary string
-	title   string
+	jobs       int
+	part       time.Duration
+	race       bool
+	short      bool
+	count      int
+	tags       string
+	run        string
+	timeout    time.Duration
+	slowest    int
+	summary    string
+	title      string
+	planPath   string
+	eventsPath string
+	strictWait bool
 }
 
 func main() {
@@ -69,6 +72,9 @@ func main() {
 	flag.IntVar(&o.slowest, "slowest", 10, "how many of the slowest tests to list")
 	flag.StringVar(&o.summary, "summary", "", "append a Markdown summary (e.g. $GITHUB_STEP_SUMMARY) to this file")
 	flag.StringVar(&o.title, "title", "", "heading label used in the Markdown summary")
+	flag.StringVar(&o.planPath, "plan", "", "path to a testimpact plan.json file")
+	flag.StringVar(&o.eventsPath, "events", "", "write structured per-test execution events as JSONL")
+	flag.BoolVar(&o.strictWait, "strict-wait", false, "fail when a test leaves subprocesses holding stdio open past WaitDelay")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -87,6 +93,8 @@ type pkg struct {
 	ImportPath, Dir string
 	bin             string
 	tests           []string
+	planMode        string
+	filtered        bool
 }
 
 // part is some of a package's tests, run in a process of their own.
@@ -140,17 +148,44 @@ func run(ctx context.Context, o options, patterns []string) (bool, error) {
 		p.bin = filepath.Join(dir, fmt.Sprintf("%04d_%s%s", i, strings.ReplaceAll(p.ImportPath, "/", "_"), binExt))
 	}
 
+	var plan *Plan
+	if o.planPath != "" {
+		loaded, err := loadPlan(o.planPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "testfast: invalid plan %s (%v); failing open to full run\n", o.planPath, err)
+		} else {
+			plan = loaded
+		}
+	}
+
 	ok := true
 	failedSet := map[string]struct{}{}
+	var allEvents []TestEvent
 	var mu sync.Mutex
 	// The go command itself builds with every processor there is.
 	each(min(o.jobs, 4), pkgs, func(p *pkg) {
-		if err := p.build(ctx, o); err != nil {
+		buildOnly := plan != nil && plan.Mode == "impact" && plan.Packages[p.ImportPath].Mode == "build_only"
+		if err := p.build(ctx, o, buildOnly); err != nil {
 			mu.Lock()
 			defer mu.Unlock()
 			ok = false
 			failedSet[p.ImportPath] = struct{}{}
+			allEvents = append(allEvents, TestEvent{
+				Package: p.ImportPath,
+				Status:  "build_fail",
+				Detail:  err.Error(),
+			})
 			fmt.Printf("FAIL\t%s [build failed]\n%v\n", p.ImportPath, err)
+			return
+		}
+		mode, selected, filtered, warn := applyPackagePlan(plan, p.ImportPath, p.tests)
+		p.planMode = mode
+		p.tests = selected
+		p.filtered = filtered
+		if warn != "" {
+			mu.Lock()
+			fmt.Fprintf(os.Stderr, "testfast: %s\n", warn)
+			mu.Unlock()
 		}
 	})
 	built := time.Since(began)
@@ -158,12 +193,15 @@ func run(ctx context.Context, o options, patterns []string) (bool, error) {
 	took := readTimes()
 	var parts []part
 	for _, p := range pkgs {
-		parts = append(parts, p.split(took[p.key(o)], o.part, o.run != "")...)
+		if p.planMode == "build_only" {
+			continue
+		}
+		parts = append(parts, p.split(took[p.key(o)], o.part, o.run != "" || p.filtered)...)
 	}
 	slices.SortFunc(parts, func(a, b part) int { return cmp.Compare(b.cost, a.cost) })
 	results := map[string]map[string]time.Duration{}
 	each(o.jobs, parts, func(p part) {
-		times, out, err := p.exec(ctx, o)
+		times, events, out, err := p.exec(ctx, o)
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
@@ -171,6 +209,7 @@ func run(ctx context.Context, o options, patterns []string) (bool, error) {
 			failedSet[p.ImportPath] = struct{}{}
 			fmt.Printf("%s\nFAIL\t%s: %v\n", out, p.ImportPath, err)
 		}
+		allEvents = append(allEvents, events...)
 		k := p.key(o)
 		if results[k] == nil {
 			results[k] = map[string]time.Duration{}
@@ -179,6 +218,11 @@ func run(ctx context.Context, o options, patterns []string) (bool, error) {
 	})
 	if ctx.Err() != nil {
 		return false, ctx.Err()
+	}
+	if o.eventsPath != "" {
+		if err := writeEventsJSONL(o.eventsPath, allEvents); err != nil {
+			fmt.Fprintln(os.Stderr, "testfast: writing events:", err)
+		}
 	}
 	for k, times := range results {
 		if took[k] == nil {
@@ -296,10 +340,13 @@ func parseTestList(out string) []string {
 	return tests
 }
 
-func (p *pkg) build(ctx context.Context, o options) error {
+func (p *pkg) build(ctx context.Context, o options, buildOnly bool) error {
 	args := append([]string{"test", "-c", "-o", p.bin}, o.build()...)
 	if out, err := exec.CommandContext(ctx, "go", append(args, p.ImportPath)...).CombinedOutput(); err != nil {
 		return errors.New(strings.TrimSpace(string(out)))
+	}
+	if buildOnly {
+		return nil
 	}
 	cmd := exec.CommandContext(ctx, p.bin, "-test.list", cmp.Or(o.run, "."))
 	cmd.Dir = p.Dir
@@ -390,22 +437,8 @@ func (p *pkg) split(took map[string]time.Duration, want time.Duration, filtered 
 	return parts
 }
 
-// ended is the line a test ends with, a subtest's being indented.
-var ended = regexp.MustCompile(`^--- (?:PASS|FAIL): (\S+) \((\d+\.\d+)s\)`)
-
 func parseEndedTimes(out string, wall time.Duration) map[string]time.Duration {
-	times := map[string]time.Duration{}
-	rest := wall
-	for line := range strings.SplitSeq(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if m := ended.FindStringSubmatch(line); m != nil {
-			s, _ := strconv.ParseFloat(m[2], 64)
-			d := time.Duration(s * float64(time.Second))
-			times[m[1]] = d
-			rest -= d
-		}
-	}
-	times[setup] = max(rest, 0)
+	times, _ := parseTestOutput("", out, wall, nil)
 	return times
 }
 
@@ -417,8 +450,9 @@ func (p part) runRegexp() string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
-// exec runs the tests of p, and is how long each took and what they printed.
-func (p part) exec(ctx context.Context, o options) (map[string]time.Duration, string, error) {
+// exec runs the tests of p, and returns per-test timings, structured events,
+// raw combined output, and any execution error.
+func (p part) exec(ctx context.Context, o options) (map[string]time.Duration, []TestEvent, string, error) {
 	args := []string{
 		"-test.v",
 		"-test.count", strconv.Itoa(o.count),
@@ -440,12 +474,12 @@ func (p part) exec(ctx context.Context, o options) (map[string]time.Duration, st
 	began := time.Now()
 	err := cmd.Run()
 	wall := time.Since(began)
-	if errors.Is(err, exec.ErrWaitDelay) {
+	if !o.strictWait && errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
 	outStr := out.String()
-	times := parseEndedTimes(outStr, wall)
-	return times, outStr, err
+	times, events := parseTestOutput(p.ImportPath, outStr, wall, err)
+	return times, events, outStr, err
 }
 
 type timingRow struct {

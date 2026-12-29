@@ -1,0 +1,100 @@
+name: TIA Index
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Refresh exact-commit cache daily (uses generation suffix because GitHub caches are immutable).
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel in-flight main index builds so every base commit can publish its exact index.
+concurrency:
+  group: tia-index-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [daemon, gui, other]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - name: Collect cohort coverage index (${{ matrix.shard }})
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: off
+        run: |
+          set -euo pipefail
+          pkg_out=$(bash .github/test-shard.sh --list "${{ matrix.shard }}" ./...)
+          if [ -z "$pkg_out" ]; then
+            echo "tia-index: shard ${{ matrix.shard }} resolved to 0 packages" >&2
+            exit 1
+          fi
+          mapfile -t pkgs <<<"$pkg_out"
+          mkdir -p "$RUNNER_TEMP/tia-shards"
+          go run ./tools/testimpact index \
+            -shard "${{ matrix.shard }}" \
+            -j 4 \
+            -out "$RUNNER_TEMP/tia-shards/tia-shard-${{ matrix.shard }}.json.gz" \
+            "${pkgs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tia-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/tia-shards/tia-shard-${{ matrix.shard }}.json.gz
+          retention-days: 1
+
+  merge:
+    needs: shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tia-shard-*
+          path: ${{ runner.temp }}/tia-shards
+
+      - name: Merge and validate shard indexes
+        id: merge
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: off
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tia-index"
+          go run ./tools/testimpact merge \
+            -out "$RUNNER_TEMP/tia-index/tia-index.json.gz" \
+            "$RUNNER_TEMP/tia-shards/tia-shard-daemon/tia-shard-daemon.json.gz" \
+            "$RUNNER_TEMP/tia-shards/tia-shard-gui/tia-shard-gui.json.gz" \
+            "$RUNNER_TEMP/tia-shards/tia-shard-other/tia-shard-other.json.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+          goversion=$(go env GOVERSION)
+          goexp=$(go env GOEXPERIMENT)
+          sha=$(git rev-parse HEAD)
+          key="tia-v2-linux-amd64-${goversion}-cgo0-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          ls -lh "$RUNNER_TEMP/tia-index/tia-index.json.gz" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tia-index/tia-index.json.gz
+          key: ${{ steps.merge.outputs.key }}

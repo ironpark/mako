@@ -298,7 +298,9 @@ func TestDraggedAgentsLeaveNewSessionInNoProjectUnplaced(t *testing.T) {
 				}
 			}
 			check(c.first)
-			dragRow(t, p, sidebarRowAt(t, p, c.row), sidebarRowAt(t, p, c.above).Add(ggui.Pt(0, -14)))
+			// Drop on the row's top edge rather than its middle (which joins its team,
+			// especially when launchReveal clips the first row's top slightly).
+			dragRow(t, p, sidebarRowAt(t, p, c.row), sidebarRowAt(t, p, c.above).Add(ggui.Pt(0, -20)))
 			if got := slices.Contains(signal.Peek(m.sessions.RowOrder), id); got != (c.row == "owl") {
 				t.Fatalf("the new session has a place: %v", got)
 			}

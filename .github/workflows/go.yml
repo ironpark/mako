@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +30,9 @@ jobs:
       code: ${{ steps.files.outputs.code || 'true' }}
       race: ${{ steps.files.outputs.race || 'true' }}
       packages: ${{ steps.files.outputs.packages || './...' }}
+      tia: ${{ steps.files.outputs.tia || 'off' }}
+      base_sha: ${{ steps.files.outputs.base_sha || '' }}
+      head_sha: ${{ steps.files.outputs.head_sha || '' }}
     steps:
       # A pull request is checked out as its merge into the base, whose first
       # parent is the base.
@@ -39,10 +43,31 @@ jobs:
           persist-credentials: false
       - id: files
         if: github.event_name == 'pull_request'
+        env:
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full-tests') }}
         run: |
           set -euo pipefail
+          base_sha=$(git rev-parse HEAD^1)
+          head_sha=$(git rev-parse HEAD)
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          if [ "$FULL_LABEL" = "true" ]; then
+            {
+              echo "code=true"
+              echo "race=true"
+              echo "packages=./..."
+              echo "desktop=true"
+              echo "tia=off"
+            } | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
-          .github/ci-scope.sh < "$RUNNER_TEMP/files" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          .github/ci-scope.sh < "$RUNNER_TEMP/files" | tee "$RUNNER_TEMP/scope.out" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          if grep -qx 'packages=none' "$RUNNER_TEMP/scope.out"; then
+            echo "tia=off" >> "$GITHUB_OUTPUT"
+          else
+            echo "tia=shadow" >> "$GITHUB_OUTPUT"
+          fi
       - id: find
         env:
           EVENT: ${{ github.event_name }}
@@ -103,12 +128,6 @@ jobs:
           GOWORK: off
         run: go vet ./...
 
-      - name: Install and run staticcheck
-        run: |
-          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-          staticcheck ./...
-          (cd app/mobile && GOWORK=off staticcheck ./...)
-
       - name: Lint protobuf schemas
         uses: bufbuild/buf-setup-action@v1
         with:
@@ -117,6 +136,50 @@ jobs:
           # unauthenticated GitHub API limit fails this step at random.
           github_token: ${{ github.token }}
       - run: buf lint
+
+  staticcheck:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - id: sc-paths
+        run: |
+          set -euo pipefail
+          sc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/staticcheck"
+          sc_bin="$(go env GOPATH)/bin/staticcheck"
+          mkdir -p "$sc_cache" "$(dirname "$sc_bin")"
+          echo "cache=$sc_cache" >> "$GITHUB_OUTPUT"
+          echo "bin=$sc_bin" >> "$GITHUB_OUTPUT"
+          echo "prefix=staticcheck-v0.8.2-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-cgo0" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/go-cache
+        with:
+          path: |
+            ${{ steps.sc-paths.outputs.cache }}
+            ${{ steps.sc-paths.outputs.bin }}
+          prefix: ${{ steps.sc-paths.outputs.prefix }}
+          generation: ${{ steps.sc-paths.outputs.week }}
+          writer: 'true'
+
+      - name: Install and run staticcheck
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          if [ ! -x "${{ steps.sc-paths.outputs.bin }}" ]; then
+            go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          fi
+          staticcheck ./...
+          (cd app/mobile && GOWORK=off staticcheck ./...)
 
   cross:
     needs: scope
@@ -145,9 +208,75 @@ jobs:
           GOOS=windows go vet -tags mutation_gate ./internal/app/daemon
           GOOS=windows go build ./cmd/...
 
-  test-daemon:
+  # Compute the TIA test plan once per PR (in shadow mode by default) using an
+  # exact-base-SHA cache lookup; any miss or failure falls open to full tests.
+  plan:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/daemon')) }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.tia != 'off' && needs.scope.outputs.packages != 'none' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - id: cache-key
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: off
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          goversion=$(go env GOVERSION)
+          goexp=$(go env GOEXPERIMENT)
+          prefix="tia-v2-linux-amd64-${goversion}-cgo0-${goexp}-${BASE_SHA}-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+
+      - id: restore-index
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tia-index/tia-index.json.gz
+          key: ${{ steps.cache-key.outputs.prefix }}exact
+          restore-keys: ${{ steps.cache-key.outputs.prefix }}
+
+      - name: Generate TIA plan
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: off
+          TIA_MODE: ${{ needs.scope.outputs.tia }}
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
+          TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tia-plan"
+          index_args=()
+          if [ -f "$RUNNER_TEMP/tia-index/tia-index.json.gz" ]; then
+            index_args=(-index "$RUNNER_TEMP/tia-index/tia-index.json.gz")
+          fi
+          read -ra pkgs <<<"$TEST_PACKAGES"
+          go run ./tools/testimpact plan \
+            -mode "$TIA_MODE" \
+            -base "$BASE_SHA" \
+            -head "$HEAD_SHA" \
+            -out "$RUNNER_TEMP/tia-plan/plan.json" \
+            -summary "$GITHUB_STEP_SUMMARY" \
+            "${index_args[@]}" \
+            "${pkgs[@]}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tia-plan
+          path: ${{ runner.temp }}/tia-plan/plan.json
+          retention-days: 1
+
+  test-daemon:
+    needs: [scope, plan]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && (needs.plan.result == 'success' || needs.plan.result == 'skipped' || needs.plan.result == 'failure') && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/daemon')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -157,16 +286,24 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - if: needs.plan.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tia-plan
+          path: ${{ runner.temp }}/tia-plan
 
       - name: Test daemon packages
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TIA_MODE: ${{ needs.scope.outputs.tia }}
+          TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh daemon
 
   test-gui:
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/gui/...')) }}
+    needs: [scope, plan]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && (needs.plan.result == 'success' || needs.plan.result == 'skipped' || needs.plan.result == 'failure') && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/gui/...')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -176,16 +313,24 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - if: needs.plan.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tia-plan
+          path: ${{ runner.temp }}/tia-plan
 
       - name: Test GUI packages
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TIA_MODE: ${{ needs.scope.outputs.tia }}
+          TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh gui
 
   test-other:
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages != 'none' && needs.scope.outputs.packages != './cmd/mako-gui/... ./internal/app/gui/... ./internal/sys/makoenv/...' }}
+    needs: [scope, plan]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && (needs.plan.result == 'success' || needs.plan.result == 'skipped' || needs.plan.result == 'failure') && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages != 'none' && needs.scope.outputs.packages != './cmd/mako-gui/... ./internal/app/gui/... ./internal/sys/makoenv/...' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -195,11 +340,19 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+      - if: needs.plan.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tia-plan
+          path: ${{ runner.temp }}/tia-plan
 
       - name: Test other root packages
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+          TIA_MODE: ${{ needs.scope.outputs.tia }}
+          TIA_PLAN: ${{ runner.temp }}/tia-plan/plan.json
         run: bash .github/test-shard.sh other
 
       - name: Test mobile module
