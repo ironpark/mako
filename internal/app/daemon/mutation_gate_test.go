@@ -1,3 +1,5 @@
+//go:build mutation_gate
+
 package daemon
 
 import (

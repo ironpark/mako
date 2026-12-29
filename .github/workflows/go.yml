@@ -61,8 +61,7 @@ jobs:
           fi
           echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
 
-  # lint, cross and test were one job that ran each step in turn and reached
-  # its 25-minute limit; split, they run side by side.
+  # lint, cross, sharded tests, and mutation run side by side.
   lint:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.code != 'false' }}
@@ -75,6 +74,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
+          save: 'true'
 
       - name: Check formatting
         run: |
@@ -85,8 +85,10 @@ jobs:
             exit 1
           fi
 
-      - name: Test which checks a pull request runs
-        run: .github/ci-scope_test.sh
+      - name: Test CI scope and shard partitioning
+        run: |
+          .github/ci-scope_test.sh
+          .github/test-shard_test.sh
 
       - name: Vet and build root packages
         env:
@@ -135,17 +137,19 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           GOOS=darwin go vet ./...
+          GOOS=darwin go vet -tags mutation_gate ./internal/app/daemon
           GOOS=darwin go vet -tags e2e ./e2e/gui
           GOOS=darwin go build ./cmd/...
           GOOS=darwin go vet -tags gostty_noembed,wasmtime_noembed,ggfxzig,ggfxnoembed ./cmd/mako-gui ./cmd/makod ./internal/agent/kitty ./internal/sys/wasmrt
           GOOS=windows go vet ./...
+          GOOS=windows go vet -tags mutation_gate ./internal/app/daemon
           GOOS=windows go build ./cmd/...
 
-  test:
+  test-daemon:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages != 'none' }}
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/daemon')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,13 +157,50 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-          save: 'true'
 
-      - name: Test root packages
+      - name: Test daemon packages
         env:
           CGO_ENABLED: '0'
           TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
-        run: bash .github/test-root.sh -count=1
+        run: bash .github/test-shard.sh daemon
+
+  test-gui:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && (needs.scope.outputs.packages == './...' || contains(needs.scope.outputs.packages, './internal/app/gui/...')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - name: Test GUI packages
+        env:
+          CGO_ENABLED: '0'
+          TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: bash .github/test-shard.sh gui
+
+  test-other:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages != 'none' && needs.scope.outputs.packages != './cmd/mako-gui/... ./internal/app/gui/... ./internal/sys/makoenv/...' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - name: Test other root packages
+        env:
+          CGO_ENABLED: '0'
+          TEST_PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: bash .github/test-shard.sh other
 
       - name: Test mobile module
         if: ${{ needs.scope.outputs.race != 'false' }}
@@ -167,6 +208,24 @@ jobs:
         env:
           GOWORK: off
         run: go test -count=1 ./...
+
+  mutation:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tagged != 'true' && needs.scope.outputs.packages == './...' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          build: linux
+
+      - name: Run semantic mutation gate
+        env:
+          CGO_ENABLED: '0'
+        run: make mutation-gate
 
   race:
     needs: scope

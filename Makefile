@@ -75,7 +75,7 @@ test-homun-inject: homun-gen-check
 	$(HOMUN_CLI) test -inject=sched -tags=homun_inject -count=1 -run '^TestAgentStoreConcurrentSchedHomun$$' ./internal/wire/uiblock/agentstore
 
 mutation-gate:
-	go test -v -count=1 -run '^TestPR173SemanticMutationGate$$' ./internal/app/daemon
+	go test -v -count=1 -tags=mutation_gate -run '^TestPR173SemanticMutationGate$$' ./internal/app/daemon
 
 fmt:
 	gofmt -l -w .
@@ -91,6 +91,7 @@ gui-vet:
 
 vet: gui-vet
 	go vet ./...
+	go vet -tags mutation_gate ./internal/app/daemon
 	go vet -tags e2e ./e2e/gui
 	go test -tags e2e -c -o $(if $(filter Windows_NT,$(OS)),NUL,/dev/null) ./e2e/gui
 
