@@ -69,4 +69,10 @@ if [ -s "$tmp/daemon" ] || [ ! -s "$tmp/gui" ] || [ ! -s "$tmp/other" ]; then
   exit 1
 fi
 
+# 5. Invalid package pattern must fail loudly (process-substitution exit codes must not be masked).
+if bash .github/test-shard.sh --list other ./nonexistent/package/path >/dev/null 2>&1; then
+  printf 'invalid-pkg: expected test-shard.sh to fail on invalid package pattern\n' >&2
+  exit 1
+fi
+
 echo ok

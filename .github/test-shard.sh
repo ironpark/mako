@@ -45,6 +45,12 @@ in_gui() {
   esac
 }
 
+pkg_list=$(go list "${input_pkgs[@]}")
+if [ -z "$pkg_list" ]; then
+  echo "test-shard($shard): go list returned no packages for: ${input_pkgs[*]}" >&2
+  exit 1
+fi
+
 pkgs=()
 while IFS= read -r pkg; do
   [ -z "$pkg" ] && continue
@@ -63,7 +69,7 @@ while IFS= read -r pkg; do
       exit 2
       ;;
   esac
-done < <(go list "${input_pkgs[@]}" | sort -u)
+done < <(printf '%s\n' "$pkg_list" | sort -u)
 
 if $list_only; then
   if (( ${#pkgs[@]} > 0 )); then
@@ -81,4 +87,40 @@ args=(-j "${TESTFAST_JOBS:-4}" -count=1 -title "test-$shard")
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(-summary "$GITHUB_STEP_SUMMARY")
 fi
+
+tia_mode="${TIA_MODE:-off}"
+tia_plan="${TIA_PLAN:-}"
+
+if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "impact" ]; then
+  args+=(-plan "$tia_plan")
+  exec go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
+fi
+
+if [ -n "$tia_plan" ] && [ -f "$tia_plan" ] && [ "$tia_mode" = "shadow" ]; then
+  events_file=$(mktemp "${TMPDIR:-/tmp}/testfast-events-${shard}-XXXXXX.jsonl")
+  trap 'rm -f "$events_file"' EXIT
+  args+=(-events "$events_file")
+  set +e
+  go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
+  rc=$?
+  set -e
+  if [ -f "$events_file" ]; then
+    shadow_json=$(go run ./tools/testimpact shadow -plan "$tia_plan" -events "$events_file" || true)
+    if [ -n "$shadow_json" ]; then
+      echo "test-shard($shard) shadow evaluation:"
+      echo "$shadow_json"
+      if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        {
+          echo "#### TIA Shadow Evaluation (\`test-$shard\`)"
+          echo '```json'
+          echo "$shadow_json"
+          echo '```'
+          echo ""
+        } >> "$GITHUB_STEP_SUMMARY"
+      fi
+    fi
+  fi
+  exit "$rc"
+fi
+
 exec go run ./tools/testfast "${args[@]}" "${pkgs[@]}"
