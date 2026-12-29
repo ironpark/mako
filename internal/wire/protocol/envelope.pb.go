@@ -283,6 +283,14 @@ type Envelope struct {
 	//	*Envelope_ForgeBranchStatus
 	//	*Envelope_ForgeBranchStatusResult
 	//	*Envelope_SetSessionParent
+	//	*Envelope_ListInstructions
+	//	*Envelope_Instructions
+	//	*Envelope_SaveInstruction
+	//	*Envelope_InstructionSaved
+	//	*Envelope_DeleteInstruction
+	//	*Envelope_InstructionDeleted
+	//	*Envelope_PreviewInstructions
+	//	*Envelope_InstructionPreview
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2508,6 +2516,78 @@ func (x *Envelope) GetSetSessionParent() *SetSessionParent {
 	return nil
 }
 
+func (x *Envelope) GetListInstructions() *ListInstructions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListInstructions); ok {
+			return x.ListInstructions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetInstructions() *Instructions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_Instructions); ok {
+			return x.Instructions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSaveInstruction() *SaveInstruction {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SaveInstruction); ok {
+			return x.SaveInstruction
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetInstructionSaved() *InstructionSaved {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_InstructionSaved); ok {
+			return x.InstructionSaved
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDeleteInstruction() *DeleteInstruction {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DeleteInstruction); ok {
+			return x.DeleteInstruction
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetInstructionDeleted() *InstructionDeleted {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_InstructionDeleted); ok {
+			return x.InstructionDeleted
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPreviewInstructions() *PreviewInstructions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PreviewInstructions); ok {
+			return x.PreviewInstructions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetInstructionPreview() *InstructionPreview {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_InstructionPreview); ok {
+			return x.InstructionPreview
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3529,6 +3609,39 @@ type Envelope_SetSessionParent struct {
 	SetSessionParent *SetSessionParent `protobuf:"bytes,306,opt,name=set_session_parent,json=setSessionParent,proto3,oneof"`
 }
 
+type Envelope_ListInstructions struct {
+	// Agent instructions management and preview (revision 111).
+	ListInstructions *ListInstructions `protobuf:"bytes,307,opt,name=list_instructions,json=listInstructions,proto3,oneof"`
+}
+
+type Envelope_Instructions struct {
+	Instructions *Instructions `protobuf:"bytes,308,opt,name=instructions,proto3,oneof"`
+}
+
+type Envelope_SaveInstruction struct {
+	SaveInstruction *SaveInstruction `protobuf:"bytes,309,opt,name=save_instruction,json=saveInstruction,proto3,oneof"`
+}
+
+type Envelope_InstructionSaved struct {
+	InstructionSaved *InstructionSaved `protobuf:"bytes,310,opt,name=instruction_saved,json=instructionSaved,proto3,oneof"`
+}
+
+type Envelope_DeleteInstruction struct {
+	DeleteInstruction *DeleteInstruction `protobuf:"bytes,311,opt,name=delete_instruction,json=deleteInstruction,proto3,oneof"`
+}
+
+type Envelope_InstructionDeleted struct {
+	InstructionDeleted *InstructionDeleted `protobuf:"bytes,312,opt,name=instruction_deleted,json=instructionDeleted,proto3,oneof"`
+}
+
+type Envelope_PreviewInstructions struct {
+	PreviewInstructions *PreviewInstructions `protobuf:"bytes,313,opt,name=preview_instructions,json=previewInstructions,proto3,oneof"`
+}
+
+type Envelope_InstructionPreview struct {
+	InstructionPreview *InstructionPreview `protobuf:"bytes,314,opt,name=instruction_preview,json=instructionPreview,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -4011,6 +4124,22 @@ func (*Envelope_ForgeBranchStatusResult) isEnvelope_Body() {}
 
 func (*Envelope_SetSessionParent) isEnvelope_Body() {}
 
+func (*Envelope_ListInstructions) isEnvelope_Body() {}
+
+func (*Envelope_Instructions) isEnvelope_Body() {}
+
+func (*Envelope_SaveInstruction) isEnvelope_Body() {}
+
+func (*Envelope_InstructionSaved) isEnvelope_Body() {}
+
+func (*Envelope_DeleteInstruction) isEnvelope_Body() {}
+
+func (*Envelope_InstructionDeleted) isEnvelope_Body() {}
+
+func (*Envelope_PreviewInstructions) isEnvelope_Body() {}
+
+func (*Envelope_InstructionPreview) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -4080,7 +4209,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xe2~\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x1amako/v2/instructions.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\u0083\x01\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4353,7 +4482,15 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x13git_snapshot_result\x18\xaf\x02 \x01(\v2\x1a.mako.v2.GitSnapshotResultH\x00R\x11gitSnapshotResult\x12M\n" +
 	"\x13forge_branch_status\x18\xb0\x02 \x01(\v2\x1a.mako.v2.ForgeBranchStatusH\x00R\x11forgeBranchStatus\x12`\n" +
 	"\x1aforge_branch_status_result\x18\xb1\x02 \x01(\v2 .mako.v2.ForgeBranchStatusResultH\x00R\x17forgeBranchStatusResult\x12J\n" +
-	"\x12set_session_parent\x18\xb2\x02 \x01(\v2\x19.mako.v2.SetSessionParentH\x00R\x10setSessionParentB\x06\n" +
+	"\x12set_session_parent\x18\xb2\x02 \x01(\v2\x19.mako.v2.SetSessionParentH\x00R\x10setSessionParent\x12I\n" +
+	"\x11list_instructions\x18\xb3\x02 \x01(\v2\x19.mako.v2.ListInstructionsH\x00R\x10listInstructions\x12<\n" +
+	"\finstructions\x18\xb4\x02 \x01(\v2\x15.mako.v2.InstructionsH\x00R\finstructions\x12F\n" +
+	"\x10save_instruction\x18\xb5\x02 \x01(\v2\x18.mako.v2.SaveInstructionH\x00R\x0fsaveInstruction\x12I\n" +
+	"\x11instruction_saved\x18\xb6\x02 \x01(\v2\x19.mako.v2.InstructionSavedH\x00R\x10instructionSaved\x12L\n" +
+	"\x12delete_instruction\x18\xb7\x02 \x01(\v2\x1a.mako.v2.DeleteInstructionH\x00R\x11deleteInstruction\x12O\n" +
+	"\x13instruction_deleted\x18\xb8\x02 \x01(\v2\x1b.mako.v2.InstructionDeletedH\x00R\x12instructionDeleted\x12R\n" +
+	"\x14preview_instructions\x18\xb9\x02 \x01(\v2\x1c.mako.v2.PreviewInstructionsH\x00R\x13previewInstructions\x12O\n" +
+	"\x13instruction_preview\x18\xba\x02 \x01(\v2\x1b.mako.v2.InstructionPreviewH\x00R\x12instructionPreviewB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4616,6 +4753,14 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*ForgeBranchStatus)(nil),             // 239: mako.v2.ForgeBranchStatus
 	(*ForgeBranchStatusResult)(nil),       // 240: mako.v2.ForgeBranchStatusResult
 	(*SetSessionParent)(nil),              // 241: mako.v2.SetSessionParent
+	(*ListInstructions)(nil),              // 242: mako.v2.ListInstructions
+	(*Instructions)(nil),                  // 243: mako.v2.Instructions
+	(*SaveInstruction)(nil),               // 244: mako.v2.SaveInstruction
+	(*InstructionSaved)(nil),              // 245: mako.v2.InstructionSaved
+	(*DeleteInstruction)(nil),             // 246: mako.v2.DeleteInstruction
+	(*InstructionDeleted)(nil),            // 247: mako.v2.InstructionDeleted
+	(*PreviewInstructions)(nil),           // 248: mako.v2.PreviewInstructions
+	(*InstructionPreview)(nil),            // 249: mako.v2.InstructionPreview
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4859,11 +5004,19 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	239, // 238: mako.v2.Envelope.forge_branch_status:type_name -> mako.v2.ForgeBranchStatus
 	240, // 239: mako.v2.Envelope.forge_branch_status_result:type_name -> mako.v2.ForgeBranchStatusResult
 	241, // 240: mako.v2.Envelope.set_session_parent:type_name -> mako.v2.SetSessionParent
-	241, // [241:241] is the sub-list for method output_type
-	241, // [241:241] is the sub-list for method input_type
-	241, // [241:241] is the sub-list for extension type_name
-	241, // [241:241] is the sub-list for extension extendee
-	0,   // [0:241] is the sub-list for field type_name
+	242, // 241: mako.v2.Envelope.list_instructions:type_name -> mako.v2.ListInstructions
+	243, // 242: mako.v2.Envelope.instructions:type_name -> mako.v2.Instructions
+	244, // 243: mako.v2.Envelope.save_instruction:type_name -> mako.v2.SaveInstruction
+	245, // 244: mako.v2.Envelope.instruction_saved:type_name -> mako.v2.InstructionSaved
+	246, // 245: mako.v2.Envelope.delete_instruction:type_name -> mako.v2.DeleteInstruction
+	247, // 246: mako.v2.Envelope.instruction_deleted:type_name -> mako.v2.InstructionDeleted
+	248, // 247: mako.v2.Envelope.preview_instructions:type_name -> mako.v2.PreviewInstructions
+	249, // 248: mako.v2.Envelope.instruction_preview:type_name -> mako.v2.InstructionPreview
+	249, // [249:249] is the sub-list for method output_type
+	249, // [249:249] is the sub-list for method input_type
+	249, // [249:249] is the sub-list for extension type_name
+	249, // [249:249] is the sub-list for extension extendee
+	0,   // [0:249] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4883,6 +5036,7 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_git_proto_init()
 	file_mako_v2_forge_proto_init()
 	file_mako_v2_host_proto_init()
+	file_mako_v2_instructions_proto_init()
 	file_mako_v2_mesh_proto_init()
 	file_mako_v2_metaprompts_proto_init()
 	file_mako_v2_omp_rpc_proto_init()
@@ -5138,6 +5292,14 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_ForgeBranchStatus)(nil),
 		(*Envelope_ForgeBranchStatusResult)(nil),
 		(*Envelope_SetSessionParent)(nil),
+		(*Envelope_ListInstructions)(nil),
+		(*Envelope_Instructions)(nil),
+		(*Envelope_SaveInstruction)(nil),
+		(*Envelope_InstructionSaved)(nil),
+		(*Envelope_DeleteInstruction)(nil),
+		(*Envelope_InstructionDeleted)(nil),
+		(*Envelope_PreviewInstructions)(nil),
+		(*Envelope_InstructionPreview)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -241,3 +241,66 @@ func TestForwardRevisionOrdering(t *testing.T) {
 		t.Fatalf("protocol.Revision = %d, want >= RevisionForward (%d)", protocol.Revision, protocol.RevisionForward)
 	}
 }
+
+func TestInstructionsRevisionAndRoundTrip(t *testing.T) {
+	if protocol.Revision < protocol.RevisionInstructions || protocol.RevisionInstructions != 111 {
+		t.Fatalf("Revision=%d RevisionInstructions=%d, want >=111 and 111", protocol.Revision, protocol.RevisionInstructions)
+	}
+	st := &protocol.AgentSyncState{
+		Instructions: map[string]*protocol.BytesReg{
+			"chat-tex.md": {Value: []byte("---\nenabled: false\n---\n"), Clock: &protocol.HLC{WallTime: 1000, Logical: 1, NodeId: "n1"}},
+			"_common.md":  {Value: []byte("Be concise."), Clock: &protocol.HLC{WallTime: 1001, Logical: 0, NodeId: "n1"}},
+		},
+	}
+	rawSt, err := proto.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotSt protocol.AgentSyncState
+	if err := proto.Unmarshal(rawSt, &gotSt); err != nil || !proto.Equal(st, &gotSt) {
+		t.Fatalf("AgentSyncState.Instructions round-trip mismatch: %v, err=%v", &gotSt, err)
+	}
+
+	mcpOn := true
+	prevReq := &protocol.PreviewInstructions{
+		NodeId:     "n1",
+		Agent:      "claude",
+		Profile:    "review",
+		Project:    "/repo",
+		Space:      "work",
+		Mode:       "main",
+		McpEnabled: &mcpOn,
+		DraftFile:  "korean.md",
+		DraftBody:  []byte("Hello {{agent}}"),
+	}
+	rawPrev, err := proto.Marshal(prevReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPrev protocol.PreviewInstructions
+	if err := proto.Unmarshal(rawPrev, &gotPrev); err != nil || !proto.Equal(prevReq, &gotPrev) {
+		t.Fatalf("PreviewInstructions round-trip mismatch: %v, err=%v", &gotPrev, err)
+	}
+
+	prevResp := &protocol.InstructionPreview{
+		Text:            "combined",
+		Delivery:        "system",
+		DeliveryDetail:  "--append-system-prompt-file",
+		EstimatedTokens: 42,
+		Truncated:       false,
+		Sections: []*protocol.InstructionPreviewSection{
+			{Id: "chat-tex.md", Name: "TeX math in Chat", Layer: "builtin", Text: "Use TeX", EstimatedTokens: 12},
+		},
+		Errors: []*protocol.InstructionFileError{
+			{File: "broken.md", Message: "bad frontmatter"},
+		},
+	}
+	rawResp, err := proto.Marshal(prevResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotResp protocol.InstructionPreview
+	if err := proto.Unmarshal(rawResp, &gotResp); err != nil || !proto.Equal(prevResp, &gotResp) {
+		t.Fatalf("InstructionPreview round-trip mismatch: %v, err=%v", &gotResp, err)
+	}
+}

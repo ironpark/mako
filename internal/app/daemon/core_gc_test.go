@@ -105,6 +105,21 @@ func TestCoreGCPlanSelectiveCleanup(t *testing.T) {
 		mustWriteTestFile(t, p, 0o600)
 	}
 
+	// Per-session instructions directories: run/instructions/<id>/.
+	keptInstFiles := []string{
+		filepath.Join(runDir, "instructions", liveID, "instructions.md"),
+		filepath.Join(runDir, "instructions", liveID, sessionNativeMarkerFile),
+		filepath.Join(runDir, "instructions", quarantinedID, sessionNativeMarkerFile),
+	}
+	removedInstDirs := []string{
+		filepath.Join(runDir, "instructions", deadID),
+	}
+	for _, p := range keptInstFiles {
+		mustWriteTestFile(t, p, 0o600)
+	}
+	mustWriteTestFile(t, filepath.Join(runDir, "instructions", deadID, "instructions.md"), 0o600)
+	mustWriteTestFile(t, filepath.Join(runDir, "instructions", deadID, sessionNativeMarkerFile), 0o600)
+
 	// Core metadata & sockets.
 	coresDir := filepath.Join(runDir, "cores")
 	sockDir := makoenv.CoreSocketDir(runDir)
@@ -165,14 +180,14 @@ func TestCoreGCPlanSelectiveCleanup(t *testing.T) {
 		t.Fatalf("plan.run: %v", err)
 	}
 
-	for _, p := range append(append(keptRunFiles, keptTokens...), append(keptCoreFiles, keptBins...)...) {
+	for _, p := range append(append(keptRunFiles, keptTokens...), append(append(keptCoreFiles, keptBins...), keptInstFiles...)...) {
 		assertExists(t, p)
 	}
 	assertExists(t, binDir)
 	for _, subdir := range []string{hookTokenDir, liveTokenDir, agentTokenDir} {
 		assertExists(t, filepath.Join(runDir, subdir))
 	}
-	for _, p := range append(append(removedRunFiles, removedTokens...), append(removedCoreFiles, removedBins...)...) {
+	for _, p := range append(append(removedRunFiles, removedTokens...), append(append(removedCoreFiles, removedBins...), removedInstDirs...)...) {
 		assertRemoved(t, p)
 	}
 }

@@ -25,6 +25,20 @@ import (
 	"github.com/ironpark/mako/pkg/crdt"
 )
 
+// Instruction sync limits keep replicated agent instruction libraries safely
+// below protocol.MaxFrameSize (8 MiB) without depending on the QuickJS-backed
+// instructions package.
+const (
+	// MaxInstructionFileBytes caps a single synced instruction file (matches
+	// instructions.MaxFileBytes).
+	MaxInstructionFileBytes = 32 << 10
+	// MaxSyncedInstructions caps the number of live synced instruction files.
+	MaxSyncedInstructions = 64
+	// MaxSyncedInstructionsBytes caps the aggregate live payload bytes across
+	// all synced instruction files (1 MiB).
+	MaxSyncedInstructionsBytes = 1 << 20
+)
+
 // HLC conversions -------------------------------------------------------------
 
 // ToHLC converts a protocol HLC message to a crdt.HLC.
@@ -80,8 +94,12 @@ func mergeBoolReg(dst **protocol.BoolReg, src *protocol.BoolReg, key string, clo
 }
 
 // compareBytesReg orders two byte registers of the same stamp by what they
-// hold: a deletion over a value, then the greater value.
+// hold: a deletion over a value, then the greater value. Tombstones carry no
+// payload and compare equal regardless of any stray value bytes.
 func compareBytesReg(a, b *protocol.BytesReg) int {
+	if a.GetDeleted() && b.GetDeleted() {
+		return 0
+	}
 	return cmp.Or(compareBool(a.GetDeleted(), b.GetDeleted()), bytes.Compare(a.GetValue(), b.GetValue()))
 }
 
@@ -93,8 +111,12 @@ func mergeBytesReg(dst **protocol.BytesReg, src *protocol.BytesReg, key string, 
 	if !keep(sh, clock, physNow) || !wins(sh, ToHLC((*dst).GetClock()), key, func() int { return compareBytesReg(src, *dst) }) {
 		return false
 	}
+	var val []byte
+	if !src.GetDeleted() {
+		val = bytes.Clone(src.GetValue())
+	}
 	*dst = &protocol.BytesReg{
-		Value:   bytes.Clone(src.GetValue()),
+		Value:   val,
 		Deleted: src.GetDeleted(),
 		Clock:   FromHLC(sh),
 	}
@@ -446,7 +468,8 @@ func EmptyAgentConfig(st *protocol.AgentSyncState) bool {
 	return len(st.GetAgents()) == 0 &&
 		len(st.GetContextServers()) == 0 &&
 		len(st.GetSkills()) == 0 &&
-		len(st.GetMetaPrompts()) == 0
+		len(st.GetMetaPrompts()) == 0 &&
+		len(st.GetInstructions()) == 0
 }
 
 // DigestAgentConfig returns a deterministic 32-byte SHA-256 hash of st, or nil
@@ -466,7 +489,7 @@ func DigestAgentConfig(st *protocol.AgentSyncState) []byte {
 // agentConfigStamps yields every stamp st holds.
 func agentConfigStamps(st *protocol.AgentSyncState) iter.Seq[*protocol.HLC] {
 	return func(yield func(*protocol.HLC) bool) {
-		for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+		for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts(), st.GetInstructions()} {
 			for _, r := range m {
 				if !visit(yield, r.GetClock()) {
 					return
@@ -495,14 +518,120 @@ func AnchoredAgentConfig(st *protocol.AgentSyncState, node string) bool {
 	return anchored(agentConfigStamps(st), node)
 }
 
+// normalizeInstructionReg validates an incoming instruction BytesReg:
+// tombstones have any payload discarded, and live registers exceeding
+// MaxInstructionFileBytes are rejected.
+func normalizeInstructionReg(r *protocol.BytesReg) (*protocol.BytesReg, bool) {
+	if r == nil {
+		return nil, false
+	}
+	if r.GetDeleted() {
+		if len(r.GetValue()) == 0 {
+			return r, true
+		}
+		return &protocol.BytesReg{
+			Deleted: true,
+			Clock:   r.GetClock(),
+		}, true
+	}
+	if len(r.GetValue()) > MaxInstructionFileBytes {
+		return nil, false
+	}
+	return r, true
+}
+
+// trimInstructionsToBudget enforces MaxSyncedInstructions and
+// MaxSyncedInstructionsBytes on live instruction registers in deterministic
+// key order so peers converge and frames stay safely under MaxFrameSize.
+func trimInstructionsToBudget(m map[string]*protocol.BytesReg) bool {
+	if len(m) == 0 {
+		return false
+	}
+	var liveKeys []string
+	var totalBytes int
+	for k, r := range m {
+		if r == nil || r.GetDeleted() {
+			continue
+		}
+		liveKeys = append(liveKeys, k)
+		totalBytes += len(r.GetValue())
+	}
+	if len(liveKeys) <= MaxSyncedInstructions && totalBytes <= MaxSyncedInstructionsBytes {
+		return false
+	}
+	slices.Sort(liveKeys)
+	keptCount := 0
+	keptBytes := 0
+	changed := false
+	for _, k := range liveKeys {
+		n := len(m[k].GetValue())
+		if keptCount+1 <= MaxSyncedInstructions && keptBytes+n <= MaxSyncedInstructionsBytes {
+			keptCount++
+			keptBytes += n
+			continue
+		}
+		delete(m, k)
+		changed = true
+	}
+	return changed
+}
+
+// SanitizeAgentConfig cleans invalid keys, strips payloads from tombstones,
+// drops oversized live instruction registers, and enforces the aggregate
+// instruction library budget on a loaded AgentSyncState. It reports whether st
+// was modified.
+func SanitizeAgentConfig(st *protocol.AgentSyncState) bool {
+	if st == nil {
+		return false
+	}
+	changed := false
+	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+		for k, r := range m {
+			if r == nil {
+				delete(m, k)
+				changed = true
+				continue
+			}
+			if r.GetDeleted() && len(r.Value) > 0 {
+				r.Value = nil
+				changed = true
+			}
+		}
+	}
+	if insts := st.GetInstructions(); len(insts) > 0 {
+		for file, r := range insts {
+			if !ValidInstructionFilename(file) || r == nil {
+				delete(insts, file)
+				changed = true
+				continue
+			}
+			if r.GetDeleted() {
+				if len(r.Value) > 0 {
+					r.Value = nil
+					changed = true
+				}
+				continue
+			}
+			if len(r.GetValue()) > MaxInstructionFileBytes {
+				delete(insts, file)
+				changed = true
+			}
+		}
+		if trimInstructionsToBudget(insts) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // CompactAgentConfig drops from st, in place, the deletions of agents,
-// context servers, skill overrides and meta prompts older than
-// crdt.TombstoneRetention at physNow, and reports whether it dropped any.
+// context servers, skill overrides, meta prompts, and agent instructions older
+// than crdt.TombstoneRetention at physNow, and reports whether it dropped any.
 func CompactAgentConfig(st *protocol.AgentSyncState, physNow int64) (changed bool) {
 	if st == nil {
 		return false
 	}
-	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts(), st.GetInstructions()} {
 		changed = compactBytes(m, physNow) || changed
 	}
 	return changed
@@ -567,7 +696,58 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 			changed = true
 		}
 	}
+	if len(src.GetInstructions()) > 0 {
+		var beforeInst map[string]*protocol.BytesReg
+		instChanged := false
+		for file, sr := range src.GetInstructions() {
+			if !ValidInstructionFilename(file) {
+				continue
+			}
+			norm, ok := normalizeInstructionReg(sr)
+			if !ok {
+				continue
+			}
+			if dst.Instructions == nil {
+				dst.Instructions = map[string]*protocol.BytesReg{}
+			}
+			if beforeInst == nil {
+				beforeInst = make(map[string]*protocol.BytesReg, len(dst.Instructions))
+				for k, v := range dst.Instructions {
+					beforeInst[k] = proto.CloneOf(v)
+				}
+			}
+			cur := dst.Instructions[file]
+			if mergeBytesReg(&cur, norm, "agent:inst:"+file, clock, physNow) {
+				dst.Instructions[file] = cur
+				instChanged = true
+			}
+		}
+		if instChanged {
+			if trimInstructionsToBudget(dst.Instructions) {
+				// Re-verify whether the final trimmed instruction map actually
+				// differs from beforeInst so idempotency holds even at budget cap.
+				if !equalBytesRegMap(beforeInst, dst.Instructions) {
+					changed = true
+				}
+			} else {
+				changed = true
+			}
+		}
+	}
 	return changed
+}
+
+func equalBytesRegMap(a, b map[string]*protocol.BytesReg) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !proto.Equal(va, vb) {
+			return false
+		}
+	}
+	return true
 }
 
 // Sanitization & local-env preservation ---------------------------------------
@@ -1141,6 +1321,44 @@ func ValidMetaPromptFilename(name string) bool {
 			continue
 		}
 		if !isAlnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidInstructionFilename reports whether name is a safe base Markdown
+// filename for ~/.mako/instructions/: lowercase ASCII alphanumeric stem up to
+// 64 bytes matching ^_?[a-z0-9][a-z0-9._-]*\.md$ (with leading "_" reserved for
+// {@use}-only partial files such as "_common.md").
+func ValidInstructionFilename(name string) bool {
+	if !strings.HasSuffix(name, ".md") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	if filepath.Base(name) != name {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ".md")
+	if len(stem) == 0 || len(stem) > 64 {
+		return false
+	}
+	start := 0
+	if stem[0] == '_' {
+		start = 1
+		if len(stem) < 2 {
+			return false
+		}
+	}
+	for i := start; i < len(stem); i++ {
+		c := stem[i]
+		isLowerAlnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == start {
+			if !isLowerAlnum {
+				return false
+			}
+			continue
+		}
+		if !isLowerAlnum && c != '.' && c != '_' && c != '-' {
 			return false
 		}
 	}

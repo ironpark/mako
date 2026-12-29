@@ -417,6 +417,12 @@ type piece struct {
 
 // ParseBody reads body into its AST nodes.
 func ParseBody(body string) ([]*Node, error) {
+	return ParseBodyWith(body, nil)
+}
+
+// ParseBodyWith reads body into its AST nodes, validating {@use} target names
+// with validUseName (defaulting to ValidName when nil).
+func ParseBodyWith(body string, validUseName func(string) bool) ([]*Node, error) {
 	tags, holes, scripts := scan(body)
 	var pieces []piece
 	for i := range tags {
@@ -429,7 +435,7 @@ func ParseBody(body string) ([]*Node, error) {
 		pieces = append(pieces, piece{from: scripts[i].Start, to: scripts[i].End, script: &scripts[i]})
 	}
 	slices.SortFunc(pieces, func(a, b piece) int { return a.from - b.from })
-	p := &parser{body: body, pieces: pieces}
+	p := &parser{body: body, pieces: pieces, validUseName: validUseName}
 	nodes, stop, err := p.run()
 	if err != nil {
 		return nil, err
@@ -441,9 +447,10 @@ func ParseBody(body string) ([]*Node, error) {
 }
 
 type parser struct {
-	body   string
-	pieces []piece
-	i, at  int
+	body         string
+	pieces       []piece
+	validUseName func(string) bool
+	i, at        int
 }
 
 func (p *parser) run() ([]*Node, *Tag, error) {
@@ -459,8 +466,7 @@ func (p *parser) run() ([]*Node, *Tag, error) {
 			nodes = append(nodes, &Node{Kind: "hole", Text: pc.hole.Name + pc.hole.Expr, Name: pc.hole.Name != "",
 				Raw: p.body[pc.hole.Start:pc.hole.End]})
 		case pc.script != nil:
-			nodes = append(nodes, &Node{Kind: "script", Text: pc.script.Code, Run: pc.script.Run, TS: pc.script.TS,
-				NL: strings.HasSuffix(p.body[pc.script.Start:pc.script.End], "\n")})
+			nodes = append(nodes, piecesScriptText(p.body, pc.script))
 		default:
 			t := pc.tag
 			switch t.Kind {
@@ -470,16 +476,16 @@ func (p *parser) run() ([]*Node, *Tag, error) {
 				if t.Arg == "" {
 					return nil, nil, fmt.Errorf("%s needs what to %s", tagText(t), t.Kind)
 				}
-				nodes = append(nodes, &Node{Kind: t.Kind, Text: t.Arg})
+				nodes = append(nodes, &Node{Kind: t.Kind, Text: t.Arg, NL: strings.HasSuffix(p.body[t.From:t.To], "\n")})
 			case TagUse:
 				if t.Arg == "" {
 					return nil, nil, fmt.Errorf("%s needs a meta prompt name", tagText(t))
 				}
-				name, useArgs, err := parseUseArgs(t.Arg)
+				name, useArgs, err := parseUseArgsWith(t.Arg, p.validUseName)
 				if err != nil {
 					return nil, nil, fmt.Errorf("%s: %w", tagText(t), err)
 				}
-				nodes = append(nodes, &Node{Kind: TagUse, Text: t.Arg, Expr: name, UseArgs: useArgs})
+				nodes = append(nodes, &Node{Kind: TagUse, Text: t.Arg, Expr: name, UseArgs: useArgs, NL: strings.HasSuffix(p.body[t.From:t.To], "\n")})
 			default:
 				p.i++
 				n, err := p.block(t)
@@ -497,9 +503,27 @@ func (p *parser) run() ([]*Node, *Tag, error) {
 	return nodes, nil, nil
 }
 
+func piecesScriptText(body string, sc *Script) *Node {
+	return &Node{
+		Kind: "script",
+		Text: sc.Code,
+		Run:  sc.Run,
+		TS:   sc.TS,
+		NL:   strings.HasSuffix(body[sc.Start:sc.End], "\n"),
+	}
+}
+
 // parseUseArgs parses `<name>` followed by zero or more `key=expr` pairs
 // separated by top-level whitespace.
 func parseUseArgs(raw string) (string, []UseArg, error) {
+	return parseUseArgsWith(raw, nil)
+}
+
+func parseUseArgsWith(raw string, validName func(string) bool) (string, []UseArg, error) {
+	isDefault := validName == nil
+	if isDefault {
+		validName = ValidName
+	}
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", nil, fmt.Errorf("missing meta prompt name")
@@ -509,8 +533,11 @@ func parseUseArgs(raw string) (string, []UseArg, error) {
 		i++
 	}
 	name := s[:i]
-	if !ValidName(name) {
-		return "", nil, fmt.Errorf("invalid meta prompt name %q", name)
+	if !validName(name) {
+		if isDefault {
+			return "", nil, fmt.Errorf("invalid meta prompt name %q", name)
+		}
+		return "", nil, fmt.Errorf("invalid name %q", name)
 	}
 
 	var args []UseArg

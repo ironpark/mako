@@ -67,6 +67,24 @@ func TestLookupSupportsSnakePascalKebabAndFullName(t *testing.T) {
 		}
 	}
 
+	for name, wantResp := range map[string]string{
+		"list_instructions":    "Instructions",
+		"save_instruction":     "InstructionSaved",
+		"delete_instruction":   "InstructionDeleted",
+		"preview_instructions": "InstructionPreview",
+	} {
+		m, ok := apicatalog.Lookup(name)
+		if !ok {
+			t.Fatalf("Lookup(%q) not found", name)
+		}
+		if m.MinRevision != protocol.RevisionInstructions {
+			t.Fatalf("%s MinRevision = %d, want %d", name, m.MinRevision, protocol.RevisionInstructions)
+		}
+		if m.ResponseMessage != wantResp || !m.Routed || m.Mode != apicatalog.ModeUnary {
+			t.Fatalf("%s = %+v, want unary routed method with response %q", name, m, wantResp)
+		}
+	}
+
 	if got, ok := apicatalog.Lookup("list-connected-clients"); !ok || got.Name != "list_connected_clients" {
 		t.Fatalf("Lookup(list-connected-clients) = %v, %v", got, ok)
 	}

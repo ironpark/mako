@@ -255,7 +255,7 @@ func hookEntry(hook string) map[string]any {
 	for _, e := range hookEvents {
 		cmd := hook + " " + e.Name + " --agent agy"
 		switch e.Name {
-		case "PreInvocation", "Stop":
+		case "SessionStart", "PreInvocation", "Stop":
 			cmd += injectFlag
 		case "PreToolUse":
 			cmd = fmt.Sprintf("%s %s --agent agy --reply --timeout-ms %d --fallback-b64 %s",

@@ -356,6 +356,7 @@ func (g *gen) agent() *protocol.AgentSyncState {
 		ContextServers: g.bytesMap([]string{"m0", "m1"}),
 		Skills:         g.bytesMap([]string{"mako", "mako/ref/x.md"}),
 		MetaPrompts:    g.bytesMap([]string{"a.md", "b.md", "c.md"}),
+		Instructions:   g.bytesMap([]string{"chat-tex.md", "korean.md", "_common.md"}),
 	}
 }
 
@@ -378,7 +379,7 @@ func livePlugin(st *protocol.PluginConfigSyncState) *protocol.PluginConfigSyncSt
 
 func liveAgent(st *protocol.AgentSyncState) *protocol.AgentSyncState {
 	out := proto.CloneOf(st)
-	for _, m := range []map[string]*protocol.BytesReg{out.GetAgents(), out.GetContextServers(), out.GetSkills(), out.GetMetaPrompts()} {
+	for _, m := range []map[string]*protocol.BytesReg{out.GetAgents(), out.GetContextServers(), out.GetSkills(), out.GetMetaPrompts(), out.GetInstructions()} {
 		dropDeleted(m)
 	}
 	return out

@@ -648,6 +648,7 @@ func (d *Daemon) restoreSessionTokens(run string, def sessionstore.Definition, l
 	id := m.SessionID
 	d.hookTokens.restore(id, hookTokenFile(run, id))
 	d.liveTokens.restore(id, liveTokenFile(run, id))
+	d.restoreSessionInstructions(run, id)
 	leaseGen, releaseLease := d.mcpLeases.restoreSession(run, id)
 	raw, err := os.ReadFile(agentTokenFile(run, id))
 	if err != nil || len(raw) == 0 {
@@ -760,6 +761,9 @@ func cleanupRecoveredFiles(run, id string, rp sessionstore.RunPersist, metas []c
 	}
 	for _, name := range []string{"mcp-" + id + ".json", "pi-mcp-" + id + ".js", "codex-" + id + ".tok"} {
 		remove(filepath.Join(run, name))
+	}
+	if err := os.RemoveAll(filepath.Join(run, "instructions", id)); err != nil && !os.IsNotExist(err) {
+		errs = append(errs, err)
 	}
 	for _, m := range metas {
 		if m.RunID != rp.Exec.CodexRunID || m.Codex == nil || m.Codex.Transport != "unix" || !validCodexEndpoint(run, id, rp.Launch.Sandbox, m.Codex) {

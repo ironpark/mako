@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/instructions"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/dev/mcp"
@@ -62,11 +63,12 @@ type agentLocalBaseline struct {
 // too large to sync, is in it as the baseline has it: neither edited nor
 // deleted, as far as anyone can tell.
 type agentSnapshot struct {
-	configSum   [sha256.Size]byte // of the config.json agents and servers are from
-	agents      map[string][]byte
-	servers     map[string][]byte
-	skills      map[string][]byte
-	metaPrompts map[string][]byte
+	configSum    [sha256.Size]byte // of the config.json agents and servers are from
+	agents       map[string][]byte
+	servers      map[string][]byte
+	skills       map[string][]byte
+	metaPrompts  map[string][]byte
+	instructions map[string][]byte
 }
 
 type agentConfigSync struct {
@@ -158,6 +160,9 @@ func (a *agentConfigSync) load(dir, nodeID string) (aside string, err error) {
 	now := physNow()
 	a.state, a.clock = st, nil
 	a.ensureLocked(nodeID, now)
+	// Sanitize loaded state (e.g. strip tombstone payloads, drop oversized or
+	// over-budget instruction registers) before healing and compaction.
+	changed = syncstate.SanitizeAgentConfig(st) || changed
 	// Stamped while this node's clock was wrong, and since put right.
 	changed = syncstate.HealAgentConfig(st, a.clock, now) || changed
 	changed = syncstate.CompactAgentConfig(st, now) || changed
@@ -327,7 +332,7 @@ func (d *Daemon) readCurrentAgentSnapshot() (map[string]agentspec.Agent, agentSn
 
 	a := &d.agentSync
 	a.mu.Lock()
-	baseSkills, basePrompts := maps.Clone(a.base.skills), maps.Clone(a.base.metaPrompts)
+	baseSkills, basePrompts, baseInstructions := maps.Clone(a.base.skills), maps.Clone(a.base.metaPrompts), maps.Clone(a.base.instructions)
 	a.mu.Unlock()
 	snap.skills = map[string][]byte{}
 	if sdir := d.skillsDir(); sdir != "" {
@@ -357,6 +362,25 @@ func (d *Daemon) readCurrentAgentSnapshot() (map[string]agentspec.Agent, agentSn
 		}
 		for name := range names {
 			d.snapshotFile(snap.metaPrompts, basePrompts, name, filepath.Join(mdir, name))
+		}
+	}
+	snap.instructions = map[string][]byte{}
+	if idir := d.instructionsDir(); idir != "" {
+		names := maps.Clone(baseInstructions)
+		if names == nil {
+			names = map[string][]byte{}
+		}
+		entries, _ := os.ReadDir(idir)
+		for _, e := range entries {
+			if !e.IsDir() && syncstate.ValidInstructionFilename(e.Name()) {
+				names[e.Name()] = nil
+			}
+		}
+		sortedNames := slices.Sorted(maps.Keys(names))
+		liveCount := 0
+		liveBytes := 0
+		for _, name := range sortedNames {
+			d.snapshotInstructionFile(snap.instructions, baseInstructions, name, filepath.Join(idir, name), &liveCount, &liveBytes)
 		}
 	}
 	return curAgents, snap
@@ -389,8 +413,12 @@ func syncedConfig(agents map[string]agentspec.Agent, servers map[string]mcp.Serv
 // that is not there, and what base has for one that cannot be read, which is
 // logged once until it can.
 func (d *Daemon) snapshotFile(snap, base map[string][]byte, key, path string) {
+	d.snapshotFileBounded(snap, base, key, path, maxSyncedFileBytes)
+}
+
+func (d *Daemon) snapshotFileBounded(snap, base map[string][]byte, key, path string, maxBytes int64) {
 	a := &d.agentSync
-	data, err := readBoundedRegularFile(path, maxSyncedFileBytes)
+	data, err := readBoundedRegularFile(path, maxBytes)
 	if err == nil {
 		delete(a.unread, path)
 		snap[key] = data
@@ -411,6 +439,66 @@ func (d *Daemon) snapshotFile(snap, base map[string][]byte, key, path string) {
 	if had {
 		snap[key] = prev
 	}
+}
+
+// snapshotInstructionFile snapshots one instruction file under idir with:
+//   - per-file size cap (instructions.MaxFileBytes),
+//   - empty-file protection (transient 0-byte truncate-before-write preserves
+//     previous baseline bytes instead of stamping an empty live register),
+//   - aggregate library budget (syncstate.MaxSyncedInstructions files and
+//     syncstate.MaxSyncedInstructionsBytes bytes).
+func (d *Daemon) snapshotInstructionFile(snap, base map[string][]byte, key, path string, liveCount, liveBytes *int) {
+	a := &d.agentSync
+	prev, had := base[key]
+	fits := func(n int) bool {
+		return *liveCount+1 <= syncstate.MaxSyncedInstructions && *liveBytes+n <= syncstate.MaxSyncedInstructionsBytes
+	}
+	keepPrev := func() {
+		if had && len(prev) > 0 && fits(len(prev)) {
+			snap[key] = prev
+			*liveCount++
+			*liveBytes += len(prev)
+		}
+	}
+
+	data, err := readBoundedRegularFile(path, instructions.MaxFileBytes)
+	if err == nil {
+		if len(data) == 0 {
+			// Guard against transient 0-byte reads from truncate-before-write
+			// editors: preserve baseline bytes rather than stamping an empty
+			// live register.
+			keepPrev()
+			return
+		}
+		if !fits(len(data)) {
+			if !a.unread[path] {
+				if a.unread == nil {
+					a.unread = map[string]bool{}
+				}
+				a.unread[path] = true
+				d.log.Warn("instruction library sync budget exceeded; skipping file", "path", path, "count", *liveCount, "bytes", *liveBytes)
+			}
+			keepPrev()
+			return
+		}
+		delete(a.unread, path)
+		snap[key] = data
+		*liveCount++
+		*liveBytes += len(data)
+		return
+	}
+	if errors.Is(err, fs.ErrNotExist) && (!had || fileGone(path)) {
+		delete(a.unread, path)
+		return
+	}
+	if !a.unread[path] {
+		if a.unread == nil {
+			a.unread = map[string]bool{}
+		}
+		a.unread[path] = true
+		d.log.Warn("a file cannot be synced; it is left as it is, here and on other nodes", "path", path, "err", err)
+	}
+	keepPrev()
 }
 
 // fileGone reports whether nothing is at path, rather than what only cannot
@@ -589,6 +677,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	syncBytesMap(&st.ContextServers, snap.servers, a.base.servers)
 	syncBytesMap(&st.Skills, snap.skills, a.base.skills)
 	syncBytesMap(&st.MetaPrompts, snap.metaPrompts, a.base.metaPrompts)
+	syncBytesMap(&st.Instructions, snap.instructions, a.base.instructions)
 
 	a.base = agentLocalBaseline{ready: true, agentSnapshot: snap}
 
@@ -645,12 +734,13 @@ func (d *Daemon) tryApplyAgentConfigSync() error {
 	configChanged, conflictsChanged, err := d.applySyncedAgentsAndServersDetailed(st.GetAgents(), st.GetContextServers())
 	skillsChanged := d.applySyncedSkills(st.GetSkills())
 	metaPromptsChanged := d.applySyncedMetaPrompts(st.GetMetaPrompts())
+	instructionsChanged := d.applySyncedInstructions(st.GetInstructions())
 	a.applyMu.Unlock()
 
 	if skillsChanged && d.ctx.Err() == nil {
 		d.configSyncWG.Go(func() { d.syncBuiltinSkills(d.ctx) })
 	}
-	if configChanged || skillsChanged || metaPromptsChanged {
+	if configChanged || skillsChanged || metaPromptsChanged || instructionsChanged {
 		d.syncProjectAgents()
 		d.changes.fireConfig()
 		d.pokeStatus()
@@ -1011,6 +1101,106 @@ func (d *Daemon) applySyncedMetaPrompts(mpRegs map[string]*protocol.BytesReg) bo
 	return changed
 }
 
+func (d *Daemon) applySyncedInstructions(instRegs map[string]*protocol.BytesReg) bool {
+	if len(instRegs) == 0 {
+		return false
+	}
+	idir := d.instructionsDir()
+	if idir == "" {
+		return false
+	}
+	a := &d.agentSync
+	base := a.base.instructions
+	changed := false
+
+	// Process deletions first so removed files free aggregate budget before
+	// live creations/updates are evaluated.
+	var deleteKeys, liveKeys []string
+	for file, reg := range instRegs {
+		if !syncstate.ValidInstructionFilename(file) || !instructions.ValidFilename(file) {
+			continue
+		}
+		if reg.GetDeleted() {
+			deleteKeys = append(deleteKeys, file)
+		} else {
+			liveKeys = append(liveKeys, file)
+		}
+	}
+	slices.Sort(deleteKeys)
+	slices.Sort(liveKeys)
+
+	for _, file := range deleteKeys {
+		dst := filepath.Join(idir, file)
+		did, err := d.applySyncedFile(base, file, dst, instRegs[file])
+		if err != nil {
+			d.log.Warn("synced instruction not applied", "file", file, "err", err)
+			continue
+		}
+		changed = changed || did
+	}
+
+	// Measure current on-disk library usage so synced writes respect the
+	// aggregate instruction budget.
+	diskSizes := map[string]int64{}
+	var liveCount int
+	var liveBytes int64
+	if entries, err := os.ReadDir(idir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !syncstate.ValidInstructionFilename(e.Name()) {
+				continue
+			}
+			fi, err := os.Lstat(filepath.Join(idir, e.Name()))
+			if err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			diskSizes[e.Name()] = fi.Size()
+			liveCount++
+			liveBytes += fi.Size()
+		}
+	}
+
+	for _, file := range liveKeys {
+		reg := instRegs[file]
+		val := reg.GetValue()
+		if len(val) > instructions.MaxFileBytes {
+			continue
+		}
+		a.mu.Lock()
+		prev, had := base[file]
+		unchanged := had && bytes.Equal(val, prev)
+		a.mu.Unlock()
+		if !unchanged {
+			if _, err := instructions.Parse(file, val); err != nil {
+				d.log.Warn("synced instruction rejected: invalid instruction content", "file", file, "err", err)
+				continue
+			}
+		}
+		oldSize, existed := diskSizes[file]
+		nextCount := liveCount
+		if !existed {
+			nextCount++
+		}
+		nextBytes := liveBytes - oldSize + int64(len(val))
+		if nextCount > syncstate.MaxSyncedInstructions || nextBytes > syncstate.MaxSyncedInstructionsBytes {
+			d.log.Warn("synced instruction skipped: aggregate library budget exceeded", "file", file, "count", nextCount, "bytes", nextBytes)
+			continue
+		}
+		dst := filepath.Join(idir, file)
+		did, err := d.applySyncedFile(base, file, dst, reg)
+		if err != nil {
+			d.log.Warn("synced instruction not applied", "file", file, "err", err)
+			continue
+		}
+		if did {
+			diskSizes[file] = int64(len(val))
+			liveCount = nextCount
+			liveBytes = nextBytes
+			changed = true
+		}
+	}
+	return changed
+}
+
 func (d *Daemon) takeAgentSyncDigest(fromNodeID string, remoteDigest []byte) {
 	if !d.syncsAgents() {
 		return
@@ -1071,15 +1261,21 @@ func (d *Daemon) syncAgentConfigWithPeer(nodeID string, remoteDigest []byte) {
 	})
 }
 
-// stripMetaPrompts returns a deep copy of st with MetaPrompts and any unknown
-// fields cleared, used when exchanging AgentSyncState with peers below
-// protocol.RevisionMetaPrompts.
-func stripMetaPrompts(st *protocol.AgentSyncState) *protocol.AgentSyncState {
+// stripAgentSyncForRevision returns a deep copy of st with fields introduced
+// after rev (and any unknown fields) cleared so older peers never receive or
+// inject newer sync maps.
+func stripAgentSyncForRevision(st *protocol.AgentSyncState, rev int64) *protocol.AgentSyncState {
 	if st == nil {
 		return nil
 	}
+	if rev >= protocol.RevisionInstructions {
+		return st
+	}
 	cp := proto.CloneOf(st)
-	cp.MetaPrompts = nil
+	if rev < protocol.RevisionMetaPrompts {
+		cp.MetaPrompts = nil
+	}
+	cp.Instructions = nil
 	cp.ProtoReflect().SetUnknown(nil)
 	return cp
 }
@@ -1117,17 +1313,13 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 
 	d.captureLocalAgentConfig()
 	localState, _ := d.agentSync.snapshot()
-	supportsMetaPrompts := node.GetRevision() >= protocol.RevisionMetaPrompts
-	if !supportsMetaPrompts {
-		localState = stripMetaPrompts(localState)
-	}
+	peerRev := node.GetRevision()
+	localState = stripAgentSyncForRevision(localState, peerRev)
 	remoteState, err := transport.Ask[*protocol.AgentSyncState](ctx, stream, protocol.TypeSyncAgentConfig, &protocol.SyncAgentConfig{State: localState})
 	if err != nil {
 		return false
 	}
-	if !supportsMetaPrompts {
-		remoteState = stripMetaPrompts(remoteState)
-	}
+	remoteState = stripAgentSyncForRevision(remoteState, peerRev)
 	d.mergeAgentConfig(remoteState)
 	return true
 }
@@ -1141,15 +1333,10 @@ func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.St
 		return err
 	}
 	d.captureLocalAgentConfig()
-	supportsMetaPrompts := d.peerRevision(ctx) >= protocol.RevisionMetaPrompts
-	incoming := req.GetState()
-	if !supportsMetaPrompts {
-		incoming = stripMetaPrompts(incoming)
-	}
+	peerRev := d.peerRevision(ctx)
+	incoming := stripAgentSyncForRevision(req.GetState(), peerRev)
 	merged := d.mergeAgentConfig(incoming)
-	if !supportsMetaPrompts {
-		merged = stripMetaPrompts(merged)
-	}
+	merged = stripAgentSyncForRevision(merged, peerRev)
 	return stream.Send(protocol.TypeAgentSyncState, env.GetId(), merged)
 }
 

@@ -36,7 +36,7 @@ func New() *Agent {
 
 func (*Agent) Info() agent.Info {
 	return agent.Info{
-		Name: "opencode", Programs: []string{"opencode"}, Command: []string{"opencode"},
+		Name: "opencode", DisplayName: "OpenCode", Programs: []string{"opencode"}, Command: []string{"opencode"},
 		Icon: "agent-opencode", Color: color.NRGBA{0x9a, 0x9a, 0xa8, 0xff},
 	}
 }

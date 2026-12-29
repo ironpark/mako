@@ -188,6 +188,7 @@ type launcherPrepResult struct {
 	initialExec    sessionstore.ExecState
 	conversationID string
 	transcriptPath string
+	hooksAttached  bool
 	resumeWorkDir  string
 	appliedHint    *resume.Hint
 }
@@ -923,7 +924,7 @@ func (l *ptyLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 		return nil, err
 	}
 	launch := st.checked.Launch()
-	conversationID, transcriptPath, err := d.conversationFor(ctx, req, &launch, st.prior, st.existed, claimed)
+	conversationID, transcriptPath, hooksAttached, err := d.conversationFor(ctx, req, &launch, st.prior, st.existed, claimed)
 	if err != nil {
 		return nil, err
 	}
@@ -948,6 +949,7 @@ func (l *ptyLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 		initialExec:    initialExec,
 		conversationID: conversationID,
 		transcriptPath: transcriptPath,
+		hooksAttached:  hooksAttached,
 	}, nil
 }
 
@@ -975,6 +977,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
 	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
+	st.addExitCleanup(d.attachSessionInstructions(ctx, id, req, &launch, st.parent, st.parentNode, st.checked.Sandbox() != "", prep.hooksAttached))
 	st.checked = st.checked.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 
 	if st.checked.Sandbox() != "" {
@@ -1580,6 +1583,7 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
 	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
+	st.addExitCleanup(d.attachSessionInstructions(ctx, id, req, &launch, st.parent, st.parentNode, st.checked.Sandbox() != "", false))
 	st.checked = st.checked.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 
 	if st.checked.Sandbox() != "" {

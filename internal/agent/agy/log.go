@@ -178,7 +178,12 @@ func (ts *turnStateScanner) Line(line []byte, offset int64) {
 			ts.state.AwaitingReply = false
 		}
 		ts.state.Complete = ts.seenUser && s.Status == "DONE" && len(s.ToolCalls) == 0
-	case "SYSTEM_MESSAGE", "ERROR_MESSAGE", "GENERIC":
+	case "SYSTEM_MESSAGE":
+		if isMakoInstructions(s.Content) {
+			return
+		}
+		ts.state.Complete = false
+	case "ERROR_MESSAGE", "GENERIC":
 		ts.state.Complete = false
 	}
 }
@@ -221,6 +226,9 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 		d.pending = d.pending[1:]
 		return []*protocol.ChatMessage{{Role: "tool", Id: id, Text: s.Content, Output: true, Error: s.Status == "ERROR"}}
 	case "SYSTEM_MESSAGE":
+		if isMakoInstructions(s.Content) {
+			return nil
+		}
 		// A message of mako's that had an ending turn go on reads as one
 		// typed or injected does.
 		if text := stopReason(s.Content); text != "" {

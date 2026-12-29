@@ -218,6 +218,7 @@ type Daemon struct {
 	uiWatched        onceSet               // the sessions whose end closes their blocks
 	mcp              *mcpresolver.Resolver // nil without a configuration directory
 	projectAgents    projectAgents
+	sessionInst      sessionInstructions // composed session instructions & native delivery state; see instructions.go
 	leads            leadFollows
 
 	// repoTrust keeps the command files of repositories the user trusts,
@@ -915,6 +916,8 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeRunAgentPrompt,
 		protocol.TypeListMetaPrompts, protocol.TypeSaveMetaPrompt, protocol.TypeDeleteMetaPrompt,
 		protocol.TypeRunMetaPrompt,
+		protocol.TypeListInstructions, protocol.TypeSaveInstruction, protocol.TypeDeleteInstruction,
+		protocol.TypePreviewInstructions,
 		protocol.TypeListCustomActions, protocol.TypeRunCustomAction,
 		protocol.TypeWatchActionPrompts, protocol.TypeAnswerActionPrompt,
 		protocol.TypeSearch,
@@ -1210,6 +1213,14 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleDeleteMetaPrompt(ctx, stream, env, fromPeer)
 	case protocol.TypeRunMetaPrompt:
 		return d.handleRunMetaPrompt(ctx, stream, env, fromPeer)
+	case protocol.TypeListInstructions:
+		return d.handleListInstructions(ctx, stream, env, fromPeer)
+	case protocol.TypeSaveInstruction:
+		return d.handleSaveInstruction(ctx, stream, env, fromPeer)
+	case protocol.TypeDeleteInstruction:
+		return d.handleDeleteInstruction(ctx, stream, env, fromPeer)
+	case protocol.TypePreviewInstructions:
+		return d.handlePreviewInstructions(ctx, stream, env, fromPeer)
 	case protocol.TypeListCustomActions:
 		return d.handleListCustomActions(ctx, stream, env, fromPeer)
 	case protocol.TypeRunCustomAction:

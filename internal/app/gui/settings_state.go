@@ -121,6 +121,20 @@ type settingsState struct {
 	doctorCancel     context.CancelFunc
 	bundleSeq        uint64
 
+	// Agent instructions snapshot shared across Settings ▸ Agents ▸ Every agent,
+	// individual agent/profile Instructions folds, and Settings ▸ Agents ▸ Instructions.
+	Instructions             *ggui.StateValue[[]*protocol.InstructionInfo]
+	InstructionDeliveries    *ggui.StateValue[[]*protocol.InstructionAgentDelivery]
+	InstructionsLoaded       *ggui.StateValue[bool]
+	InstructionsLoading      *ggui.StateValue[bool]
+	InstructionsErr          *ggui.StateValue[string]
+	InstructionSelect        *ggui.StateValue[string] // filename to focus when jumping to Instructions tab
+	InstructionsSeq          *ggui.StateValue[uint64] // bumped on every applied snapshot
+	instructionsSeqVal       uint64
+	instructionsGen          uint64
+	instructionsLoadedLinked bool
+	instructionsWaiters      []func(*protocol.Instructions, error)
+
 	// Browser login profile discovery and cookie sync status.
 	BrowserProfiles       *ggui.StateValue[[]browserprofile.Profile]
 	BrowserProfilesLoaded *ggui.StateValue[bool]
@@ -183,6 +197,13 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		BundleExporting:       ggui.State(false),
 		BundlePath:            ggui.State(""),
 		BundleErr:             ggui.State(""),
+		Instructions:          ggui.State([]*protocol.InstructionInfo(nil)).WithEqual(equalInstructionInfos),
+		InstructionDeliveries: ggui.State([]*protocol.InstructionAgentDelivery(nil)).WithEqual(equalInstructionDeliveries),
+		InstructionsLoaded:    ggui.State(false),
+		InstructionsLoading:   ggui.State(false),
+		InstructionsErr:       ggui.State(""),
+		InstructionSelect:     ggui.State(""),
+		InstructionsSeq:       ggui.State(uint64(0)),
 		BrowserProfiles:       ggui.State([]browserprofile.Profile(nil)).WithEqual(slices.Equal),
 		BrowserProfilesLoaded: ggui.State(false),
 		BrowserProfileSyncing: ggui.State(false),

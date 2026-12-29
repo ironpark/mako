@@ -21,6 +21,9 @@ type Driver interface {
 // Info is what an agent is.
 type Info struct {
 	Name string // as a launch target names it: claude
+	// DisplayName is the human-readable agent label shown in settings UIs
+	// (e.g. "Claude Code", "Codex"); empty falls back to Name.
+	DisplayName string
 	// Programs are the executables that are the agent, without a
 	// Windows .exe: a launch runs the agent when it runs one of them.
 	Programs []string

@@ -57,6 +57,7 @@ var settingsNav = []settingsGroup{
 	{title: "AI", pages: []settingsPage{
 		{"Agents", "bot", "The programs a session can start, and what each starts with.", []settingsSection{
 			{"agents", "Agents & profiles", "bot"},
+			{"instructions", "Instructions", "file-text"},
 			{"teams", "Teams", "users"},
 			{"usage", "Usage", "chart-column"},
 		}},

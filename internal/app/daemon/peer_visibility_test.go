@@ -1178,6 +1178,10 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeSaveMetaPrompt:          {body: &protocol.SaveMetaPrompt{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeDeleteMetaPrompt:        {body: &protocol.DeleteMetaPrompt{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeRunMetaPrompt:           {body: &protocol.RunMetaPrompt{SessionId: " " + sshID + " "}, expectDeny: true},
+		protocol.TypeListInstructions:        {body: &protocol.ListInstructions{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeSaveInstruction:         {body: &protocol.SaveInstruction{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeDeleteInstruction:       {body: &protocol.DeleteInstruction{NodeId: sshNode}, expectDeny: true},
+		protocol.TypePreviewInstructions:     {body: &protocol.PreviewInstructions{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeListCustomActions:       {body: &protocol.ListCustomActions{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeRunCustomAction:         {body: &protocol.RunCustomAction{SessionId: " " + sshID + " ", ActionId: "x"}, expectDeny: true},
 		protocol.TypeWatchActionPrompts:      {body: &protocol.WatchActionPrompts{NodeId: sshNode}, expectDeny: true},
@@ -1218,7 +1222,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 					t.Fatalf("denyPeerRequest(%s) = %v, want %v", typ, err, errPeerSSHHostDenied)
 				}
 				msg := reply.GetError().GetMessage()
-				if reply.Type() != protocol.TypeError || (!strings.Contains(msg, errPeerSSHHostDenied.Error()) && !strings.Contains(msg, errMetaPromptPeer.Error())) {
+				if reply.Type() != protocol.TypeError || (!strings.Contains(msg, errPeerSSHHostDenied.Error()) && !strings.Contains(msg, errMetaPromptPeer.Error()) && !strings.Contains(msg, errInstructionPeer.Error())) {
 					t.Fatalf("peer %s got %s (%v), want TypeError containing %q", typ, reply.Type(), reply.GetError(), errPeerSSHHostDenied)
 				}
 				return

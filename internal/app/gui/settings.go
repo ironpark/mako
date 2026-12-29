@@ -174,6 +174,8 @@ func settingsContent(m *model, id string) ggui.Widget {
 		return spacesSettings(m)
 	case "agents":
 		return agentSettings(m)
+	case "instructions":
+		return instructionSettings(m)
 	case "teams":
 		return teamSettings(m)
 	case "usage":

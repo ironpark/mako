@@ -497,8 +497,11 @@ func TestProjectMCPRenameSessionGatingAndUserNames(t *testing.T) {
 	}
 
 	client := projectMCPClient(t, d, sess)
-	if !strings.Contains(client.InitializeResult().Instructions, toolRenameSession) {
-		t.Fatalf("expected auto-name instructions to mention rename_session:\n%s", client.InitializeResult().Instructions)
+	if !strings.Contains(d.agentInstructions(peer), toolRenameSession) {
+		t.Fatalf("expected auto-name instructions to mention rename_session:\n%s", d.agentInstructions(peer))
+	}
+	if !strings.Contains(client.InitializeResult().Instructions, "already provided in system instructions") {
+		t.Fatalf("expected native-delivered claude MCP instructions to be deduplicated:\n%s", client.InitializeResult().Instructions)
 	}
 
 	// Agent names an unnamed session.

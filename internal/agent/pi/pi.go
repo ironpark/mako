@@ -37,20 +37,22 @@ func (*Agent) EffortArgs(effort string) []string {
 }
 
 var (
-	_ agent.Driver              = (*Pi)(nil)
-	_ agent.Launcher            = (*Pi)(nil)
-	_ agent.Prompter            = (*Pi)(nil)
-	_ agent.ModelFlag           = (*Pi)(nil)
-	_ agent.EffortFlag          = (*Pi)(nil)
-	_ agent.Servers             = (*Pi)(nil)
-	_ agent.Hooks               = (*Pi)(nil)
-	_ agent.Logs                = (*Pi)(nil)
-	_ agent.Tools               = (*Pi)(nil)
-	_ agent.OneShot             = (*Pi)(nil)
-	_ agent.Driver              = (*OMP)(nil)
-	_ agent.LaunchConfigurer    = (*OMP)(nil)
-	_ agent.SideQuestionOneShot = (*OMP)(nil)
-	_ agent.DriverProber        = (*OMP)(nil)
+	_ agent.Driver               = (*Pi)(nil)
+	_ agent.Launcher             = (*Pi)(nil)
+	_ agent.Prompter             = (*Pi)(nil)
+	_ agent.ModelFlag            = (*Pi)(nil)
+	_ agent.EffortFlag           = (*Pi)(nil)
+	_ agent.Servers              = (*Pi)(nil)
+	_ agent.Hooks                = (*Pi)(nil)
+	_ agent.Logs                 = (*Pi)(nil)
+	_ agent.Tools                = (*Pi)(nil)
+	_ agent.OneShot              = (*Pi)(nil)
+	_ agent.InstructionDeliverer = (*Pi)(nil)
+	_ agent.Driver               = (*OMP)(nil)
+	_ agent.LaunchConfigurer     = (*OMP)(nil)
+	_ agent.SideQuestionOneShot  = (*OMP)(nil)
+	_ agent.DriverProber         = (*OMP)(nil)
+	_ agent.InstructionDeliverer = (*OMP)(nil)
 )
 
 // LaunchCapabilities declares oh-my-pi's structured startup options.
@@ -138,11 +140,11 @@ func preparePrint(l *agent.Launch, cmd []string, req agent.OneShotRequest) agent
 
 // newAgent is the agent called name, with its options, keeping its state
 // in ~/.<name>/agent unless rootEnv says.
-func newAgent(name, rootEnv string, c color.NRGBA, flags agent.Flags, settled string) *Agent {
+func newAgent(name, displayName, rootEnv string, c color.NRGBA, flags agent.Flags, settled string) *Agent {
 	return &Agent{
 		Flags: flags,
 		info: agent.Info{
-			Name: name, Programs: []string{name}, Command: []string{name},
+			Name: name, DisplayName: displayName, Programs: []string{name}, Command: []string{name},
 			Icon: "agent-" + name, Color: c,
 		},
 		place:   agent.Place{RootEnv: rootEnv, HomeDir: filepath.Join("."+name, "agent"), Dirs: []string{"sessions", "*"}},
@@ -159,13 +161,13 @@ var piFlags = agent.Flags{
 
 // New is the pi driver.
 func New() *Pi {
-	return &Pi{newAgent("pi", "PI_CODING_AGENT_DIR", color.NRGBA{0x5b, 0xa3, 0x7c, 0xff}, piFlags, "agent_settled")}
+	return &Pi{newAgent("pi", "Pi", "PI_CODING_AGENT_DIR", color.NRGBA{0x5b, 0xa3, 0x7c, 0xff}, piFlags, "agent_settled")}
 }
 
 // NewOMO is the driver for OmO's own edition, omo: pi's options and
 // events, with OmO's tools.
 func NewOMO() *Pi {
-	return &Pi{newAgent("omo", "OMO_CODING_AGENT_DIR", color.NRGBA{0xf2, 0xa2, 0x3a, 0xff}, piFlags, "agent_settled")}
+	return &Pi{newAgent("omo", "OMO", "OMO_CODING_AGENT_DIR", color.NRGBA{0xf2, 0xa2, 0x3a, 0xff}, piFlags, "agent_settled")}
 }
 
 // NewOMP is the omp driver. omp picks a new session's ID itself, and has
@@ -173,7 +175,7 @@ func NewOMO() *Pi {
 // $XDG_DATA_HOME/omp that exists holds its sessions instead, which mako
 // does not follow.
 func NewOMP() *OMP {
-	return &OMP{newAgent("omp", "PI_CODING_AGENT_DIR", color.NRGBA{0xe0, 0x6c, 0x9f, 0xff}, agent.Flags{
+	return &OMP{newAgent("omp", "OMP", "PI_CODING_AGENT_DIR", color.NRGBA{0xe0, 0x6c, 0x9f, 0xff}, agent.Flags{
 		ResumeFlags:  []string{"--resume", "-r", "--session"},
 		PickerValues: []string{"--fork", "--restore"}, PickerFlags: []string{"--continue", "-c", "--no-session"},
 		Values: strings.Fields("--cwd --config --add-dir --mode --provider --model --smol --slow --goal --plan --max-time --warn-cost --max-cost --service-tier --api-key --system-prompt --system-prompt-template --append-system-prompt --provider-session-id --prompt-cache-key --session-dir --models --tools --thinking --hook --extension -e --trusted-extension --plugin-dir --skills --approval-mode --profile --alias"),
