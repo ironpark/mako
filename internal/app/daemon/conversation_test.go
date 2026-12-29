@@ -90,9 +90,18 @@ func beginConversation(agent, root, cwd string, args []string) (*os.File, error)
 	if agent == "codex" {
 		record = map[string]any{"type": "session_meta", "payload": map[string]any{"id": id, "cwd": cwd, "timestamp": time.Now(), "source": "cli"}}
 	}
-	_ = json.NewEncoder(f).Encode(record)
 	capture, _ := json.Marshal(args)
-	_ = os.WriteFile(filepath.Join(root, "args.json"), capture, 0600)
+	if tmp, err := os.CreateTemp(root, ".args-*.json"); err == nil {
+		tmpPath := tmp.Name()
+		_, wErr := tmp.Write(capture)
+		cErr := tmp.Close()
+		if wErr == nil && cErr == nil {
+			_ = os.Rename(tmpPath, filepath.Join(root, "args.json"))
+		} else {
+			_ = os.Remove(tmpPath)
+		}
+	}
+	_ = json.NewEncoder(f).Encode(record)
 	return f, nil
 }
 

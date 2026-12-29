@@ -284,6 +284,16 @@ func executeAndDecodeCohort(ctx context.Context, workDir, modPath, covdataBin st
 	}
 	defer func() { _ = os.RemoveAll(covDir) }()
 
+	// Give self-reexec child processes a separate scratch GOCOVERDIR so Go's
+	// coverage exit hook neither prints "warning: GOCOVERDIR not set" to stderr
+	// (breaking tests asserting empty stderr) nor mixes child profiles with the
+	// parent's -test.gocoverdir.
+	childCovDir := filepath.Join(workDir, fmt.Sprintf("child_%05d", job.cohortID))
+	if err := os.MkdirAll(childCovDir, 0o755); err != nil {
+		return cohortResult{err: err}
+	}
+	defer func() { _ = os.RemoveAll(childCovDir) }()
+
 	args := []string{
 		"-test.v",
 		"-test.count=1",
@@ -293,6 +303,7 @@ func executeAndDecodeCohort(ctx context.Context, workDir, modPath, covdataBin st
 	}
 	cmd := exec.CommandContext(ctx, job.pkg.bin, args...)
 	cmd.Dir = job.pkg.info.Dir
+	cmd.Env = setEnvVar(os.Environ(), "GOCOVERDIR", childCovDir)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = 10 * time.Second
@@ -384,6 +395,18 @@ func executeAndDecodeCohort(ctx context.Context, workDir, modPath, covdataBin st
 		runDur:  runDur,
 		decDur:  decDur,
 	}
+}
+
+func setEnvVar(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+value)
 }
 
 func resolveCovdataBin(ctx context.Context, dir string) (string, error) {
