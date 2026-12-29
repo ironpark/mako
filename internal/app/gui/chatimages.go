@@ -65,13 +65,14 @@ func chatImageKey(node, path string) string { return node + "\x00" + path }
 // shows it as a thumbnail. One that cannot be read shows its name, or
 // nothing when it is named only: text may name a file that is not there.
 func chatImage(m *model, node, path string, named bool) ggui.Widget {
-	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil)
+	return chatThumb(m, node, path, named, func(v mdview.Image) { m.showChatImage(node, path, v) }, nil, nil, ggui.Size{})
 }
 
 // chatThumb is chatImage opened by show, with what over puts on the picture
 // when it is not nil. marked, when not nil, is what is drawn on the image,
-// which a copy of it has too.
-func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage) ggui.Widget {
+// which a copy of it has too. size is the image's where it is known before
+// the image is read, which holds its place until then.
+func chatThumb(m *model, node, path string, named bool, show func(mdview.Image), over func(mdview.Image, ggui.Widget) ggui.Widget, marked *markedImage, size ggui.Size) ggui.Widget {
 	key := chatImageKey(node, path)
 	if isSVG(path) {
 		key += "\x00" + svgThemeKey(m.svgDrawOptions())
@@ -84,6 +85,9 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {
+		case v.Loading && size.W > 0 && size.H > 0:
+			held := thumbSize(size)
+			w = widget.Box(widget.Center(ui.Spinner())).Size(held.W, held.H)
 		case v.Loading:
 			w = widget.Box(ui.Spinner()).Size(64, 64)
 		case !v.Ready() && named:
@@ -92,8 +96,8 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
 		default:
 			// Size, not the pixels: an SVG's are drawn at twice it.
-			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
-			w = mdview.RenderMedia(v, name, v.Size.W*scale, v.Size.H*scale)
+			shown := thumbSize(v.Size)
+			w = mdview.RenderMedia(v, name, shown.W, shown.H)
 			if over != nil {
 				w = over(v, w)
 			}
@@ -106,6 +110,120 @@ func chatThumb(m *model, node, path string, named bool, show func(mdview.Image),
 			return m.imageMenu(node, path, open, marked)
 		})
 	})
+}
+
+// thumbSize is how large the thumbnail of an image of size shows.
+func thumbSize(size ggui.Size) ggui.Size {
+	scale := min(1, thumbW/max(size.W, 1), thumbH/max(size.H, 1))
+	return ggui.Sz(size.W*scale, size.H*scale)
+}
+
+// thumbSizesWait is how long the window waits for the sizes of the images
+// attached: far longer than a disk takes for them, and too short to be felt
+// where the disk is slow, as for a file that is still in the cloud.
+var thumbSizesWait = 20 * time.Millisecond
+
+// probeLocalImageSize reads local image dimensions; overridable in tests.
+var probeLocalImageSize = localImageSize
+
+// thumbSizeProbe deduplicates and remembers a local header probe while its
+// image is still loading, so slow or failed paths neither stall the UI again
+// nor discard sizes already known for sibling attachments.
+type thumbSizeProbe struct {
+	done chan struct{}
+	size ggui.Size
+	ok   bool
+}
+
+// thumbSizes are the sizes of the images at paths on node that are yet to
+// be read, for the draft to make room for all of them once: the chat over it
+// would move again as each came. Those of another node, or not known in
+// time, are left out.
+func (m *model) thumbSizes(node string, paths []string) map[string]ggui.Size {
+	if !m.onThisMachine(node) {
+		return nil
+	}
+	c := m.sessions.chatImages
+	if c.sizeProbes == nil {
+		c.sizeProbes = map[string]*thumbSizeProbe{}
+	}
+	type probeResult struct {
+		path  string
+		probe *thumbSizeProbe
+	}
+	var sizes map[string]ggui.Size
+	var started []probeResult
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if !isImage(p) || seen[p] {
+			continue
+		}
+		seen[p] = true
+		key := chatImageKey(node, p)
+		if img, ok := c.peek(key); ok {
+			v := signal.Peek(img)
+			if v.Ready() || !v.Loading {
+				continue
+			}
+		}
+		if pr, ok := c.sizeProbes[key]; ok {
+			select {
+			case <-pr.done:
+				if pr.ok {
+					if sizes == nil {
+						sizes = map[string]ggui.Size{}
+					}
+					sizes[p] = pr.size
+				}
+			default:
+				// Already probing in the background: do not spawn a duplicate
+				// goroutine or block the UI for another wait window.
+			}
+			continue
+		}
+		if len(c.sizeProbes) >= imageCacheCount {
+			for k, old := range c.sizeProbes {
+				select {
+				case <-old.done:
+					delete(c.sizeProbes, k)
+				default:
+				}
+			}
+		}
+		pr := &thumbSizeProbe{done: make(chan struct{})}
+		c.sizeProbes[key] = pr
+		started = append(started, probeResult{path: p, probe: pr})
+	}
+	if len(started) == 0 {
+		return sizes
+	}
+	ready := make(chan probeResult, len(started))
+	probeFn := probeLocalImageSize
+	for _, item := range started {
+		go func(it probeResult) {
+			if sz, err := probeFn(it.path); err == nil && sz.W > 0 && sz.H > 0 {
+				it.probe.size, it.probe.ok = sz, true
+			}
+			close(it.probe.done)
+			ready <- it
+		}(item)
+	}
+	timer := time.NewTimer(thumbSizesWait)
+	defer timer.Stop()
+	for remaining := len(started); remaining > 0; remaining-- {
+		select {
+		case it := <-ready:
+			if it.probe.ok {
+				if sizes == nil {
+					sizes = map[string]ggui.Size{}
+				}
+				sizes[it.path] = it.probe.size
+			}
+		case <-timer.C:
+			return sizes
+		}
+	}
+	return sizes
 }
 
 // chatImages shows the images at paths on node, wrapped in rows: those
@@ -132,6 +250,7 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 			return widget.EmptyBox()
 		}
 		node := signal.Untrack(a.node)
+		sizes := signal.Untrack(func() map[string]ggui.Size { return m.thumbSizes(node, paths) })
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
 			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { a.detach(m, p) }).
@@ -144,7 +263,7 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 							return w
 						}
 						return surface.Widget(&markedThumb{child: w, image: a.marks.of(p), tag: markTag(a.marks.of(p))})
-					}, a.marks.of(p))
+					}, a.marks.of(p), sizes[p])
 			} else {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),
@@ -193,11 +312,12 @@ const (
 // imageCache is the images read for Chat and pages, by node and path or by
 // address. UI goroutine only.
 type imageCache struct {
-	kept  *list.List // of the *cachedImage kept, used latest first
-	keys  map[string]*cachedImage
-	bytes int // of the images kept
-	max   int
-	now   func() time.Time
+	kept       *list.List // of the *cachedImage kept, used latest first
+	keys       map[string]*cachedImage
+	sizeProbes map[string]*thumbSizeProbe
+	bytes      int // of the images kept
+	max        int
+	now        func() time.Time
 }
 
 type cachedImage struct {
@@ -237,7 +357,13 @@ func (e *cachedImage) retryDue(now time.Time) bool {
 }
 
 func newImageCache() *imageCache {
-	return &imageCache{kept: list.New(), keys: map[string]*cachedImage{}, max: imageCacheBytes, now: time.Now}
+	return &imageCache{
+		kept:       list.New(),
+		keys:       map[string]*cachedImage{},
+		sizeProbes: map[string]*thumbSizeProbe{},
+		max:        imageCacheBytes,
+		now:        time.Now,
+	}
 }
 
 // cachedImage is the image kept under key, or one read through read,
@@ -269,6 +395,21 @@ func (m *model) followedImage(key, node, path string, read func(done func(decode
 		read(func(d decodedImage, err error) { c.done(key, img, d, err) })
 	})
 	return img
+}
+
+// peek is the image under key without disturbing LRU order or evicting others.
+func (c *imageCache) peek(key string) (*ggui.StateValue[mdview.Image], bool) {
+	e, ok := c.keys[key]
+	if !ok {
+		return nil, false
+	}
+	if e.el != nil {
+		return e.img, true
+	}
+	if img := e.weak.Value(); img != nil {
+		return img, true
+	}
+	return nil, false
 }
 
 // get is the image under key, kept again if it was let go of while
@@ -305,6 +446,7 @@ func (c *imageCache) add(key string) *ggui.StateValue[mdview.Image] {
 // done shows what a read of the image under key gave. A picture that shows
 // stays when its file, read again, gives none, as one still being written.
 func (c *imageCache) done(key string, img *ggui.StateValue[mdview.Image], d decodedImage, err error) {
+	delete(c.sizeProbes, key)
 	v := asMDImage(d, err)
 	if e, ok := c.keys[key]; ok && e.weak == weak.Make(img) {
 		if d.File != nil {

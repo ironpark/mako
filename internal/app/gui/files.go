@@ -555,6 +555,49 @@ func readLocalImage(path string) ([]byte, error) {
 	return data, nil
 }
 
+// maxImageHeader bounds how much of a local image file localImageSize reads
+// while looking for its dimensions, so metadata-heavy files cannot keep a
+// header probe scanning indefinitely.
+const maxImageHeader = 1 << 20
+
+// localImageSize is the size of the image file at path on this machine, read
+// from its start alone. Files larger than maxLocalImage, non-regular files,
+// or headers exceeding svgdraw.ImagePixels are rejected so placeholders match
+// what fetchImage will actually decode.
+func localImageSize(path string) (ggui.Size, error) {
+	// Before it is opened, which waits on a pipe for a writer.
+	if info, err := os.Stat(path); err != nil {
+		return ggui.Size{}, err
+	} else if !info.Mode().IsRegular() {
+		return ggui.Size{}, errors.New("not a regular file")
+	} else if info.Size() > maxLocalImage {
+		return ggui.Size{}, errors.New("image file too large")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ggui.Size{}, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return ggui.Size{}, err
+	} else if !info.Mode().IsRegular() {
+		return ggui.Size{}, errors.New("not a regular file")
+	} else if info.Size() > maxLocalImage {
+		return ggui.Size{}, errors.New("image file too large")
+	}
+	cfg, _, err := image.DecodeConfig(io.LimitReader(f, maxImageHeader))
+	if err != nil {
+		return ggui.Size{}, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return ggui.Size{}, errors.New("invalid image dimensions")
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > svgdraw.ImagePixels {
+		return ggui.Size{}, errors.New("image dimensions exceed limit")
+	}
+	return ggui.Sz(float64(cfg.Width), float64(cfg.Height)), nil
+}
+
 // fetchImage reads an image file from its node and decodes it, off the
 // window's goroutine, shrunk to fit box (none for an empty one). One too
 // large to send is read from the disk when it is on this machine, as a
