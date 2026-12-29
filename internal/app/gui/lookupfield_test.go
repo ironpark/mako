@@ -8,8 +8,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
-
-	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // lookUpBox shows a message box holding draft, on any platform.
@@ -19,7 +17,7 @@ func lookUpBox(t testing.TB, draft string) (w *lookUpWindow, input *widget.TextI
 		field := ui.TextField(text).Lines(2).Name("Message")
 		input = field.Input()
 		box := widget.Box(inlineField(field)).MaxHeight(composerMaxHeight)
-		return widget.Column(surface.Widget(newLookUpField(w.m, input, box))).Stretch()
+		return widget.Column(w.m.lookUps.ActiveField(input, box)).Stretch()
 	})
 	return w, input
 }

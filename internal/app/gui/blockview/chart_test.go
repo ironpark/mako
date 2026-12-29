@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/ui/chart"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
@@ -240,14 +241,19 @@ func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
 		{"dark", skin.Theme(skin.Dark)},
 		{"light", skin.Theme(skin.Light)},
 	} {
-		hm := &pluginHeatmapCanvas{series: node.GetSeries(), labels: node.GetLabels()}
+		rows := make([]chart.HeatmapRow, len(node.GetSeries()))
+		for i, s := range node.GetSeries() {
+			rows[i] = chart.HeatmapRow{Label: s.GetName(), Values: s.GetValues(), Color: seriesToneColor(i, s.GetTone())}
+		}
+		hm := chart.Heatmap(rows, node.GetLabels())
 		env := tc.th.Apply(ggui.Env{})
 		hm.Layout(ggui.Constraints{MaxW: 360, MaxH: 180}, env)
-		if len(hm.rowTones) != 2 {
-			t.Fatalf("%s: expected 2 resolved heatmap row tones, got %d", tc.name, len(hm.rowTones))
+		tones := hm.RowColors()
+		if len(tones) != 2 {
+			t.Fatalf("%s: expected 2 resolved heatmap row tones, got %d", tc.name, len(tones))
 		}
-		r0 := color.NRGBAModel.Convert(hm.rowTones[0]).(color.NRGBA)
-		r1 := color.NRGBAModel.Convert(hm.rowTones[1]).(color.NRGBA)
+		r0 := color.NRGBAModel.Convert(tones[0]).(color.NRGBA)
+		r1 := color.NRGBAModel.Convert(tones[1]).(color.NRGBA)
 		w0 := color.NRGBAModel.Convert(ggui.ResolveColor(uitheme.ChartColor(0), env)).(color.NRGBA)
 		w1 := color.NRGBAModel.Convert(ggui.ResolveColor(uitheme.ChartColor(1), env)).(color.NRGBA)
 		if r0 != w0 || r1 != w1 {
@@ -256,8 +262,8 @@ func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
 		if r0 == r1 {
 			t.Fatalf("%s: expected untoned heatmap rows 0 and 1 to use distinct theme chart colors, both resolved %+v", tc.name, r0)
 		}
-		c0 := color.NRGBAModel.Convert(blendHeatmapColor(hm.colSurface2, hm.rowTones[0], 1)).(color.NRGBA)
-		c1 := color.NRGBAModel.Convert(blendHeatmapColor(hm.colSurface2, hm.rowTones[1], 1)).(color.NRGBA)
+		c0 := color.NRGBAModel.Convert(uitheme.Mix(tc.th.Muted, tones[0], 1)).(color.NRGBA)
+		c1 := color.NRGBAModel.Convert(uitheme.Mix(tc.th.Muted, tones[1], 1)).(color.NRGBA)
 		if c0 == c1 {
 			t.Fatalf("%s: expected blended heatmap cell fills for rows 0 and 1 to differ, both %+v", tc.name, c0)
 		}

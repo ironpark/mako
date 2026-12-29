@@ -1918,35 +1918,7 @@ func termChord(letter string) string {
 
 type shortcutRecorderID string
 
-// shortcutRecorder is a clickable key badge that enters key-capture mode when
-// activated, claiming all chords until a valid shortcut, Escape, or Backspace
-// is pressed.
-type shortcutRecorder struct {
-	ggui.Interactive
-
-	hoverFill, ring color.Color
-
-	m        *model
-	st       *shortcutState
-	spec     shortcutSpec
-	chord    string
-	conflict bool
-	consumed bool
-	box      *widget.BoxWidget
-}
-
-func newShortcutRecorder(m *model, st *shortcutState, spec shortcutSpec, chord string, recording, conflict bool) *shortcutRecorder {
-	r := &shortcutRecorder{
-		m:        m,
-		st:       st,
-		spec:     spec,
-		chord:    chord,
-		conflict: conflict,
-	}
-	r.Role = ggui.RoleButton
-	r.SetKey(shortcutRecorderID(spec.ID))
-	r.SetName(Tf("Shortcut for %s", T(spec.Action)))
-
+func newShortcutRecorder(m *model, st *shortcutState, spec shortcutSpec, chord string, recording, conflict bool) *ui.ShortcutInputWidget {
 	var inner ggui.Widget
 	var fill, border color.Color
 	if recording {
@@ -1961,49 +1933,33 @@ func newShortcutRecorder(m *model, st *shortcutState, spec shortcutSpec, chord s
 			border = skin.DotWaiting
 		}
 	}
-	r.box = widget.Box(centeredIn(52, inner)).Pad(6, 10).Radius(7).Fill(fill).Border(1, border)
-	return r
-}
-
-func (r *shortcutRecorder) isRecording() bool {
-	return signal.Peek(r.st.recording) == r.spec.ID
-}
-
-func (r *shortcutRecorder) Adopt(prev any) {
-	r.Interactive.Adopt(prev)
-	if q, ok := prev.(*shortcutRecorder); ok {
-		r.consumed = q.consumed
-	}
-}
-
-func (r *shortcutRecorder) Describe() ggui.SemanticsNode {
-	val := chordLabel(r.chord)
-	if r.isRecording() {
-		val = T("Press keys…")
-	}
-	return ggui.SemanticsNode{
-		Role:     ggui.RoleButton,
-		Name:     r.SemanticName(),
-		Value:    val,
-		Selected: r.isRecording(),
-		Actions:  ggui.ActionPress | ggui.ActionFocus,
-	}
-}
-
-func (r *shortcutRecorder) Act(a ggui.SemanticsAction) bool {
-	if a.Kind == ggui.ActionPress {
-		r.toggleRecording()
-		return true
-	}
-	return false
-}
-
-func (r *shortcutRecorder) toggleRecording() {
-	if r.isRecording() {
-		r.st.cancelRecording(r.spec.ID)
-	} else {
-		r.st.startRecording(r.spec.ID)
-	}
+	box := widget.Box(centeredIn(52, inner)).Pad(6, 10).Radius(7).Fill(fill).Border(1, border)
+	return ui.ShortcutInput(box).
+		Key(shortcutRecorderID(spec.ID)).
+		Name(Tf("Shortcut for %s", T(spec.Action))).
+		Value(chordLabel(chord)).
+		Placeholder(T("Press keys…")).
+		HoverFill(skin.Surface2).
+		RingColor(skin.AccentBright).
+		RecordingFunc(func() bool { return signal.Peek(st.recording) == spec.ID }).
+		OnToggle(func() {
+			if signal.Peek(st.recording) == spec.ID {
+				st.cancelRecording(spec.ID)
+			} else {
+				st.startRecording(spec.ID)
+			}
+		}).
+		OnCancel(func() { st.cancelRecording(spec.ID) }).
+		OnReset(func() { m.resetShortcut(spec.ID) }).
+		OnKey(func(ev ggui.KeyEvent) {
+			got, ok := chordFromKeyEvent(ev)
+			if !ok {
+				signal.Set(st.recordingHint, T("Use a modifier key (Cmd, Ctrl, Alt) or a function key."))
+				return
+			}
+			m.setShortcut(spec.ID, got)
+			st.cancelRecording(spec.ID)
+		})
 }
 
 // centeredIn is as wide as child, or least with child in its middle.
@@ -2015,92 +1971,4 @@ func centeredIn(least float64, child ggui.Widget) ggui.Widget {
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(child, ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-size.W)/2, (r.Size.H-size.H)/2)), size))
 	})
-}
-
-func (r *shortcutRecorder) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.hoverFill = skin.Surface2.Resolve(env)
-	r.ring = skin.AccentBright.Resolve(env)
-	return r.box.Layout(c, env)
-}
-
-func (r *shortcutRecorder) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	if !r.isRecording() {
-		if r.Hovered {
-			r.box.Fill(r.hoverFill)
-		} else {
-			r.box.Fill(color.Transparent)
-		}
-	}
-	r.Hit(dst, rect, r, ggui.CursorShapePointer)
-	if r.isRecording() && !r.Focused {
-		dst.RequestFocus(r)
-	}
-	dst.Paint(r.box, rect)
-	if r.FocusVisible && !r.isRecording() {
-		r.FocusRing(dst, rect, 6, r.ring)
-	}
-}
-
-func (r *shortcutRecorder) HandlePointer(ev ggui.PointerEvent) bool {
-	return r.Pointer(ev, r.toggleRecording)
-}
-
-// ClaimsChord implements ggui.ChordClaimer: while recording, every key press
-// (including Tab and existing global shortcuts) is delivered here instead of
-// running shortcuts or moving focus.
-func (r *shortcutRecorder) ClaimsChord(ev ggui.KeyEvent) bool {
-	return ev.Kind == ggui.KeyPress && r.isRecording()
-}
-
-// ConsumesKey implements ggui.KeyConsumer: while recording (or on the Escape
-// press that just cancelled recording), keep the key from bubbling up to
-// Settings' Escape handler.
-func (r *shortcutRecorder) ConsumesKey(ev ggui.KeyEvent) bool {
-	if ev.Kind != ggui.KeyPress {
-		return false
-	}
-	return r.consumed || r.isRecording() || ggui.Activates(ev)
-}
-
-func (r *shortcutRecorder) HandleKey(ev ggui.KeyEvent) {
-	switch ev.Kind {
-	case ggui.KeyFocus:
-		r.Focused = true
-		return
-	case ggui.KeyBlur:
-		r.Focused = false
-		r.FocusVisible = false
-		r.consumed = false
-		r.st.cancelRecording(r.spec.ID)
-		return
-	case ggui.KeyPress:
-		r.consumed = false
-		if !r.isRecording() {
-			if ggui.Activates(ev) {
-				r.consumed = true
-				r.st.startRecording(r.spec.ID)
-			}
-			return
-		}
-		r.consumed = true
-		if isModifierKey(ev.Key) {
-			return
-		}
-		if ev.Key == ggui.KeyEscape && ev.Mods == (ggui.Mods{}) {
-			r.st.cancelRecording(r.spec.ID)
-			return
-		}
-		if (ev.Key == ggui.KeyBackspace || ev.Key == ggui.KeyDelete) && ev.Mods == (ggui.Mods{}) {
-			r.m.resetShortcut(r.spec.ID)
-			r.st.cancelRecording(r.spec.ID)
-			return
-		}
-		chord, ok := chordFromKeyEvent(ev)
-		if !ok {
-			signal.Set(r.st.recordingHint, T("Use a modifier key (Cmd, Ctrl, Alt) or a function key."))
-			return
-		}
-		r.m.setShortcut(r.spec.ID, chord)
-		r.st.cancelRecording(r.spec.ID)
-	}
 }

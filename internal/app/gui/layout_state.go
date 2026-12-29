@@ -402,7 +402,7 @@ func (l *layoutState) tabEaseOf(layoutKey string, pane int) *tabEase {
 	ref := paneRef{Key: layoutKey, GroupID: pane}
 	e := l.tabEases[ref]
 	if e == nil {
-		e = &tabEase{tabs: map[string]*easedTab{}}
+		e = newTabEase()
 		l.tabEases[ref] = e
 	}
 	return e

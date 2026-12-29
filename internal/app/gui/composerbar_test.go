@@ -749,7 +749,7 @@ func TestComposerBarVisualRendering(t *testing.T) {
 	// Verify active Fast Mode pill wash resolves a visible non-transparent tint in both Dark and Light palettes.
 	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
 		env := skin.Theme(pal).Apply(ggui.Env{})
-		w := &uikit.WashedSurface{Child: widget.EmptyBox().Width(26).Height(26), Color: skin.AccentBright, Radius: 8}
+		w := uikit.Washed(widget.EmptyBox().Width(26).Height(26), skin.AccentBright, 8)
 		_ = w.Layout(ggui.Loose(ggui.Sz(100, 100)), env)
 		_, _, _, a := w.Tint().RGBA()
 		if a == 0 {

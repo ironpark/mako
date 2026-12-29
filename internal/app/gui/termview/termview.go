@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/gostty/input"
 
-	"github.com/ironpark/mako/internal/app/gui/boxdraw"
+	"github.com/ironpark/ggui/boxdraw"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 

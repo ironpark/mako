@@ -7,55 +7,21 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
-// WashedSurface fills behind Child with a soft wash of Color in the active
-// theme, rounded to Radius (or a pill when Radius <= 0).
-type WashedSurface struct {
-	Child  ggui.Widget
-	Color  color.Color
-	Radius float64
-	tint   color.Color
-}
-
-// Tint returns the last resolved wash color from Layout.
-func (w *WashedSurface) Tint() color.Color { return w.tint }
-
-func (w *WashedSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w.tint = color.Transparent
-	if col := ggui.ResolveColor(w.Color, env); col != nil {
-		w.tint = uitheme.Fade(col, float64(0x2B)/255)
-	}
-	return ggui.MeasureWidget(w.Child, c, env)
-}
-
-func (w *WashedSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	rad := w.Radius
-	if rad <= 0 {
-		rad = r.Size.H / 2
-	}
-	dst.FillRoundRect(r, rad, w.tint)
-	dst.Paint(w.Child, r)
-}
-
 // Washed wraps child in a theme-aware soft colour wash surface.
-func Washed(child ggui.Widget, c color.Color, radius float64) ggui.Widget {
-	return surface.Widget(&WashedSurface{Child: child, Color: c, Radius: radius})
+func Washed(child ggui.Widget, c color.Color, radius float64) *ui.WashedWidget {
+	return ui.Washed(child, c, radius)
 }
 
 // Pill renders label in colour c over a soft wash pill of c.
 func Pill(label string, c color.Color) ggui.Widget {
-	return Washed(
-		widget.Box(widget.Text(label).Size(10.5).Weight(ggui.WeightMedium).Color(c).NoWrap()).Pad(2, 7),
-		c, 0,
-	)
+	return ui.Pill(label, c)
 }
 
 // Chip renders a monospace machine identifier (commit hash, branch, item ID).

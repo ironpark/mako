@@ -77,12 +77,11 @@ func TestTabEasePlansWhereTabsLeaveFrom(t *testing.T) {
 		return out
 	}
 	projects := map[string]tabProject{"a": {Key: "p"}, "b": {Key: "p"}, "c": {Key: "q"}, "d": {Key: "q"}, "e": {Key: "r"}}
-	e := &tabEase{tabs: map[string]*easedTab{}}
+	e := newTabEase()
 	built := func(slots []tabSlot) {
 		for _, s := range slots {
 			if !s.Hidden {
 				e.cell(s.ID, ggui.Empty(), ggui.Empty())
-				e.tabs[s.ID].share.MoveTo(1, ggui.FrameTime(), time.Second) // under way
 			}
 		}
 	}
@@ -336,7 +335,7 @@ func TestTabEaseRekeyedInPlaceByRekeyContexts(t *testing.T) {
 	if got := m.layout.tabEases[paneRef{Key: newKey, GroupID: 1}]; got != e {
 		t.Fatalf("rekeyed tabEase = %p, want %p", got, e)
 	}
-	if !m.tabEaseOf(1).built {
+	if !m.tabEaseOf(1).isBuilt() {
 		t.Fatal("rekeyed tabEase lost its built state")
 	}
 }

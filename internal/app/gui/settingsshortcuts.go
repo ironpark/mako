@@ -263,7 +263,7 @@ func shortcutRow(m *model, st *shortcutState, spec shortcutSpec, chord string, r
 			ui.Button(T("Reset"), func(ggui.UI) { m.resetShortcut(id) }).Ghost().Pad(4, 8).Radius(6).Name(Tf("Reset %s", T(spec.Action))),
 		)
 	}
-	controls = append(controls, surface.Widget(newShortcutRecorder(m, st, spec, chord, recording, len(conflictIDs) > 0)))
+	controls = append(controls, newShortcutRecorder(m, st, spec, chord, recording, len(conflictIDs) > 0))
 	return surface.Widget(&settingsRow{title: T(spec.Action), child: widget.Box(widget.Row(
 		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),
 		widget.Row(controls...).Gap(8).Align(widget.AlignCenter),

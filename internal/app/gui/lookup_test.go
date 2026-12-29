@@ -6,13 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/lookup"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
-	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -36,6 +35,7 @@ func newLookUpWindow(t testing.TB, build func(w *lookUpWindow) ggui.Widget) *loo
 	t.Setenv("MAKO_HOME", t.TempDir())
 	w := &lookUpWindow{m: newModel(config.Default(), "")}
 	w.m.post = func(fn func()) { fn() }
+	w.m.lookUps.SetPost(w.m.post)
 	w.WindowProbe = ggui.NewWindowProbe(func() ggui.Widget { return build(w) }, lookUpSize)
 	t.Cleanup(w.Close)
 	w.frames(3)
@@ -45,7 +45,7 @@ func newLookUpWindow(t testing.TB, build func(w *lookUpWindow) ggui.Widget) *loo
 // words lets area be looked up in, on any platform.
 func (w *lookUpWindow) words(area *widget.SelectionAreaWidget) ggui.Widget {
 	w.area = area
-	return surface.Widget(newLookUpArea(w.m, area))
+	return w.m.lookUps.ActiveArea(area)
 }
 
 // lookUpChat shows a conversation of texts, the user's first.
@@ -68,7 +68,7 @@ func (w *lookUpWindow) frames(n int) {
 }
 
 func (w *lookUpWindow) press(at ggui.Point) {
-	w.m.lookUps.downs.Add(1)
+	w.m.lookUps.Down()
 	w.Press(at)
 }
 
@@ -79,10 +79,10 @@ func (w *lookUpWindow) click(at ggui.Point) {
 
 // force has the press at at go on to be a force click.
 func (w *lookUpWindow) force(at ggui.Point) {
-	w.m.lookUps.force(forceClick{
-		down: w.m.lookUps.downs.Load(),
-		at:   ggui.Pt(at.X/lookUpSize.W, at.Y/lookUpSize.H),
-		show: func(word string, box ggui.Rect, size ggui.Size) {
+	w.m.lookUps.Force(lookup.ForceClick{
+		Down: w.m.lookUps.CurrentDown(),
+		At:   ggui.Pt(at.X/lookUpSize.W, at.Y/lookUpSize.H),
+		Show: func(word string, box ggui.Rect, size ggui.Size) {
 			if size != lookUpSize {
 				panic("the window's size is wrong")
 			}
@@ -197,7 +197,7 @@ func TestAPressBesideWordsLooksNothingUp(t *testing.T) {
 func TestAForceClickMeetsItsPressInEitherOrder(t *testing.T) {
 	w := lookUpChat(t, "Hello", "One lighthouse.")
 	at := w.at(t, "lighthouse", 0).Center()
-	w.m.lookUps.downs.Add(1)
+	w.m.lookUps.Down()
 	w.force(at)
 	w.frames(1)
 	w.Press(at)
@@ -300,46 +300,6 @@ func TestARebuiltTextIsLookedUp(t *testing.T) {
 	}
 }
 
-func FuzzWordAround(f *testing.F) {
-	f.Add("I don't know", 2, 5)
-	f.Add("’tis the sailors’ rock’n’roll", 25, 26)
-	f.Add("naïve café", 0, 6)
-	f.Add("42", 0, 2)
-	f.Fuzz(func(t *testing.T, text string, lo, hi int) {
-		if !utf8.ValidString(text) || lo < 0 || hi > len(text) || lo >= hi || !utf8.ValidString(text[:lo]) || !utf8.ValidString(text[lo:hi]) {
-			t.Skip()
-		}
-		from, to := wordAround(text, lo, hi)
-		got := text[from:to]
-		if got != "" && !strings.Contains(got, text[lo:hi]) {
-			t.Errorf("wordAround(%q, %d, %d) = %q, without what was clicked", text, lo, hi, got)
-		}
-		if !utf8.ValidString(got) {
-			t.Errorf("wordAround(%q, %d, %d) = %q, which splits a letter", text, lo, hi, got)
-		}
-	})
-}
-
-func TestWordAroundApostrophes(t *testing.T) {
-	for _, tt := range []struct{ text, click, want string }{
-		{"I don't know", "don", "don't"},
-		{"I don't know", "t", "don't"},
-		{"rock’n’roll", "n", "rock’n’roll"},
-		{"the 'quoted' word", "quoted", "quoted"},
-		{"the sailors' ship", "sailors", "sailors"},
-		{"version 42", "42", ""},
-	} {
-		lo := strings.Index(tt.text, tt.click)
-		if tt.click == "t" {
-			lo = strings.Index(tt.text, "'t") + 1
-		}
-		from, to := wordAround(tt.text, lo, lo+len(tt.click))
-		if got := tt.text[from:to]; got != tt.want {
-			t.Errorf("clicking %q in %q looks up %q, want %q", tt.click, tt.text, got, tt.want)
-		}
-	}
-}
-
 // Letting go of a link whose word was looked up does not open it, on any
 // line the link runs over. The very next click on it does.
 func TestLookingUpALinksWordDoesNotOpenIt(t *testing.T) {
@@ -363,21 +323,7 @@ func TestLookingUpALinksWordDoesNotOpenIt(t *testing.T) {
 	}
 	// After releasing a looked-up press, the stale taken state is cleared so
 	// pressing outside or starting a new press never leaves the area inert.
-	if w.m.lookUps.taken != 0 || w.m.lookUps.press.down != 0 {
-		t.Errorf("stale lookup state after release: press=%+v taken=%d", w.m.lookUps.press, w.m.lookUps.taken)
-	}
-}
-
-func BenchmarkLookUp(b *testing.B) {
-	line := strings.Repeat("the ship and the sea and the shore ", 3) + "\n"
-	text := widget.RichText(widget.Span(strings.Repeat(line, 1000) + "lighthouse")).NoWrap().Selectable()
-	w := newLookUpWindow(b, func(w *lookUpWindow) ggui.Widget { return w.words(widget.SelectionArea(text)) })
-	a := newLookUpArea(w.m, w.area)
-	a.keys = []ggui.KeyHandler{text}
-	at := w.at(b, "the", 8990).Center()
-	for b.Loop() {
-		if word, _, _ := a.pressedWord(text, at); word != "the" {
-			b.Fatalf("looked up %q", word)
-		}
+	if !w.m.lookUps.Idle() {
+		t.Errorf("stale lookup state after release")
 	}
 }
