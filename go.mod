@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261229030301-83588ff44170
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
@@ -14,15 +14,15 @@ require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/gosuda/elegant-mermaid v0.1.0
+	github.com/gosuda/elegant-mermaid v0.2.0
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.10.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.18.0
+	github.com/ironpark/ggfx v0.20.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.38.1
+	github.com/ironpark/ggui v0.40.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/homun v0.16.1

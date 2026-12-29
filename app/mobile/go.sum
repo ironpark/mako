@@ -10,8 +10,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc h1:Yr/bdOAm22ECjRoRZQxBleEcMFrj0QtzATRLRhEMwCM=
-github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261226002357-af39403e89fc/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261229030301-83588ff44170 h1:uK9ukz9r5lgm0g/rHFP0l2zq2cnWhGJQh4pFm2AemCI=
+github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261229030301-83588ff44170/go.mod h1:RqlRO6l/qOLmi4K4U1ou3eqJHLAXC/BeRqxmv4fZKPM=
 github.com/cenkalti/backoff v2.2.1+incompatible h1:tNowT99t7UNflLxfYYSlKYsBpXdEet03Pg2g16Swow4=
 github.com/cenkalti/backoff v2.2.1+incompatible/go.mod h1:90ReRw6GdpyfrHakVjL/QHaoyV4aDUVVkXQJJJ3NXXM=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
