@@ -86,7 +86,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		v := signal.Get(sub.result)
 		switch {
 		case v.Err != "":
-			return widget.Text(v.Err).Size(13).Color(skin.Muted).Selectable()
+			return widget.Text(Tf("%s Trying again…", v.Err)).Size(13).Color(skin.Muted).Selectable()
 		case !v.Loaded:
 			return muted(widget.Text(T("Loading conversation…")))
 		case len(v.Chat.GetMessages()) == 0:

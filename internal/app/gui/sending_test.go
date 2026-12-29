@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -277,4 +278,44 @@ func FuzzSentMessagesSettle(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestIsDeliveryUncertainAndMayHaveSentForNodeUnreachable(t *testing.T) {
+	replyErr := protocol.NodeUnreachable("Studio", protocol.ReachReply, context.DeadlineExceeded)
+	if !isDeliveryUncertain(replyErr) {
+		t.Fatalf("isDeliveryUncertain(ReachReply) = false, want true")
+	}
+	if !mayHaveSent(replyErr) {
+		t.Fatalf("mayHaveSent(ReachReply) = false, want true")
+	}
+	for _, stage := range []string{protocol.ReachLink, protocol.ReachTrust, protocol.ReachStream} {
+		err := protocol.NodeUnreachable("Studio", stage, context.DeadlineExceeded)
+		if isDeliveryUncertain(err) {
+			t.Fatalf("isDeliveryUncertain(%s) = true, want false", stage)
+		}
+		if mayHaveSent(err) {
+			t.Fatalf("mayHaveSent(%s) = true, want false", stage)
+		}
+	}
+}
+
+func TestSentWindowRejectsEmptyToNamedConversationChange(t *testing.T) {
+	prev := &sentWindow{Conversation: "", Start: 0, Marks: []string{"m1@1"}, Texts: []string{"hello"}}
+	now := &sentWindow{Conversation: "conv-1", Start: 20, Marks: []string{"m2@2"}, Texts: []string{"other"}}
+	if gained, told := prev.since(now); told || len(gained) != 0 {
+		t.Fatalf("since(\"\" -> \"conv-1\") = (%q, %v), want (nil, false)", gained, told)
+	}
+}
+
+func TestClearChatTranscriptResetsRetryAndSentWindow(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	state := m.chatState("s")
+	state.sentSeen = &sentWindow{Conversation: "c", Start: 10}
+	state.failed = 3
+	state.retryAt = chatNow().Add(chatPollInterval)
+	clearChatTranscript(state)
+	if state.sentSeen != nil || state.failed != 0 || !state.retryAt.IsZero() {
+		t.Fatalf("clearChatTranscript left stale state: sentSeen=%v failed=%d retryAt=%v", state.sentSeen, state.failed, state.retryAt)
+	}
 }

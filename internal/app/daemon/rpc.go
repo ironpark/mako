@@ -308,7 +308,7 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 	ctx, cancel := meshreach.Bound(ctx, forwardWithin)
 	defer cancel()
 	var zero R
-	stream, err := d.streamFor(ctx, req)
+	stream, to, err := d.streamForHop(ctx, req)
 	if err != nil {
 		return zero, err
 	}
@@ -325,8 +325,7 @@ func forward[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type,
 		}
 		// The one that did not answer is the one asked: a node past it
 		// that did not is said so by it, within its own margin.
-		to, known := d.asked(req.GetNodeId())
-		if !known { // forgotten since the stream to it was opened
+		if to == nil {
 			return zero, err
 		}
 		return zero, d.unreached(to, protocol.ReachReply, err)
@@ -427,6 +426,19 @@ func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
 
 // streamFor opens a stream to a peer for the node req is addressed to.
 func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, error) {
+	stream, _, err := d.streamForHop(ctx, req)
+	return stream, err
+}
+
+func (d *Daemon) streamForHop(ctx context.Context, req routed) (*transport.Stream, *protocol.Node, error) {
+	node, err := d.nodeFor(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return d.peerStreamHop(ctx, node)
+}
+
+func (d *Daemon) nodeFor(ctx context.Context, req routed) (*protocol.Node, error) {
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return nil, err
 	}
@@ -515,5 +527,5 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 			Message: "atomic file replace requires an updated daemon on the target node",
 		}
 	}
-	return d.peerStream(ctx, node)
+	return node, nil
 }

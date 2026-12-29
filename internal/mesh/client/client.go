@@ -539,7 +539,7 @@ func (c *Client) Attach(ctx context.Context, req *protocol.Attach) error {
 			fmt.Fprintf(os.Stderr, "\r\n[mako] session %s exited (%d)\r\n", req.GetSessionId(), ev.ExitCode)
 			return nil
 		case protocol.EventError:
-			return fmt.Errorf("remote: %s", ev.Err)
+			return errors.New(protocol.RemoteMessage(ev.Err))
 		}
 	}
 }

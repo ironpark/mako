@@ -476,36 +476,47 @@ func (d *Daemon) node(nodeID string) (*protocol.Node, error) {
 }
 
 func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transport.Stream, error) {
+	stream, _, err := d.peerStreamHop(ctx, node)
+	return stream, err
+}
+
+func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*transport.Stream, *protocol.Node, error) {
 	hops := hopsOf(ctx)
 	if hops >= maxHops {
-		return nil, fmt.Errorf("%s is more than %d nodes away", node.GetName(), maxHops)
+		return nil, nil, fmt.Errorf("%s is more than %d nodes away", node.GetName(), maxHops)
 	}
 	to, err := d.hopTo(node)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if to.GetPeerId() == "" || d.p2p == nil {
-		return nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
+		return nil, nil, fmt.Errorf("%s cannot be reached: it is not linked over IVNP", node.GetName())
 	}
 	s, err := d.p2p.OpenNode(ctx, to.GetId(), to.GetPeerId(), to.GetMultiaddrs())
 	if errors.Is(err, p2p.ErrNotTrusted) {
 		if to != node {
-			return nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
+			return nil, nil, fmt.Errorf("%s, which this node reaches %s through, has not let it in", to.GetName(), node.GetName())
 		}
-		return nil, fmt.Errorf("%s has not let this node in; ask it to", node.GetName())
+		return nil, nil, fmt.Errorf("%s has not let this node in; ask it to", node.GetName())
 	} else if errors.Is(err, p2p.ErrNotNode) {
-		return nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
+		return nil, nil, fmt.Errorf("%s cannot be reached: the peer there is not the node known by that ID", to.GetName())
 	} else if err != nil {
-		return nil, meshreach.Unreached(d.log, to, protocol.ReachStream, err)
+		return nil, nil, meshreach.Unreached(d.log, to, protocol.ReachStream, err)
 	}
 	stream := transport.NewPeerStream(s)
 	hello := d.hello()
 	hello.Hops = hops
-	if err := stream.Hail(hello); err != nil {
+	stopHail := context.AfterFunc(ctx, func() { _ = s.Reset() })
+	hailErr := stream.Hail(hello)
+	if !stopHail() {
 		_ = s.Reset()
-		return nil, meshreach.Unreached(d.log, to, protocol.ReachStream, err)
+		return nil, nil, meshreach.Unreached(d.log, to, protocol.ReachStream, ctx.Err())
 	}
-	return stream, nil
+	if hailErr != nil {
+		_ = s.Reset()
+		return nil, nil, meshreach.Unreached(d.log, to, protocol.ReachStream, hailErr)
+	}
+	return stream, to, nil
 }
 
 // hopTo is the node a request for node is sent to: node itself, or the
@@ -534,17 +545,11 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 	if err != nil {
 		return err
 	}
-	peer, err := d.peerStream(ctx, node)
+	peer, to, err := d.peerStreamHop(ctx, node)
 	if err != nil {
 		return err
 	}
 	defer peer.Close()
-	// The one that does not answer is the one asked: a node past it that
-	// does not is said so by it, within its own margin.
-	to, err := d.hopTo(node)
-	if err != nil {
-		return err
-	}
 
 	outEnv, err := protocol.Encode(env.Type(), "", req)
 	if err != nil {

@@ -497,6 +497,9 @@ func clearChatTranscript(state *chatState) {
 	if len(signal.Peek(state.live)) > 0 {
 		signal.Set(state.live, nil)
 	}
+	state.sentSeen = nil
+	state.failed = 0
+	state.retryAt = time.Time{}
 	state.inactiveSince = time.Time{}
 }
 

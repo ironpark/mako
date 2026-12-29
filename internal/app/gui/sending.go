@@ -63,7 +63,7 @@ func windowOf(r chatResult) *sentWindow {
 // to meet, the one that leaves the fewest gained is taken: a message shows
 // as sent a little longer, rather than going before the log has it.
 func (w *sentWindow) since(now *sentWindow) ([]string, bool) {
-	if w.Conversation != "" && now.Conversation != w.Conversation {
+	if w.Conversation != now.Conversation {
 		return nil, false
 	}
 	switch {
@@ -284,9 +284,10 @@ func (m *model) deliver(id string, conn *termConn, d delivery) error {
 		switch {
 		case err == nil:
 			d.sent(hosted != nil)
-		case protocol.HasCode(err, protocol.CodeDeliveryUncertain):
-			// Uncertain delivery after provider write: never fall back to PTY
-			// or restore the prompt as unsent (risks duplicate submission).
+		case isDeliveryUncertain(err):
+			// Uncertain delivery after provider write or lost remote reply:
+			// never fall back to PTY or restore the prompt as unsent (risks
+			// duplicate submission).
 			d.uncertain(err)
 		case plain && !rpc && !lost && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
