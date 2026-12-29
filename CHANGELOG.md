@@ -2,6 +2,30 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.36.0] — 2026-12-30
+
+### Agent instructions
+
+- Added managed agent instruction templates (`~/.mako/instructions/*.md`) in **Settings ▸ Agents ▸ Instructions** with pure template control flow, `{@use}` partials, P2P sync, assembled preview, and native prompt delivery for Claude Code, Codex, Antigravity, Pi, and OMP (`#364`).
+- Deliver instructions to resumed conversations (`#366`), keep built-in instruction text current when switched off (`#367`), and preserve a project's own Codex `developer_instructions` (`#368`).
+
+### Sidebar, teams, and sessions
+
+- Call meta prompts directly from a new session's first prompt (`#341`), archive chats and projects from the foot of the sidebar (`#345`, `#352`), and highlight finished and merged agent rows (`#344`, `#346`).
+- Show, reorder, and join agent teams in the sidebar by dragging, and move sessions while they are working (`#343`, `#347`–`#351`, `#355`, `#358`).
+- Added permission-mode selection for Claude cloud sessions (`#353`) and refined loose-chat handling and notifications (`#354`, `#362`).
+
+### Chat, media, and syntax
+
+- Report which remote node and stage failed when a request cannot reach a peer, automatically retry failed chat reads with backoff, and settle "Sent" messages accurately across sliding transcript windows (`#370`).
+- Adopted streaming GIF, APNG, and WebP playback from `ggui` v0.44.0 (removing `imganim`), smoothed chat movement when attaching images (`#363`), and moved 18 core syntax highlighters to `ggstaxx/ggcode`.
+- Treat Antigravity's non-blocking `reviewing` artifact state as idle so incoming inter-agent messages deliver without waiting for artifact dismissal.
+
+### Performance, reliability, and dependencies
+
+- Cut daemon and GUI allocation/polling overhead across watch polls, compositor offload layers, COW snapshots, and bounded message histories; hardened p2p dial/close handling and session-store leases (`#356`, `#360`).
+- Updated `ggui` to v0.44.0, `ggfx` to v0.22.0, `ggcode` to v0.1.1, `ggpdf` (`#361`), `ivnp` to v0.21.0, `elegant-mermaid` to v0.2.0, and `omp-rpc`.
+
 ## [v0.35.0] — 2026-12-28
 
 ### Claude cloud and agent teams
@@ -307,7 +331,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.36.0...HEAD
+[v0.36.0]: https://github.com/ironpark/mako/releases/tag/v0.36.0
 [v0.35.0]: https://github.com/ironpark/mako/releases/tag/v0.35.0
 [v0.34.0]: https://github.com/ironpark/mako/releases/tag/v0.34.0
 [v0.33.0]: https://github.com/ironpark/mako/releases/tag/v0.33.0
