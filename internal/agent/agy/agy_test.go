@@ -714,6 +714,15 @@ func TestStatusLineParsesContextAndQuota(t *testing.T) {
 	if ev, ok := a.StatusHookEvent([]byte(`{"conversation_id":"conv-99","agent_state":"idle"}`)); !ok || ev.Kind != agent.Idle {
 		t.Fatalf("StatusHookEvent idle = %+v (%v)", ev, ok)
 	}
+	// Pending artifact review ("reviewing" without tool_confirmation_pending)
+	// is optional and non-blocking: agy stays at its prompt and must keep
+	// receiving inter-agent messages rather than entering AgentWaiting.
+	if ev, ok := a.StatusHookEvent([]byte(`{"conversation_id":"conv-99","agent_state":"reviewing","task_count":1}`)); !ok || ev.Kind != agent.Idle || !ev.Background {
+		t.Fatalf("StatusHookEvent reviewing (non-blocking) = %+v (%v), want Idle with Background=true", ev, ok)
+	}
+	if ev, ok := a.StatusHookEvent([]byte(`{"conversation_id":"conv-99","agent_state":"reviewing","tool_confirmation_pending":true}`)); !ok || ev.Kind != agent.Waiting {
+		t.Fatalf("StatusHookEvent reviewing+tool_confirmation_pending = %+v (%v), want Waiting", ev, ok)
+	}
 	if u.GetWindow() != 1048576 || u.GetContext() != 63382+100+20857 || u.GetInput() != 88244 || u.GetOutput() != 61074 {
 		t.Fatalf("context/tokens = %+v", u)
 	}

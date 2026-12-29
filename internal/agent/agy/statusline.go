@@ -320,11 +320,14 @@ func (*Agent) StatusHookEvent(input []byte) (agent.Event, bool) {
 	convID := state.convID()
 	transcript := normalizeTranscriptPath(cmp.Or(state.TranscriptPath, state.CamelTranscriptPath))
 	switch {
-	case state.ToolConfirmationPending || state.AgentState == "reviewing":
+	case state.ToolConfirmationPending:
 		return agent.Event{Kind: agent.Waiting, SessionID: convID, Transcript: transcript}, true
 	case state.AgentState == "working" || state.AgentState == "tool_use":
 		return agent.Event{Kind: agent.Prompted, SessionID: convID, Transcript: transcript}, true
-	case state.AgentState == "idle":
+	case state.AgentState == "idle" || state.AgentState == "reviewing":
+		// "reviewing" indicates optional pending artifact review while agy is
+		// already at its normal prompt; mapping it to Waiting keeps AtPrompt()
+		// false and blocks incoming inter-agent message delivery.
 		return agent.Event{Kind: agent.Idle, SessionID: convID, Transcript: transcript, Background: state.background()}, true
 	case convID != "":
 		return agent.Event{Kind: agent.Started, SessionID: convID, Transcript: transcript}, true
