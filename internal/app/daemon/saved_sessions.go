@@ -1382,6 +1382,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	d.mods.forget(id)
 	d.removeLiveToken(id)
 	d.removeHookToken(id)
+	d.sessionInst.delete(id)
 	d.releaseMCPLease(id)
 	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)

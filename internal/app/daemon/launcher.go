@@ -975,6 +975,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
 	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
+	st.addExitCleanup(d.attachSessionInstructions(ctx, id, req, &launch, st.parent, st.parentNode, st.checked.Sandbox() != ""))
 	st.checked = st.checked.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 
 	if st.checked.Sandbox() != "" {
@@ -1580,6 +1581,7 @@ func (l *ompRPCLauncher) spawn(ctx context.Context, st *startState, run *session
 		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
 	}
 	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
+	st.addExitCleanup(d.attachSessionInstructions(ctx, id, req, &launch, st.parent, st.parentNode, st.checked.Sandbox() != ""))
 	st.checked = st.checked.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 
 	if st.checked.Sandbox() != "" {

@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionParent
+const Revision = RevisionInstructions
+
+// RevisionInstructions adds AgentSyncState.instructions (field 6) and the
+// ListInstructions, SaveInstruction, DeleteInstruction, and PreviewInstructions
+// RPCs (Envelope 307-314).
+const RevisionInstructions = 111
 
 // RevisionSessionParent adds SetSessionParent, the user putting an agent in
 // another's team, and SessionInfo.joined.

@@ -68,6 +68,7 @@ var (
 	_ agent.KeymapSideQuestion     = (*Agent)(nil)
 	_ agent.TUIActions             = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
+	_ agent.InstructionDeliverer   = (*Agent)(nil)
 )
 
 // New is the agy driver. agy picks a new conversation's ID itself.

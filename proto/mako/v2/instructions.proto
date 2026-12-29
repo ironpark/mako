@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// InstructionInfo describes one built-in or user agent instruction file
+// (revision 111).
+message InstructionInfo {
+  string file = 1; // filename under ~/.mako/instructions/ (e.g. "chat-tex.md", "korean.md", "_common.md")
+  string name = 2; // display name from frontmatter (falls back to filename stem)
+  string description = 3;
+  bool enabled = 4;
+  int32 order = 5;
+  repeated string agents = 6;         // empty means every agent; entries are "agent" or "agent:profile"
+  repeated string exclude_agents = 7; // entries are "agent" or "agent:profile"
+  bool builtin = 8;                   // true when backed by a built-in default (e.g. chat-tex.md)
+  bool overridden = 9;                // true when a user file overrides a built-in default
+  bool partial = 10;                  // true when filename starts with "_" ({@use}-only partial)
+  bytes content = 11;                 // populated when ListInstructions.include_content is true
+  bytes builtin_content = 12;         // embedded built-in markdown when builtin && include_content
+  string path = 13;                   // user file path on disk, or "" for an unmodified built-in
+  string parse_error = 14;            // non-empty when the user file failed to parse or validate
+  int32 estimated_tokens = 15;        // rough token estimate of the instruction body
+}
+
+// InstructionAgentDelivery reports how an agent driver delivers composed
+// session instructions natively (revision 111).
+message InstructionAgentDelivery {
+  string agent = 1;    // agent name (e.g. "claude", "codex", "agy", "pi")
+  string delivery = 2; // "system", "hook", or "mcp"
+  string detail = 3;   // human-readable mechanism (e.g. "--append-system-prompt-file")
+}
+
+// ListInstructions lists built-in and user agent instruction files on a node
+// along with per-agent delivery mechanisms (revision 111).
+message ListInstructions {
+  string node_id = 1;
+  bool include_content = 2;
+}
+
+// Instructions answers ListInstructions (revision 111).
+message Instructions {
+  repeated InstructionInfo items = 1;
+  repeated InstructionAgentDelivery deliveries = 2;
+  string read_error = 3; // non-empty if the instructions directory could not be read
+  string dir = 4;        // resolved user instructions directory path
+}
+
+// SaveInstruction validates and atomically writes a user instruction file on a
+// node, or validates without writing when check_only is true (revision 111).
+message SaveInstruction {
+  string node_id = 1;
+  string file = 2;
+  bytes content = 3;
+  bool check_only = 4;
+}
+
+// InstructionSaved answers SaveInstruction (revision 111).
+message InstructionSaved {
+  InstructionInfo item = 1;
+}
+
+// DeleteInstruction removes a user instruction file on a node. When file
+// overrides a built-in default, deleting it restores the built-in default
+// (revision 111).
+message DeleteInstruction {
+  string node_id = 1;
+  string file = 2;
+}
+
+// InstructionDeleted answers DeleteInstruction (revision 111).
+message InstructionDeleted {
+  string file = 1;
+  bool restored_builtin = 2;
+}
+
+// PreviewInstructions renders and assembles the effective instructions for a
+// target agent/profile, optionally overlaying an unsaved draft file
+// (revision 111).
+message PreviewInstructions {
+  string node_id = 1;
+  string agent = 2;
+  string profile = 3;
+  string project = 4;
+  string space = 5;
+  string mode = 6; // "main" (default) or "subagent"
+  optional bool mcp_enabled = 7;
+  string draft_file = 8; // optional filename overlaid in-memory with draft_body
+  bytes draft_body = 9;
+}
+
+// InstructionPreviewSection describes one rendered layer or file included in an
+// InstructionPreview (revision 111).
+message InstructionPreviewSection {
+  string id = 1;    // e.g. "mako-core", "chat-tex.md", "korean.md"
+  string name = 2;  // display name
+  string layer = 3; // "core", "builtin", or "user"
+  string text = 4;
+  int32 estimated_tokens = 5;
+}
+
+// InstructionFileError reports a non-fatal parse or render error for one
+// instruction file (revision 111).
+message InstructionFileError {
+  string file = 1;
+  string message = 2;
+}
+
+// InstructionPreview answers PreviewInstructions (revision 111).
+message InstructionPreview {
+  string text = 1;
+  string delivery = 2;        // "system", "hook", or "mcp"
+  string delivery_detail = 3; // human-readable delivery detail
+  int32 estimated_tokens = 4;
+  bool truncated = 5;
+  repeated InstructionPreviewSection sections = 6;
+  repeated InstructionFileError errors = 7;
+}

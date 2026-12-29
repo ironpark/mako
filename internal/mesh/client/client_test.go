@@ -249,6 +249,25 @@ func TestMetaPromptRPCsAndStreaming(t *testing.T) {
 					_ = s.Send(protocol.TypeMetaPromptDeleted, env.GetId(), &protocol.MetaPromptDeleted{
 						Name: req.GetName(), Scope: req.GetScope(),
 					})
+				case protocol.TypeListInstructions:
+					_ = s.Send(protocol.TypeInstructions, env.GetId(), &protocol.Instructions{
+						Items: []*protocol.InstructionInfo{{File: "chat-tex.md", Name: "TeX math in Chat", Builtin: true, Enabled: true}},
+					})
+				case protocol.TypeSaveInstruction:
+					req, _ := protocol.Body[*protocol.SaveInstruction](env)
+					_ = s.Send(protocol.TypeInstructionSaved, env.GetId(), &protocol.InstructionSaved{
+						Item: &protocol.InstructionInfo{File: req.GetFile(), Enabled: true},
+					})
+				case protocol.TypeDeleteInstruction:
+					req, _ := protocol.Body[*protocol.DeleteInstruction](env)
+					_ = s.Send(protocol.TypeInstructionDeleted, env.GetId(), &protocol.InstructionDeleted{
+						File: req.GetFile(), RestoredBuiltin: req.GetFile() == "chat-tex.md",
+					})
+				case protocol.TypePreviewInstructions:
+					req, _ := protocol.Body[*protocol.PreviewInstructions](env)
+					_ = s.Send(protocol.TypeInstructionPreview, env.GetId(), &protocol.InstructionPreview{
+						Text: "hello " + req.GetAgent(), Delivery: "system", EstimatedTokens: 4,
+					})
 				case protocol.TypeRunMetaPrompt:
 					req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
 					switch req.GetName() {
@@ -294,6 +313,23 @@ func TestMetaPromptRPCsAndStreaming(t *testing.T) {
 	deleted, err := c.DeleteMetaPrompt(context.Background(), &protocol.DeleteMetaPrompt{Name: "review", Scope: "user"})
 	if err != nil || deleted.GetName() != "review" || deleted.GetScope() != "user" {
 		t.Fatalf("DeleteMetaPrompt = %+v, %v", deleted, err)
+	}
+
+	instList, err := c.ListInstructions(context.Background(), &protocol.ListInstructions{IncludeContent: true})
+	if err != nil || len(instList.GetItems()) != 1 || instList.GetItems()[0].GetFile() != "chat-tex.md" {
+		t.Fatalf("ListInstructions = %+v, %v", instList, err)
+	}
+	instSaved, err := c.SaveInstruction(context.Background(), &protocol.SaveInstruction{File: "korean.md", Content: []byte("Be concise.")})
+	if err != nil || instSaved.GetItem().GetFile() != "korean.md" {
+		t.Fatalf("SaveInstruction = %+v, %v", instSaved, err)
+	}
+	instDeleted, err := c.DeleteInstruction(context.Background(), &protocol.DeleteInstruction{File: "chat-tex.md"})
+	if err != nil || instDeleted.GetFile() != "chat-tex.md" || !instDeleted.GetRestoredBuiltin() {
+		t.Fatalf("DeleteInstruction = %+v, %v", instDeleted, err)
+	}
+	instPrev, err := c.PreviewInstructions(context.Background(), &protocol.PreviewInstructions{Agent: "claude"})
+	if err != nil || instPrev.GetText() != "hello claude" || instPrev.GetDelivery() != "system" {
+		t.Fatalf("PreviewInstructions = %+v, %v", instPrev, err)
 	}
 
 	var progress []string

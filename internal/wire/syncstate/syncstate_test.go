@@ -682,3 +682,123 @@ func TestReconcileSyncedAgentTruthTable(t *testing.T) {
 		t.Fatalf("custom plain tombstone should delete cleanly: keep=%v conflict=%+v", keep, conflict)
 	}
 }
+
+func TestValidInstructionFilenameAndMerge(t *testing.T) {
+	valid := []string{
+		"a.md",
+		"0.md",
+		"chat-tex.md",
+		"korean_v1.2-rc.md",
+		"_common.md",
+		"_0.md",
+		"_a.b-c_d.md",
+	}
+	for _, name := range valid {
+		if !ValidInstructionFilename(name) {
+			t.Errorf("ValidInstructionFilename(%q) = false, want true", name)
+		}
+	}
+	invalid := []string{
+		"",
+		".md",
+		"_.md",
+		"__.md",
+		"__double.md",
+		"_-dash.md",
+		"_.dot.md",
+		"-dash.md",
+		".hidden.md",
+		"Upper.md",
+		"_Upper.md",
+		"../evil.md",
+		"sub/file.md",
+		`sub\file.md`,
+		"noext",
+		"file.txt",
+		"space name.md",
+		string(bytes.Repeat([]byte("a"), 65)) + ".md",
+		"_" + string(bytes.Repeat([]byte("a"), 64)) + ".md",
+	}
+	for _, name := range invalid {
+		if ValidInstructionFilename(name) {
+			t.Errorf("ValidInstructionFilename(%q) = true, want false", name)
+		}
+	}
+	// Exact 64-byte stem boundary (with and without leading underscore).
+	if !ValidInstructionFilename(string(bytes.Repeat([]byte("a"), 64)) + ".md") {
+		t.Error("expected 64-char stem to be valid")
+	}
+	if !ValidInstructionFilename("_" + string(bytes.Repeat([]byte("a"), 63)) + ".md") {
+		t.Error("expected 64-char partial stem to be valid")
+	}
+
+	// Merge, digest, and invalid-key filtering for Instructions.
+	now := int64(1_700_000_000_000)
+	cA := crdt.NewClock("node-a", true)
+	cB := crdt.NewClock("node-b", true)
+	t1 := cA.Now(now)
+	t2 := cB.Now(now + 10)
+
+	a := &protocol.AgentSyncState{
+		Instructions: map[string]*protocol.BytesReg{
+			"chat-tex.md": {Value: []byte("enabled: false"), Clock: FromHLC(t1)},
+			"_common.md":  {Value: []byte("shared"), Clock: FromHLC(t1)},
+		},
+	}
+	b := &protocol.AgentSyncState{
+		Instructions: map[string]*protocol.BytesReg{
+			"chat-tex.md":  {Deleted: true, Clock: FromHLC(t2)},
+			"../escape.md": {Value: []byte("bad"), Clock: FromHLC(t2)},
+			"UpperCase.md": {Value: []byte("bad"), Clock: FromHLC(t2)},
+			"korean.md":    {Value: []byte("ko"), Clock: FromHLC(t2)},
+		},
+	}
+	if EmptyAgentConfig(a) || DigestAgentConfig(a) == nil {
+		t.Fatal("state with Instructions must not be empty")
+	}
+	ab := proto.CloneOf(a)
+	if !MergeAgentConfig(ab, b, crdt.NewClock("node-a", true), now+50) {
+		t.Fatal("expected merge to report changed")
+	}
+	if !ab.GetInstructions()["chat-tex.md"].GetDeleted() {
+		t.Fatal("expected newer tombstone for chat-tex.md to win")
+	}
+	if string(ab.GetInstructions()["korean.md"].GetValue()) != "ko" {
+		t.Fatalf("korean.md = %q, want ko", string(ab.GetInstructions()["korean.md"].GetValue()))
+	}
+	if string(ab.GetInstructions()["_common.md"].GetValue()) != "shared" {
+		t.Fatalf("_common.md = %q, want shared", string(ab.GetInstructions()["_common.md"].GetValue()))
+	}
+	if _, ok := ab.GetInstructions()["../escape.md"]; ok {
+		t.Fatal("invalid path traversal instruction key must be ignored on merge")
+	}
+	if _, ok := ab.GetInstructions()["UpperCase.md"]; ok {
+		t.Fatal("uppercase instruction key must be ignored on merge")
+	}
+}
+
+func FuzzValidInstructionFilename(f *testing.F) {
+	for _, seed := range []string{
+		"chat-tex.md", "_common.md", "a.md", "_.md", "../x.md", "a/b.md", `a\b.md`, "A.md", ".hidden.md",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		ok := ValidInstructionFilename(name)
+		if !ok {
+			return
+		}
+		if len(name) < 4 || name[len(name)-3:] != ".md" {
+			t.Fatalf("accepted non-.md filename %q", name)
+		}
+		for i := range len(name) {
+			c := name[i]
+			if c == '/' || c == '\\' || c == 0 || (c >= 'A' && c <= 'Z') {
+				t.Fatalf("accepted unsafe char %q in %q", c, name)
+			}
+		}
+		if len(name)-3 > 64 {
+			t.Fatalf("accepted >64-byte stem %q", name)
+		}
+	})
+}

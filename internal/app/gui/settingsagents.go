@@ -361,6 +361,7 @@ func (pg *agentPage) agentCard(a agentDraft) ggui.Widget {
 		),
 		card(
 			pg.claudeFold(a, a.Agent),
+			pg.instructionsFold(a, a.Agent),
 			pg.accessFold(a, a.Agent),
 			pg.flagsFold(a, a.Agent, mono),
 			pg.connectionFold(a, mono, !builtin),
@@ -413,6 +414,7 @@ func (pg *agentPage) profileCard(p agentDraft) ggui.Widget {
 		),
 		card(
 			pg.claudeFold(p, target),
+			pg.instructionsFold(p, target),
 			pg.accessFold(p, target),
 			pg.flagsFold(p, target, mono),
 		),
@@ -460,6 +462,22 @@ func (pg *agentPage) claudeFold(r agentDraft, target string) ggui.Widget {
 				pick(on(true, func(d *agentDraft) *string { return &d.ClaudeAutoMemory }), T("remembers projects"), T("remembers nothing")),
 			}, ", ")
 		}, func() ggui.Widget { return claudeSettingsSection(m, r.ID, r.Agent, target, r.IsProfile) })
+	})
+}
+
+// instructionsFold shows how instructions are delivered to the agent/profile,
+// which active instructions match it, and lets the user preview the assembled text.
+func (pg *agentPage) instructionsFold(r agentDraft, target string) ggui.Widget {
+	m := pg.m
+	m.ensureInstructionsLoaded()
+	return pg.fold(r.ID, target, "file-text", T("Instructions"), func() string {
+		items := signal.Get(m.settings.Instructions)
+		deliveries := signal.Get(m.settings.InstructionDeliveries)
+		deliv, detail := agentDeliveryInfo(deliveries, r.Agent)
+		matched := matchingActiveInstructions(items, r.Agent, r.Profile)
+		return fmt.Sprintf("%s · %s", formatInstructionDelivery(deliv, detail), Tf("%d active", len(matched)))
+	}, func() ggui.Widget {
+		return agentInstructionsSection(m, r.Agent, r.Profile, target)
 	})
 }
 
@@ -708,6 +726,7 @@ func everyAgentSettings(m *model) ggui.Widget {
 	)
 	return section(T("Every agent"),
 		builtinMCPCard(m),
+		instructionsSummaryCard(m),
 		card(
 			handoffBudgetRow(m),
 			prefSwitch(m, T("Put idle agents to sleep"), T("Frees memory. The conversation resumes when you open it."),

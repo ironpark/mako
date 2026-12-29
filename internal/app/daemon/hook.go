@@ -752,6 +752,9 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 				}
 			}
 			d.conversations.binding.Unlock()
+			if ev.Kind == agent.Started && msg.Inject && (!pinnedElsewhere || msg.Seq > statusSeq) {
+				d.replySessionStartInstructions(conn, s, name, msg)
+			}
 			// Turn-1 Stop(ERROR) may arrive before the agent creates or flushes
 			// its transcript file; surface the Idle status and AuthError rather
 			// than dropping it silently.
@@ -791,6 +794,9 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	switch ev.Kind {
 	case agent.Started:
+		if msg.Inject {
+			d.replySessionStartInstructions(conn, s, name, msg)
+		}
 		if !s.ReportConversationStart(msg.Seq) {
 			return
 		}

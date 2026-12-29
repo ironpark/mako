@@ -446,7 +446,8 @@ func EmptyAgentConfig(st *protocol.AgentSyncState) bool {
 	return len(st.GetAgents()) == 0 &&
 		len(st.GetContextServers()) == 0 &&
 		len(st.GetSkills()) == 0 &&
-		len(st.GetMetaPrompts()) == 0
+		len(st.GetMetaPrompts()) == 0 &&
+		len(st.GetInstructions()) == 0
 }
 
 // DigestAgentConfig returns a deterministic 32-byte SHA-256 hash of st, or nil
@@ -466,7 +467,7 @@ func DigestAgentConfig(st *protocol.AgentSyncState) []byte {
 // agentConfigStamps yields every stamp st holds.
 func agentConfigStamps(st *protocol.AgentSyncState) iter.Seq[*protocol.HLC] {
 	return func(yield func(*protocol.HLC) bool) {
-		for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+		for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts(), st.GetInstructions()} {
 			for _, r := range m {
 				if !visit(yield, r.GetClock()) {
 					return
@@ -496,13 +497,13 @@ func AnchoredAgentConfig(st *protocol.AgentSyncState, node string) bool {
 }
 
 // CompactAgentConfig drops from st, in place, the deletions of agents,
-// context servers, skill overrides and meta prompts older than
-// crdt.TombstoneRetention at physNow, and reports whether it dropped any.
+// context servers, skill overrides, meta prompts, and agent instructions older
+// than crdt.TombstoneRetention at physNow, and reports whether it dropped any.
 func CompactAgentConfig(st *protocol.AgentSyncState, physNow int64) (changed bool) {
 	if st == nil {
 		return false
 	}
-	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts(), st.GetInstructions()} {
 		changed = compactBytes(m, physNow) || changed
 	}
 	return changed
@@ -564,6 +565,19 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 		cur := dst.MetaPrompts[file]
 		if mergeBytesReg(&cur, sr, "agent:mp:"+file, clock, physNow) {
 			dst.MetaPrompts[file] = cur
+			changed = true
+		}
+	}
+	for file, sr := range src.GetInstructions() {
+		if !ValidInstructionFilename(file) {
+			continue
+		}
+		if dst.Instructions == nil {
+			dst.Instructions = map[string]*protocol.BytesReg{}
+		}
+		cur := dst.Instructions[file]
+		if mergeBytesReg(&cur, sr, "agent:inst:"+file, clock, physNow) {
+			dst.Instructions[file] = cur
 			changed = true
 		}
 	}
@@ -1141,6 +1155,44 @@ func ValidMetaPromptFilename(name string) bool {
 			continue
 		}
 		if !isAlnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidInstructionFilename reports whether name is a safe base Markdown
+// filename for ~/.mako/instructions/: lowercase ASCII alphanumeric stem up to
+// 64 bytes matching ^_?[a-z0-9][a-z0-9._-]*\.md$ (with leading "_" reserved for
+// {@use}-only partial files such as "_common.md").
+func ValidInstructionFilename(name string) bool {
+	if !strings.HasSuffix(name, ".md") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	if filepath.Base(name) != name {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ".md")
+	if len(stem) == 0 || len(stem) > 64 {
+		return false
+	}
+	start := 0
+	if stem[0] == '_' {
+		start = 1
+		if len(stem) < 2 {
+			return false
+		}
+	}
+	for i := start; i < len(stem); i++ {
+		c := stem[i]
+		isLowerAlnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == start {
+			if !isLowerAlnum {
+				return false
+			}
+			continue
+		}
+		if !isLowerAlnum && c != '.' && c != '_' && c != '-' {
 			return false
 		}
 	}

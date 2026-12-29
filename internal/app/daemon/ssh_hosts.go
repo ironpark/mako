@@ -1281,6 +1281,8 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 				r.Builtins["project"] = expand(p)
 			}
 		}
+	case *protocol.PreviewInstructions:
+		r.Project = expand(r.GetProject())
 	case *protocol.RunCustomAction:
 		r.Project = expand(r.GetProject())
 	case *protocol.ForwardDial:

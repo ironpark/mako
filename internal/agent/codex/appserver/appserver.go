@@ -105,12 +105,13 @@ func (t ThreadInfo) IsSubagent() bool {
 }
 
 type ThreadStartParams struct {
-	Cwd            string `json:"cwd,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ServiceTier    string `json:"serviceTier,omitempty"`
-	ApprovalPolicy string `json:"approvalPolicy,omitempty"`
-	Sandbox        string `json:"sandbox,omitempty"`
-	Ephemeral      *bool  `json:"ephemeral,omitempty"`
+	Cwd                   string `json:"cwd,omitempty"`
+	Model                 string `json:"model,omitempty"`
+	ServiceTier           string `json:"serviceTier,omitempty"`
+	ApprovalPolicy        string `json:"approvalPolicy,omitempty"`
+	Sandbox               string `json:"sandbox,omitempty"`
+	DeveloperInstructions string `json:"developerInstructions,omitempty"`
+	Ephemeral             *bool  `json:"ephemeral,omitempty"`
 }
 
 type ThreadStartResult struct {
@@ -124,14 +125,15 @@ type ThreadStartResult struct {
 }
 
 type ThreadResumeParams struct {
-	ThreadID       string         `json:"threadId"`
-	ExcludeTurns   bool           `json:"excludeTurns,omitempty"`
-	Cwd            string         `json:"cwd,omitempty"`
-	Model          string         `json:"model,omitempty"`
-	ServiceTier    string         `json:"serviceTier,omitempty"`
-	ApprovalPolicy string         `json:"approvalPolicy,omitempty"`
-	Sandbox        string         `json:"sandbox,omitempty"`
-	Config         map[string]any `json:"config,omitempty"`
+	ThreadID              string         `json:"threadId"`
+	ExcludeTurns          bool           `json:"excludeTurns,omitempty"`
+	Cwd                   string         `json:"cwd,omitempty"`
+	Model                 string         `json:"model,omitempty"`
+	ServiceTier           string         `json:"serviceTier,omitempty"`
+	ApprovalPolicy        string         `json:"approvalPolicy,omitempty"`
+	Sandbox               string         `json:"sandbox,omitempty"`
+	Config                map[string]any `json:"config,omitempty"`
+	DeveloperInstructions string         `json:"developerInstructions,omitempty"`
 }
 
 type ThreadResumeResult struct {
@@ -514,12 +516,13 @@ type ThreadSettingsUpdateParams struct {
 // ConfigReadResult is the subset of config/read used by Mako.
 type ConfigReadResult struct {
 	Config struct {
-		Model                string          `json:"model,omitempty"`
-		ModelProvider        string          `json:"model_provider,omitempty"`
-		ModelReasoningEffort string          `json:"model_reasoning_effort,omitempty"`
-		ApprovalPolicy       json.RawMessage `json:"approval_policy,omitempty"`
-		SandboxMode          string          `json:"sandbox_mode,omitempty"`
-		ServiceTier          string          `json:"service_tier,omitempty"`
+		Model                 string          `json:"model,omitempty"`
+		ModelProvider         string          `json:"model_provider,omitempty"`
+		ModelReasoningEffort  string          `json:"model_reasoning_effort,omitempty"`
+		ApprovalPolicy        json.RawMessage `json:"approval_policy,omitempty"`
+		SandboxMode           string          `json:"sandbox_mode,omitempty"`
+		ServiceTier           string          `json:"service_tier,omitempty"`
+		DeveloperInstructions string          `json:"developer_instructions,omitempty"`
 	} `json:"config"`
 }
 

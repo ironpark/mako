@@ -674,6 +674,9 @@ func ExtensionsWorkDir() (string, error) { return subdir("extension-work") }
 // MetaPromptsDir is where the user's meta prompts are kept.
 func MetaPromptsDir() (string, error) { return subdir("meta-prompts") }
 
+// InstructionsDir is where the user's agent instruction files are kept.
+func InstructionsDir() (string, error) { return subdir("instructions") }
+
 func SkillsDir() (string, error) { return subdir("skills") }
 
 func subdir(name string) (string, error) {

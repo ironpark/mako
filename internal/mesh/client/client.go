@@ -890,6 +890,29 @@ func (c *Client) DeleteMetaPrompt(ctx context.Context, req *protocol.DeleteMetaP
 	return request[*protocol.MetaPromptDeleted](ctx, c, protocol.TypeDeleteMetaPrompt, req)
 }
 
+// ListInstructions lists built-in and user agent instruction files on a node.
+func (c *Client) ListInstructions(ctx context.Context, req *protocol.ListInstructions) (*protocol.Instructions, error) {
+	return request[*protocol.Instructions](ctx, c, protocol.TypeListInstructions, req)
+}
+
+// SaveInstruction validates and atomically writes (or check-only validates) a
+// user agent instruction file on a node.
+func (c *Client) SaveInstruction(ctx context.Context, req *protocol.SaveInstruction) (*protocol.InstructionSaved, error) {
+	return request[*protocol.InstructionSaved](ctx, c, protocol.TypeSaveInstruction, req)
+}
+
+// DeleteInstruction removes a user agent instruction file (or restores a
+// built-in default when deleting an override) on a node.
+func (c *Client) DeleteInstruction(ctx context.Context, req *protocol.DeleteInstruction) (*protocol.InstructionDeleted, error) {
+	return request[*protocol.InstructionDeleted](ctx, c, protocol.TypeDeleteInstruction, req)
+}
+
+// PreviewInstructions renders and assembles the effective instructions for an
+// agent/profile target, optionally overlaying an unsaved draft file.
+func (c *Client) PreviewInstructions(ctx context.Context, req *protocol.PreviewInstructions) (*protocol.InstructionPreview, error) {
+	return request[*protocol.InstructionPreview](ctx, c, protocol.TypePreviewInstructions, req)
+}
+
 // RunMetaPrompt executes a meta prompt (including sandboxed JS scripts and
 // mako.* host calls) on a node, calling onEvent for each progress frame
 // (!ev.GetDone()) until the final frame (ev.GetDone()) arrives or ctx ends.

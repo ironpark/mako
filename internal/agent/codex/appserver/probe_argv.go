@@ -358,6 +358,10 @@ type parsedCodexTOML struct {
 	profileBad    bool
 	profileValues map[string]codexProfileModelEffort
 
+	developerInstructions    string
+	hasDeveloperInstructions bool
+	profileDevInstructions   map[string]string
+
 	modelProvider    string
 	modelProviderBad bool
 	credStore        string
@@ -519,6 +523,10 @@ func extractParsedCodexTOML(doc map[string]any) *parsedCodexTOML {
 	if s, ok := doc["model_reasoning_effort"].(string); ok {
 		p.effort = strings.TrimSpace(s)
 	}
+	if s, ok := doc["developer_instructions"].(string); ok {
+		p.developerInstructions = s
+		p.hasDeveloperInstructions = true
+	}
 	if v, exists := doc["profile"]; exists {
 		if s, ok := v.(string); ok {
 			p.profile = strings.TrimSpace(s)
@@ -564,6 +572,12 @@ func extractParsedCodexTOML(doc map[string]any) *parsedCodexTOML {
 					p.profileValues = make(map[string]codexProfileModelEffort, len(profiles))
 				}
 				p.profileValues[name] = me
+			}
+			if s, ok := sub["developer_instructions"].(string); ok {
+				if p.profileDevInstructions == nil {
+					p.profileDevInstructions = make(map[string]string, len(profiles))
+				}
+				p.profileDevInstructions[name] = s
 			}
 
 			var pa codexProfileAuth

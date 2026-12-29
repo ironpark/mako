@@ -216,6 +216,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		filepath.Join(run, "mako-live"),
 		filepath.Join(run, "mcp-"+id+".json"),
 		filepath.Join(run, "pi-mcp-"+id+".js"),
+		filepath.Join(run, "instructions", id),
 		// Its own hook, agent-MCP/CLI, and live tokens — never another session's.
 		hookTokenFile(cmp.Or(d.hookRun, run), id),
 		agentTokenFile(cmp.Or(d.projectAgents.tokenDir(), run), id),

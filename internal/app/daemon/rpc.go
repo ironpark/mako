@@ -451,6 +451,14 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 				Message: "meta prompts require an updated daemon on the target node",
 			}
 		}
+	case *protocol.ListInstructions, *protocol.SaveInstruction, *protocol.DeleteInstruction,
+		*protocol.PreviewInstructions:
+		if node.GetRevision() < protocol.RevisionInstructions {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "agent instructions require an updated daemon on the target node",
+			}
+		}
 	case *protocol.ListExternalACPSessions, *protocol.ImportExternalACPSession:
 		if node.GetRevision() < protocol.RevisionACPSessionDiscovery {
 			return nil, &protocol.CodedError{

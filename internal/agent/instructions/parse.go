@@ -1,0 +1,261 @@
+package instructions
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+)
+
+type rawFrontMatter struct {
+	Name          string   `yaml:"name"`
+	Description   string   `yaml:"description"`
+	Enabled       *bool    `yaml:"enabled"`
+	Order         int      `yaml:"order"`
+	Agents        []string `yaml:"agents"`
+	ExcludeAgents []string `yaml:"exclude_agents"`
+}
+
+// ParseStatic parses and statically validates an instruction file in pure Go
+// without instantiating a QuickJS runtime. It checks filename rules, MaxFileBytes,
+// YAML frontmatter, template tag structure, pure/side-effect-free constraints,
+// lexical scopes, and match exhaustiveness.
+func ParseStatic(filename string, content []byte) (*Instruction, error) {
+	if !ValidFilename(filename) {
+		return nil, fmt.Errorf("invalid instruction filename %q", filename)
+	}
+	if len(content) > MaxFileBytes {
+		return nil, fmt.Errorf("instruction %q exceeds maximum size (%d > %d bytes)", filename, len(content), MaxFileBytes)
+	}
+	front, body, err := splitFrontMatter(content)
+	if err != nil {
+		return nil, err
+	}
+	var raw rawFrontMatter
+	if len(front) > 0 {
+		dec := yaml.NewDecoder(bytes.NewReader(front))
+		dec.KnownFields(true)
+		if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("front matter: %w", err)
+		}
+	}
+
+	agents, err := normalizeTargets("agents", raw.Agents)
+	if err != nil {
+		return nil, err
+	}
+	excludeAgents, err := normalizeTargets("exclude_agents", raw.ExcludeAgents)
+	if err != nil {
+		return nil, err
+	}
+
+	enabled := true
+	if raw.Enabled != nil {
+		enabled = *raw.Enabled
+	}
+
+	nodes, err := spec.ParseBodyWith(body, ValidName)
+	if err != nil {
+		return nil, err
+	}
+	if nodes == nil {
+		nodes = []*spec.Node{}
+	}
+
+	inst := &Instruction{
+		Filename:      filename,
+		Builtin:       IsBuiltin(filename),
+		Partial:       IsPartialFilename(filename),
+		Raw:           slices.Clone(content),
+		Name:          strings.TrimSpace(raw.Name),
+		Description:   strings.TrimSpace(raw.Description),
+		Enabled:       enabled,
+		Order:         raw.Order,
+		Agents:        agents,
+		ExcludeAgents: excludeAgents,
+		Body:          body,
+		nodes:         nodes,
+	}
+
+	comp, err := compilePure(nodes, inst.Partial, nil)
+	if err != nil {
+		return nil, err
+	}
+	inst.compiled = comp
+	return inst, nil
+}
+
+// Parse parses and validates an instruction file, including QuickJS syntax
+// checking when the body contains non-plain expressions or control-flow tags.
+// Plain files (text, {#raw}, and simple {{var}} placeholders) never instantiate
+// QuickJS.
+func Parse(filename string, content []byte) (*Instruction, error) {
+	inst, err := ParseStatic(filename, content)
+	if err != nil {
+		return nil, err
+	}
+	if !inst.IsPlain() {
+		if err := checkPureJS(inst.Filename, inst.compiled); err != nil {
+			return nil, err
+		}
+	}
+	return inst, nil
+}
+
+// LoadDir reads and validates every *.md file directly inside dir. Missing
+// directories return (nil, nil). Broken files are reported cleanly in broken
+// without aborting the load of remaining files.
+func LoadDir(dir string) ([]*Instruction, []Broken) {
+	if dir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, []Broken{{Path: dir, Err: err}}
+	}
+	var out []*Instruction
+	var broken []Broken
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if entry.IsDir() {
+			continue
+		}
+		if !ValidFilename(name) {
+			broken = append(broken, Broken{
+				Filename: name,
+				Path:     path,
+				Err:      fmt.Errorf("invalid instruction filename %q", name),
+			})
+			continue
+		}
+		data, err := readBoundedFile(path, MaxFileBytes)
+		if err != nil {
+			broken = append(broken, Broken{Filename: name, Path: path, Err: err})
+			continue
+		}
+		inst, err := Parse(name, data)
+		if err != nil {
+			broken = append(broken, Broken{Filename: name, Path: path, Err: err})
+			continue
+		}
+		inst.Path = path
+		if IsBuiltin(name) {
+			inst.Builtin = true
+			inst.Overridden = true
+		}
+		out = append(out, inst)
+	}
+	sortInstructions(out)
+	return out, broken
+}
+
+// LoadAll merges embedded built-in instructions with user files from dir.
+// A user file sharing a built-in's filename overrides the built-in (including
+// disabling it via enabled: false or customizing its text). Broken files are
+// reported without failing the load.
+func LoadAll(dir string) ([]*Instruction, []Broken) {
+	out, broken := LoadDir(dir)
+	for _, b := range Builtins() {
+		taken := slices.ContainsFunc(out, func(inst *Instruction) bool {
+			return inst.Filename == b.Filename
+		}) || slices.ContainsFunc(broken, func(br Broken) bool {
+			return br.Filename == b.Filename
+		})
+		if !taken {
+			out = append(out, b)
+		}
+	}
+	sortInstructions(out)
+	return out, broken
+}
+
+func readBoundedFile(path string, maxBytes int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%q is a directory", path)
+	}
+	if info.Size() > int64(maxBytes) {
+		return nil, fmt.Errorf("file exceeds maximum size (%d > %d bytes)", info.Size(), maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("file exceeds maximum size (> %d bytes)", maxBytes)
+	}
+	return data, nil
+}
+
+func splitFrontMatter(content []byte) (front []byte, body string, err error) {
+	s := strings.ReplaceAll(string(content), "\r\n", "\n")
+	if !strings.HasPrefix(s, "---\n") {
+		return nil, s, nil
+	}
+	rest := s[len("---\n"):]
+	end := -1
+	if strings.HasPrefix(rest, "---\n") || rest == "---" {
+		end = 0
+	} else if i := strings.Index(rest, "\n---\n"); i >= 0 {
+		end = i + 1
+	} else if strings.HasSuffix(rest, "\n---") {
+		end = len(rest) - len("---")
+	}
+	if end < 0 {
+		return nil, "", errors.New("front matter has no closing ---")
+	}
+	front = []byte(rest[:end])
+	body = strings.TrimPrefix(rest[end:], "---")
+	return front, strings.TrimPrefix(body, "\n"), nil
+}
+
+func normalizeTargets(field string, raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		t := strings.TrimSpace(entry)
+		if t == "" {
+			return nil, fmt.Errorf("%s: empty target entry", field)
+		}
+		agentPart, profilePart, hasColon := strings.Cut(t, ":")
+		if !agentspec.ValidName(agentPart) {
+			return nil, fmt.Errorf("%s: invalid target %q", field, entry)
+		}
+		if hasColon && !agentspec.ValidName(profilePart) {
+			return nil, fmt.Errorf("%s: invalid profile in target %q", field, entry)
+		}
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out, nil
+}

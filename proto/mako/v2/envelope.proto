@@ -20,6 +20,7 @@ import "mako/v2/forward.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
 import "mako/v2/host.proto";
+import "mako/v2/instructions.proto";
 import "mako/v2/mesh.proto";
 import "mako/v2/metaprompts.proto";
 import "mako/v2/omp_rpc.proto";
@@ -398,6 +399,16 @@ message Envelope {
 
     // Which agent leads a session's, set by the user (revision 110).
     SetSessionParent set_session_parent = 306;
+
+    // Agent instructions management and preview (revision 111).
+    ListInstructions list_instructions = 307;
+    Instructions instructions = 308;
+    SaveInstruction save_instruction = 309;
+    InstructionSaved instruction_saved = 310;
+    DeleteInstruction delete_instruction = 311;
+    InstructionDeleted instruction_deleted = 312;
+    PreviewInstructions preview_instructions = 313;
+    InstructionPreview instruction_preview = 314;
   }
 }
 

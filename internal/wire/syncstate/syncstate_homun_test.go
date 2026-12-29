@@ -141,6 +141,7 @@ func genAgentState(allowQuarantined bool) homun.Gen[*protocol.AgentSyncState] {
 	mcpIDs := []string{"mcp-1", "mcp-2"}
 	skillKeys := []string{"sk1", "sk1/sub/doc.md"}
 	mpFiles := []string{"review.md", "deploy-1.md"}
+	instFiles := []string{"chat-tex.md", "korean.md", "_common.md"}
 	payloads := [][]byte{nil, []byte(`{"a":1}`), []byte(`{"a":2}`), []byte(`# prompt`)}
 
 	genMap := func(s *homun.Source, keys []string) map[string]*protocol.BytesReg {
@@ -166,6 +167,7 @@ func genAgentState(allowQuarantined bool) homun.Gen[*protocol.AgentSyncState] {
 			ContextServers: genMap(s, mcpIDs),
 			Skills:         genMap(s, skillKeys),
 			MetaPrompts:    genMap(s, mpFiles),
+			Instructions:   genMap(s, instFiles),
 		}
 	})
 }

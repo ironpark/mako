@@ -57,6 +57,7 @@ var (
 	_ agent.QueueSteer             = (*Agent)(nil)
 	_ agent.TUIActions             = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
+	_ agent.InstructionDeliverer   = (*Agent)(nil)
 )
 
 // New is the Codex driver.
