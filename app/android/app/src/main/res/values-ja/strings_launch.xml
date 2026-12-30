@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launch_prompt_hint">何をしますか？</string>
+    <string name="launch_start_and_send">開始して送信</string>
+    <string name="launch_model_effort">モデルと推論強度</string>
+    <string name="launch_effort">推論強度</string>
+    <string name="launch_default">デフォルト</string>
+    <string name="launch_default_named">デフォルト (%1$s)</string>
+    <string name="launch_more_models">もっと見る (%1$d)</string>
+    <string name="launch_fewer_models">折りたたむ</string>
+    <string name="launch_loading_models">モデルを読み込み中…</string>
+    <string name="launch_refresh_models">モデルを更新</string>
+    <string name="launch_session_name_hint">このセッションのラベル（任意）</string>
+    <string name="launch_yolo_body">ツールの権限を確認せずに実行します</string>
+    <string name="launch_worktree_body">独立したブランチと作業コピーで開始します</string>
+    <string name="launch_branch_hint">空欄にするとブランチ名を自動生成</string>
+    <string name="controls_permission_mode">権限モード</string>
+    <string name="controls_model_effort">モデルと推論強度</string>
+    <string name="controls_models_header">モデル</string>
+    <string name="controls_efforts_header">推論強度</string>
+    <string name="mode_dont_ask">確認しない</string>
+</resources>

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material3.AlertDialog
@@ -54,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.ProjectFiles
 import dev.ironpark.mako.util.baseName
@@ -233,10 +231,7 @@ internal fun CommitDetailDialog(
     var refresh by remember(hash) { mutableIntStateOf(0) }
     val info = remoteLoad(files, repoRoot, hash, refresh) { files.gitShow(repoRoot, hash) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
+    FullDialog(onDismiss) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val activeFile = selectedFile
@@ -289,10 +284,10 @@ internal fun CommitDetailDialog(
                             item {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MakoShapes.Inset,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(detail.commit.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             dotted(
@@ -320,7 +315,7 @@ internal fun CommitDetailDialog(
                             items(detail.filesList, key = { it.path }) { f ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MakoShapes.Inset,
                                     modifier = Modifier.fillMaxWidth().clickable { selectedFile = f },
                                 ) {
                                     Row(
@@ -455,7 +450,7 @@ internal fun GitBranchesDialog(
                             Surface(
                                 color = if (current) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
                                     if (current) MaterialTheme.colorScheme.primary else MakoColors.hairline,
@@ -499,7 +494,7 @@ internal fun GitBranchesDialog(
                         items(remoteBranches, key = { "r:$it" }) { rb ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -572,7 +567,7 @@ internal fun GitWorktreesDialog(
                             Surface(
                                 color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                                 else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
                                     if (isCurrent) MaterialTheme.colorScheme.primary else MakoColors.hairline,

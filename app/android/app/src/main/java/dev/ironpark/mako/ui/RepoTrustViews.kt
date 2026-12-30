@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,7 +79,7 @@ internal fun SkippedHooksBanner(
 ) {
     Surface(
         color = StatusColors.Needs.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         border = BorderStroke(MakoColors.hairlineWidth, StatusColors.Needs.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
@@ -211,7 +210,7 @@ internal fun RepoTrustDialog(
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MakoShapes.Inset,
                             modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
                         ) {
                             val text = remember(shown.content) {

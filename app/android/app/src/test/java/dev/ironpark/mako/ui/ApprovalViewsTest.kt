@@ -29,7 +29,7 @@ class ApprovalViewsTest {
     @Test
     fun aPatchIsItsLinesWithoutItsHeaders() {
         assertEquals(listOf(" kept", "-old", "+new"), read("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n kept\n-old\n+new\n"))
-        assertEquals(listOf("-a", "+b", " ⋯", "-c"), read("*** Begin Patch\n*** Update File: x\n@@\n-a\n+b\n@@\n-c\n*** End Patch"))
+        assertEquals(listOf("-a", "+b", "@⋯", "-c"), read("*** Begin Patch\n*** Update File: x\n@@\n-a\n+b\n@@\n-c\n*** End Patch"))
         // A line taken out that starts with two dashes is no header.
         assertEquals(listOf("--- a comment", "+++i"), read("--- a/x.sql\n+++ b/x.sql\n@@ -1 +1 @@\n--- a comment\n+++i\n"))
     }

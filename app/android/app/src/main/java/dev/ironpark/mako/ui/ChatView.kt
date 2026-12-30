@@ -532,7 +532,7 @@ internal fun ChatView(
             exit = MakoMotion.cardExit,
         ) {
             var details by remember(error) { mutableStateOf(false) }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (offline) stringResource(R.string.unreachable, mesh.nodeName(session.nodeId))
@@ -583,7 +583,7 @@ internal fun ChatView(
                     LazyColumn(
                         state = list,
                         contentPadding = PaddingValues(horizontal = MakoSpace.Gutter, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (start > 0) {
                             item(key = "older") {
@@ -617,7 +617,7 @@ internal fun ChatView(
                                         onRewindUserTurn(msg, uIdx, fullHistory, segMeta)
                                     }) else null,
                                     modifier = if (hit == null) itemMod else itemMod.background(
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f), RoundedCornerShape(12.dp),
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f), MakoShapes.Inset,
                                     ),
                                 )
                             }
@@ -710,8 +710,7 @@ internal fun ChatView(
                 val fabInteraction = remember { MutableInteractionSource() }
                 Surface(
                     interactionSource = fabInteraction, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
-                    shadowElevation = if (LocalMakoDark.current) 0.dp else 3.dp,
-                    modifier = Modifier.size(38.dp).pressScale(fabInteraction, pressedScale = 0.92f),
+                    modifier = Modifier.size(40.dp).pressScale(fabInteraction, pressedScale = 0.92f).lifted(Lift.Float, CircleShape),
                     onClick = {
                         follow = true
                         scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
@@ -774,9 +773,8 @@ internal fun ChatView(
  */
 @Composable
 private fun QuestionBanner(question: String, onAnswer: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(MakoShapes.Card).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(role = Role.Button, onClick = onAnswer).padding(10.dp),
+    Raised(Modifier.padding(start = MakoSpace.Float, end = MakoSpace.Float, top = 10.dp, bottom = 6.dp), onClick = onAnswer) { Row(
+        Modifier.fillMaxWidth().padding(MakoSpace.Inset),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -791,7 +789,7 @@ private fun QuestionBanner(question: String, onAnswer: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         MakoButton(stringResource(R.string.answer), onAnswer, small = true)
-    }
+    } }
 }
 
 private data class UsageMetric(val name: String, val used: Float, val resetText: String = "")
@@ -830,7 +828,7 @@ internal fun UsageRing(u: Usage) {
     val parts = buildList {
         if (u.window > 0L) add(UsageMetric(contextLabel, (u.context.toFloat() / u.window).coerceIn(0f, 1f)))
         for (l in u.limitsList) {
-            val resetText = formatReset(l.resets, nowMs)
+            val resetText = resetText(l.resets, nowMs)
             val expired = l.resets > 0L && l.resets * 1000L <= nowMs
             val fraction = if (expired) 0f else (l.used / 100.0).toFloat().coerceIn(0f, 1f)
             add(UsageMetric(limitLabel(l.minutes, quotaLabel, fiveHoursLabel, weekLabel), fraction, resetText))
@@ -860,7 +858,7 @@ internal fun UsageRing(u: Usage) {
             }
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            Column(Modifier.width(248.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.width(248.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (metric in parts) {
                     val color = usageColor(metric.used)
                     Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -887,7 +885,7 @@ internal fun UsageRing(u: Usage) {
                                 metric.resetText.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.usage_resets_in, it) },
                             ),
                             style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 5.dp),
+                            modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                 }
@@ -936,12 +934,12 @@ private fun PendingUserBubble(pending: PendingMessage, modifier: Modifier = Modi
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
-            shape = RoundedCornerShape(17.dp),
+            shape = MakoShapes.Card,
             modifier = Modifier.atMost(0.84f),
         ) {
             Text(
                 pending.text,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -949,7 +947,7 @@ private fun PendingUserBubble(pending: PendingMessage, modifier: Modifier = Modi
         Row(
             modifier = Modifier.padding(end = 6.dp).alpha(sendingAlpha),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             PulsingStatusDot(MaterialTheme.colorScheme.onSurfaceVariant, active = true, size = 5.dp)
             Text(
@@ -1007,7 +1005,7 @@ private fun LiveToolCard(block: LiveBlock, modifier: Modifier = Modifier) {
 private fun CompactingBanner() {
     Surface(
         color = StatusColors.Compacting.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         border = BorderStroke(MakoColors.hairlineWidth, StatusColors.Compacting.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
@@ -1051,7 +1049,7 @@ private fun BackgroundTasksCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
@@ -1206,12 +1204,12 @@ internal fun MessageItem(
         }
     }
     when {
-        m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             MessagePictures(m, pictures)
             Documents()
             if (m.text.isNotBlank()) Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shape = RoundedCornerShape(17.dp),
+                shape = MakoShapes.Card,
                 modifier = Modifier
                     .atMost(0.84f)
                     .then(
@@ -1223,7 +1221,7 @@ internal fun MessageItem(
                     ),
             ) {
                 Text(
-                    linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -1368,7 +1366,7 @@ private fun ToolDetail(name: String, body: String) {
             )
             if (more) Text(
                 stringResource(R.string.show_all), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { full = true }.padding(horizontal = 8.dp, vertical = 5.dp),
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { full = true }.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MakoShapes.Inset, modifier = Modifier.fillMaxWidth()) {
@@ -1387,7 +1385,7 @@ private fun ToolDetail(name: String, body: String) {
 @Composable
 internal fun FullText(title: String, text: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    FullDialog(onClose) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1421,7 +1419,7 @@ private fun toolIcon(kind: String): ImageVector = when (kind) {
 @Composable
 private fun SubagentSummary(active: Int, ended: Int, expanded: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MakoShapes.Inset,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier,
     ) {
@@ -1451,7 +1449,7 @@ private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifi
     val active = sub.running && sessionRunning
     val tint = if (active) MakoColors.statusInk(StatusColors.Working) else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MakoShapes.Inset,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier,
     ) {

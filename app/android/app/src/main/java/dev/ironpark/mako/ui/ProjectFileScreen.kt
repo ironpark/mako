@@ -34,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -42,6 +41,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +59,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.google.protobuf.Timestamp
@@ -132,20 +130,14 @@ internal fun ProjectFileScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Column {
-                Text(baseName(path), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(relativeRemote(root, path), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
-            actions = {
+        ScreenBar(baseName(path), onBack, note = relativeRemote(root, path)) {
                 if (diffPath.isNotEmpty() && !deleted) IconButton(onClick = { diff = !diff }) {
                     Icon(if (diff) MakoIcons.File else MakoIcons.Diff,
-                        stringResource(if (diff) R.string.view_file else R.string.view_diff))
+                        stringResource(if (diff) R.string.view_file else R.string.view_diff), Modifier.size(20.dp))
                 }
                 if (!diff && canPreview && edit == null) IconButton(onClick = { preview = !preview }) {
                     Icon(if (preview) Icons.Outlined.Code else MakoIcons.File,
-                        stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown))
+                        stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown), Modifier.size(20.dp))
                 }
                 if (!diff && !deleted && !imageFile(path) && !path.endsWith(".pdf", ignoreCase = true) && edit == null) {
                     IconButton(enabled = restored && editableFile != null, onClick = {
@@ -153,11 +145,11 @@ internal fun ProjectFileScreen(
                         editableFile = null // read again after the edit
                         onDisk = null
                         edits.begin(files.node, path, cur.text, cur.file.modTime)
-                    }) { Icon(MakoIcons.Edit, stringResource(R.string.edit_file)) }
+                    }) { Icon(MakoIcons.Edit, stringResource(R.string.edit_file), Modifier.size(20.dp)) }
                 }
                 if (edit != null) {
                     IconButton(enabled = !saving, onClick = { edits.discard(files.node, path) }) {
-                        Icon(MakoIcons.Close, stringResource(R.string.cancel))
+                        Icon(MakoIcons.Close, stringResource(R.string.cancel), Modifier.size(20.dp))
                     }
                     IconButton(enabled = !saving, onClick = {
                         scope.launch {
@@ -178,10 +170,9 @@ internal fun ProjectFileScreen(
                 IconButton(onClick = { scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", path)))
                     Toast.makeText(context, R.string.path_copied, Toast.LENGTH_SHORT).show()
-                } }) { Icon(MakoIcons.Copy, stringResource(R.string.copy_file_path)) }
-                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh)) }
-            },
-        )
+                } }) { Icon(MakoIcons.Copy, stringResource(R.string.copy_file_path), Modifier.size(20.dp)) }
+                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh), Modifier.size(20.dp)) }
+            }
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (diff) {
@@ -194,7 +185,7 @@ internal fun ProjectFileScreen(
                             resultDiff.linesCount == 0 -> Message(stringResource(R.string.diff_empty), stringResource(R.string.diff_empty_body))
                             else -> {
                                 val lines = remember(resultDiff) { resultDiff.linesList.map { SourceLine(it.text, it.new, it.old, it.op) } }
-                                SourceViewer(lines, diff = true)
+                                SourceViewer(lines, langOf(path), diff = true)
                             }
                         }
                     }
@@ -256,7 +247,7 @@ internal fun ProjectFileScreen(
                             else -> {
                                 val lines = remember(opened.text) { opened.text.lines().mapIndexed { index, text -> SourceLine(text, index + 1L) } }
                                 if (line > lines.size && opened.file.truncated) FileNotice(stringResource(R.string.file_line_not_loaded))
-                                SourceViewer(lines, initialLine = line)
+                                SourceViewer(lines, langOf(path), initialLine = line)
                             }
                         }
                     }
@@ -268,36 +259,50 @@ internal fun ProjectFileScreen(
 
 /** Shared horizontal scrolling keeps line numbers and diff columns aligned. */
 @Composable
-internal fun SourceViewer(lines: List<SourceLine>, diff: Boolean = false, initialLine: Long = 0) {
+internal fun SourceViewer(lines: List<SourceLine>, lang: Lang? = null, diff: Boolean = false, initialLine: Long = 0) {
     val list = rememberLazyListState()
     val style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val columns = remember(lines) { lines.maxOfOrNull { it.text.length }?.coerceAtMost(240) ?: 0 }
     val letter = measurer.measure("M", style).size.width
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val added = if (dark) Color(0xFF7EE787) else Color(0xFF1A7F37)
-    val removed = if (dark) Color(0xFFFF7B72) else Color(0xFFCF222E)
+    val put = MakoColors.statusFill(StatusColors.Good)
+    val out = MakoColors.statusFill(StatusColors.Error)
+    val ink = codeColors
+    // Read off the screen's thread; the text stands without its colours until then.
+    val pieces by produceState<List<List<Piece>>>(emptyList(), lines, lang) {
+        value = if (lang == null) emptyList() else withContext(Dispatchers.Default) {
+            inkDiff(lang, lines.size, { lines[it].op.firstOrNull() ?: ' ' }, { lines[it].text })
+        }
+    }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     LaunchedEffect(lines, initialLine) {
         if (initialLine > 0 && lines.isNotEmpty()) list.scrollToItem((initialLine - 1).coerceIn(0, lines.lastIndex.toLong()).toInt())
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = maxOf(maxWidth, with(density) { (columns * letter).toDp() } + if (diff) 112.dp else 64.dp)
+        val width = maxOf(maxWidth, with(density) { (columns * letter).toDp() } + if (diff) 128.dp else 64.dp)
         SelectionContainer {
             Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                LazyColumn(state = list, modifier = Modifier.width(width).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    itemsIndexed(lines) { _, row ->
-                        val color = when (row.op) { "+" -> added; "-" -> removed; "@" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurface }
+                LazyColumn(state = list, modifier = Modifier.width(width).fillMaxHeight(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                    itemsIndexed(lines) { i, row ->
                         val background = when {
-                            row.op in listOf("+", "-", "@") -> color.copy(alpha = if (dark) 0.12f else 0.06f)
+                            row.op == "+" -> put.copy(alpha = 0.13f)
+                            row.op == "-" -> out.copy(alpha = 0.11f)
+                            row.op == "@" -> MaterialTheme.colorScheme.surfaceContainerHigh
                             initialLine > 0 && row.number == initialLine -> MaterialTheme.colorScheme.secondaryContainer
                             else -> Color.Transparent
                         }
                         Row(Modifier.fillMaxWidth().background(background).padding(vertical = 2.dp)) {
                             if (diff) Text(row.old.takeIf { it > 0 }?.toString().orEmpty(), Modifier.width(44.dp).padding(end = 6.dp), style = style, color = muted, textAlign = TextAlign.End)
                             Text(row.number.takeIf { it > 0 }?.toString().orEmpty(), Modifier.width(44.dp).padding(end = 6.dp), style = style, color = muted, textAlign = TextAlign.End)
-                            Text((if (diff && row.op != "@") row.op + " " else "") + row.text, Modifier.weight(1f).padding(end = 8.dp), style = style, color = color)
+                            if (diff && row.op != "@") Text(
+                                row.op, Modifier.width(16.dp), style = style,
+                                color = MakoColors.statusInk(if (row.op == "-") StatusColors.Error else StatusColors.Good),
+                            )
+                            Text(
+                                remember(row, pieces, ink) { ink.line(row.text, pieces.getOrNull(i).orEmpty()) }, Modifier.weight(1f).padding(end = 8.dp), style = style, softWrap = false,
+                                color = if (row.op == "@") MakoColors.faint else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                 }

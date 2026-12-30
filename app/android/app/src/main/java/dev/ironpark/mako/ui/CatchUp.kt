@@ -43,8 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.ReadChat
@@ -71,13 +69,13 @@ internal fun CatchUp(mesh: Mesh, o: Overview, onOpen: (String) -> Unit, onDismis
     val scope = rememberCoroutineScope()
     val act = actor()
     val at = pager.currentPage.coerceIn(sessions.indices)
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    FullDialog(onDismiss) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val step = stringResource(R.string.n_of_m, at + 1, sessions.size)
                 Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp, end = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
                     CircleIconButton(MakoIcons.Close, stringResource(R.string.close), onDismiss)
-                    Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = step }, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = step }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (i in sessions.indices) Box(
                             Modifier.weight(1f).height(4.dp).background(if (i <= at) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
                         )

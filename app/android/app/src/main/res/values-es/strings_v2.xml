@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">Compactando</string>
+    <string name="clear">Borrar</string>
+    <string name="copied">Copiado</string>
+    <string name="disabled">Desactivado</string>
+    <string name="dismiss">Cerrar</string>
+    <string name="loading">Cargando…</string>
+    <string name="menu">Menú</string>
+    <string name="reload">Recargar</string>
+    <string name="diff">Diff</string>
+
+    <string name="fast_mode">Rápido</string>
+    <string name="fast_mode_on">Modo rápido activado</string>
+    <string name="fast_mode_off">Modo rápido desactivado</string>
+
+    <string name="goal_label">Objetivo</string>
+    <string name="goal_paused">En pausa</string>
+    <string name="goal_blocked">Bloqueado</string>
+    <string name="goal_usage_limited">Límite de uso</string>
+    <string name="goal_budget_limited">Límite de presupuesto</string>
+    <string name="goal_set">Fijar objetivo</string>
+    <string name="goal_edit">Editar objetivo</string>
+    <string name="goal_clear">Borrar objetivo</string>
+    <string name="goal_pause">Pausar objetivo</string>
+    <string name="goal_resume">Reanudar objetivo</string>
+    <string name="goal_drop">Abandonar objetivo</string>
+    <string name="goal_hint">Describe el objetivo que hay que alcanzar</string>
+    <string name="goal_save">Guardar</string>
+
+    <string name="prompt_suggestion">Sugerencia de prompt</string>
+
+    <string name="queued_prompts_header">En cola (%1$d)</string>
+    <string name="queued_prompt_cancel">Cancelar prompt en cola</string>
+
+    <string name="side_question_title">Pregunta aparte</string>
+    <string name="side_question_menu">Pregunta aparte (/btw)</string>
+    <string name="side_question_not_logged">No se añade al historial de la sesión</string>
+    <string name="side_question_hint">Pregunta sin interrumpir el turno…</string>
+    <string name="side_question_ask">Preguntar</string>
+    <string name="side_question_ask_another">Preguntar otra cosa</string>
+    <string name="side_question_loading">Haciendo la pregunta aparte…</string>
+    <string name="side_question_to_composer">Al borrador</string>
+    <string name="side_question_mode_appserver">Hilo efímero</string>
+    <string name="side_question_mode_fallback">Alternativa de solo lectura</string>
+
+    <string name="rewind_title">Rebobinar desde el turno</string>
+    <string name="rewind_body">Bifurca esta conversación antes del mensaje elegido o restaura los archivos a un punto de control del código.</string>
+    <string name="rewind_code_only_body">Esta sesión no permite rebobinar la conversación. Restaura los archivos a un punto de control del código.</string>
+    <string name="fork_conversation">Bifurcar conversación</string>
+    <string name="fork_conversation_done">Se abrió la sesión bifurcada</string>
+    <string name="rewind_conversation">Rebobinar conversación</string>
+    <string name="rewind_both">Rebobinar código y conversación</string>
+    <string name="rewind_code_only">Restaurar solo el código</string>
+    <string name="rewind_code_checkpoints">Puntos de control del código</string>
+    <string name="rewind_loading_checkpoints">Cargando puntos de control del código…</string>
+    <string name="rewind_no_checkpoints">Esta sesión no tiene puntos de control del código.</string>
+    <string name="rewind_turn_checkpoint">Punto de control del turno</string>
+    <string name="rewind_safety_snapshot">Copia de seguridad previa a la restauración</string>
+    <string name="rewind_forked">Se abrió la sesión rebobinada</string>
+    <string name="rewind_code_restored">Código restaurado (copia de seguridad %1$s)</string>
+    <string name="rewind_code_restore_failed">Sesión bifurcada, pero no se pudo restaurar el código: %1$s</string>
+
+    <string name="repo_trust_skipped_title">Se omitieron los comandos de preparación del worktree</string>
+    <string name="repo_trust_dialog_title">Revisar archivo de comandos del repositorio</string>
+    <string name="repo_trust_dialog_body">Mako solo ejecuta comandos de archivos del repositorio mientras confíes en el contenido exacto que se muestra abajo.</string>
+    <string name="repo_trust_allow">Confiar en este archivo</string>
+    <string name="repo_trust_already">Ya es de confianza</string>
+    <string name="repo_trust_changed">Este archivo cambió en el disco desde que se cargó. Recárgalo para revisar el contenido actual antes de confiar en él.</string>
+    <string name="repo_trust_trusted">El archivo de comandos del repositorio es de confianza</string>
+
+    <string name="account_usage">Uso de la cuenta</string>
+    <string name="account_usage_unsupported">Actualiza el daemon de Mako de un equipo conectado para ver el uso de la cuenta.</string>
+    <string name="account_usage_empty">No hay datos de uso de la cuenta</string>
+    <string name="account_usage_empty_body">Inicia sesión en Claude, Codex o Antigravity en este equipo para ver las cuotas aquí.</string>
+
+    <string name="routines">Rutinas</string>
+    <string name="routines_unsupported">Actualiza el daemon de Mako de un equipo conectado para gestionar rutinas.</string>
+    <string name="routines_empty">No hay rutinas configuradas</string>
+    <string name="routines_empty_body">Crea en tu equipo rutinas programadas o activadas por Forge para ejecutarlas y seguirlas aquí.</string>
+    <string name="routines_recent_runs">Ejecuciones recientes</string>
+    <string name="routine_run_now">Ejecutar ahora</string>
+    <string name="routine_started">Rutina %1$s iniciada</string>
+    <string name="routine_trigger_cron">Horario cron</string>
+    <string name="routine_trigger_pr">Nueva pull request</string>
+    <string name="routine_trigger_ci">Ejecución de CI fallida</string>
+
+    <string name="block_scope_folder">Carpeta</string>
+    <string name="block_scope_needs_folder">No hay carpetas en %1$s</string>
+    <string name="block_scope_needs_folder_detail">Abre una carpeta de proyecto o inicia una sesión en este equipo para ver los paneles de carpeta.</string>
+    <string name="timeline">Cronología</string>
+    <string name="timeline_empty">La cronología no tiene carriles</string>
+
+    <string name="branch_from_here">Ramificar desde aquí</string>
+    <string name="branch_body">Inicia una sesión nueva justo antes de este turno. Los turnos anteriores se traspasan, este prompt queda en el borrador de la nueva sesión para que lo edites antes de enviarlo y la sesión actual no se toca.</string>
+    <string name="branch_target_agent">Agente de destino</string>
+    <string name="branch_action">Ramificar sesión</string>
+    <string name="branch_created">Ramificada en una sesión nueva</string>
+
+    <string name="settings_theme">Tema</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="settings_tool_activity">Actividad de herramientas</string>
+    <string name="tool_activity_verbose">Detallada</string>
+    <string name="tool_activity_verbose_body">Muestra cada llamada desplegada por separado</string>
+    <string name="tool_activity_compact">Compacta</string>
+    <string name="tool_activity_compact_body">Agrupa llamadas seguidas a la misma herramienta</string>
+    <string name="tool_activity_balanced">Equilibrada</string>
+    <string name="tool_activity_balanced_body">Pliega las series de varios pasos en una tarjeta de resumen</string>
+    <string name="tool_activity_quiet">Discreta</string>
+    <string name="tool_activity_quiet_body">Muestra una etiqueta compacta al pie por cada serie completada</string>
+    <string name="tool_activity_ghost">Fantasma</string>
+    <string name="tool_activity_ghost_body">Oculta las llamadas completadas salvo que haya un problema</string>
+    <string name="tool_activity_reset_default">Usar ajuste predeterminado</string>
+    <string name="chat_thought_process">Razonamiento</string>
+
+    <string name="switch_agent_menu">Cambiar de agente</string>
+    <string name="switch_agent_title">Cambiar de agente (traspaso)</string>
+    <string name="switch_agent_body">Traspasa el contexto de la conversación de esta sesión a otro agente o perfil de este equipo.</string>
+    <string name="switch_agent_target">Agente de destino</string>
+    <string name="switch_agent_current">Actual</string>
+    <string name="switch_agent_none">No hay otros agentes disponibles en este equipo.</string>
+    <string name="switch_agent_budget">Presupuesto de contexto del traspaso</string>
+    <string name="switch_agent_note">Nota de traspaso (opcional)</string>
+    <string name="switch_agent_note_hint">Enfoque o siguiente paso para el nuevo agente…</string>
+    <string name="switch_agent_confirm">Cambiar de agente</string>
+    <string name="switch_agent_done">Se cambió a %1$s</string>
+    <string name="resume_session_menu">Reanudar sesión</string>
+    <string name="session_ended_banner">Sesión finalizada</string>
+    <string name="session_ended_resume_hint">Reanuda esta sesión aquí mismo para continuar la conversación.</string>
+    <string name="session_asleep_banner">Sesión dormida</string>
+    <string name="session_asleep_hint">Despiértala o envía un mensaje para seguir con la conversación.</string>
+    <string name="session_wake">Despertar</string>
+    <string name="session_waking">Despertando…</string>
+    <string name="session_wake_failed">La sesión no despertó. Inténtalo de nuevo.</string>
+
+    <string name="processes_menu">Procesos</string>
+    <string name="processes_title">Procesos de la sesión</string>
+    <string name="processes_load_failed">No se pudieron cargar los procesos</string>
+    <string name="processes_unsupported">Lista de procesos no disponible</string>
+    <string name="processes_unsupported_body">Este equipo no informa de los procesos hijos de las sesiones.</string>
+    <string name="processes_empty">No hay procesos en ejecución</string>
+    <string name="processes_empty_body">Aquí aparecen los comandos activos y los procesos hijos creados por esta sesión.</string>
+    <string name="process_leader">Agente</string>
+    <string name="process_stop">Detener proceso</string>
+    <string name="process_stopped">Proceso %1$d detenido</string>
+
+    <string name="agent_message_placeholder">Mensaje al agente…</string>
+
+    <string name="meta_prompts_empty">Ningún metaprompt coincide</string>
+    <string name="meta_prompt_running">Ejecutando //%1$s…</string>
+    <string name="meta_prompt_done">//%1$s terminado</string>
+    <string name="mentions_empty">Ningún archivo coincide</string>
+    <string name="block_browser_title">Vista previa del navegador</string>
+    <string name="block_browser_empty">Sin URL</string>
+    <string name="block_browser_open">Abrir</string>
+
+    <string name="browser_back">Atrás</string>
+    <string name="browser_forward">Adelante</string>
+    <string name="browser_reload">Recargar</string>
+
+    <string name="edit_file">Editar archivo</string>
+    <string name="save">Guardar</string>
+    <string name="file_saved">Archivo guardado</string>
+
+    <string name="git_history">Historial</string>
+    <string name="git_history_empty">No se encontraron commits</string>
+    <string name="git_commit_title">Hacer commit de los cambios</string>
+    <string name="git_commit_summary">Archivos modificados que entrarán en el commit: %1$d.</string>
+    <string name="git_commit_message">Mensaje del commit</string>
+    <string name="git_commit_message_hint">Describe tus cambios…</string>
+    <string name="git_push_after_commit">Hacer push tras el commit</string>
+    <string name="git_commit_action">Commit</string>
+    <string name="git_committed">Commit hecho</string>
+    <string name="git_committed_and_pushed">Commit y push hechos</string>
+    <string name="git_pull">Pull</string>
+    <string name="git_pulled">Se trajeron los últimos cambios</string>
+    <string name="git_push">Push</string>
+    <string name="git_pushed">Push hecho al remoto</string>
+    <string name="git_stash">Stash</string>
+    <string name="git_stashed">Cambios guardados en el stash</string>
+    <string name="git_discard_file">Descartar cambios</string>
+    <string name="git_discard_file_body">¿Descartar los cambios sin commit de %1$s? No se puede deshacer.</string>
+    <string name="git_discard_confirm">Descartar</string>
+    <string name="git_discarded">Cambios descartados</string>
+    <string name="git_changed_files">Archivos modificados (%1$d)</string>
+
+    <string name="promote_worktree_menu">Mover a un worktree</string>
+    <string name="promote_worktree_title">Mover a un worktree de Git</string>
+    <string name="promote_worktree_body">Crea un worktree de Git aislado para esta sesión, para que edite código sin afectar al checkout principal.</string>
+    <string name="promote_worktree_branch">Nombre de la rama (opcional)</string>
+    <string name="promote_worktree_branch_hint">Déjalo vacío para generarlo</string>
+    <string name="promote_worktree_base">Rama base (opcional)</string>
+    <string name="promote_worktree_base_hint">Rama HEAD predeterminada</string>
+    <string name="promote_worktree_keep_main">Dejar los cambios sin commit en el principal</string>
+    <string name="promote_worktree_keep_main_hint">Si se desactiva, los archivos con cambios pasan al nuevo worktree.</string>
+    <string name="promote_worktree_confirm">Mover a un worktree</string>
+    <string name="promote_worktree_done">Movida al worktree %1$s</string>
+    <string name="promote_worktree_done_moved">Movida al worktree %1$s (archivos movidos: %2$d)</string>
+
+    <string name="routine_create">Nueva rutina</string>
+    <string name="routine_name_label">Nombre</string>
+    <string name="routine_name_hint">Revisión nocturna</string>
+    <string name="routine_trigger_label">Activador</string>
+    <string name="routine_schedule_label">Horario</string>
+    <string name="routine_project_label">Carpeta del proyecto</string>
+    <string name="routine_agent_label">Agente</string>
+    <string name="routine_prompt_label">Prompt</string>
+    <string name="routine_prompt_hint">Instrucciones para el agente cuando se ejecute esta rutina…</string>
+    <string name="routine_worktree_label">Usar un worktree nuevo en cada ejecución</string>
+    <string name="routine_create_confirm">Crear</string>
+    <string name="routine_created">Rutina %1$s creada</string>
+    <string name="routine_delete_title">Eliminar rutina</string>
+    <string name="routine_delete_body">¿Eliminar la rutina %1$s? Dejará de ejecutarse según su horario.</string>
+    <string name="routine_delete_confirm">Eliminar</string>
+    <string name="routine_deleted">Rutina %1$s eliminada</string>
+
+    <string name="session_ports_menu">Puertos en escucha</string>
+    <string name="session_ports_title">Puertos de la sesión</string>
+    <string name="session_ports_empty">No se detectaron puertos en escucha</string>
+    <string name="session_ports_empty_body">Los servidores de desarrollo locales o puertos TCP que abra esta sesión aparecerán aquí para verlos con un toque.</string>
+    <string name="session_port_server">Servidor local</string>
+
+    <string name="worktree_setup_queued">Preparación del worktree en cola…</string>
+    <string name="worktree_setup_running">Preparando el worktree…</string>
+    <string name="worktree_setup_failed">Falló la preparación del worktree</string>
+    <string name="worktree_setup_interrupted">Preparación del worktree interrumpida</string>
+    <string name="worktree_leftovers_menu">Worktrees sobrantes</string>
+    <string name="worktree_leftovers_title">Worktrees sobrantes</string>
+    <string name="worktree_leftovers_empty">No hay worktrees sobrantes</string>
+    <string name="worktree_leftovers_empty_body">Los traslados a un worktree interrumpidos o huérfanos se guardan aquí para poder recuperarlos.</string>
+    <string name="worktree_leftover_dirty">%1$d modificados</string>
+    <string name="worktree_leftover_resume">Reanudar traslado</string>
+    <string name="worktree_leftover_keep">Conservar</string>
+    <string name="worktree_leftover_retire">Retirar</string>
+    <string name="worktree_leftover_resolved">Worktree sobrante resuelto</string>
+
+    <string name="git_branches_action">Ramas</string>
+    <string name="git_branches_title">Ramas de Git</string>
+    <string name="git_branch_new">Nueva rama</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">Crear</string>
+    <string name="git_branches_local">Ramas locales</string>
+    <string name="git_branches_remote">Ramas remotas</string>
+    <string name="git_branch_switched">Se cambió a %1$s</string>
+    <string name="git_worktrees_action">Worktrees (%1$d)</string>
+    <string name="git_worktrees_title">Worktrees de Git</string>
+    <string name="git_worktrees_empty">No hay worktrees registrados</string>
+    <string name="git_worktree_main">principal</string>
+    <string name="git_worktree_dirty">con cambios</string>
+    <string name="git_worktree_locked">bloqueado</string>
+    <string name="git_worktree_prunable">se puede podar</string>
+    <string name="git_worktree_remove">Quitar worktree</string>
+    <string name="git_worktree_remove_body">¿Quitar el worktree %1$s?</string>
+    <string name="git_worktree_remove_dirty_body">El worktree %1$s tiene cambios sin commit. ¿Forzar su eliminación?</string>
+    <string name="git_worktree_removed">Worktree quitado</string>
+
+    <string name="devices">Dispositivos</string>
+    <string name="search_scope_actions">Acciones</string>
+    <string name="queue_prompt">Poner prompt en cola</string>
+    <string name="steer_prompt">Orientar turno activo</string>
+    <string name="settings_language">Idioma</string>
+    <string name="language_phone">Igual que el teléfono</string>
+</resources>

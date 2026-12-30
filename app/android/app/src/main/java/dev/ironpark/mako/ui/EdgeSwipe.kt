@@ -116,7 +116,7 @@ internal fun LastSessionPeek(s: SessionInfo, nodes: List<Node>, pull: Float, mod
         color = if (ready) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 6.dp,
     ) {
-        Row(Modifier.padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             AgentAvatar(s.agent, agentColor(nodes, s.nodeId, s.agent), s.statusColor(), size = 28.dp)
             Spacer(Modifier.width(8.dp))

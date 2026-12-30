@@ -19,6 +19,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -45,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -142,7 +141,7 @@ private fun RowState(s: SessionInfo) {
 @Composable
 internal fun PlaceText(place: String, node: Node?, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (node?.relayed() == true) Icon(MakoIcons.Via, stringResource(R.string.relayed), Modifier.padding(end = 3.dp).size(13.dp), tint = MakoColors.faint)
+        if (node?.relayed() == true) Icon(MakoIcons.Via, stringResource(R.string.relayed), Modifier.padding(end = 4.dp).size(13.dp), tint = MakoColors.faint)
         Text(place, style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -194,7 +193,7 @@ internal fun SessionRow(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     menu = true
                 })
-                .padding(horizontal = MakoSpace.Gutter, vertical = 7.dp),
+                .padding(horizontal = MakoSpace.Gutter, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SessionAvatar(s, nodes, ground = if (chosen) colors.surfaceContainerHigh else colors.surface)
@@ -207,7 +206,7 @@ internal fun SessionRow(
                             fontWeight = if (live) FontWeight.SemiBold else FontWeight.Medium, color = if (live) colors.onSurface else colors.onSurfaceVariant,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (pinned) Icon(MakoIcons.Pin, stringResource(R.string.pinned), Modifier.padding(start = 5.dp).size(13.dp), tint = MakoColors.faint)
+                        if (pinned) Icon(MakoIcons.Pin, stringResource(R.string.pinned), Modifier.padding(start = 4.dp).size(13.dp), tint = MakoColors.faint)
                         if (kids.isNotEmpty()) FamilyDotsPill(kids, Modifier.padding(start = 6.dp))
                     }
                     Spacer(Modifier.width(8.dp))
@@ -287,7 +286,8 @@ private fun ProjectStates(sum: ProjectSummary, unread: Int, modifier: Modifier =
     val style = MaterialTheme.typography.bodySmall.tabular()
     @Composable fun word(text: String, status: Color) =
         Text(text, style = style, fontWeight = FontWeight.Medium, color = MakoColors.statusInk(status), maxLines = 1)
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // What there is no room for, as in a longer language, is left out whole, the least pressing first.
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), maxLines = 1) {
         if (sum.needsYou > 0) word(pluralStringResource(R.plurals.n_need_you, sum.needsYou, sum.needsYou), StatusColors.Needs)
         if (sum.working > 0) word(pluralStringResource(R.plurals.n_working, sum.working, sum.working), StatusColors.Working)
         if (unread > 0) word(pluralStringResource(R.plurals.n_done, unread, unread), StatusColors.Unread)
@@ -327,20 +327,17 @@ internal fun ProjectCard(mesh: Mesh, p: ProjectItem, onClick: () -> Unit, modifi
     val lead = remember(p) { p.lead() }
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    val ground = MaterialTheme.colorScheme.surfaceContainerLow
     Box(modifier) {
-        Column(
-            Modifier.fillMaxWidth().pressScale().clip(MakoShapes.Card).background(ground).combinedClickable(onClick = onClick, onLongClick = {
+        Raised(Modifier.pressScale()) { Column(
+            Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 menu = true
-            }).padding(10.dp),
+            }).padding(MakoSpace.Inset),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MaterialTheme(MaterialTheme.colorScheme.copy(surface = ground)) {
-                    ProjectTile(p.look, Modifier.shared("tile:${p.key}"), merged = p.roots.size > 1)
-                }
-                Spacer(Modifier.width(9.dp))
+                ProjectTile(p.look, Modifier.shared("tile:${p.key}"), merged = p.roots.size > 1)
+                Spacer(Modifier.width(8.dp))
                 Column {
                     Text(p.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(p.makeup(mesh), style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -351,7 +348,7 @@ internal fun ProjectCard(mesh: Mesh, p: ProjectItem, onClick: () -> Unit, modifi
                 lead?.label().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-        }
+        } }
         ProjectMenu(p, menu, { menu = false }, onPin, onNew)
     }
 }
@@ -376,7 +373,7 @@ internal fun ProjectRow(mesh: Mesh, p: ProjectItem, onClick: () -> Unit, modifie
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     menu = true
                 }) else null)
-                .padding(horizontal = MakoSpace.Gutter, vertical = 7.dp),
+                .padding(horizontal = MakoSpace.Gutter, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProjectTile(p.look, Modifier.shared("tile:${p.key}"), merged = p.roots.size > 1)
@@ -410,7 +407,7 @@ internal fun ActionRow(
     val ink = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Row(
         modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 44.dp)
-            .padding(horizontal = MakoSpace.Gutter, vertical = 5.dp).alpha(if (enabled) 1f else 0.5f),
+            .padding(horizontal = MakoSpace.Gutter, vertical = 4.dp).alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = if (danger) ink else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -432,7 +429,7 @@ internal val ActionInset = MakoSpace.Gutter + 20.dp + MakoSpace.RowGap
 @Composable
 internal fun ListHeading(text: String, modifier: Modifier = Modifier, action: String? = null, opens: Boolean = false, onAction: () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 10.dp, top = 14.dp).heightIn(min = 28.dp),
+        modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 10.dp, top = 12.dp).heightIn(min = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SectionLabel(text, Modifier.weight(1f))

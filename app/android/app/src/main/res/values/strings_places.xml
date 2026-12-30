@@ -172,4 +172,5 @@
     <string name="launch_empty">Start an empty session</string>
     <string name="launch_starting">Starting…</string>
     <string name="switch_agent_about">Hands the conversation so far to another agent</string>
+    <string name="diff_reading">Reading what changed…</string>
 </resources>

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -106,7 +105,7 @@ internal fun ProgramStatusBanner(
     }
     Surface(
         color = container,
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         border = BorderStroke(MakoColors.hairlineWidth, accent.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
@@ -187,7 +186,7 @@ internal fun WorktreeSetupBanner(
     Surface(
         color = if (failed) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
         else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -334,7 +333,7 @@ internal fun WorktreeLeftoversDialog(
                             val busy = busyToken == item.token
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {

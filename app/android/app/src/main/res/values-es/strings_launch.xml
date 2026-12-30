@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launch_prompt_hint">¿Qué debe hacer?</string>
+    <string name="launch_start_and_send">Iniciar y enviar</string>
+    <string name="launch_model_effort">Modelo y esfuerzo</string>
+    <string name="launch_effort">Esfuerzo</string>
+    <string name="launch_default">Por defecto</string>
+    <string name="launch_default_named">Por defecto (%1$s)</string>
+    <string name="launch_more_models">Más (%1$d)</string>
+    <string name="launch_fewer_models">Ver menos</string>
+    <string name="launch_loading_models">Cargando modelos…</string>
+    <string name="launch_refresh_models">Actualizar modelos</string>
+    <string name="launch_session_name_hint">Nombre de la sesión (opcional)</string>
+    <string name="launch_yolo_body">Usa herramientas sin pedir permiso</string>
+    <string name="launch_worktree_body">Empieza en una rama y una copia de trabajo aisladas</string>
+    <string name="launch_branch_hint">Déjalo vacío para generar un nombre de rama</string>
+    <string name="controls_permission_mode">Modo de permisos</string>
+    <string name="controls_model_effort">Modelo y esfuerzo</string>
+    <string name="controls_models_header">Modelo</string>
+    <string name="controls_efforts_header">Esfuerzo</string>
+    <string name="mode_dont_ask">No preguntar</string>
+</resources>

@@ -177,7 +177,7 @@ internal fun FamilyDotsPill(kids: List<SessionInfo>, modifier: Modifier = Modifi
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -282,7 +282,7 @@ private fun FamilyMemberChip(
     }
     val interaction = remember { MutableInteractionSource() }
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MakoShapes.Inset,
         color = container,
         border = border,
         modifier = Modifier
@@ -294,7 +294,7 @@ private fun FamilyMemberChip(
             .pressScale(interaction, pressedScale = 0.96f),
     ) {
         Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

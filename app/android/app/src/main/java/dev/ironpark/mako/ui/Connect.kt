@@ -95,7 +95,7 @@ internal fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
                 )
                 Spacer(Modifier.height(24.dp))
                 Surface(shape = MakoShapes.Card, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         ConnectionStep(1, R.string.connect_computer, R.string.connect_open)
                         HorizontalDivider(Modifier.padding(start = 40.dp), color = MakoColors.hairline)
                         ConnectionStep(2, R.string.connect_phone, R.string.connect_scan)
@@ -152,7 +152,7 @@ internal fun NotifyCard(onDone: () -> Unit, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
             Row {
                 Icon(MakoIcons.Bell, null, Modifier.padding(top = 1.dp).size(20.dp))
                 Spacer(Modifier.width(12.dp))
@@ -185,4 +185,4 @@ internal fun homeComputers(nodes: List<Node>, sessions: List<SessionInfo>, peers
     }
 }
 
-internal val SmallButton = PaddingValues(horizontal = 18.dp, vertical = 6.dp)
+internal val SmallButton = PaddingValues(horizontal = 16.dp, vertical = 6.dp)

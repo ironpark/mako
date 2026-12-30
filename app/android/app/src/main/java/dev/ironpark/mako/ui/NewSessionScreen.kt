@@ -240,7 +240,7 @@ internal fun NewSessionScreen(
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (project != null) stringResource(R.string.new_session_in, project.label) else stringResource(R.string.new_session),
                 Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -253,7 +253,8 @@ internal fun NewSessionScreen(
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = MakoSpace.Gutter)) {
             if (!isShell) MakoField(
-                prompt, { prompt = it }, stringResource(R.string.launch_prompt_hint), Modifier.padding(bottom = 10.dp), singleLine = false, minLines = 5, maxLines = 12,
+                prompt, { prompt = it }, stringResource(R.string.launch_prompt_hint), Modifier.padding(bottom = 12.dp).lifted(Lift.Rest, MakoShapes.Inset), singleLine = false, minLines = 5, maxLines = 12,
+                ground = MaterialTheme.colorScheme.surfaceContainerLow,
             )
             val modelWord = if (selectedModel.isEmpty() && selectedEffort.isEmpty()) stringResource(R.string.launch_default_model) else listOf(
                 if (selectedModel.isEmpty()) stringResource(R.string.launch_default_model) else findCatalogModel(models, selectedModel)?.let(::modelDisplayName) ?: shortModel(selectedModel),

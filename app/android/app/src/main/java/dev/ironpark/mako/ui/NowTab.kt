@@ -4,9 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -63,10 +64,11 @@ internal fun NowTab(
     mesh: Mesh, o: Overview, state: RootState, actions: RootActions, askNotifications: Boolean, onComputers: () -> Unit,
 ) {
     val act = actor()
+    val workspace by mesh.workspace.collectAsState()
     // What waits is told from whichever space; the rest is of the one shown.
     val at = if (o.view.held) o.view.spaceIndex(state.space.value) else 0
     val groups = remember(o, at) {
-        o.within(if (at == 0) null else homeProjects(o.projects, at, o.view.pinnedProjects).flatMap { p -> p.sessions.map { it.id } }.toSet())
+        o.within(at)
     }
     // What waits keeps its order while it shows, so that a row does not move under a finger:
     // what comes in goes on top, what is answered leaves.
@@ -80,21 +82,7 @@ internal fun NowTab(
     val notify = rememberNotifyAsk(askNotifications && o.nodes.any { it.trustsUs })
     val pins = remember(o.view) { o.view.pinnedSessions.toSet() }
 
-    LazyColumn(Modifier.fillMaxSize(), state.now, contentPadding = PaddingValues(bottom = MakoSpace.UnderBar)) {
-        if (o.sessions.isNotEmpty()) item(key = "title") {
-            val working = groups.working.size
-            TabTitle(
-                when {
-                    needs.isNotEmpty() -> pluralStringResource(R.plurals.waiting_title, needs.size, needs.size)
-                    working > 0 -> stringResource(R.string.now_smooth)
-                    else -> stringResource(R.string.now_quiet)
-                },
-                listOfNotNull(
-                    pluralStringResource(R.plurals.agents_working, working, working).takeIf { working > 0 },
-                    pluralStringResource(R.plurals.new_results, groups.ended.size, groups.ended.size).takeIf { groups.ended.isNotEmpty() },
-                ).joinToString(", ").ifEmpty { stringResource(R.string.nothing_waits) },
-            )
-        }
+    LazyColumn(Modifier.fillMaxSize(), state.now, contentPadding = tabPadding()) {
         if (notify.ask) item(key = "notify") { NotifyCard(notify.done, Modifier.animateItem()) }
         if (needs.isNotEmpty()) {
             item(key = "needs") { ListHeading(stringResource(R.string.needs_you), Modifier.animateItem()) }
@@ -108,7 +96,16 @@ internal fun NowTab(
             if (list.isEmpty()) return
             item(key = name) { heading(Modifier.animateItem()) }
             itemsIndexed(list, key = { _, s -> "$name:${s.nodeId}/${s.id}" }) { i, s ->
-                SessionRow(mesh, o.nodes, s, o.projectOf(s), onClick = { actions.session(s.id) }, Modifier.animateItem().lineAbove(i > 0), pinned = s.id in pins)
+                val pinned = s.id in pins
+                SwipeRow(
+                    right = if (workspace.editable) SwipeAct(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top), MakoIcons.Pin, StatusColors.Compacting) {
+                        act { mesh.pinSession(s, !pinned) }
+                    } else null,
+                    left = if (s.isUnread() && mesh.seesSession(s.nodeId)) SwipeAct(stringResource(R.string.mark_seen), MakoIcons.Checks, StatusColors.Unread) {
+                        act { mesh.seeSession(s) }
+                    } else null,
+                    modifier = Modifier.animateItem().lineAbove(i > 0),
+                ) { SessionRow(mesh, o.nodes, s, o.projectOf(s), onClick = { actions.session(s.id) }, Modifier.background(MaterialTheme.colorScheme.background), pinned = pinned) }
             }
         }
         group("working", groups.working) { ListHeading(stringResource(R.string.filter_working), it) }
@@ -143,7 +140,7 @@ internal fun NowTab(
 private fun LostRow(n: Node, held: List<SessionInfo>, onClick: () -> Unit, modifier: Modifier = Modifier, onRetry: () -> Unit) {
     val waited = held.count { it.needsYou() }
     Row(
-        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = MakoSpace.Gutter, vertical = 7.dp),
+        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = MakoSpace.Gutter, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NodeIcon(n, dim = true)

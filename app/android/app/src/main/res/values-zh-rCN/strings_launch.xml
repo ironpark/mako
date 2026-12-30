@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launch_prompt_hint">要让它做什么？</string>
+    <string name="launch_start_and_send">启动并发送</string>
+    <string name="launch_model_effort">模型和推理强度</string>
+    <string name="launch_effort">推理强度</string>
+    <string name="launch_default">默认</string>
+    <string name="launch_default_named">默认（%1$s）</string>
+    <string name="launch_more_models">更多（%1$d）</string>
+    <string name="launch_fewer_models">收起</string>
+    <string name="launch_loading_models">正在加载模型…</string>
+    <string name="launch_refresh_models">刷新模型</string>
+    <string name="launch_session_name_hint">此会话的名称（可选）</string>
+    <string name="launch_yolo_body">运行时不询问工具权限</string>
+    <string name="launch_worktree_body">在独立的分支和工作副本中启动</string>
+    <string name="launch_branch_hint">留空则自动生成分支名称</string>
+    <string name="controls_permission_mode">权限模式</string>
+    <string name="controls_model_effort">模型和推理强度</string>
+    <string name="controls_models_header">模型</string>
+    <string name="controls_efforts_header">推理强度</string>
+    <string name="mode_dont_ask">不询问</string>
+</resources>

@@ -43,8 +43,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.R
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +122,7 @@ internal fun ChatNavigator(
             value = withContext(Dispatchers.Default) { chatHits(turns, input) }
         }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    FullDialog(onClose) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().imePadding()) {
                 Row(Modifier.padding(end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -161,7 +159,7 @@ internal fun ChatNavigator(
                     LazyColumn {
                         items(results, key = { "${it.key}:${it.index}" }) { hit ->
                             val msg = byKey[hit.key]?.messages?.getOrNull(hit.index) ?: return@items
-                            Column(Modifier.fillMaxWidth().clickable { onJump(hit) }.padding(horizontal = 18.dp, vertical = 12.dp),
+                            Column(Modifier.fillMaxWidth().clickable { onJump(hit) }.padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (query.isNotBlank()) Text(
                                     when {

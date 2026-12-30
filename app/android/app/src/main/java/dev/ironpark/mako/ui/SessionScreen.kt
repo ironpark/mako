@@ -33,18 +33,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,7 +55,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -87,7 +83,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -116,6 +111,7 @@ import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.GitChanges
+import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.HostCancelQueued
 import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
@@ -151,6 +147,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun SessionScreen(
     mesh: Mesh, node: String, id: String, onBack: () -> Unit, home: @Composable () -> Unit, onFiles: (String) -> Unit,
     onChanges: (String) -> Unit = onFiles,
+    /** Opens what changed in a file of the repository at root. */
+    onDiff: (root: String, file: GitFile) -> Unit = { _, _ -> },
     /** Where a swipe past the conversation goes, which is what home shows. */
     onHome: () -> Unit = onBack,
     onAgents: (String) -> Unit = {},
@@ -732,8 +730,9 @@ internal fun SessionScreen(
                         if (chat) stringResource(R.string.tab_chat) else null, stringResource(R.string.tab_terminal),
                         if (folder.isNotEmpty()) stringResource(R.string.changes) else null,
                     ),
-                    pager.targetPage.coerceAtLeast(1) - 1, Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, bottom = 6.dp),
+                    pager.targetPage.coerceAtLeast(1) - 1, Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 4.dp, bottom = 8.dp),
                     counts = listOf(0, 0, changes?.filesCount ?: 0).takeLast(pager.pageCount - 1),
+                    at = { pager.currentPage + pager.currentPageOffsetFraction - 1 },
                 ) { scope.launch { pager.animateScrollToPage(it + 1) } }
                 AnimatedVisibility(
                     visible = family.size >= 2,
@@ -896,7 +895,7 @@ internal fun SessionScreen(
                         } else 0,
                         state = chatState,
                     )
-                    else if (pageTab == 2) SessionChanges(changes) { onChanges(folder) }
+                    else if (pageTab == 2) SessionChanges(mesh, places.firstOrNull(), changes, { onDiff(changes?.root.orEmpty().ifEmpty { folder }, it) }) { onChanges(folder) }
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
                 }
                 // On the page shown alone: what is typed into it is in one place.
@@ -948,7 +947,7 @@ internal fun SessionScreen(
                         if (status.isNotEmpty()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MakoShapes.Inset,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                             ) {
                                 Row(
@@ -1379,9 +1378,8 @@ private const val WAKE_WITHIN = 30_000L
 /** RestingBanner says that a session's program does not run, and offers to start it again. */
 @Composable
 private fun RestingBanner(title: String, hint: String, action: String, enabled: Boolean = true, onAction: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(MakoShapes.Card).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+    Raised(Modifier.padding(start = MakoSpace.Float, end = MakoSpace.Float, top = 10.dp, bottom = 6.dp)) { Row(
+        Modifier.fillMaxWidth().padding(MakoSpace.Inset),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
@@ -1389,7 +1387,7 @@ private fun RestingBanner(title: String, hint: String, action: String, enabled: 
             Text(hint, style = MaterialTheme.typography.bodySmall, color = MakoColors.faint)
         }
         MakoButton(action, onAction, enabled = enabled, small = true)
-    }
+    } }
 }
 
 /**
@@ -1407,7 +1405,7 @@ private fun QuestionCard(s: SessionInfo, onPick: (Int) -> Unit, onAnswer: () -> 
             style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
         )
         if (quick != null) {
-            Column(Modifier.padding(top = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 quick.optionsList.forEachIndexed { i, o -> Choice(o.label, o.description) { onPick(i) } }
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1423,9 +1421,10 @@ private fun QuestionCard(s: SessionInfo, onPick: (Int) -> Unit, onAnswer: () -> 
 
 /** SessionChanges is what is changed and not committed where a session works; a file opens where it can be read and committed. */
 @Composable
-private fun SessionChanges(changes: GitChanges?, onOpen: () -> Unit) {
+private fun SessionChanges(mesh: Mesh, at: Folder?, changes: GitChanges?, onDiff: (GitFile) -> Unit, onOpen: () -> Unit) {
+    val open = rememberOpenDiffs(at)
     val files = changes?.filesList.orEmpty()
-    if (changes == null || files.isEmpty()) {
+    if (at == null || changes == null || files.isEmpty()) {
         EmptyState(stringResource(R.string.no_git_changes), "", Modifier.fillMaxSize().padding(32.dp), icon = MakoIcons.Diff)
         return
     }
@@ -1442,7 +1441,7 @@ private fun SessionChanges(changes: GitChanges?, onOpen: () -> Unit) {
             )
         }
         LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(files, key = { _, f -> f.path }) { i, f -> ChangedFile(f, Modifier.lineAbove(i > 0, MakoSpace.Gutter), onClick = onOpen) }
+            changedFiles(mesh, at, changes, open, onDiff)
         }
         MakoButton(
             stringResource(R.string.git_commit_action), onOpen, Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 8.dp), weight = Weight.Tonal,
@@ -1483,41 +1482,27 @@ private fun SessionHeader(
     onBack: () -> Unit, onProject: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Back says, to TalkBack too, when a session elsewhere waits for you.
-        val back = stringResource(R.string.back) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
-        CircleIconButton(MakoIcons.Back, back, onBack, marked = elsewhere > 0)
-        val others = stringResource(R.string.switch_session)
-        Row(
-            Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = others, onClick = onProject).height(44.dp).padding(end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (session != null) {
-                SessionAvatar(session, nodes, size = 28.dp)
-                Spacer(Modifier.width(9.dp))
-            }
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(
-                    session?.label() ?: project?.label.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() },
-                )
-                Row {
-                    val style = MaterialTheme.typography.bodySmall.tabular()
-                    if (terminal && text.shown > 0) Text(stringResource(R.string.terminal_text_size, text.shown), style = style, color = MakoColors.faint, maxLines = 1)
-                    else {
-                        val stands = session?.let { if (it.needsYou()) it.waitText() else it.statusText() }.orEmpty()
-                        if (stands.isNotEmpty()) Text("$stands · ", style = style, color = MakoColors.statusInk(session!!.statusColor()), maxLines = 1)
-                        Text(
-                            if (session == null) mesh.nodeName(node) else placeOf(project, session, mesh.nodeName(node)),
-                            style = style, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    // Back says, to TalkBack too, when a session elsewhere waits for you.
+    val back = stringResource(R.string.back) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
+    ScreenBar(
+        session?.label() ?: project?.label.orEmpty(), onBack, back = back, marked = elsewhere > 0, ground = Color.Transparent,
+        lead = if (session == null) null else ({ SessionAvatar(session, nodes, size = 28.dp) }),
+        onTitle = onProject, titleAction = stringResource(R.string.switch_session),
+        under = {
+            Row {
+                val style = MaterialTheme.typography.bodySmall.tabular()
+                if (terminal && text.shown > 0) Text(stringResource(R.string.terminal_text_size, text.shown), style = style, color = MakoColors.faint, maxLines = 1)
+                else {
+                    val stands = session?.let { if (it.needsYou()) it.waitText() else it.statusText() }.orEmpty()
+                    if (stands.isNotEmpty()) Text("$stands · ", style = style, color = MakoColors.statusInk(session!!.statusColor()), maxLines = 1)
+                    Text(
+                        if (session == null) mesh.nodeName(node) else placeOf(project, session, mesh.nodeName(node)),
+                        style = style, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            Icon(MakoIcons.Down, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MakoColors.faint)
-        }
-        CircleIconButton(MakoIcons.More, stringResource(R.string.session_actions), { open = true })
-    }
+        },
+    ) { CircleIconButton(MakoIcons.More, stringResource(R.string.session_actions), { open = true }) }
     if (open) Sheet({ open = false }) {
         if (session != null) Row(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
             SessionAvatar(session, nodes)

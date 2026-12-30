@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -53,6 +55,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import dev.ironpark.mako.R
 import kotlin.math.min
 import kotlinx.coroutines.launch
@@ -183,12 +189,12 @@ internal fun PlaceholderRows(count: Int = 4, label: String = "", modifier: Modif
             label, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, modifier = Modifier.padding(bottom = 8.dp),
         )
         repeat(count) {
-            Row(Modifier.fillMaxWidth().alpha(a).padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().alpha(a).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(MakoSpace.Lead).clip(CircleShape).background(shade))
                 Spacer(Modifier.width(MakoSpace.RowGap))
                 Column(Modifier.weight(1f)) {
                     Box(Modifier.fillMaxWidth(0.46f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shade))
-                    Spacer(Modifier.height(7.dp))
+                    Spacer(Modifier.height(8.dp))
                     Box(Modifier.fillMaxWidth(0.76f).height(9.dp).clip(RoundedCornerShape(4.dp)).background(shade))
                 }
             }
@@ -216,7 +222,7 @@ internal fun CircleIconButton(
             Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(20.dp)) }
         }
         if (marked) Box(
-            Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp).size(10.dp)
+            Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).size(10.dp)
                 .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
                 .background(MakoColors.statusFill(StatusColors.Needs), CircleShape),
         )
@@ -254,14 +260,9 @@ internal fun Sheet(onDismiss: () -> Unit, title: String = "", note: String = "",
             }
         },
     ) {
-        val dark = LocalMakoDark.current
-        MaterialTheme(
-            colorScheme = if (dark) colors.copy(
-                surface = colors.surfaceContainerLowest, surfaceContainerLow = Color(0xFF1C1C1F), surfaceContainerHigh = Color(0xFF232327), surfaceContainerHighest = Color(0xFF303035),
-            ) else colors,
-        ) {
+        OnRaised(raisedColors().copy(surface = colors.surfaceContainerLowest)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                if (title.isNotEmpty()) Row(Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp, bottom = 9.dp)) {
+                if (title.isNotEmpty()) Row(Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp, bottom = 8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                         if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -283,3 +284,19 @@ internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) { Icon(MakoIcons.Close, stringResource(R.string.close), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
+
+/** FullDialog is a page over the screen, from edge to edge; the system's bars over it read as the theme has them. */
+@Composable
+internal fun FullDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) =
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val dark = LocalMakoDark.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).run {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+        content()
+    }

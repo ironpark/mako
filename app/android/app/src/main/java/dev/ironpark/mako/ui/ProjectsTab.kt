@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,8 +65,7 @@ internal fun ProjectsTab(mesh: Mesh, o: Overview, state: RootState, actions: Roo
     }
     fun new(p: ProjectItem): (() -> Unit)? = if (canStart) ({ actions.new(p, "") }) else null
 
-    LazyColumn(Modifier.fillMaxSize(), state.projects, contentPadding = PaddingValues(bottom = MakoSpace.UnderBar)) {
-        item(key = "title") { TabTitle(stringResource(R.string.projects)) }
+    LazyColumn(Modifier.fillMaxSize(), state.projects, contentPadding = tabPadding()) {
         if (pinned.isNotEmpty()) {
             item(key = "pinned") { ListHeading(stringResource(R.string.pinned), Modifier.animateItem()) }
             items(pinned.chunked(2), key = { row -> "pinned:" + row.joinToString("\u0000") { it.key } }) { row ->
@@ -99,7 +97,7 @@ internal fun ProjectsTab(mesh: Mesh, o: Overview, state: RootState, actions: Roo
                 ) {
                     for (title in titles?.distinct() ?: listOf(stringResource(R.string.panels_note))) Row(
                         Modifier.clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.surfaceContainerLow).clickable(role = Role.Button) { actions.panels(panelsNode) }
-                            .heightIn(min = 44.dp).padding(start = 11.dp, end = 14.dp),
+                            .heightIn(min = 44.dp).padding(start = 12.dp, end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(MakoIcons.Panel, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

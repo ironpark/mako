@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edit_outdated">Diese Datei wurde geändert, nachdem du mit dem Bearbeiten begonnen hast. Speichern überschreibt die Änderung nicht: Kopiere, was du brauchst, und brich dann ab, um den aktuellen Stand zu sehen.</string>
+    <string name="links_left">Symbolische Links wurden nicht kopiert (%2$d): %1$s</string>
+    <string name="links_left_kept">Symbolische Links wurden nicht kopiert, daher blieb das Original erhalten (%2$d): %1$s</string>
+</resources>

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
@@ -165,7 +164,7 @@ internal fun SessionPortsDialog(
                             val title = p.process.ifBlank { ":${p.port}" }
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -181,7 +180,7 @@ internal fun SessionPortsDialog(
                                 ) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MakoShapes.Small,
                                     ) {
                                         Text(
                                             ":${p.port}",

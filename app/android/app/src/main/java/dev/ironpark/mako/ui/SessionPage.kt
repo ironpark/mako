@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.view
 import java.io.File
@@ -32,6 +33,7 @@ internal fun SessionPage(
     onNew: (ProjectItem) -> Unit,
     onProject: (ProjectItem) -> Unit,
     onFiles: (node: String, root: String, changes: Boolean) -> Unit,
+    onDiff: (SessionInfo, root: String, file: GitFile) -> Unit,
     onAgents: (SessionInfo, String) -> Unit,
     onFile: (SessionInfo, ChatLink.File) -> Unit,
     onShown: (String) -> Unit,
@@ -74,6 +76,7 @@ internal fun SessionPage(
             mesh, session.nodeId, id, onBack = onBack, onHome = onHome, home = home,
             onFiles = { root -> onFiles(session.nodeId, root, false) },
             onChanges = { root -> onFiles(session.nodeId, root, true) },
+            onDiff = { root, f -> onDiff(session, root, f) },
             onAgents = { path -> onAgents(session, path) },
             onFile = { link -> onFile(session, link) },
             project = project, pinned = pinned, terminalFirst = terminal, onView = onView,

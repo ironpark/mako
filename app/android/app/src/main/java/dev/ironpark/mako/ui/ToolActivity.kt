@@ -283,7 +283,7 @@ internal fun QuietHead(
     val turn by animateFloatAsState(if (open) 180f else 0f, MakoMotion.SnappySpring, label = "fold")
     Row(
         modifier.clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onToggle).heightIn(min = 27.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (working) PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)
         if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = muted)
@@ -326,7 +326,7 @@ internal fun HandoffDivider(text: String, modifier: Modifier = Modifier) {
             Row(
                 Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(MakoIcons.Swap, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(

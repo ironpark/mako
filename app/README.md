@@ -174,6 +174,14 @@ and opens a session's conversation and its terminal.
   waiting and completed-turn alerts separately, including whether they appear
   while the app is open. Choices persist and take effect immediately. Android
   permissions and system notification settings are accessible there too.
+- **Changes.** A changed file unfolds where it is listed into what changed in
+  it, with its line numbers and the code in colour; one long diff is cut, and
+  opens whole on a page of its own. The colours ([`CodeInk.kt`](android/app/src/main/java/dev/ironpark/mako/ui/CodeInk.kt))
+  are those of code blocks in a conversation and of the file viewer.
+- **Languages.** English, Korean, Japanese, Simplified Chinese, Spanish and
+  German, from `res/values*`. The app follows the phone, or, on Android 13 and
+  later, the language chosen in **Settings → Language**. A string added to
+  `values` is added to each of them: lint fails on one that is missing.
 - **App updates.** **Settings → App updates** checks stable `v*`
   GitHub releases carrying an Android APK (`mako-<version>-android.apk`), downloads it with progress, and verifies its SHA-256,
   package, version and signing certificate before opening Android's installer.
@@ -184,7 +192,10 @@ and opens a session's conversation and its terminal.
   from Chat to what the session was opened from, as it was left; from the
   right edge of the four places a swipe brings the last session back. The
   views are named under the session's name, too, where what has changed is the third. The name stays
-  in place between them; only the view under it moves. The terminal scrolls back with one finger vertically;
+  in place between them; only the view under it moves. A project's views are
+  swiped between the same way. On the first tab a session swiped right is
+  pinned, or unpinned, and one that ended is marked as seen by a swipe left;
+  pulling any of the lists down asks for it again. The terminal scrolls back with one finger vertically;
   use two fingers to pan or pinch to zoom, and double-tap to reset zoom and
   return to the live screen. Agent icons match the desktop throughout the app.
 - **The terminal** bundles D2Coding 1.4.0 (the standard, non-ligature

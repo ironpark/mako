@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.outlined.Image
@@ -229,7 +228,7 @@ internal class ChatPictures(
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                val shape = RoundedCornerShape(10.dp)
+                val shape = MakoShapes.Inset
                 ImageData(
                     painter = BitmapPainter(thumb.image), contentDescription = name,
                     modifier = tap.widthIn(max = 320.dp).heightIn(max = 320.dp)
@@ -270,7 +269,7 @@ internal fun MessagePictures(m: ChatMessage, pictures: ChatPictures, modifier: M
 @Composable
 internal fun RemoteThumbnail(files: ProjectFiles, path: String, named: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val thumb = rememberThumbnail(files, path)
-    val shape = RoundedCornerShape(8.dp)
+    val shape = MakoShapes.Small
     val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     when (val t = thumb) {
         Thumb.Loading -> Surface(modifier.size(64.dp), shape = shape, border = border, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -292,7 +291,7 @@ internal fun RemoteThumbnail(files: ProjectFiles, path: String, named: Boolean, 
 internal fun FileChip(name: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
     Surface(
         modifier.let { if (onClick != null) it.clickable(onClick = onClick) else it },
-        shape = RoundedCornerShape(8.dp),
+        shape = MakoShapes.Small,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {

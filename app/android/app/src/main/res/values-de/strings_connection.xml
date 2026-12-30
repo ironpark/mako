@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">Getrennt</string>
+    <string name="disconnected_body">Dieses Handy ist nicht mit deinen Computern verbunden und erfährt nichts von ihren Agenten, bis du es wieder verbindest.</string>
+    <string name="connect">Verbinden</string>
+    <string name="pair_title">Mit diesem Computer verbinden?</string>
+    <string name="pair_body">Ein Link hat das hier geöffnet, und nur wer ihn erstellt hat, weiß, wessen Computer es ist. Verbinde dich nur, wenn du den Kopplungscode gerade auf deinem eigenen Computer erstellt hast: Er erhält den Namen dieses Handys, und seine Sitzungen erscheinen ab dann in deiner Liste.</string>
+</resources>

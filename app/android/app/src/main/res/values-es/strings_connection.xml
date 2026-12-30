@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">Desconectado</string>
+    <string name="disconnected_body">Este teléfono no está conectado a tus equipos ni recibe nada de sus agentes hasta que vuelvas a conectarlo.</string>
+    <string name="connect">Conectar</string>
+    <string name="pair_title">¿Conectar con este equipo?</string>
+    <string name="pair_body">Esto se abrió desde un enlace, y solo quien lo creó sabe de quién es el equipo. Conecta solo si acabas de crear el código de vinculación en tu propio equipo: recibirá el nombre de este teléfono y sus sesiones aparecerán en tu lista desde ese momento.</string>
+</resources>

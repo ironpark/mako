@@ -24,12 +24,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -243,16 +241,7 @@ internal fun BlockScreen(
     }
 
     Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(stringResource(R.string.panel), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(mesh.nodeName(node), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
-        )
+        ScreenBar(stringResource(R.string.panel), onBack, note = mesh.nodeName(node))
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             BlockOrigin(

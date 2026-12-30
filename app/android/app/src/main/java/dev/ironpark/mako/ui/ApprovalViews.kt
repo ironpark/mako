@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,9 +68,10 @@ import org.json.JSONObject
 
 /**
  * DiffLine is a line of an edit as shown: ' ' kept, '-' taken out, '+' put
- * in.
+ * in, '@' where another part of the file starts. [number] is its place in the
+ * file it is in, the new one for a line kept; 0 where that is not known.
  */
-internal data class DiffLine(val mark: Char, val text: String)
+internal data class DiffLine(val mark: Char, val text: String, val number: Long = 0)
 
 /**
  * editLines is an edit of old into new as lines: the lines both start and
@@ -101,6 +101,9 @@ internal fun patchLines(patch: String): List<DiffLine> = buildList {
     var files = 0
     var hunks = 0
     var inHunk = false
+    // The next line's place in the old file and in the new, once a hunk says them.
+    var old = 0L
+    var new = 0L
     fun say(text: String) { add(DiffLine(' ', text)) }
     fun file(name: String, content: Boolean) {
         if (files++ > 0) say(name)
@@ -122,8 +125,11 @@ internal fun patchLines(patch: String): List<DiffLine> = buildList {
             }
             !inHunk && (l.startsWith("---") || l.startsWith("+++")) -> say(l)
             l.startsWith("@@") -> {
-                if (hunks++ > 0) say("⋯")
+                if (hunks++ > 0) add(DiffLine('@', "⋯"))
                 inHunk = true
+                val at = HunkPlaces.find(l)
+                old = at?.groupValues?.get(1)?.toLongOrNull() ?: 0
+                new = at?.groupValues?.get(2)?.toLongOrNull() ?: 0
             }
             l.startsWith("*** Update File: ") || l.startsWith("*** Add File: ") -> file(l.substringAfter(": "), content = true)
             l.startsWith("*** Begin Patch") || l.startsWith("*** End ") || l.startsWith("index ") || l.startsWith("\\ ") -> {}
@@ -133,12 +139,18 @@ internal fun patchLines(patch: String): List<DiffLine> = buildList {
                 val ahead = (i until lines.size).asSequence().map { lines[it] }.takeWhile { !it.startsWith("diff ") }
                 if (ahead.none { it.startsWith("--- ") }) say(l)
             }
-            l.startsWith("+") -> add(DiffLine('+', l.drop(1)))
-            l.startsWith("-") -> add(DiffLine('-', l.drop(1)))
-            else -> say(if (l.startsWith(" ")) l.drop(1) else l)
+            l.startsWith("+") -> add(DiffLine('+', l.drop(1), if (new > 0) new++ else 0))
+            l.startsWith("-") -> add(DiffLine('-', l.drop(1), if (old > 0) old++ else 0))
+            else -> {
+                add(DiffLine(' ', if (l.startsWith(" ")) l.drop(1) else l, if (new > 0) new++ else 0))
+                if (old > 0) old++
+            }
         }
     }
 }
+
+/** Where a hunk's lines start, in the old file and the new, as its header says. */
+private val HunkPlaces = Regex("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)")
 
 /** maxDiffLines caps the lines an approval's diff shows. */
 private const val MAX_DIFF_LINES = 200
@@ -158,7 +170,7 @@ private fun ApprovalBody(a: Approval) {
         when {
             edit != null -> {
                 if (edit.path.isNotEmpty()) Text(edit.path, style = mono, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-                DiffLines(edit.lines.take(MAX_DIFF_LINES))
+                DiffLines(edit.lines.take(MAX_DIFF_LINES), langOf(edit.path))
                 if (edit.lines.size > MAX_DIFF_LINES) Text("⋯", style = mono, color = colors.onSurfaceVariant)
             }
             input != null && a.kind == "shell" -> Text(input.optString("command"), style = mono)
@@ -204,7 +216,7 @@ internal fun ApprovalCard(
     val more = a.input.isNotEmpty() || a.detail.lines().size > 4 || a.detail.length > 160
     WaitCard(s, a.said().ifEmpty { stringResource(R.string.approval_title, a.tool) }, onTerminal = { onAnswer("terminal", "", "") }) {
         CommandBox(
-            s, Modifier.padding(top = 9.dp).animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring), lines = if (expanded) Int.MAX_VALUE else 4,
+            s, Modifier.padding(top = 8.dp).animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring), lines = if (expanded) Int.MAX_VALUE else 4,
             open = expanded, onOpen = onExpand.takeIf { more },
         ) {
             // A command's arguments are what is read above; an edit's are what it changes.
@@ -216,7 +228,7 @@ internal fun ApprovalCard(
         if (expanded) MakoField(
             why, { why = it }, stringResource(R.string.deny_reason_hint), Modifier.padding(top = 8.dp), ground = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
-        if (risk != null) RiskLine(risk, Modifier.padding(top = 9.dp))
+        if (risk != null) RiskLine(risk, Modifier.padding(top = 8.dp))
         AnswerButtons(
             risk, Modifier.padding(top = 10.dp), a.optionsList,
             onDeny = { onAnswer("deny", "", why.trim()) }, onOption = { onAnswer("allow", it.id, "") }, onAllow = { onAnswer("allow", "", "") },
@@ -234,7 +246,7 @@ internal fun PlanCard(s: SessionInfo, onReview: () -> Unit, onApprove: (option: 
     val a = s.approval
     val steps = remember(a.input, a.detail) { planSteps(a.plan()) }
     WaitCard(s, stringResource(R.string.plan_ready), onTerminal = onTerminal) {
-        if (steps.isNotEmpty()) PlanSteps(steps, Modifier.padding(top = 7.dp))
+        if (steps.isNotEmpty()) PlanSteps(steps, Modifier.padding(top = 8.dp))
         else if (a.detail.isNotEmpty()) Text(a.detail, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val first = a.optionsList.firstOrNull()
@@ -272,9 +284,9 @@ internal fun DialogCard(s: SessionInfo, d: ScreenDialog, onTerminal: () -> Unit,
     WaitCard(s, stringResource(R.string.dialog_title), onTerminal = onTerminal) {
         if (d.text.isNotEmpty()) Text(
             d.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp),
+            maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
         )
-        Column(Modifier.padding(top = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             d.optionsList.forEachIndexed { i, o -> Choice(if (i == d.selected) "❯ $o" else o) { onPick(i) } }
         }
     }
@@ -288,9 +300,7 @@ internal fun DialogCard(s: SessionInfo, d: ScreenDialog, onTerminal: () -> Unit,
  */
 @Composable
 internal fun WaitCard(s: SessionInfo, title: String, onTerminal: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(MakoShapes.Card).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
-    ) {
+    Raised(Modifier.padding(start = MakoSpace.Float, end = MakoSpace.Float, top = 10.dp, bottom = 6.dp)) { Column(Modifier.fillMaxWidth().padding(MakoSpace.Inset)) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 WaitState(s)
@@ -301,7 +311,7 @@ internal fun WaitCard(s: SessionInfo, title: String, onTerminal: (() -> Unit)?, 
             ) { Icon(MakoIcons.Terminal, stringResource(R.string.in_terminal), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         content()
-    }
+    } }
 }
 
 /**
@@ -312,13 +322,13 @@ internal fun WaitCard(s: SessionInfo, title: String, onTerminal: (() -> Unit)?, 
 internal fun AuthErrorCard(s: SessionInfo, err: AuthError, onTerminal: () -> Unit, onCopyCommand: (String) -> Unit) {
     WaitCard(s, err.summary.ifEmpty { stringResource(R.string.auth_error_title) }, onTerminal = onTerminal) {
         if (err.guidance.isNotEmpty()) Text(
-            err.guidance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp),
+            err.guidance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
         )
         if (err.command.isNotEmpty()) {
             Text(
                 err.command, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
-                modifier = Modifier.fillMaxWidth().padding(top = 9.dp).clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
             MakoButton(stringResource(R.string.copy_command), { onCopyCommand(err.command) }, Modifier.fillMaxWidth().padding(top = 10.dp), weight = Weight.Tonal)
         }
@@ -356,7 +366,7 @@ internal fun SecretPromptCard(
         Surface(
             color = colors.background,
             shape = MakoShapes.Inset,
-            modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         ) {
             Column(Modifier.padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,7 +436,7 @@ internal fun SecretPromptCard(
                 actions = KeyboardActions(onSend = { if (ready) onSend() }),
             )
             if (note.isNotEmpty()) Text(
-                note, style = MaterialTheme.typography.bodySmall, color = MakoColors.statusInk(StatusColors.Error), modifier = Modifier.padding(top = 5.dp),
+                note, style = MaterialTheme.typography.bodySmall, color = MakoColors.statusInk(StatusColors.Error), modifier = Modifier.padding(top = 4.dp),
             )
         }
         Row(

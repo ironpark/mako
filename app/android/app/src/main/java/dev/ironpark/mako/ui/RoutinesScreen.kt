@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +26,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,10 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +53,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -217,37 +212,16 @@ internal fun RoutinesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.routines), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (node != null) {
-                            Text(
-                                node.name,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(MakoIcons.Back, stringResource(R.string.back))
-                    }
-                },
-                actions = {
+            ScreenBar(stringResource(R.string.routines), onBack, note = node?.name.orEmpty()) {
                     if (node != null) {
                         IconButton(enabled = !busy, onClick = { creating = true }) {
-                            Icon(MakoIcons.Plus, stringResource(R.string.routine_create))
+                            Icon(MakoIcons.Plus, stringResource(R.string.routine_create), Modifier.size(20.dp))
                         }
                         IconButton(enabled = !loading && !busy, onClick = { refreshNonce++ }) {
-                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh))
+                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh), Modifier.size(20.dp))
                         }
                     }
-                },
-            )
+                }
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
@@ -286,11 +260,7 @@ internal fun RoutinesScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     for (n in capable) {
-                                        FilterChip(
-                                            selected = n.id == node.id,
-                                            onClick = { selectedNodeId = n.id },
-                                            label = { Text(n.name) },
-                                        )
+                                        ChoiceChip(n.name, n.id == node.id) { selectedNodeId = n.id }
                                     }
                                 }
                             }
@@ -445,11 +415,11 @@ private fun RoutineCard(
 ) {
     val triggerText = routineTrigger(routine)
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MakoShapes.Card,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().lifted(Lift.Rest, MakoShapes.Card),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Dot(if (routine.enabled) StatusColors.Good else StatusColors.Idle, size = 8.dp)
                 Column(Modifier.weight(1f)) {
@@ -468,11 +438,7 @@ private fun RoutineCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(
-                    checked = routine.enabled,
-                    onCheckedChange = onToggle,
-                    enabled = !busy,
-                )
+                MakoSwitch(routine.enabled, onToggle, enabled = !busy)
             }
             if (routine.prompt.isNotBlank()) {
                 Text(
@@ -521,7 +487,7 @@ private fun RoutineRunRow(
         else -> StatusColors.Needs
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
@@ -632,11 +598,7 @@ private fun CreateRoutineDialog(
                             "forge_ci_failed" -> stringResource(R.string.routine_trigger_ci)
                             else -> trig
                         }
-                        FilterChip(
-                            selected = trigger == trig,
-                            onClick = { if (!busy) trigger = trig },
-                            label = { Text(label) },
-                        )
+                        ChoiceChip(label, trigger == trig) { if (!busy) trigger = trig }
                     }
                 }
                 if (trigger == "cron") {
@@ -654,11 +616,7 @@ private fun CreateRoutineDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ROUTINE_CRON_PRESETS.forEach { preset ->
-                            FilterChip(
-                                selected = schedule.trim() == preset,
-                                onClick = { if (!busy) schedule = preset },
-                                label = { Text(preset, fontFamily = MonoFamily) },
-                            )
+                            ChoiceChip(preset, schedule.trim() == preset) { if (!busy) schedule = preset }
                         }
                     }
                 }
@@ -677,17 +635,7 @@ private fun CreateRoutineDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         projectSuggestions.forEach { path ->
-                            FilterChip(
-                                selected = project == path,
-                                onClick = { if (!busy) project = path },
-                                label = {
-                                    Text(
-                                        baseName(path),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                            ChoiceChip(baseName(path), project == path) { if (!busy) project = path }
                         }
                     }
                 }
@@ -702,11 +650,7 @@ private fun CreateRoutineDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         agentOptions.forEach { opt ->
-                            FilterChip(
-                                selected = agent == opt,
-                                onClick = { if (!busy) agent = opt },
-                                label = { Text(opt) },
-                            )
+                            ChoiceChip(opt, agent == opt) { if (!busy) agent = opt }
                         }
                     }
                 } else {

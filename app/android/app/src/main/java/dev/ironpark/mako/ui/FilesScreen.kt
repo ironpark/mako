@@ -32,7 +32,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,7 +42,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -210,23 +208,14 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
         }
     }
     Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(stringResource(R.string.project_files), style = MaterialTheme.typography.titleMedium)
-                    Text(dotted(nodeName, baseName(resolvedRoot.ifEmpty { root })), style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            navigationIcon = { IconButton(onClick = { back() }) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
-            actions = {
+        ScreenBar(stringResource(R.string.project_files), { back() }, note = dotted(nodeName, baseName(resolvedRoot.ifEmpty { root }))) {
                 IconButton(enabled = resolvedRoot.isNotEmpty(), onClick = { if (searching) closeSearch() else searching = true }) {
                     Icon(if (searching) MakoIcons.Close else MakoIcons.Search,
-                        stringResource(if (searching) R.string.close_search else R.string.search_files))
+                        stringResource(if (searching) R.string.close_search else R.string.search_files), Modifier.size(20.dp))
                 }
-                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh)) }
+                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh), Modifier.size(20.dp)) }
                 var menu by remember { mutableStateOf(false) }
-                IconButton(onClick = { menu = true }) { Icon(MakoIcons.More, stringResource(R.string.file_options)) }
+                IconButton(onClick = { menu = true }) { Icon(MakoIcons.More, stringResource(R.string.file_options), Modifier.size(20.dp)) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     if (section == 0 && !searching && directory is RemoteLoad.Ready) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_file)) }, onClick = { menu = false; ask = FileAsk.Create(currentPath, FileOps.CREATE) })
@@ -254,8 +243,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                         trailingIcon = { Checkbox(hidden, onCheckedChange = null) },
                         onClick = { hidden = !hidden; menu = false })
                 }
-            },
-        )
+            }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (searching) {
@@ -270,15 +258,15 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(requester))
                 LaunchedEffect(Unit) { requester.requestFocus() }
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!contents, onClick = { contents = false }, label = { Text(stringResource(R.string.search_names)) })
-                    FilterChip(contents, onClick = { contents = true }, label = { Text(stringResource(R.string.search_contents)) })
+                    ChoiceChip(stringResource(R.string.search_names), !contents) { contents = false }
+                    ChoiceChip(stringResource(R.string.search_contents), contents) { contents = true }
                 }
                 FileSearch(files, resolvedRoot, query, contents, refresh, retry = { refresh++ }, onOpen = { name, line -> open(remoteJoin(resolvedRoot, name), line) })
             } else {
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(section == 0, onClick = { section = 0 }, label = { Text(stringResource(R.string.files)) })
-                    FilterChip(section == 1, onClick = { section = 1 }, label = { Text(stringResource(R.string.git_changes)) })
-                    FilterChip(section == 2, onClick = { section = 2 }, label = { Text(stringResource(R.string.git_history)) })
+                    ChoiceChip(stringResource(R.string.files), section == 0) { section = 0 }
+                    ChoiceChip(stringResource(R.string.git_changes), section == 1) { section = 1 }
+                    ChoiceChip(stringResource(R.string.git_history), section == 2) { section = 2 }
                 }
                 if (section == 0) {
                     Breadcrumbs(resolvedRoot, currentPath, onOpen = { path = it })

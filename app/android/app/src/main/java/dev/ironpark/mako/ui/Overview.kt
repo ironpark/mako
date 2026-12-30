@@ -47,6 +47,10 @@ internal class Overview(
         return NowGroups(all.needs, all.working.kept(), all.ended.kept(), all.resting.kept())
     }
 
+    /** Those of the space at an index of the workspace; 0 is every project's. */
+    fun within(space: Int): NowGroups =
+        if (space == 0) now else within(homeProjects(projects, space, view.pinnedProjects).flatMap { p -> p.sessions.map { it.id } }.toSet())
+
     /** The project a session is in. */
     fun projectOf(s: SessionInfo): ProjectItem? = homes[s.id]
 

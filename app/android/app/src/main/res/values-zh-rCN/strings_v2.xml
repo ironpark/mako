@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">压缩中</string>
+    <string name="clear">清除</string>
+    <string name="copied">已复制</string>
+    <string name="disabled">已停用</string>
+    <string name="dismiss">关闭</string>
+    <string name="loading">正在加载…</string>
+    <string name="menu">菜单</string>
+    <string name="reload">重新加载</string>
+    <string name="diff">差异</string>
+
+    <string name="fast_mode">快速</string>
+    <string name="fast_mode_on">快速模式已开启</string>
+    <string name="fast_mode_off">快速模式已关闭</string>
+
+    <string name="goal_label">目标</string>
+    <string name="goal_paused">已暂停</string>
+    <string name="goal_blocked">受阻</string>
+    <string name="goal_usage_limited">用量受限</string>
+    <string name="goal_budget_limited">预算受限</string>
+    <string name="goal_set">设定目标</string>
+    <string name="goal_edit">编辑目标</string>
+    <string name="goal_clear">清除目标</string>
+    <string name="goal_pause">暂停目标</string>
+    <string name="goal_resume">恢复目标</string>
+    <string name="goal_drop">放弃目标</string>
+    <string name="goal_hint">描述要达成的目标</string>
+    <string name="goal_save">保存</string>
+
+    <string name="prompt_suggestion">提示词建议</string>
+
+    <string name="queued_prompts_header">排队中（%1$d）</string>
+    <string name="queued_prompt_cancel">取消排队的提示词</string>
+
+    <string name="side_question_title">顺便一问</string>
+    <string name="side_question_menu">顺便一问（/btw）</string>
+    <string name="side_question_not_logged">不会加入会话历史</string>
+    <string name="side_question_hint">提问而不打断当前轮次…</string>
+    <string name="side_question_ask">提问</string>
+    <string name="side_question_ask_another">再问一个</string>
+    <string name="side_question_loading">正在提问…</string>
+    <string name="side_question_to_composer">放入输入框</string>
+    <string name="side_question_mode_appserver">临时线程</string>
+    <string name="side_question_mode_fallback">只读后备模式</string>
+
+    <string name="rewind_title">从此轮次回退</string>
+    <string name="rewind_body">从所选消息之前派生此对话，或将文件恢复到已保存的代码检查点。</string>
+    <string name="rewind_code_only_body">此会话不支持回退对话。你可以将文件恢复到已保存的代码检查点。</string>
+    <string name="fork_conversation">派生对话</string>
+    <string name="fork_conversation_done">已打开派生的会话</string>
+    <string name="rewind_conversation">回退对话</string>
+    <string name="rewind_both">回退代码和对话</string>
+    <string name="rewind_code_only">仅恢复代码</string>
+    <string name="rewind_code_checkpoints">代码检查点</string>
+    <string name="rewind_loading_checkpoints">正在加载代码检查点…</string>
+    <string name="rewind_no_checkpoints">此会话没有已保存的代码检查点。</string>
+    <string name="rewind_turn_checkpoint">轮次检查点</string>
+    <string name="rewind_safety_snapshot">恢复前的安全快照</string>
+    <string name="rewind_forked">已打开回退后的会话</string>
+    <string name="rewind_code_restored">代码已恢复（安全快照 %1$s）</string>
+    <string name="rewind_code_restore_failed">会话已派生，但代码恢复失败：%1$s</string>
+
+    <string name="repo_trust_skipped_title">已跳过工作树设置命令</string>
+    <string name="repo_trust_dialog_title">检查仓库命令文件</string>
+    <string name="repo_trust_dialog_body">仅当你信任下方显示的确切文件内容时，Mako 才会运行仓库文件中的命令。</string>
+    <string name="repo_trust_allow">信任此文件</string>
+    <string name="repo_trust_already">已信任</string>
+    <string name="repo_trust_changed">此文件加载后在磁盘上发生了更改。请重新加载并检查更新后的内容，再选择信任。</string>
+    <string name="repo_trust_trusted">已信任仓库命令文件</string>
+
+    <string name="account_usage">账号用量</string>
+    <string name="account_usage_unsupported">请更新已连接电脑上的 Mako 守护进程，以查看账号用量。</string>
+    <string name="account_usage_empty">没有可用的账号用量</string>
+    <string name="account_usage_empty_body">在这台电脑上登录 Claude、Codex 或 Antigravity 后，即可在此查看配额。</string>
+
+    <string name="routines">例行任务</string>
+    <string name="routines_unsupported">请更新已连接电脑上的 Mako 守护进程，以管理例行任务。</string>
+    <string name="routines_empty">尚未配置例行任务</string>
+    <string name="routines_empty_body">在电脑上创建定时或由 Forge 触发的例行任务后，即可在此运行和查看。</string>
+    <string name="routines_recent_runs">最近运行</string>
+    <string name="routine_run_now">立即运行</string>
+    <string name="routine_started">已启动例行任务 %1$s</string>
+    <string name="routine_trigger_cron">Cron 定时</string>
+    <string name="routine_trigger_pr">新的拉取请求</string>
+    <string name="routine_trigger_ci">CI 运行失败</string>
+
+    <string name="block_scope_folder">文件夹</string>
+    <string name="block_scope_needs_folder">%1$s 上没有文件夹</string>
+    <string name="block_scope_needs_folder_detail">在这台电脑上打开项目文件夹或启动会话，即可查看文件夹范围的面板。</string>
+    <string name="timeline">时间线</string>
+    <string name="timeline_empty">时间线中没有泳道</string>
+
+    <string name="branch_from_here">从此处分支</string>
+    <string name="branch_body">从此轮次之前的位置开始一个新会话。更早的轮次会交接过去，此提示词会放入新会话的草稿，供你编辑后再发送；当前会话保持不变。</string>
+    <string name="branch_target_agent">目标智能体</string>
+    <string name="branch_action">分支会话</string>
+    <string name="branch_created">已分支到新会话</string>
+
+    <string name="settings_theme">主题</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="settings_tool_activity">工具活动</string>
+    <string name="tool_activity_verbose">详细</string>
+    <string name="tool_activity_verbose_body">逐个展开显示每次工具调用</string>
+    <string name="tool_activity_compact">紧凑</string>
+    <string name="tool_activity_compact_body">合并对同一工具的连续调用</string>
+    <string name="tool_activity_balanced">均衡</string>
+    <string name="tool_activity_balanced_body">将多步工具调用折叠为摘要卡片</string>
+    <string name="tool_activity_quiet">安静</string>
+    <string name="tool_activity_quiet_body">每次运行完成后只在底部显示一个小标签</string>
+    <string name="tool_activity_ghost">隐形</string>
+    <string name="tool_activity_ghost_body">隐藏已完成的工具调用，除非出现问题</string>
+    <string name="tool_activity_reset_default">使用默认设置</string>
+    <string name="chat_thought_process">思考过程</string>
+
+    <string name="switch_agent_menu">切换智能体</string>
+    <string name="switch_agent_title">切换智能体（交接）</string>
+    <string name="switch_agent_body">将此会话的对话上下文交接给这台电脑上的其他智能体或配置。</string>
+    <string name="switch_agent_target">目标智能体</string>
+    <string name="switch_agent_current">当前</string>
+    <string name="switch_agent_none">这台电脑上没有其他可用的智能体。</string>
+    <string name="switch_agent_budget">交接上下文预算</string>
+    <string name="switch_agent_note">交接备注（可选）</string>
+    <string name="switch_agent_note_hint">新智能体的重点或下一步…</string>
+    <string name="switch_agent_confirm">切换智能体</string>
+    <string name="switch_agent_done">已切换到 %1$s</string>
+    <string name="resume_session_menu">恢复会话</string>
+    <string name="session_ended_banner">会话已结束</string>
+    <string name="session_ended_resume_hint">在原处恢复此会话，即可继续对话。</string>
+    <string name="session_asleep_banner">会话已休眠</string>
+    <string name="session_asleep_hint">唤醒它或发送一条消息，即可继续对话。</string>
+    <string name="session_wake">唤醒</string>
+    <string name="session_waking">正在唤醒…</string>
+    <string name="session_wake_failed">会话未能唤醒，请重试。</string>
+
+    <string name="processes_menu">进程</string>
+    <string name="processes_title">会话进程</string>
+    <string name="processes_load_failed">无法加载进程</string>
+    <string name="processes_unsupported">无法列出进程</string>
+    <string name="processes_unsupported_body">这台电脑不提供会话的子进程信息。</string>
+    <string name="processes_empty">没有运行中的进程</string>
+    <string name="processes_empty_body">此会话启动的活动命令和子进程会显示在这里。</string>
+    <string name="process_leader">智能体</string>
+    <string name="process_stop">停止进程</string>
+    <string name="process_stopped">已停止进程 %1$d</string>
+
+    <string name="agent_message_placeholder">给智能体发消息…</string>
+
+    <string name="meta_prompts_empty">没有匹配的元提示词</string>
+    <string name="meta_prompt_running">正在运行 //%1$s…</string>
+    <string name="meta_prompt_done">已完成 //%1$s</string>
+    <string name="mentions_empty">没有匹配的文件</string>
+    <string name="block_browser_title">浏览器预览</string>
+    <string name="block_browser_empty">未指定 URL</string>
+    <string name="block_browser_open">打开</string>
+
+    <string name="browser_back">后退</string>
+    <string name="browser_forward">前进</string>
+    <string name="browser_reload">重新加载</string>
+
+    <string name="edit_file">编辑文件</string>
+    <string name="save">保存</string>
+    <string name="file_saved">文件已保存</string>
+
+    <string name="git_history">历史</string>
+    <string name="git_history_empty">没有提交</string>
+    <string name="git_commit_title">提交更改</string>
+    <string name="git_commit_summary">将提交 %1$d 个已更改的文件。</string>
+    <string name="git_commit_message">提交信息</string>
+    <string name="git_commit_message_hint">描述你的更改…</string>
+    <string name="git_push_after_commit">提交后推送</string>
+    <string name="git_commit_action">提交</string>
+    <string name="git_committed">已提交更改</string>
+    <string name="git_committed_and_pushed">已提交并推送</string>
+    <string name="git_pull">拉取</string>
+    <string name="git_pulled">已拉取最新更改</string>
+    <string name="git_push">推送</string>
+    <string name="git_pushed">已推送到远程</string>
+    <string name="git_stash">贮藏</string>
+    <string name="git_stashed">已贮藏更改</string>
+    <string name="git_discard_file">放弃更改</string>
+    <string name="git_discard_file_body">放弃 %1$s 中未提交的更改？此操作无法撤销。</string>
+    <string name="git_discard_confirm">放弃</string>
+    <string name="git_discarded">已放弃更改</string>
+    <string name="git_changed_files">已更改的文件（%1$d）</string>
+
+    <string name="promote_worktree_menu">移至工作树</string>
+    <string name="promote_worktree_title">移至 Git 工作树</string>
+    <string name="promote_worktree_body">为此会话创建独立的 Git 工作树，让它编辑代码时不影响主工作树。</string>
+    <string name="promote_worktree_branch">分支名称（可选）</string>
+    <string name="promote_worktree_branch_hint">留空则自动生成</string>
+    <string name="promote_worktree_base">基准分支（可选）</string>
+    <string name="promote_worktree_base_hint">默认 HEAD 分支</string>
+    <string name="promote_worktree_keep_main">将未提交的更改留在主工作树</string>
+    <string name="promote_worktree_keep_main_hint">关闭后，有更改的文件会移到新工作树。</string>
+    <string name="promote_worktree_confirm">移至工作树</string>
+    <string name="promote_worktree_done">已移至工作树 %1$s</string>
+    <string name="promote_worktree_done_moved">已移至工作树 %1$s（移动了 %2$d 个文件）</string>
+
+    <string name="routine_create">新建例行任务</string>
+    <string name="routine_name_label">名称</string>
+    <string name="routine_name_hint">每晚问题分拣</string>
+    <string name="routine_trigger_label">触发条件</string>
+    <string name="routine_schedule_label">时间安排</string>
+    <string name="routine_project_label">项目文件夹</string>
+    <string name="routine_agent_label">智能体</string>
+    <string name="routine_prompt_label">提示词</string>
+    <string name="routine_prompt_hint">此例行任务运行时给智能体的指令…</string>
+    <string name="routine_worktree_label">每次都在新工作树中运行</string>
+    <string name="routine_create_confirm">创建</string>
+    <string name="routine_created">已创建例行任务 %1$s</string>
+    <string name="routine_delete_title">删除例行任务</string>
+    <string name="routine_delete_body">删除例行任务 %1$s？定时运行将停止。</string>
+    <string name="routine_delete_confirm">删除</string>
+    <string name="routine_deleted">已删除例行任务 %1$s</string>
+
+    <string name="session_ports_menu">监听端口</string>
+    <string name="session_ports_title">会话端口</string>
+    <string name="session_ports_empty">未检测到监听端口</string>
+    <string name="session_ports_empty_body">此会话启动的本地开发服务器或 TCP 监听会显示在这里，点按即可预览。</string>
+    <string name="session_port_server">本地服务器</string>
+
+    <string name="worktree_setup_queued">工作树设置排队中…</string>
+    <string name="worktree_setup_running">正在设置工作树…</string>
+    <string name="worktree_setup_failed">工作树设置失败</string>
+    <string name="worktree_setup_interrupted">工作树设置已中断</string>
+    <string name="worktree_leftovers_menu">遗留工作树</string>
+    <string name="worktree_leftovers_title">遗留工作树</string>
+    <string name="worktree_leftovers_empty">没有遗留工作树</string>
+    <string name="worktree_leftovers_empty_body">移至工作树的操作若中断或遗留，其内容会安全保留在这里，以便恢复。</string>
+    <string name="worktree_leftover_dirty">%1$d 个已修改</string>
+    <string name="worktree_leftover_resume">继续移动</string>
+    <string name="worktree_leftover_keep">保留</string>
+    <string name="worktree_leftover_retire">清理</string>
+    <string name="worktree_leftover_resolved">已处理遗留工作树</string>
+
+    <string name="git_branches_action">分支</string>
+    <string name="git_branches_title">Git 分支</string>
+    <string name="git_branch_new">新建分支</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">创建</string>
+    <string name="git_branches_local">本地分支</string>
+    <string name="git_branches_remote">远程分支</string>
+    <string name="git_branch_switched">已切换到 %1$s</string>
+    <string name="git_worktrees_action">工作树（%1$d）</string>
+    <string name="git_worktrees_title">Git 工作树</string>
+    <string name="git_worktrees_empty">没有已注册的工作树</string>
+    <string name="git_worktree_main">主工作树</string>
+    <string name="git_worktree_dirty">有更改</string>
+    <string name="git_worktree_locked">已锁定</string>
+    <string name="git_worktree_prunable">可清理</string>
+    <string name="git_worktree_remove">移除工作树</string>
+    <string name="git_worktree_remove_body">移除工作树 %1$s？</string>
+    <string name="git_worktree_remove_dirty_body">工作树 %1$s 有未提交的更改。要强制移除吗？</string>
+    <string name="git_worktree_removed">已移除工作树</string>
+
+    <string name="devices">设备</string>
+    <string name="search_scope_actions">操作</string>
+    <string name="queue_prompt">加入队列</string>
+    <string name="steer_prompt">引导当前轮次</string>
+    <string name="settings_language">语言</string>
+    <string name="language_phone">跟随手机设置</string>
+</resources>

@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_now">今</string>
+    <string name="nothing_waits">対応待ちはありません</string>
+    <string name="needs_you_elsewhere">ほかの場所で要対応</string>
+    <string name="newly_ended">前回の確認後に完了</string>
+    <string name="catch_up">順に確認</string>
+    <string name="resting">休止中</string>
+    <string name="n_of_m">%1$d/%2$d</string>
+    <string name="seen_next">確認して次へ</string>
+    <string name="seen_done">確認して完了</string>
+    <string name="mark_seen">確認済みにする</string>
+    <string name="open_session">セッションを開く</string>
+    <string name="agent_says_done">エージェントによると、残りの作業はなく、セッションを閉じてもかまいません。</string>
+    <string name="pr_open">オープン中のプルリクエスト</string>
+    <string name="pr_merged">マージ済み</string>
+    <string name="pr_closed">クローズ済み</string>
+    <string name="stopped_on_error">エラーで停止しました</string>
+    <string name="waits_for_reply">返信を待っています</string>
+    <string name="hold_to_allow">長押しで許可</string>
+    <string name="allowed">許可しました</string>
+    <string name="answered">回答しました</string>
+    <string name="denied">拒否しました</string>
+    <string name="undo">元に戻す</string>
+    <string name="answer_failed">「%1$s」に回答できませんでした: %2$s</string>
+    <string name="open">開く</string>
+    <string name="risk_deletes">ファイルを削除します。元に戻せません</string>
+    <string name="risk_discards">変更や履歴を破棄します。復元できない場合があります</string>
+    <string name="risk_publishes">このコンピューターの外部に公開します</string>
+    <string name="risk_elevates">管理者権限で実行します</string>
+    <string name="risk_runs_download">ネットワークから取得したコードを直接実行します</string>
+    <string name="sessions">セッション</string>
+    <string name="other_projects">ほかのプロジェクト</string>
+    <string name="no_projects">プロジェクトはありません</string>
+    <string name="no_projects_body">フォルダーでセッションを開始すると、そのプロジェクトがここに表示されます。</string>
+    <string name="project_gone">このプロジェクトはもうありません</string>
+    <string name="project_gone_body">削除されたか、コンピューターに接続できません。</string>
+    <string name="open_project">プロジェクトを開く</string>
+    <string name="folders_of">%1$sのフォルダー</string>
+    <string name="folders_note">デスクトップでまとめたフォルダーです。外すと再び単独で扱われます。ファイルは変わりません。</string>
+    <string name="take_out">外す</string>
+    <string name="taken_out">#%1$sを外しました</string>
+    <string name="give_dirs">エージェントとフォルダーを共有</string>
+    <string name="give_dirs_note">1つのフォルダーで開始したエージェントが、ほかのフォルダーも使えます。</string>
+    <string name="session_gone">このセッションはもうありません</string>
+    <string name="switch_session">セッションを切り替え</string>
+    <string name="text_size">文字サイズ</string>
+    <string name="route_map">このデバイスから各コンピューターへの経路</string>
+    <string name="linked_directly">直接接続</string>
+    <string name="via_node">%1$s経由</string>
+    <string name="direct_link_down">直接接続は切断中</string>
+    <string name="account_usage_note">各アカウントの残り使用量</string>
+    <string name="routines_note">自動で実行される作業とその時刻</string>
+    <plurals name="minutes_left">
+        <item quantity="other">残り約%1$d分</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="other">フォルダー%1$d個</item>
+    </plurals>
+    <plurals name="via_and_more">
+        <item quantity="other">%1$sほか%2$d台を経由</item>
+    </plurals>
+    <string name="spaces">スペース</string>
+    <string name="spaces_note">デスクトップのワークスペースと同じ名前です。</string>
+    <string name="spaces_hint">対応待ちの項目は、すべてのスペースから表示されます。</string>
+    <string name="now_smooth">すべて順調です</string>
+    <string name="now_quiet">動きはありません</string>
+    <string name="lost_computers">接続できないコンピューター</string>
+    <string name="out_of_reach">接続不可</string>
+    <string name="always">常に許可</string>
+    <string name="always_note">今回も許可し、選んだ対象については今後確認しません。</string>
+    <string name="all_projects">すべてのプロジェクト</string>
+    <string name="recent">最近</string>
+    <string name="changes">変更</string>
+    <string name="relayed">別のコンピューター経由</string>
+    <string name="computers_linked">%2$d台中%1$d台が接続中です。</string>
+    <string name="found_computers">近くのコンピューター</string>
+    <string name="phone_note">こちらから接続するだけで、外部からの接続は受け付けません。</string>
+    <string name="copy_key">キーをコピー</string>
+    <string name="route_direct">直接</string>
+    <string name="route_relayed">中継</string>
+    <string name="relayed_note">このスマートフォンは直接の接続を許可されていないため、リクエストは%1$sを経由します。そのコンピューターがないと、ここにも接続できません。</string>
+    <string name="reached_through">このコンピューター経由の接続先</string>
+    <string name="computer_actions">このコンピューター</string>
+    <string name="usage">使用量</string>
+    <string name="settings_screen">表示</string>
+    <plurals name="n_waiting">
+        <item quantity="other">対応待ち%1$d件</item>
+    </plurals>
+    <plurals name="n_linked">
+        <item quantity="other">%1$d台接続中</item>
+    </plurals>
+    <plurals name="waiting_title">
+        <item quantity="other">%1$d件が対応を待っています</item>
+    </plurals>
+    <plurals name="agents_working">
+        <item quantity="other">エージェント%1$d件が作業中</item>
+    </plurals>
+    <plurals name="new_results">
+        <item quantity="other">新たに%1$d件完了</item>
+    </plurals>
+    <plurals name="n_done">
+        <item quantity="other">完了%1$d件</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="other">プロジェクト%1$d件</item>
+    </plurals>
+    <plurals name="waited_for_you">
+        <item quantity="other">%1$d件が対応待ちでした</item>
+    </plurals>
+    <plurals name="more_steps">
+        <item quantity="other">ほか%1$dステップ</item>
+    </plurals>
+    <plurals name="computers_relayed">
+        <item quantity="other">%1$d台は別のコンピューター経由です。</item>
+    </plurals>
+    <plurals name="cold_sessions">
+        <item quantity="other">スリープ中または終了したセッション%1$d件</item>
+    </plurals>
+    <string name="recent_sessions">最近のセッション</string>
+    <string name="between">中間</string>
+    <string name="tool_activity_here">この会話にのみ適用されます。</string>
+    <string name="other_answer">別の回答をする</string>
+    <plurals name="tools_used">
+        <item quantity="other">ツール%1$d件</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="other">ファイル%1$d個</item>
+    </plurals>
+    <string name="pin">固定</string>
+    <string name="resume">再開</string>
+    <string name="put_to_sleep">スリープ</string>
+    <string name="side_question_note">会話に追加せずに質問します</string>
+    <string name="fork_conversation_note">ここから新しいセッションを開きます</string>
+    <string name="every_hour">毎時</string>
+    <string name="every_day_at">毎日 %1$s</string>
+    <string name="on_weekdays_at">平日 %1$s</string>
+    <string name="on_days_at">毎週 %1$s %2$s</string>
+    <string name="in_minutes">%1$d分後</string>
+    <string name="in_hours_minutes">%1$d時間%2$d分後</string>
+    <string name="launch_sentence">%1$sの%2$sで、%3$s %4$sを%5$s、%6$sで動かします。</string>
+    <string name="launch_sentence_plain">%1$sの%2$sで、%3$sを%4$sで動かします。</string>
+    <string name="launch_sentence_shell">%1$sの%2$sで、%3$sを%4$sで開きます。</string>
+    <string name="launch_default_model">いつものモデル</string>
+    <string name="launch_asks">確認しながら</string>
+    <string name="launch_asks_not">確認なしで</string>
+    <string name="launch_new_worktree">新しいワークツリー</string>
+    <string name="launch_same_branch">現在のブランチ</string>
+    <string name="launch_permission">権限</string>
+    <string name="launch_asks_title">確認する</string>
+    <string name="launch_asks_body">ツールを使う前に確認します</string>
+    <string name="launch_asks_not_title">確認しない</string>
+    <string name="launch_where">作業場所</string>
+    <string name="launch_same_branch_body">フォルダーをそのまま使って作業します</string>
+    <string name="launch_empty">空のセッションを開始</string>
+    <string name="launch_starting">開始中…</string>
+    <string name="switch_agent_about">これまでの会話を別のエージェントに引き継ぎます</string>
+    <string name="diff_reading">変更内容を読み込み中…</string>
+</resources>

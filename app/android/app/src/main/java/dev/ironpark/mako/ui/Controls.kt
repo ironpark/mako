@@ -83,8 +83,8 @@ internal fun MakoButton(
     Row(
         modifier.pressScale(touch, enabled = enabled).height(if (small) 32.dp else 42.dp).clip(CircleShape).background(ground)
             .clickable(touch, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (small) 12.dp else 15.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            .padding(horizontal = if (small) 12.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = ink)
         Text(
@@ -164,17 +164,18 @@ internal fun PickRow(title: String, note: String, on: Boolean, modifier: Modifie
     }
 }
 
-/** Segments is a page's few views, the one shown raised; [counts] says how much is in each, where that is worth saying. */
+/** Segments is a page's few views, the one shown raised; [counts] says how much is in each, where that is worth saying, and [at] where the raised one is while a page is swiped to another. */
 @Composable
-internal fun Segments(labels: List<String>, chosen: Int, modifier: Modifier = Modifier, counts: List<Int> = emptyList(), onChoose: (Int) -> Unit) {
+internal fun Segments(labels: List<String>, chosen: Int, modifier: Modifier = Modifier, counts: List<Int> = emptyList(), at: (() -> Float)? = null, onChoose: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val dark = LocalMakoDark.current
-    val at by animateFloatAsState(chosen.toFloat(), MakoMotion.SnappySpring, label = "segment")
-    val raised = if (dark) SegmentThumb else colors.surface
+    val settled by animateFloatAsState(chosen.toFloat(), MakoMotion.SnappySpring, label = "segment")
+    val raised = if (dark) SegmentThumb else Color.White
     Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceContainerHigh).padding(3.dp).drawBehind {
+        modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceContainerHigh).padding(4.dp).drawBehind {
             val width = size.width / labels.size
             val corner = CornerRadius(size.height / 2)
+            val at = (at?.invoke() ?: settled).coerceIn(0f, labels.lastIndex.toFloat())
             if (!dark) drawRoundRect(Color.Black.copy(alpha = 0.08f), Offset(width * at, 1.dp.toPx()), Size(width, size.height), corner)
             drawRoundRect(raised, Offset(width * at, 0f), Size(width, size.height), corner)
         }.selectableGroup(),
@@ -183,7 +184,7 @@ internal fun Segments(labels: List<String>, chosen: Int, modifier: Modifier = Mo
             val on = i == chosen
             Row(
                 Modifier.weight(1f).height(30.dp).clip(CircleShape).selectable(on, role = Role.Tab) { onChoose(i) },
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
@@ -205,7 +206,7 @@ internal fun ChoiceChip(text: String, chosen: Boolean, modifier: Modifier = Modi
     val ink = if (chosen) colors.onPrimary else colors.onSurfaceVariant
     Row(
         modifier.height(30.dp).clip(CircleShape).background(if (chosen) colors.primary else colors.surfaceContainerHigh)
-            .selectable(chosen, role = Role.RadioButton, onClick = onClick).padding(horizontal = 11.dp),
+            .selectable(chosen, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (color != null) Dot(color, size = 7.dp)
@@ -223,7 +224,7 @@ internal fun Choice(title: String, note: String = "", modifier: Modifier = Modif
     val touch = remember { MutableInteractionSource() }
     Column(
         modifier.fillMaxWidth().pressScale(touch).clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .clickable(touch, LocalIndication.current, role = Role.Button, onClick = onClick).heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 7.dp),
+            .clickable(touch, LocalIndication.current, role = Role.Button, onClick = onClick).heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -254,8 +255,8 @@ internal fun MakoField(
     ) { field ->
         Row(
             Modifier.clip(if (singleLine) CircleShape else MakoShapes.Inset).background(ground).heightIn(min = 42.dp)
-                .padding(horizontal = if (singleLine) 14.dp else 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+                .padding(horizontal = if (singleLine) 12.dp else 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             leading?.invoke()
             Box(Modifier.weight(1f)) {

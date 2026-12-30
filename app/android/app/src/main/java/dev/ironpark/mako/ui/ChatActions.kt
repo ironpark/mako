@@ -349,24 +349,6 @@ internal fun limitLabel(
     else -> "${minutes}m"
 }
 
-/** Formats a Unix-second reset timestamp as a compact relative duration (e.g. `2h 14m`). */
-internal fun formatReset(resetsUnixSeconds: Long, nowMs: Long = System.currentTimeMillis()): String {
-    if (resetsUnixSeconds <= 0L) return ""
-    val diffSec = resetsUnixSeconds - (nowMs / 1000L)
-    if (diffSec <= 0L) return ""
-    if (diffSec < 60L) return "<1m"
-    val days = diffSec / 86_400L
-    val hours = (diffSec % 86_400L) / 3600L
-    val mins = (diffSec % 3600L) / 60L
-    return when {
-        days > 0L && hours > 0L -> "${days}d ${hours}h"
-        days > 0L -> "${days}d"
-        hours > 0L && mins > 0L -> "${hours}h ${mins}m"
-        hours > 0L -> "${hours}h"
-        else -> "${mins}m"
-    }
-}
-
 /** Formats an estimated USD spend for compact display (e.g. `$0.12`), or empty when non-positive. */
 internal fun formatCost(costUsd: Double): String {
     if (!costUsd.isFinite() || costUsd <= 0.0) return ""

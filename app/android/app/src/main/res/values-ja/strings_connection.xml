@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">切断中</string>
+    <string name="disconnected_body">再接続するまで、このスマートフォンはコンピューターに接続せず、エージェントからの通知も届きません。</string>
+    <string name="connect">接続</string>
+    <string name="pair_title">このコンピューターに接続しますか？</string>
+    <string name="pair_body">この画面はリンクから開かれました。誰のコンピューターかは、リンクの作成者にしかわかりません。自分のコンピューターで今ペアリングコードを作成した場合にのみ接続してください。接続すると、このスマートフォンの名前が相手に送られ、以後そのセッションがリストに表示されます。</string>
+</resources>

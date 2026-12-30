@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -142,34 +138,13 @@ internal fun AccountUsageScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.account_usage), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (node != null) {
-                            Text(
-                                node.name,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(MakoIcons.Back, stringResource(R.string.back))
-                    }
-                },
-                actions = {
+            ScreenBar(stringResource(R.string.account_usage), onBack, note = node?.name.orEmpty()) {
                     if (node != null) {
                         IconButton(enabled = !loading, onClick = { refreshNonce++ }) {
-                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh))
+                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh), Modifier.size(20.dp))
                         }
                     }
-                },
-            )
+                }
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
@@ -207,11 +182,7 @@ internal fun AccountUsageScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     for (n in capable) {
-                                        FilterChip(
-                                            selected = n.id == node.id,
-                                            onClick = { selectedNodeId = n.id },
-                                            label = { Text(n.name) },
-                                        )
+                                        ChoiceChip(n.name, n.id == node.id) { selectedNodeId = n.id }
                                     }
                                 }
                             }
@@ -255,11 +226,11 @@ private fun AgentUsageCard(
         else -> StatusColors.Idle
     }
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MakoShapes.Card,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().lifted(Lift.Rest, MakoShapes.Card),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AgentAvatar(acc.agent, agentColor(nodes, node.id, acc.agent), statusColor, size = 34.dp)
                 Column(Modifier.weight(1f)) {
@@ -271,7 +242,7 @@ private fun AgentUsageCard(
                         )
                         if (acc.plan.isNotEmpty()) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = MakoShapes.Tag,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                             ) {
                                 Text(
@@ -293,7 +264,7 @@ private fun AgentUsageCard(
                 }
                 if (acc.hasCredits()) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MakoShapes.Small,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
@@ -331,16 +302,16 @@ private fun LimitProgressRow(limit: AccountLimit, nowMs: Long) {
     val frac = effectiveLimitUsedFraction(limit, nowMs)
     val pct = (frac * 100f + 0.5f).toInt().coerceIn(0, 100)
     val barColor = when {
-        limit.disabled -> StatusColors.Idle
-        frac >= 0.9f -> StatusColors.Error
-        frac >= 0.7f -> StatusColors.Needs
+        limit.disabled -> MakoColors.statusInk(StatusColors.Idle)
+        frac >= 0.9f -> MakoColors.statusInk(StatusColors.Error)
+        frac >= 0.7f -> MakoColors.statusInk(StatusColors.Needs)
         else -> MaterialTheme.colorScheme.primary
     }
     val quotaLabel = stringResource(R.string.usage_quota)
     val fiveHoursLabel = stringResource(R.string.usage_5h)
     val weekLabel = stringResource(R.string.usage_week)
     val name = limit.label.ifEmpty { limitLabel(limit.minutes, quotaLabel, fiveHoursLabel, weekLabel) }
-    val resetText = formatReset(limit.resets, nowMs)
+    val resets = resetText(limit.resets, nowMs)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -355,7 +326,7 @@ private fun LimitProgressRow(limit: AccountLimit, nowMs: Long) {
             Spacer(Modifier.width(8.dp))
             Text(
                 if (limit.disabled) stringResource(R.string.disabled)
-                else dotted("$pct%", resetText.takeIf { it.isNotEmpty() }),
+                else dotted("$pct%", resets),
                 style = MaterialTheme.typography.labelSmall.tabular(),
                 color = if (limit.disabled) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
                 fontWeight = FontWeight.Medium,

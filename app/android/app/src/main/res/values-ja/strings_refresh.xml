@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_open">makoで Settings › Your devices › Phones を開いてください。</string>
+    <string name="connect_find">このWi-Fiでコンピューターを探す</string>
+    <string name="notify_ask_title">エージェントが待っているときに通知しますか？</string>
+    <string name="notify_ask_body">エージェントが許可や回答を必要としているとき、または作業を終えたときに、makoが通知します。</string>
+    <string name="later">後で</string>
+
+    <string name="usage_title">使用量</string>
+    <string name="usage_resets_in">%1$s後にリセット</string>
+    <string name="usage_cost">推定コスト</string>
+    <string name="tool_exit">終了コード %1$d</string>
+    <string name="tool_command">コマンド</string>
+    <string name="tool_input">入力</string>
+    <string name="tool_result">結果</string>
+    <string name="show_all">すべて表示</string>
+    <string name="side_question_leave">サイド質問を終了</string>
+
+    <string name="menu_conversation">会話</string>
+    <string name="menu_project">プロジェクト</string>
+    <string name="menu_session">セッション</string>
+    <string name="terminal_text_size">文字 %1$dsp</string>
+    <string name="text_size_glyph">あ</string>
+    <string name="text_smaller">文字を小さく</string>
+    <string name="text_larger">文字を大きく</string>
+    <string name="terminal_pan_hint">横にドラッグすると残りの列を表示します</string>
+
+    <string name="my_computers">マイコンピューター</string>
+    <string name="connect_new">新しいコンピューターを接続</string>
+    <string name="scan_qr_where">コンピューターでmakoを開き、Settings › Your devices › Phones に移動してください。</string>
+    <string name="advanced_mesh">詳細設定: デバイスキーと固定アドレス</string>
+
+    <string name="chat_loading_from">%1$sからチャットを読み込み中…</string>
+    <string name="chat_retry_body">%1$sとの接続を確認して、再試行してください。</string>
+    <string name="launch_folder_search">フォルダーを検索またはパスを入力</string>
+    <string name="launch_folder_use">このパスを使用</string>
+</resources>

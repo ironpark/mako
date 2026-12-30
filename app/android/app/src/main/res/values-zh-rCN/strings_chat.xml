@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_thinking">正在思考…</string>
+    <string name="chat_sending">正在发送…</string>
+    <string name="chat_compacting">正在压缩对话…</string>
+
+    <string name="usage_quota">配额</string>
+    <string name="usage_left_pct">剩余 %1$d%%</string>
+
+    <plurals name="tasks_running_count">
+        <item quantity="other">%1$d 个任务运行中</item>
+    </plurals>
+    <plurals name="tasks_total_count">
+        <item quantity="other">%1$d 个后台任务</item>
+    </plurals>
+    <string name="tasks_expand">显示后台任务</string>
+    <string name="tasks_collapse">隐藏后台任务</string>
+    <string name="task_running">运行中</string>
+    <string name="task_finished">已完成</string>
+    <string name="task_failed">失败</string>
+    <string name="task_killed">已终止</string>
+    <string name="task_stopped">已停止</string>
+    <string name="task_exit_code">退出码 %1$d</string>
+
+    <string name="open_project_agents">项目智能体</string>
+</resources>

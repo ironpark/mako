@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edit_outdated">Este archivo cambió después de que empezaras a editarlo. Guardar no reemplazará ese cambio: copia lo que necesites y cancela para ver el archivo como está ahora.</string>
+    <string name="links_left">No se copiaron los enlaces simbólicos (%2$d): %1$s</string>
+    <string name="links_left_kept">No se copiaron los enlaces simbólicos, así que se conservó el original (%2$d): %1$s</string>
+</resources>

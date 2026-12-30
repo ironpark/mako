@@ -117,8 +117,8 @@ class FilesScreenTest {
         awaitText("app/src/main.go")
         compose.onNodeWithText("app/src/main.go").performClick()
         awaitText("new line")
-        compose.onNodeWithText("- old line").assertIsDisplayed()
-        compose.onNodeWithText("+ new line").assertIsDisplayed()
+        compose.onNodeWithText("old line").assertIsDisplayed()
+        compose.onNodeWithText("new line").assertIsDisplayed()
         compose.runOnIdle { assertEquals(Triple("/work", "app/src/main.go", "app/src/old.go"), files.diffRequest) }
         compose.onNodeWithContentDescription(label(R.string.view_file)).performClick()
         awaitText("source line 1")

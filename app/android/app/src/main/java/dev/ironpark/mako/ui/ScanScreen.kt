@@ -24,19 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -95,12 +92,7 @@ fun ScanScreen(mesh: Mesh, onBack: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.scan_qr)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) }
-                },
-            )
+            ScreenBar(stringResource(R.string.scan_qr), onBack)
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
@@ -117,7 +109,7 @@ fun ScanScreen(mesh: Mesh, onBack: () -> Unit) {
                 })
                 Box(
                     Modifier.align(Alignment.Center).size(240.dp)
-                        .border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(16.dp)),
+                        .border(2.dp, Color.White.copy(alpha = 0.8f), MakoShapes.Card),
                 )
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()

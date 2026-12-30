@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_thinking">Denkt nach…</string>
+    <string name="chat_sending">Senden…</string>
+    <string name="chat_compacting">Chat wird komprimiert…</string>
+
+    <string name="usage_quota">Kontingent</string>
+    <string name="usage_left_pct">%1$d%% übrig</string>
+
+    <plurals name="tasks_running_count">
+        <item quantity="one">%1$d laufende Aufgabe</item>
+        <item quantity="other">%1$d laufende Aufgaben</item>
+    </plurals>
+    <plurals name="tasks_total_count">
+        <item quantity="one">%1$d Hintergrundaufgabe</item>
+        <item quantity="other">%1$d Hintergrundaufgaben</item>
+    </plurals>
+    <string name="tasks_expand">Hintergrundaufgaben anzeigen</string>
+    <string name="tasks_collapse">Hintergrundaufgaben ausblenden</string>
+    <string name="task_running">Läuft</string>
+    <string name="task_finished">Fertig</string>
+    <string name="task_failed">Fehlgeschlagen</string>
+    <string name="task_killed">Abgebrochen</string>
+    <string name="task_stopped">Gestoppt</string>
+    <string name="task_exit_code">Exit %1$d</string>
+
+    <string name="open_project_agents">Projektagenten</string>
+</resources>

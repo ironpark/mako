@@ -285,4 +285,6 @@
     <string name="search_scope_actions">Actions</string>
     <string name="queue_prompt">Queue prompt</string>
     <string name="steer_prompt">Steer active turn</string>
+    <string name="settings_language">Language</string>
+    <string name="language_phone">Same as the phone</string>
 </resources>

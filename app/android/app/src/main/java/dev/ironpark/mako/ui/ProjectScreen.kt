@@ -1,5 +1,6 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,12 +20,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -40,13 +42,14 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,6 +58,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +96,7 @@ internal fun ProjectScreen(
     onBack: () -> Unit,
     onSession: (String) -> Unit,
     onNew: (ProjectItem) -> Unit,
+    onDiff: (node: String, root: String, file: GitFile) -> Unit,
     onFiles: (node: String, root: String, changes: Boolean) -> Unit,
     onPanel: (node: String, Panel, project: String) -> Unit,
 ) {
@@ -100,7 +105,6 @@ internal fun ProjectScreen(
     val workspace by mesh.workspace.collectAsState()
     val act = actor()
     val project = o.projects.firstOrNull { it.key == key }
-    var shows by rememberSaveable { mutableStateOf(ProjectView.Sessions) }
     // The folder narrowed to, by its ID, which outlives the others' coming and going.
     var folder by rememberSaveable { mutableStateOf("") }
     var folders by rememberSaveable { mutableStateOf(false) }
@@ -108,38 +112,22 @@ internal fun ProjectScreen(
     val sources = rememberPanelSources(mesh, panelsNode, space)
 
     ProvideNow {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircleIconButton(MakoIcons.Back, stringResource(R.string.back), onBack)
-                if (project != null) {
-                    Row(
-                        Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button) { folders = true }.height(44.dp).padding(start = 2.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val many = project.roots.size > 1
-                        ProjectTile(project.look, Modifier.shared("tile:$key"), size = 28.dp, merged = many)
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f, fill = false)) {
-                            Text(
-                                project.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            Text(
-                                dotted(
-                                    if (many) pluralStringResource(R.plurals.folders_count, project.roots.size, project.roots.size) else null,
-                                    project.nodes.joinToString(", ", transform = mesh::nodeName),
-                                ),
-                                style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(MakoIcons.Down, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MakoColors.faint)
-                    }
-                    val scope = project.scope
-                    if (scope != null && workspace.editable) CircleIconButton(
-                        MakoIcons.Pin, stringResource(if (project.pinned) R.string.unpin else R.string.pin_to_top),
-                        { act { if (project.pinned) project.pins.forEach { mesh.pinScope(it, false) } else mesh.pinScope(scope, true) } }, selected = project.pinned,
-                    )
-                }
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            val many = project != null && project.roots.size > 1
+            ScreenBar(
+                project?.label.orEmpty(), onBack,
+                note = if (project == null) "" else dotted(
+                    if (many) pluralStringResource(R.plurals.folders_count, project.roots.size, project.roots.size) else null,
+                    project.nodes.joinToString(", ", transform = mesh::nodeName),
+                ),
+                lead = if (project == null) null else ({ ProjectTile(project.look, Modifier.shared("tile:$key"), size = 28.dp, merged = many) }),
+                onTitle = if (project == null) null else ({ folders = true }),
+            ) {
+                val scope = project?.scope
+                if (scope != null && workspace.editable) CircleIconButton(
+                    MakoIcons.Pin, stringResource(if (project.pinned) R.string.unpin else R.string.pin_to_top),
+                    { act { if (project.pinned) project.pins.forEach { mesh.pinScope(it, false) } else mesh.pinScope(scope, true) } }, selected = project.pinned,
+                )
             }
             if (project == null) {
                 if (loaded) Message(stringResource(R.string.project_gone), stringResource(R.string.project_gone_body), stringResource(R.string.back), onBack, icon = MakoIcons.Folder)
@@ -149,18 +137,21 @@ internal fun ProjectScreen(
             val root = project.roots.indexOfFirst { it.id == folder }
             val panels = remember(sources, project) { projectPanels(sources, project.sessions.map { it.id }.toSet()) }
             val views = ProjectView.entries.filter { it != ProjectView.Panels || panels.isNotEmpty() }
-            val view = shows.takeIf { it in views } ?: ProjectView.Sessions
+            val pager = rememberPagerState { views.size }
+            val view = views[pager.currentPage.coerceIn(views.indices)]
+            val turn = rememberCoroutineScope()
             val places = remember(project, root) { if (root < 0) project.folders else project.roots[root].locations }
             val changes = rememberChanges(mesh, o.nodes, places)
             Segments(
-                views.map { stringResource(it.label) }, views.indexOf(view), Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, bottom = 6.dp),
+                views.map { stringResource(it.label) }, pager.targetPage, Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 4.dp, bottom = 8.dp),
                 counts = views.map { if (it == ProjectView.Changes) changes.values.sumOf { git -> git.filesCount } else 0 },
-            ) { shows = views[it] }
+                at = { pager.currentPage + pager.currentPageOffsetFraction },
+            ) { turn.launch { pager.animateScrollToPage(it) } }
             if (project.roots.size > 1 && view != ProjectView.Panels) FolderChips(project, root) { folder = it }
             Box(Modifier.weight(1f)) {
-                when (view) {
+                HorizontalPager(pager, Modifier.fillMaxSize(), key = { views[it] }) { page -> when (views[page]) {
                     ProjectView.Sessions -> ProjectSessions(mesh, o, project, root, onSession) { onNew(project) }
-                    ProjectView.Changes -> ProjectChanges(mesh, project, places, changes, onFiles)
+                    ProjectView.Changes -> ProjectChanges(mesh, project, places, changes, onFiles, onDiff)
                     ProjectView.Files -> ProjectFolders(mesh, o, project, places, changes, onFiles)
                     ProjectView.Panels -> LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
                         items(panels, key = { "${it.block}\u0000${it.pinnedScope}" }) { p ->
@@ -169,11 +160,11 @@ internal fun ProjectScreen(
                             PanelRow(p, mesh.nodeName(node)) { onPanel(node, p, id) }
                         }
                     }
-                }
+                } }
                 if (view == ProjectView.Sessions && o.nodes.any { it.trustsUs }) Row(
-                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = MakoSpace.Gutter, bottom = 14.dp).pressScale()
-                        .shadow(if (LocalMakoDark.current) 0.dp else 6.dp, CircleShape).background(MaterialTheme.colorScheme.primary, CircleShape).clip(CircleShape)
-                        .clickable(role = Role.Button) { onNew(project) }.height(46.dp).padding(start = 14.dp, end = 18.dp),
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = MakoSpace.Gutter, bottom = 16.dp).pressScale()
+                        .lifted(Lift.Float, CircleShape).background(MaterialTheme.colorScheme.primary, CircleShape).clip(CircleShape)
+                        .clickable(role = Role.Button) { onNew(project) }.height(46.dp).padding(start = 12.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(MakoIcons.Plus, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary)
@@ -227,7 +218,8 @@ internal fun rememberChanges(mesh: Mesh, nodes: List<Node>, places: List<Folder>
 
 /** The changed files of a project, folder by folder: a tap opens them where they can be read and committed. */
 @Composable
-private fun ProjectChanges(mesh: Mesh, project: ProjectItem, places: List<Folder>, changes: Map<Folder, GitChanges>, onFiles: (String, String, Boolean) -> Unit) {
+private fun ProjectChanges(mesh: Mesh, project: ProjectItem, places: List<Folder>, changes: Map<Folder, GitChanges>, onFiles: (String, String, Boolean) -> Unit, onDiff: (String, String, GitFile) -> Unit) {
+    val open = rememberOpenDiffs(project.key)
     val changed = places.filter { (changes[it]?.filesCount ?: 0) > 0 }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
         for (at in changed) {
@@ -245,9 +237,7 @@ private fun ProjectChanges(mesh: Mesh, project: ProjectItem, places: List<Folder
                     )
                 }
             }
-            itemsIndexed(git.filesList, key = { _, f -> "${at.node}\u0000${at.path}\u0000${f.path}" }) { i, f ->
-                ChangedFile(f, Modifier.lineAbove(i > 0, MakoSpace.Gutter + ChangeMark)) { onFiles(at.node, at.path, true) }
-            }
+            changedFiles(mesh, at, git, open) { onDiff(at.node, git.root.ifEmpty { at.path }, it) }
         }
         if (changed.isEmpty()) item(key = "none") {
             EmptyState(stringResource(R.string.no_git_changes), "", Modifier.fillMaxWidth().padding(32.dp), icon = MakoIcons.Diff)
@@ -269,7 +259,7 @@ internal fun LineCounts(added: Long, removed: Long, modifier: Modifier = Modifie
 
 /** A changed file: what became of it, its name over the folder it is in, and how many lines. */
 @Composable
-internal fun ChangedFile(f: GitFile, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun ChangedFile(f: GitFile, open: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val (mark, tone) = when (f.status) {
         "added" -> "A" to MakoColors.statusInk(StatusColors.Good)
         "deleted" -> "D" to MakoColors.statusInk(StatusColors.Error)
@@ -277,8 +267,10 @@ internal fun ChangedFile(f: GitFile, modifier: Modifier = Modifier, onClick: () 
         "conflicted" -> "!" to MakoColors.statusInk(StatusColors.Needs)
         else -> "M" to MakoColors.faint
     }
+    val state = stringResource(if (open) R.string.expanded else R.string.collapsed)
+    val turned by animateFloatAsState(if (open) 90f else 0f, MakoMotion.SnappySpring, label = "file")
     Row(
-        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = MakoSpace.Gutter, vertical = 6.dp),
+        modifier.fillMaxWidth().semantics { stateDescription = state }.clickable(role = Role.Button, onClick = onClick).padding(horizontal = MakoSpace.Gutter, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(mark, Modifier.width(ChangeMark), style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, fontWeight = FontWeight.Bold, color = tone)
@@ -291,7 +283,7 @@ internal fun ChangedFile(f: GitFile, modifier: Modifier = Modifier, onClick: () 
         }
         Spacer(Modifier.width(8.dp))
         if (!f.binary) LineCounts(f.added, f.removed)
-        Icon(MakoIcons.Chevron, null, Modifier.padding(start = 8.dp).size(14.dp), tint = MakoColors.faint)
+        Icon(MakoIcons.Chevron, null, Modifier.padding(start = 8.dp).size(14.dp).rotate(turned), tint = MakoColors.faint)
     }
 }
 
@@ -346,7 +338,7 @@ private fun ProjectFolders(mesh: Mesh, o: Overview, project: ProjectItem, places
             val reached = at.node == self?.id || o.nodes.any { it.id == at.node && it.hasSessionRoute() }
             Row(
                 Modifier.fillMaxWidth().lineAbove(i > 0, ActionInset).clickable(enabled = reached, role = Role.Button) { onFiles(at.node, at.path, false) }
-                    .alpha(if (reached) 1f else 0.5f).padding(horizontal = MakoSpace.Gutter, vertical = 7.dp),
+                    .alpha(if (reached) 1f else 0.5f).padding(horizontal = MakoSpace.Gutter, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(MakoIcons.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

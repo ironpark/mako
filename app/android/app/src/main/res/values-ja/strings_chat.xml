@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_thinking">思考中…</string>
+    <string name="chat_sending">送信中…</string>
+    <string name="chat_compacting">会話を圧縮中…</string>
+
+    <string name="usage_quota">割り当て</string>
+    <string name="usage_left_pct">残り%1$d%%</string>
+
+    <plurals name="tasks_running_count">
+        <item quantity="other">実行中のタスク%1$d件</item>
+    </plurals>
+    <plurals name="tasks_total_count">
+        <item quantity="other">バックグラウンドタスク%1$d件</item>
+    </plurals>
+    <string name="tasks_expand">バックグラウンドタスクを表示</string>
+    <string name="tasks_collapse">バックグラウンドタスクを隠す</string>
+    <string name="task_running">実行中</string>
+    <string name="task_finished">完了</string>
+    <string name="task_failed">失敗</string>
+    <string name="task_killed">強制終了</string>
+    <string name="task_stopped">停止</string>
+    <string name="task_exit_code">終了コード %1$d</string>
+
+    <string name="open_project_agents">プロジェクトのエージェント</string>
+</resources>

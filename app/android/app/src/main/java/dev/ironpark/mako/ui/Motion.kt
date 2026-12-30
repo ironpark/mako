@@ -162,6 +162,14 @@ object MakoMotion {
         slideOutHorizontally(tween(200, easing = FastOutLinearInEasing)) { (it * 0.16f).toInt() } +
             fadeOut(tween(140, easing = FastOutLinearInEasing))
 
+    /** A place beside the one shown, as another tab: a short step in from its side, not a page gone into. */
+    fun besideEnter(forward: Boolean): EnterTransition =
+        slideInHorizontally(tween(StandardMs, easing = EmphasizedEasing)) { (if (forward) it else -it) / 14 } + fadeIn(tween(FastMs, delayMillis = 40, easing = LinearOutSlowInEasing))
+
+    /** The place left for one beside it. */
+    fun besideExit(forward: Boolean): ExitTransition =
+        slideOutHorizontally(tween(FastMs, easing = FastOutLinearInEasing)) { (if (forward) -it else it) / 20 } + fadeOut(tween(90, easing = FastOutLinearInEasing))
+
     /** Smooth vertical reveal for banners, approval cards, compacting notices, and task panels. */
     val cardEnter: EnterTransition =
         expandVertically(

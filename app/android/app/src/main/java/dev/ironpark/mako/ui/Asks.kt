@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,7 +41,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -51,7 +48,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -63,7 +59,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ironpark.mako.HeldAnswer
@@ -78,10 +73,8 @@ import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.folderName
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -194,59 +187,6 @@ internal fun HoldButton(text: String, onHeld: () -> Unit, modifier: Modifier = M
 /** What is read on the amber a button held down fills with. */
 private val OnAmber = Color(0xFF1D1200)
 
-/** How far a row is swiped before letting go answers it. */
-private val SwipeDistance = 92.dp
-
-/**
- * SwipeAnswer lets a call be allowed by a swipe to the right and denied by one
- * to the left, naming under the finger what letting go there does. The row
- * comes back where it was: it leaves the list by being answered, not by being
- * thrown off it.
- */
-@Composable
-internal fun SwipeAnswer(enabled: Boolean, onDeny: () -> Unit, onAllow: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val offset = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val deny by rememberUpdatedState(onDeny)
-    val allow by rememberUpdatedState(onAllow)
-    val distance = with(LocalDensity.current) { SwipeDistance.toPx() }
-    Box(
-        if (!enabled) modifier else modifier.pointerInput(Unit) {
-            fun settle(answer: Boolean) {
-                val at = offset.value
-                scope.launch { offset.animateTo(0f, MakoMotion.SnappySpring) }
-                if (answer && at >= distance) allow() else if (answer && at <= -distance) deny()
-            }
-            detectHorizontalDragGestures(onDragEnd = { settle(true) }, onDragCancel = { settle(false) }) { change, amount ->
-                change.consume()
-                val before = offset.value
-                // Past where it answers it resists, for there is no further to go.
-                val now = before + if (abs(before) > distance && amount * before > 0) amount * 0.3f else amount
-                if (abs(before) < distance && abs(now) >= distance) haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                scope.launch { offset.snapTo(now) }
-            }
-        },
-    ) {
-        val at = offset.value
-        if (at != 0f) {
-            val status = if (at > 0) StatusColors.Working else StatusColors.Error
-            val ready = abs(at) >= distance
-            val ink = if (ready) MaterialTheme.colorScheme.surface else MakoColors.statusInk(status)
-            Row(
-                Modifier.matchParentSize().clip(MakoShapes.Card).background(MakoColors.statusFill(status).copy(alpha = if (ready) 1f else 0.16f))
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (at > 0) Arrangement.Start else Arrangement.End,
-            ) {
-                Icon(if (at > 0) MakoIcons.Check else MakoIcons.Close, null, Modifier.size(18.dp), tint = ink)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(if (at > 0) R.string.allow else R.string.deny), color = ink, style = MaterialTheme.typography.titleSmall)
-            }
-        }
-        Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }) { content() }
-    }
-}
-
 /**
  * AskCard is what a session waits for you on, in full, where the list has it:
  * who asks, what, and its answers, where they are few enough to be given
@@ -257,13 +197,17 @@ internal fun AskCard(mesh: Mesh, nodes: List<Node>, s: SessionInfo, project: Pro
     LocalNow.current
     val risk = remember(s.approval) { s.approval.risk() }
     val runs = s.asksToRun()
-    val ground = MaterialTheme.colorScheme.surfaceContainerHigh
     val allow = { mesh.give(s, true) }
     val deny = { mesh.give(s, false) }
-    SwipeAnswer(runs && risk == null, onDeny = deny, onAllow = allow, modifier = modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-        Column(Modifier.fillMaxWidth().clip(MakoShapes.Card).background(ground).clickable(onClick = onOpen).padding(10.dp)) {
+    val swiped = runs && risk == null
+    SwipeRow(
+        right = if (swiped) SwipeAct(stringResource(R.string.allow), MakoIcons.Check, StatusColors.Working, allow) else null,
+        left = if (swiped) SwipeAct(stringResource(R.string.deny), MakoIcons.Close, StatusColors.Error, deny) else null,
+        modifier = modifier.padding(horizontal = MakoSpace.Gutter, vertical = 6.dp), shape = MakoShapes.Card,
+    ) {
+        Raised(onClick = onOpen) { Column(Modifier.fillMaxWidth().padding(MakoSpace.Inset)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SessionAvatar(s, nodes, ground = ground)
+                SessionAvatar(s, nodes)
                 Spacer(Modifier.width(MakoSpace.RowGap))
                 Column(Modifier.weight(1f)) {
                     Text(s.label(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -272,14 +216,14 @@ internal fun AskCard(mesh: Mesh, nodes: List<Node>, s: SessionInfo, project: Pro
                 Spacer(Modifier.width(8.dp))
                 WaitState(s)
             }
-            AskWords(mesh, s, Modifier.padding(top = 9.dp))
+            AskWords(mesh, s, Modifier.padding(top = 8.dp))
             if (risk != null && runs) RiskLine(risk, Modifier.padding(top = 8.dp))
             val quick = s.quickQuestion()
             when {
                 runs -> AnswerButtons(
                     risk, Modifier.padding(top = 10.dp), s.approval.optionsList, onDeny = deny, onOption = { mesh.give(s, true, it.id) }, onAllow = allow,
                 )
-                quick != null -> Column(Modifier.padding(top = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                quick != null -> Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     quick.optionsList.forEachIndexed { i, o -> Choice(o.label, o.description) { mesh.pick(s, i) } }
                 }
                 else -> MakoButton(
@@ -287,7 +231,7 @@ internal fun AskCard(mesh: Mesh, nodes: List<Node>, s: SessionInfo, project: Pro
                     onOpen, Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
             }
-        }
+        } }
     }
 }
 
@@ -321,7 +265,7 @@ internal fun CommandBox(
     val label = stringResource(if (open) R.string.less else R.string.details)
     Column(
         modifier.fillMaxWidth().clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.background)
-            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onOpen) else Modifier).padding(horizontal = 11.dp, vertical = 8.dp),
+            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onOpen) else Modifier).padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(a.tool, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -334,7 +278,7 @@ internal fun CommandBox(
         }
         Text(
             a.detail.ifEmpty { a.tool }, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, lineHeight = 18.sp,
-            maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp),
+            maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
         )
         content()
     }
@@ -370,10 +314,10 @@ private fun AskWords(mesh: Mesh, s: SessionInfo, modifier: Modifier = Modifier) 
         QuestionText(title)
         if (body.isNotEmpty()) Text(
             body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (steps.isEmpty()) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp),
+            maxLines = if (steps.isEmpty()) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
         )
-        if (steps.isNotEmpty()) PlanSteps(steps, Modifier.padding(top = 7.dp))
-        if (s.asksToRun() && a.detail.isNotEmpty()) CommandBox(s, Modifier.padding(top = 9.dp))
+        if (steps.isNotEmpty()) PlanSteps(steps, Modifier.padding(top = 8.dp))
+        if (s.asksToRun() && a.detail.isNotEmpty()) CommandBox(s, Modifier.padding(top = 8.dp))
     }
 }
 
@@ -387,7 +331,7 @@ internal fun QuestionText(text: String, modifier: Modifier = Modifier) = Text(
 @Composable
 internal fun PlanSteps(steps: List<String>, modifier: Modifier = Modifier, most: Int = 3) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         steps.take(most).forEachIndexed { i, step ->
             Row {
                 Text("${i + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodyMedium.tabular(), color = MakoColors.faint)
@@ -395,7 +339,7 @@ internal fun PlanSteps(steps: List<String>, modifier: Modifier = Modifier, most:
             }
         }
         if (steps.size > most) Text(
-            pluralStringResource(R.plurals.more_steps, steps.size - most, steps.size - most), Modifier.padding(start = 18.dp),
+            pluralStringResource(R.plurals.more_steps, steps.size - most, steps.size - most), Modifier.padding(start = 16.dp),
             style = MaterialTheme.typography.bodySmall, color = muted,
         )
     }

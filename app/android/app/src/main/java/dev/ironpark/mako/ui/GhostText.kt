@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,7 +92,7 @@ internal fun PromptSuggestionStrip(
     val matchedPrefix = if (draft.isNotEmpty() && prefixLen > 0) clean.substring(0, prefixLen) else ""
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         border = BorderStroke(MakoColors.hairlineWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
         modifier = modifier
             .fillMaxWidth()

@@ -1,13 +1,19 @@
 package dev.ironpark.mako.ui
 
 import android.Manifest
+import android.app.LocaleConfig
+import android.app.LocaleManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.icu.text.LocaleDisplayNames
+import android.icu.util.ULocale
 import android.os.Build
+import android.os.LocaleList
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,17 +31,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +84,7 @@ import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.RoutineAction
 import dev.ironpark.mako.v2.Usage
+import java.util.Locale
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -98,8 +102,7 @@ internal fun SettingsScreen(
     var pickActivity by remember { mutableStateOf(false) }
     val nodes by mesh.nodes.collectAsState()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = MakoSpace.UnderBar)) {
-        TabTitle(stringResource(R.string.settings))
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(tabPadding())) {
         if (nodes.any { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }) UsageSection(mesh, nodes, onUsage)
         if (nodes.any { it.hasSessionRoute() && it.revision >= Mesh.REVISION_ROUTINES }) RoutinesSection(mesh, nodes, onRoutines)
         ListHeading(stringResource(R.string.notification_settings), action = stringResource(R.string.details), opens = true, onAction = onNotifications)
@@ -127,7 +130,7 @@ internal fun SettingsScreen(
             }
         }
         ListHeading(stringResource(R.string.settings_screen))
-        Column(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 5.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 4.dp)) {
             Row(Modifier.heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MakoIcons.Moon, null, Modifier.size(20.dp), tint = muted)
                 Spacer(Modifier.width(MakoSpace.RowGap))
@@ -137,6 +140,7 @@ internal fun SettingsScreen(
                 ThemeMode.entries.map { stringResource(themeLabelRes(it)) }, uiOptions.theme.ordinal, Modifier.padding(start = 20.dp + MakoSpace.RowGap, top = 4.dp, bottom = 4.dp),
             ) { app.uiPreferences.update(uiOptions.copy(theme = ThemeMode.entries[it])) }
         }
+        if (Build.VERSION.SDK_INT >= 33) LanguageRow()
         ActionRow(
             MakoIcons.Layers, stringResource(R.string.settings_tool_activity), stringResource(toolActivityLabelRes(uiOptions.toolActivity)),
             Modifier.lineAbove(start = ActionInset), opens = true,
@@ -154,6 +158,37 @@ internal fun SettingsScreen(
                 pickActivity = false
             }
         }
+    }
+}
+
+/** The language the app is in, each told in itself: one of its own, or the phone's. The system keeps it, as its settings show it too. */
+@RequiresApi(33)
+@Composable
+private fun LanguageRow() {
+    val context = LocalContext.current
+    val locales = remember(context) { context.getSystemService(LocaleManager::class.java) }
+    val offered = remember(context) {
+        val list = LocaleConfig(context).supportedLocales ?: LocaleList.getEmptyLocaleList()
+        List(list.size()) { list[it] }
+    }
+    if (offered.isEmpty()) return
+    val chosen = locales.applicationLocales.takeIf { !it.isEmpty }?.let { set -> offered.firstOrNull { LocaleList.matchesLanguageAndScript(it, set[0]) } }
+    var picking by remember { mutableStateOf(false) }
+    // Chinese is told by its script, which is what sets one of it apart from another.
+    fun named(l: Locale): String {
+        val of = if (l.language == "zh") ULocale("zh", ULocale.addLikelySubtags(ULocale.forLocale(l)).script) else ULocale(l.language)
+        return LocaleDisplayNames.getInstance(of, LocaleDisplayNames.DialectHandling.DIALECT_NAMES).localeDisplayName(of).replaceFirstChar { it.titlecase(l) }
+    }
+    ActionRow(
+        MakoIcons.Globe, stringResource(R.string.settings_language), chosen?.let(::named) ?: stringResource(R.string.language_phone), Modifier.lineAbove(start = ActionInset), opens = true,
+    ) { picking = true }
+    if (picking) Sheet({ picking = false }, stringResource(R.string.settings_language)) {
+        fun pick(l: Locale?) {
+            picking = false
+            locales.applicationLocales = if (l == null) LocaleList.getEmptyLocaleList() else LocaleList(l)
+        }
+        PickRow(stringResource(R.string.language_phone), "", chosen == null) { pick(null) }
+        for (l in offered) PickRow(named(l), "", l == chosen, Modifier.lineAbove(start = MakoSpace.Gutter)) { pick(l) }
     }
 }
 
@@ -190,11 +225,11 @@ private fun UsageSection(mesh: Mesh, nodes: List<Node>, onOpen: (String) -> Unit
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AgentAvatar(a.agent, agentColor(nodes, n.id, a.agent), null, size = 28.dp)
-                Spacer(Modifier.width(9.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(a.agent.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleSmall)
                 if (a.plan.isNotEmpty()) Text(
                     a.plan, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 9.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(start = 8.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MakoShapes.Tag).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
                 Spacer(Modifier.weight(1f))
                 Text(n.name, style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1)
@@ -277,9 +312,7 @@ internal fun NotificationSettingsScreen(preferences: NotificationPreferences, on
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.notification_settings)) }, navigationIcon = {
-            IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) }
-        })
+        ScreenBar(stringResource(R.string.notification_settings), onBack)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             if (!allowed && options.enabled) Section("") {

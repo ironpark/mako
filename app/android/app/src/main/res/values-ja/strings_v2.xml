@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">圧縮中</string>
+    <string name="clear">クリア</string>
+    <string name="copied">コピーしました</string>
+    <string name="disabled">無効</string>
+    <string name="dismiss">閉じる</string>
+    <string name="loading">読み込み中…</string>
+    <string name="menu">メニュー</string>
+    <string name="reload">再読み込み</string>
+    <string name="diff">差分</string>
+
+    <string name="fast_mode">高速</string>
+    <string name="fast_mode_on">高速モード オン</string>
+    <string name="fast_mode_off">高速モード オフ</string>
+
+    <string name="goal_label">目標</string>
+    <string name="goal_paused">一時停止中</string>
+    <string name="goal_blocked">ブロック中</string>
+    <string name="goal_usage_limited">使用量の上限</string>
+    <string name="goal_budget_limited">予算の上限</string>
+    <string name="goal_set">目標を設定</string>
+    <string name="goal_edit">目標を編集</string>
+    <string name="goal_clear">目標をクリア</string>
+    <string name="goal_pause">目標を一時停止</string>
+    <string name="goal_resume">目標を再開</string>
+    <string name="goal_drop">目標を取りやめる</string>
+    <string name="goal_hint">達成したい目標を入力</string>
+    <string name="goal_save">保存</string>
+
+    <string name="prompt_suggestion">プロンプトの候補</string>
+
+    <string name="queued_prompts_header">キュー (%1$d)</string>
+    <string name="queued_prompt_cancel">キューのプロンプトをキャンセル</string>
+
+    <string name="side_question_title">サイド質問</string>
+    <string name="side_question_menu">サイド質問 (/btw)</string>
+    <string name="side_question_not_logged">セッション履歴には追加されません</string>
+    <string name="side_question_hint">ターンを中断せずに質問…</string>
+    <string name="side_question_ask">質問</string>
+    <string name="side_question_ask_another">別の質問をする</string>
+    <string name="side_question_loading">サイド質問を送信中…</string>
+    <string name="side_question_to_composer">入力欄へ</string>
+    <string name="side_question_mode_appserver">一時スレッド</string>
+    <string name="side_question_mode_fallback">読み取り専用フォールバック</string>
+
+    <string name="rewind_title">ターンから巻き戻す</string>
+    <string name="rewind_body">選んだメッセージの直前から会話をフォークするか、保存されたコードチェックポイントにファイルを復元します。</string>
+    <string name="rewind_code_only_body">このセッションは会話の巻き戻しに対応していません。保存されたコードチェックポイントにファイルを復元できます。</string>
+    <string name="fork_conversation">会話をフォーク</string>
+    <string name="fork_conversation_done">フォークしたセッションを開きました</string>
+    <string name="rewind_conversation">会話を巻き戻す</string>
+    <string name="rewind_both">コードと会話を巻き戻す</string>
+    <string name="rewind_code_only">コードのみ復元</string>
+    <string name="rewind_code_checkpoints">コードチェックポイント</string>
+    <string name="rewind_loading_checkpoints">コードチェックポイントを読み込み中…</string>
+    <string name="rewind_no_checkpoints">このセッションのコードチェックポイントはありません。</string>
+    <string name="rewind_turn_checkpoint">ターンのチェックポイント</string>
+    <string name="rewind_safety_snapshot">復元前の安全スナップショット</string>
+    <string name="rewind_forked">巻き戻したセッションを開きました</string>
+    <string name="rewind_code_restored">コードを復元しました（安全スナップショット %1$s）</string>
+    <string name="rewind_code_restore_failed">セッションはフォークしましたが、コードを復元できませんでした: %1$s</string>
+
+    <string name="repo_trust_skipped_title">ワークツリーのセットアップコマンドをスキップしました</string>
+    <string name="repo_trust_dialog_title">リポジトリのコマンドファイルを確認</string>
+    <string name="repo_trust_dialog_body">Makoは、下に表示された内容そのままのファイルを信頼している間だけ、リポジトリのファイルにあるコマンドを実行します。</string>
+    <string name="repo_trust_allow">このファイルを信頼</string>
+    <string name="repo_trust_already">信頼済み</string>
+    <string name="repo_trust_changed">読み込み後にディスク上のファイルが変更されました。信頼する前に再読み込みして、新しい内容を確認してください。</string>
+    <string name="repo_trust_trusted">リポジトリのコマンドファイルを信頼しました</string>
+
+    <string name="account_usage">アカウントの使用量</string>
+    <string name="account_usage_unsupported">アカウントの使用量を表示するには、接続中のコンピューターのMakoデーモンをアップデートしてください。</string>
+    <string name="account_usage_empty">アカウントの使用量はありません</string>
+    <string name="account_usage_empty_body">このコンピューターでClaude、Codex、Antigravityのいずれかにログインすると、割り当てをここで確認できます。</string>
+
+    <string name="routines">ルーティン</string>
+    <string name="routines_unsupported">ルーティンを管理するには、接続中のコンピューターのMakoデーモンをアップデートしてください。</string>
+    <string name="routines_empty">ルーティンはありません</string>
+    <string name="routines_empty_body">コンピューターでスケジュールまたはForgeトリガーのルーティンを作成すると、ここで実行や確認ができます。</string>
+    <string name="routines_recent_runs">最近の実行</string>
+    <string name="routine_run_now">今すぐ実行</string>
+    <string name="routine_started">ルーティン%1$sを開始しました</string>
+    <string name="routine_trigger_cron">cronスケジュール</string>
+    <string name="routine_trigger_pr">新しいプルリクエスト</string>
+    <string name="routine_trigger_ci">CIの実行失敗</string>
+
+    <string name="block_scope_folder">フォルダー</string>
+    <string name="block_scope_needs_folder">%1$sにフォルダーがありません</string>
+    <string name="block_scope_needs_folder_detail">フォルダー単位のパネルを表示するには、このコンピューターでプロジェクトフォルダーを開くか、セッションを開始してください。</string>
+    <string name="timeline">タイムライン</string>
+    <string name="timeline_empty">タイムラインのレーンなし</string>
+
+    <string name="branch_from_here">ここから分岐</string>
+    <string name="branch_body">このターンの直前から新しいセッションを開始します。それ以前のターンは引き継がれ、このプロンプトは新しい入力欄の下書きに入るので、編集してから送信できます。現在のセッションは変わりません。</string>
+    <string name="branch_target_agent">対象エージェント</string>
+    <string name="branch_action">セッションを分岐</string>
+    <string name="branch_created">新しいセッションに分岐しました</string>
+
+    <string name="settings_theme">テーマ</string>
+    <string name="theme_system">システム</string>
+    <string name="theme_light">ライト</string>
+    <string name="theme_dark">ダーク</string>
+    <string name="settings_tool_activity">ツールの動作</string>
+    <string name="tool_activity_verbose">詳細</string>
+    <string name="tool_activity_verbose_body">すべてのツール呼び出しを個別に展開して表示</string>
+    <string name="tool_activity_compact">コンパクト</string>
+    <string name="tool_activity_compact_body">同じツールの連続した呼び出しをまとめる</string>
+    <string name="tool_activity_balanced">バランス</string>
+    <string name="tool_activity_balanced_body">複数ステップのツール実行を概要カードに折りたたむ</string>
+    <string name="tool_activity_quiet">控えめ</string>
+    <string name="tool_activity_quiet_body">完了した実行ごとに小さなチップを1つ表示</string>
+    <string name="tool_activity_ghost">ゴースト</string>
+    <string name="tool_activity_ghost_body">問題がない限り、完了したツール呼び出しを隠す</string>
+    <string name="tool_activity_reset_default">デフォルト設定を使用</string>
+    <string name="chat_thought_process">思考プロセス</string>
+
+    <string name="switch_agent_menu">エージェントを切り替え</string>
+    <string name="switch_agent_title">エージェントを切り替え（引き継ぎ）</string>
+    <string name="switch_agent_body">このセッションの会話コンテキストを、このコンピューターの別のエージェントまたはプロファイルに引き継ぎます。</string>
+    <string name="switch_agent_target">対象エージェント</string>
+    <string name="switch_agent_current">現在</string>
+    <string name="switch_agent_none">このコンピューターで利用できるエージェントはほかにありません。</string>
+    <string name="switch_agent_budget">引き継ぐコンテキストの上限</string>
+    <string name="switch_agent_note">引き継ぎメモ（任意）</string>
+    <string name="switch_agent_note_hint">新しいエージェントに伝える重点や次の作業…</string>
+    <string name="switch_agent_confirm">エージェントを切り替え</string>
+    <string name="switch_agent_done">%1$sに切り替えました</string>
+    <string name="resume_session_menu">セッションを再開</string>
+    <string name="session_ended_banner">セッションは終了しました</string>
+    <string name="session_ended_resume_hint">このセッションをそのまま再開して、会話を続けられます。</string>
+    <string name="session_asleep_banner">セッションはスリープ中です</string>
+    <string name="session_asleep_hint">スリープを解除するかメッセージを送ると、会話を続けられます。</string>
+    <string name="session_wake">スリープ解除</string>
+    <string name="session_waking">スリープ解除中…</string>
+    <string name="session_wake_failed">セッションのスリープを解除できませんでした。再試行してください。</string>
+
+    <string name="processes_menu">プロセス</string>
+    <string name="processes_title">セッションのプロセス</string>
+    <string name="processes_load_failed">プロセスを読み込めませんでした</string>
+    <string name="processes_unsupported">プロセス一覧は利用できません</string>
+    <string name="processes_unsupported_body">このコンピューターはセッションの子プロセスを報告しません。</string>
+    <string name="processes_empty">実行中のプロセスはありません</string>
+    <string name="processes_empty_body">このセッションが実行中のコマンドと子プロセスがここに表示されます。</string>
+    <string name="process_leader">エージェント</string>
+    <string name="process_stop">プロセスを停止</string>
+    <string name="process_stopped">プロセス%1$dを停止しました</string>
+
+    <string name="agent_message_placeholder">エージェントにメッセージ…</string>
+
+    <string name="meta_prompts_empty">一致するメタプロンプトはありません</string>
+    <string name="meta_prompt_running">//%1$sを実行中…</string>
+    <string name="meta_prompt_done">//%1$sが完了しました</string>
+    <string name="mentions_empty">一致するファイルはありません</string>
+    <string name="block_browser_title">ブラウザプレビュー</string>
+    <string name="block_browser_empty">URLの指定なし</string>
+    <string name="block_browser_open">開く</string>
+
+    <string name="browser_back">戻る</string>
+    <string name="browser_forward">進む</string>
+    <string name="browser_reload">再読み込み</string>
+
+    <string name="edit_file">ファイルを編集</string>
+    <string name="save">保存</string>
+    <string name="file_saved">ファイルを保存しました</string>
+
+    <string name="git_history">履歴</string>
+    <string name="git_history_empty">コミットはありません</string>
+    <string name="git_commit_title">変更をコミット</string>
+    <string name="git_commit_summary">変更されたファイル%1$d個をコミットします。</string>
+    <string name="git_commit_message">コミットメッセージ</string>
+    <string name="git_commit_message_hint">変更内容を入力…</string>
+    <string name="git_push_after_commit">コミット後にプッシュ</string>
+    <string name="git_commit_action">コミット</string>
+    <string name="git_committed">変更をコミットしました</string>
+    <string name="git_committed_and_pushed">コミットしてプッシュしました</string>
+    <string name="git_pull">プル</string>
+    <string name="git_pulled">最新の変更をプルしました</string>
+    <string name="git_push">プッシュ</string>
+    <string name="git_pushed">リモートにプッシュしました</string>
+    <string name="git_stash">スタッシュ</string>
+    <string name="git_stashed">変更をスタッシュしました</string>
+    <string name="git_discard_file">変更を破棄</string>
+    <string name="git_discard_file_body">%1$sの未コミットの変更を破棄しますか？この操作は元に戻せません。</string>
+    <string name="git_discard_confirm">破棄</string>
+    <string name="git_discarded">変更を破棄しました</string>
+    <string name="git_changed_files">変更されたファイル (%1$d)</string>
+
+    <string name="promote_worktree_menu">ワークツリーに移動</string>
+    <string name="promote_worktree_title">Gitワークツリーに移動</string>
+    <string name="promote_worktree_body">このセッション用に独立したGitワークツリーを作成し、メインのチェックアウトに影響を与えずにコードを編集できるようにします。</string>
+    <string name="promote_worktree_branch">ブランチ名（任意）</string>
+    <string name="promote_worktree_branch_hint">空欄にすると自動生成</string>
+    <string name="promote_worktree_base">ベースブランチ（任意）</string>
+    <string name="promote_worktree_base_hint">デフォルトのHEADブランチ</string>
+    <string name="promote_worktree_keep_main">未コミットの変更をメインに残す</string>
+    <string name="promote_worktree_keep_main_hint">オフにすると、変更のあるファイルは新しいワークツリーに移動します。</string>
+    <string name="promote_worktree_confirm">ワークツリーに移動</string>
+    <string name="promote_worktree_done">ワークツリー%1$sに移動しました</string>
+    <string name="promote_worktree_done_moved">ワークツリー%1$sに移動しました（ファイル%2$d個を移動）</string>
+
+    <string name="routine_create">新しいルーティン</string>
+    <string name="routine_name_label">名前</string>
+    <string name="routine_name_hint">夜間トリアージ</string>
+    <string name="routine_trigger_label">トリガー</string>
+    <string name="routine_schedule_label">スケジュール</string>
+    <string name="routine_project_label">プロジェクトフォルダー</string>
+    <string name="routine_agent_label">エージェント</string>
+    <string name="routine_prompt_label">プロンプト</string>
+    <string name="routine_prompt_hint">このルーティンの実行時にエージェントに渡す指示…</string>
+    <string name="routine_worktree_label">実行ごとに新しいワークツリーを使用</string>
+    <string name="routine_create_confirm">作成</string>
+    <string name="routine_created">ルーティン%1$sを作成しました</string>
+    <string name="routine_delete_title">ルーティンを削除</string>
+    <string name="routine_delete_body">ルーティン%1$sを削除しますか？スケジュールされた実行は停止します。</string>
+    <string name="routine_delete_confirm">削除</string>
+    <string name="routine_deleted">ルーティン%1$sを削除しました</string>
+
+    <string name="session_ports_menu">待ち受けポート</string>
+    <string name="session_ports_title">セッションのポート</string>
+    <string name="session_ports_empty">待ち受けポートはありません</string>
+    <string name="session_ports_empty_body">このセッションが起動したローカル開発サーバーやTCPリスナーがここに表示され、ワンタップでプレビューできます。</string>
+    <string name="session_port_server">ローカルサーバー</string>
+
+    <string name="worktree_setup_queued">ワークツリーのセットアップ待ち…</string>
+    <string name="worktree_setup_running">ワークツリーをセットアップ中…</string>
+    <string name="worktree_setup_failed">ワークツリーのセットアップに失敗しました</string>
+    <string name="worktree_setup_interrupted">ワークツリーのセットアップが中断されました</string>
+    <string name="worktree_leftovers_menu">残ったワークツリー</string>
+    <string name="worktree_leftovers_title">残ったワークツリー</string>
+    <string name="worktree_leftovers_empty">残ったワークツリーはありません</string>
+    <string name="worktree_leftovers_empty_body">中断または孤立したワークツリーへの移動は、復旧できるようここに安全に保管されます。</string>
+    <string name="worktree_leftover_dirty">変更%1$d件</string>
+    <string name="worktree_leftover_resume">移動を再開</string>
+    <string name="worktree_leftover_keep">残す</string>
+    <string name="worktree_leftover_retire">片付ける</string>
+    <string name="worktree_leftover_resolved">残ったワークツリーを処理しました</string>
+
+    <string name="git_branches_action">ブランチ</string>
+    <string name="git_branches_title">Gitブランチ</string>
+    <string name="git_branch_new">新しいブランチ</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">作成</string>
+    <string name="git_branches_local">ローカルブランチ</string>
+    <string name="git_branches_remote">リモートブランチ</string>
+    <string name="git_branch_switched">%1$sに切り替えました</string>
+    <string name="git_worktrees_action">ワークツリー (%1$d)</string>
+    <string name="git_worktrees_title">Gitワークツリー</string>
+    <string name="git_worktrees_empty">登録されたワークツリーはありません</string>
+    <string name="git_worktree_main">メイン</string>
+    <string name="git_worktree_dirty">変更あり</string>
+    <string name="git_worktree_locked">ロック中</string>
+    <string name="git_worktree_prunable">整理可能</string>
+    <string name="git_worktree_remove">ワークツリーを削除</string>
+    <string name="git_worktree_remove_body">ワークツリー%1$sを削除しますか？</string>
+    <string name="git_worktree_remove_dirty_body">ワークツリー%1$sに未コミットの変更があります。強制的に削除しますか？</string>
+    <string name="git_worktree_removed">ワークツリーを削除しました</string>
+
+    <string name="devices">デバイス</string>
+    <string name="search_scope_actions">操作</string>
+    <string name="queue_prompt">プロンプトをキューに追加</string>
+    <string name="steer_prompt">実行中のターンに指示</string>
+    <string name="settings_language">言語</string>
+    <string name="language_phone">端末の設定に従う</string>
+</resources>

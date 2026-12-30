@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disconnected">已断开连接</string>
+    <string name="disconnected_body">在你重新连接之前，这部手机不会连接你的电脑，也收不到智能体的任何消息。</string>
+    <string name="connect">连接</string>
+    <string name="pair_title">连接到这台电脑？</string>
+    <string name="pair_body">此页面由链接打开，只有链接的创建者知道这是谁的电脑。请仅在你刚刚在自己的电脑上生成了配对码时连接：这部手机的名称会发送给该电脑，此后它的会话会加入你的列表。</string>
+</resources>

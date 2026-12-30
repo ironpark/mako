@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_compacting">Komprimiert</string>
+    <string name="clear">Leeren</string>
+    <string name="copied">Kopiert</string>
+    <string name="disabled">Deaktiviert</string>
+    <string name="dismiss">Schließen</string>
+    <string name="loading">Laden…</string>
+    <string name="menu">Menü</string>
+    <string name="reload">Neu laden</string>
+    <string name="diff">Diff</string>
+
+    <string name="fast_mode">Schnell</string>
+    <string name="fast_mode_on">Schnellmodus an</string>
+    <string name="fast_mode_off">Schnellmodus aus</string>
+
+    <string name="goal_label">Ziel</string>
+    <string name="goal_paused">Pausiert</string>
+    <string name="goal_blocked">Blockiert</string>
+    <string name="goal_usage_limited">Nutzungslimit</string>
+    <string name="goal_budget_limited">Budgetlimit</string>
+    <string name="goal_set">Ziel setzen</string>
+    <string name="goal_edit">Ziel bearbeiten</string>
+    <string name="goal_clear">Ziel löschen</string>
+    <string name="goal_pause">Ziel pausieren</string>
+    <string name="goal_resume">Ziel fortsetzen</string>
+    <string name="goal_drop">Ziel verwerfen</string>
+    <string name="goal_hint">Beschreibe, was erreicht werden soll</string>
+    <string name="goal_save">Speichern</string>
+
+    <string name="prompt_suggestion">Prompt-Vorschlag</string>
+
+    <string name="queued_prompts_header">Eingereiht (%1$d)</string>
+    <string name="queued_prompt_cancel">Eingereihten Prompt abbrechen</string>
+
+    <string name="side_question_title">Nebenfrage</string>
+    <string name="side_question_menu">Nebenfrage (/btw)</string>
+    <string name="side_question_not_logged">Nicht im Sitzungsverlauf</string>
+    <string name="side_question_hint">Fragen, ohne die Runde zu unterbrechen…</string>
+    <string name="side_question_ask">Fragen</string>
+    <string name="side_question_ask_another">Weitere Frage</string>
+    <string name="side_question_loading">Nebenfrage läuft…</string>
+    <string name="side_question_to_composer">Ins Eingabefeld</string>
+    <string name="side_question_mode_appserver">Temporärer Thread</string>
+    <string name="side_question_mode_fallback">Ersatzmodus, nur lesen</string>
+
+    <string name="rewind_title">Ab Runde zurückspulen</string>
+    <string name="rewind_body">Forke diesen Chat vor der gewählten Nachricht oder stelle Dateien aus einem gespeicherten Code-Checkpoint wieder her.</string>
+    <string name="rewind_code_only_body">Diese Sitzung unterstützt kein Zurückspulen des Chats. Stelle Dateien aus einem gespeicherten Code-Checkpoint wieder her.</string>
+    <string name="fork_conversation">Chat forken</string>
+    <string name="fork_conversation_done">Geforkte Sitzung geöffnet</string>
+    <string name="rewind_conversation">Chat zurückspulen</string>
+    <string name="rewind_both">Code &amp; Chat zurückspulen</string>
+    <string name="rewind_code_only">Nur Code wiederherstellen</string>
+    <string name="rewind_code_checkpoints">Code-Checkpoints</string>
+    <string name="rewind_loading_checkpoints">Code-Checkpoints laden…</string>
+    <string name="rewind_no_checkpoints">Für diese Sitzung gibt es keine Code-Checkpoints.</string>
+    <string name="rewind_turn_checkpoint">Runden-Checkpoint</string>
+    <string name="rewind_safety_snapshot">Sicherungs-Snapshot vor dem Wiederherstellen</string>
+    <string name="rewind_forked">Zurückgespulte Sitzung geöffnet</string>
+    <string name="rewind_code_restored">Code wiederhergestellt (Sicherungs-Snapshot %1$s)</string>
+    <string name="rewind_code_restore_failed">Sitzung geforkt, aber Code nicht wiederhergestellt: %1$s</string>
+
+    <string name="repo_trust_skipped_title">Worktree-Setup-Befehle übersprungen</string>
+    <string name="repo_trust_dialog_title">Befehlsdatei des Repositorys prüfen</string>
+    <string name="repo_trust_dialog_body">Mako führt Befehle aus Repository-Dateien nur aus, solange du genau dem unten gezeigten Inhalt vertraust.</string>
+    <string name="repo_trust_allow">Dieser Datei vertrauen</string>
+    <string name="repo_trust_already">Bereits vertraut</string>
+    <string name="repo_trust_changed">Diese Datei wurde seit dem Laden geändert. Lade sie neu und prüfe den neuen Inhalt, bevor du ihr vertraust.</string>
+    <string name="repo_trust_trusted">Befehlsdatei des Repositorys wird vertraut</string>
+
+    <string name="account_usage">Kontonutzung</string>
+    <string name="account_usage_unsupported">Aktualisiere den Mako-Daemon eines verbundenen Computers, um die Kontonutzung zu sehen.</string>
+    <string name="account_usage_empty">Keine Kontonutzung verfügbar</string>
+    <string name="account_usage_empty_body">Melde dich auf diesem Computer bei Claude, Codex oder Antigravity an, um die Kontingente hier zu sehen.</string>
+
+    <string name="routines">Routinen</string>
+    <string name="routines_unsupported">Aktualisiere den Mako-Daemon eines verbundenen Computers, um Routinen zu verwalten.</string>
+    <string name="routines_empty">Keine Routinen eingerichtet</string>
+    <string name="routines_empty_body">Lege auf deinem Computer Routinen mit Zeitplan oder Forge-Auslöser an, um sie hier auszuführen und zu verfolgen.</string>
+    <string name="routines_recent_runs">Letzte Läufe</string>
+    <string name="routine_run_now">Jetzt ausführen</string>
+    <string name="routine_started">Routine %1$s gestartet</string>
+    <string name="routine_trigger_cron">Cron-Zeitplan</string>
+    <string name="routine_trigger_pr">Neuer Pull Request</string>
+    <string name="routine_trigger_ci">Fehlgeschlagener CI-Lauf</string>
+
+    <string name="block_scope_folder">Ordner</string>
+    <string name="block_scope_needs_folder">Keine Ordner auf %1$s</string>
+    <string name="block_scope_needs_folder_detail">Öffne auf diesem Computer einen Projektordner oder starte eine Sitzung, um Panels für Ordner zu sehen.</string>
+    <string name="timeline">Zeitachse</string>
+    <string name="timeline_empty">Keine Spuren auf der Zeitachse</string>
+
+    <string name="branch_from_here">Hier abzweigen</string>
+    <string name="branch_body">Startet eine neue Sitzung ab dem Punkt direkt vor dieser Runde. Frühere Runden werden übergeben, dieser Prompt landet als Entwurf im neuen Eingabefeld, sodass du ihn vor dem Senden bearbeiten kannst, und die aktuelle Sitzung bleibt unverändert.</string>
+    <string name="branch_target_agent">Zielagent</string>
+    <string name="branch_action">Sitzung abzweigen</string>
+    <string name="branch_created">In neue Sitzung abgezweigt</string>
+
+    <string name="settings_theme">Design</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Hell</string>
+    <string name="theme_dark">Dunkel</string>
+    <string name="settings_tool_activity">Tool-Aktivität</string>
+    <string name="tool_activity_verbose">Ausführlich</string>
+    <string name="tool_activity_verbose_body">Jeden Tool-Aufruf einzeln ausgeklappt zeigen</string>
+    <string name="tool_activity_compact">Kompakt</string>
+    <string name="tool_activity_compact_body">Aufeinanderfolgende Aufrufe desselben Tools gruppieren</string>
+    <string name="tool_activity_balanced">Ausgewogen</string>
+    <string name="tool_activity_balanced_body">Mehrschrittige Tool-Läufe zu einer Karte zusammenfassen</string>
+    <string name="tool_activity_quiet">Ruhig</string>
+    <string name="tool_activity_quiet_body">Nur einen kompakten Chip pro fertigem Lauf zeigen</string>
+    <string name="tool_activity_ghost">Unsichtbar</string>
+    <string name="tool_activity_ghost_body">Fertige Tool-Aufrufe ausblenden, außer bei Problemen</string>
+    <string name="tool_activity_reset_default">Standard verwenden</string>
+    <string name="chat_thought_process">Gedankengang</string>
+
+    <string name="switch_agent_menu">Agent wechseln</string>
+    <string name="switch_agent_title">Agent wechseln (Übergabe)</string>
+    <string name="switch_agent_body">Übergib den Chat-Kontext dieser Sitzung an einen anderen Agenten oder ein anderes Profil auf diesem Computer.</string>
+    <string name="switch_agent_target">Zielagent</string>
+    <string name="switch_agent_current">Aktuell</string>
+    <string name="switch_agent_none">Keine anderen Agenten auf diesem Computer verfügbar.</string>
+    <string name="switch_agent_budget">Kontextbudget der Übergabe</string>
+    <string name="switch_agent_note">Übergabenotiz (optional)</string>
+    <string name="switch_agent_note_hint">Fokus oder nächster Schritt für den neuen Agenten…</string>
+    <string name="switch_agent_confirm">Agent wechseln</string>
+    <string name="switch_agent_done">Zu %1$s gewechselt</string>
+    <string name="resume_session_menu">Sitzung fortsetzen</string>
+    <string name="session_ended_banner">Sitzung beendet</string>
+    <string name="session_ended_resume_hint">Setze diese Sitzung fort, um den Chat weiterzuführen.</string>
+    <string name="session_asleep_banner">Sitzung schläft</string>
+    <string name="session_asleep_hint">Wecke sie oder sende eine Nachricht, um den Chat weiterzuführen.</string>
+    <string name="session_wake">Wecken</string>
+    <string name="session_waking">Wecken…</string>
+    <string name="session_wake_failed">Die Sitzung ist nicht aufgewacht. Versuche es erneut.</string>
+
+    <string name="processes_menu">Prozesse</string>
+    <string name="processes_title">Sitzungsprozesse</string>
+    <string name="processes_load_failed">Prozesse konnten nicht geladen werden</string>
+    <string name="processes_unsupported">Prozessliste nicht verfügbar</string>
+    <string name="processes_unsupported_body">Dieser Computer meldet keine Kindprozesse von Sitzungen.</string>
+    <string name="processes_empty">Keine laufenden Prozesse</string>
+    <string name="processes_empty_body">Aktive Befehle und Kindprozesse dieser Sitzung erscheinen hier.</string>
+    <string name="process_leader">Agent</string>
+    <string name="process_stop">Prozess stoppen</string>
+    <string name="process_stopped">Prozess %1$d gestoppt</string>
+
+    <string name="agent_message_placeholder">Nachricht an Agent…</string>
+
+    <string name="meta_prompts_empty">Keine passenden Meta-Prompts</string>
+    <string name="meta_prompt_running">//%1$s läuft…</string>
+    <string name="meta_prompt_done">//%1$s fertig</string>
+    <string name="mentions_empty">Keine passenden Dateien</string>
+    <string name="block_browser_title">Browservorschau</string>
+    <string name="block_browser_empty">Keine URL angegeben</string>
+    <string name="block_browser_open">Öffnen</string>
+
+    <string name="browser_back">Zurück</string>
+    <string name="browser_forward">Vorwärts</string>
+    <string name="browser_reload">Neu laden</string>
+
+    <string name="edit_file">Datei bearbeiten</string>
+    <string name="save">Speichern</string>
+    <string name="file_saved">Datei gespeichert</string>
+
+    <string name="git_history">Verlauf</string>
+    <string name="git_history_empty">Keine Commits gefunden</string>
+    <string name="git_commit_title">Änderungen committen</string>
+    <string name="git_commit_summary">Geänderte Dateien im Commit: %1$d</string>
+    <string name="git_commit_message">Commit-Nachricht</string>
+    <string name="git_commit_message_hint">Beschreibe deine Änderungen…</string>
+    <string name="git_push_after_commit">Nach dem Commit pushen</string>
+    <string name="git_commit_action">Commit</string>
+    <string name="git_committed">Änderungen committet</string>
+    <string name="git_committed_and_pushed">Committet und gepusht</string>
+    <string name="git_pull">Pull</string>
+    <string name="git_pulled">Neueste Änderungen gepullt</string>
+    <string name="git_push">Push</string>
+    <string name="git_pushed">Zum Remote gepusht</string>
+    <string name="git_stash">Stash</string>
+    <string name="git_stashed">Änderungen gestasht</string>
+    <string name="git_discard_file">Änderungen verwerfen</string>
+    <string name="git_discard_file_body">Nicht committete Änderungen in %1$s verwerfen? Das lässt sich nicht rückgängig machen.</string>
+    <string name="git_discard_confirm">Verwerfen</string>
+    <string name="git_discarded">Änderungen verworfen</string>
+    <string name="git_changed_files">Geänderte Dateien (%1$d)</string>
+
+    <string name="promote_worktree_menu">In Worktree verschieben</string>
+    <string name="promote_worktree_title">In Git-Worktree verschieben</string>
+    <string name="promote_worktree_body">Erstellt für diese Sitzung einen isolierten Git-Worktree, damit sie Code bearbeiten kann, ohne den Haupt-Checkout zu berühren.</string>
+    <string name="promote_worktree_branch">Branch-Name (optional)</string>
+    <string name="promote_worktree_branch_hint">Leer lassen für automatischen Namen</string>
+    <string name="promote_worktree_base">Basis-Branch (optional)</string>
+    <string name="promote_worktree_base_hint">Standard: HEAD-Branch</string>
+    <string name="promote_worktree_keep_main">Nicht committete Änderungen im Haupt-Checkout lassen</string>
+    <string name="promote_worktree_keep_main_hint">Wenn aus, werden geänderte Dateien in den neuen Worktree verschoben.</string>
+    <string name="promote_worktree_confirm">In Worktree verschieben</string>
+    <string name="promote_worktree_done">In Worktree %1$s verschoben</string>
+    <string name="promote_worktree_done_moved">In Worktree %1$s verschoben (Dateien: %2$d)</string>
+
+    <string name="routine_create">Neue Routine</string>
+    <string name="routine_name_label">Name</string>
+    <string name="routine_name_hint">Nächtliche Triage</string>
+    <string name="routine_trigger_label">Auslöser</string>
+    <string name="routine_schedule_label">Zeitplan</string>
+    <string name="routine_project_label">Projektordner</string>
+    <string name="routine_agent_label">Agent</string>
+    <string name="routine_prompt_label">Prompt</string>
+    <string name="routine_prompt_hint">Anweisungen an den Agenten, wenn diese Routine läuft…</string>
+    <string name="routine_worktree_label">Jeden Lauf in einem neuen Worktree ausführen</string>
+    <string name="routine_create_confirm">Erstellen</string>
+    <string name="routine_created">Routine %1$s erstellt</string>
+    <string name="routine_delete_title">Routine löschen</string>
+    <string name="routine_delete_body">Routine %1$s löschen? Geplante Läufe enden damit.</string>
+    <string name="routine_delete_confirm">Löschen</string>
+    <string name="routine_deleted">Routine %1$s gelöscht</string>
+
+    <string name="session_ports_menu">Offene Ports</string>
+    <string name="session_ports_title">Sitzungsports</string>
+    <string name="session_ports_empty">Keine offenen Ports erkannt</string>
+    <string name="session_ports_empty_body">Lokale Dev-Server oder TCP-Listener dieser Sitzung erscheinen hier; ein Tipp öffnet die Vorschau.</string>
+    <string name="session_port_server">Lokaler Server</string>
+
+    <string name="worktree_setup_queued">Worktree-Setup eingereiht…</string>
+    <string name="worktree_setup_running">Worktree-Setup läuft…</string>
+    <string name="worktree_setup_failed">Worktree-Setup fehlgeschlagen</string>
+    <string name="worktree_setup_interrupted">Worktree-Setup unterbrochen</string>
+    <string name="worktree_leftovers_menu">Worktree-Reste</string>
+    <string name="worktree_leftovers_title">Worktree-Reste</string>
+    <string name="worktree_leftovers_empty">Keine Worktree-Reste</string>
+    <string name="worktree_leftovers_empty_body">Unterbrochene oder verwaiste Verschiebungen in einen Worktree werden hier sicher zur Wiederherstellung aufbewahrt.</string>
+    <string name="worktree_leftover_dirty">%1$d geändert</string>
+    <string name="worktree_leftover_resume">Verschieben fortsetzen</string>
+    <string name="worktree_leftover_keep">Behalten</string>
+    <string name="worktree_leftover_retire">Entfernen</string>
+    <string name="worktree_leftover_resolved">Worktree-Rest erledigt</string>
+
+    <string name="git_branches_action">Branches</string>
+    <string name="git_branches_title">Git-Branches</string>
+    <string name="git_branch_new">Neuer Branch</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">Erstellen</string>
+    <string name="git_branches_local">Lokale Branches</string>
+    <string name="git_branches_remote">Remote-Branches</string>
+    <string name="git_branch_switched">Zu %1$s gewechselt</string>
+    <string name="git_worktrees_action">Worktrees (%1$d)</string>
+    <string name="git_worktrees_title">Git-Worktrees</string>
+    <string name="git_worktrees_empty">Keine Worktrees registriert</string>
+    <string name="git_worktree_main">Haupt-Checkout</string>
+    <string name="git_worktree_dirty">geändert</string>
+    <string name="git_worktree_locked">gesperrt</string>
+    <string name="git_worktree_prunable">bereinigbar</string>
+    <string name="git_worktree_remove">Worktree entfernen</string>
+    <string name="git_worktree_remove_body">Worktree %1$s entfernen?</string>
+    <string name="git_worktree_remove_dirty_body">Worktree %1$s hat nicht committete Änderungen. Trotzdem entfernen?</string>
+    <string name="git_worktree_removed">Worktree entfernt</string>
+
+    <string name="devices">Geräte</string>
+    <string name="search_scope_actions">Aktionen</string>
+    <string name="queue_prompt">Prompt einreihen</string>
+    <string name="steer_prompt">Laufende Runde lenken</string>
+    <string name="settings_language">Sprache</string>
+    <string name="language_phone">Wie auf dem Telefon</string>
+</resources>

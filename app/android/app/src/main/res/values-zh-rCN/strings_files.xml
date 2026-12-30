@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edit_outdated">你开始编辑后，此文件发生了更改。保存不会覆盖该更改：请先复制需要的内容，再取消编辑以查看文件的当前内容。</string>
+    <string name="links_left">未复制符号链接（%2$d 个）：%1$s</string>
+    <string name="links_left_kept">未复制符号链接，因此保留了原件（%2$d 个）：%1$s</string>
+</resources>

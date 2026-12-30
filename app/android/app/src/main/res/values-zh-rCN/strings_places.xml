@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_now">现在</string>
+    <string name="nothing_waits">没有等你处理的事</string>
+    <string name="needs_you_elsewhere">其他地方待你处理</string>
+    <string name="newly_ended">新完成</string>
+    <string name="catch_up">逐个查看</string>
+    <string name="resting">空闲</string>
+    <string name="n_of_m">第 %1$d 个，共 %2$d 个</string>
+    <string name="seen_next">已读，下一个</string>
+    <string name="seen_done">已读，完成</string>
+    <string name="mark_seen">标为已读</string>
+    <string name="open_session">打开会话</string>
+    <string name="agent_says_done">智能体表示已无剩余工作，可以关闭会话。</string>
+    <string name="pr_open">开放的拉取请求</string>
+    <string name="pr_merged">已合并</string>
+    <string name="pr_closed">已关闭</string>
+    <string name="stopped_on_error">因错误停止</string>
+    <string name="waits_for_reply">等待你的回复</string>
+    <string name="hold_to_allow">长按以允许</string>
+    <string name="allowed">已允许</string>
+    <string name="answered">已回答</string>
+    <string name="denied">已拒绝</string>
+    <string name="undo">撤销</string>
+    <string name="answer_failed">未能回应“%1$s”：%2$s</string>
+    <string name="open">打开</string>
+    <string name="risk_deletes">会删除文件，且无法撤销</string>
+    <string name="risk_discards">会丢弃更改或历史，可能无法找回</string>
+    <string name="risk_publishes">会发布到这台电脑之外</string>
+    <string name="risk_elevates">以管理员权限运行</string>
+    <string name="risk_runs_download">直接运行来自网络的代码</string>
+    <string name="sessions">会话</string>
+    <string name="other_projects">其他项目</string>
+    <string name="no_projects">这里没有项目</string>
+    <string name="no_projects_body">在文件夹中启动会话后，对应的项目会显示在这里。</string>
+    <string name="project_gone">此项目已不存在</string>
+    <string name="project_gone_body">它已被移除，或无法连接到所在的电脑。</string>
+    <string name="open_project">打开项目</string>
+    <string name="folders_of">%1$s 的文件夹</string>
+    <string name="folders_note">这些文件夹是在桌面端合并到一起的。移出后会重新单独成组，文件不会改变。</string>
+    <string name="take_out">移出</string>
+    <string name="taken_out">已移出 #%1$s</string>
+    <string name="give_dirs">与智能体共享文件夹</string>
+    <string name="give_dirs_note">在其中一个文件夹启动的智能体也可以使用其他文件夹。</string>
+    <string name="session_gone">此会话已不存在</string>
+    <string name="switch_session">切换会话</string>
+    <string name="text_size">文字大小</string>
+    <string name="route_map">此设备如何连接到每台电脑</string>
+    <string name="linked_directly">已直接连接</string>
+    <string name="via_node">经由 %1$s</string>
+    <string name="direct_link_down">直接连接已断开</string>
+    <string name="account_usage_note">每个账号的剩余用量</string>
+    <string name="routines_note">哪些任务自动运行，何时运行</string>
+    <plurals name="minutes_left">
+        <item quantity="other">约剩 %1$d 分钟</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="other">%1$d 个文件夹</item>
+    </plurals>
+    <plurals name="via_and_more">
+        <item quantity="other">经由 %1$s 和另外 %2$d 台</item>
+    </plurals>
+    <string name="spaces">工作区</string>
+    <string name="spaces_note">与桌面端的工作区相同，名称一致。</string>
+    <string name="spaces_hint">“待你处理”会显示所有工作区的内容。</string>
+    <string name="now_smooth">一切顺利</string>
+    <string name="now_quiet">一切平静</string>
+    <string name="lost_computers">无法连接</string>
+    <string name="out_of_reach">无法连接</string>
+    <string name="always">始终允许</string>
+    <string name="always_note">本次也会允许，并且不再询问你所选的范围。</string>
+    <string name="all_projects">所有项目</string>
+    <string name="recent">最近</string>
+    <string name="changes">更改</string>
+    <string name="relayed">经由其他电脑</string>
+    <string name="computers_linked">共 %2$d 台，已连接 %1$d 台。</string>
+    <string name="found_computers">在附近找到</string>
+    <string name="phone_note">仅向外连接，不允许任何设备接入。</string>
+    <string name="copy_key">复制密钥</string>
+    <string name="route_direct">直连</string>
+    <string name="route_relayed">中转</string>
+    <string name="relayed_note">这台电脑未直接允许这部手机接入，因此请求经由 %1$s 转发。如果那台电脑断开，这台也无法连接。</string>
+    <string name="reached_through">经由这台电脑连接</string>
+    <string name="computer_actions">这台电脑</string>
+    <string name="usage">用量</string>
+    <string name="settings_screen">显示</string>
+    <plurals name="n_waiting">
+        <item quantity="other">%1$d 项等待中</item>
+    </plurals>
+    <plurals name="n_linked">
+        <item quantity="other">已连接 %1$d 台</item>
+    </plurals>
+    <plurals name="waiting_title">
+        <item quantity="other">%1$d 件事等你处理</item>
+    </plurals>
+    <plurals name="agents_working">
+        <item quantity="other">%1$d 个智能体工作中</item>
+    </plurals>
+    <plurals name="new_results">
+        <item quantity="other">%1$d 个新完成</item>
+    </plurals>
+    <plurals name="n_done">
+        <item quantity="other">%1$d 个已完成</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="other">%1$d 个项目</item>
+    </plurals>
+    <plurals name="waited_for_you">
+        <item quantity="other">%1$d 个此前在等你</item>
+    </plurals>
+    <plurals name="more_steps">
+        <item quantity="other">还有 %1$d 步</item>
+    </plurals>
+    <plurals name="computers_relayed">
+        <item quantity="other">%1$d 台经由其他电脑连接。</item>
+    </plurals>
+    <plurals name="cold_sessions">
+        <item quantity="other">%1$d 个会话已休眠或结束</item>
+    </plurals>
+    <string name="recent_sessions">最近会话</string>
+    <string name="between">中间</string>
+    <string name="tool_activity_here">仅对此对话生效。</string>
+    <string name="other_answer">用其他方式回答</string>
+    <plurals name="tools_used">
+        <item quantity="other">%1$d 个工具</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
+    <string name="pin">置顶</string>
+    <string name="resume">恢复</string>
+    <string name="put_to_sleep">休眠</string>
+    <string name="side_question_note">提问但不加入对话</string>
+    <string name="fork_conversation_note">从此处打开一个新会话</string>
+    <string name="every_hour">每小时</string>
+    <string name="every_day_at">每天 %1$s</string>
+    <string name="on_weekdays_at">工作日 %1$s</string>
+    <string name="on_days_at">%1$s %2$s</string>
+    <string name="in_minutes">%1$d 分钟后</string>
+    <string name="in_hours_minutes">%1$d 小时 %2$d 分钟后</string>
+    <string name="launch_sentence">在 %1$s 的 %2$s 中运行 %3$s（%4$s），%5$s，使用%6$s。</string>
+    <string name="launch_sentence_plain">在 %1$s 的 %2$s 中运行 %3$s，使用%4$s。</string>
+    <string name="launch_sentence_shell">在 %1$s 的 %2$s 中打开 %3$s，使用%4$s。</string>
+    <string name="launch_default_model">默认模型</string>
+    <string name="launch_asks">先询问</string>
+    <string name="launch_asks_not">不询问</string>
+    <string name="launch_new_worktree">新工作树</string>
+    <string name="launch_same_branch">当前分支</string>
+    <string name="launch_permission">权限</string>
+    <string name="launch_asks_title">询问</string>
+    <string name="launch_asks_body">使用工具前先询问</string>
+    <string name="launch_asks_not_title">不询问</string>
+    <string name="launch_where">工作位置</string>
+    <string name="launch_same_branch_body">直接在当前文件夹中工作</string>
+    <string name="launch_empty">启动空会话</string>
+    <string name="launch_starting">正在启动…</string>
+    <string name="switch_agent_about">将目前的对话交接给其他智能体</string>
+    <string name="diff_reading">正在读取更改…</string>
+</resources>

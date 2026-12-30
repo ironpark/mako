@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
@@ -116,23 +114,18 @@ internal fun ComputersTab(mesh: Mesh, o: Overview, list: LazyListState, actions:
     var opened by rememberSaveable { mutableStateOf("") }
     val act = actor()
     // Those that let this device in, or did and cannot be reached, or are reached through one that does; and those found that have yet to.
-    val (mine, found) = o.nodes.partition { it.trustsUs || it.relayed() || (it.linkDown() && it.hops == 0) }
+    val (mine, found) = o.nodes.partition { it.mine() }
     val ways = remember(mine) { routes(mine) }
     fun ask(n: Node) = act {
         mesh.askToJoin(n.id, resources.getString(R.string.ask_note, Mesh.deviceName()))
         asked = asked + n.id
     }
 
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = MakoSpace.UnderBar)) {
-        item(key = "title") {
-            val linked = mine.count { it.hasSessionRoute() }
-            val relayed = mine.count { it.relayed() && it.hasSessionRoute() }
-            TabTitle(
-                stringResource(R.string.computers),
-                if (mine.isEmpty()) stringResource(R.string.no_computers) else listOfNotNull(
-                    stringResource(R.string.computers_linked, linked, mine.size),
-                    if (relayed > 0) pluralStringResource(R.plurals.computers_relayed, relayed, relayed) else null,
-                ).joinToString(" "),
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = tabPadding()) {
+        if (mine.isEmpty()) item(key = "none") {
+            Text(
+                stringResource(R.string.no_computers), Modifier.padding(horizontal = MakoSpace.Gutter, vertical = 4.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (mine.size in 1..MAP_NODES) item(key = "map") {
@@ -158,7 +151,7 @@ internal fun ComputersTab(mesh: Mesh, o: Overview, list: LazyListState, actions:
         }
         if (mine.isEmpty()) item(key = "first") {
             MakoButton(
-                stringResource(R.string.connect_new), { onAdding(true) }, Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 14.dp), icon = MakoIcons.Plus,
+                stringResource(R.string.connect_new), { onAdding(true) }, Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 12.dp), icon = MakoIcons.Plus,
             )
         }
         item(key = "self") { ListHeading(stringResource(R.string.this_device)) }
@@ -338,7 +331,7 @@ private fun RouteMap(ways: List<Route>, busy: Set<String>, modifier: Modifier = 
                 if (s.skipped > 0) Text(
                     "+${s.skipped}", style = MaterialTheme.typography.labelSmall.tabular(), color = colors.onSurfaceVariant,
                     modifier = Modifier.offset(col(s.depth - 1), s.y - 11.dp).background(passed, CircleShape).height(22.dp).wrapContentHeight()
-                        .padding(horizontal = 7.dp).clearAndSetSemantics {},
+                        .padding(horizontal = 8.dp).clearAndSetSemantics {},
                 )
                 // As wide as the way to the next one leaves it.
                 val room = (if (spots.any { it.from === s }) step else maxWidth - col(s.depth)) - 8.dp
@@ -351,7 +344,7 @@ private fun RouteMap(ways: List<Route>, busy: Set<String>, modifier: Modifier = 
                         s.node.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (up) colors.onSurface else MakoColors.faint,
                         modifier = Modifier.background(if (up) colors.surfaceContainerHighest else colors.surfaceContainerLow, CircleShape)
-                            .height(MapPill).wrapContentHeight().padding(horizontal = 11.dp),
+                            .height(MapPill).wrapContentHeight().padding(horizontal = 12.dp),
                     )
                 }
             }
@@ -375,7 +368,7 @@ internal fun NodeIcon(n: Node, modifier: Modifier = Modifier, size: Dp = MakoSpa
 
 @Composable
 private fun NodeSquare(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = MakoSpace.Lead, dim: Boolean = false) {
-    Box(modifier.size(size).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).background(MaterialTheme.colorScheme.surfaceContainerHigh, MakoShapes.Inset), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(if (size < MakoSpace.Lead) 17.dp else 19.dp), tint = if (dim) MakoColors.faint else MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -448,6 +441,9 @@ private fun NodeRow(
     }
 }
 
+/** Whether a computer lets this device in, or did and cannot be reached, or is reached through one that does. */
+internal fun Node.mine(): Boolean = trustsUs || relayed() || (linkDown() && hops == 0)
+
 /** How this phone stands with a computer, in words and their colour. */
 @Composable
 private fun reachText(mesh: Mesh, n: Node, asked: Boolean): Pair<String, Color> = when {
@@ -479,7 +475,7 @@ private fun Trail(n: Node, nodes: List<Node>, modifier: Modifier = Modifier) {
     val direct = colors.onSurfaceVariant
     val passed = MakoColors.strong
     val cut = MakoColors.faint
-    Row(modifier.fillMaxWidth().background(colors.surfaceContainerHigh, MakoShapes.Inset).padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 9.dp)) {
+    Row(modifier.fillMaxWidth().background(colors.surfaceContainerHigh, MakoShapes.Inset).padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
         stops.forEachIndexed { i, stop ->
             val to = i == stops.lastIndex
             // Straight there is a line; what another passes on is a pipe.
@@ -495,7 +491,7 @@ private fun Trail(n: Node, nodes: List<Node>, modifier: Modifier = Modifier) {
             Column(Modifier.width(68.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val ground = if (to && up) colors.primary else colors.surfaceContainerHighest
                 val ink = if (to && up) colors.onPrimary else if (up) colors.onSurfaceVariant else MakoColors.faint
-                Box(Modifier.size(34.dp).background(ground, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(34.dp).background(ground, MakoShapes.Inset), contentAlignment = Alignment.Center) {
                     when (stop) {
                         Stop.Phone -> Icon(MakoIcons.Phone, null, Modifier.size(18.dp), tint = ink)
                         is Stop.At -> Icon(osIcon(stop.node.os), null, Modifier.size(18.dp), tint = ink)

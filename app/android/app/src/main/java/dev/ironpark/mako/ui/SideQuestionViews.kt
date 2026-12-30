@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -101,7 +100,7 @@ internal fun SideQuestionCard(
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
+        shape = MakoShapes.Card,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
@@ -125,7 +124,7 @@ internal fun SideQuestionCard(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = MakoShapes.Tag,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ) {
                     Text(
@@ -133,12 +132,12 @@ internal fun SideQuestionCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFamily,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
                 if (modeLabel.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(5.dp),
+                        shape = MakoShapes.Tag,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ) {
                         Text(
@@ -147,7 +146,7 @@ internal fun SideQuestionCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                         )
                     }
                 }
@@ -185,7 +184,7 @@ internal fun SideQuestionCard(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MakoShapes.Inset,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = {
                             if (state.draft.isNotBlank()) onSubmit(state.draft.trim())
@@ -204,7 +203,7 @@ internal fun SideQuestionCard(
             if (state.question.isNotEmpty() && (!state.asking || state.loading || state.answer.isNotEmpty() || state.error.isNotEmpty())) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MakoShapes.Small,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(

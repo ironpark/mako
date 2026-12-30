@@ -28,10 +28,10 @@ import dev.ironpark.mako.R
 // The colours, type and shapes of docs/mobile-v2/prototype/css/tokens.css,
 // under Material's names. Ink says "act" and colour says "status": the
 // interface has no colour of its own, so a colour on screen is a status or
-// a project's look. Depth is one step of tone, never an outline or a glow:
-// the ground, then surfaceContainerLow, High and Highest, each a step
-// further from it. What floats (menus, the bar) is surfaceContainer, a
-// sheet surfaceContainerLowest.
+// a project's look. Depth is a step of tone and, on a light ground, a soft
+// shadow (Depth.kt): the page is the ground, surfaceContainerLow a card on
+// it, High and Highest what is set into it. What floats (menus, the bar) is
+// surfaceContainer, a sheet surfaceContainerLowest.
 
 private val Light: ColorScheme = lightColorScheme(
     primary = Color(0xFF101012), onPrimary = Color(0xFFFFFFFF),
@@ -40,14 +40,14 @@ private val Light: ColorScheme = lightColorScheme(
     secondaryContainer = Color(0xFFE5E5E8), onSecondaryContainer = Color(0xFF101012),
     tertiary = Color(0xFF55555D), onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFE5E5E8), onTertiaryContainer = Color(0xFF101012),
-    background = Color(0xFFFFFFFF), onBackground = Color(0xFF101012),
-    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF101012),
+    background = Color(0xFFF7F7F9), onBackground = Color(0xFF101012),
+    surface = Color(0xFFF7F7F9), onSurface = Color(0xFF101012),
     surfaceVariant = Color(0xFFE5E5E8), onSurfaceVariant = Color(0xFF55555D),
     surfaceTint = Color(0xFF101012),
     surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE5E5E8),
-    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF5F5F6),
-    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFF1F1F3),
-    surfaceContainerHighest = Color(0xFFE5E5E8),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFEDEDF0),
+    surfaceContainerHighest = Color(0xFFE3E3E8),
     inverseSurface = Color(0xFF232326), inverseOnSurface = Color(0xFFF5F5F6), inversePrimary = Color(0xFFF5F5F6),
     outline = Color(0xFFB4B4BB), outlineVariant = Color(0xFFE6E6E9),
     error = Color(0xFFCD2B31), onError = Color(0xFFFFFFFF),
@@ -144,8 +144,8 @@ fun MakoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> 
             colorScheme = if (dark) Dark else Light,
             typography = MakoTypography,
             shapes = MaterialTheme.shapes.copy(
-                extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(12.dp),
-                large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(24.dp),
+                extraSmall = MakoShapes.Inset, small = MakoShapes.Inset, medium = MakoShapes.Inset,
+                large = MakoShapes.Card, extraLarge = RoundedCornerShape(24.dp),
             ),
             content = content,
         )
@@ -159,6 +159,15 @@ object MakoShapes {
 
     /** What is set into a card: a command, a result. */
     val Inset = RoundedCornerShape(12.dp)
+
+    /** What is smaller than a row: a picture, a key, a step. */
+    val Small = RoundedCornerShape(8.dp)
+
+    /** A word set apart in a line. */
+    val Tag = RoundedCornerShape(6.dp)
+
+    /** Where a message is written, one line of it high, or several. */
+    val Field = RoundedCornerShape(22.dp)
 }
 
 /** The measures a list keeps, so that every row on every screen starts its text on one line. */
@@ -170,7 +179,16 @@ object MakoSpace {
     val Lead: Dp = 36.dp
 
     /** From what leads a row to its text. */
-    val RowGap: Dp = 11.dp
+    val RowGap: Dp = 12.dp
+
+    /** Over and under what a row says. */
+    val RowPad: Dp = 8.dp
+
+    /** From the screen's edge to what floats over it, or is lifted off it. */
+    val Float: Dp = 12.dp
+
+    /** From the edge of a card, or of what is set into one, to what is in it. */
+    val Inset: Dp = 12.dp
 
     /** What a screen leaves under its last row for the bar that floats over it. */
     val UnderBar: Dp = 104.dp

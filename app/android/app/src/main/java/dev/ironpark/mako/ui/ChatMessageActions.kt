@@ -59,7 +59,7 @@ internal fun ChatMessageActions(text: String, user: Boolean, onInsert: ((String)
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (at > 0L) Text(
             remember(at, context) { DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_TIME) },
-            style = MaterialTheme.typography.bodySmall.tabular(), color = MakoColors.faint, modifier = Modifier.padding(horizontal = 5.dp),
+            style = MaterialTheme.typography.bodySmall.tabular(), color = MakoColors.faint, modifier = Modifier.padding(horizontal = 4.dp),
         )
         MessageAction(MakoIcons.Copy, stringResource(R.string.copy_message)) {
             scope.launch {

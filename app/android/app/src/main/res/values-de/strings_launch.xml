@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launch_prompt_hint">Was soll er tun?</string>
+    <string name="launch_start_and_send">Starten &amp; senden</string>
+    <string name="launch_model_effort">Modell &amp; Aufwand</string>
+    <string name="launch_effort">Aufwand</string>
+    <string name="launch_default">Standard</string>
+    <string name="launch_default_named">Standard (%1$s)</string>
+    <string name="launch_more_models">Mehr (%1$d)</string>
+    <string name="launch_fewer_models">Weniger</string>
+    <string name="launch_loading_models">Modelle laden…</string>
+    <string name="launch_refresh_models">Modelle aktualisieren</string>
+    <string name="launch_session_name_hint">Name für diese Sitzung (optional)</string>
+    <string name="launch_yolo_body">Läuft, ohne nach Tool-Rechten zu fragen</string>
+    <string name="launch_worktree_body">Startet in eigenem Branch mit eigener Arbeitskopie</string>
+    <string name="launch_branch_hint">Leer lassen für automatischen Branch-Namen</string>
+    <string name="controls_permission_mode">Rechtemodus</string>
+    <string name="controls_model_effort">Modell und Aufwand</string>
+    <string name="controls_models_header">Modell</string>
+    <string name="controls_efforts_header">Aufwand</string>
+    <string name="mode_dont_ask">Nicht fragen</string>
+</resources>

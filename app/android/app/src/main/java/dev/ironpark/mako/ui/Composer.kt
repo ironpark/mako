@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,12 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -74,7 +70,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ironpark.mako.Mesh
@@ -93,15 +88,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-// A fling past the last control must not turn the session pager to Terminal or Home.
-private object ControlsScrollBoundary : NestedScrollConnection {
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-        Offset(available.x, 0f)
-
-    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
-        Velocity(available.x, 0f)
-}
 
 /** A file on its way to the session's node, and how much of it has gone. */
 private data class Upload(val id: Long, val name: String, val size: Long, val sent: Long = 0)
@@ -355,7 +341,7 @@ internal fun Composer(
         }
     }
 
-    Surface(color = Color.Transparent) {
+    Box {
         Column(Modifier.navigationBarsPadding()) {
             AnimatedVisibility(
                 visible = queuedPrompts.isNotEmpty(),
@@ -364,7 +350,7 @@ internal fun Composer(
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MakoShapes.Inset,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -435,8 +421,8 @@ internal fun Composer(
                         val remove: () -> Unit = { set(withoutWord(editing.text, a.word)) }
                         if (a.image) Box {
                             RemoteThumbnail(files, a.path, named = false, onOpen = { onOpen(a.path) })
-                            Surface(Modifier.align(Alignment.TopEnd).padding(3.dp).size(24.dp).clickable(onClick = remove),
-                                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f)) {
+                            Surface(Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clickable(onClick = remove),
+                                shape = MakoShapes.Inset, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f)) {
                                 Icon(MakoIcons.Close, stringResource(R.string.attach_remove), Modifier.padding(4.dp))
                             }
                         } else FileChip(baseName(a.path), onClick = { onOpen(a.path) }) {
@@ -554,10 +540,8 @@ internal fun Composer(
                 }
             }
             // One surface holds the field, and under it what it attaches, what is set of the agent, and what sends it.
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 8.dp),
+            Raised(
+                Modifier.fillMaxWidth().padding(start = MakoSpace.Float, end = MakoSpace.Float, top = 4.dp, bottom = 8.dp), MakoShapes.Field, Lift.Float,
             ) {
                 Column(Modifier.padding(4.dp)) {
                     AnimatedVisibility(visible = sideOn, enter = MakoMotion.cardEnter, exit = MakoMotion.cardExit) {
@@ -571,7 +555,7 @@ internal fun Composer(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(MakoIcons.Sparkle, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                                Spacer(Modifier.width(5.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
                                     stringResource(R.string.side_question_title), style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1,
@@ -597,7 +581,7 @@ internal fun Composer(
                             modifier = Modifier.weight(1f).heightIn(min = 36.dp, max = 168.dp),
                             textStyle = style, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         ) { field ->
-                            Box(Modifier.padding(start = 11.dp, end = 11.dp, top = 7.dp, bottom = 5.dp)) {
+                            Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)) {
                                 if (editing.text.isEmpty()) Text(
                                     stringResource(if (sideOn) R.string.side_question_hint else R.string.composer_hint),
                                     style = style, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -614,7 +598,7 @@ internal fun Composer(
                         if (canSideQuestion && onSideQuestion != null && (text.isEmpty() || sideOn)) ComposerAction(
                             MakoIcons.Side, stringResource(R.string.side_question_title), Modifier.semantics { selected = sideOn }, enabled = session.state == "running", lit = sideOn,
                         ) { side = !side }
-                        Row(Modifier.weight(1f).nestedScroll(ControlsScrollBoundary).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (!sideOn) controls() }
+                        Row(Modifier.weight(1f).nestedScroll(SidewaysBoundary).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (!sideOn) controls() }
                         gauge()
                         if (showSteerAction && !sideOn) ComposerAction(MakoIcons.Bolt, stringResource(R.string.steer_prompt)) { submit(editing.text, onSteer!!) }
                         if (showQueueAction && !sideOn) ComposerAction(MakoIcons.Clock, stringResource(R.string.queue_prompt)) { submit(editing.text, onQueue) }

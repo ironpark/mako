@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edit_outdated">編集の開始後にこのファイルが変更されました。保存してもその変更は上書きされません。必要な内容をコピーしてからキャンセルすると、現在のファイルを確認できます。</string>
+    <string name="links_left">シンボリックリンクはコピーされませんでした (%2$d): %1$s</string>
+    <string name="links_left_kept">シンボリックリンクがコピーされなかったため、元の項目を残しました (%2$d): %1$s</string>
+</resources>

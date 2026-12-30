@@ -207,7 +207,7 @@ class ChatActionsTest {
         assertTrue(settlePending(p1List, baseMessages, nowMs = t0 + PENDING_PROMPT_MS + 1L).isEmpty())
     }
 
-    @Test fun usageFormattersHandleLimitsResetsAndCosts() {
+    @Test fun usageFormattersHandleLimitsAndCosts() {
         assertEquals("Quota", limitLabel(0L))
         assertEquals("Quota", limitLabel(-60L))
         assertEquals("할당량", limitLabel(0L, quotaLabel = "할당량"))
@@ -217,18 +217,6 @@ class ChatActionsTest {
         assertEquals("30d", limitLabel(30L * 24L * 60L))
         assertEquals("2h", limitLabel(120L))
         assertEquals("90m", limitLabel(90L))
-
-        val nowMs = 1_700_000_000_000L
-        val nowSec = nowMs / 1000L
-        assertEquals("", formatReset(0L, nowMs))
-        assertEquals("", formatReset(nowSec, nowMs))
-        assertEquals("", formatReset(nowSec - 10L, nowMs))
-        assertEquals("<1m", formatReset(nowSec + 30L, nowMs))
-        assertEquals("15m", formatReset(nowSec + 15L * 60L, nowMs))
-        assertEquals("2h", formatReset(nowSec + 2L * 3600L, nowMs))
-        assertEquals("2h 14m", formatReset(nowSec + 2L * 3600L + 14L * 60L, nowMs))
-        assertEquals("1d 2h", formatReset(nowSec + 26L * 3600L, nowMs))
-        assertEquals("2d", formatReset(nowSec + 48L * 3600L, nowMs))
 
         assertEquals("", formatCost(0.0))
         assertEquals("", formatCost(-1.0))

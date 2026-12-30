@@ -458,8 +458,8 @@ private fun ControlPill(
     Row(
         modifier.clip(CircleShape).background(if (expanded) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick).semantics { this.contentDescription = contentDescription }
-            .height(36.dp).widthIn(max = 200.dp).padding(horizontal = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .height(36.dp).widthIn(max = 200.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -492,7 +492,7 @@ private fun FastModePill(
         modifier = modifier.semantics { contentDescription = desc },
     ) {
         Row(
-            Modifier.heightIn(min = 36.dp).padding(horizontal = 11.dp),
+            Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -520,6 +520,6 @@ internal fun MenuSectionHeader(text: String) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
     )
 }

@@ -33,7 +33,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -147,16 +146,7 @@ internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: S
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.project_agents), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(dotted(mesh.nodeName(node), baseName(path)), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
-            )
+            ScreenBar(stringResource(R.string.project_agents), onBack, note = dotted(mesh.nodeName(node), baseName(path)))
         },
         bottomBar = {
             if (canMessage && resolvedTarget != null) {

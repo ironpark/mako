@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_now">Jetzt</string>
+    <string name="nothing_waits">Nichts wartet auf dich</string>
+    <string name="needs_you_elsewhere">Braucht dich woanders</string>
+    <string name="newly_ended">Neu beendet</string>
+    <string name="catch_up">Durchgehen</string>
+    <string name="resting">Ruhend</string>
+    <string name="n_of_m">%1$d von %2$d</string>
+    <string name="seen_next">Gesehen, weiter</string>
+    <string name="seen_done">Gesehen, fertig</string>
+    <string name="mark_seen">Als gesehen markieren</string>
+    <string name="open_session">Sitzung öffnen</string>
+    <string name="agent_says_done">Laut Agent ist nichts mehr offen und die Sitzung kann geschlossen werden.</string>
+    <string name="pr_open">Offener Pull Request</string>
+    <string name="pr_merged">Gemergt</string>
+    <string name="pr_closed">Geschlossen</string>
+    <string name="stopped_on_error">Wegen eines Fehlers angehalten</string>
+    <string name="waits_for_reply">Wartet auf deine Antwort</string>
+    <string name="hold_to_allow">Zum Erlauben halten</string>
+    <string name="allowed">Erlaubt</string>
+    <string name="answered">Beantwortet</string>
+    <string name="denied">Abgelehnt</string>
+    <string name="undo">Rückgängig</string>
+    <string name="answer_failed">„%1$s“ wurde nicht beantwortet: %2$s</string>
+    <string name="open">Öffnen</string>
+    <string name="risk_deletes">Löscht Dateien unwiderruflich</string>
+    <string name="risk_discards">Verwirft Änderungen oder Verlauf, vielleicht endgültig</string>
+    <string name="risk_publishes">Veröffentlicht außerhalb dieses Computers</string>
+    <string name="risk_elevates">Läuft mit Administratorrechten</string>
+    <string name="risk_runs_download">Führt Code direkt aus dem Netz aus</string>
+    <string name="sessions">Sitzungen</string>
+    <string name="other_projects">Andere Projekte</string>
+    <string name="no_projects">Keine Projekte</string>
+    <string name="no_projects_body">Starte eine Sitzung in einem Ordner, dann erscheint sein Projekt hier.</string>
+    <string name="project_gone">Dieses Projekt ist weg</string>
+    <string name="project_gone_body">Es wurde entfernt, oder sein Computer ist nicht erreichbar.</string>
+    <string name="open_project">Projekt öffnen</string>
+    <string name="folders_of">Ordner von %1$s</string>
+    <string name="folders_note">Auf dem Desktop zusammengefasst. Ein herausgenommener Ordner steht wieder für sich; Dateien ändern sich nicht.</string>
+    <string name="take_out">Herausnehmen</string>
+    <string name="taken_out">#%1$s herausgenommen</string>
+    <string name="give_dirs">Ordner mit Agenten teilen</string>
+    <string name="give_dirs_note">Ein in einem Ordner gestarteter Agent kann die anderen nutzen.</string>
+    <string name="session_gone">Diese Sitzung ist weg</string>
+    <string name="switch_session">Sitzung wechseln</string>
+    <string name="text_size">Textgröße</string>
+    <string name="route_map">Wie dieses Gerät die einzelnen Computer erreicht</string>
+    <string name="linked_directly">Direkt verbunden</string>
+    <string name="via_node">Über %1$s</string>
+    <string name="direct_link_down">Direktverbindung getrennt</string>
+    <string name="account_usage_note">Was jedem Konto noch bleibt</string>
+    <string name="routines_note">Was von selbst läuft, und wann</string>
+    <plurals name="minutes_left">
+        <item quantity="one">noch ca. %1$d min</item>
+        <item quantity="other">noch ca. %1$d min</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="one">%1$d Ordner</item>
+        <item quantity="other">%1$d Ordner</item>
+    </plurals>
+    <plurals name="via_and_more">
+        <item quantity="one">Über %1$s und %2$d weiteren</item>
+        <item quantity="other">Über %1$s und %2$d weitere</item>
+    </plurals>
+    <string name="spaces">Bereiche</string>
+    <string name="spaces_note">Die Arbeitsbereiche des Desktops, mit denselben Namen.</string>
+    <string name="spaces_hint">Was auf dich wartet, wird aus allen Bereichen gezeigt.</string>
+    <string name="now_smooth">Alles läuft gut</string>
+    <string name="now_quiet">Alles ruhig</string>
+    <string name="lost_computers">Nicht erreichbar</string>
+    <string name="out_of_reach">Nicht erreichbar</string>
+    <string name="always">Immer</string>
+    <string name="always_note">Erlaubt auch dies und fragt bei deiner Auswahl nicht mehr nach.</string>
+    <string name="all_projects">Alle Projekte</string>
+    <string name="recent">Zuletzt</string>
+    <string name="changes">Änderungen</string>
+    <string name="relayed">Über einen anderen Computer</string>
+    <string name="computers_linked">%1$d von %2$d verbunden.</string>
+    <string name="found_computers">In der Nähe gefunden</string>
+    <string name="phone_note">Verbindet nur nach außen, lässt niemanden herein.</string>
+    <string name="copy_key">Schlüssel kopieren</string>
+    <string name="route_direct">Direkt</string>
+    <string name="route_relayed">Indirekt</string>
+    <string name="relayed_note">Er lässt dieses Handy nicht direkt zu, daher laufen Anfragen über %1$s. Ohne diesen Computer ist auch er nicht erreichbar.</string>
+    <string name="reached_through">Über diesen Computer erreichbar</string>
+    <string name="computer_actions">Dieser Computer</string>
+    <string name="usage">Nutzung</string>
+    <string name="settings_screen">Anzeige</string>
+    <plurals name="n_waiting">
+        <item quantity="one">%1$d wartet</item>
+        <item quantity="other">%1$d warten</item>
+    </plurals>
+    <plurals name="n_linked">
+        <item quantity="one">%1$d verbunden</item>
+        <item quantity="other">%1$d verbunden</item>
+    </plurals>
+    <plurals name="waiting_title">
+        <item quantity="one">%1$d Sache wartet auf dich</item>
+        <item quantity="other">%1$d Sachen warten auf dich</item>
+    </plurals>
+    <plurals name="agents_working">
+        <item quantity="one">%1$d Agent arbeitet</item>
+        <item quantity="other">%1$d Agenten arbeiten</item>
+    </plurals>
+    <plurals name="new_results">
+        <item quantity="one">%1$d neu fertig</item>
+        <item quantity="other">%1$d neu fertig</item>
+    </plurals>
+    <plurals name="n_done">
+        <item quantity="one">%1$d fertig</item>
+        <item quantity="other">%1$d fertig</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="one">%1$d Projekt</item>
+        <item quantity="other">%1$d Projekte</item>
+    </plurals>
+    <plurals name="waited_for_you">
+        <item quantity="one">%1$d wartete auf dich</item>
+        <item quantity="other">%1$d warteten auf dich</item>
+    </plurals>
+    <plurals name="more_steps">
+        <item quantity="one">%1$d weiterer Schritt</item>
+        <item quantity="other">%1$d weitere Schritte</item>
+    </plurals>
+    <plurals name="computers_relayed">
+        <item quantity="one">%1$d ist über einen anderen erreichbar.</item>
+        <item quantity="other">%1$d sind über einen anderen erreichbar.</item>
+    </plurals>
+    <plurals name="cold_sessions">
+        <item quantity="one">%1$d Sitzung schläft oder ist beendet</item>
+        <item quantity="other">%1$d Sitzungen schlafen oder sind beendet</item>
+    </plurals>
+    <string name="recent_sessions">Letzte Sitzungen</string>
+    <string name="between">Dazwischen</string>
+    <string name="tool_activity_here">Nur für diesen Chat.</string>
+    <string name="other_answer">Anders antworten</string>
+    <plurals name="tools_used">
+        <item quantity="one">%1$d Tool</item>
+        <item quantity="other">%1$d Tools</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="one">%1$d Datei</item>
+        <item quantity="other">%1$d Dateien</item>
+    </plurals>
+    <string name="pin">Anheften</string>
+    <string name="resume">Fortsetzen</string>
+    <string name="put_to_sleep">Schlafen</string>
+    <string name="side_question_note">Fragt, ohne den Chat zu ergänzen</string>
+    <string name="fork_conversation_note">Öffnet ab hier eine neue Sitzung</string>
+    <string name="every_hour">Stündlich</string>
+    <string name="every_day_at">Täglich %1$s</string>
+    <string name="on_weekdays_at">Werktags %1$s</string>
+    <string name="on_days_at">%1$s %2$s</string>
+    <string name="in_minutes">in %1$d min</string>
+    <string name="in_hours_minutes">in %1$d h %2$d min</string>
+    <string name="launch_sentence">%3$s mit %4$s auf %1$s, in %2$s, %5$s, %6$s.</string>
+    <string name="launch_sentence_plain">%3$s auf %1$s, in %2$s, %4$s.</string>
+    <string name="launch_sentence_shell">%3$s auf %1$s, in %2$s, %4$s.</string>
+    <string name="launch_default_model">Standardmodell</string>
+    <string name="launch_asks">mit Nachfrage</string>
+    <string name="launch_asks_not">ohne Nachfrage</string>
+    <string name="launch_new_worktree">in neuem Worktree</string>
+    <string name="launch_same_branch">im aktuellen Branch</string>
+    <string name="launch_permission">Rechte</string>
+    <string name="launch_asks_title">Fragen</string>
+    <string name="launch_asks_body">Fragt, bevor er ein Tool nutzt</string>
+    <string name="launch_asks_not_title">Nicht fragen</string>
+    <string name="launch_where">Arbeitsort</string>
+    <string name="launch_same_branch_body">Arbeitet im Ordner, wie er ist</string>
+    <string name="launch_empty">Leere Sitzung starten</string>
+    <string name="launch_starting">Startet…</string>
+    <string name="switch_agent_about">Übergibt den bisherigen Chat an einen anderen Agenten</string>
+    <string name="diff_reading">Änderungen werden gelesen…</string>
+</resources>

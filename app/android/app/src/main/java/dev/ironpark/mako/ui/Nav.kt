@@ -38,7 +38,9 @@ import dev.ironpark.mako.SessionRef
 import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.GitHubAppUpdates
 import dev.ironpark.mako.net.NodeProjectFiles
+import dev.ironpark.mako.util.remoteJoin
 import dev.ironpark.mako.util.remoteParent
+import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.workspace.Project
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,6 +132,10 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
     fun openFiles(node: String, path: String, changes: Boolean = false) =
         nav.navigate("files/${Uri.encode(node)}/${Uri.encode(path)}?section=${if (changes) 1 else 0}")
 
+    fun openDiff(node: String, root: String, f: GitFile) = nav.navigate(
+        "file/${Uri.encode(node)}/${Uri.encode(root)}/${Uri.encode(remoteJoin(root, f.path))}?line=0&diff=${Uri.encode(f.path)}&from=${Uri.encode(f.from)}&gone=${f.status == "deleted"}",
+    )
+
     val actions = RootActions(
         session = ::openSession,
         project = { openProject(it.key) },
@@ -149,6 +155,7 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
         onSession = ::openSession,
         onNew = { newSession(it) },
         onFiles = ::openFiles,
+        onDiff = ::openDiff,
         onPanel = { node, p, id -> nav.navigate(blockRoute(node, p, space = root.space.value, project = id)) },
     )
 
@@ -229,6 +236,7 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                         onNew = { newSession(it) },
                         onProject = { openProject(it.key) },
                         onFiles = ::openFiles,
+                        onDiff = { s, root, f -> openDiff(s.nodeId, root, f) },
                         onAgents = { s, path -> nav.navigate("agents/${Uri.encode(s.nodeId)}/${Uri.encode(path)}/${Uri.encode(s.id)}") },
                         onFile = { s, link ->
                             if (link.folder) openFiles(s.nodeId, link.path)
@@ -260,12 +268,13 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     )
                 }
                 // A file a conversation links to, on its session's node.
-                nodeScreen("file/{node}/{root}/{path}?line={line}") { entry ->
+                nodeScreen("file/{node}/{root}/{path}?line={line}&diff={diff}&from={from}&gone={gone}") { entry ->
                     val a = entry.arguments
                     val node = a?.getString("node").orEmpty()
                     val files = remember(mesh.daemon, node) { NodeProjectFiles(mesh.daemon, node) }
                     ProjectFileScreen(files, a?.getString("root").orEmpty(), a?.getString("path").orEmpty(),
-                        a?.getString("line")?.toLongOrNull() ?: 0L, diffPath = "", from = "", deleted = false,
+                        a?.getString("line")?.toLongOrNull() ?: 0L,
+                        diffPath = a?.getString("diff").orEmpty(), from = a?.getString("from").orEmpty(), deleted = a?.getString("gone") == "true",
                         onBack = { nav.popBackStack() },
                         onFile = { link ->
                             if (link.folder) openFiles(node, link.path)

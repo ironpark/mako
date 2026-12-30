@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -138,7 +136,7 @@ internal fun SwitchAgentDialog(
                             Surface(
                                 color = if (chosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MakoShapes.Inset,
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
                                     if (chosen) MaterialTheme.colorScheme.primary else MakoColors.hairline,
@@ -176,11 +174,7 @@ internal fun SwitchAgentDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (tokens in HANDOFF_BUDGET_OPTIONS) {
-                        FilterChip(
-                            selected = budget == tokens,
-                            onClick = { if (!busy) budget = tokens },
-                            label = { Text(handoffBudgetLabel(tokens)) },
-                        )
+                        ChoiceChip(handoffBudgetLabel(tokens), budget == tokens) { if (!busy) budget = tokens }
                     }
                 }
                 OutlinedTextField(

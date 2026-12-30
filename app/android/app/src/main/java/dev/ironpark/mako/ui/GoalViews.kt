@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material3.AlertDialog
@@ -111,7 +110,7 @@ internal fun GoalBanner(
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MakoShapes.Inset,
         border = BorderStroke(MakoColors.hairlineWidth, toneColor.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()

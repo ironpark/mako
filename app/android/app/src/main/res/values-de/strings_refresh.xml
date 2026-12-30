@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_open">Öffne in mako Settings › Your devices › Phones.</string>
+    <string name="connect_find">Computer in diesem WLAN finden</string>
+    <string name="notify_ask_title">Erfahren, wenn ein Agent auf dich wartet?</string>
+    <string name="notify_ask_body">mako kann dir mitteilen, wenn ein Agent eine Freigabe oder Antwort braucht oder mit seiner Arbeit fertig ist.</string>
+    <string name="later">Später</string>
+
+    <string name="usage_title">Nutzung</string>
+    <string name="usage_resets_in">Reset in %1$s</string>
+    <string name="usage_cost">Geschätzte Kosten</string>
+    <string name="tool_exit">Exit %1$d</string>
+    <string name="tool_command">Befehl</string>
+    <string name="tool_input">Eingabe</string>
+    <string name="tool_result">Ergebnis</string>
+    <string name="show_all">Alle anzeigen</string>
+    <string name="side_question_leave">Nebenfrage verlassen</string>
+
+    <string name="menu_conversation">Chat</string>
+    <string name="menu_project">Projekt</string>
+    <string name="menu_session">Sitzung</string>
+    <string name="terminal_text_size">Text %1$dsp</string>
+    <string name="text_size_glyph">A</string>
+    <string name="text_smaller">Text kleiner</string>
+    <string name="text_larger">Text größer</string>
+    <string name="terminal_pan_hint">Für weitere Spalten seitlich ziehen</string>
+
+    <string name="my_computers">Meine Computer</string>
+    <string name="connect_new">Neuen Computer verbinden</string>
+    <string name="scan_qr_where">Öffne mako auf deinem Computer und gehe zu Settings › Your devices › Phones.</string>
+    <string name="advanced_mesh">Erweitert: Geräteschlüssel und feste Adressen</string>
+
+    <string name="chat_loading_from">Chat wird von %1$s geladen…</string>
+    <string name="chat_retry_body">Prüfe die Verbindung zu %1$s und versuche es erneut.</string>
+    <string name="launch_folder_search">Ordner suchen oder Pfad eingeben</string>
+    <string name="launch_folder_use">Diesen Pfad verwenden</string>
+</resources>

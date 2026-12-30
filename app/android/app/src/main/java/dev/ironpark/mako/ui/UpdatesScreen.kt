@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,13 +81,11 @@ internal fun UpdatesScreen(updates: AppUpdates, onBack: () -> Unit) {
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.app_updates)) }, navigationIcon = {
-            IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) }
-        }, actions = {
+        ScreenBar(stringResource(R.string.app_updates), onBack, note = stringResource(R.string.current_version, BuildConfig.VERSION_NAME)) {
             IconButton(enabled = !downloading && release !is RemoteLoad.Loading, onClick = { apkPath = ""; error = ""; refresh++ }) {
-                Icon(MakoIcons.Refresh, stringResource(R.string.check_updates))
+                Icon(MakoIcons.Refresh, stringResource(R.string.check_updates), Modifier.size(20.dp))
             }
-        })
+        }
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             // A check that fails leaves the browser as the way to a newer build:
@@ -155,7 +152,7 @@ internal fun UpdatesScreen(updates: AppUpdates, onBack: () -> Unit) {
 private fun UpdateSummary(content: @Composable ColumnScope.() -> Unit) {
     Section("") {
         Column(
-            Modifier.fillMaxWidth().padding(18.dp),
+            Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content,
         )

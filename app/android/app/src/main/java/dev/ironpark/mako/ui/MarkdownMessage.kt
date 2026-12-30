@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -311,7 +310,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Surface(
-        color = colors.surfaceContainerLow, shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow, shape = MakoShapes.Inset,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         Column {
@@ -329,8 +328,9 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
                     Icon(MakoIcons.Copy, stringResource(R.string.copy_code), Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                 }
             }
+            val ink = codeColors
             Text(
-                code.trimEnd('\n'), style = style, softWrap = false,
+                remember(code, language, ink) { ink.code(code.trimEnd('\n'), language?.let(::langOf)) }, style = style, softWrap = false,
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             )
         }
