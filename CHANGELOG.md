@@ -2,6 +2,25 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.38.0] — 2026-12-31
+
+### Android: a new design
+
+- Rebuilt the app around four places (**Now**, **Projects**, **Computers** and **Settings**) over one bar. **Now** lists what waits for you, what is working and what ended since you last looked, and answers approvals and simple questions where they are listed.
+- An answer is held for four seconds and can be taken back. A call that cannot be undone says so, is allowed by holding the button down, and is no longer allowed from its notification.
+- **Computers** draws the way to each computer, including those reached through another. A project of several folders narrows to one of them, and its folders can be edited as on the desktop.
+- Chat, terminal and changes are views under the session's name, and what the agent waits for stands over the composer. A new session starts from a prompt and a sentence whose words you tap to change.
+- Titles, notes and actions share one header that shrinks as you scroll. Spacing, corners and shadows follow one set of measures in the light and dark themes.
+
+### Android: changes, code and gestures
+
+- A changed file unfolds in its list into what changed in it, with line numbers. Code is coloured in diffs, code blocks and the file viewer.
+- Swipe between a project's views. In **Now**, swipe a session right to pin it, or one that ended left to mark it as seen.
+
+### Android: languages
+
+- Added Japanese, Simplified Chinese, Spanish and German to English and Korean. Choose one in **Settings ▸ Language** on Android 13 and later; earlier versions follow the phone.
+
 ## [v0.37.0] — 2026-12-30
 
 ### Branding and icons
@@ -347,7 +366,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.38.0...HEAD
+[v0.38.0]: https://github.com/ironpark/mako/releases/tag/v0.38.0
 [v0.37.0]: https://github.com/ironpark/mako/releases/tag/v0.37.0
 [v0.36.0]: https://github.com/ironpark/mako/releases/tag/v0.36.0
 [v0.35.0]: https://github.com/ironpark/mako/releases/tag/v0.35.0
