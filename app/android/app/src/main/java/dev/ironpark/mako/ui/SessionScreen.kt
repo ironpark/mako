@@ -1,39 +1,18 @@
 package dev.ironpark.mako.ui
 
 import android.app.Activity
-import android.content.ContextWrapper
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.CallSplit
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.IconButton
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContextWrapper
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -46,25 +25,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PushPin
@@ -72,12 +58,16 @@ import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -86,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -100,37 +91,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.protobuf.ByteString
+import com.mikepenz.markdown.model.State
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.HostFrame
 import dev.ironpark.mako.net.MakoException
 import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.net.applyHostEvent
 import dev.ironpark.mako.net.applyHostSubscribed
+import dev.ironpark.mako.of
 import dev.ironpark.mako.term.TermSession
 import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.HostCancelQueued
 import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.ScreenDialog
@@ -138,6 +144,9 @@ import dev.ironpark.mako.v2.SessionAction
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SubmitMode
 import dev.ironpark.mako.v2.SubscribeSession
+import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,18 +157,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SessionScreen is one session: its conversation, where its agent's driver
- * reads one, and its terminal, attached while it shows, with the approval
- * its agent waits for above both. The conversation's composer types into
+ * reads one, and its terminal, attached while it shows, with what its agent
+ * waits for you on under either. The conversation's composer types into
  * the session without the terminal, on a node that can.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SessionScreen(
     mesh: Mesh, node: String, id: String, onBack: () -> Unit, home: @Composable () -> Unit, onFiles: (String) -> Unit,
+    onChanges: (String) -> Unit = onFiles,
+    /** Where a swipe past the conversation goes, which is what home shows. */
+    onHome: () -> Unit = onBack,
     onAgents: (String) -> Unit = {},
     onFile: (ChatLink.File) -> Unit = {},
     project: ProjectItem? = null,
-    enterFrom: Int = 0,
     onPin: ((Boolean) -> Unit)? = null,
     pinned: Boolean = false,
     terminalFirst: Boolean = false,
@@ -168,7 +179,7 @@ internal fun SessionScreen(
     onSelectMember: (String) -> Unit = {},
     onOpenSession: (SessionInfo) -> Unit = {},
     elsewhere: Int = 0,
-    footer: @Composable () -> Unit = {},
+    onSwitch: () -> Unit = {},
 ) {
     val sessions by mesh.sessions.collectAsState()
     val selfNode by mesh.self.collectAsState()
@@ -578,8 +589,11 @@ internal fun SessionScreen(
                 onClick = { close(); goalEditorOpen = true },
             )
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.hairline)
         MenuSectionHeader(stringResource(R.string.menu_project))
+        DropdownMenuItem(text = { Text(stringResource(R.string.git_changes)) },
+            leadingIcon = { Icon(Icons.Outlined.Difference, null) }, enabled = session != null && session.project.isNotEmpty(),
+            onClick = { close(); onChanges(session?.project.orEmpty()) })
         DropdownMenuItem(text = { Text(stringResource(R.string.project_files)) },
             leadingIcon = { Icon(Icons.Outlined.Folder, null) }, enabled = session != null,
             onClick = { close(); onFiles(session?.project.orEmpty().ifBlank { "~" }) })
@@ -610,7 +624,7 @@ internal fun SessionScreen(
                 onClick = { close(); inspectingLeftovers = true },
             )
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.hairline)
         MenuSectionHeader(stringResource(R.string.menu_session))
         if (onPin != null) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
             leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { close(); onPin(!pinned) })
@@ -662,6 +676,105 @@ internal fun SessionScreen(
                 stopping = true
             })
     }
+    // What the agent waits for you on, in reach of the thumb that answers it: over the composer, or the terminal's keys.
+    val answers by mesh.answers.held.collectAsState()
+    val answered = session?.let(answers::of)
+    val dock: @Composable () -> Unit = {
+        Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.62f).dp).verticalScroll(rememberScrollState())) {
+            val showAuthError = session != null && session.hasAuthError()
+            AnimatedVisibility(
+                visible = showAuthError,
+                enter = MakoMotion.cardEnter,
+                exit = MakoMotion.cardExit,
+            ) {
+                val activeAuthError = if (showAuthError) session.authError else lastAuthError
+                if (activeAuthError != null) {
+                    AuthErrorCard(
+                        activeAuthError,
+                        onTerminal = { if (showAuthError) question = true },
+                        onCopyCommand = { cmd ->
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("command", cmd))
+                            Toast.makeText(context, R.string.command_copied, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
+            val showDialog = session != null && !session.hasApproval() && session.hasDialog()
+            AnimatedVisibility(
+                visible = showDialog,
+                enter = MakoMotion.cardEnter,
+                exit = MakoMotion.cardExit,
+            ) {
+                val activeDialog = if (showDialog) session.dialog else lastDialog
+                if (activeDialog != null) {
+                    DialogCard(
+                        activeDialog,
+                        onTerminal = { if (showDialog) question = true },
+                    ) { option ->
+                        if (showDialog) act { mesh.answerDialog(session, option) }
+                    }
+                }
+            }
+            val showApproval = session != null && session.hasApproval() && answered == null
+            AnimatedVisibility(
+                visible = showApproval,
+                enter = MakoMotion.cardEnter,
+                exit = MakoMotion.cardExit,
+            ) {
+                val active = if (showApproval) session else lastApprovalSession
+                if (active != null && active.hasApproval()) {
+                    val decide = { decision: String ->
+                        if (showApproval) {
+                            act { mesh.answer(session, decision); if (decision == "terminal") question = true }
+                        }
+                    }
+                    when {
+                        active.wantsSecret() -> {
+                            val draft = secretDrafts.of(active, keep = showApproval)
+                            SecretPromptCard(
+                                active, draft,
+                                canSeal = active.approval.secretPub.size() == SecretSeal.PUB_LEN,
+                                nodeName = mesh.nodeName(active.nodeId),
+                                onSend = {
+                                    if (showApproval) {
+                                        secretDrafts.submit(session, secretTooLong) { secret -> mesh.answerSecret(session, secret) }
+                                    }
+                                },
+                                onDeny = {
+                                    if (showApproval) {
+                                        secretDrafts.deny(session) { mesh.answer(session, "deny") }
+                                    }
+                                },
+                            )
+                        }
+                        active.asks() -> QuestionCard(
+                            active.approval.questionsList,
+                            onAnswer = { if (showApproval) form = true },
+                            onDecision = decide,
+                        )
+                        active.plans() -> PlanCard(
+                            active.approval,
+                            onReview = { if (showApproval) planning = true },
+                            onTerminal = { decide("terminal") },
+                        )
+                        else -> ApprovalCard(
+                            active,
+                            approvalExpanded,
+                            onExpand = { approvalExpanded = !approvalExpanded },
+                        ) { decision, option, message ->
+                            when {
+                                !showApproval -> {}
+                                decision == "terminal" -> act { mesh.answer(session, decision); question = true }
+                                else -> mesh.give(session, decision == "allow", option, message)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (session != null) UndoBar(mesh, session = session)
+    }
     // Over its terminal the session's header and bar are dark with it, and the system's bars read light.
     val terminalText = rememberTerminalText()
     val systemDark = LocalMakoDark.current
@@ -680,27 +793,18 @@ internal fun SessionScreen(
     }
     // Back from the terminal is to the conversation, as its header's arrow says.
     BackHandler(onTerminalPage && chat) { scope.launch { pager.animateScrollToPage(1) } }
-    val keyboardUp = WindowInsets.isImeVisible
-    // A tab opened from the one beside it comes in from that side.
-    val arrive = remember(node, id) { Animatable(if (enterFrom == 0) 1f else 0f) }
-    LaunchedEffect(arrive) { arrive.animateTo(1f, tween(220)) }
-    // The insets beneath are the panes' own: the keyboard's, or the
-    // navigation bar's under the bar at the bottom.
-    SessionPager(pager, onHome = onBack, modifier = Modifier.semantics { contentDescription = swipeHint },
-        footer = {
-            MakoTheme(dark = darkChrome || systemDark) {
-                Surface(color = chrome, contentColor = MaterialTheme.colorScheme.onSurface) { footer() }
-            }
-        },
-        footerShown = !keyboardUp, header = {
+    // The insets beneath are the panes' own: the keyboard's, or the navigation bar's.
+    SessionPager(pager, onHome = onHome, modifier = Modifier.semantics { contentDescription = swipeHint },
+        header = {
         // One header over chat and terminal, which stays as they change.
         MakoTheme(dark = darkChrome || systemDark) {
         Surface(color = chrome, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column {
                 SessionHeader(
-                    mesh, node, session, project, elsewhere,
+                    mesh, nodes, node, session, project, elsewhere,
                     terminal = onTerminalPage, canSwitch = chat, text = terminalText, menu = menu,
                     onBack = onBack,
+                    onProject = onSwitch,
                     onSwitch = { terminal -> scope.launch { pager.animateScrollToPage(if (terminal) terminalPage else 1) } },
                 )
                 AnimatedVisibility(
@@ -805,95 +909,6 @@ internal fun SessionScreen(
                         )
                     }
                 }
-                val showAuthError = session != null && session.hasAuthError()
-                AnimatedVisibility(
-                    visible = showAuthError,
-                    enter = MakoMotion.cardEnter,
-                    exit = MakoMotion.cardExit,
-                ) {
-                    val activeAuthError = if (showAuthError) session.authError else lastAuthError
-                    if (activeAuthError != null) {
-                        AuthErrorCard(
-                            activeAuthError,
-                            onTerminal = { if (showAuthError) question = true },
-                            onCopyCommand = { cmd ->
-                                context.getSystemService(ClipboardManager::class.java)
-                                    ?.setPrimaryClip(ClipData.newPlainText("command", cmd))
-                                Toast.makeText(context, R.string.command_copied, Toast.LENGTH_SHORT).show()
-                            },
-                        )
-                    }
-                }
-                val showDialog = session != null && !session.hasApproval() && session.hasDialog()
-                AnimatedVisibility(
-                    visible = showDialog,
-                    enter = MakoMotion.cardEnter,
-                    exit = MakoMotion.cardExit,
-                ) {
-                    val activeDialog = if (showDialog) session.dialog else lastDialog
-                    if (activeDialog != null) {
-                        DialogCard(
-                            activeDialog,
-                            onTerminal = { if (showDialog) question = true },
-                        ) { option ->
-                            if (showDialog) act { mesh.answerDialog(session, option) }
-                        }
-                    }
-                }
-                val showApproval = session != null && session.hasApproval()
-                AnimatedVisibility(
-                    visible = showApproval,
-                    enter = MakoMotion.cardEnter,
-                    exit = MakoMotion.cardExit,
-                ) {
-                    val active = if (showApproval) session else lastApprovalSession
-                    if (active != null && active.hasApproval()) {
-                        val decide = { decision: String ->
-                            if (showApproval) {
-                                act { mesh.answer(session, decision); if (decision == "terminal") question = true }
-                            }
-                        }
-                        when {
-                            active.wantsSecret() -> {
-                                val draft = secretDrafts.of(active, keep = showApproval)
-                                SecretPromptCard(
-                                    active, draft,
-                                    canSeal = active.approval.secretPub.size() == SecretSeal.PUB_LEN,
-                                    nodeName = mesh.nodeName(active.nodeId),
-                                    onSend = {
-                                        if (showApproval) {
-                                            secretDrafts.submit(session, secretTooLong) { secret -> mesh.answerSecret(session, secret) }
-                                        }
-                                    },
-                                    onDeny = {
-                                        if (showApproval) {
-                                            secretDrafts.deny(session) { mesh.answer(session, "deny") }
-                                        }
-                                    },
-                                )
-                            }
-                            active.asks() -> QuestionCard(
-                                active.approval.questionsList,
-                                onAnswer = { if (showApproval) form = true },
-                                onDecision = decide,
-                            )
-                            active.plans() -> PlanCard(
-                                active.approval,
-                                onReview = { if (showApproval) planning = true },
-                                onTerminal = { decide("terminal") },
-                            )
-                            else -> ApprovalCard(
-                                active,
-                                approvalExpanded,
-                                onExpand = { approvalExpanded = !approvalExpanded },
-                            ) { decision, option, message ->
-                                if (showApproval) {
-                                    act { mesh.answer(session, decision, option = option, message = message); if (decision == "terminal") question = true }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
         }
@@ -903,13 +918,8 @@ internal fun SessionScreen(
             return@SessionPager
         }
         val pageTab = if (chat) page - 1 else 1
-        Surface(Modifier.fillMaxSize().graphicsLayer {
-            alpha = 0.4f + 0.6f * arrive.value
-            translationX = (1f - arrive.value) * enterFrom * 32.dp.toPx()
-        }, color = MaterialTheme.colorScheme.background) {
-            // The bar at the bottom stands over the navigation bar, until the keyboard takes its place.
-            val insets = if (keyboardUp) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars)
-            Column(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars).then(insets).imePadding()) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
                 Box(Modifier.weight(1f)) {
                     if (pageTab == 0 && session != null) ChatView(
                         mesh, session, Modifier.fillMaxSize(),
@@ -959,6 +969,8 @@ internal fun SessionScreen(
                     )
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
                 }
+                // On the page shown alone: what is typed into it is in one place.
+                if (page == pager.currentPage) MakoTheme(dark = pageTab == 1 || systemDark) { dock() }
                 AnimatedVisibility(
                     visible = asleep,
                     enter = MakoMotion.cardEnter,
@@ -1431,7 +1443,6 @@ private fun RestingBanner(title: String, hint: String, action: String, enabled: 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(14.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Row(
@@ -1480,51 +1491,64 @@ private fun QuestionCard(questions: List<Question>, onAnswer: () -> Unit, onDeci
 internal class SessionMenu(val items: @Composable ColumnScope.(close: () -> Unit) -> Unit)
 
 /**
- * SessionHeader is over the session shown: back, to the projects, marked
- * when a session elsewhere waits for you; the session's name, over its
- * project, folder of it, branch and computer; its terminal, a tap away;
- * and its actions. Over its terminal back is to the conversation, the
- * line under the name says the size of its text, and the size's two steps
- * stand where the terminal's button did.
+ * SessionHeader is over the session shown: back, marked when a session
+ * elsewhere waits for you; who it is and where, which opens the way to the
+ * others; its conversation or its terminal; and its actions, among them the
+ * size of its terminal's text.
  */
 @Composable
 private fun SessionHeader(
-    mesh: Mesh, node: String, session: SessionInfo?, project: ProjectItem?, elsewhere: Int,
+    mesh: Mesh, nodes: List<Node>, node: String, session: SessionInfo?, project: ProjectItem?, elsewhere: Int,
     terminal: Boolean, canSwitch: Boolean, text: TerminalText, menu: SessionMenu,
-    onBack: () -> Unit, onSwitch: (Boolean) -> Unit,
+    onBack: () -> Unit, onProject: () -> Unit, onSwitch: (Boolean) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    val toChat = terminal && canSwitch
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(start = 4.dp, end = 4.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 52.dp).padding(start = 2.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Back says, to TalkBack too, when a session elsewhere waits for you.
-        val back = if (toChat) stringResource(R.string.back_to_chat)
-        else stringResource(R.string.projects) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
-        IconButton(onClick = { if (toChat) onSwitch(false) else onBack() }) {
-            BadgedBox(badge = { if (elsewhere > 0 && !toChat) Badge(containerColor = StatusColors.Approval) }) {
+        val back = stringResource(R.string.back) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
+        IconButton(onClick = onBack) {
+            BadgedBox(badge = { if (elsewhere > 0) Badge(containerColor = MakoColors.statusFill(StatusColors.Needs)) }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, back)
             }
         }
-        Column(Modifier.weight(1f).padding(start = 2.dp, end = 8.dp)) {
-            Text(
-                session?.label() ?: project?.label.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                if (terminal) dotted(stringResource(R.string.tab_terminal), text.shown.takeIf { it > 0 }?.let { stringResource(R.string.terminal_text_size, it) })
-                else dotted(project?.label, session?.let { project?.tags?.get(it.id) }, session?.branch, mesh.nodeName(node)),
-                style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+        val others = stringResource(R.string.switch_session)
+        Row(
+            Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = others, onClick = onProject)
+                .heightIn(min = 48.dp).padding(start = 2.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (session != null) {
+                SessionAvatar(session, nodes, size = 30.dp)
+                Spacer(Modifier.width(9.dp))
+            }
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(
+                    session?.label() ?: project?.label.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    if (terminal && text.shown > 0) stringResource(R.string.terminal_text_size, text.shown)
+                    else dotted(project?.label, session?.let { project?.tags?.get(it.id) }, mesh.nodeName(node), session?.branch),
+                    style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = MakoColors.faint,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.padding(start = 2.dp).size(16.dp), tint = MakoColors.faint)
         }
-        if (terminal) TextSizeSteps(text)
-        else if (canSwitch) IconButton(onClick = { onSwitch(true) }) { Icon(Icons.Outlined.Terminal, stringResource(R.string.tab_terminal)) }
+        if (canSwitch) SessionViewSwitch(terminal, onSwitch)
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions)) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu.items(this) { open = false } }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                if (terminal) Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.text_size), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    TextSizeSteps(text)
+                }
+                menu.items(this) { open = false }
+            }
         }
     }
 }
@@ -1533,7 +1557,7 @@ private fun SessionHeader(
 @Composable
 private fun TextSizeSteps(text: TerminalText) {
     val glyph = stringResource(R.string.text_size_glyph)
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, border = MakoColors.cardBorderStroke) {
+    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val smaller = stringResource(R.string.text_smaller)
             val larger = stringResource(R.string.text_larger)

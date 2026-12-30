@@ -251,14 +251,13 @@ private fun AgentUsageCard(
     nowMs: Long,
 ) {
     val statusColor = when (acc.status) {
-        "available" -> StatusColors.Done
-        "error" -> StatusColors.Approval
+        "available" -> StatusColors.Good
+        "error" -> StatusColors.Error
         else -> StatusColors.Idle
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -297,7 +296,6 @@ private fun AgentUsageCard(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = MakoColors.cardBorderStroke,
                     ) {
                         Text(
                             String.format(Locale.US, "$%.2f", acc.credits),
@@ -318,7 +316,7 @@ private fun AgentUsageCard(
             }
 
             if (acc.limitsCount > 0) {
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (limit in acc.limitsList) {
                         LimitProgressRow(limit, nowMs)
@@ -335,8 +333,8 @@ private fun LimitProgressRow(limit: AccountLimit, nowMs: Long) {
     val pct = (frac * 100f + 0.5f).toInt().coerceIn(0, 100)
     val barColor = when {
         limit.disabled -> StatusColors.Idle
-        frac >= 0.9f -> StatusColors.Approval
-        frac >= 0.7f -> StatusColors.Waiting
+        frac >= 0.9f -> StatusColors.Error
+        frac >= 0.7f -> StatusColors.Needs
         else -> MaterialTheme.colorScheme.primary
     }
     val quotaLabel = stringResource(R.string.usage_quota)

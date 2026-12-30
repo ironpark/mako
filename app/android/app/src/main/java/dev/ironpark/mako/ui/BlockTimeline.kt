@@ -132,7 +132,6 @@ internal fun UiTimeline(n: UiNode, events: BlockEvents, modifier: Modifier = Mod
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = MakoColors.cardBorderStroke,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(12f) }, modifier = Modifier.size(28.dp)) {
@@ -151,7 +150,6 @@ internal fun UiTimeline(n: UiNode, events: BlockEvents, modifier: Modifier = Mod
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = MakoColors.cardBorderStroke,
         ) {
             if (lanes.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -196,9 +194,9 @@ internal fun UiTimeline(n: UiNode, events: BlockEvents, modifier: Modifier = Mod
                             )
                         }
                     }
-                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    HorizontalDivider(color = MakoColors.hairline)
                     lanes.forEachIndexed { idx, lane ->
-                        if (idx > 0) HorizontalDivider(color = MakoColors.subtleDivider)
+                        if (idx > 0) HorizontalDivider(color = MakoColors.hairline)
                         Row(
                             Modifier.fillMaxWidth().height(40.dp),
                             verticalAlignment = Alignment.CenterVertically,

@@ -68,38 +68,50 @@ and opens a session's conversation and its terminal.
   a content match opens at its line. **Git changes** lists changed files and
   opens a colored diff, including renames and deletions. Large text files and
   images have explicit preview limits.
-- **Projects first.** Home lists the projects on your computers, as the
-  desktop's sidebar has them where a workspace (docs/protocol.md,
-  Workspaces) holds spaces, projects, names, looks and pins: a project of
-  several folders is one, named and marked with the icon and colour given
-  on the desktop; pinned projects and sessions come first; the rest go by
-  name. Each row says how many of its sessions need you and how many
-  work, how many there are and on which computers, and names the session
-  it would open on. Over the list, **Needs you** gathers the sessions
-  waiting for you from every space, an approval answered on its row; the
-  title is the space shown, a menu of the others; **All**, **Needs you**
-  and **Working** filter the projects. A long press pins or unpins a
-  project, or starts a session in it. A computer that cannot be reached
-  says so over the list, or in its place when none can.
-- **A project is a workspace of tabs.** Opening a project shows one of its
-  sessions, the one waiting for you, else the one looked at last, with a
-  bar at the bottom as a phone's browser has: back to the projects
-  (marked when a session elsewhere waits), the tab shown with how many
-  there are (marked when another waits), a new tab, and the session's
-  actions. Swipe along the bar's tab for the one beside it. Tap it for
-  every tab as a card, saying what its session waits on or last said,
-  and for the panels beside the project. The tabs are the sessions on
-  the computers, in the order they started, pinned first, those ended
-  last: a tab is not closed from the phone but by **Stop session…**,
-  which ends its agent on its computer, after asking. Each tab opens on
-  the view it was left on.
+- **Four places.** The app opens on **Now**; **Projects**, **Computers**
+  and **Settings** are beside it in a bar at the bottom that neither moves
+  nor changes, with how many sessions wait for you on the first and a new
+  session next to it. A search over them all finds projects, sessions and
+  the rest. The look is one set of tokens (`ui/Theme.kt`): colour says a
+  status and nothing else, what you can do is in ink, and lists are type
+  and space rather than cards.
+- **Now** is what is worth opening the app for: what waits for you, the
+  first of it open to be answered and the rest a line each; what is at
+  work, with how far its agent says it is; what ended since you looked,
+  gone through one at a time with **Catch up**, which shows the last reply
+  and the pull requests the agent told of; and the rest, the pinned first.
+- **An answer is held for a moment.** Allowed or denied, from Now or in the
+  session, it goes out after four seconds, or as the app is left, and can be
+  taken back until then (`AnswerQueue.kt`): nothing has run yet. A call that
+  deletes, discards, publishes, runs as the administrator or runs what it
+  downloads says so and is held down for instead of tapped, is not answered
+  by a swipe, and is allowed from the app rather than from its notification.
+  That is the app's own reading of the command (`ApprovalRisk.kt`), as the
+  protocol says nothing of it: it only ever adds a step, and what it does
+  not recognise is not called safe.
+- **Projects** are the desktop's, where a workspace (docs/protocol.md,
+  Workspaces) holds spaces, projects, names, looks and pins, one space at a
+  time or all. A project opens on its sessions, its files and what has
+  changed in them on each computer, and its panels. One put together of
+  several folders narrows to any of them, and lists them all with the
+  computers each is on, where one can be taken out again and agents given
+  them all or not. Folders are put together on the desktop.
+- **A session** has its name over it, which opens the others: those that
+  wait elsewhere first, then those of its project. What it waits for is
+  over the composer, in reach of the thumb. **Stop session…** ends its agent
+  on its computer, after asking.
+- **Computers** draws the way to each and lists them: linked directly, or
+  through another that lets the phone further. A node says how many daemons
+  a request goes through and which it goes to first (`hops`, `via`), so
+  those between are counted, not named (`ui/Routes.kt`). A computer opens on
+  that way stop by stop, its sessions, panels, usage and routines.
 - **Spaces and projects, as the desktop reads them.** Without a
   workspace, or one new enough, the projects are the folders and
   repositories the sessions are in, each marked with the look its key
   draws.
   The phone's node lets no one in, so it shares no computer's workspace:
   the app reads one through it (`get_workspace` with the computer's
-  `node_id`), and gives its pins to that computer (`workspace` with
+  `node_id`), and gives its edits, pins and a project's folders, to that computer (`workspace` with
   `to_node`), which takes edits from a node it lets in from revision 25
   on; against an older one the pins are read only. Of the computers that
   let the phone in, the first by node ID holding a workspace is shown;
@@ -112,21 +124,21 @@ and opens a session's conversation and its terminal.
   with the sessions while the app is on screen.
   The reading is a port of `internal/wire/workspace/view.go` and the
   desktop's grouping (`workspace/`, `ui/SessionGroups.kt`), the projects
-  and tabs made of it are `ui/Projects.kt`, and the pins
-  are the deltas a desktop window gives; the computer stamps them. The
+  made of it are `ui/Projects.kt`, and the edits
+  (`workspace/Edits.kt`) are the deltas a desktop window gives; the computer stamps them. The
   unit tests check both against fixtures the Go tests make
   (`src/test/resources/workspace`): `go test ./internal/wire/workspace
   ./internal/app/gui -run Android` fails while they differ from what the Go
   code makes, and with `MAKO_ANDROID_FIXTURES=1` writes them again.
-- **Panels.** A project's tabs list the panels beside it, the plugins'
-  of the space shown and those its sessions' agents show, and home ends
-  with **Panels of** the computer whose workspace shows, for them all: the blocks its plugins draw, as its
+- **Panels.** A project lists the panels beside it, the plugins'
+  of the space shown and those its sessions' agents show, and the projects
+  start with those of the computer whose workspace shows, for them all: the blocks its plugins draw, as its
   window lays them out for the space shown, and the blocks its agents
   show (`show_ui`), each opening a page of its own, framed with the
   plugin or the agent it comes from: the page's top bar holds the app's
   own words, and the block's title, the block's to choose, sits in the
   frame's strip after its origin. A computer from revision 35 on lists its
-  panels by their titles (`list_panels`), which the lists, home's row and
+  panels by their titles (`list_panels`), which the lists, the projects' row and
   a page's frame show before the block says its own; a plugin the computer
   lacks is listed last, dimmed, saying so. A block's charts, line, bar and
   sparkline, are drawn on the phone, their bounds checked again there
@@ -151,7 +163,7 @@ and opens a session's conversation and its terminal.
   `go test ./internal/wire/uiblock ./internal/wire/layoutdoc -run Android` fails
   while they differ, and with `MAKO_ANDROID_FIXTURES=1` writes them
   again.
-- **Notifications.** The main screen's **Settings** controls approval,
+- **Notifications.** **Settings** controls approval,
   waiting and completed-turn alerts separately, including whether they appear
   while the app is open. Choices persist and take effect immediately. Android
   permissions and system notification settings are accessible there too.
@@ -162,9 +174,9 @@ and opens a session's conversation and its terminal.
   updated with the differently signed release APK.
 - **Touch controls.** Swipe horizontally between Chat and Terminal; the
   next view follows your finger before you release. Swipe right again
-  from Chat to reveal the projects with their filter and scroll
-  position preserved. A compact switch in the session toolbar also changes
-  views, replacing the back arrow and separate tab strip. The toolbar stays
+  from Chat to what the session was opened from, as it was left; from the
+  right edge of the four places a swipe brings the last session back. A
+  compact switch in the session toolbar also changes views. The toolbar stays
   in place between Chat and Terminal; only the view under it moves. The terminal scrolls back with one finger vertically;
   use two fingers to pan or pinch to zoom, and double-tap to reset zoom and
   return to the live screen. Agent icons match the desktop throughout the app.
@@ -207,7 +219,7 @@ again after a schema change. The app's sources are in
     blocks/            a block's tree followed, its ops applied, its form
     net/               frames on the node's socket, and its requests
     term/              an attached session, its terminal, and the keyboard
-    ui/                the screens: projects, a project's tabs, a session, computers, a new session, panels
+    ui/                the screens: the four places (Root), a project, a session, a new session, panels, files
     workspace/         the workspace as the desktop reads it, its window layouts, and the edits the app gives
 
 ## Trying it on the emulator

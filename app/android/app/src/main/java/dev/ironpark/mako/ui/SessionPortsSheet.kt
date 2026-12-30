@@ -142,7 +142,7 @@ internal fun SessionPortsDialog(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.cardBorder),
+                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {

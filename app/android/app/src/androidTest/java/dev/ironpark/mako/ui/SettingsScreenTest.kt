@@ -28,15 +28,21 @@ class SettingsScreenTest {
     private fun label(id: Int) = context.getString(id)
     private fun awaitText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
-    @Test fun settingsOpensComputerManagement() {
-        var opened = false
-        compose.setContent {
-            MakoTheme {
-                SettingsScreen(onBack = {}, onComputers = { opened = true }, onNotifications = {}, onUpdates = {})
+    @Test fun whatTheComputersHaveIsOfferedOnlyWhileOneIsReached() {
+        val daemon = FakeDaemon(revision = 200)
+        try {
+            val asked = mutableListOf<String>()
+            compose.setContent {
+                MakoTheme { SettingsScreen(daemon.mesh, onUsage = { asked += "usage$it" }, onRoutines = { asked += "routines$it" }, onNotifications = { asked += "notices" }, onUpdates = {}) }
             }
-        }
-        compose.onNodeWithText(label(R.string.computers)).performClick()
-        compose.runOnIdle { assertTrue(opened) }
+            compose.onNodeWithText(label(R.string.account_usage)).assertDoesNotExist()
+            daemon.nodes = listOf(daemon.nodes.single().toBuilder().setTrustsUs(true).setHops(1).build())
+            daemon.refresh()
+            compose.onNodeWithText(label(R.string.account_usage)).performClick()
+            compose.onNodeWithText(label(R.string.routines)).performClick()
+            compose.onNodeWithText(label(R.string.notification_settings)).performClick()
+            compose.runOnIdle { assertEquals(listOf("usage", "routines", "notices"), asked) }
+        } finally { daemon.close() }
     }
 
     @Test fun notificationChoicesPersistAndMasterSwitchDisablesIndividualControls() {

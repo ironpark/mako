@@ -170,7 +170,6 @@ internal fun FamilyDotsPill(kids: List<SessionInfo>, modifier: Modifier = Modifi
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
     ) {
         Row(
             Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -254,7 +253,7 @@ internal fun AgentFamilyLane(
                     }
                 }
             }
-            HorizontalDivider(color = MakoColors.subtleDivider)
+            HorizontalDivider(color = MakoColors.hairline)
         }
     }
 }
@@ -270,7 +269,7 @@ private fun FamilyMemberChip(
     val border = when {
         selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f))
         session.needsYou() -> BorderStroke(1.dp, tone.copy(alpha = 0.55f))
-        else -> BorderStroke(MakoColors.hairlineWidth, MakoColors.cardBorder.copy(alpha = 0.6f))
+        else -> BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline.copy(alpha = 0.6f))
     }
     val container = when {
         selected -> MaterialTheme.colorScheme.surfaceContainerHighest

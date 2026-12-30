@@ -231,7 +231,6 @@ private fun MessageBlock(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(10.dp),
-                        border = MakoColors.cardBorderStroke,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     ) {
                         Box(Modifier.horizontalScroll(rememberScrollState())) {

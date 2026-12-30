@@ -148,7 +148,7 @@ private fun TerminalTabContent(term: TermSession, fits: Int, modifier: Modifier,
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         onClick = { keyboard?.showKeyboard() }, shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh, border = MakoColors.cardBorderStroke,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.size(48.dp, 44.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Keyboard, stringResource(R.string.keyboard), Modifier.size(20.dp)) }
@@ -228,8 +228,7 @@ private fun Key(label: String, selected: Boolean = false, onClick: () -> Unit) {
         shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = if (selected) null else MakoColors.cardBorderStroke,
-    ) {
+            ) {
         Box(Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 44.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,40 +24,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // The app's shared surfaces: what a screen with nothing to show says, a
-// card of rows under a heading, a count, and a list still loading.
+// group of rows under a heading, a count, a list still loading, and a sheet.
 
 /**
  * Message is a screen with nothing to list: why, and what to do about it,
@@ -85,7 +78,6 @@ fun EmptyState(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = MakoColors.cardBorderStroke,
                 modifier = Modifier.size(64.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -113,17 +105,15 @@ fun EmptyState(
     }
 }
 
-/** Section is a card of a screen's settings, under its heading. */
+/**
+ * Section is a group of a screen's rows under its heading. The rows stand on
+ * the screen's own ground: a list is type and space, not a card.
+ */
 @Composable
 fun Section(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        if (title.isNotEmpty()) SectionLabel(title, Modifier.padding(start = 4.dp, bottom = 8.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            shape = MakoShapes.Card,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = MakoColors.cardBorderStroke,
-        ) { content() }
+    Column(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        if (title.isNotEmpty()) SectionLabel(title, Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 8.dp, bottom = 4.dp))
+        content()
     }
 }
 
@@ -136,78 +126,10 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color = Mat
     )
 }
 
-/** The shape of the i-th of n rows of one card: its outer corners round, its inner ones square. */
-internal fun groupShape(i: Int, n: Int): RoundedCornerShape {
-    val outer = MakoShapes.CardRadius
-    val inner = 0.dp
-    return RoundedCornerShape(
-        topStart = if (i == 0) outer else inner, topEnd = if (i == 0) outer else inner,
-        bottomStart = if (i == n - 1) outer else inner, bottomEnd = if (i == n - 1) outer else inner,
-    )
-}
-
-/**
- * Draws a seamless hairline perimeter border around an [index]-th item of a [count]-row
- * grouped list card without double horizontal seams between adjacent rows.
- */
-fun Modifier.groupedCardBorder(
-    index: Int,
-    count: Int,
-    color: Color,
-    cornerRadius: Dp = MakoShapes.CardRadius,
-    width: Dp = MakoColors.hairlineWidth,
-): Modifier = drawWithContent {
-    drawContent()
-    val stroke = width.toPx()
-    val half = stroke / 2f
-    val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
-    val left = half
-    val right = size.width - half
-    val top = half
-    val bottom = size.height - half
-    val style = Stroke(width = stroke)
-    when {
-        count <= 1 -> {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(left, top),
-                size = Size(size.width - stroke, size.height - stroke),
-                cornerRadius = CornerRadius(r, r),
-                style = style,
-            )
-        }
-        index == 0 -> {
-            val path = Path().apply {
-                moveTo(left, size.height)
-                lineTo(left, top + r)
-                arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false)
-                lineTo(right - r, top)
-                arcTo(Rect(right - 2 * r, top, right, top + 2 * r), 270f, 90f, false)
-                lineTo(right, size.height)
-            }
-            drawPath(path, color = color, style = style)
-        }
-        index == count - 1 -> {
-            val path = Path().apply {
-                moveTo(left, 0f)
-                lineTo(left, bottom - r)
-                arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 180f, -90f, false)
-                lineTo(right - r, bottom)
-                arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 90f, -90f, false)
-                lineTo(right, 0f)
-            }
-            drawPath(path, color = color, style = style)
-        }
-        else -> {
-            drawLine(color, Offset(left, 0f), Offset(left, size.height), strokeWidth = stroke)
-            drawLine(color, Offset(right, 0f), Offset(right, size.height), strokeWidth = stroke)
-        }
-    }
-}
-
 /** CountBadge is a count in a dot of its colour. */
 @Composable
-internal fun CountBadge(count: Int, color: Color, modifier: Modifier = Modifier, contentColor: Color = Color.White) {
+internal fun CountBadge(count: Int, color: Color, modifier: Modifier = Modifier) {
+    val contentColor = if (color.luminance() > 0.35f) Color(0xFF101012) else Color.White
     Surface(color = color, shape = CircleShape, modifier = modifier.heightIn(min = 18.dp)) {
         Text(
             "$count",
@@ -247,35 +169,18 @@ internal fun PlaceholderRows(count: Int = 4, label: String = "", modifier: Modif
         label = "alpha",
     )
     val shade = MaterialTheme.colorScheme.surfaceContainerHigh
-    val divider = MakoColors.subtleDivider
-    Column(modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        if (label.isNotEmpty()) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
-            )
-        }
-        Card(
-            Modifier.fillMaxWidth().alpha(a),
-            shape = MakoShapes.Card,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = MakoColors.cardBorderStroke,
-        ) {
-            repeat(count) { i ->
-                if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = divider)
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(shade))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Box(Modifier.fillMaxWidth(0.46f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shade))
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth(0.76f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(shade))
-                    }
+    Column(modifier.padding(horizontal = MakoSpace.Gutter, vertical = 12.dp)) {
+        if (label.isNotEmpty()) Text(
+            label, style = MaterialTheme.typography.labelMedium, color = MakoColors.faint, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        repeat(count) {
+            Row(Modifier.fillMaxWidth().alpha(a).padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(MakoSpace.Lead).clip(CircleShape).background(shade))
+                Spacer(Modifier.width(MakoSpace.RowGap))
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.fillMaxWidth(0.46f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shade))
+                    Spacer(Modifier.height(7.dp))
+                    Box(Modifier.fillMaxWidth(0.76f).height(9.dp).clip(RoundedCornerShape(4.dp)).background(shade))
                 }
             }
         }
@@ -283,9 +188,9 @@ internal fun PlaceholderRows(count: Int = 4, label: String = "", modifier: Modif
 }
 
 /**
- * CircleIconButton is an action of a screen's header: its icon on a round
- * card, in a target a finger finds. marked puts a dot on its corner, as
- * for a computer that cannot be reached.
+ * CircleIconButton is an action of a screen's header: its icon alone, in a
+ * target a finger finds, on a disc of ink once it is selected. marked puts a
+ * dot on its corner, as for a computer that cannot be reached.
  */
 @Composable
 internal fun CircleIconButton(
@@ -296,9 +201,8 @@ internal fun CircleIconButton(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
             contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            border = if (selected) null else MakoColors.cardBorderStroke,
             modifier = Modifier.size(40.dp),
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(20.dp)) }
@@ -306,25 +210,53 @@ internal fun CircleIconButton(
         if (marked) Box(
             Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp).size(10.dp)
                 .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
-                .background(StatusColors.Approval, CircleShape),
+                .background(MakoColors.statusFill(StatusColors.Needs), CircleShape),
         )
     }
 }
 
-/**
- * StatusChip is a status as a word in its colour on a tint of it, with its
- * dot, breathing while it is live.
- */
+/** StatusChip is a status as a word in its colour, after its dot, which breathes while it is live. */
 @Composable
-internal fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier, live: Boolean = false, onDark: Boolean = false) {
-    val ink = if (onDark) lerp(color, Color.White, 0.45f) else MakoColors.statusInk(color)
-    Row(
-        modifier.clip(CircleShape).background(color.copy(alpha = if (onDark) 0.22f else 0.14f)).padding(start = 8.dp, end = 9.dp)
-            .heightIn(min = 22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PulsingStatusDot(if (onDark) lerp(color, Color.White, 0.25f) else color, active = live, size = 6.dp)
+internal fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier, live: Boolean = false) {
+    Row(modifier.heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        PulsingStatusDot(MakoColors.statusFill(color), active = live, size = 6.dp)
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MakoColors.statusInk(color), maxLines = 1)
+    }
+}
+
+/**
+ * Sheet is what opens over a screen without leaving it: its title, and its
+ * content, which scrolls. A step of tone further from its ground than the
+ * screen's, so that what is set into it still reads as set in.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Sheet(onDismiss: () -> Unit, title: String = "", note: String = "", content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainerLowest, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 10.dp).size(36.dp, 4.dp).background(colors.outline.copy(alpha = 0.5f), CircleShape)) },
+    ) {
+        val dark = LocalMakoDark.current
+        MaterialTheme(
+            colorScheme = if (dark) colors.copy(
+                surfaceContainerLow = Color(0xFF1C1C1F), surfaceContainerHigh = Color(0xFF232327), surfaceContainerHighest = Color(0xFF303035),
+            ) else colors,
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                if (title.isNotEmpty()) Text(
+                    title, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = MakoSpace.Gutter).semantics { heading() },
+                )
+                if (note.isNotEmpty()) Text(
+                    note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp),
+                )
+                if (title.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                content()
+            }
+        }
     }
 }

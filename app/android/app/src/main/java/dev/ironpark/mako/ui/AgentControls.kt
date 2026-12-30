@@ -425,7 +425,7 @@ private fun ControlPill(
         label = "controlPillBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (expanded) MaterialTheme.colorScheme.outline else MakoColors.cardBorder,
+        targetValue = if (expanded) MaterialTheme.colorScheme.outline else MakoColors.hairline,
         animationSpec = tween(160),
         label = "controlPillBorder",
     )
@@ -485,7 +485,7 @@ private fun FastModePill(
         label = "fastModeBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MakoColors.cardBorder,
+        targetValue = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MakoColors.hairline,
         animationSpec = tween(160),
         label = "fastModeBorder",
     )

@@ -235,8 +235,7 @@ class MeshService : Service() {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-        // A plan is approved into a mode, which wants it read first; a
-        // secret is typed, in its card: noticeDecisions.
+        // What each kind may be answered from here: noticeDecisions.
         for (decision in noticeDecisions(s)) {
             val label = getString(if (decision == "allow") R.string.allow else R.string.deny)
             notice.addAction(0, label, ApprovalReceiver.intent(this, s, decision))
@@ -311,12 +310,13 @@ class MeshService : Service() {
         /**
          * The decisions an approval's notice offers, as its actions: allow
          * and deny for a call; deny alone for a secret, which is typed in
-         * its card in the session the notice opens; none for questions and
+         * its card in the session the notice opens, and for a call that
+         * cannot be taken back, which is held down there; none for questions and
          * plans, which want answering or reading there first.
          */
         internal fun noticeDecisions(s: SessionInfo): List<String> = when {
             !s.hasApproval() || s.approval.questionsCount > 0 || s.plans() -> emptyList()
-            s.wantsSecret() -> listOf("deny")
+            s.wantsSecret() || s.approval.risk() != null -> listOf("deny")
             else -> listOf("allow", "deny")
         }
 

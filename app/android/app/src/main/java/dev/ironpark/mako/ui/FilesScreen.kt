@@ -51,11 +51,11 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, onBack: () -> Unit) {
+internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, onBack: () -> Unit, initialSection: Int = 0) {
     var path by rememberSaveable(root) { mutableStateOf(root.ifBlank { "~" }) }
     var resolvedRoot by rememberSaveable(root) { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
-    var section by rememberSaveable { mutableIntStateOf(0) }
+    var section by rememberSaveable { mutableIntStateOf(initialSection) }
     var hidden by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -362,7 +362,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                                 LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
                                     items(hist.commitsList, key = { it.hash }) { commit ->
                                         GitCommitRow(commit) { inspectCommit = resolvedRoot to commit.hash }
-                                        HorizontalDivider(color = MakoColors.subtleDivider)
+                                        HorizontalDivider(color = MakoColors.hairline)
                                     }
                                 }
                             }

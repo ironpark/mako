@@ -368,9 +368,8 @@ internal fun NewSessionScreen(
                 onSelect = { folder = it; pickingFolder = false },
             )
             Surface(
-                shape = MakoShapes.Hero,
+                shape = MakoShapes.Card,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = MakoColors.cardBorderStroke,
                 shadowElevation = if (LocalMakoDark.current) 0.dp else 4.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -398,7 +397,7 @@ internal fun NewSessionScreen(
                                 field()
                             }
                         }
-                        HorizontalDivider(Modifier.padding(end = 6.dp), color = MakoColors.subtleDivider)
+                        HorizontalDivider(Modifier.padding(end = 6.dp), color = MakoColors.hairline)
                     }
                     Row(
                         Modifier.fillMaxWidth().clickable(role = Role.Button) { pickingFolder = true }
@@ -441,7 +440,6 @@ internal fun NewSessionScreen(
             Surface(
                 shape = MakoShapes.Card,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = MakoColors.cardBorderStroke,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
@@ -486,7 +484,7 @@ internal fun NewSessionScreen(
                         exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
                     ) {
                         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                            HorizontalDivider(Modifier.padding(bottom = 12.dp), color = MakoColors.subtleDivider)
+                            HorizontalDivider(Modifier.padding(bottom = 12.dp), color = MakoColors.hairline)
             Column(Modifier.fillMaxWidth()) {
                 CardSectionTitle(stringResource(R.string.computer))
                 FlowRow(
@@ -504,7 +502,7 @@ internal fun NewSessionScreen(
 
                 HorizontalDivider(
                     Modifier.padding(vertical = 8.dp),
-                    color = MakoColors.subtleDivider,
+                    color = MakoColors.hairline,
                 )
 
                 CardSectionTitle(stringResource(R.string.agent))
@@ -545,7 +543,7 @@ internal fun NewSessionScreen(
                     Column(Modifier.padding(top = 8.dp)) {
                         HorizontalDivider(
                             Modifier.padding(bottom = 8.dp),
-                            color = MakoColors.subtleDivider,
+                            color = MakoColors.hairline,
                         )
                         CardSectionTitle(stringResource(R.string.profile))
                         FlowRow(
@@ -584,7 +582,7 @@ internal fun NewSessionScreen(
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
             ) {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    HorizontalDivider(Modifier.padding(bottom = 10.dp), color = MakoColors.subtleDivider)
+                    HorizontalDivider(Modifier.padding(bottom = 10.dp), color = MakoColors.hairline)
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -681,7 +679,7 @@ internal fun NewSessionScreen(
                             Column(Modifier.padding(top = 8.dp)) {
                                 HorizontalDivider(
                                     Modifier.padding(bottom = 8.dp),
-                                    color = MakoColors.subtleDivider,
+                                    color = MakoColors.hairline,
                                 )
                                 CardSectionTitle(stringResource(R.string.launch_effort))
                                 val defaultEffortLabel = profileInfo?.effort?.takeIf { it.isNotBlank() }?.let(::effortDisplayName)
@@ -735,7 +733,6 @@ internal fun NewSessionScreen(
             Surface(
                 shape = MakoShapes.Card,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = MakoColors.cardBorderStroke,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
@@ -785,7 +782,7 @@ internal fun NewSessionScreen(
                         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                             HorizontalDivider(
                                 Modifier.padding(bottom = 12.dp),
-                                color = MakoColors.subtleDivider,
+                                color = MakoColors.hairline,
                             )
 
                             // Session name
@@ -804,7 +801,7 @@ internal fun NewSessionScreen(
                                 Column {
                                     HorizontalDivider(
                                         Modifier.padding(vertical = 12.dp),
-                                        color = MakoColors.subtleDivider,
+                                        color = MakoColors.hairline,
                                     )
                                     OptionToggleRow(
                                         title = stringResource(R.string.launch_yolo),
@@ -819,7 +816,7 @@ internal fun NewSessionScreen(
                             // New Git Worktree toggle + optional branch name
                             HorizontalDivider(
                                 Modifier.padding(vertical = 12.dp),
-                                color = MakoColors.subtleDivider,
+                                color = MakoColors.hairline,
                             )
                             OptionToggleRow(
                                 title = stringResource(R.string.launch_worktree),
@@ -864,7 +861,6 @@ private fun LaunchCard(
     Surface(
         shape = MakoShapes.Card,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(

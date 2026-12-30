@@ -195,7 +195,7 @@ internal fun InAppBrowserDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->

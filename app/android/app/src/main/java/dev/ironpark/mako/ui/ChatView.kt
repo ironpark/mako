@@ -856,7 +856,6 @@ private fun QuestionBanner(question: String, onAnswer: () -> Unit) {
         onClick = onAnswer,
         color = MaterialTheme.colorScheme.tertiaryContainer,
         shape = RoundedCornerShape(16.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -880,8 +879,8 @@ private data class UsageMetric(val name: String, val used: Float, val resetText:
 /** The colour of a share used: as it is, a warning past seven tenths, red past nine. */
 @Composable
 private fun usageColor(used: Float): Color = when {
-    used >= 0.9f -> StatusColors.Approval
-    used >= 0.7f -> StatusColors.Waiting
+    used >= 0.9f -> StatusColors.Error
+    used >= 0.7f -> StatusColors.Needs
     else -> MaterialTheme.colorScheme.primary
 }
 
@@ -928,7 +927,6 @@ private fun UsageChip(u: Usage) {
             onClick = { open = true },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = MakoColors.cardBorderStroke,
             modifier = Modifier.clearAndSetSemantics { contentDescription = said; role = Role.Button },
         ) {
             Row(Modifier.heightIn(min = 36.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1027,14 +1025,14 @@ private fun PendingUserBubble(pending: PendingMessage, modifier: Modifier = Modi
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(
-            color = MakoColors.userBubble.copy(alpha = 0.62f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
             shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
             Text(
                 pending.text,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                color = MakoColors.onUserBubble.copy(alpha = 0.9f),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -1069,7 +1067,6 @@ private fun LiveThinkingPill(label: String, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(50),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier,
     ) {
         Row(
@@ -1095,7 +1092,6 @@ private fun LiveToolCard(block: LiveBlock, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1175,7 +1171,6 @@ private fun BackgroundTasksCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
@@ -1233,7 +1228,7 @@ private fun BackgroundTasksCard(
                 exit = MakoMotion.cardExit,
             ) {
                 Column {
-                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    HorizontalDivider(color = MakoColors.hairline)
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -1259,8 +1254,8 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
     val failed = !task.running && (task.status == "failed" || (task.hasExitCode() && task.exitCode != 0))
     val dotColor = when {
         task.running -> StatusColors.Working
-        failed -> StatusColors.Approval
-        task.status == "completed" || task.status.isEmpty() -> StatusColors.Done
+        failed -> StatusColors.Error
+        task.status == "completed" || task.status.isEmpty() -> StatusColors.Good
         else -> StatusColors.Idle
     }
     val commandLine = remember(task.command) { task.command.lineSequence().firstOrNull()?.trim().orEmpty() }
@@ -1333,7 +1328,7 @@ internal fun MessageItem(
             MessagePictures(m, pictures)
             Documents()
             if (m.text.isNotBlank()) Surface(
-                color = MakoColors.userBubble,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -1347,7 +1342,7 @@ internal fun MessageItem(
             ) {
                 Text(
                     linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    color = MakoColors.onUserBubble, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
                 )
             }
             if (m.text.isNotBlank()) ChatMessageActions(m.text, true, onInsert, onRewind)
@@ -1396,7 +1391,6 @@ internal fun ToolRun(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(16.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
@@ -1426,13 +1420,13 @@ internal fun ToolRun(
                     }
                     if (failed > 0) {
                         Spacer(Modifier.width(8.dp))
-                        ToneChip(stringResource(R.string.tool_calls_failed, failed), StatusColors.Approval)
+                        ToneChip(stringResource(R.string.tool_calls_failed, failed), StatusColors.Error)
                     }
                     Spacer(Modifier.width(4.dp))
                     Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (open) HorizontalDivider(Modifier.padding(start = 12.dp), color = MakoColors.subtleDivider)
+                if (open) HorizontalDivider(Modifier.padding(start = 12.dp), color = MakoColors.hairline)
             }
             if (open) Column(Modifier.padding(vertical = 4.dp)) {
                 for ((i, m) in t.messages.withIndex()) key(messageKey(m)) {
@@ -1449,8 +1443,8 @@ internal fun ToolRun(
 private fun ToolNode(pending: Boolean, failed: Boolean) {
     val color = when {
         pending -> StatusColors.Working
-        failed -> StatusColors.Approval
-        else -> StatusColors.Done
+        failed -> StatusColors.Error
+        else -> StatusColors.Good
     }
     Box(Modifier.size(28.dp).background(color.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
         when {
@@ -1498,7 +1492,7 @@ private fun ToolItem(m: ChatMessage, focused: Boolean) {
             Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
                 when {
                     m.pending -> PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)
-                    m.error -> Dot(StatusColors.Approval, size = 7.dp)
+                    m.error -> Dot(StatusColors.Error, size = 7.dp)
                     else -> Dot(MaterialTheme.colorScheme.outline, size = 6.dp)
                 }
             }
@@ -1506,7 +1500,7 @@ private fun ToolItem(m: ChatMessage, focused: Boolean) {
             Text(
                 m.tool.ifEmpty { m.kind }, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium, maxLines = 1,
-                color = if (m.error) MakoColors.statusInk(StatusColors.Approval) else MaterialTheme.colorScheme.onSurface,
+                color = if (m.error) MakoColors.statusInk(StatusColors.Error) else MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -1515,7 +1509,7 @@ private fun ToolItem(m: ChatMessage, focused: Boolean) {
             )
             if (m.hasExitCode() && m.exitCode != 0) {
                 Spacer(Modifier.width(8.dp))
-                ToneChip(stringResource(R.string.tool_exit, m.exitCode), StatusColors.Approval)
+                ToneChip(stringResource(R.string.tool_exit, m.exitCode), StatusColors.Error)
             }
         }
         if (open) Column(Modifier.padding(start = 38.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1577,7 +1571,7 @@ private fun FullText(title: String, text: String, onClose: () -> Unit) {
                         Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
                     }) { Text(stringResource(R.string.copy)) }
                 }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(16.dp))
                 }
@@ -1602,7 +1596,6 @@ private fun SubagentSummary(active: Int, ended: Int, expanded: Boolean, modifier
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = modifier,
     ) {
         Row(
@@ -1633,7 +1626,6 @@ private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifi
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = modifier,
     ) {
         Row(

@@ -19,7 +19,6 @@
     <string name="new_session">새 세션</string>
     <string name="node_failed">이 기기의 노드를 시작하지 못했습니다</string>
     <string name="connect_title">컴퓨터를 연결하세요</string>
-    <string name="connect_body">mako가 실행 중인 컴퓨터가 이 기기를 허용하면 여기에 나타납니다. 컴퓨터의 mako에 표시된 페어링 코드를 스캔하거나, 컴퓨터 목록에서 요청하세요.</string>
     <string name="no_sessions_body">컴퓨터에서 에이전트를 시작해 보세요.</string>
 
     <string name="status_approval">승인 필요</string>
@@ -52,7 +51,6 @@
     <string name="device_key">키</string>
     <string name="key_copied">authorized_keys용 키 줄을 복사했습니다.</string>
     <string name="no_computers">같은 Wi-Fi에서 컴퓨터를 찾지 못했습니다. 컴퓨터에서 mako를 실행하거나 주소를 직접 추가하세요.</string>
-    <string name="lets_in">연결됨</string>
     <string name="ask_to_join">참여 요청</string>
     <string name="asked">%1$s의 mako에서 허용하세요</string>
     <string name="ask_note">%1$s의 mako 앱</string>
@@ -80,11 +78,9 @@
         <item quantity="other">컴퓨터 %d대에 연결됨</item>
     </plurals>
     <string name="filter_all">전체</string>
-    <string name="filter_needs_you">응답 필요</string>
     <string name="filter_working">작업 중</string>
     <string name="just_now">방금</string>
     <string name="needs_you">응답 필요</string>
-    <string name="nothing_here">여기에는 세션이 없습니다.</string>
     <string name="in_terminal">터미널에서</string>
     <string name="interrupt">중단</string>
     <string name="paste">붙여넣기</string>
@@ -96,7 +92,6 @@
     <string name="usage_week">주간</string>
     <string name="working_with">작업 중, 서브에이전트 %1$d개</string>
     <string name="scan_qr">QR 코드 스캔</string>
-    <string name="scan_qr_hint">컴퓨터의 mako에서 설정 ▸ 내 기기 ▸ 폰에 표시되는 코드로 연결합니다. 이 기기가 바로 허용됩니다.</string>
     <string name="scan_qr_note">컴퓨터의 mako에서 설정 ▸ 내 기기 ▸ 폰의 QR 코드에 카메라를 맞추세요.</string>
     <string name="joining">연결하는 중…</string>
     <string name="joined">%1$s에 연결되었습니다.</string>
@@ -218,9 +213,6 @@
     <string name="answer">답변</string>
     <string name="code_copied">코드를 복사했습니다</string>
     <string name="copy_code">코드 복사</string>
-    <plurals name="computers_count">
-        <item quantity="other">컴퓨터 %1$d대</item>
-    </plurals>
     <plurals name="sessions_count">
         <item quantity="other">세션 %1$d개</item>
     </plurals>
@@ -310,12 +302,7 @@
     <string name="block_call_failed">패널의 마지막 호출이 실패했습니다</string>
     <!-- Home: the projects; a project: its sessions as tabs. -->
     <string name="projects">프로젝트</string>
-    <string name="pinned_projects">고정된 프로젝트</string>
-    <string name="pinned_sessions">고정된 세션</string>
-    <string name="show_all_n">%1$d개 모두 보기</string>
     <string name="all_spaces">모든 스페이스</string>
-    <string name="choose_space">스페이스 선택</string>
-    <string name="panels_of">%1$s의 패널</string>
     <string name="panels_note">플러그인과 에이전트가 띄운 패널</string>
     <string name="new_session_here">여기서 새 세션</string>
     <string name="new_session_in">%1$s에서 새 세션</string>
@@ -330,12 +317,6 @@
     <string name="unreachable_body">마지막으로 받은 상태를 보여 줍니다.</string>
     <string name="unreachable_any">컴퓨터에 연결할 수 없습니다</string>
     <string name="offline_body">그 컴퓨터의 mako가 꺼져 있거나 네트워크가 끊겼을 수 있습니다. 이 폰은 계속 다시 시도합니다.</string>
-    <string name="new_tab">새 탭</string>
-    <string name="tabs_of">탭 %2$d개 중 %1$d번째, %3$s. 모든 탭을 봅니다.</string>
-    <string name="previous_tab">이전 탭</string>
-    <string name="next_tab">다음 탭</string>
-    <string name="no_tabs">%1$s에 세션이 없습니다</string>
-    <string name="no_tabs_body">여기서 시작하면 탭으로 열립니다.</string>
     <string name="stop_session_menu">세션 중지…</string>
     <string name="status_asks">질문 있음</string>
     <string name="status_plan">계획 검토</string>
@@ -375,7 +356,6 @@
     <string name="connect_computer">컴퓨터에서</string>
     <string name="connect_phone">휴대폰에서</string>
     <string name="connect_scan">컴퓨터 화면의 QR 코드를 스캔하세요.</string>
-    <string name="computers_summary">컴퓨터 연결 및 기기 관리</string>
     <string name="notifications_off">에이전트 알림이 꺼져 있습니다</string>
     <string name="notification_types">알림 종류</string>
     <string name="release_notes">변경 사항</string>

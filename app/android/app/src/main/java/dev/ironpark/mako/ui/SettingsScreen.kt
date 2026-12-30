@@ -8,26 +8,55 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -35,15 +64,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ironpark.mako.BuildConfig
+import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.NotificationPreferences
 import dev.ironpark.mako.R
 import dev.ironpark.mako.ThemeMode
 import dev.ironpark.mako.ToolActivityLevel
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.mako
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** SettingsScreen is the root's last tab: what the agents used and what they do by themselves, then how this app looks and tells of them. */
 @Composable
-internal fun SettingsScreen(onBack: () -> Unit, onComputers: () -> Unit, onNotifications: () -> Unit, onUpdates: () -> Unit) {
+internal fun SettingsScreen(
+    mesh: Mesh, scroll: ScrollState = rememberScrollState(),
+    onUsage: (node: String) -> Unit, onRoutines: (node: String) -> Unit, onNotifications: () -> Unit, onUpdates: () -> Unit,
+) {
     val app = LocalContext.current.mako
     val options by app.notificationPreferences.options.collectAsState()
     val uiOptions by app.uiPreferences.options.collectAsState()
@@ -55,42 +90,18 @@ internal fun SettingsScreen(onBack: () -> Unit, onComputers: () -> Unit, onNotif
         !allowed -> R.string.notifications_blocked
         else -> R.string.notification_settings_summary
     }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.settings)) }, navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-        })
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            Section("") {
-                Column {
-                    SettingRow(stringResource(R.string.computers), stringResource(R.string.computers_summary),
-                        Icons.Outlined.Devices, onClick = onComputers)
-                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
-                    SettingRow(stringResource(R.string.notification_settings), stringResource(summary),
-                        Icons.Outlined.Notifications, onClick = onNotifications)
-                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
-                    SettingRow(stringResource(R.string.app_updates), stringResource(R.string.current_version, BuildConfig.VERSION_NAME),
-                        Icons.Outlined.SystemUpdate, onClick = onUpdates)
-                }
-            }
-            Section(stringResource(R.string.settings_appearance_chat)) {
-                Column {
-                    SettingRow(
-                        stringResource(R.string.settings_theme),
-                        stringResource(themeLabelRes(uiOptions.theme)),
-                        Icons.Outlined.DarkMode,
-                        onClick = { pickTheme = true },
-                    )
-                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
-                    SettingRow(
-                        stringResource(R.string.settings_tool_activity),
-                        stringResource(toolActivityLabelRes(uiOptions.toolActivity)),
-                        Icons.Outlined.Tune,
-                        onClick = { pickActivity = true },
-                    )
-                }
-            }
+    val nodes by mesh.nodes.collectAsState()
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = MakoSpace.UnderBar)) {
+        if (nodes.any { it.hasSessionRoute() }) {
+            ListHeading(stringResource(R.string.settings_agents))
+            ActionRow(Icons.Outlined.Analytics, stringResource(R.string.account_usage), stringResource(R.string.account_usage_note), opens = true) { onUsage("") }
+            ActionRow(Icons.Outlined.Schedule, stringResource(R.string.routines), stringResource(R.string.routines_note), opens = true) { onRoutines("") }
         }
+        ListHeading(stringResource(R.string.settings_app))
+        ActionRow(Icons.Outlined.Notifications, stringResource(R.string.notification_settings), stringResource(summary), opens = true, onClick = onNotifications)
+        ActionRow(Icons.Outlined.DarkMode, stringResource(R.string.settings_theme), stringResource(themeLabelRes(uiOptions.theme))) { pickTheme = true }
+        ActionRow(Icons.Outlined.Tune, stringResource(R.string.settings_tool_activity), stringResource(toolActivityLabelRes(uiOptions.toolActivity))) { pickActivity = true }
+        ActionRow(Icons.Outlined.SystemUpdate, stringResource(R.string.app_updates), stringResource(R.string.current_version, BuildConfig.VERSION_NAME), opens = true, onClick = onUpdates)
     }
     if (pickTheme) {
         AlertDialog(
@@ -155,23 +166,6 @@ private fun themeLabelRes(mode: ThemeMode): Int = when (mode) {
     ThemeMode.Dark -> R.string.theme_dark
 }
 
-/** SettingRow is a setting that opens a page of its own, its icon in a tonal circle. */
-@Composable
-private fun SettingRow(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(detail) },
-        leadingContent = {
-            Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(40.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer) }
-            }
-        },
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
-    )
-}
-
 @Composable
 private fun rememberNotificationAccess(): State<Boolean> {
     val context = LocalContext.current
@@ -233,7 +227,7 @@ internal fun NotificationSettingsScreen(preferences: NotificationPreferences, on
                 NotificationOption(stringResource(R.string.notify_done), stringResource(R.string.notify_done_body), options.done, options.enabled) {
                     preferences.update(options.copy(done = it))
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MakoColors.subtleDivider)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MakoColors.hairline)
                 NotificationOption(stringResource(R.string.notify_foreground), stringResource(R.string.notify_foreground_body), options.foreground, options.enabled) {
                     preferences.update(options.copy(foreground = it))
                 }

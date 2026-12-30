@@ -120,7 +120,7 @@ internal fun SessionProcessesDialog(
                         Icon(Icons.Outlined.Refresh, stringResource(R.string.retry))
                     }
                 }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 when {
                     loading && processes.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -150,7 +150,6 @@ internal fun SessionProcessesDialog(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = RoundedCornerShape(14.dp),
-                                border = MakoColors.cardBorderStroke,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(

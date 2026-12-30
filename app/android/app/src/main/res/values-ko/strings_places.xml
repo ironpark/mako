@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The four tabs, a project's page, answering and the ways to the computers. -->
+<resources>
+    <string name="tab_now">지금</string>
+    <string name="nothing_waits">기다리는 일이 없습니다</string>
+    <string name="needs_you_elsewhere">다른 곳에서 응답 필요</string>
+    <string name="newly_ended">새로 끝난 일</string>
+    <string name="catch_up">하나씩 보기</string>
+    <string name="resting">쉬는 중</string>
+    <string name="n_of_m">%2$d개 중 %1$d번째</string>
+    <string name="seen_next">확인하고 다음</string>
+    <string name="seen_done">확인하고 닫기</string>
+    <string name="mark_seen">확인함으로 표시</string>
+    <string name="open_session">세션 열기</string>
+    <string name="agent_says_done">에이전트가 남은 일이 없어 세션을 닫아도 된다고 알렸습니다.</string>
+    <string name="pr_open">열린 풀 리퀘스트</string>
+    <string name="pr_merged">병합됨</string>
+    <string name="pr_closed">닫힘</string>
+    <string name="stopped_on_error">오류로 멈췄습니다</string>
+    <string name="waits_for_reply">답장을 기다립니다</string>
+    <string name="hold_to_allow">길게 눌러 허용</string>
+    <string name="allowed">허용함</string>
+    <string name="answered">답변함</string>
+    <string name="denied">거부함</string>
+    <string name="undo">되돌리기</string>
+    <string name="answer_failed">“%1$s”에 답하지 못했습니다: %2$s</string>
+    <string name="open">열기</string>
+    <string name="risk_deletes">파일을 지우며, 되돌릴 수 없습니다</string>
+    <string name="risk_discards">변경이나 이력을 버리며, 되살리지 못할 수 있습니다</string>
+    <string name="risk_publishes">이 컴퓨터 밖으로 내보냅니다</string>
+    <string name="risk_elevates">관리자 권한으로 실행합니다</string>
+    <string name="risk_runs_download">네트워크에서 받은 코드를 바로 실행합니다</string>
+    <string name="sessions">세션</string>
+    <string name="other_projects">다른 프로젝트</string>
+    <string name="no_projects">프로젝트가 없습니다</string>
+    <string name="no_projects_body">폴더에서 세션을 시작하면 그 프로젝트가 여기에 나타납니다.</string>
+    <string name="project_gone">프로젝트가 없습니다</string>
+    <string name="project_gone_body">삭제되었거나 컴퓨터에 연결할 수 없습니다.</string>
+    <string name="open_project">프로젝트 열기</string>
+    <string name="folders_of">%1$s의 폴더</string>
+    <string name="folders_note">데스크톱에서 하나로 합친 폴더입니다. 빼면 다시 따로 묶이며, 파일은 바뀌지 않습니다.</string>
+    <string name="take_out">빼기</string>
+    <string name="taken_out">#%1$s 폴더를 뺐습니다</string>
+    <string name="give_dirs">에이전트에 폴더 함께 주기</string>
+    <string name="give_dirs_note">한 폴더에서 시작한 에이전트가 다른 폴더도 쓸 수 있습니다.</string>
+    <string name="session_gone">세션이 없습니다</string>
+    <string name="switch_session">세션 바꾸기</string>
+    <string name="text_size">글자 크기</string>
+    <string name="route_map">이 기기가 각 컴퓨터에 닿는 경로</string>
+    <string name="linked_directly">직접 연결됨</string>
+    <string name="via_node">%1$s 경유</string>
+    <string name="direct_link_down">직접 연결은 끊김</string>
+    <string name="settings_agents">에이전트</string>
+    <string name="settings_app">앱</string>
+    <string name="account_usage_note">계정마다 남은 사용량</string>
+    <string name="routines_note">정해진 때에 저절로 실행되는 작업</string>
+    <plurals name="minutes_left">
+        <item quantity="other">약 %1$d분 남음</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="other">폴더 %1$d개</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="other">파일 %1$d개 변경</item>
+    </plurals>
+    <plurals name="unnamed_stops">
+        <item quantity="other">중간 컴퓨터 %1$d대</item>
+    </plurals>
+    <plurals name="via_and_more">
+        <item quantity="other">%1$s 외 %2$d대 경유</item>
+    </plurals>
+</resources>

@@ -477,7 +477,6 @@ internal fun UiGraph(n: UiNode, events: BlockEvents, modifier: Modifier = Modifi
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
             color = surfaceColor,
-            border = MakoColors.cardBorderStroke,
         ) {
             if (layout.nodes.isEmpty()) {
                 Box(
@@ -558,7 +557,6 @@ internal fun UiGraph(n: UiNode, events: BlockEvents, modifier: Modifier = Modifi
                             Modifier.align(Alignment.TopEnd).padding(8.dp),
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                            border = MakoColors.cardBorderStroke,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
@@ -586,7 +584,7 @@ internal fun UiGraph(n: UiNode, events: BlockEvents, modifier: Modifier = Modifi
                         }
                     }
                     if (selectedNode != null) {
-                        HorizontalDivider(color = MakoColors.subtleDivider)
+                        HorizontalDivider(color = MakoColors.hairline)
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,

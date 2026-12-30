@@ -48,6 +48,8 @@ class MakoApp : Application() {
 
             override fun onStop(owner: LifecycleOwner) {
                 _foreground.value = false
+                // Nothing takes them back from outside the app, and the process may not outlive the wait.
+                mesh.answers.flush()
             }
         })
     }

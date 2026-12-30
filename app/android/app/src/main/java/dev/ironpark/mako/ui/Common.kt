@@ -190,15 +190,17 @@ fun SessionInfo.ended(): Boolean = state == "exited" || state == "stopped"
 /** Whether the session's agent is at work (on a turn or compacting). */
 fun SessionInfo.working(): Boolean = (status == "working" || status == "compacting") && state == "running"
 
+/** The colour of a session's status, one of [StatusColors]; as a dot, through [MakoColors.statusFill]. */
 fun SessionInfo.statusColor(): Color = when {
-    hasAuthError() && !ended() -> StatusColors.Approval
-    hasApproval() -> StatusColors.Approval
+    hasAuthError() && !ended() -> StatusColors.Error
+    hasApproval() -> StatusColors.Needs
     ended() -> StatusColors.Idle
-    status == "error" -> StatusColors.Approval
+    status == "error" -> StatusColors.Error
     status == "compacting" -> StatusColors.Compacting
     status == "working" -> StatusColors.Working
-    status == "waiting" -> StatusColors.Waiting
-    status == "done" -> StatusColors.Done
+    status == "waiting" -> StatusColors.Needs
+    // What ended says so until it is looked at; then it is at rest as any other.
+    status == "done" && isUnread() -> StatusColors.Unread
     else -> StatusColors.Idle
 }
 
@@ -303,7 +305,7 @@ fun AgentAvatar(agent: String, color: Color, status: Color?, modifier: Modifier 
                 Modifier.align(Alignment.BottomEnd).size(size * 0.32f)
                     .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
                     .padding(2.dp)
-                    .background(status, CircleShape)
+                    .background(MakoColors.statusFill(status), CircleShape)
             )
         }
     }
@@ -318,9 +320,9 @@ fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            Dot(color, size = 7.dp)
+            Dot(MakoColors.statusFill(color), size = 7.dp)
             Spacer(Modifier.width(6.dp))
-            Text(text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Text(text, color = MakoColors.statusInk(color), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }

@@ -105,8 +105,8 @@ internal fun GoalBanner(
 ) {
     var expanded by remember(goal.sourceRevision, goal.text) { mutableStateOf(false) }
     val toneColor = when (goal.providerStatus) {
-        "paused", "usageLimited", "budgetLimited", "budget-limited" -> StatusColors.Waiting
-        "blocked" -> StatusColors.Approval
+        "paused", "usageLimited", "budgetLimited", "budget-limited" -> StatusColors.Needs
+        "blocked" -> StatusColors.Needs
         else -> MaterialTheme.colorScheme.primary
     }
     Surface(

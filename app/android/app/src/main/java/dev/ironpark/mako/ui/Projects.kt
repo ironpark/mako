@@ -6,17 +6,16 @@ import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Folder
 import dev.ironpark.mako.workspace.Look
+import dev.ironpark.mako.workspace.Root
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.WorkspaceView
 import dev.ironpark.mako.workspace.lookOf
 
-// The phone's home is projects, and a project is a workspace of tabs, its
-// sessions. A project is a section of the desktop's sidebar where the
+// A project is a section of the desktop's sidebar where the
 // computer holds a workspace (a project put together, or the folder or
 // repository the sidebar groups by itself), and without one the folder or
 // repository its sessions are in, as the list grouped them by project
-// before. None of this is the phone's own: the tabs are the sessions on the
-// computers, and closing one is stopping it there.
+// before. None of this is the phone's own.
 
 /**
  * ProjectItem is a project as home lists it. key tells it from the others
@@ -27,7 +26,10 @@ import dev.ironpark.mako.workspace.lookOf
  * session's folder where the project has several; space is the index of
  * the space it is placed in, 0 for none, and elsewhere the spaces that
  * list a session of it apart, by the session's ID. folders are where a
- * session of it may start.
+ * session of it may start. roots are what was put together as it, each a
+ * folder or a repository, none where the project is one folder by itself;
+ * rootOf the index of the one a session is in; and giveDirs whether an agent
+ * started in one is given the others.
  */
 internal data class ProjectItem(
     val key: String,
@@ -41,6 +43,9 @@ internal data class ProjectItem(
     val space: Int = 0,
     val elsewhere: Map<String, Int> = emptyMap(),
     val folders: List<Folder> = emptyList(),
+    val roots: List<Root> = emptyList(),
+    val rootOf: Map<String, Int> = emptyMap(),
+    val giveDirs: Boolean = false,
 ) {
     val pinned: Boolean get() = pins.isNotEmpty()
 }
@@ -85,6 +90,9 @@ internal fun projectIndex(view: WorkspaceView, sessions: List<SessionInfo>, node
             space = space,
             elsewhere = sec.sessions.associate { it.id to sorted.spaceOf(it) }.filterValues { it != space },
             folders = folders,
+            roots = roots,
+            rootOf = sec.rootOf,
+            giveDirs = sec.project?.giveDirs == true,
         )
     }.sortedWith(ByLabel)
 }
@@ -107,7 +115,8 @@ internal data class ProjectSummary(
 
 internal fun ProjectItem.summary(): ProjectSummary {
     val waiting = sessions.filter { it.needsYou() }
-    val working = sessions.filter { it.working() }
+    // One that waits for you is counted once, as that.
+    val working = sessions.filter { it.working() && !it.needsYou() }
     val headline = waiting.maxByOrNull { it.waitingSince() }
         ?: working.maxByOrNull { it.lastActive() }
         ?: sessions.maxByOrNull { it.lastActive() }
@@ -132,10 +141,6 @@ internal fun homeProjects(items: List<ProjectItem>, space: Int, pinOrder: List<S
     val (pinned, rest) = shown.partition { it.pinned }
     return pinned.sortedBy { rank[it.key] ?: Int.MAX_VALUE } + rest
 }
-
-/** The count and the rows in Working must describe the same sessions. */
-internal fun workingSessions(projects: List<ProjectItem>): List<SessionInfo> =
-    projects.flatMap { project -> project.sessions.filter { it.working() } }
 
 /** The sessions waiting for you, the one waiting longest last: the tray lists what came in latest first. */
 internal fun needingYou(sessions: List<SessionInfo>): List<SessionInfo> =
@@ -163,55 +168,6 @@ internal fun projectDown(project: ProjectItem?, nodes: List<Node>): List<Node> =
 /** The project session id is in; null for one in none listed. */
 internal fun List<ProjectItem>.projectOf(id: String): ProjectItem? = firstOrNull { p -> p.sessions.any { it.id == id } }
 
-// The tabs of a project.
-
-/**
- * A project's tabs, in an order that does not move as its sessions work,
- * as a browser's tabs keep theirs: those pinned first, then the rest by
- * when they started, a new one last; those whose program has exited after
- * all of them.
- */
-internal fun tabOrder(sessions: List<SessionInfo>, pinned: Set<String> = emptySet()): List<SessionInfo> {
-    val started = compareBy<SessionInfo>({ it.startedAt.millis() }, { it.id })
-    val (exited, live) = sessions.partition { it.state == "exited" }
-    val (pins, rest) = live.partition { it.id in pinned }
-    return pins.sortedWith(started) + rest.sortedWith(started) + exited.sortedWith(started)
-}
-
-/**
- * The tab a project opens on: the one that has waited for you since
- * latest, else the one last looked at, else the latest at work, else the
- * latest of all.
- */
-internal fun openingTab(tabs: List<SessionInfo>, lastViewed: String?): SessionInfo? =
-    tabs.filter { it.needsYou() }.maxByOrNull { it.waitingSince() }
-        ?: tabs.firstOrNull { it.id == lastViewed }
-        ?: tabs.filter { it.state != "exited" }.maxByOrNull { it.lastActive() }
-        ?: tabs.maxByOrNull { it.lastActive() }
-
-/**
- * The tab to show when the one shown, gone, is no longer among tabs: the
- * next of those before it that is still there, else the one before it,
- * as a browser shows the neighbour of a tab closed; null when none is
- * left.
- */
-internal fun tabAfter(before: List<String>, gone: String, tabs: List<SessionInfo>): String? {
-    val left = tabs.map { it.id }.toSet()
-    val at = before.indexOf(gone)
-    if (at >= 0) {
-        before.drop(at + 1).firstOrNull { it in left }?.let { return it }
-        before.take(at).lastOrNull { it in left }?.let { return it }
-    }
-    return tabs.firstOrNull()?.id
-}
-
-/** The tab next to current by step, -1 before it and 1 after; null at either end. */
-internal fun neighbourTab(tabs: List<SessionInfo>, current: String, step: Int): String? {
-    val at = tabs.indexOfFirst { it.id == current }
-    if (at < 0) return null
-    return tabs.getOrNull(at + step)?.id
-}
-
 /** How many of sessions need you outside project key: what the way back home marks. */
 internal fun needYouElsewhere(sessions: List<SessionInfo>, project: ProjectItem?): Int {
     val here = project?.sessions.orEmpty().map { it.id }.toSet()
@@ -236,28 +192,6 @@ internal fun routeKey(key: String): String =
 /** The key routeKey carries; "" for what is not one. */
 internal fun keyOfRoute(route: String): String =
     runCatching { String(java.util.Base64.getUrlDecoder().decode(route), Charsets.UTF_8) }.getOrDefault("")
-
-/**
- * LastTabs keeps the tab last looked at in each project, so that a
- * project opens on it again, after the app is gone too. At most [LIMIT]
- * projects are kept, those looked at last.
- */
-internal class LastTabs(private val load: () -> String, private val save: (String) -> Unit) {
-    private fun read(): List<Pair<String, String>> = load().lines().filter { '\t' in it }
-        .map { it.substringBefore('\t') to it.substringAfter('\t') }
-
-    operator fun get(project: String): String? = read().firstOrNull { it.first == routeKey(project) }?.second
-
-    operator fun set(project: String, tab: String) {
-        val key = routeKey(project)
-        val kept = listOf(key to tab) + read().filter { it.first != key }
-        save(kept.take(LIMIT).joinToString("\n") { "${it.first}\t${it.second}" })
-    }
-
-    companion object {
-        const val LIMIT = 64
-    }
-}
 
 /**
  * The project as space index lists it, with the sessions it has there; null
@@ -315,3 +249,11 @@ internal fun filterQuickActions(actions: List<QuickActionItem>, query: String): 
     if (terms.isEmpty()) return actions
     return actions.filter { a -> terms.all { a.keywords.contains(it, ignoreCase = true) } }
 }
+
+/**
+ * Where a session is, a line: its project where named, its folder there, and
+ * its computer, unless the project's own name says that already.
+ */
+internal fun placeOf(project: ProjectItem?, s: SessionInfo, node: String, named: Boolean = true): String = dotted(
+    project?.label.takeIf { named }, project?.tags?.get(s.id), node.takeUnless { named && project?.label?.endsWith(" · $node") == true },
+)

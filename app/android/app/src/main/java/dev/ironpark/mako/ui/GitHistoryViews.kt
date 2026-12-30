@@ -238,7 +238,7 @@ internal fun CommitDetailDialog(
                         }
                     }
                 }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 if (activeFile != null) {
                     val diffRes = remoteLoad(files, repoRoot, hash, activeFile.path) {
                         files.diffCommit(repoRoot, activeFile.path, activeFile.from, hash)
@@ -261,7 +261,6 @@ internal fun CommitDetailDialog(
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     shape = RoundedCornerShape(14.dp),
-                                    border = MakoColors.cardBorderStroke,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -276,7 +275,7 @@ internal fun CommitDetailDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         if (detail.body.isNotBlank()) {
-                                            HorizontalDivider(color = MakoColors.subtleDivider)
+                                            HorizontalDivider(color = MakoColors.hairline)
                                             Text(detail.body.trim(), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
@@ -430,7 +429,7 @@ internal fun GitBranchesDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
-                                    if (current) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                    if (current) MaterialTheme.colorScheme.primary else MakoColors.hairline,
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -472,7 +471,7 @@ internal fun GitBranchesDialog(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.cardBorder),
+                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !busy) {
@@ -547,7 +546,7 @@ internal fun GitWorktreesDialog(
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
-                                    if (isCurrent) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                    if (isCurrent) MaterialTheme.colorScheme.primary else MakoColors.hairline,
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -586,7 +585,7 @@ internal fun GitWorktreesDialog(
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = FontFamily.Monospace,
-                                            color = if (wt.dirty) StatusColors.Approval else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (wt.dirty) StatusColors.Needs else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
                                             wt.path,

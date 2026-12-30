@@ -156,7 +156,7 @@ internal fun ChatNavigator(
                                 if (hit.reply.isNotEmpty()) Text(hit.reply, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
                             }
-                            HorizontalDivider(color = MakoColors.subtleDivider)
+                            HorizontalDivider(color = MakoColors.hairline)
                         }
                     }
                 }

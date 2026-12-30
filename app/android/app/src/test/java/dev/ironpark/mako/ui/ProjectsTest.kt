@@ -153,12 +153,6 @@ class ProjectsTest {
         assertEquals(listOf("/r"), launchFolders("n2", recent, workspace.view(), emptyList()))
     }
 
-    @Test fun workingShowsOnlyLiveSessionsInTheChosenSpaceEvenWhenAnotherTabNeedsAttention() {
-        val items = index(list = sessions + session("a2", project = "/w/api", status = "working", started = 50))
-        assertEquals(setOf("a1", "a2"), workingSessions(homeProjects(items, 1)).map { it.id }.toSet())
-        assertEquals(emptyList<SessionInfo>(), workingSessions(homeProjects(items, 2)))
-    }
-
     @Test fun theTrayListsWhatWaitsLatestFirst() {
         assertEquals(listOf("w1", "b1"), needingYou(sessions).map { it.id })
         val shop = index().single { it.label == "Shop" }
@@ -166,45 +160,6 @@ class ProjectsTest {
         assertEquals(2, needYouElsewhere(sessions, null))
         assertEquals("s:pShop", index().projectOf("w2")?.key)
         assertNull(index().projectOf("nope"))
-    }
-
-    @Test fun tabsKeepTheirOrderAsTheyWork() {
-        val tabs = listOf(
-            session("c", started = 30, at = 999, status = "working"),
-            session("x", started = 5, state = "exited"),
-            session("a", started = 10),
-            session("p", started = 40),
-            session("b", started = 10, at = 500),
-        )
-        // Pinned first; then by start, a tie by ID; those exited last.
-        assertEquals(listOf("p", "a", "b", "c", "x"), tabOrder(tabs, setOf("p")).map { it.id })
-        // Working, or printing, moves none of them.
-        val busier = tabs.map { if (it.id == "a") it.toBuilder().setStatusAt(ts(5000)).build() else it }
-        assertEquals(tabOrder(tabs, setOf("p")).map { it.id }, tabOrder(busier, setOf("p")).map { it.id })
-    }
-
-    @Test fun aProjectOpensOnWhatNeedsYouElseWhereYouWere() {
-        val waits = listOf(session("a", started = 1, at = 50), session("b", started = 2, approvalSince = 60), session("c", started = 3, at = 70))
-        assertEquals("b", openingTab(waits, "a")?.id)
-        val calm = listOf(session("a", started = 1, at = 50), session("b", started = 2, at = 60), session("x", started = 3, at = 99, state = "exited"))
-        assertEquals("a", openingTab(calm, "a")?.id)
-        // A tab looked at that is gone: the latest that has not exited.
-        assertEquals("b", openingTab(calm, "gone")?.id)
-        assertEquals("x", openingTab(listOf(calm[2]), null)?.id)
-        assertNull(openingTab(emptyList(), "a"))
-    }
-
-    @Test fun aTabGoneLeavesItsNeighbourShown() {
-        val now = listOf(session("a"), session("c"), session("d"))
-        assertEquals("c", tabAfter(listOf("a", "b", "c", "d"), "b", now))
-        assertEquals("d", tabAfter(listOf("a", "c", "d", "e"), "e", now))
-        assertEquals("a", tabAfter(listOf("x"), "y", now))
-        assertNull(tabAfter(listOf("a"), "a", emptyList()))
-        assertEquals("c", neighbourTab(now, "a", 1))
-        assertEquals("a", neighbourTab(now, "c", -1))
-        assertNull(neighbourTab(now, "a", -1))
-        assertNull(neighbourTab(now, "d", 1))
-        assertNull(neighbourTab(now, "gone", 1))
     }
 
     @Test fun aProjectsPanelsAreTheSpacesPluginsAndItsOwnAgents() {
@@ -240,23 +195,6 @@ class ProjectsTest {
             assertFalse(routeKey(key).any { it == '/' || it == '?' || it == '&' || it == '\u0000' })
         }
         assertEquals("", keyOfRoute("%%%"))
-    }
-
-    @Test fun lastTabsOutliveTheAppAndForgetTheOldest() {
-        var stored = ""
-        val last = LastTabs({ stored }, { stored = it })
-        last["s:a"] = "1"
-        last["s:b\u0000/x"] = "2"
-        last["s:a"] = "3"
-        // Read again as after a restart.
-        val again = LastTabs({ stored }, { stored = it })
-        assertEquals("3", again["s:a"])
-        assertEquals("2", again["s:b\u0000/x"])
-        assertNull(again["s:c"])
-        repeat(LastTabs.LIMIT + 5) { again["p$it"] = "t$it" }
-        assertNull(again["s:a"])
-        assertEquals("t${LastTabs.LIMIT + 4}", again["p${LastTabs.LIMIT + 4}"])
-        assertEquals(LastTabs.LIMIT, stored.lines().size)
     }
 
     @Test fun aRelayKeepsSessionsAvailableWhileTheDirectLinkRetries() {

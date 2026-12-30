@@ -79,7 +79,7 @@ internal fun SessionViewSwitch(
                 .pressScale(interactionSource = interaction, pressedScale = 0.96f)
                 .clip(CircleShape)
                 .background(colors.surfaceContainerHigh)
-                .border(MakoColors.hairlineWidth, MakoColors.cardBorder, CircleShape)
+                .border(MakoColors.hairlineWidth, MakoColors.hairline, CircleShape)
                 .padding(3.dp),
         ) {
             Box(

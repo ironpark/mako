@@ -79,14 +79,12 @@
 
     <!-- Account usage (rev 50) -->
     <string name="account_usage">계정 사용량</string>
-    <string name="account_usage_summary">에이전트별 할당량 및 한도</string>
     <string name="account_usage_unsupported">계정 사용량을 보려면 연결된 컴퓨터의 Mako 데몬을 업데이트하세요.</string>
     <string name="account_usage_empty">계정 사용량 정보가 없습니다</string>
     <string name="account_usage_empty_body">컴퓨터에서 Claude, Codex 또는 Antigravity에 로그인하면 할당량이 여기에 표시됩니다.</string>
 
     <!-- Routines (rev 53) -->
     <string name="routines">루틴</string>
-    <string name="routines_summary">예약 및 Forge 트리거 자동 실행</string>
     <string name="routines_unsupported">루틴을 관리하려면 연결된 컴퓨터의 Mako 데몬을 업데이트하세요.</string>
     <string name="routines_empty">설정된 루틴이 없습니다</string>
     <string name="routines_empty_body">컴퓨터에서 예약 또는 Forge 트리거 루틴을 만들면 여기에서 실행하고 확인할 수 있습니다.</string>
@@ -112,7 +110,6 @@
     <string name="branch_created">새 세션으로 분기되었습니다</string>
 
     <!-- Appearance & 5-level Tool Activity -->
-    <string name="settings_appearance_chat">화면 및 채팅</string>
     <string name="settings_theme">테마</string>
     <string name="theme_system">시스템 설정 따름</string>
     <string name="theme_light">라이트</string>

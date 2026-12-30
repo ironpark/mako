@@ -1,32 +1,20 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.Switch
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.semantics.isSensitiveData
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -34,16 +22,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,22 +54,36 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.isSensitiveData
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
+import dev.ironpark.mako.risk
 import dev.ironpark.mako.v2.Approval
 import dev.ironpark.mako.v2.ApprovalOption
 import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.ScreenDialog
 import dev.ironpark.mako.v2.SessionInfo
+import kotlin.math.max
+import kotlin.math.min
 import org.json.JSONObject
 
 /**
@@ -145,8 +153,8 @@ private fun ApprovalBody(a: Approval) {
                 Column(Modifier.horizontalScroll(rememberScrollState())) {
                     lines.take(MAX_DIFF_LINES).forEach { l ->
                         val bg = when (l.mark) {
-                            '+' -> Color(0x3334C759)
-                            '-' -> Color(0x33FF3B30)
+                            '+' -> MakoColors.statusFill(StatusColors.Good).copy(alpha = 0.18f)
+                            '-' -> MakoColors.statusFill(StatusColors.Error).copy(alpha = 0.18f)
                             else -> Color.Transparent
                         }
                         Text("${l.mark} ${l.text}", style = mono, softWrap = false, modifier = Modifier.background(bg))
@@ -187,7 +195,8 @@ internal fun planOptionLabel(mode: String): String = when (mode) {
  * once or as one of the ways the agent offers to allow such calls from then
  * on, denied, or left to the agent's own question in its terminal, from the
  * corner. Unfolded, it shows what the call would do, an edit as a diff, and
- * takes what to tell the agent with a denial.
+ * takes what to tell the agent with a denial. What cannot be taken back once
+ * it runs says so, and is held down for.
  */
 @Composable
 internal fun ApprovalCard(
@@ -195,6 +204,7 @@ internal fun ApprovalCard(
     onAnswer: (decision: String, option: String, message: String) -> Unit,
 ) {
     val a = s.approval
+    val risk = remember(a) { a.risk() }
     val colors = MaterialTheme.colorScheme
     var why by rememberSaveable(a.id) { mutableStateOf("") }
     val chevronRotation by animateFloatAsState(
@@ -207,7 +217,6 @@ internal fun ApprovalCard(
         if (a.detail.isNotEmpty() || more) Surface(
             color = colors.surfaceContainerHighest,
             shape = RoundedCornerShape(10.dp),
-            border = MakoColors.cardBorderStroke,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         ) {
             Column(
@@ -229,7 +238,7 @@ internal fun ApprovalCard(
                     )
                 }
                 if (expanded && a.input.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MakoColors.subtleDivider)
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MakoColors.hairline)
                     ApprovalBody(a)
                 }
             }
@@ -239,16 +248,12 @@ internal fun ApprovalCard(
             placeholder = { Text(stringResource(R.string.deny_reason_hint)) },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onAnswer("deny", "", why.trim()) }, modifier = Modifier.weight(1f).pressScale()) {
-                Text(stringResource(R.string.deny))
-            }
-            Button(onClick = { onAnswer("allow", "", "") }, modifier = Modifier.weight(1f).pressScale()) {
-                Text(stringResource(R.string.allow))
-            }
-        }
+        if (risk != null) RiskLine(risk, Modifier.padding(top = 10.dp))
+        AnswerButtons(risk, Modifier.padding(top = 8.dp), onDeny = { onAnswer("deny", "", why.trim()) }, onAllow = { onAnswer("allow", "", "") })
+        // Allowing such calls from then on allows this one too, and is no easier than it.
         a.optionsList.forEach { o ->
-            OutlinedButton(onClick = { onAnswer("allow", o.id, "") }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).pressScale()) {
+            if (risk != null) HoldButton(optionLabel(o), { onAnswer("allow", o.id, "") }, Modifier.fillMaxWidth())
+            else FilledTonalButton(onClick = { onAnswer("allow", o.id, "") }, modifier = Modifier.fillMaxWidth().pressScale()) {
                 Text(optionLabel(o), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -281,7 +286,6 @@ internal fun PlanReview(a: Approval, onApprove: (option: String) -> Unit, onKeep
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             shape = RoundedCornerShape(12.dp),
-            border = MakoColors.cardBorderStroke,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
         ) {
             MarkdownMessage(plan, Modifier.verticalScroll(rememberScrollState()).padding(12.dp))
@@ -335,16 +339,13 @@ internal fun WaitCard(icon: ImageVector, title: String, onTerminal: (() -> Unit)
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerHigh),
-        shape = RoundedCornerShape(20.dp),
-        border = MakoColors.cardBorderStroke,
+        shape = MakoShapes.Card,
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = StatusColors.Approval, modifier = Modifier.size(20.dp))
+                Icon(icon, null, tint = MakoColors.statusFill(StatusColors.Needs), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                PulsingStatusDot(StatusColors.Approval, active = true, size = 7.dp)
-                Spacer(Modifier.width(4.dp))
                 if (onTerminal != null) IconButton(onClick = onTerminal) {
                     Icon(Icons.Outlined.Terminal, stringResource(R.string.in_terminal), tint = colors.onSurfaceVariant)
                 } else Spacer(Modifier.width(12.dp).heightIn(min = 48.dp))
@@ -371,7 +372,6 @@ internal fun AuthErrorCard(err: AuthError, onTerminal: () -> Unit, onCopyCommand
             Surface(
                 color = colors.surfaceContainerHighest,
                 shape = RoundedCornerShape(10.dp),
-                border = MakoColors.cardBorderStroke,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             ) {
                 Text(

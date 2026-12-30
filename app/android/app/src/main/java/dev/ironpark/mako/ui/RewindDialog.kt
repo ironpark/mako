@@ -265,7 +265,7 @@ internal fun RewindSessionDialog(
                                     color = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = BorderStroke(
                                         MakoColors.hairlineWidth,
-                                        if (chosen) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                        if (chosen) MaterialTheme.colorScheme.primary else MakoColors.hairline,
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()

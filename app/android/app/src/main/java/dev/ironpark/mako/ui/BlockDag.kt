@@ -198,7 +198,6 @@ internal fun UiDag(n: UiNode, form: BlockForm, events: BlockEvents, modifier: Mo
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         color = surfaceBg,
-        border = MakoColors.cardBorderStroke,
     ) {
         if (rows.isEmpty()) {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -218,7 +217,7 @@ internal fun UiDag(n: UiNode, form: BlockForm, events: BlockEvents, modifier: Mo
                     val clickable = !n.disabled && (n.change || n.tap)
 
                     key(row.id.ifEmpty { idx }) {
-                        if (idx > 0) HorizontalDivider(color = MakoColors.subtleDivider)
+                        if (idx > 0) HorizontalDivider(color = MakoColors.hairline)
                         Column(
                             Modifier
                                 .fillMaxWidth()

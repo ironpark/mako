@@ -2,6 +2,8 @@ package dev.ironpark.mako
 
 import android.app.NotificationManager
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.core.app.NotificationCompat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,7 +73,7 @@ class DisconnectTest {
 
     // What the computers have is not to be had: a screen of it says why, and leads back.
     @Test fun aScreenOfTheComputersSaysTheDeviceIsDisconnected() {
-        compose.onNodeWithContentDescription(context.getString(R.string.computers)).performClick()
+        compose.onNode(hasText(context.getString(R.string.computers)) and isSelectable()).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(context.getString(R.string.connect_new)).fetchSemanticsNodes().isNotEmpty() }
         disconnect()
         await(Mesh.State.Stopped)

@@ -79,14 +79,12 @@
 
     <!-- Account usage (rev 50) -->
     <string name="account_usage">Account usage</string>
-    <string name="account_usage_summary">Quotas and limits across agents</string>
     <string name="account_usage_unsupported">Update a linked computer’s Mako daemon to view account usage.</string>
     <string name="account_usage_empty">No account usage available</string>
     <string name="account_usage_empty_body">Sign in to Claude, Codex, or Antigravity on this computer to inspect quotas here.</string>
 
     <!-- Routines (rev 53) -->
     <string name="routines">Routines</string>
-    <string name="routines_summary">Scheduled and Forge-triggered runs</string>
     <string name="routines_unsupported">Update a linked computer’s Mako daemon to manage routines.</string>
     <string name="routines_empty">No routines configured</string>
     <string name="routines_empty_body">Create scheduled or Forge-triggered routines on your computer to run and monitor them here.</string>
@@ -112,7 +110,6 @@
     <string name="branch_created">Branched into new session</string>
 
     <!-- Appearance & 5-level Tool Activity -->
-    <string name="settings_appearance_chat">Appearance &amp; chat</string>
     <string name="settings_theme">Theme</string>
     <string name="theme_system">System default</string>
     <string name="theme_light">Light</string>

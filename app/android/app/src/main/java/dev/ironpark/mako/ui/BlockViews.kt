@@ -159,8 +159,8 @@ internal fun toneColor(tone: String): Color = when (tone) {
     "muted" -> MaterialTheme.colorScheme.onSurfaceVariant
     "faint" -> MaterialTheme.colorScheme.outline
     "accent" -> MaterialTheme.colorScheme.primary
-    "success" -> StatusColors.Done
-    "warning" -> StatusColors.Waiting
+    "success" -> StatusColors.Good
+    "warning" -> StatusColors.Needs
     "danger" -> MaterialTheme.colorScheme.error
     else -> MaterialTheme.colorScheme.onSurface
 }
@@ -505,7 +505,6 @@ private fun UiContainer(n: UiNode, form: BlockForm, events: BlockEvents, modifie
                         modifier = m.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = MakoColors.cardBorderStroke,
                     ) {
                         rowContent(Modifier.padding(3.dp))
                     }
@@ -562,7 +561,7 @@ private fun UiContainer(n: UiNode, form: BlockForm, events: BlockEvents, modifie
             n.kind == "card" && n.variant == "primary" -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
             n.kind == "card" && n.variant == "danger" -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
             n.kind == "card" && n.variant == "dashed" -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            else -> MakoColors.cardBorderStroke
+            else -> null
         }
         val bg = when {
             canDrop -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -670,7 +669,7 @@ private fun UiSplit(n: UiNode, form: BlockForm, events: BlockEvents, modifier: M
                         }
                     }
                 }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 Box(Modifier.fillMaxWidth().weight(1f - ratio)) {
                     key(second.id) {
                         CompositionLocalProvider(LocalBoundedHeight provides true) {
@@ -682,7 +681,7 @@ private fun UiSplit(n: UiNode, form: BlockForm, events: BlockEvents, modifier: M
         } else {
             Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 key(first.id) { UiNodeView(first, form, events, false, Modifier.fillMaxWidth()) }
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 key(second.id) { UiNodeView(second, form, events, false, Modifier.fillMaxWidth()) }
             }
         }
@@ -701,7 +700,7 @@ private fun UiSplit(n: UiNode, form: BlockForm, events: BlockEvents, modifier: M
                 }
             }
             if (bounded) {
-                VerticalDivider(Modifier.fillMaxHeight(), color = MakoColors.subtleDivider)
+                VerticalDivider(Modifier.fillMaxHeight(), color = MakoColors.hairline)
             }
             Box(if (bounded) Modifier.weight(1f - ratio).fillMaxHeight() else Modifier.weight(1f - ratio)) {
                 key(second.id) {
@@ -722,7 +721,7 @@ private fun UiCollapsible(n: UiNode, form: BlockForm, events: BlockEvents, modif
     val picked = drag?.active != null && n.drag.isNotEmpty() && drag.active?.value == n.drag
     val expanded = form.isExpanded(n)
     val stateLabel = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
-    val border = if (canDrop || picked) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else MakoColors.cardBorderStroke
+    val border = if (canDrop || picked) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
     val bg = when {
         canDrop -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         picked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
@@ -774,7 +773,7 @@ private fun UiCollapsible(n: UiNode, form: BlockForm, events: BlockEvents, modif
                 if (n.badgesCount > 0) UiBadgesRow(n.badgesList)
             }
             if (expanded && n.childrenCount > 0) {
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy((if (n.gap > 0) n.gap else 6.0).dp),
@@ -901,7 +900,7 @@ private fun UiTreeItem(n: UiNode, form: BlockForm, events: BlockEvents, depth: I
                     Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
                         repeat(indentDepth) {
                             Box(Modifier.width(16.dp).height(20.dp), contentAlignment = Alignment.Center) {
-                                Box(Modifier.width(1.dp).fillMaxHeight().background(MakoColors.subtleDivider))
+                                Box(Modifier.width(1.dp).fillMaxHeight().background(MakoColors.hairline))
                             }
                         }
                     }
@@ -994,7 +993,6 @@ private fun UiBrowser(n: UiNode, modifier: Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1112,7 +1110,6 @@ private fun UiButton(n: UiNode, modifier: Modifier, tap: (() -> Unit)?) {
             modifier = sizeMod,
             enabled = enabled,
             contentPadding = contentPadding,
-            border = MakoColors.cardBorderStroke,
             content = content,
         )
     }
@@ -1232,7 +1229,7 @@ private fun UiTabs(n: UiNode, form: BlockForm, events: BlockEvents, modifier: Mo
                 },
                 shape = shape,
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else MakoColors.cardBorderStroke,
+                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
             ) {
                 Row(
                     Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1273,7 +1270,6 @@ private fun UiTable(n: UiNode, form: BlockForm, events: BlockEvents, modifier: M
         modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (n.labelsCount > 0) {

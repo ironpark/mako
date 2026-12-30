@@ -297,7 +297,7 @@ internal fun ToolActivityChip(
                 )
             }
             if (overridden) {
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.tool_activity_reset_default)) },
                     onClick = {
@@ -320,7 +320,6 @@ internal fun ThinkingCard(text: String, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
@@ -359,7 +358,7 @@ internal fun ThinkingCard(text: String, modifier: Modifier = Modifier) {
                 )
             }
             if (expanded) {
-                HorizontalDivider(color = MakoColors.subtleDivider)
+                HorizontalDivider(color = MakoColors.hairline)
                 Text(
                     text.trim(),
                     style = MaterialTheme.typography.bodySmall,
@@ -382,11 +381,10 @@ internal fun HandoffDivider(text: String, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HorizontalDivider(Modifier.weight(1f), color = MakoColors.subtleDivider)
+        HorizontalDivider(Modifier.weight(1f), color = MakoColors.hairline)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = CircleShape,
-            border = MakoColors.cardBorderStroke,
         ) {
             Row(
                 Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -403,7 +401,7 @@ internal fun HandoffDivider(text: String, modifier: Modifier = Modifier) {
                 )
             }
         }
-        HorizontalDivider(Modifier.weight(1f), color = MakoColors.subtleDivider)
+        HorizontalDivider(Modifier.weight(1f), color = MakoColors.hairline)
     }
 }
 
@@ -417,7 +415,6 @@ internal fun QuietToolFooter(t: ChatTurn, onExpand: () -> Unit, modifier: Modifi
         onClick = onExpand,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = CircleShape,
-        border = MakoColors.cardBorderStroke,
         modifier = modifier,
     ) {
         Row(
@@ -425,7 +422,7 @@ internal fun QuietToolFooter(t: ChatTurn, onExpand: () -> Unit, modifier: Modifi
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Filled.Check, null, Modifier.size(13.dp), tint = MakoColors.statusInk(StatusColors.Done))
+            Icon(Icons.Filled.Check, null, Modifier.size(13.dp), tint = MakoColors.statusInk(StatusColors.Good))
             Text(
                 dotted(
                     pluralStringResource(R.plurals.tool_steps, t.messages.size, t.messages.size),
@@ -453,7 +450,6 @@ internal fun CompactToolSummaryRow(
         onClick = onToggleExpand,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -469,7 +465,7 @@ internal fun CompactToolSummaryRow(
                 for (g in groups) {
                     val tone = when {
                         g.pending -> StatusColors.Working
-                        g.failed > 0 -> StatusColors.Approval
+                        g.failed > 0 -> StatusColors.Error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Surface(

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The four tabs, a project's page, answering and the ways to the computers. -->
+<resources>
+    <string name="tab_now">Now</string>
+    <string name="nothing_waits">Nothing waits for you</string>
+    <string name="needs_you_elsewhere">Needs you elsewhere</string>
+    <string name="newly_ended">New since you looked</string>
+    <string name="catch_up">Catch up</string>
+    <string name="resting">Resting</string>
+    <string name="n_of_m">%1$d of %2$d</string>
+    <string name="seen_next">Seen, next</string>
+    <string name="seen_done">Seen, done</string>
+    <string name="mark_seen">Mark as seen</string>
+    <string name="open_session">Open session</string>
+    <string name="agent_says_done">The agent says nothing is left and the session can be closed.</string>
+    <string name="pr_open">Open pull request</string>
+    <string name="pr_merged">Merged</string>
+    <string name="pr_closed">Closed</string>
+    <string name="stopped_on_error">Stopped on an error</string>
+    <string name="waits_for_reply">Waits for your reply</string>
+    <string name="hold_to_allow">Hold to allow</string>
+    <string name="allowed">Allowed</string>
+    <string name="answered">Answered</string>
+    <string name="denied">Denied</string>
+    <string name="undo">Undo</string>
+    <string name="answer_failed">“%1$s” was not answered: %2$s</string>
+    <string name="open">Open</string>
+    <string name="risk_deletes">Deletes files, which cannot be undone</string>
+    <string name="risk_discards">Discards changes or history that may not come back</string>
+    <string name="risk_publishes">Publishes outside this computer</string>
+    <string name="risk_elevates">Runs with administrator rights</string>
+    <string name="risk_runs_download">Runs code straight from the network</string>
+    <string name="sessions">Sessions</string>
+    <string name="other_projects">Other projects</string>
+    <string name="no_projects">No projects here</string>
+    <string name="no_projects_body">Start a session in a folder and its project appears here.</string>
+    <string name="project_gone">This project is gone</string>
+    <string name="project_gone_body">It was removed, or its computer cannot be reached.</string>
+    <string name="open_project">Open project</string>
+    <string name="folders_of">Folders of %1$s</string>
+    <string name="folders_note">Put together on the desktop. One taken out is grouped by itself again; no file changes.</string>
+    <string name="take_out">Take out</string>
+    <string name="taken_out">Took out #%1$s</string>
+    <string name="give_dirs">Share folders with agents</string>
+    <string name="give_dirs_note">An agent started in one folder can use the others.</string>
+    <string name="session_gone">This session is gone</string>
+    <string name="switch_session">Switch session</string>
+    <string name="text_size">Text size</string>
+    <string name="route_map">How this device reaches each computer</string>
+    <string name="linked_directly">Linked directly</string>
+    <string name="via_node">Through %1$s</string>
+    <string name="direct_link_down">direct link down</string>
+    <string name="settings_agents">Agents</string>
+    <string name="settings_app">App</string>
+    <string name="account_usage_note">What each account has left</string>
+    <string name="routines_note">What runs by itself, and when</string>
+    <plurals name="minutes_left">
+        <item quantity="one">about %1$d min left</item>
+        <item quantity="other">about %1$d min left</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="one">%1$d file changed</item>
+        <item quantity="other">%1$d files changed</item>
+    </plurals>
+    <plurals name="unnamed_stops">
+        <item quantity="one">%1$d computer in between</item>
+        <item quantity="other">%1$d computers in between</item>
+    </plurals>
+    <plurals name="via_and_more">
+        <item quantity="one">Through %1$s and %2$d more</item>
+        <item quantity="other">Through %1$s and %2$d more</item>
+    </plurals>
+</resources>

@@ -51,8 +51,11 @@ import dev.ironpark.mako.v2.WorkspaceState
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.ShownWorkspace
 import dev.ironpark.mako.workspace.chooseWorkspace
+import dev.ironpark.mako.workspace.giveDirsDelta
 import dev.ironpark.mako.workspace.pinScopeDelta
 import dev.ironpark.mako.workspace.pinSessionDelta
+import dev.ironpark.mako.workspace.putBackDelta
+import dev.ironpark.mako.workspace.takeOutDelta
 import dev.ironpark.mako.workspace.workspaceComputers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -170,6 +173,11 @@ class Mesh(
     }
 
     val daemon = Daemon { Mobile.socket().ifEmpty { null } }
+
+    /** What was allowed or denied on this phone, held a moment to be taken back. */
+    val answers = AnswerQueue(scope) { a ->
+        answer(a.node, a.session, a.approval, if (a.allow) "allow" else "deny", a.picked, option = a.option, message = a.message)
+    }
 
     /** Other nodes' loopback ports, forwarded to this phone's. */
     val tunnels = dev.ironpark.mako.net.Tunnels(daemon)
@@ -465,6 +473,15 @@ class Mesh(
 
     /** Pins a project, or a folder of one, to the top of the list, or unpins it. */
     suspend fun pinScope(scope: Scope, pin: Boolean) = edit { pinScopeDelta(it, scope, pin) }
+
+    /** Has an agent started in one of a project's folders given the others, or not. */
+    suspend fun giveDirs(project: String, on: Boolean) = edit { giveDirsDelta(it, project, on) }
+
+    /** Takes a folder, or a repository, out of the project it was put together into. */
+    suspend fun takeOut(project: String, root: String) = edit { takeOutDelta(it, project, root) }
+
+    /** Puts back what was taken out of a project. */
+    suspend fun putBack(project: String, root: String) = edit { putBackDelta(it, project, root) }
 
     private fun refreshPeers() {
         _peers.value = runCatching { Mobile.peers().lines().filter { it.isNotBlank() } }.getOrDefault(emptyList())

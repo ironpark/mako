@@ -1,23 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sessions_via">Sessions available via %1$s</string>
     <!-- Home. -->
-    <string name="tools">Tools</string>
-    <string name="tools_of">%1$s\'s tools</string>
-    <string name="home_linked">%1$s connected</string>
-    <string name="home_link_down">%1$s disconnected</string>
-    <string name="continue_session">Continue</string>
-    <string name="nothing_needs_you">No session is waiting for you</string>
-    <string name="nothing_needs_you_body">Sessions gather here when an agent asks for an approval or an answer.</string>
-    <string name="nothing_working">No session is working</string>
-    <plurals name="n_sessions_working">
-        <item quantity="one">%d session working</item>
-        <item quantity="other">%d sessions working</item>
-    </plurals>
-    <plurals name="projects_count">
-        <item quantity="one">%d project</item>
-        <item quantity="other">%d projects</item>
-    </plurals>
     <plurals name="n_unread">
         <item quantity="one">%d new reply</item>
         <item quantity="other">%d new replies</item>
@@ -49,18 +32,11 @@
     <string name="menu_conversation">Conversation</string>
     <string name="menu_project">Project</string>
     <string name="menu_session">Session</string>
-    <string name="back_to_chat">Back to chat</string>
     <string name="terminal_text_size">text %1$dsp</string>
     <string name="text_size_glyph">A</string>
     <string name="text_smaller">Smaller text</string>
     <string name="text_larger">Larger text</string>
     <string name="terminal_pan_hint">Drag sideways for the rest of the columns</string>
-    <string name="recent_sessions">Recent</string>
-    <string name="session_shown">Showing now</string>
-    <plurals name="n_asleep_sessions">
-        <item quantity="one">%d session asleep</item>
-        <item quantity="other">%d sessions asleep</item>
-    </plurals>
 
     <!-- The computers. -->
     <string name="my_computers">My computers</string>
@@ -82,5 +58,4 @@
     <string name="launch_start_in">Start %2$s in %1$s</string>
     <string name="change">Change</string>
     <string name="fold">Fold</string>
-    <string name="computers_and_more">%1$s and %2$d more</string>
 </resources>

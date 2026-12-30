@@ -470,12 +470,11 @@ private fun RoutineCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Dot(if (routine.enabled) StatusColors.Done else StatusColors.Idle, size = 8.dp)
+                Dot(if (routine.enabled) StatusColors.Good else StatusColors.Idle, size = 8.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         routine.name.ifEmpty { routine.id },
@@ -507,7 +506,7 @@ private fun RoutineCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            HorizontalDivider(color = MakoColors.subtleDivider)
+            HorizontalDivider(color = MakoColors.hairline)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -540,14 +539,13 @@ private fun RoutineRunRow(
     onClick: (() -> Unit)?,
 ) {
     val statusColor = when (run.status) {
-        "started" -> StatusColors.Done
-        "error" -> StatusColors.Approval
-        else -> StatusColors.Waiting
+        "started" -> StatusColors.Good
+        "error" -> StatusColors.Error
+        else -> StatusColors.Needs
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),

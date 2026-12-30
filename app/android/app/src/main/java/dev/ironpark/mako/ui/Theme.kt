@@ -1,6 +1,5 @@
 package dev.ironpark.mako.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -19,126 +18,98 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// The app's colours are the desktop's: neutral greys, a near-black or
-// near-white for what acts, and no tint of the wallpaper's, so that the
-// colours of the projects' looks and of the sessions' statuses are the
-// only colours on screen, and read as what they mean. In the light, what
-// is read sits on white cards over a grey ground; in the dark the cards
-// are a step lighter than the ground, with a hairline.
+// The colours, type and shapes of docs/mobile-v2/prototype/css/tokens.css,
+// under Material's names. Ink says "act" and colour says "status": the
+// interface has no colour of its own, so a colour on screen is a status or
+// a project's look. Depth is one step of tone, never an outline or a glow:
+// the ground, then surfaceContainerLow, High and Highest, each a step
+// further from it. What floats (menus, the bar) is surfaceContainer, a
+// sheet surfaceContainerLowest.
 
 private val Light: ColorScheme = lightColorScheme(
-    primary = Color(0xFF18181B), onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE4E4E7), onPrimaryContainer = Color(0xFF18181B),
-    secondary = Color(0xFF52525B), onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE7E7EA), onSecondaryContainer = Color(0xFF1B1B1D),
-    tertiary = Color(0xFF52525B), onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFE7E7EA), onTertiaryContainer = Color(0xFF1B1B1D),
-    background = Color(0xFFF4F4F5), onBackground = Color(0xFF18181B),
-    surface = Color(0xFFF4F4F5), onSurface = Color(0xFF18181B),
-    surfaceVariant = Color(0xFFE9E9EC), onSurfaceVariant = Color(0xFF5F5F67),
-    surfaceTint = Color(0xFF18181B),
-    surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE2E2E5),
-    // Cards, sheets and menus are white; what is set into a card is a step greyer.
-    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFEFEFF1),
-    surfaceContainerHighest = Color(0xFFE7E7EA),
-    inverseSurface = Color(0xFF27272A), inverseOnSurface = Color(0xFFF4F4F5), inversePrimary = Color(0xFFE4E4E7),
-    outline = Color(0xFFB4B4BB), outlineVariant = Color(0xFFE2E2E6),
-    error = Color(0xFFC62828), onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFBE3E1), onErrorContainer = Color(0xFF7A1C1C),
+    primary = Color(0xFF101012), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE5E5E8), onPrimaryContainer = Color(0xFF101012),
+    secondary = Color(0xFF55555D), onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE5E5E8), onSecondaryContainer = Color(0xFF101012),
+    tertiary = Color(0xFF55555D), onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFE5E5E8), onTertiaryContainer = Color(0xFF101012),
+    background = Color(0xFFFFFFFF), onBackground = Color(0xFF101012),
+    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF101012),
+    surfaceVariant = Color(0xFFE5E5E8), onSurfaceVariant = Color(0xFF55555D),
+    surfaceTint = Color(0xFF101012),
+    surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE5E5E8),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF5F5F6),
+    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFF1F1F3),
+    surfaceContainerHighest = Color(0xFFE5E5E8),
+    inverseSurface = Color(0xFF232326), inverseOnSurface = Color(0xFFF5F5F6), inversePrimary = Color(0xFFF5F5F6),
+    outline = Color(0xFFB4B4BB), outlineVariant = Color(0xFFE6E6E9),
+    error = Color(0xFFCD2B31), onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFAE9EA), onErrorContainer = Color(0xFF7A1C1C),
     scrim = Color(0xFF000000),
 )
 
 private val Dark: ColorScheme = darkColorScheme(
-    primary = Color(0xFFEDEDEF), onPrimary = Color(0xFF151517),
-    primaryContainer = Color(0xFF2E2E33), onPrimaryContainer = Color(0xFFEDEDEF),
-    secondary = Color(0xFFB4B4BC), onSecondary = Color(0xFF151517),
-    secondaryContainer = Color(0xFF2B2B30), onSecondaryContainer = Color(0xFFE8E8EB),
-    tertiary = Color(0xFFB4B4BC), onTertiary = Color(0xFF151517),
-    tertiaryContainer = Color(0xFF2B2B30), onTertiaryContainer = Color(0xFFE8E8EB),
-    background = Color(0xFF131315), onBackground = Color(0xFFE6E6E9),
-    surface = Color(0xFF131315), onSurface = Color(0xFFE6E6E9),
-    surfaceVariant = Color(0xFF2A2A2F), onSurfaceVariant = Color(0xFF9E9EA7),
-    surfaceTint = Color(0xFFEDEDEF),
-    surfaceBright = Color(0xFF38383D), surfaceDim = Color(0xFF131315),
-    surfaceContainerLowest = Color(0xFF0E0E10), surfaceContainerLow = Color(0xFF1A1A1D),
-    surfaceContainer = Color(0xFF1E1E21), surfaceContainerHigh = Color(0xFF252529),
-    surfaceContainerHighest = Color(0xFF2E2E33),
-    inverseSurface = Color(0xFFE6E6E9), inverseOnSurface = Color(0xFF1B1B1D), inversePrimary = Color(0xFF27272A),
-    outline = Color(0xFF55555D), outlineVariant = Color(0xFF2F2F35),
-    error = Color(0xFFF2726F), onError = Color(0xFF2B0B0B),
-    errorContainer = Color(0xFF4A1E1E), onErrorContainer = Color(0xFFFFD9D6),
+    primary = Color(0xFFF5F5F6), onPrimary = Color(0xFF0B0B0C),
+    primaryContainer = Color(0xFF29292D), onPrimaryContainer = Color(0xFFF5F5F6),
+    secondary = Color(0xFFADADB5), onSecondary = Color(0xFF0B0B0C),
+    secondaryContainer = Color(0xFF303035), onSecondaryContainer = Color(0xFFF5F5F6),
+    tertiary = Color(0xFFADADB5), onTertiary = Color(0xFF0B0B0C),
+    tertiaryContainer = Color(0xFF303035), onTertiaryContainer = Color(0xFFF5F5F6),
+    background = Color(0xFF0B0B0C), onBackground = Color(0xFFF5F5F6),
+    surface = Color(0xFF0B0B0C), onSurface = Color(0xFFF5F5F6),
+    surfaceVariant = Color(0xFF29292D), onSurfaceVariant = Color(0xFFADADB5),
+    surfaceTint = Color(0xFFF5F5F6),
+    surfaceBright = Color(0xFF3A3A40), surfaceDim = Color(0xFF0B0B0C),
+    surfaceContainerLowest = Color(0xFF161618), surfaceContainerLow = Color(0xFF151517),
+    surfaceContainer = Color(0xFF232326), surfaceContainerHigh = Color(0xFF1F1F23),
+    surfaceContainerHighest = Color(0xFF29292D),
+    inverseSurface = Color(0xFFF5F5F6), inverseOnSurface = Color(0xFF0B0B0C), inversePrimary = Color(0xFF101012),
+    outline = Color(0xFF55555D), outlineVariant = Color(0xFF242427),
+    error = Color(0xFFFF6B6E), onError = Color(0xFF2B0B0B),
+    errorContainer = Color(0xFF3A1D1E), onErrorContainer = Color(0xFFFFD9D6),
     scrim = Color(0xFF000000),
 )
 
 private val BaseTypography = Typography()
 
 /**
- * Mako's tuned typography: tighter tracking on titles and crisp label
- * hierarchy matching the desktop workspace's quiet precision.
+ * The type scale: dense to the eye, nothing under 12sp. A screen's own
+ * name is headlineMedium, a row's titleSmall, what is under it bodySmall,
+ * a conversation bodyLarge.
  */
 val MakoTypography: Typography = BaseTypography.copy(
-    // A screen's own name, where it leads the screen: home's space, the first connection.
     headlineMedium = BaseTypography.headlineMedium.copy(
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.6).sp,
+        fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp,
     ),
     headlineSmall = BaseTypography.headlineSmall.copy(
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.35).sp,
+        fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
     ),
     titleLarge = BaseTypography.titleLarge.copy(
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp,
+        fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.36).sp,
     ),
     titleMedium = BaseTypography.titleMedium.copy(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp,
+        fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp,
     ),
     titleSmall = BaseTypography.titleSmall.copy(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = (-0.1).sp,
+        fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp,
     ),
     bodyLarge = BaseTypography.bodyLarge.copy(
-        fontSize = 15.5.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.sp,
+        fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
     ),
     bodyMedium = BaseTypography.bodyMedium.copy(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.sp,
+        fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
     ),
     bodySmall = BaseTypography.bodySmall.copy(
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp,
-        letterSpacing = 0.sp,
+        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
     ),
     labelLarge = BaseTypography.labelLarge.copy(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.05.sp,
+        fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
     ),
     labelMedium = BaseTypography.labelMedium.copy(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.15.sp,
+        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
     ),
     labelSmall = BaseTypography.labelSmall.copy(
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.2.sp,
+        fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
     ),
 )
 
@@ -149,7 +120,7 @@ fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 val LocalMakoDark = staticCompositionLocalOf { false }
 
 /**
- * MakoTheme is Material's, in the desktop's greys, light or dark as the
+ * MakoTheme is Material's in the app's own tokens, light or dark as the
  * phone is; dark says otherwise for a part of a screen that is dark in
  * either, as what stands around a terminal.
  */
@@ -159,101 +130,93 @@ fun MakoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> 
         MaterialTheme(
             colorScheme = if (dark) Dark else Light,
             typography = MakoTypography,
-            // Menus and what else Material cuts smallest are rounded as the cards are.
-            shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(14.dp)),
+            shapes = MaterialTheme.shapes.copy(
+                extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(12.dp),
+                large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(24.dp),
+            ),
             content = content,
         )
     }
 }
 
-/** The corners of the app's surfaces. */
+/** The corners of the app's surfaces: containers are soft, controls are round. */
 object MakoShapes {
-    /** A card of rows, or one that stands alone. */
-    val CardRadius: Dp = 20.dp
-    val Card = RoundedCornerShape(CardRadius)
-
-    /** A card that leads its screen: the session to go on with, the computer connected. */
-    val Hero = RoundedCornerShape(24.dp)
+    /** A card, for what is answered or opened as one thing. A list is not one. */
+    val Card = RoundedCornerShape(18.dp)
 
     /** What is set into a card: a command, a result. */
     val Inset = RoundedCornerShape(12.dp)
 }
 
-/**
- * Semantic neutral surface and hairline border helpers that adapt cleanly
- * between light and dark modes while preserving Mako's monochrome palette.
- */
+/** The measures a list keeps, so that every row on every screen starts its text on one line. */
+object MakoSpace {
+    /** From the screen's edge to what is on it. */
+    val Gutter: Dp = 16.dp
+
+    /** What leads a row: an agent, a project, a computer. */
+    val Lead: Dp = 36.dp
+
+    /** From what leads a row to its text. */
+    val RowGap: Dp = 11.dp
+
+    /** What a screen leaves under its last row for the bar that floats over it. */
+    val UnderBar: Dp = 104.dp
+}
+
+/** The colours that are not Material's roles, light or dark as the theme around is. */
 object MakoColors {
     val hairlineWidth: Dp = 1.dp
 
-    /** Subtle 1dp hairline outline for cards, pills, and grouped containers. */
-    val cardBorder: Color
+    /** A line between rows, and round a choice not taken. */
+    val hairline: Color
         @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-        else Color(0xFF18181B).copy(alpha = 0.08f)
+        get() = if (LocalMakoDark.current) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f)
 
-    /** Soft interior divider between rows inside a grouped card. */
-    val subtleDivider: Color
+    /** What is said last and least: a time, a place, a hint. */
+    val faint: Color
         @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        else Color(0xFF18181B).copy(alpha = 0.07f)
+        get() = if (LocalMakoDark.current) Color(0xFF8D8D96) else Color(0xFF65656D)
 
-    /** Slightly lifted neutral card surface for banners, sheets, and highlighted blocks. */
-    val elevatedCard: Color
-        @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        }
-
-    /** The card that leads a screen: near black in the light, a step up from the cards in the dark. */
-    val hero: Color
-        @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFF18181B)
-
-    /** What is written on [hero]. */
-    val onHero: Color = Color(0xFFFFFFFF)
-
-    /** What is written smaller on [hero]. */
-    val onHeroMuted: Color = Color(0xFFA1A1AA)
-
-    /** What you said in a conversation: near black in the light, a lifted grey in the dark. */
-    val userBubble: Color
-        @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) MaterialTheme.colorScheme.primaryContainer else Color(0xFF18181B)
-
-    /** What is written on [userBubble]. */
-    val onUserBubble: Color
-        @Composable @ReadOnlyComposable
-        get() = if (LocalMakoDark.current) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFFFFFFF)
-
-    /** A status's colour where it is read as text on a light ground, darker than its dot. */
+    /** A status's colour as it is read: darker than its dot on a light ground. */
     @Composable @ReadOnlyComposable
     fun statusInk(status: Color): Color = if (LocalMakoDark.current) status else when (status) {
-        StatusColors.Working, StatusColors.Unread -> Color(0xFF1D4ED8)
-        StatusColors.Approval -> Color(0xFFB91C1C)
-        StatusColors.Done -> Color(0xFF15803D)
-        StatusColors.Waiting -> Color(0xFFB45309)
-        StatusColors.Compacting -> Color(0xFF6D28D9)
-        StatusColors.Idle, StatusColors.Muted -> Color(0xFF52525B)
+        StatusColors.Working -> Color(0xFF18794E)
+        StatusColors.Needs -> Color(0xFFA35200)
+        StatusColors.Error -> Color(0xFFCD2B31)
+        StatusColors.Unread -> Color(0xFF0B68CB)
+        StatusColors.Compacting -> Color(0xFF5B48C2)
+        StatusColors.Idle -> Color(0xFF65656D)
         else -> status
     }
 
-    /** Ready-to-use 1dp hairline [BorderStroke] for cards and surfaces. */
-    val cardBorderStroke: BorderStroke
-        @Composable @ReadOnlyComposable
-        get() = BorderStroke(hairlineWidth, cardBorder)
+    /** A status's colour as it is seen: a dot, a ring, a badge. Amber stays amber, which the ink of it does not. */
+    @Composable @ReadOnlyComposable
+    fun statusFill(status: Color): Color =
+        if (!LocalMakoDark.current && status == StatusColors.Needs) Color(0xFFF59300) else statusInk(status)
 }
 
-/** The colours of a session's status, as the desktop's window shows them. */
+/**
+ * What each status is shown in, one colour to a meaning, the desktop's
+ * reading of each. These are the dark theme's; a light one takes them
+ * through [MakoColors.statusInk] and [MakoColors.statusFill].
+ */
 object StatusColors {
-    val Working = Color(0xFF3B82F6)
-    val Waiting = Color(0xFFF59E0B)
-    val Done = Color(0xFF22C55E)
-    val Idle = Color(0xFF9CA3AF)
-    val Approval = Color(0xFFEF4444)
-    val Compacting = Color(0xFF8B5CF6)
-    val Muted = Color(0xFF71717A)
-    val Unread = Color(0xFF3B82F6)
+    /** A turn runs. */
+    val Working = Color(0xFF4CC38A)
+
+    /** It waits for you: an approval, a question, a dialog; or wants a look, as a limit near. */
+    val Needs = Color(0xFFFFB224)
+
+    /** It failed, or its provider refused it. */
+    val Error = Color(0xFFFF6B6E)
+
+    /** A turn ended that you have not seen. */
+    val Unread = Color(0xFF5EB0FF)
+    val Compacting = Color(0xFFA698FF)
+
+    /** At rest, asleep, ended. */
+    val Idle = Color(0xFF8D8D96)
+
+    /** It went well: a tool's call, a link that is up. */
+    val Good = Working
 }

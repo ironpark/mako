@@ -279,7 +279,6 @@ internal fun Composer(
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
-                    border = MakoColors.cardBorderStroke,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -377,7 +376,7 @@ internal fun Composer(
                 exit = MakoMotion.cardExit,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    HorizontalDivider(color = MakoColors.hairline)
                     if (metaMatches.isEmpty()) Text(
                         stringResource(R.string.meta_prompts_empty),
                         Modifier.padding(12.dp),
@@ -417,7 +416,7 @@ internal fun Composer(
                 exit = MakoMotion.cardExit,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    HorizontalDivider(color = MakoColors.hairline)
                     if (mentionLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (!mentionLoading && mentionFiles.isEmpty()) Text(
                         stringResource(R.string.mentions_empty),
@@ -448,7 +447,7 @@ internal fun Composer(
                 exit = MakoMotion.cardExit,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    HorizontalDivider(color = MakoColors.hairline)
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (failed) TextButton(onClick = { attempt++ }, enabled = !loading) { Text(stringResource(R.string.commands_retry)) }
                     if (!loading && !failed && matches.isEmpty()) Text(
@@ -472,7 +471,6 @@ internal fun Composer(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(28.dp),
-                border = MakoColors.cardBorderStroke,
                 shadowElevation = if (LocalMakoDark.current) 0.dp else 3.dp,
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
             ) {

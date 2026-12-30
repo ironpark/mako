@@ -93,7 +93,7 @@ internal fun UiBadgeChip(badge: UiBadge) {
         "mono" -> Triple(
             MaterialTheme.colorScheme.surfaceContainerHighest,
             if (badge.tone.isNotEmpty()) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-            MakoColors.cardBorderStroke,
+            null,
         )
         else -> Triple(accent.copy(alpha = 0.14f), accent, null) // "soft" or ""
     }
@@ -194,7 +194,6 @@ internal fun UiMenu(n: UiNode, events: BlockEvents, modifier: Modifier) {
             OutlinedButton(
                 onClick = { expanded = true },
                 enabled = !n.disabled,
-                border = MakoColors.cardBorderStroke,
             ) {
                 if (n.icon.isNotEmpty()) {
                     Icon(blockIcon(n.icon), null, Modifier.size(16.dp))
@@ -289,7 +288,6 @@ internal fun UiDiff(n: UiNode, events: BlockEvents, modifier: Modifier) {
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -310,13 +308,13 @@ internal fun UiDiff(n: UiNode, events: BlockEvents, modifier: Modifier) {
                     modifier = Modifier.weight(1f),
                 )
                 if (added > 0) {
-                    Text("+$added", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = StatusColors.Done)
+                    Text("+$added", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = StatusColors.Good)
                 }
                 if (removed > 0) {
                     Text("-$removed", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.error)
                 }
             }
-            HorizontalDivider(color = MakoColors.subtleDivider)
+            HorizontalDivider(color = MakoColors.hairline)
             if (lines.isEmpty()) {
                 Text(
                     n.placeholder.ifEmpty { stringResource(R.string.diff_empty) },
@@ -343,7 +341,7 @@ internal fun UiDiff(n: UiNode, events: BlockEvents, modifier: Modifier) {
                             else -> Color.Transparent
                         }
                         val fg = when (l.op) {
-                            "+" -> StatusColors.Done
+                            "+" -> StatusColors.Good
                             "-" -> MaterialTheme.colorScheme.error
                             "@" -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.onSurface
@@ -488,7 +486,6 @@ internal fun UiStat(n: UiNode, events: BlockEvents, modifier: Modifier) {
             .then(if (n.tap && !n.disabled) Modifier.clickable { events.send(n.id, "tap", "") } else Modifier),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = MakoColors.cardBorderStroke,
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -616,7 +613,6 @@ internal fun UiKbd(n: UiNode, modifier: Modifier) {
             Surface(
                 shape = RoundedCornerShape(5.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = MakoColors.cardBorderStroke,
             ) {
                 Text(
                     k,

@@ -103,12 +103,12 @@ private fun resolveCanvasTone(tone: String): Color = when (tone) {
     "muted" -> MaterialTheme.colorScheme.onSurfaceVariant
     "faint" -> MaterialTheme.colorScheme.outline
     "accent" -> MaterialTheme.colorScheme.primary
-    "success" -> StatusColors.Done
-    "warning" -> StatusColors.Waiting
+    "success" -> StatusColors.Good
+    "warning" -> StatusColors.Needs
     "danger" -> MaterialTheme.colorScheme.error
     "surface" -> MaterialTheme.colorScheme.surfaceContainerLow
     "surfaceAlt" -> MaterialTheme.colorScheme.surfaceContainerHigh
-    "border" -> MakoColors.cardBorder
+    "border" -> MakoColors.hairline
     else -> MaterialTheme.colorScheme.onSurface
 }
 
@@ -158,7 +158,6 @@ internal fun UiCanvas(n: UiNode, events: BlockEvents, modifier: Modifier = Modif
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = MakoColors.cardBorderStroke,
         ) {
             Box(
                 Modifier
@@ -260,7 +259,6 @@ internal fun UiCanvas(n: UiNode, events: BlockEvents, modifier: Modifier = Modif
                         Modifier.align(Alignment.TopEnd).padding(8.dp),
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                        border = MakoColors.cardBorderStroke,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (n.canvasZoom) {

@@ -78,9 +78,9 @@ internal fun SkippedHooksBanner(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = StatusColors.Waiting.copy(alpha = 0.10f),
+        color = StatusColors.Needs.copy(alpha = 0.10f),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(MakoColors.hairlineWidth, StatusColors.Waiting.copy(alpha = 0.35f)),
+        border = BorderStroke(MakoColors.hairlineWidth, StatusColors.Needs.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -93,7 +93,7 @@ internal fun SkippedHooksBanner(
                 Icons.Outlined.Security,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = StatusColors.Waiting,
+                tint = StatusColors.Needs,
             )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
@@ -101,7 +101,7 @@ internal fun SkippedHooksBanner(
                     stringResource(R.string.repo_trust_skipped_title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = StatusColors.Waiting,
+                    color = StatusColors.Needs,
                 )
                 Text(
                     baseName(path),
@@ -211,7 +211,6 @@ internal fun RepoTrustDialog(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             shape = RoundedCornerShape(10.dp),
-                            border = MakoColors.cardBorderStroke,
                             modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
                         ) {
                             val text = remember(shown.content) {

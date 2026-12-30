@@ -67,13 +67,16 @@ import kotlin.math.hypot
 
 /**
  * Cohesive motion tokens, transitions, and spring specs for Mako Android.
- * Designed to feel crisp, responsive, and restrained — matching the desktop's
- * minimalist aesthetic without floaty overshoot.
+ * The springs and curves of docs/mobile-v2/prototype/css/tokens.css: what a
+ * finger moved settles on a spring, what the app moves takes a curve.
  */
 object MakoMotion {
     const val FastMs = 150
     const val StandardMs = 240
-    const val EmphasizedMs = 300
+    const val SlowMs = 360
+
+    /** How long an answer that cannot be taken back is held down for. */
+    const val HoldMs = 700
 
     /** Emphasized decelerate curve: brisk initial movement with a smooth settle. */
     val EmphasizedEasing: Easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
@@ -83,15 +86,15 @@ object MakoMotion {
 
     /** Crisp spring for tactile micro-interactions (switches, press feedback, chevrons). */
     fun <T> snappySpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 540f,
+        dampingRatio = 0.8f,
+        stiffness = 400f,
         visibilityThreshold = visibilityThreshold,
     )
 
     /** Smooth spring for layout shifts, card expansions, and shared bounds. */
     fun <T> gentleSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 340f,
+        dampingRatio = 0.9f,
+        stiffness = 200f,
         visibilityThreshold = visibilityThreshold,
     )
 

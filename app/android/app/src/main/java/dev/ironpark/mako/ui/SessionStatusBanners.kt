@@ -60,8 +60,8 @@ internal fun ProgramStatusBanner(
 ) {
     val accent = when (status.state) {
         "error" -> MaterialTheme.colorScheme.error
-        "blocked" -> StatusColors.Approval
-        "done" -> StatusColors.Done
+        "blocked" -> StatusColors.Needs
+        "done" -> StatusColors.Good
         else -> MaterialTheme.colorScheme.primary
     }
     val container = when (status.state) {
@@ -156,7 +156,6 @@ internal fun WorktreeSetupBanner(
         color = if (failed) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
         else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
         shape = RoundedCornerShape(12.dp),
-        border = MakoColors.cardBorderStroke,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -304,7 +303,7 @@ internal fun WorktreeLeftoversDialog(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.cardBorder),
+                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.hairline),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

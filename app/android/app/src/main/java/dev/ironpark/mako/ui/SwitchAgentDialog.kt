@@ -113,7 +113,7 @@ internal fun SwitchAgentDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(
                                     MakoColors.hairlineWidth,
-                                    if (chosen) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                    if (chosen) MaterialTheme.colorScheme.primary else MakoColors.hairline,
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

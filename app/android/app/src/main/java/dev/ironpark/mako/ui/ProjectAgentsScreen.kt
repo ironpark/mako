@@ -133,7 +133,7 @@ internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: S
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
                 ) {
                     Column {
-                        HorizontalDivider(color = MakoColors.subtleDivider)
+                        HorizontalDivider(color = MakoColors.hairline)
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +313,7 @@ private fun MessageRow(m: AgentMessage, label: (String) -> String, self: String,
                 }
                 Text(who, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 if (state != null) {
-                    Text(state, style = MaterialTheme.typography.labelSmall, color = StatusColors.Waiting)
+                    Text(state, style = MaterialTheme.typography.labelSmall, color = StatusColors.Needs)
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(ago(m.createdAt.millis()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
