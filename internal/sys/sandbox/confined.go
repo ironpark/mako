@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 )
 
 var (
@@ -22,11 +21,6 @@ var (
 	// protected control directory or file, either lexically or by file identity.
 	ErrProtectedPath = errors.New("protected control path")
 )
-
-// beforeOpenRootHook is an internal test seam invoked immediately between
-// cur.Lstat(seg) and cur.OpenRoot(seg) in OpenConfinedDir so unit tests can
-// deterministically simulate a TOCTOU directory-to-symlink swap.
-var beforeOpenRootHook atomic.Pointer[func(seg string)]
 
 // ConfinedDirOptions configures OpenConfinedDir.
 type ConfinedDirOptions struct {
@@ -90,6 +84,10 @@ type namedFileInfo struct {
 // directory handle is the exact same non-symlink directory observed by Lstat
 // (os.SameFile) and does not alias any protected directory by file identity.
 func OpenConfinedDir(root *os.Root, relDir string, opts ConfinedDirOptions) (*os.Root, error) {
+	return openConfinedDir(root, relDir, opts, nil)
+}
+
+func openConfinedDir(root *os.Root, relDir string, opts ConfinedDirOptions, beforeOpenRoot func(seg string)) (*os.Root, error) {
 	if root == nil {
 		return nil, errors.New("sandbox: nil root")
 	}
@@ -184,8 +182,8 @@ func OpenConfinedDir(root *os.Root, relDir string, opts ConfinedDirOptions) (*os
 			return nil, fmt.Errorf("%s aliases protected directory %q: %w", prefix, matched, ErrProtectedPath)
 		}
 
-		if hook := beforeOpenRootHook.Load(); hook != nil && *hook != nil {
-			(*hook)(seg)
+		if beforeOpenRoot != nil {
+			beforeOpenRoot(seg)
 		}
 
 		next, err := cur.OpenRoot(seg)
@@ -352,6 +350,10 @@ func WriteConfinedLeaf(dirRoot *os.Root, base string, data []byte, atRoot bool, 
 // WriteConfinedFile atomically writes data to relPath beneath root using
 // OpenConfinedDir, CheckConfinedLeafWithOptions, and WriteConfinedLeaf.
 func WriteConfinedFile(root *os.Root, relPath string, data []byte, opts ConfinedWriteOptions) error {
+	return writeConfinedFile(root, relPath, data, opts, nil)
+}
+
+func writeConfinedFile(root *os.Root, relPath string, data []byte, opts ConfinedWriteOptions, beforeOpenRoot func(seg string)) error {
 	if root == nil {
 		return errors.New("sandbox: nil root")
 	}
@@ -373,12 +375,12 @@ func WriteConfinedFile(root *os.Root, relPath string, data []byte, opts Confined
 		return fmt.Errorf("%s matches protected path %q: %w", relPath, ".git", ErrProtectedPath)
 	}
 
-	dirRoot, err := OpenConfinedDir(root, dir, ConfinedDirOptions{
+	dirRoot, err := openConfinedDir(root, dir, ConfinedDirOptions{
 		CreateDirs:    opts.CreateDirs,
 		DirPerm:       opts.DirPerm,
 		DenyProtected: opts.DenyProtected,
 		DenyGit:       opts.DenyGit,
-	})
+	}, beforeOpenRoot)
 	if err != nil {
 		return err
 	}

@@ -39,19 +39,16 @@ func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapToGit(t *testing.T) {
 			t.Errorf("symlink a -> .git: %v", err)
 		}
 	}
-	beforeOpenRootHook.Store(&hook)
-	t.Cleanup(func() { beforeOpenRootHook.Store(nil) })
-
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
 
-	err = WriteConfinedFile(root, "a/hooks/pre-commit", []byte("#!/bin/sh\necho pwned\n"), ConfinedWriteOptions{
+	err = writeConfinedFile(root, "a/hooks/pre-commit", []byte("#!/bin/sh\necho pwned\n"), ConfinedWriteOptions{
 		CreateDirs:    true,
 		DenyProtected: true,
-	})
+	}, hook)
 	if !swapped {
 		t.Fatal("expected TOCTOU hook to fire")
 	}
@@ -88,16 +85,13 @@ func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapWhenUnprotected(t *testing.T) {
 		_ = os.Rename(filepath.Join(base, "a"), filepath.Join(base, "a.orig"))
 		_ = os.Symlink("other", filepath.Join(base, "a"))
 	}
-	beforeOpenRootHook.Store(&hook)
-	t.Cleanup(func() { beforeOpenRootHook.Store(nil) })
-
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
 
-	dir, err := OpenConfinedDir(root, "a", ConfinedDirOptions{})
+	dir, err := openConfinedDir(root, "a", ConfinedDirOptions{}, hook)
 	if !swapped {
 		t.Fatal("expected TOCTOU hook to fire")
 	}
