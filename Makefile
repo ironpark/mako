@@ -53,7 +53,7 @@ test:
 # out by how long each took the last time. ARGS takes its flags and packages:
 # make test-fast ARGS="-race ./internal/app/daemon".
 # Override TESTFAST=testfast when testfast is already on PATH.
-TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.2.2
+TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.3.0
 
 test-fast:
 	$(TESTFAST) $(ARGS)

@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.3.0/schemas/testtools.schema.json
+# Mako repository configuration for github.com/ggstaxx/tools (testfast & testimpact).
+version: 1
+
+files:
+  global:
+    - release/toolchain.env
+    - .github/workflows/go.yml
+    - .github/workflows/tia-index.yml
+    - .github/ci-scope.sh
+    - .github/test-shard.sh
+    - .github/actions/**
+  ignore:
+    - README.ko.md
+    - DEVELOP.md
+    - app/README.md
+    - docs/**
+  default_ignore: true
+
+deps:
+  binaries:
+    cmd/mako-core:
+      - internal/app/daemon
+      - internal/agent/core
+      - internal/agent/session
+      - e2e/core
+    cmd/makod:
+      - cmd/makod
+      - cmd/mako-gui
+      - e2e/core
+    internal/app/daemon/testdata/fakecodex:
+      - internal/app/daemon
+    internal/app/daemon/testdata/mockacp:
+      - internal/app/daemon
+  assets:
+    - match:
+        - docs/plugins.md
+        - examples/**
+      packages:
+        - internal/plugin
+    - match:
+        - app/android/app/src/test/resources/**
+      packages:
+        - internal/wire/layoutdoc
+        - internal/wire/uiblock
+        - internal/wire/workspace
+        - internal/app/gui
+    - match:
+        - internal/plugin/builtin/**
+      packages:
+        - internal/plugin/builtin
+    - match:
+        - internal/plugin/hostapi/**
+      packages:
+        - internal/plugin/builtin
+        - internal/plugin/hostapi
+
+tests:
+  always_all:
+    - e2e/...
+    - internal/sys/makoenv
+    - internal/wire/apicatalog
+  default_uncertain: true

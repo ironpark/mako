@@ -100,6 +100,7 @@ jobs:
         with:
           build: linux
           save: 'true'
+      - uses: ggstaxx/tools@v0.3.0
 
       - name: Check formatting
         run: |
@@ -110,10 +111,11 @@ jobs:
             exit 1
           fi
 
-      - name: Test CI scope and shard partitioning
+      - name: Test CI scope, shard partitioning, and testtools config
         run: |
           .github/ci-scope_test.sh
           .github/test-shard_test.sh
+          GOWORK=off testimpact check-config
 
       - name: Vet and build root packages
         env:
@@ -223,7 +225,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
 
       - id: cache-key
         env:
@@ -234,7 +236,7 @@ jobs:
           set -euo pipefail
           goversion=$(go env GOVERSION)
           goexp=$(go env GOEXPERIMENT)
-          prefix="tia-v2-linux-amd64-${goversion}-cgo0-${goexp}-${BASE_SHA}-"
+          prefix="tia-v3-linux-amd64-${goversion}-cgo0-${goexp}-${BASE_SHA}-"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
 
       - id: restore-index
@@ -261,7 +263,6 @@ jobs:
           fi
           read -ra pkgs <<<"$TEST_PACKAGES"
           testimpact plan \
-            -config .github/testimpact.yaml \
             -mode "$TIA_MODE" \
             -base "$BASE_SHA" \
             -head "$HEAD_SHA" \
@@ -288,7 +289,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -316,7 +317,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -344,7 +345,7 @@ jobs:
       - uses: ./.github/actions/go
         with:
           build: linux
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
