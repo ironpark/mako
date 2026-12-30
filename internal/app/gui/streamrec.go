@@ -324,7 +324,7 @@ func coreProcesses(m *model) ggui.Widget {
 				}
 				procCopy := p
 				killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func(ggui.UI) { killProc(procCopy) }).
-					Ghost().Pad(4, 10).Radius(6).Disabled(isKilling)
+					Ghost().Pad(4, 10).Radius(6).Disabled(isKilling).Name(btnLabel)
 
 				items = append(items, widget.Box(widget.Row(
 					widget.Expanded(widget.Column(

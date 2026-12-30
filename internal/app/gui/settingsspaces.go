@@ -97,7 +97,7 @@ func (b *spaceBoard) bar() ggui.Widget {
 		if n := len(b.pickedNow(secs)); n > 0 {
 			return widget.Row(
 				text(pick(n == 1, T("1 project picked. Choose where to move it."), Tf("%d projects picked. Choose where to move them.", n))),
-				ui.ButtonWith(widget.Text(T("Clear")).Size(12.5), func(ggui.UI) { signal.Set(b.picked, nil) }).Ghost().Pad(4, 8).Radius(6),
+				ui.ButtonWith(widget.Text(T("Clear")).Size(12.5), func(ggui.UI) { signal.Set(b.picked, nil) }).Ghost().Pad(4, 8).Radius(6).Name(T("Clear")),
 			).Gap(4).Align(widget.AlignCenter)
 		}
 		if strings.TrimSpace(find) != "" {

@@ -24,7 +24,7 @@ require (
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.22.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.44.0
+	github.com/ironpark/ggui v0.45.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/homun v0.16.1

@@ -264,7 +264,7 @@ func branchDialogIn(m *model, windowID string) ggui.Widget {
 			submitBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Branching…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
 				func(ggui.UI) {},
-			).Disabled(true)
+			).Disabled(true).Name(T("Branching…"))
 		} else {
 			submitBtn = ui.Button(T("Branch session"), signal.Action(m.submitBranchSession))
 		}

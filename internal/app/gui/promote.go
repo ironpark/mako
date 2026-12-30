@@ -321,7 +321,7 @@ func promoteWorktreeDialogIn(m *model, windowID string) ggui.Widget {
 			moveBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Moving…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
 				func(ggui.UI) {},
-			).Disabled(true)
+			).Disabled(true).Name(T("Moving…"))
 		} else {
 			moveBtn = ui.Button(T("Move to worktree"), signal.Action(m.submitPromoteWorktree))
 		}

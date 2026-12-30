@@ -521,7 +521,7 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 			switchBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Switching…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
 				func(ggui.UI) {},
-			).Disabled(true)
+			).Disabled(true).Name(T("Switching…"))
 		} else {
 			switchBtn = ui.Button(T("Switch agent"), signal.Action(m.submitSwitchAgent)).
 				BindDisabled(ggui.Map(st.Target, func(v string) bool { return strings.TrimSpace(v) == "" }))

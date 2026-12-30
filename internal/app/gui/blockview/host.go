@@ -118,9 +118,10 @@ func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, s
 			prefix = "-"
 			col = skin.DiffRemoved
 		}
-		line := widget.Text(fmt.Sprintf("%s%s", prefix, l.GetText())).Font(ggui.DefaultMonoFont()).Size(12).Color(col).NoWrap()
+		text := fmt.Sprintf("%s%s", prefix, l.GetText())
+		line := widget.Text(text).Font(ggui.DefaultMonoFont()).Size(12).Color(col).NoWrap()
 		if onPick != nil {
-			rows = append(rows, ui.ButtonWith(line, func(ggui.UI) { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
+			rows = append(rows, ui.ButtonWith(line, func(ggui.UI) { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3).Name(text))
 		} else {
 			rows = append(rows, widget.Box(line).Pad(1, 6))
 		}
