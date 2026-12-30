@@ -24,13 +24,13 @@ require (
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.22.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.45.0
+	github.com/ironpark/ggui v0.46.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
-	github.com/ironpark/svgx v0.5.2
+	github.com/ironpark/svgx v0.6.0
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.21.0
