@@ -3,6 +3,7 @@ package dev.ironpark.mako.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -32,62 +33,28 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Commit
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CropSquare
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonChecked
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +84,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -125,11 +93,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -139,6 +108,8 @@ import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.blocks.BlockForm
 import dev.ironpark.mako.v2.UiNode
+import dev.ironpark.mako.v2.Worktree
+import java.io.File
 import kotlin.math.max
 
 // A block's tree, a plugin's or an agent's, as the computer's daemon
@@ -180,54 +151,54 @@ private fun weight(w: String): FontWeight? = when (w) {
 
 /** The icons a block may name, of the desktop's set, that the app has one like. */
 private val blockIcons: Map<String, ImageVector> = mapOf(
-    "check" to Icons.Outlined.Check, "circle-check" to Icons.Outlined.CheckCircle, "x" to Icons.Outlined.Close,
-    "plus" to Icons.Outlined.Add, "play" to Icons.Outlined.PlayArrow, "square" to Icons.Outlined.CropSquare,
-    "stop-circle" to Icons.Outlined.Stop, "refresh-cw" to Icons.Outlined.Refresh, "rotate-cw" to Icons.Outlined.Refresh,
-    "trash" to Icons.Outlined.Delete, "trash-2" to Icons.Outlined.Delete, "pencil" to Icons.Outlined.Edit,
-    "search" to Icons.Outlined.Search, "settings" to Icons.Outlined.Settings, "star" to Icons.Outlined.Star,
-    "info" to Icons.Outlined.Info, "circle-alert" to Icons.Outlined.ErrorOutline,
-    "triangle-alert" to Icons.Outlined.WarningAmber, "shield-alert" to Icons.Outlined.WarningAmber,
-    "folder" to Icons.Outlined.Folder, "folder-open" to Icons.Outlined.FolderOpen, "folder-plus" to Icons.Outlined.CreateNewFolder,
+    "check" to MakoIcons.Check, "circle-check" to Icons.Outlined.CheckCircle, "x" to MakoIcons.Close,
+    "plus" to MakoIcons.Plus, "play" to MakoIcons.Play, "square" to Icons.Outlined.CropSquare,
+    "stop-circle" to MakoIcons.Stop, "refresh-cw" to MakoIcons.Refresh, "rotate-cw" to MakoIcons.Refresh,
+    "trash" to MakoIcons.Trash, "trash-2" to MakoIcons.Trash, "pencil" to MakoIcons.Edit,
+    "search" to MakoIcons.Search, "settings" to MakoIcons.Settings, "star" to Icons.Outlined.Star,
+    "info" to MakoIcons.Info, "circle-alert" to MakoIcons.Warn,
+    "triangle-alert" to MakoIcons.Warn, "shield-alert" to MakoIcons.Warn,
+    "folder" to MakoIcons.Folder, "folder-open" to MakoIcons.Folder, "folder-plus" to Icons.Outlined.CreateNewFolder,
     "code" to Icons.Outlined.Code, "github" to Icons.Outlined.Code,
-    "git-branch" to Icons.Outlined.AccountTree, "clock" to Icons.Outlined.Schedule,
+    "git-branch" to MakoIcons.Worktree, "clock" to MakoIcons.Clock,
     "external-link" to Icons.AutoMirrored.Outlined.OpenInNew,
-    "file-text" to Icons.Outlined.Description, "file" to Icons.Outlined.Description,
-    "arrow-left" to Icons.AutoMirrored.Outlined.ArrowBack,
+    "file-text" to MakoIcons.File, "file" to MakoIcons.File,
+    "arrow-left" to MakoIcons.Back,
     "arrow-right" to Icons.AutoMirrored.Outlined.ArrowForward,
-    "chevron-right" to Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-    "chevron-down" to Icons.Outlined.ExpandMore,
+    "chevron-right" to MakoIcons.Chevron,
+    "chevron-down" to MakoIcons.Down,
     "network" to Icons.Outlined.Hub,
     "tag" to Icons.AutoMirrored.Outlined.Label,
     "tags" to Icons.AutoMirrored.Outlined.Label,
     "book-open" to Icons.AutoMirrored.Outlined.MenuBook,
-    "link" to Icons.Outlined.Link,
+    "link" to MakoIcons.Link,
     "filter" to Icons.Outlined.FilterList,
-    "layers" to Icons.Outlined.Layers,
-    "sparkles" to Icons.Outlined.AutoAwesome,
+    "layers" to MakoIcons.Layers,
+    "sparkles" to MakoIcons.Sparkle,
     "home" to Icons.Outlined.Home,
     "list" to Icons.AutoMirrored.Outlined.FormatListBulleted,
     "grid" to Icons.Outlined.GridView,
     "layout-grid" to Icons.Outlined.GridView,
     "git-commit" to Icons.Outlined.Commit,
     "git-commit-horizontal" to Icons.Outlined.Commit,
-    "git-merge" to Icons.AutoMirrored.Outlined.CallMerge,
-    "git-pull-request" to Icons.AutoMirrored.Outlined.CallMerge,
-    "copy" to Icons.Outlined.ContentCopy,
+    "git-merge" to MakoIcons.Merge,
+    "git-pull-request" to MakoIcons.Merge,
+    "copy" to MakoIcons.Copy,
     "inbox" to Icons.Outlined.Inbox,
     "archive" to Icons.Outlined.Archive,
     "upload" to Icons.Outlined.Upload,
-    "download" to Icons.Outlined.Download,
-    "eye" to Icons.Outlined.Visibility,
+    "download" to MakoIcons.Download,
+    "eye" to MakoIcons.Eye,
     "eye-off" to Icons.Outlined.VisibilityOff,
-    "shield" to Icons.Outlined.Shield,
-    "terminal" to Icons.Outlined.Terminal,
+    "shield" to MakoIcons.Shield,
+    "terminal" to MakoIcons.Terminal,
     "bug" to Icons.Outlined.BugReport,
-    "zap" to Icons.Outlined.Bolt,
-    "more-vertical" to Icons.Outlined.MoreVert,
-    "more-horizontal" to Icons.Outlined.MoreHoriz,
+    "zap" to MakoIcons.Bolt,
+    "more-vertical" to MakoIcons.More,
+    "more-horizontal" to MakoIcons.More,
     "check-square" to Icons.Outlined.CheckBox,
     "circle-dot" to Icons.Outlined.RadioButtonChecked,
-    "file-diff" to Icons.Outlined.Description,
+    "file-diff" to MakoIcons.File,
 )
 
 /** The icon of the name, a plain square for one the app does not have. */
@@ -388,7 +359,7 @@ private fun UiNodeView(n: UiNode, form: BlockForm, events: BlockEvents, inLine: 
             val txt = @Composable { m: Modifier ->
                 Text(
                     n.text, m, color = toneColor(effectiveTone), style = baseStyle,
-                    fontFamily = if (n.variant == "mono") FontFamily.Monospace else null,
+                    fontFamily = if (n.variant == "mono") MonoFamily else null,
                     fontWeight = effectiveWeight,
                     maxLines = if (inLine) 1 else Int.MAX_VALUE, overflow = if (inLine) TextOverflow.Ellipsis else TextOverflow.Clip,
                 )
@@ -442,7 +413,7 @@ private fun UiNodeView(n: UiNode, form: BlockForm, events: BlockEvents, inLine: 
         "markdown" -> BlockMarkdown(n, events, mod)
         "code" -> Surface(mod.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp)) {
             Text(n.text, Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
-                style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, softWrap = false)
+                style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, softWrap = false)
         }
         "progress" -> when (n.variant) {
             "spinner" -> Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -749,7 +720,7 @@ private fun UiCollapsible(n: UiNode, form: BlockForm, events: BlockEvents, modif
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    if (expanded) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    if (expanded) MakoIcons.Down else MakoIcons.Chevron,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -802,7 +773,7 @@ private fun UiBreadcrumb(n: UiNode, events: BlockEvents, modifier: Modifier) {
         n.optionsList.forEachIndexed { index, segment ->
             if (index > 0) {
                 Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    MakoIcons.Chevron,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.outline,
@@ -914,7 +885,7 @@ private fun UiTreeItem(n: UiNode, form: BlockForm, events: BlockEvents, depth: I
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (expanded) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            if (expanded) MakoIcons.Down else MakoIcons.Chevron,
                             contentDescription = stringResource(if (expanded) R.string.expanded else R.string.collapsed),
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1144,7 +1115,7 @@ private fun UiInput(n: UiNode, form: BlockForm, events: BlockEvents, modifier: M
             IconButton(onClick = {
                 form.set(n.id, "")
                 if (n.change) events.send(n.id, "change", "")
-            }) { Icon(Icons.Outlined.Close, stringResource(R.string.clear), Modifier.size(16.dp)) }
+            }) { Icon(MakoIcons.Close, stringResource(R.string.clear), Modifier.size(16.dp)) }
         }) else null,
         placeholder = if (placeholder.isEmpty()) null else ({ Text(placeholder) }),
         keyboardOptions = KeyboardOptions(imeAction = if (isSearch) ImeAction.Search else ImeAction.Done),
@@ -1169,7 +1140,7 @@ private fun UiSelect(n: UiNode, form: BlockForm, events: BlockEvents, modifier: 
             }
         }, enabled = !n.disabled) {
             Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Filled.ArrowDropDown, null)
+            Icon(MakoIcons.Down, null)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             n.optionsList.forEach { o ->
@@ -1204,7 +1175,7 @@ private fun UiTextarea(n: UiNode, form: BlockForm, events: BlockEvents, modifier
         singleLine = false,
         minLines = minL,
         maxLines = maxL,
-        textStyle = if (n.variant == "mono") MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
+        textStyle = if (n.variant == "mono") MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily) else MaterialTheme.typography.bodyMedium,
         placeholder = if (placeholder.isEmpty()) null else ({ Text(placeholder) }),
     )
 }

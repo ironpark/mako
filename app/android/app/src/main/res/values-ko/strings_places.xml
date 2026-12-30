@@ -50,23 +50,110 @@
     <string name="linked_directly">직접 연결됨</string>
     <string name="via_node">%1$s 경유</string>
     <string name="direct_link_down">직접 연결은 끊김</string>
-    <string name="settings_agents">에이전트</string>
-    <string name="settings_app">앱</string>
     <string name="account_usage_note">계정마다 남은 사용량</string>
     <string name="routines_note">정해진 때에 저절로 실행되는 작업</string>
     <plurals name="minutes_left">
-        <item quantity="other">약 %1$d분 남음</item>
+        <item quantity="other">%1$d분 남음</item>
     </plurals>
     <plurals name="folders_count">
         <item quantity="other">폴더 %1$d개</item>
     </plurals>
-    <plurals name="files_changed">
-        <item quantity="other">파일 %1$d개 변경</item>
-    </plurals>
-    <plurals name="unnamed_stops">
-        <item quantity="other">중간 컴퓨터 %1$d대</item>
-    </plurals>
     <plurals name="via_and_more">
         <item quantity="other">%1$s 외 %2$d대 경유</item>
     </plurals>
+    <string name="spaces">스페이스</string>
+    <string name="spaces_note">데스크톱에서 만든 스페이스와 같습니다.</string>
+    <string name="spaces_hint">응답 필요는 모든 스페이스의 것을 함께 보여 줍니다.</string>
+    <string name="now_smooth">모두 순조롭습니다</string>
+    <string name="now_quiet">지금은 조용합니다</string>
+    <string name="lost_computers">닿지 않는 컴퓨터</string>
+    <string name="out_of_reach">닿지 않음</string>
+    <string name="always">항상 허용</string>
+    <string name="always_note">이번 것도 허용하고, 고른 범위에서는 다시 묻지 않습니다.</string>
+    <string name="all_projects">모든 프로젝트</string>
+    <string name="recent">최근</string>
+    <string name="changes">변경</string>
+    <string name="relayed">다른 컴퓨터 경유</string>
+    <string name="computers_linked">%2$d대 중 %1$d대가 연결돼 있습니다.</string>
+    <string name="found_computers">근처에서 찾은 컴퓨터</string>
+    <string name="phone_note">나가는 연결만 하고, 아무도 들이지 않습니다.</string>
+    <string name="copy_key">키 복사</string>
+    <string name="route_direct">직접</string>
+    <string name="route_relayed">경유</string>
+    <string name="relayed_note">이 컴퓨터는 이 휴대폰을 직접 들인 적이 없어 %1$s 경유로 이어집니다. 그 연결이 끊기면 함께 끊깁니다.</string>
+    <string name="reached_through">이 컴퓨터를 거쳐 닿는 곳</string>
+    <string name="computer_actions">이 컴퓨터에서</string>
+    <string name="usage">사용량</string>
+    <string name="settings_screen">화면</string>
+    <plurals name="n_waiting">
+        <item quantity="other">%1$d건 대기</item>
+    </plurals>
+    <plurals name="n_linked">
+        <item quantity="other">%1$d대 연결</item>
+    </plurals>
+    <plurals name="waiting_title">
+        <item quantity="other">%1$d건이 기다립니다</item>
+    </plurals>
+    <plurals name="agents_working">
+        <item quantity="other">에이전트 %1$d개가 일하는 중</item>
+    </plurals>
+    <plurals name="new_results">
+        <item quantity="other">새로 끝난 일 %1$d건</item>
+    </plurals>
+    <plurals name="n_done">
+        <item quantity="other">완료 %1$d</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="other">프로젝트 %1$d개</item>
+    </plurals>
+    <plurals name="waited_for_you">
+        <item quantity="other">응답을 기다리던 것 %1$d</item>
+    </plurals>
+    <plurals name="more_steps">
+        <item quantity="other">외 %1$d단계</item>
+    </plurals>
+    <plurals name="computers_relayed">
+        <item quantity="other">%1$d대는 다른 컴퓨터를 거칩니다.</item>
+    </plurals>
+    <plurals name="cold_sessions">
+        <item quantity="other">잠들었거나 종료된 세션 %1$d개</item>
+    </plurals>
+    <string name="recent_sessions">최근 세션</string>
+    <string name="between">중간</string>
+    <string name="tool_activity_here">이 대화에만 적용합니다.</string>
+    <string name="other_answer">다르게 답하기</string>
+    <plurals name="tools_used">
+        <item quantity="other">도구 %1$d개</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="other">파일 %1$d개</item>
+    </plurals>
+    <string name="pin">고정</string>
+    <string name="resume">다시 시작</string>
+    <string name="put_to_sleep">재우기</string>
+    <string name="side_question_note">대화에 남기지 않고 묻습니다</string>
+    <string name="fork_conversation_note">여기서 갈라 새 세션을 엽니다</string>
+    <string name="every_hour">매시간</string>
+    <string name="every_day_at">매일 %1$s</string>
+    <string name="on_weekdays_at">평일 %1$s</string>
+    <string name="on_days_at">매주 %1$s %2$s</string>
+    <string name="in_minutes">%1$d분 뒤</string>
+    <string name="in_hours_minutes">%1$d시간 %2$d분 뒤</string>
+    <string name="launch_sentence">%1$s의 %2$s에서 %3$s %4$s에게, %5$s %6$s에서 맡깁니다.</string>
+    <string name="launch_sentence_plain">%1$s의 %2$s에서 %3$s에게, %4$s에서 맡깁니다.</string>
+    <string name="launch_sentence_shell">%1$s의 %2$s에서 %3$s, %4$s에서 시작합니다.</string>
+    <string name="launch_default_model">기본 모델</string>
+    <string name="launch_asks">권한을 물어 가며</string>
+    <string name="launch_asks_not">권한을 묻지 않고</string>
+    <string name="launch_new_worktree">새 워크트리</string>
+    <string name="launch_same_branch">지금 브랜치</string>
+    <string name="launch_permission">권한</string>
+    <string name="launch_asks_title">물어보기</string>
+    <string name="launch_asks_body">도구를 쓰기 전에 권한을 묻습니다</string>
+    <string name="launch_asks_not_title">묻지 않기</string>
+    <string name="launch_where">작업할 곳</string>
+    <string name="launch_same_branch_body">폴더에 있는 그대로 작업합니다</string>
+    <string name="launch_empty">빈 세션으로 시작</string>
+    <string name="launch_starting">시작하는 중…</string>
+    <string name="switch_agent_about">지금까지의 맥락을 다른 에이전트에게 넘깁니다</string>
 </resources>

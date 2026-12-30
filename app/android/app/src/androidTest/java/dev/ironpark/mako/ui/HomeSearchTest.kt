@@ -26,13 +26,15 @@ class HomeSearchTest {
                 HomeSearch(context.mako.mesh, emptyList(), projects, onClose = {}, onProject = { project, id -> opened = project.key to id })
             }
         }
+        // The session itself, before the project that names it too.
+        fun found() = compose.onAllNodesWithText(session.name)[0]
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("missing")
         compose.onNodeWithText(context.getString(R.string.search_home_empty)).assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.clear_search)).performClick()
-        compose.onNodeWithText(session.name).assertIsDisplayed()
+        found().assertIsDisplayed()
         field.performTextInput("SHOP  로그인 codex")
-        compose.onNodeWithText(session.name).performClick()
+        found().performClick()
         compose.runOnIdle { assertEquals(projects.single().key to "one", opened) }
     }
 }

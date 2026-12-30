@@ -39,8 +39,9 @@ class SettingsScreenTest {
             daemon.nodes = listOf(daemon.nodes.single().toBuilder().setTrustsUs(true).setHops(1).build())
             daemon.refresh()
             compose.onNodeWithText(label(R.string.account_usage)).performClick()
-            compose.onNodeWithText(label(R.string.routines)).performClick()
-            compose.onNodeWithText(label(R.string.notification_settings)).performClick()
+            compose.onNode(hasText(label(R.string.routines)) and hasClickAction()).performClick()
+            // Of the groups that open a page of their own, notifications are the last.
+            compose.onAllNodesWithText(label(R.string.details)).onLast().performScrollTo().performClick()
             compose.runOnIdle { assertEquals(listOf("usage", "routines", "notices"), asked) }
         } finally { daemon.close() }
     }

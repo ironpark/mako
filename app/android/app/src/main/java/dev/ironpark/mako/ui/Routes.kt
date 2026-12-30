@@ -14,7 +14,9 @@ internal fun Node.relayed(): Boolean = hops > 1 && via.isNotEmpty() && via != id
 
 /** The computers this phone reaches, those it reaches through another under that one; one whose way there is not among them stands by itself. */
 internal fun routes(nodes: List<Node>): List<Route> {
-    val order = nodes.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    // Those with others beyond them last, so that what lies beyond stands at the end of the list and the map.
+    val passed = nodes.filter { it.relayed() }.map { it.via }.toSet()
+    val order = nodes.sortedWith(compareBy<Node> { it.id in passed }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     val near = order.filterNot { it.relayed() }.map { it.id }.toSet()
     val far = order.filter { it.relayed() && it.via in near }.groupBy { it.via }
     return order.filter { it.id in near || it.via !in near }.map { n ->

@@ -1,85 +1,91 @@
 package dev.ironpark.mako.ui
 
+import android.content.ClipData
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
-import android.content.ClipData
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.compose.components.MarkdownComponentModel
+import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.text.TextStyle
-import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.elements.MarkdownHeader
-import org.intellij.markdown.ast.ASTNode
-import com.mikepenz.markdown.utils.getUnescapedTextInNode
-import kotlinx.coroutines.launch
-import org.intellij.markdown.IElementType
-import org.intellij.markdown.MarkdownTokenTypes
-import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownTable
 import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
 import com.mikepenz.markdown.compose.elements.MarkdownTableRow
 import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.model.NoOpImageTransformerImpl
-import androidx.compose.ui.graphics.toArgb
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.markdownAnnotator
-import com.mikepenz.markdown.model.markdownInlineContent
-import com.mikepenz.markdown.utils.EntityConverter
-import org.intellij.markdown.ast.getTextInNode
 import com.mikepenz.markdown.model.markdownDimens
+import com.mikepenz.markdown.model.markdownInlineContent
 import com.mikepenz.markdown.model.markdownPadding
+import com.mikepenz.markdown.utils.EntityConverter
+import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import dev.ironpark.mako.R
+import java.net.URLDecoder
+import kotlinx.coroutines.launch
+import org.intellij.markdown.IElementType
+import org.intellij.markdown.MarkdownTokenTypes
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.ast.getTextInNode
 
 /**
  * GFM rendered as selectable native text, with scrollable tables and
@@ -105,7 +111,7 @@ internal fun MarkdownMessage(
     }
     val blocks = doc.blocks
     if (blocks == null) {
-        Text(text, modifier = modifier, style = MaterialTheme.typography.bodyMedium)
+        Text(text, modifier = modifier, style = MaterialTheme.typography.bodyLarge)
         return
     }
     val context = LocalContext.current
@@ -181,17 +187,18 @@ private fun MessageBlock(
             state = remember(block, references) { block.read.copy(referenceLinkHandler = references) },
             imageTransformer = images,
             modifier = Modifier.fillMaxWidth(),
+            colors = markdownColor(tableBackground = Color.Transparent, dividerColor = MakoColors.hairline),
             typography = markdownTypography(
                 h1 = type.titleLarge, h2 = type.titleMedium, h3 = type.titleSmall,
                 h4 = type.titleSmall, h5 = type.titleSmall, h6 = type.titleSmall,
-                text = type.bodyMedium, paragraph = type.bodyMedium,
-                ordered = type.bodyMedium, bullet = type.bodyMedium, list = type.bodyMedium,
-                code = type.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                inlineCode = type.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
+                text = type.bodyLarge, paragraph = type.bodyLarge,
+                ordered = type.bodyLarge, bullet = type.bodyLarge, list = type.bodyLarge,
+                code = type.bodySmall.copy(fontFamily = MonoFamily),
+                inlineCode = type.bodyLarge.copy(
+                    fontFamily = MonoFamily,
                     background = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ),
-                table = type.bodySmall,
+                table = type.bodyMedium,
                 textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)),
             ),
             padding = markdownPadding(
@@ -221,25 +228,22 @@ private fun MessageBlock(
                 codeFence = {
                     val closed = it.node.children.any { c -> c.type == MarkdownTokenTypes.CODE_FENCE_END }
                     MarkdownCodeFence(it.content, it.node, it.typography.code, block = { code, language, style ->
-                        if (language == "math" && closed) MathBlock(code, type.bodyMedium, ink) { CodeBlock(code, language, style) }
+                        if (language == "math" && closed) MathBlock(code, type.bodyLarge, ink) { CodeBlock(code, language, style) }
                         else CodeBlock(code, language, style)
                     })
                 },
                 codeBlock = { MarkdownCodeBlock(it.content, it.node, it.typography.code, block = { code, language, style -> CodeBlock(code, language, style) }) },
                 checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
                 table = { model ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    ) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Box(Modifier.horizontalScroll(rememberScrollState())) {
                             MarkdownTable(
                                 model.content, model.node, model.typography.table,
                                 headerBlock = { content, node, width, style ->
-                                    MarkdownTableHeader(content, node, width, style, maxLines = Int.MAX_VALUE)
+                                    MarkdownTableHeader(content, node, width, type.bodySmall.copy(color = MakoColors.faint), maxLines = Int.MAX_VALUE)
                                 },
                                 rowBlock = { content, node, width, style ->
+                                    HorizontalDivider(Modifier.width(width), color = MakoColors.hairline)
                                     MarkdownTableRow(content, node, width, style, maxLines = Int.MAX_VALUE)
                                 },
                             )
@@ -307,7 +311,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Surface(
-        color = colors.surfaceContainerHigh, shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         Column {
@@ -322,7 +326,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", code))) }
                     Toast.makeText(context, R.string.code_copied, Toast.LENGTH_SHORT).show()
                 }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_code), Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                    Icon(MakoIcons.Copy, stringResource(R.string.copy_code), Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                 }
             }
             Text(

@@ -32,11 +32,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * FakeDaemon is a node on a socket of the test's, with [nodes], by default
- * one computer, "n", of [revision], and their [sessions]. It records what it is asked, and
+ * one computer, "n", of [revision], and their [sessions], whose conversations [chat]
+ * tells. It records what it is asked, and
  * [answer] says what it answers of what it does not know itself.
  */
 internal class FakeDaemon(
     private val revision: Long = 40L,
+    private val chat: (session: String) -> Chat = { Chat.newBuilder().setSupported(true).build() },
     private val answer: (Envelope, send: (Envelope) -> Unit) -> Unit = { _, _ -> },
 ) : Closeable {
     val asked = CopyOnWriteArrayList<Envelope>()
@@ -86,7 +88,7 @@ internal class FakeDaemon(
                         nodes = Nodes.newBuilder().addAllNodes(this@FakeDaemon.nodes).build()
                     })
                     e.hasListSessions() -> send(envelope { sessions = Sessions.newBuilder().addAllSessions(this@FakeDaemon.sessions).build() })
-                    e.hasReadChat() -> send(envelope { chat = Chat.newBuilder().setSupported(true).build() })
+                    e.hasReadChat() -> send(envelope { chat = this@FakeDaemon.chat(e.readChat.sessionId) })
                     e.hasListCommands() -> send(envelope { commands = Commands.getDefaultInstance() })
                     else -> {
                         if (e.hasAttach()) {

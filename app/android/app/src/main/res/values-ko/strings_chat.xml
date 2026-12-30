@@ -7,7 +7,6 @@
     <string name="usage_quota">할당량</string>
     <string name="usage_left_pct">%1$d%% 남음</string>
 
-    <string name="sleep_session_menu">세션 재우기</string>
 
     <plurals name="tasks_running_count">
         <item quantity="other">실행 중인 작업 %1$d개</item>

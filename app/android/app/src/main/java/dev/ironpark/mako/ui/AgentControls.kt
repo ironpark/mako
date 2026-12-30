@@ -1,28 +1,22 @@
 package dev.ironpark.mako.ui
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -31,24 +25,39 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.net.envelope
 import dev.ironpark.mako.v2.AgentControls
 import dev.ironpark.mako.v2.AgentModel
+import dev.ironpark.mako.v2.ListAgentModels
+import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.Usage
+import kotlin.math.max
+import kotlin.math.min
+import kotlinx.coroutines.CancellationException
 
 /** modeName names a permission mode as the window does. */
 @Composable
@@ -267,6 +276,35 @@ internal fun effortDisplayName(effort: String): String =
     effort.replaceFirstChar { it.uppercase() }
 
 /**
+ * SessionControls is what is set of session's agent, in its composer: what it
+ * may do unasked, and its model and effort, of those its computer offers.
+ */
+@Composable
+internal fun SessionControls(mesh: Mesh, session: SessionInfo, usage: Usage?) {
+    if (!session.hasControls()) return
+    val nodes by mesh.nodes.collectAsState()
+    val listed = remember(nodes, session.nodeId) { mesh.supportsOpenOverrides(session.nodeId) }
+    var catalog by remember(session.nodeId, session.agent) { mutableStateOf<List<AgentModel>>(emptyList()) }
+    LaunchedEffect(session.nodeId, session.agent, listed) {
+        if (!listed || session.agent.isEmpty() || catalog.isNotEmpty()) return@LaunchedEffect
+        try {
+            catalog = mesh.daemon.call(
+                envelope { listAgentModels = ListAgentModels.newBuilder().setNodeId(session.nodeId).setAgent(session.agent).build() },
+            ).agentModels.modelsList
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // What the session's own controls name is offered without it.
+        }
+    }
+    val act = actor()
+    AgentControlsRow(
+        session.controls, usage, catalog, fastMode = session.fastMode || usage?.fastMode == true,
+        onSetFastMode = if (session.controls.fastMode) ({ on -> act { mesh.configure(session, fastMode = on) } }) else null,
+    ) { mode, model, effort -> act { mesh.configure(session, mode, model, effort) } }
+}
+
+/**
  * AgentControlsRow is what the agent may do unasked, and the model it
  * replies with, at its effort, each a pill with a menu of what it may be
  * set to; the agent keeps a model or effort set as your default. The
@@ -299,7 +337,6 @@ internal fun AgentControlsRow(
             val activeMode = mode.ifEmpty { "default" }
             ControlPill(
                 label = modeName(mode),
-                icon = Icons.Outlined.Shield,
                 expanded = open,
                 contentDescription = stringResource(R.string.controls_permission_mode),
                 onClick = { open = true },
@@ -316,7 +353,7 @@ internal fun AgentControlsRow(
                             )
                         },
                         trailingIcon = if (selected) {
-                            { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            { Icon(MakoIcons.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
                         } else null,
                         onClick = { open = false; onSet(m, "", "") },
                     )
@@ -336,10 +373,9 @@ internal fun AgentControlsRow(
             val label = listOfNotNull(
                 activeModelLabel ?: stringResource(R.string.model),
                 shownEffort,
-            ).joinToString(" · ")
+            ).joinToString(" ")
             ControlPill(
                 label = label,
-                icon = Icons.Outlined.AutoAwesome,
                 expanded = open,
                 contentDescription = stringResource(R.string.controls_model_effort),
                 onClick = { open = true },
@@ -359,7 +395,7 @@ internal fun AgentControlsRow(
                                 )
                             },
                             trailingIcon = if (selected) {
-                                { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                                { Icon(MakoIcons.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
                             } else null,
                             onClick = { open = false; onSet("", m, "") },
                         )
@@ -381,7 +417,7 @@ internal fun AgentControlsRow(
                                 )
                             },
                             trailingIcon = if (selected) {
-                                { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                                { Icon(MakoIcons.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
                             } else null,
                             onClick = { open = false; onSet("", "", e) },
                         )
@@ -413,63 +449,20 @@ internal fun AgentControlsRow(
 @Composable
 private fun ControlPill(
     label: String,
-    icon: ImageVector,
     expanded: Boolean,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
-        animationSpec = tween(160),
-        label = "controlPillBg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (expanded) MaterialTheme.colorScheme.outline else MakoColors.hairline,
-        animationSpec = tween(160),
-        label = "controlPillBorder",
-    )
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "controlPillChevron",
-    )
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier.semantics { this.contentDescription = contentDescription },
+    Row(
+        modifier.clip(CircleShape).background(if (expanded) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick).semantics { this.contentDescription = contentDescription }
+            .height(36.dp).widthIn(max = 200.dp).padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Row(
-            Modifier.heightIn(min = 36.dp).widthIn(max = 220.dp).padding(start = 11.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(2.dp))
-            Icon(
-                Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp).rotate(chevronRotation),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -504,7 +497,7 @@ private fun FastModePill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
-                Icons.Outlined.Bolt,
+                MakoIcons.Bolt,
                 contentDescription = null,
                 modifier = Modifier.size(14.dp),
                 tint = if (enabled) MaterialTheme.colorScheme.primary else contentColor,

@@ -1,10 +1,10 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Code
@@ -19,16 +19,20 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,8 +59,7 @@ private val lookIcons: Map<String, ImageVector> = mapOf(
  * picked for it.
  */
 @Composable
-internal fun LookGlyph(look: Look, modifier: Modifier = Modifier, size: Dp = 16.dp) {
-    val tint = look.tint()
+internal fun LookGlyph(look: Look, modifier: Modifier = Modifier, size: Dp = 16.dp, tint: Color = look.tint()) {
     lookIcons[look.icon]?.let {
         Icon(it, null, modifier.size(size), tint = tint)
         return
@@ -88,25 +91,35 @@ internal fun LookGlyph(look: Look, modifier: Modifier = Modifier, size: Dp = 16.
         drawPath(
             path,
             tint,
-            style = Stroke(width = 2 * unit, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 2.4f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }
 
+/** What is drawn on a project's colour, in either theme: all of them are light enough for it. */
+private val OnLook = Color(0xFF0B0B0C)
+
 /**
  * ProjectTile is a project's mark at the size of a row's leading icon: its
- * look's glyph on a faint tile of its colour, so that the colour leads
- * without filling.
+ * look's glyph on its colour. One [merged] of several folders shows the edge
+ * of another behind it.
  */
 @Composable
-internal fun ProjectTile(look: Look, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+internal fun ProjectTile(look: Look, modifier: Modifier = Modifier, size: Dp = MakoSpace.Lead, merged: Boolean = false) {
     val tint = look.tint()
-    val shape = RoundedCornerShape(size * 0.3f)
+    val ground = MaterialTheme.colorScheme.surface
+    val behind = lerp(tint, ground, 0.45f)
     Box(
-        modifier
-            .size(size)
-            .clip(shape)
-            .background(tint.copy(alpha = 0.16f)),
+        modifier.size(size).drawBehind {
+            val corner = CornerRadius(this.size.width * 0.28f)
+            if (merged) {
+                val step = this.size.width * 0.12f
+                drawRoundRect(behind, Offset(step, -step), cornerRadius = corner)
+                val gap = 1.5.dp.toPx()
+                drawRoundRect(ground, Offset(-gap, -gap), Size(this.size.width + 2 * gap, this.size.height + 2 * gap), CornerRadius(corner.x + gap))
+            }
+            drawRoundRect(tint, cornerRadius = corner)
+        },
         contentAlignment = Alignment.Center,
-    ) { LookGlyph(look, size = size * 0.5f) }
+    ) { LookGlyph(look, size = size * 0.55f, tint = OnLook) }
 }

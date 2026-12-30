@@ -1,33 +1,45 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.ToolActivityLevel
 import dev.ironpark.mako.v2.ChatMessage
+import kotlin.math.min
 
 /**
  * How a tool run renders for a given ToolActivityLevel:
@@ -246,127 +258,52 @@ internal fun toolActivityDescriptionRes(level: ToolActivityLevel): Int = when (l
     ToolActivityLevel.Ghost -> R.string.tool_activity_ghost_body
 }
 
-/** Compact chip in the chat controls row to inspect or override the active ToolActivityLevel. */
+/** ToolActivitySheet picks how much of its tools' work a conversation shows, for this one alone, or as the app's settings say. */
 @Composable
-internal fun ToolActivityChip(
-    effective: ToolActivityLevel,
-    overridden: Boolean,
-    onSelect: (ToolActivityLevel?) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Surface(
-            onClick = { open = true },
-            shape = CircleShape,
-            color = if (overridden) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = if (overridden) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)) else null,
-        ) {
-            Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(Icons.Outlined.Tune, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    stringResource(toolActivityLabelRes(effective)),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                )
-            }
+internal fun ToolActivitySheet(level: ToolActivityLevel, overridden: Boolean, onPick: (ToolActivityLevel?) -> Unit, onDismiss: () -> Unit) {
+    Sheet(onDismiss, stringResource(R.string.settings_tool_activity), stringResource(R.string.tool_activity_here)) {
+        ToolActivityLevel.entries.forEachIndexed { i, l ->
+            PickRow(stringResource(toolActivityLabelRes(l)), stringResource(toolActivityDescriptionRes(l)), l == level, Modifier.lineAbove(i > 0, MakoSpace.Gutter)) { onPick(l) }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for (lvl in ToolActivityLevel.entries) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(stringResource(toolActivityLabelRes(lvl)), fontWeight = if (lvl == effective) FontWeight.SemiBold else FontWeight.Normal)
-                            Text(
-                                stringResource(toolActivityDescriptionRes(lvl)),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    trailingIcon = if (lvl == effective) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null,
-                    onClick = {
-                        open = false
-                        onSelect(lvl)
-                    },
-                )
-            }
-            if (overridden) {
-                HorizontalDivider(color = MakoColors.hairline)
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.tool_activity_reset_default)) },
-                    onClick = {
-                        open = false
-                        onSelect(null)
-                    },
-                )
-            }
-        }
+        if (overridden) ActionRow(MakoIcons.Undo, stringResource(R.string.tool_activity_reset_default), modifier = Modifier.lineAbove(start = MakoSpace.Gutter)) { onPick(null) }
     }
 }
 
-/** Collapsible card for historical assistant reasoning (`role == "thinking"`). */
+/**
+ * QuietHead is a line of the conversation that folds what is under it: what
+ * it is, a word on what is in it, and whether it is open. It has no ground of
+ * its own, for what an agent did is read past more often than read.
+ */
+@Composable
+internal fun QuietHead(
+    title: String, note: String, open: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, working: Boolean = false, failed: String = "",
+    onClickLabel: String? = null, onToggle: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val turn by animateFloatAsState(if (open) 180f else 0f, MakoMotion.SnappySpring, label = "fold")
+    Row(
+        modifier.clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onToggle).heightIn(min = 27.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        if (working) PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)
+        if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = muted)
+        Text(title, style = MaterialTheme.typography.bodyMedium.tabular(), fontWeight = FontWeight.Medium, color = muted, maxLines = 1)
+        if (note.isNotEmpty()) Text(
+            note, style = MaterialTheme.typography.bodyMedium, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+        )
+        if (failed.isNotEmpty()) Text(failed, style = MaterialTheme.typography.bodySmall.tabular(), fontWeight = FontWeight.Medium, color = MakoColors.statusInk(StatusColors.Error), maxLines = 1)
+        Icon(MakoIcons.Down, null, Modifier.size(13.dp).rotate(turn), tint = MakoColors.faint)
+    }
+}
+
+/** What an agent thought on the way (`role == "thinking"`), folded to its first line. */
 @Composable
 internal fun ThinkingCard(text: String, modifier: Modifier = Modifier) {
-    var expanded by rememberSaveable(text.hashCode()) { mutableStateOf(false) }
-    val preview = remember(text) {
-        text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-    }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    stringResource(R.string.chat_thought_process),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!expanded && preview.isNotEmpty()) {
-                    Text(
-                        preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                Icon(
-                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (expanded) {
-                HorizontalDivider(color = MakoColors.hairline)
-                Text(
-                    text.trim(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-        }
+    var open by rememberSaveable(text.hashCode()) { mutableStateOf(false) }
+    val preview = remember(text) { text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty() }
+    Column(modifier.fillMaxWidth().animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
+        QuietHead(stringResource(R.string.chat_thought_process), if (open) "" else preview, open) { open = !open }
+        if (open) Text(text.trim(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     }
 }
 
@@ -391,7 +328,7 @@ internal fun HandoffDivider(text: String, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(MakoIcons.Swap, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     label,
                     style = MaterialTheme.typography.labelSmall,
@@ -402,100 +339,5 @@ internal fun HandoffDivider(text: String, modifier: Modifier = Modifier) {
             }
         }
         HorizontalDivider(Modifier.weight(1f), color = MakoColors.hairline)
-    }
-}
-
-/** Compact inline chip used in Quiet mode (single line per completed tool run; tap to expand). */
-@Composable
-internal fun QuietToolFooter(t: ChatTurn, onExpand: () -> Unit, modifier: Modifier = Modifier) {
-    val names = remember(t.messages) {
-        t.messages.map { it.tool.ifEmpty { it.kind } }.filter { it.isNotEmpty() }.distinct().take(3)
-    }
-    Surface(
-        onClick = onExpand,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = CircleShape,
-        modifier = modifier,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(Icons.Filled.Check, null, Modifier.size(13.dp), tint = MakoColors.statusInk(StatusColors.Good))
-            Text(
-                dotted(
-                    pluralStringResource(R.plurals.tool_steps, t.messages.size, t.messages.size),
-                    names.joinToString(", "),
-                ),
-                style = MaterialTheme.typography.labelSmall.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-/** Compact summary pills for grouped identical consecutive tools in Compact mode. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun CompactToolSummaryRow(
-    groups: List<CompactToolGroup>,
-    onToggleExpand: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onToggleExpand,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FlowRow(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (g in groups) {
-                    val tone = when {
-                        g.pending -> StatusColors.Working
-                        g.failed > 0 -> StatusColors.Error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = CircleShape,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                g.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (g.failed > 0 || g.pending) MakoColors.statusInk(tone) else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                            if (g.count > 1) {
-                                Text(
-                                    "×${g.count}",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import dev.ironpark.mako.HeldAnswer
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.of
+import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.v2.JobProgress
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
@@ -30,7 +31,21 @@ internal class Overview(
 ) {
     private val homes: Map<String, ProjectItem> = buildMap { for (p in projects) for (s in p.sessions) putIfAbsent(s.id, p) }
 
-    val now: NowGroups = nowGroups(sessions, view.pinnedSessions)
+    /** The computers that cannot be reached, with what is on each: what those sessions were last seen at cannot be answered or gone on with. */
+    val lost: Map<Node, List<SessionInfo>> = nodes.filter { it.sessionOffline() }
+        .associateWith { n -> sessions.filter { it.nodeId == n.id } }.filterValues { it.isNotEmpty() }
+
+    /** Every session within reach, as the first tab groups them. */
+    val now: NowGroups = within(null)
+
+    /** The sessions within reach that are among those of [ids], or all; what waits for you is told wherever it is. */
+    fun within(ids: Set<String>?): NowGroups {
+        val away = lost.keys.map { it.id }.toSet()
+        val all = nowGroups(sessions.filter { it.nodeId !in away }, view.pinnedSessions)
+        if (ids == null) return all
+        fun List<SessionInfo>.kept() = filter { it.id in ids }
+        return NowGroups(all.needs, all.working.kept(), all.ended.kept(), all.resting.kept())
+    }
 
     /** The project a session is in. */
     fun projectOf(s: SessionInfo): ProjectItem? = homes[s.id]

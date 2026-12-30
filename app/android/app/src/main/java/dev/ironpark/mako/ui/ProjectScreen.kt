@@ -13,55 +13,48 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderCopy
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,7 +62,11 @@ import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.net.NodeProjectFiles
+import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.GitChanges
+import dev.ironpark.mako.v2.GitFile
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Folder
 import dev.ironpark.mako.workspace.Root
@@ -78,15 +75,16 @@ import dev.ironpark.mako.workspace.view
 import java.nio.file.Files
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** What a project's page shows of it. */
-private enum class ProjectView(val label: Int) { Sessions(R.string.sessions), Files(R.string.files), Panels(R.string.panels) }
+private enum class ProjectView(val label: Int) { Sessions(R.string.sessions), Changes(R.string.changes), Files(R.string.files), Panels(R.string.panels) }
 
 /**
  * ProjectScreen is a project: its sessions, its folders on each computer with
  * what has changed in them, and the panels beside it. A project put together
- * of several folders says so under its name, narrows to one of them at a tap,
- * and shows where each is.
+ * of several folders narrows to one of them at a tap; its name opens where
+ * each is.
  */
 @Composable
 internal fun ProjectScreen(
@@ -111,49 +109,75 @@ internal fun ProjectScreen(
 
     ProvideNow {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleIconButton(MakoIcons.Back, stringResource(R.string.back), onBack)
                 if (project != null) {
-                    ProjectTile(project.look, Modifier.shared("tile:$key"), size = 30.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            project.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        Text(
-                            project.nodes.joinToString(", ", transform = mesh::nodeName), style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Normal, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(
+                        Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button) { folders = true }.height(44.dp).padding(start = 2.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val many = project.roots.size > 1
+                        ProjectTile(project.look, Modifier.shared("tile:$key"), size = 28.dp, merged = many)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f, fill = false)) {
+                            Text(
+                                project.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Text(
+                                dotted(
+                                    if (many) pluralStringResource(R.plurals.folders_count, project.roots.size, project.roots.size) else null,
+                                    project.nodes.joinToString(", ", transform = mesh::nodeName),
+                                ),
+                                style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(MakoIcons.Down, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MakoColors.faint)
                     }
                     val scope = project.scope
                     if (scope != null && workspace.editable) CircleIconButton(
-                        if (project.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        stringResource(if (project.pinned) R.string.unpin else R.string.pin_to_top),
-                        { act { if (project.pinned) project.pins.forEach { mesh.pinScope(it, false) } else mesh.pinScope(scope, true) } },
+                        MakoIcons.Pin, stringResource(if (project.pinned) R.string.unpin else R.string.pin_to_top),
+                        { act { if (project.pinned) project.pins.forEach { mesh.pinScope(it, false) } else mesh.pinScope(scope, true) } }, selected = project.pinned,
                     )
-                    if (o.nodes.any { it.trustsUs }) CircleIconButton(Icons.Filled.Add, stringResource(R.string.new_session_here), { onNew(project) })
                 }
             }
             if (project == null) {
-                if (loaded) Message(stringResource(R.string.project_gone), stringResource(R.string.project_gone_body), stringResource(R.string.back), onBack, icon = Icons.Outlined.Folder)
+                if (loaded) Message(stringResource(R.string.project_gone), stringResource(R.string.project_gone_body), stringResource(R.string.back), onBack, icon = MakoIcons.Folder)
                 else Loading(stringResource(R.string.reaching_computers))
                 return@Column
             }
             val root = project.roots.indexOfFirst { it.id == folder }
-            if (project.roots.size > 1) FolderChips(project, root, onAll = { folders = true }) { folder = it }
             val panels = remember(sources, project) { projectPanels(sources, project.sessions.map { it.id }.toSet()) }
             val views = ProjectView.entries.filter { it != ProjectView.Panels || panels.isNotEmpty() }
-            Segments(views.map { stringResource(it.label) }, views.indexOf(shows).coerceAtLeast(0), Modifier.padding(horizontal = MakoSpace.Gutter, vertical = 6.dp)) { shows = views[it] }
-            when (shows.takeIf { it in views } ?: ProjectView.Sessions) {
-                ProjectView.Sessions -> ProjectSessions(mesh, o, project, root, onSession) { onNew(project) }
-                ProjectView.Files -> ProjectFolders(mesh, o, project, root, onFiles)
-                ProjectView.Panels -> LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
-                    items(panels, key = { "${it.block}\u0000${it.pinnedScope}" }) { p ->
-                        val node = panelsNode ?: return@items
-                        val id = key.removePrefix("s:").takeIf { id -> o.view.projects.any { it.id == id } }.orEmpty()
-                        PanelRow(p, mesh.nodeName(node)) { onPanel(node, p, id) }
+            val view = shows.takeIf { it in views } ?: ProjectView.Sessions
+            val places = remember(project, root) { if (root < 0) project.folders else project.roots[root].locations }
+            val changes = rememberChanges(mesh, o.nodes, places)
+            Segments(
+                views.map { stringResource(it.label) }, views.indexOf(view), Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, bottom = 6.dp),
+                counts = views.map { if (it == ProjectView.Changes) changes.values.sumOf { git -> git.filesCount } else 0 },
+            ) { shows = views[it] }
+            if (project.roots.size > 1 && view != ProjectView.Panels) FolderChips(project, root) { folder = it }
+            Box(Modifier.weight(1f)) {
+                when (view) {
+                    ProjectView.Sessions -> ProjectSessions(mesh, o, project, root, onSession) { onNew(project) }
+                    ProjectView.Changes -> ProjectChanges(mesh, project, places, changes, onFiles)
+                    ProjectView.Files -> ProjectFolders(mesh, o, project, places, changes, onFiles)
+                    ProjectView.Panels -> LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
+                        items(panels, key = { "${it.block}\u0000${it.pinnedScope}" }) { p ->
+                            val node = panelsNode ?: return@items
+                            val id = key.removePrefix("s:").takeIf { id -> o.view.projects.any { it.id == id } }.orEmpty()
+                            PanelRow(p, mesh.nodeName(node)) { onPanel(node, p, id) }
+                        }
                     }
+                }
+                if (view == ProjectView.Sessions && o.nodes.any { it.trustsUs }) Row(
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = MakoSpace.Gutter, bottom = 14.dp).pressScale()
+                        .shadow(if (LocalMakoDark.current) 0.dp else 6.dp, CircleShape).background(MaterialTheme.colorScheme.primary, CircleShape).clip(CircleShape)
+                        .clickable(role = Role.Button) { onNew(project) }.height(46.dp).padding(start = 14.dp, end = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(MakoIcons.Plus, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                    Text(stringResource(R.string.new_session), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
                 }
             }
         }
@@ -163,78 +187,150 @@ internal fun ProjectScreen(
 
 /** The space a page's list leaves for the system's own bar. */
 @Composable
-internal fun navigationPadding(): PaddingValues = PaddingValues(bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+internal fun navigationPadding(): PaddingValues = PaddingValues(bottom = 76.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 
-/** Segments is a page's few views, the one shown raised. */
+/** The folders a project was put together of: all of them, or one narrowed to, with how many sessions each has. */
 @Composable
-internal fun Segments(labels: List<String>, chosen: Int, modifier: Modifier = Modifier, onChoose: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceContainerHigh).padding(3.dp).selectableGroup()) {
-        labels.forEachIndexed { i, label ->
-            val on = i == chosen
-            Box(
-                Modifier.weight(1f).clip(CircleShape).background(if (on) (if (LocalMakoDark.current) colors.outline else colors.surface) else Color.Transparent)
-                    .selectable(on, role = Role.Tab) { onChoose(i) }.heightIn(min = 34.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) colors.onSurface else colors.onSurfaceVariant, maxLines = 1) }
-        }
-    }
-}
-
-/** The folders a project was put together of: all of them, or one narrowed to; and, at the end, where they are. */
-@Composable
-private fun FolderChips(project: ProjectItem, chosen: Int, onAll: () -> Unit, onChoose: (String) -> Unit) {
+private fun FolderChips(project: ProjectItem, chosen: Int, onChoose: (String) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = MakoSpace.Gutter),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, bottom = 2.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChoiceChip(stringResource(R.string.filter_all), chosen = chosen < 0) { onChoose("") }
+        ChoiceChip(stringResource(R.string.filter_all), chosen = chosen < 0, count = project.sessions.size) { onChoose("") }
         project.roots.forEachIndexed { i, r ->
-            val waits = project.sessions.any { project.rootOf[it.id] == i && it.needsYou() }
-            ChoiceChip("#" + r.label(), chosen = i == chosen, color = if (waits) MakoColors.statusFill(StatusColors.Needs) else null) { onChoose(r.id) }
-        }
-        TextButton(onClick = onAll) {
-            Icon(Icons.Outlined.FolderCopy, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(pluralStringResource(R.plurals.folders_count, project.roots.size, project.roots.size))
+            val here = project.sessions.filter { project.rootOf[it.id] == i }
+            val waits = here.any { it.needsYou() }
+            ChoiceChip(r.label(), chosen = i == chosen, color = if (waits) MakoColors.statusFill(StatusColors.Needs) else null, count = here.size) { onChoose(r.id) }
         }
     }
 }
 
-/** A project's sessions as the first tab groups all of them, with those whose program has ended after them, folded. */
+/** What is changed and not committed in each folder in reach, asked for as the page shows, and again with another [asOf]. */
+@Composable
+internal fun rememberChanges(mesh: Mesh, nodes: List<Node>, places: List<Folder>, asOf: Any? = null): Map<Folder, GitChanges> {
+    val self by mesh.self.collectAsState()
+    val reached = places.filter { at -> at.node == self?.id || nodes.any { it.id == at.node && it.hasSessionRoute() } }
+    val changes = remember { mutableStateMapOf<Folder, GitChanges>() }
+    LaunchedEffect(reached, asOf) {
+        for (at in reached) launch {
+            try {
+                changes[at] = NodeProjectFiles(mesh.daemon, at.node).changes(at.path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The folder still opens, where what is wrong is said.
+            }
+        }
+    }
+    return places.mapNotNull { at -> changes[at]?.takeIf { !it.notRepo }?.let { at to it } }.toMap()
+}
+
+/** The changed files of a project, folder by folder: a tap opens them where they can be read and committed. */
+@Composable
+private fun ProjectChanges(mesh: Mesh, project: ProjectItem, places: List<Folder>, changes: Map<Folder, GitChanges>, onFiles: (String, String, Boolean) -> Unit) {
+    val changed = places.filter { (changes[it]?.filesCount ?: 0) > 0 }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
+        for (at in changed) {
+            val git = changes.getValue(at)
+            item(key = "${at.node}\u0000${at.path}") {
+                Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val name = project.roots.firstOrNull { at in it.locations }?.label() ?: folderName(at.path)
+                    Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Spacer(Modifier.width(8.dp))
+                    LineCounts(git.filesList.sumOf { it.added }, git.filesList.sumOf { it.removed })
+                    Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                    Text(
+                        dotted(git.branch, mesh.nodeName(at.node)), style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.atMost(0.5f),
+                    )
+                }
+            }
+            itemsIndexed(git.filesList, key = { _, f -> "${at.node}\u0000${at.path}\u0000${f.path}" }) { i, f ->
+                ChangedFile(f, Modifier.lineAbove(i > 0, MakoSpace.Gutter + ChangeMark)) { onFiles(at.node, at.path, true) }
+            }
+        }
+        if (changed.isEmpty()) item(key = "none") {
+            EmptyState(stringResource(R.string.no_git_changes), "", Modifier.fillMaxWidth().padding(32.dp), icon = MakoIcons.Diff)
+        }
+    }
+}
+
+private val ChangeMark = 22.dp
+
+/** How many lines were put in and taken out. */
+@Composable
+internal fun LineCounts(added: Long, removed: Long, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily)
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("+$added", style = style, color = MakoColors.statusInk(StatusColors.Good), maxLines = 1)
+        Text("−$removed", style = style, color = MakoColors.statusInk(StatusColors.Error), maxLines = 1)
+    }
+}
+
+/** A changed file: what became of it, its name over the folder it is in, and how many lines. */
+@Composable
+internal fun ChangedFile(f: GitFile, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val (mark, tone) = when (f.status) {
+        "added" -> "A" to MakoColors.statusInk(StatusColors.Good)
+        "deleted" -> "D" to MakoColors.statusInk(StatusColors.Error)
+        "renamed" -> "R" to MakoColors.faint
+        "conflicted" -> "!" to MakoColors.statusInk(StatusColors.Needs)
+        else -> "M" to MakoColors.faint
+    }
+    Row(
+        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = MakoSpace.Gutter, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(mark, Modifier.width(ChangeMark), style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, fontWeight = FontWeight.Bold, color = tone)
+        Column(Modifier.weight(1f)) {
+            Text(baseName(f.path), style = MaterialTheme.typography.bodyMedium, fontFamily = MonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val folder = f.path.substringBeforeLast('/', "")
+            if (folder.isNotEmpty()) Text(
+                "$folder/", style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        if (!f.binary) LineCounts(f.added, f.removed)
+        Icon(MakoIcons.Chevron, null, Modifier.padding(start = 8.dp).size(14.dp), tint = MakoColors.faint)
+    }
+}
+
+/** A project's sessions: what goes on now, what there was last, and, folded, those whose program does not run. */
 @Composable
 private fun ProjectSessions(mesh: Mesh, o: Overview, project: ProjectItem, root: Int, onSession: (String) -> Unit, onNew: () -> Unit) {
     val sessions = remember(project, root) { if (root < 0) project.sessions else project.sessions.filter { project.rootOf[it.id] == root } }
     val groups = remember(sessions, o) { nowGroups(sessions, o.view.pinnedSessions) }
-    val exited = sessions.filter { it.state == "exited" && !it.isUnread() }.sortedByDescending { it.lastActive() }
+    val away = remember(o) { o.lost.keys.map { it.id }.toSet() }
+    val (lost, near) = sessions.partition { it.nodeId in away }
+    val now = (groups.needs + groups.working).filter { it in near }
+    val (cold, warm) = (groups.ended + groups.resting + sessions.filter { it.state == "exited" && !it.isUnread() }.sortedByDescending { it.lastActive() })
+        .filter { it in near }.partition { it.ended() && !it.isUnread() }
     val family = remember(o.sessions) { SessionFamilyIndex(o.sessions) }
     val pins = remember(o.view) { o.view.pinnedSessions.toSet() }
-    var ended by rememberSaveable { mutableStateOf(false) }
+    var unfolded by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
-        fun group(name: String, heading: Int, list: List<SessionInfo>, lines: Int = 1) {
-            if (list.isEmpty()) return
-            item(key = name) { ListHeading(stringResource(heading), list.size, Modifier.animateItem()) }
-            items(list, key = { "$name:${it.nodeId}/${it.id}" }) { s ->
-                SessionRow(
-                    mesh, o.nodes, s, project, onClick = { onSession(s.id) }, Modifier.animateItem(), lines = lines, named = false,
-                    pinned = s.id in pins, kids = remember(family, s.id) { family.spawned(s.id) },
-                )
-            }
+        fun rows(name: String, list: List<SessionInfo>) = itemsIndexed(list, key = { _, s -> "$name:${s.nodeId}/${s.id}" }) { i, s ->
+            SessionRow(
+                mesh, o.nodes, s, project, onClick = { onSession(s.id) }, Modifier.animateItem().lineAbove(i > 0), named = false,
+                pinned = s.id in pins, kids = remember(family, s.id) { family.spawned(s.id) },
+            )
         }
-        group("needs", R.string.needs_you, groups.needs, 2)
-        group("working", R.string.filter_working, groups.working)
-        group("ended", R.string.newly_ended, groups.ended, 2)
-        group("resting", R.string.resting, groups.resting)
-        if (exited.isNotEmpty()) {
-            item(key = "exited") { FoldHeading(stringResource(R.string.group_ended), exited.size, ended, Modifier.animateItem()) { ended = !ended } }
-            if (ended) items(exited, key = { "exited:${it.nodeId}/${it.id}" }) { s ->
-                SessionRow(mesh, o.nodes, s, project, onClick = { onSession(s.id) }, Modifier.animateItem(), saying = false, named = false)
-            }
+        fun group(name: String, heading: Int, list: List<SessionInfo>) {
+            if (list.isEmpty()) return
+            item(key = name) { ListHeading(stringResource(heading), Modifier.animateItem()) }
+            rows(name, list)
+        }
+        group("now", R.string.tab_now, now)
+        group("recent", R.string.recent, warm)
+        group("lost", R.string.out_of_reach, lost)
+        if (cold.isNotEmpty()) {
+            item(key = "cold") { FoldHeading(pluralStringResource(R.plurals.cold_sessions, cold.size, cold.size), unfolded, Modifier.animateItem()) { unfolded = !unfolded } }
+            if (unfolded) rows("cold", cold)
         }
         if (sessions.isEmpty()) item(key = "none") {
             EmptyState(
                 stringResource(R.string.no_sessions), stringResource(R.string.no_sessions_body), Modifier.fillMaxWidth().padding(32.dp),
-                action = if (o.nodes.any { it.trustsUs }) stringResource(R.string.new_session_here) else null, onAction = onNew, icon = Icons.Outlined.Bolt,
+                action = if (o.nodes.any { it.trustsUs }) stringResource(R.string.new_session_here) else null, onAction = onNew, icon = MakoIcons.Bolt,
             )
         }
     }
@@ -242,55 +338,30 @@ private fun ProjectSessions(mesh: Mesh, o: Overview, project: ProjectItem, root:
 
 /** Where a project's files are, a row to a folder on a computer, with what has changed there. */
 @Composable
-private fun ProjectFolders(mesh: Mesh, o: Overview, project: ProjectItem, root: Int, onFiles: (String, String, Boolean) -> Unit) {
-    val places = remember(project, root) { if (root < 0) project.folders else project.roots[root].locations }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
-        items(places, key = { "${it.node}\u0000${it.path}" }) { at ->
-            val name = project.roots.firstOrNull { at in it.locations }?.label() ?: folderName(at.path)
-            FolderPlace(mesh, o, at, name, onFiles)
-        }
-    }
-}
-
-/** FolderPlace is a folder on a computer: its files at a tap, and its uncommitted changes, which are asked for as it shows. */
-@Composable
-private fun FolderPlace(mesh: Mesh, o: Overview, at: Folder, name: String, onFiles: (String, String, Boolean) -> Unit) {
+private fun ProjectFolders(mesh: Mesh, o: Overview, project: ProjectItem, places: List<Folder>, changes: Map<Folder, GitChanges>, onFiles: (String, String, Boolean) -> Unit) {
     val self by mesh.self.collectAsState()
-    val reached = at.node == self?.id || o.nodes.any { it.id == at.node && it.hasSessionRoute() }
-    val files = remember(mesh.daemon, at.node) { NodeProjectFiles(mesh.daemon, at.node) }
-    var changes by remember(at) { mutableStateOf<GitChanges?>(null) }
-    LaunchedEffect(at, reached) {
-        if (reached) changes = try {
-            files.changes(at.path)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // The row still opens the folder, where what is wrong is said.
-            null
-        }
-    }
-    ActionRow(
-        Icons.Outlined.Folder, name, dotted(mesh.nodeName(at.node), at.path.ifEmpty { "~" }), enabled = reached, opens = true,
-    ) { onFiles(at.node, at.path, false) }
-    val git = changes
-    if (git != null && !git.notRepo) Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button) { onFiles(at.node, at.path, true) }.heightIn(min = 40.dp)
-            .padding(start = MakoSpace.Gutter + MakoSpace.Lead + MakoSpace.RowGap, end = MakoSpace.Gutter),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            dotted(
-                git.branch,
-                if (git.filesCount == 0) stringResource(R.string.no_git_changes) else pluralStringResource(R.plurals.files_changed, git.filesCount, git.filesCount),
-            ),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (git.filesCount > 0) {
-            Spacer(Modifier.width(8.dp))
-            Text("+${git.filesList.sumOf { it.added }}", style = MaterialTheme.typography.labelSmall.tabular(), color = MakoColors.statusInk(StatusColors.Good))
-            Spacer(Modifier.width(5.dp))
-            Text("−${git.filesList.sumOf { it.removed }}", style = MaterialTheme.typography.labelSmall.tabular(), color = MakoColors.statusInk(StatusColors.Error))
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = navigationPadding()) {
+        itemsIndexed(places, key = { _, at -> "${at.node}\u0000${at.path}" }) { i, at ->
+            val name = project.roots.firstOrNull { at in it.locations }?.label() ?: folderName(at.path)
+            val reached = at.node == self?.id || o.nodes.any { it.id == at.node && it.hasSessionRoute() }
+            Row(
+                Modifier.fillMaxWidth().lineAbove(i > 0, ActionInset).clickable(enabled = reached, role = Role.Button) { onFiles(at.node, at.path, false) }
+                    .alpha(if (reached) 1f else 0.5f).padding(horizontal = MakoSpace.Gutter, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(MakoIcons.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(MakoSpace.RowGap))
+                Column(Modifier.weight(1f)) {
+                    Text(dotted(name, mesh.nodeName(at.node)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        at.path.ifEmpty { "~" }, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, color = MakoColors.faint,
+                        maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(changes[at]?.branch.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.atMost(0.45f))
+                Icon(MakoIcons.Chevron, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MakoColors.faint)
+            }
         }
     }
 }
@@ -306,55 +377,50 @@ private fun FoldersSheet(mesh: Mesh, o: Overview, project: ProjectItem, editable
     val id = project.key.removePrefix("s:")
     // What was taken out while the sheet is up, to be put back.
     var out by remember { mutableStateOf<Root?>(null) }
-    Sheet(onDismiss, stringResource(R.string.folders_of, project.label), stringResource(R.string.folders_note)) {
+    val many = project.roots.size > 1
+    Sheet(onDismiss, stringResource(R.string.folders_of, project.label), if (many) stringResource(R.string.folders_note) else "") {
         project.roots.forEachIndexed { i, r ->
-            Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("#" + r.label(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val n = project.rootOf.values.count { it == i }
-                    Text(
-                        dotted(r.remote, pluralStringResource(R.plurals.sessions_count, n, n)), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+            Column(Modifier.fillMaxWidth().lineAbove(i > 0, MakoSpace.Gutter).padding(vertical = 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MakoIcons.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(MakoSpace.RowGap))
+                    Column(Modifier.weight(1f)) {
+                        Text(r.label(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val n = project.rootOf.values.count { it == i }
+                        Text(
+                            dotted(r.remote, pluralStringResource(R.plurals.sessions_count, n, n)), style = MaterialTheme.typography.bodySmall,
+                            color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (editable && many) LinkButton(stringResource(R.string.take_out), { out = r; act { mesh.takeOut(id, r.id) } })
                 }
-                if (editable && project.roots.size > 1) TextButton(onClick = { out = r; act { mesh.takeOut(id, r.id) } }) { Text(stringResource(R.string.take_out)) }
-            }
-            for (at in r.locations) {
-                val node = o.nodes.firstOrNull { it.id == at.node }
-                val reached = node?.hasSessionRoute() == true
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = reached, role = Role.Button) { onOpen(at, false) }.heightIn(min = 40.dp)
-                        .padding(horizontal = MakoSpace.Gutter),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Dot(MakoColors.statusFill(if (reached) StatusColors.Good else StatusColors.Idle), size = 6.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(mesh.nodeName(at.node), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        at.path.ifEmpty { "~" }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MakoColors.faint,
-                        maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f),
-                    )
+                for (at in r.locations) {
+                    val reached = o.nodes.firstOrNull { it.id == at.node }?.hasSessionRoute() == true
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = reached, role = Role.Button) { onOpen(at, false) }.heightIn(min = 30.dp)
+                            .alpha(if (reached) 1f else 0.5f).padding(start = ActionInset, end = MakoSpace.Gutter),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            mesh.nodeName(at.node), Modifier.width(104.dp).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            at.path.ifEmpty { "~" }, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, color = MakoColors.faint,
+                            maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
         out?.let { r ->
-            Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.taken_out, r.label()), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { out = null; act { mesh.putBack(id, r.id) } }) { Text(stringResource(R.string.undo)) }
+                LinkButton(stringResource(R.string.undo), { out = null; act { mesh.putBack(id, r.id) } })
             }
         }
-        if (editable) Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp).toggleable(project.giveDirs, role = Role.Switch) { on -> act { mesh.giveDirs(id, on) } }
-                .padding(horizontal = MakoSpace.Gutter, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.give_dirs), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(R.string.give_dirs_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(project.giveDirs, onCheckedChange = null)
-        }
+        if (editable && many) SwitchRow(
+            stringResource(R.string.give_dirs), stringResource(R.string.give_dirs_note), project.giveDirs, Modifier.lineAbove(start = MakoSpace.Gutter),
+        ) { on -> act { mesh.giveDirs(id, on) } }
     }
 }

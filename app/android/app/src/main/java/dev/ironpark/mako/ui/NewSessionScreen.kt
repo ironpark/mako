@@ -1,44 +1,12 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.sp
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,66 +14,56 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.DesktopAccessDisabled
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.envelope
-import dev.ironpark.mako.workspace.view
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
 import dev.ironpark.mako.v2.ListAgentModels
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.OpenSession
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.Worktree
-import kotlinx.coroutines.CancellationException
+import dev.ironpark.mako.workspace.Folder
+import dev.ironpark.mako.workspace.view
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 /**
  * NewSessionScreen starts an agent on one of the computers that let this
@@ -162,11 +120,9 @@ internal fun NewSessionScreen(
     var selectedEffort by rememberSaveable(node?.id, agent) { mutableStateOf("") }
     var showOverflowModels by rememberSaveable(node?.id, agent) { mutableStateOf(false) }
 
-    // First prompt and expandable launch options.
+    // The first prompt, and the word of the sentence under it that is being changed.
     var prompt by rememberSaveable { mutableStateOf(initialPrompt) }
-    var optionsExpanded by rememberSaveable { mutableStateOf(initialWorktree || initialBranch.isNotEmpty()) }
-    var settingsExpanded by rememberSaveable { mutableStateOf(false) }
-    var pickingFolder by rememberSaveable(node?.id) { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf<LaunchWord?>(null) }
     var sessionName by rememberSaveable { mutableStateOf("") }
     var yolo by rememberSaveable(node?.id, agent, profile) { mutableStateOf(defaultYolo) }
     var useWorktree by rememberSaveable { mutableStateOf(initialWorktree) }
@@ -228,699 +184,203 @@ internal fun NewSessionScreen(
     val act = actor()
     val willSendPrompt = !isShell && prompt.isNotBlank()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (project != null) stringResource(R.string.new_session_in, project.label)
-                        else stringResource(R.string.new_session),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
-                },
-            )
-        },
-        bottomBar = {
-            if (node != null) Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) {
-                        Button(
-                            enabled = agent.isNotEmpty() && !starting,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(start = 24.dp, end = 9.dp),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = if (LocalMakoDark.current) 0.dp else 6.dp),
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                            onClick = {
-                                starting = true
-                                act {
-                                    try {
-                                        val req = OpenSession.newBuilder()
-                                            .setNodeId(node.id)
-                                            .setAgent(agent)
-                                            .setProfile(profile)
-                                            .setProject(folder.trim())
-                                            .setCols(COLS)
-                                            .setRows(ROWS)
-                                        if (sessionName.isNotBlank()) {
-                                            req.setName(sessionName.trim())
-                                        }
-                                        if (willSendPrompt) {
-                                            req.setPrompt(prompt.trim())
-                                        }
-                                        if (useWorktree) {
-                                            // Newer daemons name an empty worktree branch after the repository + random ID.
-                                            val wtBranch = if (branch.isBlank() && (node.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND)) {
-                                                ""
-                                            } else {
-                                                resolveWorktreeBranch(
-                                                    branchInput = branch,
-                                                    agent = agent,
-                                                    sessionName = sessionName,
-                                                )
-                                            }
-                                            val wt = Worktree.newBuilder()
-                                                .setRepo(folder.trim())
-                                                .setBranch(wtBranch)
-                                            if (initialBase.isNotEmpty()) wt.setBase(initialBase)
-                                            if (initialStart.isNotEmpty()) wt.setStart(initialStart)
-                                            req.setWorktree(wt.build())
-                                        }
-                                        if (supportsOverrides && !isShell) {
-                                            if (selectedModel.isNotEmpty()) {
-                                                req.setModel(selectedModel)
-                                            }
-                                            if (selectedEffort.isNotEmpty() && selectedEffort in efforts) {
-                                                req.setEffort(selectedEffort)
-                                            }
-                                            if (yolo != defaultYolo) {
-                                                req.setYolo(yolo)
-                                            }
-                                        }
-                                        val s = mesh.daemon.startSession(req.build())
-                                        mesh.refreshSessions()
-                                        onStarted(s)
-                                    } finally {
-                                        starting = false
-                                    }
-                                }
-                            },
-                        ) {
-                            // Where it starts and with whom, as the button's own words; an arrow, or a plane when it sends the prompt too.
-                            val where = folder.trim().takeIf { it.isNotEmpty() }?.let { baseName(it) }
-                            Text(
-                                if (where != null) stringResource(R.string.launch_start_in, where, agent) else stringResource(R.string.start_agent, agent),
-                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box(
-                                Modifier.size(38.dp).background(MaterialTheme.colorScheme.onPrimary.copy(alpha = if (agent.isNotEmpty() && !starting) 1f else 0.5f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (starting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
-                                else Icon(
-                                    if (willSendPrompt) Icons.AutoMirrored.Rounded.Send else Icons.AutoMirrored.Filled.ArrowForward,
-                                    if (willSendPrompt) stringResource(R.string.launch_start_and_send) else null,
-                                    Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+    fun start(node: Node) {
+        starting = true
+        act {
+            try {
+                val req = OpenSession.newBuilder()
+                    .setNodeId(node.id)
+                    .setAgent(agent)
+                    .setProfile(profile)
+                    .setProject(folder.trim())
+                    .setCols(COLS)
+                    .setRows(ROWS)
+                if (sessionName.isNotBlank()) {
+                    req.setName(sessionName.trim())
+                }
+                if (willSendPrompt) {
+                    req.setPrompt(prompt.trim())
+                }
+                if (useWorktree) {
+                    // Newer daemons name an empty worktree branch after the repository + random ID.
+                    val wtBranch = if (branch.isBlank() && (node.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND)) {
+                        ""
+                    } else {
+                        resolveWorktreeBranch(
+                            branchInput = branch,
+                            agent = agent,
+                            sessionName = sessionName,
+                        )
+                    }
+                    val wt = Worktree.newBuilder()
+                        .setRepo(folder.trim())
+                        .setBranch(wtBranch)
+                    if (initialBase.isNotEmpty()) wt.setBase(initialBase)
+                    if (initialStart.isNotEmpty()) wt.setStart(initialStart)
+                    req.setWorktree(wt.build())
+                }
+                if (supportsOverrides && !isShell) {
+                    if (selectedModel.isNotEmpty()) {
+                        req.setModel(selectedModel)
+                    }
+                    if (selectedEffort.isNotEmpty() && selectedEffort in efforts) {
+                        req.setEffort(selectedEffort)
+                    }
+                    if (yolo != defaultYolo) {
+                        req.setYolo(yolo)
                     }
                 }
+                val s = mesh.daemon.startSession(req.build())
+                mesh.refreshSessions()
+                onStarted(s)
+            } finally {
+                starting = false
             }
-        },
-    ) { pad ->
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (project != null) stringResource(R.string.new_session_in, project.label) else stringResource(R.string.new_session),
+                Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            CloseButton(onBack)
+        }
         if (node == null) {
-            Box(Modifier.padding(pad)) {
-                Message(
-                    stringResource(R.string.no_computers_to_run),
-                    stringResource(R.string.no_computers_to_run_body),
-                    icon = Icons.Outlined.DesktopAccessDisabled,
+            Message(stringResource(R.string.no_computers_to_run), stringResource(R.string.no_computers_to_run_body), icon = MakoIcons.Computer)
+            return@Column
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = MakoSpace.Gutter)) {
+            if (!isShell) MakoField(
+                prompt, { prompt = it }, stringResource(R.string.launch_prompt_hint), Modifier.padding(bottom = 10.dp), singleLine = false, minLines = 5, maxLines = 12,
+            )
+            val modelWord = if (selectedModel.isEmpty() && selectedEffort.isEmpty()) stringResource(R.string.launch_default_model) else listOf(
+                if (selectedModel.isEmpty()) stringResource(R.string.launch_default_model) else findCatalogModel(models, selectedModel)?.let(::modelDisplayName) ?: shortModel(selectedModel),
+                if (selectedEffort.isEmpty()) "" else effortDisplayName(selectedEffort),
+            ).filter { it.isNotEmpty() }.joinToString(" ")
+            val computer = node.name to LaunchWord.Computer
+            val place = folder.trim().let { baseName(it).ifEmpty { it } }.ifEmpty { "~" } to LaunchWord.Folder
+            val who = listOf(agent, profile).filter { it.isNotEmpty() }.joinToString(" ") to LaunchWord.Agent
+            val copy = stringResource(if (useWorktree) R.string.launch_new_worktree else R.string.launch_same_branch) to LaunchWord.Worktree
+            val pick = { word: LaunchWord -> picking = word }
+            when {
+                isShell -> Sentence(stringResource(R.string.launch_sentence_shell), listOf(computer, place, who, copy), pick)
+                !supportsOverrides -> Sentence(stringResource(R.string.launch_sentence_plain), listOf(computer, place, who, copy), pick)
+                else -> Sentence(
+                    stringResource(R.string.launch_sentence),
+                    listOf(
+                        computer, place, who, modelWord to LaunchWord.Model,
+                        stringResource(if (yolo) R.string.launch_asks_not else R.string.launch_asks) to LaunchWord.Permission, copy,
+                    ), pick,
                 )
             }
-            return@Scaffold
+            MakoField(sessionName, { sessionName = it }, stringResource(R.string.launch_session_name_hint), Modifier.padding(top = 12.dp, bottom = 12.dp))
         }
+        MakoButton(
+            when {
+                starting -> stringResource(R.string.launch_starting)
+                isShell -> stringResource(R.string.start_agent, agent)
+                willSendPrompt -> stringResource(R.string.launch_start_and_send)
+                else -> stringResource(R.string.launch_empty)
+            },
+            { start(node) }, Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 10.dp), enabled = agent.isNotEmpty() && !starting,
+        )
+    }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .consumeWindowInsets(pad)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // What to start on leads: the first prompt, and the folder it is given in.
+    if (node == null) return
+    val done = { picking = null }
+    when (picking) {
+        null -> {}
+        LaunchWord.Computer -> Sheet(done, stringResource(R.string.computer)) {
+            usable.forEachIndexed { i, n -> PickRow(n.name, "", n.id == node.id, Modifier.lineAbove(i > 0, MakoSpace.Gutter)) { nodeId = n.id; done() } }
+        }
+        LaunchWord.Folder -> {
             val workspace by mesh.workspace.collectAsState()
             val view = remember(workspace.state) { workspace.state.view() }
-            val paths = remember(node.id, own, sessions, view.projects) {
-                launchFolders(node.id, sessions, view, own)
+            val paths = remember(node.id, own, sessions, view.projects) { launchFolders(node.id, sessions, view, own) }
+            LaunchFolderSheet(node.name, paths, folder, done) { folder = it; done() }
+        }
+        LaunchWord.Agent -> Sheet(done, stringResource(R.string.agent)) {
+            node.agentsList.forEachIndexed { i, a ->
+                PickRow(a.name, a.signInNote.trim(), a.name == agent, Modifier.lineAbove(i > 0, MakoSpace.Gutter)) { agent = a.name }
             }
-            if (pickingFolder) LaunchFolderSheet(
-                nodeName = node.name,
-                paths = paths,
-                selected = folder,
-                onDismiss = { pickingFolder = false },
-                onSelect = { folder = it; pickingFolder = false },
-            )
-            Surface(
-                shape = MakoShapes.Card,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shadowElevation = if (LocalMakoDark.current) 0.dp else 4.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)).padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)) {
-                    if (!isShell) {
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(stringResource(R.string.launch_prompt)) }
-                                append(" · ")
-                                append(stringResource(R.string.optional))
-                            },
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val promptStyle = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 25.sp, color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        BasicTextField(
-                            value = prompt, onValueChange = { prompt = it },
-                            textStyle = promptStyle, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            minLines = 4, maxLines = 8,
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp, bottom = 10.dp),
-                        ) { field ->
-                            Box {
-                                if (prompt.isEmpty()) Text(stringResource(R.string.launch_prompt_hint), style = promptStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                field()
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(end = 6.dp), color = MakoColors.hairline)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { pickingFolder = true }
-                            .heightIn(min = 56.dp).padding(top = 10.dp, bottom = 6.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(dotted(stringResource(R.string.folder), node.name), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(folder.ifBlank { stringResource(R.string.folder_hint) }, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.folder_other), Modifier.size(20.dp))
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (path in paths.take(3)) {
-                            val name = baseName(path)
-                            if (name.isEmpty() || paths.count { baseName(it) == name } > 1) continue
-                            LaunchChip(
-                                selected = folder == path,
-                                onClick = { folder = path },
-                                label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                }
+            val profiles = agentInfo?.profilesList.orEmpty().ifEmpty { agentInfo?.profileDetailsList.orEmpty().map { it.name } }
+            if (profiles.isNotEmpty()) {
+                ListHeading(stringResource(R.string.profile))
+                PickRow(stringResource(R.string.profile_default), "", profile.isEmpty()) { profile = "" }
+                for (p in profiles) PickRow(
+                    p, agentInfo?.profileDetailsList?.firstOrNull { it.name == p }?.description.orEmpty(), p == profile, Modifier.lineAbove(start = MakoSpace.Gutter),
+                ) { profile = p }
             }
-
-            // Who answers it, where, and with what: as it stands in two lines, opened to change.
-            val settingsChevron by animateFloatAsState(
-                targetValue = if (settingsExpanded) 180f else 0f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "settingsChevron",
-            )
-            val modelLabel = if (selectedModel.isEmpty()) stringResource(R.string.launch_default)
-            else findCatalogModel(models, selectedModel)?.let(::modelDisplayName) ?: shortModel(selectedModel)
-            val effortLabel = if (selectedEffort.isEmpty()) stringResource(R.string.launch_default) else effortDisplayName(selectedEffort)
-            val overridable = supportsOverrides && !isShell && models.isNotEmpty()
-            Surface(
-                shape = MakoShapes.Card,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
-                    val state = stringResource(if (settingsExpanded) R.string.expanded else R.string.collapsed)
-                    Row(
-                        Modifier.fillMaxWidth().semantics { stateDescription = state }
-                            .clickable(role = Role.Button) { settingsExpanded = !settingsExpanded }
-                            .heightIn(min = 66.dp).padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AgentAvatar(agent, agentColor(nodes, node.id, agent), null, size = 38.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                dotted(agent, stringResource(R.string.launch_profile_named, profile.ifEmpty { stringResource(R.string.profile_default) })),
-                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                dotted(
-                                    node.name,
-                                    stringResource(R.string.launch_model_named, modelLabel).takeIf { overridable },
-                                    stringResource(R.string.launch_effort_named, effortLabel).takeIf { overridable && efforts.isNotEmpty() },
-                                ),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        Text(
-                            stringResource(if (settingsExpanded) R.string.fold else R.string.change),
-                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 8.dp, end = 2.dp),
-                        )
-                        Icon(
-                            Icons.Outlined.KeyboardArrowDown, null,
-                            modifier = Modifier.size(18.dp).rotate(settingsChevron),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = settingsExpanded,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                    ) {
-                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                            HorizontalDivider(Modifier.padding(bottom = 12.dp), color = MakoColors.hairline)
-            Column(Modifier.fillMaxWidth()) {
-                CardSectionTitle(stringResource(R.string.computer))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (n in usable) {
-                        LaunchChip(
-                            selected = n.id == node.id,
-                            onClick = { nodeId = n.id },
-                            label = { Text(n.name) },
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    Modifier.padding(vertical = 8.dp),
-                    color = MakoColors.hairline,
+        }
+        LaunchWord.Model -> Sheet(done, stringResource(R.string.launch_model_effort)) {
+            val usualModel = profileInfo?.model?.takeIf { it.isNotBlank() }?.let { findCatalogModel(models, it)?.let(::modelDisplayName) ?: shortModel(it) }
+            PickRow(usualModel?.let { stringResource(R.string.launch_default_named, it) } ?: stringResource(R.string.launch_default), "", selectedModel.isEmpty()) { selectedModel = "" }
+            val first = models.filterNot { it.overflow }.ifEmpty { models }
+            val more = if (first.size == models.size) emptyList() else models.filter { it.overflow }
+            for (m in first + more.filter { showOverflowModels || it.id == selectedModel }) PickRow(
+                modelDisplayName(m), "", selectedModel == m.id, Modifier.lineAbove(start = MakoSpace.Gutter),
+            ) { selectedModel = m.id }
+            Row(Modifier.padding(horizontal = 6.dp)) {
+                if (more.isNotEmpty()) LinkButton(
+                    if (showOverflowModels) stringResource(R.string.launch_fewer_models) else stringResource(R.string.launch_more_models, more.size),
+                    { showOverflowModels = !showOverflowModels },
                 )
-
-                CardSectionTitle(stringResource(R.string.agent))
+                Spacer(Modifier.weight(1f))
+                LinkButton(stringResource(if (catalogLoading) R.string.launch_loading_models else R.string.launch_refresh_models), { if (!catalogLoading) catalogRefreshNonce++ })
+            }
+            if (efforts.isNotEmpty()) {
+                ListHeading(stringResource(R.string.launch_effort))
+                val usualEffort = profileInfo?.effort?.takeIf { it.isNotBlank() }?.let(::effortDisplayName)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.padding(horizontal = MakoSpace.Gutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    for (a in node.agentsList) {
-                        LaunchChip(
-                            selected = a.name == agent,
-                            onClick = { agent = a.name },
-                            label = { Text(a.name) },
-                            leadingIcon = { AgentAvatar(a.name, agentColor(nodes, node.id, a.name), null, size = 22.dp) },
-                        )
-                    }
-                }
-
-                val signInNote = agentInfo?.signInNote.orEmpty().trim()
-                AnimatedVisibility(visible = signInNote.isNotEmpty()) {
-                    Text(
-                        signInNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-
-                val profiles = remember(agentInfo) {
-                    agentInfo?.profilesList.orEmpty().ifEmpty {
-                        agentInfo?.profileDetailsList.orEmpty().map { it.name }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = profiles.isNotEmpty(),
-                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                ) {
-                    Column(Modifier.padding(top = 8.dp)) {
-                        HorizontalDivider(
-                            Modifier.padding(bottom = 8.dp),
-                            color = MakoColors.hairline,
-                        )
-                        CardSectionTitle(stringResource(R.string.profile))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            LaunchChip(
-                                selected = profile.isEmpty(),
-                                onClick = { profile = "" },
-                                label = { Text(stringResource(R.string.profile_default)) },
-                            )
-                            for (p in profiles) {
-                                LaunchChip(
-                                    selected = p == profile,
-                                    onClick = { profile = p },
-                                    label = { Text(p) },
-                                )
-                            }
-                        }
-                        val profileDesc = profileInfo?.description.orEmpty()
-                        AnimatedVisibility(visible = profileDesc.isNotBlank()) {
-                            Text(
-                                profileDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
+                    ChoiceChip(usualEffort?.let { stringResource(R.string.launch_default_named, it) } ?: stringResource(R.string.launch_default), selectedEffort.isEmpty()) { selectedEffort = "" }
+                    for (e in efforts) ChoiceChip(effortDisplayName(e), selectedEffort == e) { selectedEffort = e }
                 }
             }
-
-            AnimatedVisibility(
-                visible = supportsOverrides && !isShell && (catalogLoading || models.isNotEmpty()),
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    HorizontalDivider(Modifier.padding(bottom = 10.dp), color = MakoColors.hairline)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CardSectionTitle(stringResource(R.string.launch_model_effort), Modifier.padding(bottom = 0.dp))
-                        if (catalogLoading) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp)
-                                Text(
-                                    stringResource(R.string.launch_loading_models),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = { catalogRefreshNonce++ },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Refresh,
-                                    stringResource(R.string.launch_refresh_models),
-                                    Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    if (models.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        val primaryModels = remember(models) {
-                            models.filterNot { it.overflow }.ifEmpty { models }
-                        }
-                        val overflowModels = remember(models, primaryModels) {
-                            if (primaryModels.size == models.size) emptyList()
-                            else models.filter { it.overflow }
-                        }
-                        val visibleModels = remember(primaryModels, overflowModels, showOverflowModels, selectedModel) {
-                            if (showOverflowModels) primaryModels + overflowModels
-                            else {
-                                val selectedOverflow = overflowModels.filter { it.id == selectedModel }
-                                primaryModels + selectedOverflow
-                            }
-                        }
-                        val defaultModelLabel = profileInfo?.model?.takeIf { it.isNotBlank() }?.let { def ->
-                            findCatalogModel(models, def)?.let(::modelDisplayName) ?: shortModel(def)
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            LaunchChip(
-                                selected = selectedModel.isEmpty(),
-                                onClick = { selectedModel = "" },
-                                label = {
-                                    Text(
-                                        if (defaultModelLabel != null) stringResource(R.string.launch_default_named, defaultModelLabel)
-                                        else stringResource(R.string.launch_default),
-                                    )
-                                },
-                            )
-                            for (m in visibleModels) {
-                                LaunchChip(
-                                    selected = selectedModel == m.id,
-                                    onClick = { selectedModel = if (selectedModel == m.id) "" else m.id },
-                                    label = { Text(modelDisplayName(m)) },
-                                )
-                            }
-                            if (overflowModels.isNotEmpty()) {
-                                LaunchChip(
-                                    selected = false,
-                                    onClick = { showOverflowModels = !showOverflowModels },
-                                    label = {
-                                        Text(
-                                            if (showOverflowModels) stringResource(R.string.launch_fewer_models)
-                                            else stringResource(R.string.launch_more_models, overflowModels.size),
-                                        )
-                                    },
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = efforts.isNotEmpty(),
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                        ) {
-                            Column(Modifier.padding(top = 8.dp)) {
-                                HorizontalDivider(
-                                    Modifier.padding(bottom = 8.dp),
-                                    color = MakoColors.hairline,
-                                )
-                                CardSectionTitle(stringResource(R.string.launch_effort))
-                                val defaultEffortLabel = profileInfo?.effort?.takeIf { it.isNotBlank() }?.let(::effortDisplayName)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    LaunchChip(
-                                        selected = selectedEffort.isEmpty(),
-                                        onClick = { selectedEffort = "" },
-                                        label = {
-                                            Text(
-                                                if (defaultEffortLabel != null) stringResource(R.string.launch_default_named, defaultEffortLabel)
-                                                else stringResource(R.string.launch_default),
-                                            )
-                                        },
-                                    )
-                                    for (e in efforts) {
-                                        LaunchChip(
-                                            selected = selectedEffort == e,
-                                            onClick = { selectedEffort = if (selectedEffort == e) "" else e },
-                                            label = { Text(effortDisplayName(e)) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-                        }
-                    }
-                }
-            }
-
-            // Card 5: Expandable Launch Options (Session name, YOLO mode, Git Worktree)
-            val activeOptionBadges = buildList {
-                if (sessionName.isNotBlank()) add(sessionName.trim())
-                if (supportsOverrides && !isShell && yolo) add(stringResource(R.string.launch_yolo_badge))
-                if (useWorktree) {
-                    add(branch.trim().ifEmpty { stringResource(R.string.launch_worktree_badge) })
-                }
-            }
-            val optionsChevron by animateFloatAsState(
-                targetValue = if (optionsExpanded) 180f else 0f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "optionsChevron",
-            )
-
-            Surface(
-                shape = MakoShapes.Card,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { optionsExpanded = !optionsExpanded }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Tune,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.launch_options),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (!optionsExpanded && activeOptionBadges.isNotEmpty()) {
-                                Text(
-                                    activeOptionBadges.joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Icon(
-                            Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = stringResource(if (optionsExpanded) R.string.expanded else R.string.collapsed),
-                            modifier = Modifier.size(20.dp).rotate(optionsChevron),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = optionsExpanded,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                    ) {
-                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                            HorizontalDivider(
-                                Modifier.padding(bottom = 12.dp),
-                                color = MakoColors.hairline,
-                            )
-
-                            // Session name
-                            CardSectionTitle(stringResource(R.string.launch_session_name))
-                            OutlinedTextField(
-                                value = sessionName,
-                                onValueChange = { sessionName = it },
-                                placeholder = { Text(stringResource(R.string.launch_session_name_hint)) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-
-                            // YOLO mode toggle (hidden for shell or older daemons)
-                            AnimatedVisibility(visible = supportsOverrides && !isShell) {
-                                Column {
-                                    HorizontalDivider(
-                                        Modifier.padding(vertical = 12.dp),
-                                        color = MakoColors.hairline,
-                                    )
-                                    OptionToggleRow(
-                                        title = stringResource(R.string.launch_yolo),
-                                        subtitle = stringResource(R.string.launch_yolo_body),
-                                        icon = Icons.Outlined.Bolt,
-                                        checked = yolo,
-                                        onCheckedChange = { yolo = it },
-                                    )
-                                }
-                            }
-
-                            // New Git Worktree toggle + optional branch name
-                            HorizontalDivider(
-                                Modifier.padding(vertical = 12.dp),
-                                color = MakoColors.hairline,
-                            )
-                            OptionToggleRow(
-                                title = stringResource(R.string.launch_worktree),
-                                subtitle = stringResource(R.string.launch_worktree_body),
-                                icon = Icons.Outlined.AccountTree,
-                                checked = useWorktree,
-                                onCheckedChange = { useWorktree = it },
-                            )
-                            AnimatedVisibility(
-                                visible = useWorktree,
-                                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
-                            ) {
-                                Column(Modifier.padding(top = 10.dp)) {
-                                    CardSectionTitle(stringResource(R.string.launch_branch_name))
-                                    OutlinedTextField(
-                                        value = branch,
-                                        onValueChange = { branch = it },
-                                        placeholder = { Text(stringResource(R.string.launch_branch_hint)) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
+        }
+        LaunchWord.Permission -> Sheet(done, stringResource(R.string.launch_permission)) {
+            PickRow(stringResource(R.string.launch_asks_title), stringResource(R.string.launch_asks_body), !yolo) { yolo = false; done() }
+            PickRow(stringResource(R.string.launch_asks_not_title), stringResource(R.string.launch_yolo_body), yolo, Modifier.lineAbove(start = MakoSpace.Gutter)) { yolo = true; done() }
+        }
+        LaunchWord.Worktree -> Sheet(done, stringResource(R.string.launch_where)) {
+            PickRow(stringResource(R.string.launch_same_branch), stringResource(R.string.launch_same_branch_body), !useWorktree) { useWorktree = false; done() }
+            PickRow(stringResource(R.string.launch_new_worktree), stringResource(R.string.launch_worktree_body), useWorktree, Modifier.lineAbove(start = MakoSpace.Gutter)) { useWorktree = true }
+            if (useWorktree) MakoField(branch, { branch = it }, stringResource(R.string.launch_branch_hint), Modifier.padding(horizontal = MakoSpace.Gutter, vertical = 8.dp))
         }
     }
 }
 
-@Composable
-private fun LaunchCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Surface(
-        shape = MakoShapes.Card,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                .padding(16.dp),
-            content = content,
-        )
-    }
-}
+/** LaunchWord is a word of the sentence that says how a session starts, which is pressed to say another. */
+private enum class LaunchWord { Computer, Folder, Agent, Model, Permission, Worktree }
 
-@Composable
-private fun CardSectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(bottom = 4.dp),
-    )
-}
+private val Placeholder = Regex("""%(\d)\${'$'}s""")
 
+/**
+ * Sentence says in [format], whose places are taken by [words] in their
+ * order, how a session starts: what can be changed is underlined in it.
+ */
 @Composable
-private fun OptionToggleRow(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+private fun Sentence(format: String, words: List<Pair<String, LaunchWord>>, onPick: (LaunchWord) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val style = TextLinkStyles(SpanStyle(color = colors.onSurface, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline))
+    val pick by rememberUpdatedState(onPick)
+    val said = remember(format, words, style) {
+        buildAnnotatedString {
+            var at = 0
+            for (place in Placeholder.findAll(format)) {
+                append(format.substring(at, place.range.first))
+                val (word, what) = words[place.groupValues[1].toInt() - 1]
+                withLink(LinkAnnotation.Clickable(what.name, style) { pick(what) }) { append(word) }
+                at = place.range.last + 1
+            }
+            append(format.substring(at))
         }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+    HorizontalDivider(color = MakoColors.hairline)
+    Text(said, Modifier.fillMaxWidth().padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 38.sp), color = MakoColors.faint)
 }
 
 /** A session started here opens at a desktop window's size, where it is likely seen next. */
@@ -952,25 +412,4 @@ internal fun resolveWorktreeBranch(
     val slug = rawSeed.replace(NON_BRANCH_SLUG, "-").trim('-').take(24).trimEnd('-').ifEmpty { "session" }
     val stamp = SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date(nowMillis))
     return "mako/$slug-$stamp"
-}
-
-/** LaunchChip is one of a few to pick from: the app's black when picked, a grey set into the card when not. */
-@Composable
-private fun LaunchChip(
-    selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
-    leadingIcon: (@Composable () -> Unit)? = null,
-) {
-    FilterChip(
-        selected = selected, onClick = onClick, label = label, leadingIcon = leadingIcon,
-        shape = CircleShape,
-        border = null,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    )
 }

@@ -1,6 +1,5 @@
 package dev.ironpark.mako.ui
 
-import androidx.compose.ui.text.input.TextFieldValue
 import dev.ironpark.mako.ApprovalReceiver
 import dev.ironpark.mako.MeshService
 import dev.ironpark.mako.net.MakoException
@@ -66,7 +65,7 @@ class SecretPromptTest {
         val drafts = SecretDrafts()
         val s1 = session("s1", secret("a1"))
         val d = drafts.of(s1)
-        d.text = TextFieldValue("hunter2")
+        d.text = "hunter2"
         assertSame(d, drafts.of(s1))
         // Another approval of the same session is another draft.
         assertNotSame(d, drafts.of(session("s1", secret("a2"))))
@@ -75,15 +74,15 @@ class SecretPromptTest {
         // Still asked for: kept. Answered or withdrawn: dropped, and cleared.
         drafts.retain(listOf(s1))
         assertEquals(1, drafts.size)
-        assertEquals("hunter2", drafts.of(s1).text.text)
+        assertEquals("hunter2", drafts.of(s1).text)
         drafts.retain(listOf(session("s1", null), session("s2", Approval.newBuilder().setId("a1").setKind("shell").build())))
         assertEquals(0, drafts.size)
-        assertEquals("", d.text.text)
+        assertEquals("", d.text)
     }
 
     @Test fun aCardLeavingKeepsNoDraft() {
         val drafts = SecretDrafts()
-        drafts.of(session("s1", secret("a1")), keep = false).text = TextFieldValue("x")
+        drafts.of(session("s1", secret("a1")), keep = false).text = "x"
         assertEquals(0, drafts.size)
         val kept = drafts.of(session("s1", secret("a1")))
         assertSame(kept, drafts.of(session("s1", secret("a1")), keep = false))
@@ -92,14 +91,14 @@ class SecretPromptTest {
     @Test fun aDraftSentIsDroppedAndCleared() {
         val drafts = SecretDrafts()
         val d = drafts.of(SecretDrafts.key("n1", "s1", "a1"))
-        d.text = TextFieldValue("hunter2")
+        d.text = "hunter2"
         drafts.drop(SecretDrafts.key("n1", "s1", "a1"))
         assertEquals(0, drafts.size)
-        assertEquals("", d.text.text)
+        assertEquals("", d.text)
     }
 
     @Test fun sendsTheSecretAndClearsItsBytes() = runBlocking {
-        val d = SecretDraft().apply { text = TextFieldValue("hunter2 비밀") }
+        val d = SecretDraft().apply { text = "hunter2 비밀" }
         var sent: ByteArray? = null
         var copy = ""
         var sendingWhileSent = false
@@ -112,9 +111,9 @@ class SecretPromptTest {
     }
 
     @Test fun aRefusalKeepsWhatWasTypedAndSaysWhy() = runBlocking {
-        val d = SecretDraft().apply { text = TextFieldValue("hunter2") }
+        val d = SecretDraft().apply { text = "hunter2" }
         assertFalse(sendSecret(d, "too long") { throw MakoException("the secret does not open") })
-        assertEquals("hunter2", d.text.text)
+        assertEquals("hunter2", d.text)
         assertEquals("the secret does not open", d.error)
         assertFalse(d.sending)
         // Typing again, or another try that is taken, clears it.
@@ -123,22 +122,22 @@ class SecretPromptTest {
     }
 
     @Test fun aSecretTooLongIsNotSent() = runBlocking {
-        val d = SecretDraft().apply { text = TextFieldValue("x".repeat(SecretSeal.MAX_SECRET + 1)) }
+        val d = SecretDraft().apply { text = "x".repeat(SecretSeal.MAX_SECRET + 1) }
         assertFalse(sendSecret(d, "too long") { error("sent") })
         assertEquals("too long", d.error)
-        val fits = SecretDraft().apply { text = TextFieldValue("é".repeat(SecretSeal.MAX_SECRET / 2)) }
+        val fits = SecretDraft().apply { text = "é".repeat(SecretSeal.MAX_SECRET / 2) }
         assertTrue(sendSecret(fits, "too long") { })
     }
 
     @Test fun nothingOrAnAnswerOnItsWayIsNotSentAgain() = runBlocking {
         assertFalse(sendSecret(SecretDraft(), "too long") { error("sent") })
-        val d = SecretDraft().apply { text = TextFieldValue("hunter2"); sending = true }
+        val d = SecretDraft().apply { text = "hunter2"; sending = true }
         assertFalse(sendSecret(d, "too long") { error("sent") })
         assertTrue(d.sending)
     }
 
     @Test fun aCancelledSendIsNotAnError() {
-        val d = SecretDraft().apply { text = TextFieldValue("hunter2") }
+        val d = SecretDraft().apply { text = "hunter2" }
         assertThrows(CancellationException::class.java) {
             runBlocking { sendSecret(d, "too long") { throw CancellationException("gone") } }
         }

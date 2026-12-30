@@ -7,7 +7,6 @@
     <string name="usage_quota">Quota</string>
     <string name="usage_left_pct">%1$d%% left</string>
 
-    <string name="sleep_session_menu">Sleep session</string>
 
     <plurals name="tasks_running_count">
         <item quantity="one">%1$d running task</item>

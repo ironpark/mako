@@ -12,12 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
@@ -199,15 +195,15 @@ internal fun PanelsScreen(mesh: Mesh, node: String, space: String, onBack: () ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
         )
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 !supported -> Message(stringResource(R.string.panels), stringResource(R.string.panels_unsupported, mesh.nodeName(node)),
-                    icon = Icons.Outlined.Dashboard)
+                    icon = MakoIcons.Panel)
                 list.isEmpty() -> Message(stringResource(R.string.panels), error.ifEmpty { stringResource(R.string.panels_none, mesh.nodeName(node)) },
-                    icon = Icons.Outlined.Dashboard)
+                    icon = MakoIcons.Panel)
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
                     if (error.isNotEmpty()) item {
                         Text(error, Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -232,7 +228,7 @@ internal fun PanelRow(p: Panel, computer: String, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 12.dp).alpha(if (missing) 0.55f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (agent) Icons.Outlined.SmartToy else Icons.Outlined.Extension, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(if (agent) MakoIcons.Agents else MakoIcons.Panel, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(p.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -243,6 +239,6 @@ internal fun PanelRow(p: Panel, computer: String, onClick: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+        Icon(MakoIcons.Chevron, null, tint = MaterialTheme.colorScheme.outline)
     }
 }

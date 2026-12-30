@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="launch_prompt">First prompt</string>
-    <string name="launch_prompt_hint">A task to run as soon as the session starts</string>
+    <string name="launch_prompt_hint">What should it do?</string>
     <string name="launch_start_and_send">Start &amp; send</string>
     <string name="launch_model_effort">Model &amp; effort</string>
     <string name="launch_effort">Effort</string>
@@ -11,16 +10,9 @@
     <string name="launch_fewer_models">Show less</string>
     <string name="launch_loading_models">Loading models…</string>
     <string name="launch_refresh_models">Refresh models</string>
-    <string name="launch_options">Launch options</string>
-    <string name="launch_session_name">Session name</string>
     <string name="launch_session_name_hint">Optional label for this session</string>
-    <string name="launch_yolo">YOLO mode</string>
     <string name="launch_yolo_body">Run without asking for tool permissions</string>
-    <string name="launch_yolo_badge">YOLO</string>
-    <string name="launch_worktree">New Git worktree</string>
     <string name="launch_worktree_body">Start in an isolated branch and working copy</string>
-    <string name="launch_worktree_badge">Worktree</string>
-    <string name="launch_branch_name">Branch name</string>
     <string name="launch_branch_hint">Leave empty to generate a branch name</string>
     <string name="controls_permission_mode">Permission mode</string>
     <string name="controls_model_effort">Model and effort</string>

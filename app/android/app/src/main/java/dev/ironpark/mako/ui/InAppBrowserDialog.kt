@@ -8,22 +8,39 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -31,9 +48,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.workspace.view
+import java.net.URI
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.net.URI
 
 /** Returns true only for safe http(s) URLs with a non-empty host. */
 internal fun isAllowedBrowserUrl(raw: String): Boolean {
@@ -158,7 +177,7 @@ internal fun InAppBrowserDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, stringResource(R.string.close))
+                        Icon(MakoIcons.Close, stringResource(R.string.close))
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -170,20 +189,20 @@ internal fun InAppBrowserDialog(
                         Text(
                             currentUrl,
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MonoFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconButton(enabled = canGoBack, onClick = { webView?.goBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.browser_back))
+                        Icon(MakoIcons.Back, stringResource(R.string.browser_back))
                     }
                     IconButton(enabled = canGoForward, onClick = { webView?.goForward() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.browser_forward))
                     }
                     IconButton(onClick = { webView?.reload() }) {
-                        Icon(Icons.Outlined.Refresh, stringResource(R.string.browser_reload))
+                        Icon(MakoIcons.Refresh, stringResource(R.string.browser_reload))
                     }
                     IconButton(onClick = onOpenExternal) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_in_browser))

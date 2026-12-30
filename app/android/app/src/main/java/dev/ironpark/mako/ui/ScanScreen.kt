@@ -19,14 +19,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,10 +48,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,9 +69,9 @@ import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.awaitRunning
 import dev.ironpark.mako.core.mobile.Mobile
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.util.concurrent.Executors
 
 /**
  * ScanScreen reads a computer's pairing code with the camera, the QR code
@@ -98,7 +98,7 @@ fun ScanScreen(mesh: Mesh, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text(stringResource(R.string.scan_qr)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+                    IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) }
                 },
             )
         },
@@ -192,13 +192,13 @@ internal fun PairDialog(link: String, onDismiss: () -> Unit, onJoin: () -> Unit)
     val whom = code.getOrNull() ?: return
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Devices, null) },
+        icon = { Icon(MakoIcons.Computer, null) },
         title = { Text(stringResource(R.string.pair_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column {
                     if (whom.name.isNotEmpty()) Text(whom.name, style = MaterialTheme.typography.titleMedium)
-                    Text(whom.id, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text(whom.id, fontFamily = MonoFamily, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(stringResource(R.string.pair_body))
             }

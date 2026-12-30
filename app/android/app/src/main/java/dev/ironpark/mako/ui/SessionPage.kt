@@ -1,11 +1,5 @@
 package dev.ironpark.mako.ui
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,9 +58,9 @@ internal fun SessionPage(
             down.isNotEmpty() -> Message(
                 stringResource(R.string.unreachable, down.joinToString(", ") { it.name }), stringResource(R.string.offline_body),
                 stringResource(R.string.reconnect), { act { down.forEach { mesh.relink(it.id) } } },
-                icon = Icons.Outlined.CloudOff, secondary = stringResource(R.string.back), onSecondary = onBack,
+                icon = MakoIcons.Cloud, secondary = stringResource(R.string.back), onSecondary = onBack,
             )
-            else -> Message(stringResource(R.string.session_gone), "", stringResource(R.string.back), onBack, icon = Icons.Outlined.Bolt)
+            else -> Message(stringResource(R.string.session_gone), "", stringResource(R.string.back), onBack, icon = MakoIcons.Bolt)
         }
         return
     }
@@ -113,14 +107,14 @@ private fun SessionSwitcher(
     val elsewhere = o.now.needs.filter { s -> list.none { it.id == s.id } }
     Sheet(onDismiss, project?.label ?: here.label()) {
         if (elsewhere.isNotEmpty()) {
-            ListHeading(stringResource(R.string.needs_you_elsewhere), elsewhere.size)
+            ListHeading(stringResource(R.string.needs_you_elsewhere))
             for (s in elsewhere) SessionRow(mesh, o.nodes, s, o.projectOf(s), onClick = { onOpen(s.id) })
-            ListHeading(stringResource(R.string.sessions), list.size)
+            ListHeading(stringResource(R.string.sessions))
         }
         for (s in list) SessionRow(
-            mesh, o.nodes, s, project, onClick = { onOpen(s.id) }, named = false, saying = s.id != here.id, chosen = s.id == here.id, pinned = s.id in pins,
+            mesh, o.nodes, s, project, onClick = { onOpen(s.id) }, named = false, chosen = s.id == here.id, pinned = s.id in pins,
         )
-        if (onNew != null) ActionRow(Icons.Filled.Add, stringResource(R.string.new_session_here), onClick = onNew)
-        if (onProject != null) ActionRow(Icons.Outlined.Folder, stringResource(R.string.open_project), opens = true, onClick = onProject)
+        if (onNew != null) ActionRow(MakoIcons.Plus, stringResource(R.string.new_session_here), onClick = onNew)
+        if (onProject != null) ActionRow(MakoIcons.Folder, stringResource(R.string.open_project), opens = true, onClick = onProject)
     }
 }

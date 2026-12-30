@@ -2,59 +2,58 @@ package dev.ironpark.mako.ui
 
 import android.text.format.DateUtils
 import android.widget.Toast
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import dev.ironpark.mako.Mesh
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.LaptopMac
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.Icon
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.protobuf.Timestamp
+import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.AgentInfo
 import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** CapChat is the bit of SessionInfo.caps saying its conversation can be read. */
 const val CAP_CHAT = 1
@@ -260,11 +259,10 @@ private val Palette = listOf(
 
 /** The icon of a computer, by its system. */
 fun osIcon(os: String): ImageVector = when (os) {
-    "darwin" -> Icons.Outlined.LaptopMac
-    "windows" -> Icons.Outlined.DesktopWindows
-    "android" -> Icons.Outlined.PhoneAndroid
-    "linux" -> Icons.Outlined.Dns
-    else -> Icons.Outlined.Computer
+    "darwin" -> MakoIcons.Laptop
+    "android" -> MakoIcons.Phone
+    "linux" -> MakoIcons.Server
+    else -> MakoIcons.Computer
 }
 
 /** A computer's system, by its name. */
@@ -284,30 +282,34 @@ fun Dot(color: Color, modifier: Modifier = Modifier, size: Dp = 10.dp) {
     Box(modifier.size(size).background(color, CircleShape))
 }
 
+/** The width a status's dot is drawn at, and of the ground kept clear round it. */
+private val StatusDot = 10.dp
+private val StatusDotRing = 2.5.dp
+
 /**
- * AgentAvatar is an agent's desktop glyph in its colour, with the session's
- * status as a dot on its corner.
+ * AgentAvatar is an agent's desktop glyph in its colour on a disc of no
+ * colour, so that the one that stands out is the status, a dot on its
+ * corner. [ground] is what the avatar stands on, which the dot is cut out of.
  */
 @Composable
-fun AgentAvatar(agent: String, color: Color, status: Color?, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+fun AgentAvatar(
+    agent: String, color: Color, status: Color?, modifier: Modifier = Modifier, size: Dp = 40.dp,
+    ground: Color = MaterialTheme.colorScheme.surface, disc: Boolean = true,
+) {
+    val ink = if (LocalMakoDark.current) color else lerp(color, Color.Black, 0.22f)
     Box(modifier.size(size)) {
         Box(
-            Modifier.size(size).clip(CircleShape).background(color.copy(alpha = 0.18f)),
+            Modifier.size(size).clip(CircleShape).background(if (disc) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
             val glyph = agentDrawable(agent)
-            if (glyph != null) Icon(painterResource(glyph), agent, Modifier.size(size * 0.62f), tint = color)
-            else Text(agent.take(1).uppercase(), color = color, fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.42f).sp)
+            if (glyph != null) Icon(painterResource(glyph), agent, Modifier.size(size * 0.5f), tint = ink)
+            else Text(agent.take(1).uppercase(), color = ink, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.42f).sp)
         }
-        if (status != null) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).size(size * 0.32f)
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                    .padding(2.dp)
-                    .background(MakoColors.statusFill(status), CircleShape)
-            )
-        }
+        if (status != null) Box(
+            Modifier.align(Alignment.BottomEnd).offset(StatusDotRing, StatusDotRing).size(StatusDot + StatusDotRing * 2)
+                .background(ground, CircleShape).padding(StatusDotRing).background(MakoColors.statusFill(status), CircleShape),
+        )
     }
 }
 
@@ -405,7 +407,7 @@ internal fun agentDrawable(agent: String): Int? = when (agent.lowercase()) {
 fun StopDialog(s: SessionInfo, onDismiss: () -> Unit, onStop: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.StopCircle, null) },
+        icon = { Icon(MakoIcons.Stop, null) },
         title = { Text(stringResource(R.string.stop_session_title, s.label())) },
         text = { Text(stringResource(R.string.stop_session_body)) },
         confirmButton = {

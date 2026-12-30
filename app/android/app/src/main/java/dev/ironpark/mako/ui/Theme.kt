@@ -1,6 +1,9 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -10,13 +13,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ironpark.mako.R
 
 // The colours, type and shapes of docs/mobile-v2/prototype/css/tokens.css,
 // under Material's names. Ink says "act" and colour says "status": the
@@ -72,6 +79,9 @@ private val Dark: ColorScheme = darkColorScheme(
 
 private val BaseTypography = Typography()
 
+/** Lines break between words, in Korean too, where the system can. */
+private val WholeWords = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
+
 /**
  * The type scale: dense to the eye, nothing under 12sp. A screen's own
  * name is headlineMedium, a row's titleSmall, what is under it bodySmall,
@@ -79,39 +89,42 @@ private val BaseTypography = Typography()
  */
 val MakoTypography: Typography = BaseTypography.copy(
     headlineMedium = BaseTypography.headlineMedium.copy(
-        fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp,
+        fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp, lineBreak = WholeWords,
     ),
     headlineSmall = BaseTypography.headlineSmall.copy(
-        fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
+        fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, lineBreak = WholeWords,
     ),
     titleLarge = BaseTypography.titleLarge.copy(
-        fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.36).sp,
+        fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.36).sp, lineBreak = WholeWords,
     ),
     titleMedium = BaseTypography.titleMedium.copy(
-        fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp,
+        fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp, lineBreak = WholeWords,
     ),
     titleSmall = BaseTypography.titleSmall.copy(
-        fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp,
+        fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp, lineBreak = WholeWords,
     ),
     bodyLarge = BaseTypography.bodyLarge.copy(
-        fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
+        fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
     bodyMedium = BaseTypography.bodyMedium.copy(
-        fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
+        fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
     bodySmall = BaseTypography.bodySmall.copy(
-        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
+        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
     labelLarge = BaseTypography.labelLarge.copy(
-        fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
+        fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
     labelMedium = BaseTypography.labelMedium.copy(
-        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
+        fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
     labelSmall = BaseTypography.labelSmall.copy(
-        fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
+        fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp, lineBreak = WholeWords,
     ),
 )
+
+/** What code, paths and commands are set in: the terminal's own face. */
+val MonoFamily: FontFamily = FontFamily(Font(R.font.d2coding))
 
 /** Enables tabular (monospaced) digits so live counts, percentages, and timers never jitter horizontally. */
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
@@ -165,6 +178,9 @@ object MakoSpace {
 
 /** The colours that are not Material's roles, light or dark as the theme around is. */
 object MakoColors {
+    /** A ground that stands out from the most raised one: what is off, a track, a way that passes through. */
+    val strong: Color @Composable @ReadOnlyComposable get() = if (LocalMakoDark.current) Color(0xFF3A3A40) else Color(0xFFD3D3D9)
+
     val hairlineWidth: Dp = 1.dp
 
     /** A line between rows, and round a choice not taken. */

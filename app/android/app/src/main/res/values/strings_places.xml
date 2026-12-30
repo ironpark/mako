@@ -50,8 +50,6 @@
     <string name="linked_directly">Linked directly</string>
     <string name="via_node">Through %1$s</string>
     <string name="direct_link_down">direct link down</string>
-    <string name="settings_agents">Agents</string>
-    <string name="settings_app">App</string>
     <string name="account_usage_note">What each account has left</string>
     <string name="routines_note">What runs by itself, and when</string>
     <plurals name="minutes_left">
@@ -62,16 +60,116 @@
         <item quantity="one">%1$d folder</item>
         <item quantity="other">%1$d folders</item>
     </plurals>
-    <plurals name="files_changed">
-        <item quantity="one">%1$d file changed</item>
-        <item quantity="other">%1$d files changed</item>
-    </plurals>
-    <plurals name="unnamed_stops">
-        <item quantity="one">%1$d computer in between</item>
-        <item quantity="other">%1$d computers in between</item>
-    </plurals>
     <plurals name="via_and_more">
         <item quantity="one">Through %1$s and %2$d more</item>
         <item quantity="other">Through %1$s and %2$d more</item>
     </plurals>
+    <string name="spaces">Spaces</string>
+    <string name="spaces_note">The desktop\'s workspaces, by the same names.</string>
+    <string name="spaces_hint">What waits for you is shown from every space.</string>
+    <string name="now_smooth">All going well</string>
+    <string name="now_quiet">All quiet</string>
+    <string name="lost_computers">Out of reach</string>
+    <string name="out_of_reach">Out of reach</string>
+    <string name="always">Always</string>
+    <string name="always_note">Allows this too, and does not ask again for what you pick.</string>
+    <string name="all_projects">All projects</string>
+    <string name="recent">Recent</string>
+    <string name="changes">Changes</string>
+    <string name="relayed">Through another computer</string>
+    <string name="computers_linked">%1$d of %2$d linked.</string>
+    <string name="found_computers">Found nearby</string>
+    <string name="phone_note">Only connects out; lets no one in.</string>
+    <string name="copy_key">Copy key</string>
+    <string name="route_direct">Direct</string>
+    <string name="route_relayed">Relayed</string>
+    <string name="relayed_note">This phone is not let in by it directly, so requests go through %1$s. Without that computer it is out of reach too.</string>
+    <string name="reached_through">Reached through this computer</string>
+    <string name="computer_actions">This computer</string>
+    <string name="usage">Usage</string>
+    <string name="settings_screen">Display</string>
+    <plurals name="n_waiting">
+        <item quantity="one">%1$d waiting</item>
+        <item quantity="other">%1$d waiting</item>
+    </plurals>
+    <plurals name="n_linked">
+        <item quantity="one">%1$d linked</item>
+        <item quantity="other">%1$d linked</item>
+    </plurals>
+    <plurals name="waiting_title">
+        <item quantity="one">%1$d thing waits for you</item>
+        <item quantity="other">%1$d things wait for you</item>
+    </plurals>
+    <plurals name="agents_working">
+        <item quantity="one">%1$d agent at work</item>
+        <item quantity="other">%1$d agents at work</item>
+    </plurals>
+    <plurals name="new_results">
+        <item quantity="one">%1$d newly finished</item>
+        <item quantity="other">%1$d newly finished</item>
+    </plurals>
+    <plurals name="n_done">
+        <item quantity="one">%1$d done</item>
+        <item quantity="other">%1$d done</item>
+    </plurals>
+    <plurals name="projects_count">
+        <item quantity="one">%1$d project</item>
+        <item quantity="other">%1$d projects</item>
+    </plurals>
+    <plurals name="waited_for_you">
+        <item quantity="one">%1$d was waiting for you</item>
+        <item quantity="other">%1$d were waiting for you</item>
+    </plurals>
+    <plurals name="more_steps">
+        <item quantity="one">%1$d more step</item>
+        <item quantity="other">%1$d more steps</item>
+    </plurals>
+    <plurals name="computers_relayed">
+        <item quantity="one">%1$d is reached through another.</item>
+        <item quantity="other">%1$d are reached through another.</item>
+    </plurals>
+    <plurals name="cold_sessions">
+        <item quantity="one">%1$d session asleep or ended</item>
+        <item quantity="other">%1$d sessions asleep or ended</item>
+    </plurals>
+    <string name="recent_sessions">Recent sessions</string>
+    <string name="between">Between</string>
+    <string name="tool_activity_here">For this conversation alone.</string>
+    <string name="other_answer">Answer otherwise</string>
+    <plurals name="tools_used">
+        <item quantity="one">%1$d tool</item>
+        <item quantity="other">%1$d tools</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="pin">Pin</string>
+    <string name="resume">Resume</string>
+    <string name="put_to_sleep">Sleep</string>
+    <string name="side_question_note">Asks without adding to the conversation</string>
+    <string name="fork_conversation_note">Opens a new session from here</string>
+    <string name="every_hour">Every hour</string>
+    <string name="every_day_at">Daily %1$s</string>
+    <string name="on_weekdays_at">Weekdays %1$s</string>
+    <string name="on_days_at">%1$s %2$s</string>
+    <string name="in_minutes">in %1$dm</string>
+    <string name="in_hours_minutes">in %1$dh %2$dm</string>
+    <string name="launch_sentence">%3$s %4$s on %1$s, in %2$s, %5$s, on %6$s.</string>
+    <string name="launch_sentence_plain">%3$s on %1$s, in %2$s, on %4$s.</string>
+    <string name="launch_sentence_shell">%3$s on %1$s, in %2$s, on %4$s.</string>
+    <string name="launch_default_model">its usual model</string>
+    <string name="launch_asks">asking first</string>
+    <string name="launch_asks_not">without asking</string>
+    <string name="launch_new_worktree">a new worktree</string>
+    <string name="launch_same_branch">the current branch</string>
+    <string name="launch_permission">Permission</string>
+    <string name="launch_asks_title">Ask</string>
+    <string name="launch_asks_body">Asks before it uses a tool</string>
+    <string name="launch_asks_not_title">Don’t ask</string>
+    <string name="launch_where">Where it works</string>
+    <string name="launch_same_branch_body">Works in the folder as it is</string>
+    <string name="launch_empty">Start an empty session</string>
+    <string name="launch_starting">Starting…</string>
+    <string name="switch_agent_about">Hands the conversation so far to another agent</string>
 </resources>

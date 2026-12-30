@@ -34,7 +34,6 @@
     <string name="prompt_suggestion">프롬프트 제안</string>
 
     <!-- Session host prompt queue (rev 54) -->
-    <string name="queue_prompt">대기열에 추가</string>
     <string name="queued_prompts_header">대기 중인 프롬프트 (%1$d)</string>
     <string name="queued_prompt_cancel">대기 중인 프롬프트 취소</string>
 
@@ -111,7 +110,7 @@
 
     <!-- Appearance & 5-level Tool Activity -->
     <string name="settings_theme">테마</string>
-    <string name="theme_system">시스템 설정 따름</string>
+    <string name="theme_system">시스템</string>
     <string name="theme_light">라이트</string>
     <string name="theme_dark">다크</string>
     <string name="settings_tool_activity">도구 활동 표시</string>
@@ -129,7 +128,7 @@
     <string name="chat_thought_process">사고 과정</string>
 
     <!-- Switch Agent Handoff & Resume Session (rev 60-61) -->
-    <string name="switch_agent_menu">에이전트 전환…</string>
+    <string name="switch_agent_menu">에이전트 전환</string>
     <string name="switch_agent_title">에이전트 전환 (핸드오프)</string>
     <string name="switch_agent_body">현재 세션의 대화 맥락을 이 컴퓨터의 다른 에이전트나 프로필로 인계합니다.</string>
     <string name="switch_agent_target">대상 에이전트</string>
@@ -169,7 +168,6 @@
     <string name="meta_prompt_running">//%1$s 실행 중…</string>
     <string name="meta_prompt_done">//%1$s 완료</string>
     <string name="mentions_empty">일치하는 파일 없음</string>
-    <string name="steer_prompt">진행 중인 턴에 즉시 개입</string>
     <string name="block_browser_title">브라우저 미리보기</string>
     <string name="block_browser_empty">URL 없음</string>
     <string name="block_browser_open">열기</string>
@@ -208,7 +206,7 @@
     <string name="git_changed_files">변경된 파일 (%1$d)</string>
 
     <!-- Promote to Worktree (rev 64) -->
-    <string name="promote_worktree_menu">워크트리로 이동…</string>
+    <string name="promote_worktree_menu">워크트리로 이동</string>
     <string name="promote_worktree_title">Git 워크트리로 이동</string>
     <string name="promote_worktree_body">메인 체크아웃에 영향을 주지 않고 작업할 수 있도록 이 세션을 독립된 Git 워크트리로 이동합니다.</string>
     <string name="promote_worktree_branch">브랜치 이름 (선택)</string>
@@ -284,8 +282,7 @@
 
     <!-- Quick Search -->
     <string name="devices">기기</string>
-    <string name="search_scope_all">전체</string>
-    <string name="search_scope_sessions">세션</string>
-    <string name="search_scope_projects">프로젝트</string>
     <string name="search_scope_actions">빠른 작업</string>
+    <string name="queue_prompt">대기열에 추가</string>
+    <string name="steer_prompt">진행 중인 턴에 즉시 개입</string>
 </resources>

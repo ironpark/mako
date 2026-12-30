@@ -23,11 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.LaptopMac
-import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,7 +57,7 @@ internal fun Disconnected(onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     Message(
         stringResource(R.string.disconnected), stringResource(R.string.disconnected_body),
-        stringResource(R.string.connect), { MeshService.start(context) }, icon = Icons.Outlined.CloudOff,
+        stringResource(R.string.connect), { MeshService.start(context) }, icon = MakoIcons.Cloud,
         secondary = if (onBack != null) stringResource(R.string.back) else null, onSecondary = { onBack?.invoke() },
     )
 }
@@ -85,11 +80,11 @@ internal fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
                     Box(
                         Modifier.size(72.dp).background(MaterialTheme.colorScheme.primary, MakoShapes.Card),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Outlined.LaptopMac, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+                    ) { Icon(MakoIcons.Laptop, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onPrimary) }
                     repeat(3) { Dot(MaterialTheme.colorScheme.outline, size = 4.dp) }
                     Surface(shape = MakoShapes.Card, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(32.dp))
+                            Icon(MakoIcons.Phone, null, Modifier.size(32.dp))
                         }
                     }
                 }
@@ -109,7 +104,7 @@ internal fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
             }
             Column(Modifier.padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onScan, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-                    Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(20.dp))
+                    Icon(MakoIcons.Qr, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.scan_qr), style = MaterialTheme.typography.titleMedium)
                 }
@@ -159,7 +154,7 @@ internal fun NotifyCard(onDone: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
             Row {
-                Icon(Icons.Outlined.NotificationsNone, null, Modifier.padding(top = 1.dp).size(20.dp))
+                Icon(MakoIcons.Bell, null, Modifier.padding(top = 1.dp).size(20.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.notify_ask_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -191,27 +186,3 @@ internal fun homeComputers(nodes: List<Node>, sessions: List<SessionInfo>, peers
 }
 
 internal val SmallButton = PaddingValues(horizontal = 18.dp, vertical = 6.dp)
-
-/** LinkBanner says which computers cannot be reached now, what the list shows of them being what they last said. */
-@Composable
-internal fun LinkBanner(down: List<Node>, modifier: Modifier = Modifier, onRetry: (String) -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MakoShapes.Card,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.CloudOff, null, tint = MakoColors.statusFill(StatusColors.Needs), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.unreachable, down.joinToString(", ") { it.name }), style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium)
-                Text(stringResource(R.string.unreachable_body), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = { down.forEach { onRetry(it.id) } }) {
-                Text(stringResource(R.string.reconnect))
-            }
-        }
-    }
-}

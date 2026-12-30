@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,11 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -123,7 +123,7 @@ internal fun GoalBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.Outlined.TrackChanges,
+                MakoIcons.Target,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
                 tint = toneColor,
@@ -150,7 +150,7 @@ internal fun GoalBanner(
                 val paused = goal.providerStatus == "paused"
                 IconButton(onClick = onPauseResume, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                        if (paused) MakoIcons.Play else Icons.Outlined.Pause,
                         contentDescription = stringResource(if (paused) R.string.goal_resume else R.string.goal_pause),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -160,7 +160,7 @@ internal fun GoalBanner(
             if (onDrop != null) {
                 IconButton(onClick = onDrop, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        Icons.Outlined.Close,
+                        MakoIcons.Close,
                         contentDescription = stringResource(R.string.goal_drop),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -170,7 +170,7 @@ internal fun GoalBanner(
             if (onEdit != null && goal.canEdit) {
                 IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        Icons.Outlined.Edit,
+                        MakoIcons.Edit,
                         contentDescription = stringResource(R.string.goal_edit),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -180,7 +180,7 @@ internal fun GoalBanner(
             if (onClear != null && goal.canClear) {
                 IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        Icons.Outlined.Close,
+                        MakoIcons.Close,
                         contentDescription = stringResource(R.string.goal_clear),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,

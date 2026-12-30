@@ -84,8 +84,7 @@ class RootScreenTest {
     @Test fun aFolderIsTakenOutOfAProjectAndPutBack() {
         tab(R.string.projects)
         compose.onNodeWithText("Shop").performClick()
-        compose.onNodeWithText("#api").assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.folders_count, 2, 2)).performClick()
+        compose.onNode(hasText("Shop") and hasClickAction()).performClick()
         compose.onAllNodesWithText(label(R.string.take_out))[0].performClick()
         fun edits() = daemon.asked.filter { it.hasWorkspace() }.map { it.workspace.state.projectsMap.getValue("shop").rootsMap }
         compose.waitUntil(5_000) { edits().size == 1 }
@@ -110,7 +109,7 @@ class RootScreenTest {
         compose.waitUntil(5_000) { !shown(label(R.string.needs_you_elsewhere)) }
         back()
         compose.waitUntil(5_000) { compose.onAllNodes(opensOthers).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithText("#api").assertIsDisplayed()
+        compose.onNode(hasText("api") and isSelectable()).assertIsDisplayed()
         back()
         compose.waitUntil(5_000) { compose.onAllNodes(isSelectable() and hasText(label(R.string.computers))).fetchSemanticsNodes().isNotEmpty() }
     }
@@ -118,7 +117,7 @@ class RootScreenTest {
     @Test fun aComputerSaysTheWayToIt() {
         tab(R.string.computers)
         compose.onNode(hasText("gpu-rack") and hasClickAction()).performClick()
-        val between = compose.activity.resources.getQuantityString(R.plurals.unnamed_stops, 2, 2)
+        val between = label(R.string.between)
         compose.waitUntil(3_000) { shown(between) }
         compose.onNodeWithText(between).assertIsDisplayed()
     }

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,10 +32,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,11 +43,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.ironpark.mako.R
+import kotlin.math.min
+import kotlinx.coroutines.launch
 
 // The app's shared surfaces: what a screen with nothing to show says, a
 // group of rows under a heading, a count, a list still loading, and a sheet.
@@ -96,11 +105,11 @@ fun EmptyState(
         }
         if (action != null) {
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onAction) { Text(action) }
+            MakoButton(action, onAction)
         }
         if (secondary != null) {
             Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onSecondary) { Text(secondary) }
+            MakoButton(secondary, onSecondary, weight = Weight.Plain)
         }
     }
 }
@@ -201,8 +210,7 @@ internal fun CircleIconButton(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
             modifier = Modifier.size(40.dp),
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(20.dp)) }
@@ -234,29 +242,44 @@ internal fun StatusChip(text: String, color: Color, modifier: Modifier = Modifie
 @Composable
 internal fun Sheet(onDismiss: () -> Unit, title: String = "", note: String = "", content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() } }
     ModalBottomSheet(
-        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = onDismiss, sheetState = state,
         containerColor = colors.surfaceContainerLowest, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 10.dp).size(36.dp, 4.dp).background(colors.outline.copy(alpha = 0.5f), CircleShape)) },
+        dragHandle = {
+            Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp, 4.dp).background(MakoColors.strong, CircleShape))
+            }
+        },
     ) {
         val dark = LocalMakoDark.current
         MaterialTheme(
             colorScheme = if (dark) colors.copy(
-                surfaceContainerLow = Color(0xFF1C1C1F), surfaceContainerHigh = Color(0xFF232327), surfaceContainerHighest = Color(0xFF303035),
+                surface = colors.surfaceContainerLowest, surfaceContainerLow = Color(0xFF1C1C1F), surfaceContainerHigh = Color(0xFF232327), surfaceContainerHighest = Color(0xFF303035),
             ) else colors,
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                if (title.isNotEmpty()) Text(
-                    title, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = MakoSpace.Gutter).semantics { heading() },
-                )
-                if (note.isNotEmpty()) Text(
-                    note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp),
-                )
-                if (title.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                if (title.isNotEmpty()) Row(Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp, bottom = 9.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                        if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    CloseButton(close)
+                }
                 content()
             }
         }
     }
+}
+
+/** CloseButton closes what stands over a screen, from its corner. */
+@Composable
+internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(MakoIcons.Close, stringResource(R.string.close), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }

@@ -5,24 +5,49 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.format.Formatter
 import android.widget.Toast
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
@@ -30,19 +55,24 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import com.google.protobuf.Timestamp
 import dev.ironpark.mako.R
+import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.ProjectFiles
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.util.relativeRemote
 import dev.ironpark.mako.util.remoteParent
+import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.File as RemoteFile
-import dev.ironpark.mako.mako
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -107,14 +137,14 @@ internal fun ProjectFileScreen(
                 Text(baseName(path), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(relativeRemote(root, path), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
             actions = {
                 if (diffPath.isNotEmpty() && !deleted) IconButton(onClick = { diff = !diff }) {
-                    Icon(if (diff) Icons.Outlined.Description else Icons.Outlined.Difference,
+                    Icon(if (diff) MakoIcons.File else MakoIcons.Diff,
                         stringResource(if (diff) R.string.view_file else R.string.view_diff))
                 }
                 if (!diff && canPreview && edit == null) IconButton(onClick = { preview = !preview }) {
-                    Icon(if (preview) Icons.Outlined.Code else Icons.AutoMirrored.Outlined.Article,
+                    Icon(if (preview) Icons.Outlined.Code else MakoIcons.File,
                         stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown))
                 }
                 if (!diff && !deleted && !imageFile(path) && !path.endsWith(".pdf", ignoreCase = true) && edit == null) {
@@ -123,11 +153,11 @@ internal fun ProjectFileScreen(
                         editableFile = null // read again after the edit
                         onDisk = null
                         edits.begin(files.node, path, cur.text, cur.file.modTime)
-                    }) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_file)) }
+                    }) { Icon(MakoIcons.Edit, stringResource(R.string.edit_file)) }
                 }
                 if (edit != null) {
                     IconButton(enabled = !saving, onClick = { edits.discard(files.node, path) }) {
-                        Icon(Icons.Outlined.Close, stringResource(R.string.cancel))
+                        Icon(MakoIcons.Close, stringResource(R.string.cancel))
                     }
                     IconButton(enabled = !saving, onClick = {
                         scope.launch {
@@ -142,14 +172,14 @@ internal fun ProjectFileScreen(
                         }
                     }) {
                         if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.Check, stringResource(R.string.save))
+                        else Icon(MakoIcons.Check, stringResource(R.string.save))
                     }
                 }
                 IconButton(onClick = { scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", path)))
                     Toast.makeText(context, R.string.path_copied, Toast.LENGTH_SHORT).show()
-                } }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_file_path)) }
-                IconButton(onClick = { refresh++ }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh)) }
+                } }) { Icon(MakoIcons.Copy, stringResource(R.string.copy_file_path)) }
+                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh)) }
             },
         )
     }) { padding ->
@@ -176,7 +206,7 @@ internal fun ProjectFileScreen(
                         value = edit.text,
                         onValueChange = { edits.type(files.node, path, it) },
                         enabled = !saving,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily),
                         modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp),
                     )
                 }
@@ -240,7 +270,7 @@ internal fun ProjectFileScreen(
 @Composable
 internal fun SourceViewer(lines: List<SourceLine>, diff: Boolean = false, initialLine: Long = 0) {
     val list = rememberLazyListState()
-    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val columns = remember(lines) { lines.maxOfOrNull { it.text.length }?.coerceAtMost(240) ?: 0 }

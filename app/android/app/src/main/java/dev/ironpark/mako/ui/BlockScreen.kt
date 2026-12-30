@@ -18,15 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +47,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,8 +59,8 @@ import dev.ironpark.mako.blocks.BlockScopeKind
 import dev.ironpark.mako.blocks.BlockState
 import dev.ironpark.mako.blocks.LOCAL_SCOPE_NODE
 import dev.ironpark.mako.blocks.ScopeOption
-import dev.ironpark.mako.blocks.followBlock
 import dev.ironpark.mako.blocks.folderScopeKey
+import dev.ironpark.mako.blocks.followBlock
 import dev.ironpark.mako.blocks.parseScopeKey
 import dev.ironpark.mako.blocks.pinnedScopeKey
 import dev.ironpark.mako.blocks.resolveInitialScope
@@ -78,9 +71,11 @@ import dev.ironpark.mako.mako
 import dev.ironpark.mako.v2.BlockEvent
 import dev.ironpark.mako.v2.PluginOpen
 import dev.ironpark.mako.workspace.view
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.max
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 // A block of a computer's, a plugin's or an agent's, a page of its own.
 // The app draws its frame, over the tree, naming the block and where it
@@ -256,7 +251,7 @@ internal fun BlockScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
@@ -313,7 +308,7 @@ internal fun BlockOrigin(
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (agent) Icons.Outlined.SmartToy else Icons.Outlined.Extension, null, Modifier.size(16.dp),
+            Icon(if (agent) MakoIcons.Agents else MakoIcons.Panel, null, Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(if (agent) R.string.block_agent else R.string.block_plugin), style = MaterialTheme.typography.labelMedium,
@@ -321,7 +316,7 @@ internal fun BlockOrigin(
             Spacer(Modifier.width(8.dp))
             Surface(Modifier.weight(1f, fill = false), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text(who, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontFamily = MonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -352,9 +347,9 @@ private fun ScopeChip(
         }
     )
     val icon = when (scopeKind) {
-        BlockScopeKind.SPACE -> Icons.Outlined.Dashboard
-        BlockScopeKind.PROJECT, BlockScopeKind.FOLDER -> Icons.Outlined.Folder
-        else -> Icons.Outlined.Terminal
+        BlockScopeKind.SPACE -> MakoIcons.Panel
+        BlockScopeKind.PROJECT, BlockScopeKind.FOLDER -> MakoIcons.Folder
+        else -> MakoIcons.Terminal
     }
     Box {
         Surface(
@@ -380,7 +375,7 @@ private fun ScopeChip(
                 )
                 if (options.isNotEmpty()) {
                     Icon(
-                        Icons.Filled.ArrowDropDown,
+                        MakoIcons.Down,
                         stringResource(R.string.block_scope_switch, kindLabel),
                         Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -411,7 +406,7 @@ private fun ScopeChip(
                             }
                         }
                     },
-                    trailingIcon = if (selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null,
+                    trailingIcon = if (selected) ({ Icon(MakoIcons.Check, null, Modifier.size(16.dp)) }) else null,
                     onClick = {
                         expanded = false
                         onSelect(opt.key)
@@ -486,7 +481,7 @@ private fun BlockBody(
 private fun Band(head: String, why: String, tone: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(head, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = toneColor(tone))
-        Text(why, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+        Text(why, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     HorizontalDivider()
@@ -496,9 +491,9 @@ private fun Band(head: String, why: String, tone: String) {
 @Composable
 private fun Note(text: String, detail: String) {
     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Outlined.Extension, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.outline)
+        Icon(MakoIcons.Panel, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.outline)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,9 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,17 +34,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
-import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.net.MakoException
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.RepoTrust
 import dev.ironpark.mako.v2.TrustedFile
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -90,7 +91,7 @@ internal fun SkippedHooksBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.Outlined.Security,
+                MakoIcons.Shield,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = StatusColors.Needs,
@@ -106,7 +107,7 @@ internal fun SkippedHooksBanner(
                 Text(
                     baseName(path),
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -115,7 +116,7 @@ internal fun SkippedHooksBanner(
             TextButton(onClick = onReview) { Text(stringResource(R.string.review)) }
             IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                 Icon(
-                    Icons.Outlined.Close,
+                    MakoIcons.Close,
                     contentDescription = stringResource(R.string.dismiss),
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -175,7 +176,7 @@ internal fun RepoTrustDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        icon = { Icon(Icons.Outlined.Security, null) },
+        icon = { Icon(MakoIcons.Shield, null) },
         title = { Text(stringResource(R.string.repo_trust_dialog_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,14 +198,14 @@ internal fun RepoTrustDialog(
                         Text(
                             shown.path.ifEmpty { path },
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MonoFamily,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (shown.sha256.isNotEmpty()) {
                             Text(
                                 "SHA-256: ${shown.sha256.take(16)}…",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFamily,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -219,7 +220,7 @@ internal fun RepoTrustDialog(
                             Text(
                                 text,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFamily,
                                 softWrap = false,
                                 modifier = Modifier
                                     .verticalScroll(rememberScrollState())

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,8 +54,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +66,8 @@ import dev.ironpark.mako.blocks.BlockForm
 import dev.ironpark.mako.v2.UiBadge
 import dev.ironpark.mako.v2.UiNode
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -114,7 +116,7 @@ internal fun UiBadgeChip(badge: UiBadge) {
                 Text(
                     badge.text,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = if (badge.variant == "mono") FontFamily.Monospace else null,
+                    fontFamily = if (badge.variant == "mono") MonoFamily else null,
                     fontWeight = FontWeight.Medium,
                     color = fg,
                     maxLines = 1,
@@ -204,7 +206,7 @@ internal fun UiMenu(n: UiNode, events: BlockEvents, modifier: Modifier) {
         } else {
             IconButton(onClick = { expanded = true }, enabled = !n.disabled, modifier = Modifier.size(34.dp)) {
                 Icon(
-                    if (n.icon.isNotEmpty()) blockIcon(n.icon) else Icons.Outlined.MoreVert,
+                    if (n.icon.isNotEmpty()) blockIcon(n.icon) else MakoIcons.More,
                     contentDescription = n.placeholder.ifEmpty { stringResource(R.string.menu) },
                     modifier = Modifier.size(18.dp),
                     tint = toneColor(n.tone.ifEmpty { "muted" }),
@@ -282,7 +284,7 @@ internal fun UiDiff(n: UiNode, events: BlockEvents, modifier: Modifier) {
         }
     }
     var selectedLine by remember(n.id) { mutableIntStateOf(-1) }
-    val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -301,17 +303,17 @@ internal fun UiDiff(n: UiNode, events: BlockEvents, modifier: Modifier) {
                 Text(
                     title.ifEmpty { stringResource(R.string.diff) },
                     style = MaterialTheme.typography.labelMedium,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (added > 0) {
-                    Text("+$added", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = StatusColors.Good)
+                    Text("+$added", style = MaterialTheme.typography.labelSmall, fontFamily = MonoFamily, color = StatusColors.Good)
                 }
                 if (removed > 0) {
-                    Text("-$removed", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.error)
+                    Text("-$removed", style = MaterialTheme.typography.labelSmall, fontFamily = MonoFamily, color = MaterialTheme.colorScheme.error)
                 }
             }
             HorizontalDivider(color = MakoColors.hairline)
@@ -431,7 +433,7 @@ internal fun UiAlert(n: UiNode, form: BlockForm, events: BlockEvents, modifier: 
             }
             if (n.change && !n.disabled) {
                 IconButton(onClick = { events.send(n.id, "change", "dismiss") }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.Close, stringResource(R.string.dismiss), Modifier.size(16.dp), tint = fg)
+                    Icon(MakoIcons.Close, stringResource(R.string.dismiss), Modifier.size(16.dp), tint = fg)
                 }
             }
         }
@@ -584,7 +586,7 @@ internal fun UiSlider(n: UiNode, form: BlockForm, events: BlockEvents, modifier:
                 Text(
                     formatSliderValue(current, step),
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -617,7 +619,7 @@ internal fun UiKbd(n: UiNode, modifier: Modifier) {
                 Text(
                     k,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )

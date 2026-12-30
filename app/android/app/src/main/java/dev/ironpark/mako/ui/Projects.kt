@@ -1,15 +1,21 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.key
 import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Folder
 import dev.ironpark.mako.workspace.Look
+import dev.ironpark.mako.workspace.Project
 import dev.ironpark.mako.workspace.Root
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.WorkspaceView
 import dev.ironpark.mako.workspace.lookOf
+import dev.ironpark.mako.workspace.view
+import java.util.Base64
 
 // A project is a section of the desktop's sidebar where the
 // computer holds a workspace (a project put together, or the folder or
@@ -206,8 +212,6 @@ internal fun ProjectItem.inSpace(index: Int): ProjectItem? {
 
 internal data class HomeHit(val project: ProjectItem, val session: SessionInfo? = null)
 
-internal enum class QuickSearchScope { All, Sessions, Projects, Routines, Actions }
-
 internal data class QuickRoutineHit(val nodeId: String, val nodeName: String, val routine: Routine)
 
 internal data class QuickActionItem(val id: String, val keywords: String)
@@ -251,9 +255,13 @@ internal fun filterQuickActions(actions: List<QuickActionItem>, query: String): 
 }
 
 /**
- * Where a session is, a line: its project where named, its folder there, and
- * its computer, unless the project's own name says that already.
+ * Where a session is, a line: its project and its folder there, unless the
+ * two are called the same, and its computer, unless the project's own name
+ * says that already. Not [named], as on the project's own page, its folder alone.
  */
-internal fun placeOf(project: ProjectItem?, s: SessionInfo, node: String, named: Boolean = true): String = dotted(
-    project?.label.takeIf { named }, project?.tags?.get(s.id), node.takeUnless { named && project?.label?.endsWith(" · $node") == true },
-)
+internal fun placeOf(project: ProjectItem?, s: SessionInfo, node: String, named: Boolean = true): String {
+    val folder = project?.tags?.get(s.id)?.removePrefix("#")
+    val name = project?.label
+    val at = if (!named || name == null) folder else if (folder == null || folder == name) name else "$name/$folder"
+    return dotted(at, node.takeUnless { named && name?.endsWith(" · $node") == true })
+}

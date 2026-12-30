@@ -3,34 +3,6 @@ package dev.ironpark.mako.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PriorityHigh
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -40,11 +12,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -57,50 +31,39 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.QuestionAnswer
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -111,41 +74,53 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.mikepenz.markdown.model.State
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.ToolActivityLevel
 import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.NodeProjectFiles
-import dev.ironpark.mako.net.envelope
 import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.util.baseName
-import dev.ironpark.mako.v2.AgentModel
 import dev.ironpark.mako.v2.BackgroundTask
 import dev.ironpark.mako.v2.Chat
 import dev.ironpark.mako.v2.ChatMessage
-import dev.ironpark.mako.v2.ListAgentModels
 import dev.ironpark.mako.v2.LiveBlock
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.ReadChat
@@ -153,6 +128,10 @@ import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SubAgent
 import dev.ironpark.mako.v2.Usage
 import dev.ironpark.mako.workspace.Json
+import java.io.File
+import java.util.IdentityHashMap
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -163,16 +142,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.IdentityHashMap
-
-// A fling past the last control must not turn the session pager to Terminal or Home.
-private object ControlsScrollBoundary : NestedScrollConnection {
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-        Offset(available.x, 0f)
-
-    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
-        Velocity(available.x, 0f)
-}
 
 @Composable
 private fun ChatUnavailable(name: String, offline: Boolean, failure: String?, retry: () -> Unit) {
@@ -186,7 +155,7 @@ private fun ChatUnavailable(name: String, offline: Boolean, failure: String?, re
         },
         action = stringResource(if (offline) R.string.reconnect else R.string.retry),
         onAction = retry,
-        icon = Icons.Outlined.CloudOff,
+        icon = MakoIcons.Cloud,
         secondary = if (failure != null) stringResource(if (details) R.string.less else R.string.details) else null,
         onSecondary = { details = !details },
     )
@@ -201,6 +170,29 @@ private const val HOST_WITHIN = 2_000L
  * incrementally with ReadChat; scrolling to the top reads further back. Above
  * it, how much of the context window and of the account's limits it has spent.
  */
+/**
+ * ChatViewState is what is set of a conversation from outside of it, by its
+ * session's menu and composer: whether it is searched, how much of its tools'
+ * work it shows, where that is not as the app's settings say, and, told by the
+ * conversation, how much of its context is used.
+ */
+@Stable
+internal class ChatViewState(searching: Boolean = false, activity: ToolActivityLevel? = null) {
+    var searching by mutableStateOf(searching)
+    var activity by mutableStateOf(activity)
+    var usage by mutableStateOf<Usage?>(null)
+
+    companion object {
+        val Saver = listSaver<ChatViewState, String>(
+            save = { listOf(it.searching.toString(), it.activity?.key.orEmpty()) },
+            restore = { (searching, activity) -> ChatViewState(searching.toBoolean(), activity.takeIf { it.isNotEmpty() }?.let(ToolActivityLevel::fromKey)) },
+        )
+    }
+}
+
+@Composable
+internal fun rememberChatViewState(vararg inputs: Any?): ChatViewState = rememberSaveable(*inputs, saver = ChatViewState.Saver) { ChatViewState() }
+
 @Composable
 internal fun ChatView(
     mesh: Mesh, session: SessionInfo, modifier: Modifier = Modifier,
@@ -214,6 +206,7 @@ internal fun ChatView(
     onRewindUserTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
     host: HostedSession? = null,
+    state: ChatViewState = rememberChatViewState(session.id, agent),
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
     var agentsExpanded by rememberSaveable(session.id, agent) { mutableStateOf(false) }
@@ -246,30 +239,9 @@ internal fun ChatView(
         }
     }
 
-    // Observe node revisions so WatchChat and model catalog capabilities react as nodes connect.
+    // Observe node revisions so that a conversation is watched once its computer can be.
     val nodes by mesh.nodes.collectAsState()
     val canWatch = remember(nodes, session.nodeId) { mesh.watchesChat(session.nodeId) }
-    val supportsCatalog = remember(nodes, session.nodeId) { mesh.supportsOpenOverrides(session.nodeId) }
-
-    var modelCatalog by remember(session.nodeId, session.agent) { mutableStateOf<List<AgentModel>>(emptyList()) }
-    LaunchedEffect(session.nodeId, session.agent, session.hasControls(), supportsCatalog) {
-        if (!session.hasControls() || !supportsCatalog || session.agent.isEmpty() || modelCatalog.isNotEmpty()) return@LaunchedEffect
-        try {
-            modelCatalog = mesh.daemon.call(
-                envelope {
-                    listAgentModels = ListAgentModels.newBuilder()
-                        .setNodeId(session.nodeId)
-                        .setAgent(session.agent)
-                        .build()
-                }
-            ).agentModels.modelsList
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Optional catalog: fall back to AgentControls lists when unavailable.
-        }
-    }
-
     /**
      * Reads the messages before the offset [before], or with 0 the latest;
      * [seen] is the digest of the chat on show, which comes back unchanged
@@ -458,7 +430,6 @@ internal fun ChatView(
     val keyed = remember(session.caps, request, latest) { if (agent.isEmpty()) keyedQuestions(session, latest) else emptyList() }
     LaunchedEffect(request, keyed) { if (agent.isEmpty()) questionChanged(request, keyed) }
     val list = rememberLazyListState()
-    var navigating by rememberSaveable(session.id, agent) { mutableStateOf(false) }
     var target by remember(session.id, agent) { mutableStateOf<ChatHit?>(null) }
     LaunchedEffect(target) {
         if (target != null) {
@@ -501,7 +472,7 @@ internal fun ChatView(
         if (paging || start <= 0) return
         paging = true
         scope.launch {
-            val anchor = if (navigating) null else list.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("m:") == true }
+            val anchor = if (state.searching) null else list.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("m:") == true }
             val before = shownTurns
             try {
                 val offset = start
@@ -527,7 +498,7 @@ internal fun ChatView(
     }
     // At the top of what has been read, the earlier messages come by themselves.
     LaunchedEffect(list, start) {
-        snapshotFlow { !navigating && !follow && start > 0 && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 1 }
+        snapshotFlow { !state.searching && !follow && start > 0 && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 1 }
             .collect { top -> if (top) loadOlder() }
     }
 
@@ -536,10 +507,11 @@ internal fun ChatView(
     if (sortedTasks.isNotEmpty()) lastTasks = sortedTasks
 
     val uiOptions by LocalContext.current.mako.uiPreferences.options.collectAsState()
-    var activityOverrideKey by rememberSaveable(session.id, agent) { mutableStateOf<String?>(null) }
-    val effectiveActivity = activityOverrideKey?.let { ToolActivityLevel.fromKey(it) } ?: uiOptions.toolActivity
+    val effectiveActivity = state.activity ?: uiOptions.toolActivity
+    val usage = chat?.takeIf { it.hasUsage() }?.usage
+    LaunchedEffect(usage) { state.usage = usage }
 
-    if (navigating) ChatNavigator(
+    if (state.searching) ChatNavigator(
         turns, start > 0, paging, ::loadOlder,
         onJump = { hit ->
             val index = turns.indexOfFirst { it.key == hit.key }
@@ -547,68 +519,13 @@ internal fun ChatView(
                 follow = false
                 target = hit
                 list.requestScrollToItem(index + if (start > 0) 1 else 0)
-                navigating = false
+                state.searching = false
             }
         },
-        onClose = { navigating = false },
+        onClose = { state.searching = false },
         error = error,
     )
     Column(modifier) {
-        // One row over the conversation: what the agent may do, its model, tool verbosity, and how full its context is.
-        val usage = chat?.takeIf { it.hasUsage() }?.usage
-        if (session.hasControls() || usage != null || turns.isNotEmpty()) Row(
-            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val controlsScroll = rememberScrollState()
-            val background = MaterialTheme.colorScheme.surface
-            Row(
-                Modifier.weight(1f)
-                    .drawWithContent {
-                        drawContent()
-                        val rtl = layoutDirection == LayoutDirection.Rtl
-                        val left = if (rtl) controlsScroll.canScrollForward else controlsScroll.canScrollBackward
-                        val right = if (rtl) controlsScroll.canScrollBackward else controlsScroll.canScrollForward
-                        val edge = 18.dp.toPx()
-                        val clear = background.copy(alpha = 0f)
-                        if (left) {
-                            drawRect(Brush.horizontalGradient(listOf(background, clear), endX = edge))
-                        }
-                        if (right) {
-                            drawRect(Brush.horizontalGradient(listOf(clear, background), startX = size.width - edge))
-                        }
-                    }
-                    .nestedScroll(ControlsScrollBoundary)
-                    .horizontalScroll(controlsScroll)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (session.hasControls()) {
-                    val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
-                    AgentControlsRow(
-                        c = session.controls,
-                        usage = chat?.usage,
-                        catalog = modelCatalog,
-                        fastMode = fastModeActive,
-                        onSetFastMode = if (session.controls.fastMode) ({ on ->
-                            scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
-                        }) else null,
-                    ) { mode, model, effort ->
-                        scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
-                    }
-                }
-                if (usage != null) UsageChip(usage)
-                if (turns.any { it.tools } || activityOverrideKey != null) {
-                    ToolActivityChip(
-                        effective = effectiveActivity,
-                        overridden = activityOverrideKey != null,
-                        onSelect = { next -> activityOverrideKey = next?.key },
-                    )
-                }
-            }
-            if (turns.isNotEmpty()) IconButton(onClick = { navigating = true }) {
-                Icon(Icons.Outlined.Search, stringResource(R.string.search_chat))
-            }
-        }
         AnimatedVisibility(
             visible = error != null && hasFeedContent,
             enter = MakoMotion.cardEnter,
@@ -626,7 +543,7 @@ internal fun ChatView(
                         Text(stringResource(if (details) R.string.less else R.string.details))
                     }
                     IconButton(onClick = { scope.launch { read() } }) {
-                        Icon(Icons.Outlined.Refresh, stringResource(R.string.retry))
+                        Icon(MakoIcons.Refresh, stringResource(R.string.retry))
                     }
                 }
                 if (details) {
@@ -659,14 +576,14 @@ internal fun ChatView(
                 }
                 c == null && !hasFeedContent -> Loading(stringResource(R.string.chat_loading_from, mesh.nodeName(session.nodeId)))
                 c != null && !c.supported -> Message(stringResource(R.string.chat_unsupported), stringResource(R.string.chat_unsupported_body),
-                    icon = Icons.Outlined.Terminal)
+                    icon = MakoIcons.Terminal)
                 !hasFeedContent -> Message(stringResource(R.string.chat_empty), stringResource(R.string.chat_empty_body),
-                    icon = Icons.AutoMirrored.Outlined.Chat)
+                    icon = MakoIcons.Chat)
                 else -> SelectionContainer {
                     LazyColumn(
                         state = list,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = MakoSpace.Gutter, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
                         if (start > 0) {
                             item(key = "older") {
@@ -676,7 +593,7 @@ internal fun ChatView(
                                 }
                             }
                         }
-                        items(turns, key = { "m:" + it.key }, contentType = { if (it.tools) "tools" else it.messages.first().role }) { t ->
+                        itemsIndexed(turns, key = { _, t -> "m:" + t.key }, contentType = { _, t -> if (t.tools) "tools" else t.messages.first().role }) { i, t ->
                             val hit = target?.takeIf { it.key == t.key }
                             val itemMod = Modifier.animateItem(
                                 fadeInSpec = MakoMotion.fastTween(),
@@ -694,6 +611,8 @@ internal fun ChatView(
                                     msg, pictures, links,
                                     onAnchor = { follow = false },
                                     onInsert = onInsert,
+                                    // The agent's last word before yours is what is quoted and copied.
+                                    ends = turns.getOrNull(i + 1)?.let { !it.tools && it.messages.first().role == "user" } ?: !session.working(),
                                     onRewind = if (rewindAllowed) ({
                                         onRewindUserTurn(msg, uIdx, fullHistory, segMeta)
                                     }) else null,
@@ -767,7 +686,7 @@ internal fun ChatView(
                                 }
                             }
                         }
-                        if (agent.isEmpty() && session.working() && streamBlocks.isEmpty() && !showThinking) {
+                        if (agent.isEmpty() && session.working() && !session.needsYou() && streamBlocks.isEmpty() && !showThinking) {
                             item(key = "working") {
                                 Working(
                                     activeAgents.size + extraWorkingSubagents,
@@ -789,14 +708,15 @@ internal fun ChatView(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             ) {
                 val fabInteraction = remember { MutableInteractionSource() }
-                SmallFloatingActionButton(
-                    interactionSource = fabInteraction,
-                    modifier = Modifier.pressScale(fabInteraction, pressedScale = 0.92f),
+                Surface(
+                    interactionSource = fabInteraction, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = if (LocalMakoDark.current) 0.dp else 3.dp,
+                    modifier = Modifier.size(38.dp).pressScale(fabInteraction, pressedScale = 0.92f),
                     onClick = {
                         follow = true
                         scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
                     },
-                ) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.to_latest)) }
+                ) { Box(contentAlignment = Alignment.Center) { Icon(MakoIcons.Down, stringResource(R.string.to_latest), Modifier.size(18.dp)) } }
             }
         }
         AnimatedVisibility(
@@ -824,21 +744,23 @@ internal fun ChatView(
     if (selectedAgent.isNotEmpty()) {
         val sub = chat?.agentsList?.firstOrNull { it.id == selectedAgent }
         Dialog(onDismissRequest = { selectedAgent = "" }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val inner = rememberChatViewState(session.id, selectedAgent)
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { selectedAgent = "" }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                            Icon(MakoIcons.Back, stringResource(R.string.back))
                         }
                         Column(Modifier.weight(1f)) {
                             Text(sub?.description?.ifEmpty { sub.kind } ?: stringResource(R.string.subagent),
                                 style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(stringResource(R.string.subagent_read_only), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                color = MakoColors.faint)
                         }
+                        CircleIconButton(MakoIcons.Search, stringResource(R.string.search_chat), { inner.searching = true })
                     }
                     key(selectedAgent) {
-                        ChatView(mesh, session, Modifier.weight(1f), agent = selectedAgent, onFile = onFile)
+                        ChatView(mesh, session, Modifier.weight(1f), agent = selectedAgent, onFile = onFile, state = inner)
                     }
                 }
             }
@@ -852,25 +774,23 @@ internal fun ChatView(
  */
 @Composable
 private fun QuestionBanner(question: String, onAnswer: () -> Unit) {
-    Surface(
-        onClick = onAnswer,
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(MakoShapes.Card).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(role = Role.Button, onClick = onAnswer).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.QuestionAnswer, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.agent_asks), style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer)
-                Text(question.lines().firstOrNull { it.isNotBlank() }?.trim() ?: stringResource(R.string.agent_asks_body),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f))
-            }
-            Spacer(Modifier.width(8.dp))
-            FilledTonalButton(onClick = onAnswer) { Text(stringResource(R.string.answer)) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.agent_asks), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                color = MakoColors.statusInk(StatusColors.Needs),
+            )
+            Text(
+                question.lines().firstOrNull { it.isNotBlank() }?.trim() ?: stringResource(R.string.agent_asks_body),
+                style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
+        Spacer(Modifier.width(8.dp))
+        MakoButton(stringResource(R.string.answer), onAnswer, small = true)
     }
 }
 
@@ -885,13 +805,13 @@ private fun usageColor(used: Float): Color = when {
 }
 
 /**
- * UsageChip is how full the conversation's context is, as a ring and its
- * percent, beside the agent's controls; tapped, it lists the context and
+ * UsageRing is how full the conversation's context is, as a ring in the
+ * composer; tapped, it lists the context and
  * the account's limits, each with when it resets, and what the session
  * has cost.
  */
 @Composable
-private fun UsageChip(u: Usage) {
+internal fun UsageRing(u: Usage) {
     val hasResets = remember(u.limitsList) { u.limitsList.any { it.resets > 0L } }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(hasResets) {
@@ -923,30 +843,20 @@ private fun UsageChip(u: Usage) {
     val lead = parts.firstOrNull()
     val said = stringResource(R.string.usage_title) + lead?.let { ", ${it.name} ${pct(it.used)}%" }.orEmpty()
     Box {
-        Surface(
-            onClick = { open = true },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.clearAndSetSemantics { contentDescription = said; role = Role.Button },
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).clickable { open = true }.clearAndSetSemantics { contentDescription = said; role = Role.Button; onClick { open = true; true } },
+            contentAlignment = Alignment.Center,
         ) {
-            Row(Modifier.heightIn(min = 36.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (lead != null) {
-                    val color = usageColor(lead.used)
-                    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-                    val sweep by animateFloatAsState(lead.used, MakoMotion.GentleSpring, label = "usageRing")
-                    Canvas(Modifier.size(16.dp)) {
-                        val stroke = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
-                        val inset = stroke.width / 2
-                        val arc = Size(size.width - stroke.width, size.height - stroke.width)
-                        drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = stroke)
-                        drawArc(color, -90f, 360f * sweep, false, Offset(inset, inset), arc, style = stroke)
-                    }
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        "${pct(lead.used)}%", style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Medium,
-                        color = if (lead.used >= 0.7f) MakoColors.statusInk(color) else MaterialTheme.colorScheme.onSurface,
-                    )
-                } else Text(costText, style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Medium)
+            val used = lead?.used ?: 0f
+            val color = if (used >= 0.7f) usageColor(used) else MaterialTheme.colorScheme.onSurfaceVariant
+            val track = MakoColors.strong
+            val sweep by animateFloatAsState(used, MakoMotion.GentleSpring, label = "usageRing")
+            Canvas(Modifier.size(17.dp)) {
+                val stroke = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round)
+                val inset = stroke.width / 2
+                val arc = Size(size.width - stroke.width, size.height - stroke.width)
+                drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = stroke)
+                if (sweep > 0f) drawArc(color, -90f, 360f * sweep, false, Offset(inset, inset), arc, style = stroke)
             }
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -1001,7 +911,7 @@ private fun Working(subagents: Int, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(10.dp))
         Text(
             if (subagents > 0) stringResource(R.string.working_with, subagents) else stringResource(R.string.status_working),
-            style = MaterialTheme.typography.bodySmall, color = StatusColors.Working,
+            style = MaterialTheme.typography.bodySmall, color = MakoColors.statusInk(StatusColors.Working),
         )
     }
 }
@@ -1025,15 +935,15 @@ private fun PendingUserBubble(pending: PendingMessage, modifier: Modifier = Modi
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
-            shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.62f),
+            shape = RoundedCornerShape(17.dp),
+            modifier = Modifier.atMost(0.84f),
         ) {
             Text(
                 pending.text,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
             )
         }
         Row(
@@ -1085,40 +995,11 @@ private fun LiveThinkingPill(label: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Live card for a tool call whose arguments are still streaming in before being logged. */
+/** A tool call whose arguments are still coming in, before it is logged. */
 @Composable
 private fun LiveToolCard(block: LiveBlock, modifier: Modifier = Modifier) {
     val preview = remember(block.text) { liveToolArgsPreview(block.text) }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PulsingStatusDot(StatusColors.Working, active = true, size = 8.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                block.tool,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (preview.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    preview,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
+    ToolLine(MakoIcons.Bolt, block.tool, preview, modifier, tone = MakoColors.statusInk(StatusColors.Working), working = true)
 }
 
 /** Compact banner shown while the session's agent is compacting its conversation context. */
@@ -1191,7 +1072,7 @@ private fun BackgroundTasksCard(
                     PulsingStatusDot(StatusColors.Working, active = true, size = 8.dp)
                 } else {
                     Icon(
-                        Icons.Outlined.Terminal,
+                        MakoIcons.Terminal,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1200,13 +1081,13 @@ private fun BackgroundTasksCard(
                 Text(
                     headline,
                     style = MaterialTheme.typography.labelLarge.tabular(),
-                    color = if (runningCount > 0) StatusColors.Working else MaterialTheme.colorScheme.onSurface,
+                    color = if (runningCount > 0) MakoColors.statusInk(StatusColors.Working) else MaterialTheme.colorScheme.onSurface,
                 )
                 if (!expanded && topPreview.isNotEmpty()) {
                     Text(
                         topPreview,
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = MonoFamily,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1216,7 +1097,7 @@ private fun BackgroundTasksCard(
                     Spacer(Modifier.weight(1f))
                 }
                 Icon(
-                    Icons.Filled.KeyboardArrowDown,
+                    MakoIcons.Down,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp).rotate(chevronRotation),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1253,7 +1134,7 @@ private fun BackgroundTasksCard(
 private fun BackgroundTaskRow(task: BackgroundTask) {
     val failed = !task.running && (task.status == "failed" || (task.hasExitCode() && task.exitCode != 0))
     val dotColor = when {
-        task.running -> StatusColors.Working
+        task.running -> MakoColors.statusInk(StatusColors.Working)
         failed -> StatusColors.Error
         task.status == "completed" || task.status.isEmpty() -> StatusColors.Good
         else -> StatusColors.Idle
@@ -1279,7 +1160,7 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
             Text(
                 if (hasDesc) task.description else commandLine.ifEmpty { task.id },
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = if (hasDesc) null else FontFamily.Monospace,
+                fontFamily = if (hasDesc) null else MonoFamily,
                 fontWeight = if (hasDesc) FontWeight.Medium else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -1289,7 +1170,7 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
                 Text(
                     commandLine,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1312,6 +1193,7 @@ internal fun MessageItem(
     onRewind: (() -> Unit)? = null,
     onInsert: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    ends: Boolean = true,
 ) {
     val documents = remember(m.text, pictures.project) { documentRefs(m.text, pictures.project) }
     @Composable
@@ -1324,14 +1206,14 @@ internal fun MessageItem(
         }
     }
     when {
-        m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             MessagePictures(m, pictures)
             Documents()
             if (m.text.isNotBlank()) Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = RoundedCornerShape(17.dp),
                 modifier = Modifier
-                    .widthIn(max = 320.dp)
+                    .atMost(0.84f)
                     .then(
                         if (onRewind != null) Modifier.combinedClickable(
                             onClick = {},
@@ -1341,11 +1223,11 @@ internal fun MessageItem(
                     ),
             ) {
                 Text(
-                    linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
+                    linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge,
                 )
             }
-            if (m.text.isNotBlank()) ChatMessageActions(m.text, true, onInsert, onRewind)
+            if (m.text.isNotBlank()) ChatMessageActions(m.text, true, onInsert, onRewind, m.at)
         }
         m.role == "handoff" -> HandoffDivider(m.text, modifier)
         m.role == "thinking" -> if (m.text.isNotBlank()) ThinkingCard(m.text, modifier)
@@ -1353,16 +1235,15 @@ internal fun MessageItem(
             if (m.text.isNotBlank()) MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor, images = pictures)
             MessagePictures(m, pictures)
             Documents()
-            if (m.text.isNotBlank()) ChatMessageActions(m.text, false, onInsert, null)
+            if (ends && m.text.isNotBlank()) ChatMessageActions(m.text, false, onInsert, null)
         }
     }
 }
 
 /**
- * ToolRun is a run of tool calls in a row, as one card: how the run
- * stands, what it is at, and how many steps it took, over the steps as a
- * timeline. A long run folds into that head, as on the desktop; the last
- * run starts open, as the agent's work in hand.
+ * ToolRun is a run of tool calls in a row, a line to each. A long run folds
+ * into one line that says how many there were, of which tools, and how many
+ * failed; the last run starts open, as the agent's work in hand.
  */
 @Composable
 internal fun ToolRun(
@@ -1377,102 +1258,59 @@ internal fun ToolRun(
     LaunchedEffect(target) { if (target != null) turned = true }
     val presentation = toolRunPresentation(t, activityLevel, hasFocusedTarget = target != null)
     if (presentation == ToolRunPresentation.Hidden && turned != true) return
-    if (presentation == ToolRunPresentation.Footer && turned != true) {
-        QuietToolFooter(t, onExpand = { turned = true }, modifier = modifier)
-        return
-    }
-    if (presentation == ToolRunPresentation.Grouped && turned != true) {
-        val groups = remember(t.messages) { groupCompactTools(t.messages) }
-        CompactToolSummaryRow(groups, onToggleExpand = { turned = true }, modifier = modifier)
-        return
-    }
-    val folds = presentation != ToolRunPresentation.Expanded && (t.messages.size >= FOLD_RUN || turned != null)
-    val open = !folds || (turned ?: !t.folded)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
-            if (folds) {
-                val names = remember(t.messages) { t.messages.map { it.tool.ifEmpty { it.kind } }.filter { it.isNotEmpty() }.distinct() }
-                val pending = t.messages.any { it.pending }
-                val failed = t.messages.count { it.error }
-                // What it is at now, else what it did last.
-                val lead = remember(t.messages) { t.messages.lastOrNull { it.pending } ?: t.messages.last() }
-                val title = remember(lead) { toolLabel(lead.detail, lead.text) }.ifEmpty { names.joinToString(", ") }
-                Row(
-                    Modifier.fillMaxWidth().clickable(
-                        role = Role.Button,
-                        onClickLabel = stringResource(if (open) R.string.tool_run_collapse else R.string.tool_run_expand),
-                    ) { turned = !open }.heightIn(min = 54.dp).padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ToolNode(pending, failed > 0)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            dotted(pluralStringResource(R.plurals.tool_steps, t.messages.size, t.messages.size), names.joinToString(", ")),
-                            style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (failed > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        ToneChip(stringResource(R.string.tool_calls_failed, failed), StatusColors.Error)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
-                        Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (open) HorizontalDivider(Modifier.padding(start = 12.dp), color = MakoColors.hairline)
+    val folded = presentation == ToolRunPresentation.Footer || presentation == ToolRunPresentation.Grouped
+    val folds = presentation != ToolRunPresentation.Expanded && (folded || t.messages.size >= FOLD_RUN || turned != null)
+    val open = !folds || (turned ?: (!folded && !t.folded))
+    Column(modifier.fillMaxWidth().animateContentSize(animationSpec = MakoMotion.GentleIntSizeSpring)) {
+        if (folds) {
+            val groups = remember(t.messages) { groupCompactTools(t.messages) }
+            // Each tool once, or, where they are grouped, in the order it was turned to, and how often.
+            val names = remember(groups, presentation) {
+                if (presentation == ToolRunPresentation.Grouped) groups.map { if (it.count > 1) "${it.name} ×${it.count}" else it.name } else groups.map { it.name }.distinct()
             }
-            if (open) Column(Modifier.padding(vertical = 4.dp)) {
-                for ((i, m) in t.messages.withIndex()) key(messageKey(m)) {
-                    ToolItem(m, target == i)
-                    if (pictures != null) MessagePictures(m, pictures, Modifier.padding(start = 48.dp, end = 8.dp))
-                }
-            }
+            val failed = groups.sumOf { it.failed }
+            QuietHead(
+                pluralStringResource(R.plurals.tools_used, t.messages.size, t.messages.size), names.joinToString(", "), open,
+                working = !open && groups.any { it.pending }, failed = if (failed > 0) stringResource(R.string.tool_calls_failed, failed) else "",
+                onClickLabel = stringResource(if (open) R.string.tool_run_collapse else R.string.tool_run_expand),
+            ) { turned = !open }
+        }
+        if (open) for ((i, m) in t.messages.withIndex()) key(messageKey(m)) {
+            // An edit by itself is shown as what it changed.
+            ToolItem(m, target == i, spread = !folds && t.messages.size == 1)
+            if (pictures != null) MessagePictures(m, pictures, Modifier.padding(start = 23.dp))
         }
     }
 }
 
-/** ToolNode is how a run of tool calls stands, as a mark on a tint: at work, with a failure, or done. */
+/** ToolLine is one call of a tool in a line: what kind it is, its name, what it was for, and what came of it. */
 @Composable
-private fun ToolNode(pending: Boolean, failed: Boolean) {
-    val color = when {
-        pending -> StatusColors.Working
-        failed -> StatusColors.Error
-        else -> StatusColors.Good
+private fun ToolLine(
+    icon: ImageVector, name: String, label: String, modifier: Modifier = Modifier, tone: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    working: Boolean = false, end: @Composable () -> Unit = {},
+) {
+    Row(modifier.fillMaxWidth().heightIn(min = 27.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(15.dp), tint = tone)
+        Spacer(Modifier.width(8.dp))
+        Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, color = tone)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, color = MakoColors.faint,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        if (working) PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp) else end()
     }
-    Box(Modifier.size(28.dp).background(color.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
-        when {
-            pending -> PulsingStatusDot(color, active = true, size = 8.dp)
-            failed -> Icon(Icons.Filled.PriorityHigh, null, Modifier.size(15.dp), tint = MakoColors.statusInk(color))
-            else -> Icon(Icons.Filled.Check, null, Modifier.size(15.dp), tint = MakoColors.statusInk(color))
-        }
-    }
-}
-
-/** A word in a status's colour on a tint of it. */
-@Composable
-private fun ToneChip(text: String, color: Color, modifier: Modifier = Modifier) {
-    Text(
-        text, style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.SemiBold,
-        color = MakoColors.statusInk(color), maxLines = 1,
-        modifier = modifier.background(color.copy(alpha = 0.14f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-    )
 }
 
 /**
- * ToolItem is one tool call, a step of its run: how it stands, its tool,
- * and what it was for. Tapped, it shows what was given it and what came
- * back, each short, with the whole a tap away rather than scrolled within
- * the conversation.
+ * ToolItem is one tool call, a line of its run. Tapped, it shows what was
+ * given it and what came back, an edit as a diff, each short, with the whole
+ * a tap away rather than scrolled within the conversation.
  */
 @Composable
-private fun ToolItem(m: ChatMessage, focused: Boolean) {
+private fun ToolItem(m: ChatMessage, focused: Boolean, spread: Boolean = false) {
+    val edit = remember(m.kind, m.text) { toolEdit(m.kind, m.text) }
     var open by remember(m.id, m.text) { mutableStateOf(m.error) }
     val anchor = remember { BringIntoViewRequester() }
     LaunchedEffect(focused) {
@@ -1482,40 +1320,29 @@ private fun ToolItem(m: ChatMessage, focused: Boolean) {
             anchor.bringIntoView()
         }
     }
+    if (spread && edit != null && !m.error && !m.pending) {
+        DiffCard(edit, Modifier.bringIntoViewRequester(anchor).padding(vertical = 4.dp))
+        return
+    }
     val label = remember(m.detail, m.text) { toolLabel(m.detail, m.text) }
     Column(
-        Modifier.fillMaxWidth().background(if (focused) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable(enabled = m.result.isNotEmpty() || m.text.isNotEmpty()) { open = !open }
-            .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
+        Modifier.fillMaxWidth().clip(MakoShapes.Inset).background(if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+            .clickable(enabled = m.result.isNotEmpty() || m.text.isNotEmpty()) { open = !open },
     ) {
-        Row(Modifier.bringIntoViewRequester(anchor).heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
-                when {
-                    m.pending -> PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)
-                    m.error -> Dot(StatusColors.Error, size = 7.dp)
-                    else -> Dot(MaterialTheme.colorScheme.outline, size = 6.dp)
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                m.tool.ifEmpty { m.kind }, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium, maxLines = 1,
-                color = if (m.error) MakoColors.statusInk(StatusColors.Error) else MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            if (m.hasExitCode() && m.exitCode != 0) {
-                Spacer(Modifier.width(8.dp))
-                ToneChip(stringResource(R.string.tool_exit, m.exitCode), StatusColors.Error)
-            }
+        ToolLine(
+            toolIcon(m.kind), m.tool.ifEmpty { m.kind }, label, Modifier.bringIntoViewRequester(anchor), working = m.pending,
+            tone = if (m.error) MakoColors.statusInk(StatusColors.Error) else if (m.pending) MakoColors.statusInk(StatusColors.Working) else MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            if (m.hasExitCode() && m.exitCode != 0) Text(
+                stringResource(R.string.tool_exit, m.exitCode), style = MaterialTheme.typography.bodySmall.tabular(), color = MakoColors.statusInk(StatusColors.Error), maxLines = 1,
+            ) else if (edit != null && !m.error) LineCounts(edit.added, edit.removed)
         }
-        if (open) Column(Modifier.padding(start = 38.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (open) Column(Modifier.padding(top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val shell = m.kind == "shell" || m.kind == "command"
-            if (m.text.isNotBlank()) ToolDetail(stringResource(if (shell) R.string.tool_command else R.string.tool_input), m.text)
-            if (m.result.isNotBlank()) ToolDetail(stringResource(R.string.tool_result), m.result)
+            if (edit != null) DiffCard(edit)
+            else if (m.text.isNotBlank()) ToolDetail(stringResource(if (shell) R.string.tool_command else R.string.tool_input), m.text)
+            // That an edit was made is said by the edit.
+            if (m.result.isNotBlank() && (edit == null || m.error)) ToolDetail(stringResource(R.string.tool_result), m.result)
         }
     }
 }
@@ -1544,9 +1371,9 @@ private fun ToolDetail(name: String, body: String) {
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { full = true }.padding(horizontal = 8.dp, vertical = 5.dp),
             )
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MakoShapes.Inset, modifier = Modifier.fillMaxWidth()) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MakoShapes.Inset, modifier = Modifier.fillMaxWidth()) {
             Text(
-                text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                text, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
                 maxLines = TOOL_DETAIL_LINES, overflow = TextOverflow.Ellipsis,
                 onTextLayout = { more = it.hasVisualOverflow },
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1558,13 +1385,13 @@ private fun ToolDetail(name: String, body: String) {
 
 /** FullText is the whole of a long text on a screen of its own, to read, select and copy. */
 @Composable
-private fun FullText(title: String, text: String, onClose: () -> Unit) {
+internal fun FullText(title: String, text: String, onClose: () -> Unit) {
     val context = LocalContext.current
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
+                    IconButton(onClick = onClose) { Icon(MakoIcons.Close, stringResource(R.string.close)) }
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
                         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("mako", text))
@@ -1573,7 +1400,7 @@ private fun FullText(title: String, text: String, onClose: () -> Unit) {
                 }
                 HorizontalDivider(color = MakoColors.hairline)
                 SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(16.dp))
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, modifier = Modifier.padding(16.dp))
                 }
             }
         }
@@ -1581,14 +1408,14 @@ private fun FullText(title: String, text: String, onClose: () -> Unit) {
 }
 
 private fun toolIcon(kind: String): ImageVector = when (kind) {
-    "shell", "command" -> Icons.Outlined.Terminal
-    "edit", "multiedit", "write", "patch" -> Icons.Outlined.Edit
-    "read" -> Icons.Outlined.Description
-    "search" -> Icons.Outlined.Search
-    "fetch", "websearch" -> Icons.Outlined.Language
-    "todo", "plan" -> Icons.Outlined.Checklist
-    "task" -> Icons.Outlined.SmartToy
-    else -> Icons.Outlined.Build
+    "shell", "command" -> MakoIcons.Terminal
+    "edit", "multiedit", "write", "patch" -> MakoIcons.Edit
+    "read" -> MakoIcons.File
+    "search" -> MakoIcons.Search
+    "fetch", "websearch" -> MakoIcons.Globe
+    "todo", "plan" -> MakoIcons.Plan
+    "task" -> MakoIcons.Agents
+    else -> MakoIcons.Bolt
 }
 
 @Composable
@@ -1608,12 +1435,12 @@ private fun SubagentSummary(active: Int, ended: Int, expanded: Boolean, modifier
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (active > 0) PulsingStatusDot(StatusColors.Working, active = true, size = 8.dp)
-            else Icon(Icons.Outlined.SmartToy, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Icon(MakoIcons.Agents, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(R.string.subagents), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(stringResource(R.string.subagents_counts, active, ended), style = MaterialTheme.typography.labelSmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            Icon(if (expanded) MakoIcons.Up else MakoIcons.Down,
                 null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -1622,7 +1449,7 @@ private fun SubagentSummary(active: Int, ended: Int, expanded: Boolean, modifier
 @Composable
 private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val active = sub.running && sessionRunning
-    val tint = if (active) StatusColors.Working else MaterialTheme.colorScheme.onSurfaceVariant
+    val tint = if (active) MakoColors.statusInk(StatusColors.Working) else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1635,7 +1462,7 @@ private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifi
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (active) PulsingStatusDot(tint, active = true, size = 8.dp)
-            else Icon(Icons.Outlined.SmartToy, stringResource(R.string.subagent_ended), Modifier.size(16.dp), tint = tint)
+            else Icon(MakoIcons.Agents, stringResource(R.string.subagent_ended), Modifier.size(16.dp), tint = tint)
             Column(Modifier.weight(1f)) {
                 Text(sub.description.ifEmpty { sub.kind }.ifEmpty { stringResource(R.string.subagent) },
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1643,7 +1470,7 @@ private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifi
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(MakoIcons.Chevron, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

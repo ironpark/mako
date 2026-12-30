@@ -1,34 +1,77 @@
 package dev.ironpark.mako.ui
 
 import android.text.format.Formatter
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
@@ -39,15 +82,17 @@ import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.util.relativeRemote
 import dev.ironpark.mako.util.remoteJoin
 import dev.ironpark.mako.util.remoteParent
-import android.widget.Toast
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.GitChanges
 import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.GitRun
-import kotlinx.coroutines.Dispatchers
+import dev.ironpark.mako.workspace.Folder
+import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,15 +218,15 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
-            navigationIcon = { IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            navigationIcon = { IconButton(onClick = { back() }) { Icon(MakoIcons.Back, stringResource(R.string.back)) } },
             actions = {
                 IconButton(enabled = resolvedRoot.isNotEmpty(), onClick = { if (searching) closeSearch() else searching = true }) {
-                    Icon(if (searching) Icons.Filled.Close else Icons.Outlined.Search,
+                    Icon(if (searching) MakoIcons.Close else MakoIcons.Search,
                         stringResource(if (searching) R.string.close_search else R.string.search_files))
                 }
-                IconButton(onClick = { refresh++ }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh)) }
+                IconButton(onClick = { refresh++ }) { Icon(MakoIcons.Refresh, stringResource(R.string.refresh)) }
                 var menu by remember { mutableStateOf(false) }
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.file_options)) }
+                IconButton(onClick = { menu = true }) { Icon(MakoIcons.More, stringResource(R.string.file_options)) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     if (section == 0 && !searching && directory is RemoteLoad.Ready) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_file)) }, onClick = { menu = false; ask = FileAsk.Create(currentPath, FileOps.CREATE) })
@@ -219,7 +264,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                     label = { Text(stringResource(if (contents) R.string.search_contents else R.string.search_names)) },
                     trailingIcon = {
                         if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Close, stringResource(R.string.clear_search))
+                            Icon(MakoIcons.Close, stringResource(R.string.clear_search))
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(requester))
@@ -249,7 +294,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                                     Box {
                                         FileRow(entry.name, dotted(size, if (entry.link) stringResource(R.string.symbolic_link) else "",
                                             if (entry.ignored) stringResource(R.string.git_ignored) else ""),
-                                            if (entry.dir) Icons.Outlined.Folder else fileIcon(entry.name),
+                                            if (entry.dir) MakoIcons.Folder else fileIcon(entry.name),
                                             onLongClick = { actions = true },
                                             onClick = { if (entry.dir) path = full else open(full) })
                                         DropdownMenu(actions, onDismissRequest = { actions = false }) {
@@ -331,7 +376,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                                             items(git.filesList, key = { it.path }) { file ->
                                                 var rowMenu by remember { mutableStateOf(false) }
                                                 Box {
-                                                    FileRow(file.path, dotted(gitStatusText(file.status), file.from), Icons.Outlined.Difference,
+                                                    FileRow(file.path, dotted(gitStatusText(file.status), file.from), MakoIcons.Diff,
                                                         trailing = "+${file.added} −${file.removed}",
                                                         onLongClick = { rowMenu = true },
                                                         onClick = { open(remoteJoin(git.root, file.path), change = file, repoRoot = git.root) })
@@ -516,7 +561,7 @@ private fun FileSearch(files: ProjectFiles, root: String, query: String, content
                 FileRow(baseName(name), name, fileIcon(name), onClick = { onOpen(name, 0) })
             }
             items(found.matchesList) { match ->
-                FileRow("${match.path}:${match.line}", match.text.trim(), Icons.Outlined.Search, onClick = { onOpen(match.path, match.line) })
+                FileRow("${match.path}:${match.line}", match.text.trim(), MakoIcons.Search, onClick = { onOpen(match.path, match.line) })
             }
         }
     }
@@ -558,6 +603,6 @@ private fun gitStatusText(status: String): String = stringResource(when (status)
 private fun fileIcon(name: String): ImageVector = when {
     name.endsWith(".pdf", ignoreCase = true) -> Icons.Outlined.PictureAsPdf
     imageFile(name) || webDocumentMime(name) == "image/svg+xml" -> Icons.Outlined.Image
-    webDocumentMime(name) != null -> Icons.Outlined.Language
-    else -> Icons.Outlined.Description
+    webDocumentMime(name) != null -> MakoIcons.Globe
+    else -> MakoIcons.File
 }

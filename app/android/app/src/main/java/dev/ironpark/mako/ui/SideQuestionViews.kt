@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,11 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -33,13 +29,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
+import kotlin.math.max
 
 /** Result of parsing a composer draft for a `/btw` (or Codex `/side`) side question command. */
 internal data class SideQuestionCommand(val question: String)
@@ -114,7 +113,7 @@ internal fun SideQuestionCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
-                    Icons.Outlined.AutoAwesome,
+                    MakoIcons.Sparkle,
                     contentDescription = null,
                     modifier = Modifier.size(15.dp),
                     tint = MaterialTheme.colorScheme.primary,
@@ -132,7 +131,7 @@ internal fun SideQuestionCard(
                     Text(
                         "/btw",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = MonoFamily,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     )
@@ -155,7 +154,7 @@ internal fun SideQuestionCard(
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                     Icon(
-                        Icons.Outlined.Close,
+                        MakoIcons.Close,
                         contentDescription = stringResource(R.string.dismiss),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -269,12 +268,12 @@ internal fun SideQuestionCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     TextButton(onClick = { onCopy(state.answer) }) {
-                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(15.dp))
+                        Icon(MakoIcons.Copy, null, Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.copy))
                     }
                     OutlinedButton(onClick = { onSendToComposer(state.answer) }) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(15.dp))
+                        Icon(MakoIcons.Send, null, Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.side_question_to_composer))
                     }

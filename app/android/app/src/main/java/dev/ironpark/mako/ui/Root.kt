@@ -4,13 +4,21 @@ import android.content.Context
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,16 +37,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -45,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,14 +77,19 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.mikepenz.markdown.model.State
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.of
 import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.workspace.LOOK_COLORS
+import dev.ironpark.mako.workspace.Look
+import dev.ironpark.mako.workspace.WorkspaceView
 import dev.ironpark.mako.workspace.view
 import kotlin.math.max
 import kotlin.math.min
@@ -88,10 +97,10 @@ import kotlinx.coroutines.launch
 
 /** The app's four places. Their bar neither moves nor changes, and each is always named. */
 internal enum class RootTab(val label: Int, val icon: ImageVector) {
-    Now(R.string.tab_now, Icons.Outlined.Bolt),
-    Projects(R.string.projects, Icons.Outlined.Folder),
-    Computers(R.string.computers, Icons.Outlined.Devices),
-    Settings(R.string.settings, Icons.Outlined.Settings),
+    Now(R.string.tab_now, MakoIcons.Now),
+    Projects(R.string.projects, MakoIcons.Projects),
+    Computers(R.string.computers, MakoIcons.Computer),
+    Settings(R.string.settings, MakoIcons.Settings),
 }
 
 /** Which of the root's tabs shows, how far each is scrolled, and the space its projects are of. */
@@ -146,6 +155,8 @@ internal fun RootScreen(
     val o = rememberOverview(mesh)
     var tab by state.tab
     var searching by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     val panelsNode = remember(o.view, o.nodes) { mesh.panelsNode() }
     if (searching) {
         fun leave(go: () -> Unit) {
@@ -201,22 +212,18 @@ internal fun RootScreen(
     ProvideNow {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).edgeSwipes(::pulled, ::released)) {
             Column(Modifier.fillMaxSize()) {
-                RootHeader(stringResource(tab.label)) {
-                    if (o.sessions.isNotEmpty() || o.view.projects.isNotEmpty()) {
-                        CircleIconButton(Icons.Outlined.Search, stringResource(R.string.search_home), { searching = true })
-                    }
-                }
+                RootHeader(tab, o, state, onComputers = { tab = RootTab.Computers }, onSpaces = { choosing = true }, onAdd = { adding = true }) { searching = true }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         RootTab.Now -> NodeContent(mesh, o, actions, { tab = RootTab.Computers }) {
-                            NowTab(mesh, o, state.now, actions, askNotifications) { tab = RootTab.Computers }
+                            NowTab(mesh, o, state, actions, askNotifications) { tab = RootTab.Computers }
                         }
                         RootTab.Projects -> NodeContent(mesh, o, actions, { tab = RootTab.Computers }) {
                             ProjectsTab(mesh, o, state, actions, panelsNode)
                         }
                         RootTab.Computers -> {
                             val running by mesh.state.collectAsState()
-                            if (running == Mesh.State.Stopped) Disconnected() else ComputersTab(mesh, o, state.computers, actions)
+                            if (running == Mesh.State.Stopped) Disconnected() else ComputersTab(mesh, o, state.computers, actions, adding) { adding = it }
                         }
                         RootTab.Settings -> SettingsScreen(
                             mesh, state.settings, onUsage = actions.usage, onRoutines = actions.routines,
@@ -237,23 +244,144 @@ internal fun RootScreen(
                     onTab = { tab = it }, onNew = { actions.new(null, "") },
                 )
             }
+            if (choosing) SpacesSheet(o, state.space) { choosing = false }
             if (last != null) LastSessionPeek(last, o.nodes, pull, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
 
-/** RootHeader names the tab shown, large, with what can be done from any of it. */
+/** Whether a list has gone on under its header, whose place its first line is. */
+private val LazyListState.gone: Boolean get() = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > GONE_PX
+
+private const val GONE_PX = 90
+
+/**
+ * RootHeader stays over a tab as it scrolls: whose space of the workspace it
+ * shows, where it is of one; how many computers answer, which gives way to
+ * how much waits for you once the tab's own words are gone under it; and what
+ * the tab is searched or added to by.
+ */
 @Composable
-private fun RootHeader(title: String, actions: @Composable RowScope.() -> Unit) {
+private fun RootHeader(
+    tab: RootTab, o: Overview, state: RootState, onComputers: () -> Unit, onSpaces: () -> Unit, onAdd: () -> Unit, onSearch: () -> Unit,
+) {
+    val gone by remember(tab, state) {
+        derivedStateOf {
+            when (tab) {
+                RootTab.Now -> state.now.gone
+                RootTab.Projects -> state.projects.gone
+                RootTab.Computers -> state.computers.gone
+                RootTab.Settings -> state.settings.value > GONE_PX
+            }
+        }
+    }
+    val colors = MaterialTheme.colorScheme
+    val spaced = tab == RootTab.Now || tab == RootTab.Projects
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 52.dp).padding(start = MakoSpace.Gutter, end = 6.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().height(50.dp).padding(start = MakoSpace.Gutter, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (spaced) {
+            val spaces = o.view.held && o.view.spaces.isNotEmpty()
+            Row(
+                Modifier.clip(MakoShapes.Inset).then(if (spaces) Modifier.clickable(role = Role.DropdownList, onClick = onSpaces) else Modifier)
+                    .height(44.dp).padding(end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(MakoIcons.Mark, null, Modifier.size(24.dp, 22.dp), tint = Color.Unspecified)
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    if (spaces) spaceName(o.view, o.view.spaceIndex(state.space.value)) else stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
+                )
+                if (spaces) Icon(MakoIcons.Down, null, Modifier.padding(start = 5.dp).size(13.dp), tint = MakoColors.faint)
+            }
+        } else AnimatedVisibility(gone, enter = MakoMotion.fadeEnter, exit = MakoMotion.fadeExit) {
+            Text(stringResource(tab.label), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        }
+        Spacer(Modifier.weight(1f))
+        if (tab == RootTab.Now) {
+            val linked = o.nodes.count { it.hasSessionRoute() }
+            AnimatedContent(
+                gone, contentAlignment = Alignment.CenterEnd, label = "header",
+                transitionSpec = { slideInVertically { if (targetState) it else -it } + fadeIn() togetherWith slideOutVertically { if (targetState) -it else it } + fadeOut() },
+            ) { past ->
+                val needs = o.now.needs.size
+                if (past) Text(
+                    if (needs > 0) pluralStringResource(R.plurals.n_waiting, needs, needs) else stringResource(R.string.tab_now),
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp),
+                ) else if (linked > 0) Row(
+                    Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onComputers).height(44.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Dot(MakoColors.statusFill(StatusColors.Good), size = 7.dp)
+                    Text(
+                        pluralStringResource(R.plurals.n_linked, linked, linked), style = MaterialTheme.typography.labelLarge.tabular(),
+                        fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        when {
+            tab == RootTab.Computers -> CircleIconButton(MakoIcons.Plus, stringResource(R.string.connect_new), onAdd)
+            spaced && (o.sessions.isNotEmpty() || o.view.projects.isNotEmpty()) ->
+                CircleIconButton(MakoIcons.Search, stringResource(R.string.search_home), onSearch)
+        }
+    }
+}
+
+/** TabTitle opens a tab: what it comes to in a few words, and a line on it. It scrolls away with the rest. */
+@Composable
+internal fun TabTitle(title: String, note: String = "", modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 2.dp, bottom = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+        if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** What the space at an index of the workspace is called; 0 is every project's. */
+@Composable
+internal fun spaceName(view: WorkspaceView, at: Int): String {
+    val space = view.spaces.getOrNull(at - 1)
+    return if (space == null) stringResource(R.string.all_spaces) else space.name.ifEmpty { stringResource(R.string.space_n, at) }
+}
+
+/** SpacesSheet is the desktop's spaces, to show one of them here. */
+@Composable
+private fun SpacesSheet(o: Overview, shown: MutableState<String>, onDismiss: () -> Unit) {
+    val view = o.view
+    val current = view.spaceIndex(shown.value)
+    Sheet(onDismiss, stringResource(R.string.spaces), stringResource(R.string.spaces_note)) {
+        for (i in view.firstSpace()..view.spaces.size) {
+            val projects = homeProjects(o.projects, i, view.pinnedProjects)
+            val sessions = projects.sumOf { it.sessions.size }
+            val color = view.spaces.getOrNull(i - 1)?.color?.takeIf { c -> LOOK_COLORS.any { it.first == c } }?.let { Look("", it).tint() }
+            Row(
+                Modifier.fillMaxWidth().lineAbove(i > view.firstSpace(), ActionInset).selectable(i == current, role = Role.RadioButton) {
+                    shown.value = view.spaceId(i)
+                    onDismiss()
+                }.heightIn(min = 44.dp).padding(horizontal = MakoSpace.Gutter, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(MakoIcons.Layers, null, Modifier.size(20.dp), tint = color ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(MakoSpace.RowGap))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        spaceName(view, i), style = MaterialTheme.typography.titleSmall, fontWeight = if (i == current) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        dotted(pluralStringResource(R.plurals.projects_count, projects.size, projects.size), pluralStringResource(R.plurals.sessions_count, sessions, sessions)),
+                        style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
+                    )
+                }
+                if (i == current) Icon(MakoIcons.Check, null, Modifier.size(18.dp))
+            }
+        }
         Text(
-            title, style = MaterialTheme.typography.headlineMedium, maxLines = 1,
-            modifier = Modifier.weight(1f).semantics { heading() },
+            stringResource(R.string.spaces_hint), style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
+            modifier = Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 10.dp),
         )
-        actions()
     }
 }
 
@@ -265,9 +393,9 @@ private fun RootHeader(title: String, actions: @Composable RowScope.() -> Unit) 
 @Composable
 private fun RootBar(tab: RootTab, needs: Int, canStart: Boolean, onTab: (RootTab) -> Unit, onNew: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val lift = if (LocalMakoDark.current) 0.dp else 8.dp
+    val lift = if (LocalMakoDark.current) 0.dp else 5.dp
     Row(
-        Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 480.dp).fillMaxWidth(),
+        Modifier.navigationBarsPadding().padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 4.dp, bottom = 8.dp).widthIn(max = 480.dp).fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(shape = CircleShape, color = colors.surfaceContainer, shadowElevation = lift, modifier = Modifier.weight(1f)) {
@@ -278,7 +406,7 @@ private fun RootBar(tab: RootTab, needs: Int, canStart: Boolean, onTab: (RootTab
                     val waiting = if (t == RootTab.Now && needs > 0) pluralStringResource(R.plurals.n_need_you, needs, needs) else ""
                     Column(
                         Modifier.weight(1f).fillMaxHeight().padding(vertical = 4.dp).clip(CircleShape)
-                            .background(if (on) colors.surfaceContainerHighest else Color.Transparent)
+                            .background(if (!on) Color.Transparent else if (LocalMakoDark.current) Color(0xFF3A3A40) else colors.surfaceContainerHigh)
                             .selectable(on, role = Role.Tab) { onTab(t) }
                             .semantics { if (waiting.isNotEmpty()) stateDescription = waiting },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
@@ -299,7 +427,7 @@ private fun RootBar(tab: RootTab, needs: Int, canStart: Boolean, onTab: (RootTab
             }
         }
         if (canStart) Surface(onClick = onNew, shape = CircleShape, color = colors.primary, shadowElevation = lift, modifier = Modifier.size(54.dp)) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Add, stringResource(R.string.new_session), Modifier.size(24.dp)) }
+            Box(contentAlignment = Alignment.Center) { Icon(MakoIcons.Plus, stringResource(R.string.new_session), Modifier.size(22.dp)) }
         }
     }
 }
@@ -318,7 +446,7 @@ private fun NodeContent(mesh: Mesh, o: Overview, actions: RootActions, onCompute
     when (val s = running) {
         Mesh.State.Starting -> Loading(stringResource(R.string.starting_node))
         is Mesh.State.Failed -> Message(
-            stringResource(R.string.node_failed), s.message, stringResource(R.string.retry), mesh::start, icon = Icons.Outlined.CloudOff,
+            stringResource(R.string.node_failed), s.message, stringResource(R.string.retry), mesh::start, icon = MakoIcons.Cloud,
         )
         Mesh.State.Stopped -> Disconnected()
         Mesh.State.Running -> when {
@@ -328,11 +456,11 @@ private fun NodeContent(mesh: Mesh, o: Overview, actions: RootActions, onCompute
             none && down.isNotEmpty() -> Message(
                 stringResource(R.string.unreachable, down.joinToString(", ") { it.name }), stringResource(R.string.offline_body),
                 stringResource(R.string.reconnect), { scope.launch { down.forEach { runCatching { mesh.relink(it.id) } } } },
-                icon = Icons.Outlined.CloudOff, secondary = stringResource(R.string.computers), onSecondary = onComputers,
+                icon = MakoIcons.Cloud, secondary = stringResource(R.string.computers), onSecondary = onComputers,
             )
             none && peers.isNotEmpty() -> Message(
                 stringResource(R.string.unreachable_any), stringResource(R.string.offline_body), stringResource(R.string.computers), onComputers,
-                icon = Icons.Outlined.CloudOff,
+                icon = MakoIcons.Cloud,
             )
             none -> ConnectFirst(onScan = actions.scan, onFind = onComputers)
             else -> PullToRefreshBox(

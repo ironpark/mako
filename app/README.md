@@ -42,10 +42,13 @@ and opens a session's conversation and its terminal.
   `\(x^2\)` in a line of text, and `$$…$$`, `\[…\]` or a ```` ```math ````
   block for a formula on lines of its own, which scrolls sideways when it
   is wider than the message. A formula that is not TeX shows as written.
-  Tool calls in a row share one card, and a run of three or more folds into
-  a line that counts them and names their tools, as on the desktop: all but
-  the last run start folded.
-- **Attach files.** The paperclip beside the composer picks files or photos,
+  Tool calls are a line each, an edit with how many lines it adds and takes
+  out, and a run of three or more folds into a line that counts them and
+  names their tools, as on the desktop: all but the last run start folded.
+  An edit by itself is shown as what it changed (`ui/DiffCard.kt`). How much
+  of this shows is set from the session's menu, which searches the
+  conversation too.
+- **Attach files.** The + under the composer picks files or photos,
   sends them to the session's computer (where they are kept for a day, as
   files dropped on the desktop are), and puts their paths in the draft for
   the agent. Images show as thumbnails over the composer, and in your
@@ -98,8 +101,12 @@ and opens a session's conversation and its terminal.
   them all or not. Folders are put together on the desktop.
 - **A session** has its name over it, which opens the others: those that
   wait elsewhere first, then those of its project. What it waits for is
-  over the composer, in reach of the thumb. **Stop session…** ends its agent
-  on its computer, after asking.
+  over the composer, in reach of the thumb. Its conversation, its terminal
+  and what has changed in its folder are three views of it. Its menu is a
+  sheet, with pinning, renaming, putting it to sleep and **Stop**, which
+  ends its agent on its computer, after asking, over the rest.
+- **A new session** is a prompt and a sentence under it that says where it
+  starts, with whom and how: each word underlined is pressed to change it.
 - **Computers** draws the way to each and lists them: linked directly, or
   through another that lets the phone further. A node says how many daemons
   a request goes through and which it goes to first (`hops`, `via`), so
@@ -175,9 +182,9 @@ and opens a session's conversation and its terminal.
 - **Touch controls.** Swipe horizontally between Chat and Terminal; the
   next view follows your finger before you release. Swipe right again
   from Chat to what the session was opened from, as it was left; from the
-  right edge of the four places a swipe brings the last session back. A
-  compact switch in the session toolbar also changes views. The toolbar stays
-  in place between Chat and Terminal; only the view under it moves. The terminal scrolls back with one finger vertically;
+  right edge of the four places a swipe brings the last session back. The
+  views are named under the session's name, too, where what has changed is the third. The name stays
+  in place between them; only the view under it moves. The terminal scrolls back with one finger vertically;
   use two fingers to pan or pinch to zoom, and double-tap to reset zoom and
   return to the live screen. Agent icons match the desktop throughout the app.
 - **The terminal** bundles D2Coding 1.4.0 (the standard, non-ligature

@@ -16,14 +16,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
@@ -32,8 +32,6 @@ import androidx.compose.ui.test.swipeUp
 import dev.ironpark.mako.net.Daemon
 import dev.ironpark.mako.term.TermSession
 import dev.ironpark.mako.term.TerminalPane
-import dev.ironpark.mako.R
-import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,20 +42,16 @@ class SessionPagerTest {
     @get:Rule val compose = createComposeRule()
     private lateinit var pager: PagerState
     private var returnsHome = 0
-    private lateinit var switchDescription: String
 
     private fun content(initial: Int = 1, chat: Boolean = true) {
         compose.setContent {
             MaterialTheme {
                 pager = rememberPagerState(initialPage = initial) { if (chat) 3 else 2 }
                 val scope = rememberCoroutineScope()
-                switchDescription = stringResource(R.string.switch_session_view)
                 val term = remember { TermSession(Daemon { null }, "test", "test", scope) }
                 SessionPager(pager, onHome = { returnsHome++ }, modifier = Modifier.testTag("pager"), header = {
                     Box(Modifier.fillMaxWidth().height(56.dp).background(Color.Gray).testTag("header")) {
-                        if (chat) SessionViewSwitch(terminal = pager.currentPage == 2, onTerminal = { terminal ->
-                            scope.launch { pager.animateScrollToPage(if (terminal) 2 else 1) }
-                        })
+                        if (chat) Segments(listOf("Chat", "Terminal"), pager.targetPage.coerceAtLeast(1) - 1) { scope.launch { pager.animateScrollToPage(it + 1) } }
                     }
                 }) { page ->
                     Box(Modifier.fillMaxSize().background(if (page == 0) Color.Green else Color.White).testTag("page$page")) {
@@ -72,15 +66,17 @@ class SessionPagerTest {
 
     @Test fun toolbarSwitchAndSwipesKeepTheSameModeSelected() {
         content()
-        val toggle = compose.onNode(hasContentDescription(switchDescription) and hasAnyAncestor(hasTestTag("header")))
-        toggle.assertIsOff().performClick()
+        fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("header")))
+        tab("Chat").assertIsSelected()
+        tab("Terminal").assertIsNotSelected().performClick()
         compose.runOnIdle { assertEquals(2, pager.settledPage) }
-        toggle.assertIsOn().performClick()
+        tab("Terminal").assertIsSelected()
+        tab("Chat").performClick()
         compose.runOnIdle { assertEquals(1, pager.settledPage) }
         compose.onNodeWithTag("page1").performTouchInput { swipeLeft() }
-        toggle.assertIsOn()
+        tab("Terminal").assertIsSelected()
         compose.onNodeWithTag("terminal").performTouchInput { swipeRight() }
-        toggle.assertIsOff()
+        tab("Chat").assertIsSelected()
     }
 
     @Test fun headerStaysBetweenChatAndTerminalButLeavesWithTheSessionForHome() {

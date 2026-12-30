@@ -9,20 +9,24 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -31,46 +35,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.CallSplit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.Difference
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FitScreen
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.QuestionAnswer
-import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -133,6 +114,8 @@ import dev.ironpark.mako.of
 import dev.ironpark.mako.term.TermSession
 import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.v2.Diff
+import dev.ironpark.mako.v2.GitChanges
 import dev.ironpark.mako.v2.HostCancelQueued
 import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
@@ -140,13 +123,15 @@ import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.ScreenDialog
+import dev.ironpark.mako.v2.Search
 import dev.ironpark.mako.v2.SessionAction
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SubmitMode
 import dev.ironpark.mako.v2.SubscribeSession
+import dev.ironpark.mako.v2.Worktree
+import dev.ironpark.mako.workspace.Folder
 import java.io.File
 import kotlin.math.max
-import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -203,8 +188,9 @@ internal fun SessionScreen(
     }
     val chat = session == null || session.caps and CAP_CHAT != 0
     // An agent whose conversation is not read shows its terminal alone.
-    val pager = rememberPagerState(initialPage = if (terminalFirst && chat) 2 else 1) { if (chat) 3 else 2 }
     val terminalPage = if (chat) 2 else 1
+    val folder = session?.project.orEmpty()
+    val pager = rememberPagerState(initialPage = if (terminalFirst) terminalPage else 1) { terminalPage + if (folder.isEmpty()) 1 else 2 }
     // Each tab keeps the view it was left on, as a browser's tab keeps its place.
     LaunchedEffect(pager.settledPage) { if (pager.settledPage > 0) onView(pager.settledPage == terminalPage && chat) }
     val focus = LocalFocusManager.current
@@ -539,142 +525,75 @@ internal fun SessionScreen(
     var lastApprovalSession by remember(node, id) { mutableStateOf<SessionInfo?>(null) }
     if (session != null && session.hasApproval()) lastApprovalSession = session
 
+    val chatState = rememberChatViewState(node, id)
+    var choosingActivity by remember { mutableStateOf(false) }
+    // Read again as the agent turns to its work and from it: that is when its files change.
+    val places = remember(node, folder) { if (folder.isEmpty()) emptyList() else listOf(Folder(node, folder)) }
+    val changes = rememberChanges(mesh, nodes, places, session?.status)[places.firstOrNull()]
+
     val onTerminalPage = pager.currentPage == terminalPage
-    // The session's actions, which the bar at the bottom offers from its menu.
+    // The session's actions, which its header opens.
     val menu = SessionMenu { close ->
-        MenuSectionHeader(stringResource(R.string.menu_conversation))
-        DropdownMenuItem(text = { Text(stringResource(R.string.answer_agent)) },
-            leadingIcon = { Icon(Icons.Outlined.QuestionAnswer, null) },
-            enabled = session?.state == "running", onClick = { close(); question = true })
-        if (canSideQuestion) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.side_question_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
-                enabled = session?.state == "running",
-                onClick = { close(); openSideQuestion() },
-            )
+        val runs = session?.state == "running"
+        Row(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (onPin != null) QuickAction(MakoIcons.Pin, stringResource(if (pinned) R.string.unpin else R.string.pin)) { close(); onPin(!pinned) }
+            QuickAction(MakoIcons.Edit, stringResource(R.string.rename), enabled = session != null) { close(); renaming = true }
+            if (canResume && session != null && session.ended()) QuickAction(MakoIcons.Play, stringResource(R.string.resume)) { close(); act { mesh.resumeSession(session) } }
+            else QuickAction(MakoIcons.Sleep, stringResource(R.string.put_to_sleep), enabled = runs && canSleep) { close(); session?.let { act { mesh.sleepSession(it) } } }
+            QuickAction(MakoIcons.Stop, stringResource(R.string.stop), enabled = session != null && !session.ended(), danger = true) { close(); stopping = true }
         }
-        if (canSwitchAgent && session != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.switch_agent_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) },
-                enabled = session.state == "running",
-                onClick = { close(); switchingAgent = true },
-            )
+        ListHeading(stringResource(R.string.menu_conversation))
+        ActionRow(MakoIcons.Question, stringResource(R.string.answer_agent), enabled = runs, opens = true) { close(); question = true }
+        if (canSideQuestion) ActionRow(
+            MakoIcons.Sparkle, stringResource(R.string.side_question_menu), stringResource(R.string.side_question_note), MenuLine, enabled = runs, opens = true,
+        ) { close(); openSideQuestion() }
+        if (canSwitchAgent && session != null) ActionRow(
+            MakoIcons.Swap, stringResource(R.string.switch_agent_menu), stringResource(R.string.switch_agent_about), MenuLine, enabled = runs, opens = true,
+        ) { close(); switchingAgent = true }
+        if (canForkTip && session != null) ActionRow(
+            MakoIcons.Fork, stringResource(R.string.fork_conversation), stringResource(R.string.fork_conversation_note), MenuLine, opens = true,
+        ) {
+            close()
+            act {
+                val forked = mesh.forkConversationTip(session)
+                Toast.makeText(context, R.string.fork_conversation_done, Toast.LENGTH_SHORT).show()
+                onOpenSession(forked)
+            }
         }
-        if (canForkTip && session != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.fork_conversation)) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, null) },
-                onClick = {
-                    close()
-                    act {
-                        val forked = mesh.forkConversationTip(session)
-                        Toast.makeText(context, R.string.fork_conversation_done, Toast.LENGTH_SHORT).show()
-                        onOpenSession(forked)
-                    }
-                },
-            )
+        val editsGoal = session.canEditGoal(canGoal)
+        if (editsGoal || session.canSetGoal(canGoal, supportsBranch)) ActionRow(
+            MakoIcons.Target, stringResource(if (editsGoal) R.string.goal_edit else R.string.goal_set), modifier = MenuLine, opens = true,
+        ) { close(); goalEditorOpen = true }
+        if (chat && !onTerminalPage) {
+            ActionRow(MakoIcons.Search, stringResource(R.string.search_chat), modifier = MenuLine, opens = true) { close(); chatState.searching = true }
+            ActionRow(MakoIcons.Layers, stringResource(R.string.settings_tool_activity), modifier = MenuLine, opens = true) { close(); choosingActivity = true }
         }
-        if (session.canEditGoal(canGoal)) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.goal_edit)) },
-                leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) },
-                onClick = { close(); goalEditorOpen = true },
-            )
-        } else if (session.canSetGoal(canGoal, supportsBranch)) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.goal_set)) },
-                leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) },
-                onClick = { close(); goalEditorOpen = true },
-            )
+        ListHeading(stringResource(R.string.menu_project))
+        ActionRow(MakoIcons.Folder, stringResource(R.string.project_files), enabled = session != null, opens = true) {
+            close(); onFiles(session?.project.orEmpty().ifBlank { "~" })
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.hairline)
-        MenuSectionHeader(stringResource(R.string.menu_project))
-        DropdownMenuItem(text = { Text(stringResource(R.string.git_changes)) },
-            leadingIcon = { Icon(Icons.Outlined.Difference, null) }, enabled = session != null && session.project.isNotEmpty(),
-            onClick = { close(); onChanges(session?.project.orEmpty()) })
-        DropdownMenuItem(text = { Text(stringResource(R.string.project_files)) },
-            leadingIcon = { Icon(Icons.Outlined.Folder, null) }, enabled = session != null,
-            onClick = { close(); onFiles(session?.project.orEmpty().ifBlank { "~" }) })
-        DropdownMenuItem(text = { Text(stringResource(R.string.project_agents)) },
-            leadingIcon = { Icon(Icons.Outlined.Groups, null) },
-            enabled = session != null && session.project.isNotEmpty() && mesh.readsProjectAgents(node),
-            onClick = { close(); onAgents(session?.project.orEmpty()) })
-        if (canProcesses && session != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.processes_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.Memory, null) },
-                enabled = session.state == "running",
-                onClick = { close(); inspectingProcesses = true },
-            )
+        if (session != null && session.project.isNotEmpty()) {
+            ActionRow(MakoIcons.Diff, stringResource(R.string.git_changes), modifier = MenuLine, opens = true) { close(); onChanges(session.project) }
+            if (mesh.readsProjectAgents(node)) ActionRow(MakoIcons.Agents, stringResource(R.string.project_agents), modifier = MenuLine, opens = true) { close(); onAgents(session.project) }
         }
-        if (canSessionPorts && session != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.session_ports_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.Language, null) },
-                enabled = session.state == "running",
-                onClick = { close(); inspectingPorts = true },
-            )
+        if (canProcesses && session != null) ActionRow(MakoIcons.Cpu, stringResource(R.string.processes_menu), modifier = MenuLine, enabled = runs, opens = true) {
+            close(); inspectingProcesses = true
         }
-        if (canWorktreeLeftovers && session != null && session.repo.isNotEmpty()) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.worktree_leftovers_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.AccountTree, null) },
-                onClick = { close(); inspectingLeftovers = true },
-            )
+        if (canSessionPorts && session != null) ActionRow(MakoIcons.Globe, stringResource(R.string.session_ports_menu), modifier = MenuLine, enabled = runs, opens = true) {
+            close(); inspectingPorts = true
         }
-        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.hairline)
-        MenuSectionHeader(stringResource(R.string.menu_session))
-        if (onPin != null) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
-            leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { close(); onPin(!pinned) })
-        DropdownMenuItem(text = { Text(stringResource(R.string.rename)) },
-            leadingIcon = { Icon(Icons.Outlined.Edit, null) }, enabled = session != null, onClick = {
-                close()
-                renaming = true
-            })
-        if (canPromoteWorktree && session != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.promote_worktree_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.AccountTree, null) },
-                onClick = {
-                    close()
-                    promotingWorktree = true
-                },
-            )
+        if (canWorktreeLeftovers && session != null && session.repo.isNotEmpty()) ActionRow(
+            MakoIcons.Worktree, stringResource(R.string.worktree_leftovers_menu), modifier = MenuLine, opens = true,
+        ) { close(); inspectingLeftovers = true }
+        ListHeading(stringResource(R.string.menu_session))
+        ActionRow(MakoIcons.Expand, stringResource(R.string.fit_screen)) {
+            close()
+            scope.launch { pager.animateScrollToPage(terminalPage) }
+            fits++
         }
-        DropdownMenuItem(text = { Text(stringResource(R.string.fit_screen)) },
-            leadingIcon = { Icon(Icons.Outlined.FitScreen, null) }, onClick = {
-                close()
-                scope.launch { pager.animateScrollToPage(terminalPage) }
-                fits++
-            })
-        if (canResume && session != null && session.ended()) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.resume_session_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
-                onClick = {
-                    close()
-                    act { mesh.resumeSession(session) }
-                },
-            )
+        if (canPromoteWorktree && session != null) ActionRow(MakoIcons.Worktree, stringResource(R.string.promote_worktree_menu), modifier = MenuLine, opens = true) {
+            close(); promotingWorktree = true
         }
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.sleep_session_menu)) },
-            leadingIcon = { Icon(Icons.Outlined.Bedtime, null) },
-            enabled = session != null && session.state == "running" && canSleep,
-            onClick = {
-                close()
-                val target = session ?: return@DropdownMenuItem
-                act { mesh.sleepSession(target) }
-            },
-        )
-        DropdownMenuItem(text = { Text(stringResource(R.string.stop_session_menu), color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.Outlined.StopCircle, null, tint = MaterialTheme.colorScheme.error) },
-            enabled = session != null && !session.ended(), onClick = {
-                close()
-                stopping = true
-            })
     }
     // What the agent waits for you on, in reach of the thumb that answers it: over the composer, or the terminal's keys.
     val answers by mesh.answers.held.collectAsState()
@@ -690,7 +609,7 @@ internal fun SessionScreen(
                 val activeAuthError = if (showAuthError) session.authError else lastAuthError
                 if (activeAuthError != null) {
                     AuthErrorCard(
-                        activeAuthError,
+                        session ?: return@AnimatedVisibility, activeAuthError,
                         onTerminal = { if (showAuthError) question = true },
                         onCopyCommand = { cmd ->
                             context.getSystemService(ClipboardManager::class.java)
@@ -709,7 +628,7 @@ internal fun SessionScreen(
                 val activeDialog = if (showDialog) session.dialog else lastDialog
                 if (activeDialog != null) {
                     DialogCard(
-                        activeDialog,
+                        session ?: return@AnimatedVisibility, activeDialog,
                         onTerminal = { if (showDialog) question = true },
                     ) { option ->
                         if (showDialog) act { mesh.answerDialog(session, option) }
@@ -749,13 +668,15 @@ internal fun SessionScreen(
                             )
                         }
                         active.asks() -> QuestionCard(
-                            active.approval.questionsList,
+                            active,
+                            onPick = { option -> if (showApproval) mesh.pick(session, option) },
                             onAnswer = { if (showApproval) form = true },
                             onDecision = decide,
                         )
                         active.plans() -> PlanCard(
-                            active.approval,
+                            active,
                             onReview = { if (showApproval) planning = true },
+                            onApprove = { option -> if (showApproval) mesh.give(session, true, option) },
                             onTerminal = { decide("terminal") },
                         )
                         else -> ApprovalCard(
@@ -791,8 +712,8 @@ internal fun SessionScreen(
             bars?.isAppearanceLightNavigationBars = !systemDark
         }
     }
-    // Back from the terminal is to the conversation, as its header's arrow says.
-    BackHandler(onTerminalPage && chat) { scope.launch { pager.animateScrollToPage(1) } }
+    // Back from the terminal, or the changes, is to the conversation.
+    BackHandler(pager.currentPage > 1 && chat) { scope.launch { pager.animateScrollToPage(1) } }
     // The insets beneath are the panes' own: the keyboard's, or the navigation bar's.
     SessionPager(pager, onHome = onHome, modifier = Modifier.semantics { contentDescription = swipeHint },
         header = {
@@ -802,11 +723,18 @@ internal fun SessionScreen(
             Column {
                 SessionHeader(
                     mesh, nodes, node, session, project, elsewhere,
-                    terminal = onTerminalPage, canSwitch = chat, text = terminalText, menu = menu,
+                    terminal = onTerminalPage, text = terminalText, menu = menu,
                     onBack = onBack,
                     onProject = onSwitch,
-                    onSwitch = { terminal -> scope.launch { pager.animateScrollToPage(if (terminal) terminalPage else 1) } },
                 )
+                if (pager.pageCount > 2) Segments(
+                    listOfNotNull(
+                        if (chat) stringResource(R.string.tab_chat) else null, stringResource(R.string.tab_terminal),
+                        if (folder.isNotEmpty()) stringResource(R.string.changes) else null,
+                    ),
+                    pager.targetPage.coerceAtLeast(1) - 1, Modifier.padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, bottom = 6.dp),
+                    counts = listOf(0, 0, changes?.filesCount ?: 0).takeLast(pager.pageCount - 1),
+                ) { scope.launch { pager.animateScrollToPage(it + 1) } }
                 AnimatedVisibility(
                     visible = family.size >= 2,
                     enter = MakoMotion.cardEnter,
@@ -917,7 +845,7 @@ internal fun SessionScreen(
             home()
             return@SessionPager
         }
-        val pageTab = if (chat) page - 1 else 1
+        val pageTab = if (chat) page - 1 else page
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
                 Box(Modifier.weight(1f)) {
@@ -966,7 +894,9 @@ internal fun SessionScreen(
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
                         } else 0,
+                        state = chatState,
                     )
+                    else if (pageTab == 2) SessionChanges(changes) { onChanges(folder) }
                     else if (pageTab == 1) TerminalTab(term, fits, Modifier.fillMaxSize(), terminalText)
                 }
                 // On the page shown alone: what is typed into it is in one place.
@@ -1218,6 +1148,9 @@ internal fun SessionScreen(
                         canMetaPrompts = canMetaPrompts,
                         canSideQuestion = canSideQuestion,
                         onSideQuestion = if (canSideQuestion) ({ q -> openSideQuestion(q) }) else null,
+                        compact = answered == null && (session.hasApproval() || session.hasDialog() || session.hasAuthError()),
+                        controls = { SessionControls(mesh, session, chatState.usage) },
+                        gauge = { chatState.usage?.let { UsageRing(it) } },
                     )
                 }
             }
@@ -1297,6 +1230,12 @@ internal fun SessionScreen(
         }
     }
 
+    if (choosingActivity) {
+        val shownAs by context.mako.uiPreferences.options.collectAsState()
+        ToolActivitySheet(
+            chatState.activity ?: shownAs.toolActivity, chatState.activity != null, onPick = { chatState.activity = it; choosingActivity = false },
+        ) { choosingActivity = false }
+    }
     if (renaming && session != null) RenameDialog(mesh, session, onDismiss = { renaming = false })
     if (stopping && session != null) StopDialog(session, onDismiss = { stopping = false }) { act { mesh.closeSession(session) } }
     if (switchingAgent && session != null) {
@@ -1440,116 +1379,166 @@ private const val WAKE_WITHIN = 30_000L
 /** RestingBanner says that a session's program does not run, and offers to start it again. */
 @Composable
 private fun RestingBanner(title: String, hint: String, action: String, enabled: Boolean = true, onAction: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(MakoShapes.Card).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.labelLarge)
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(onClick = onAction, enabled = enabled) {
-                Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(action)
-            }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MakoColors.faint)
         }
+        MakoButton(action, onAction, enabled = enabled, small = true)
     }
 }
 
 /**
- * QuestionCard is the questions an agent waits for you to answer: in a
- * form, declined, or left to its own dialog in its terminal, from the
- * corner.
+ * QuestionCard is what an agent asks you: answered with one of its options at
+ * a tap, where it asks one thing of a few choices, or in a form; declined; or
+ * left to its own dialog in its terminal, from the corner.
  */
 @Composable
-private fun QuestionCard(questions: List<Question>, onAnswer: () -> Unit, onDecision: (String) -> Unit) {
-    WaitCard(Icons.Outlined.QuestionAnswer, stringResource(R.string.agent_asks), onTerminal = { onDecision("terminal") }) {
-        Text(
-            questions.first().question, style = MaterialTheme.typography.bodyMedium,
-            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
-        )
+private fun QuestionCard(s: SessionInfo, onPick: (Int) -> Unit, onAnswer: () -> Unit, onDecision: (String) -> Unit) {
+    val questions = s.approval.questionsList
+    val quick = s.quickQuestion()
+    WaitCard(s, questions.first().question, onTerminal = { onDecision("terminal") }) {
         if (questions.size > 1) Text(
             pluralStringResource(R.plurals.more_questions, questions.size - 1, questions.size - 1),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
         )
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onDecision("deny") }, modifier = Modifier.weight(1f).pressScale()) { Text(stringResource(R.string.decline)) }
-            Button(onClick = onAnswer, modifier = Modifier.weight(1f).pressScale()) { Text(stringResource(R.string.answer)) }
+        if (quick != null) {
+            Column(Modifier.padding(top = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                quick.optionsList.forEachIndexed { i, o -> Choice(o.label, o.description) { onPick(i) } }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                LinkButton(stringResource(R.string.other_answer), onAnswer)
+                LinkButton(stringResource(R.string.decline), { onDecision("deny") })
+            }
+        } else Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MakoButton(stringResource(R.string.decline), { onDecision("deny") }, weight = Weight.Tonal)
+            MakoButton(stringResource(R.string.answer), onAnswer, Modifier.weight(1f))
         }
     }
 }
 
+/** SessionChanges is what is changed and not committed where a session works; a file opens where it can be read and committed. */
+@Composable
+private fun SessionChanges(changes: GitChanges?, onOpen: () -> Unit) {
+    val files = changes?.filesList.orEmpty()
+    if (changes == null || files.isEmpty()) {
+        EmptyState(stringResource(R.string.no_git_changes), "", Modifier.fillMaxSize().padding(32.dp), icon = MakoIcons.Diff)
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(pluralStringResource(R.plurals.files_changed, files.size, files.size), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.width(8.dp))
+            LineCounts(files.sumOf { it.added }, files.sumOf { it.removed })
+            Spacer(Modifier.weight(1f))
+            val into = changes.defaultBranch.takeIf { it.isNotEmpty() && it != changes.branch }
+            Text(
+                if (into == null) changes.branch else "${changes.branch} → $into", style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
+                color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.atMost(0.6f),
+            )
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(files, key = { _, f -> f.path }) { i, f -> ChangedFile(f, Modifier.lineAbove(i > 0, MakoSpace.Gutter), onClick = onOpen) }
+        }
+        MakoButton(
+            stringResource(R.string.git_commit_action), onOpen, Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter, vertical = 8.dp), weight = Weight.Tonal,
+        )
+    }
+}
 
-/** SessionMenu is a session's actions, as the items of a menu that close calls to close. */
+/** SessionMenu is a session's actions, as what a sheet that close closes has in it. */
+private val MenuLine: Modifier @Composable get() = Modifier.lineAbove(start = ActionInset)
+
+/** QuickAction is one of the few things done to a session most, side by side over the rest of its menu. */
+@Composable
+private fun RowScope.QuickAction(icon: ImageVector, text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val ink = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Column(
+        Modifier.weight(1f).pressScale(touch, enabled = enabled).height(56.dp).clip(MakoShapes.Inset).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(touch, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.4f),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Icon(icon, null, Modifier.size(19.dp), tint = ink)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 internal class SessionMenu(val items: @Composable ColumnScope.(close: () -> Unit) -> Unit)
 
 /**
  * SessionHeader is over the session shown: back, marked when a session
- * elsewhere waits for you; who it is and where, which opens the way to the
- * others; its conversation or its terminal; and its actions, among them the
- * size of its terminal's text.
+ * elsewhere waits for you; who it is, how it stands and where, which opens the
+ * way to the others; and its actions, among them the size of its terminal's
+ * text.
  */
 @Composable
 private fun SessionHeader(
     mesh: Mesh, nodes: List<Node>, node: String, session: SessionInfo?, project: ProjectItem?, elsewhere: Int,
-    terminal: Boolean, canSwitch: Boolean, text: TerminalText, menu: SessionMenu,
-    onBack: () -> Unit, onProject: () -> Unit, onSwitch: (Boolean) -> Unit,
+    terminal: Boolean, text: TerminalText, menu: SessionMenu,
+    onBack: () -> Unit, onProject: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 52.dp).padding(start = 2.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // Back says, to TalkBack too, when a session elsewhere waits for you.
         val back = stringResource(R.string.back) + (if (elsewhere > 0) ", " + pluralStringResource(R.plurals.n_need_you, elsewhere, elsewhere) else "")
-        IconButton(onClick = onBack) {
-            BadgedBox(badge = { if (elsewhere > 0) Badge(containerColor = MakoColors.statusFill(StatusColors.Needs)) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, back)
-            }
-        }
+        CircleIconButton(MakoIcons.Back, back, onBack, marked = elsewhere > 0)
         val others = stringResource(R.string.switch_session)
         Row(
-            Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = others, onClick = onProject)
-                .heightIn(min = 48.dp).padding(start = 2.dp, end = 6.dp),
+            Modifier.weight(1f).clip(MakoShapes.Inset).clickable(role = Role.Button, onClickLabel = others, onClick = onProject).height(44.dp).padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (session != null) {
-                SessionAvatar(session, nodes, size = 30.dp)
+                SessionAvatar(session, nodes, size = 28.dp)
                 Spacer(Modifier.width(9.dp))
             }
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     session?.label() ?: project?.label.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() },
                 )
+                Row {
+                    val style = MaterialTheme.typography.bodySmall.tabular()
+                    if (terminal && text.shown > 0) Text(stringResource(R.string.terminal_text_size, text.shown), style = style, color = MakoColors.faint, maxLines = 1)
+                    else {
+                        val stands = session?.let { if (it.needsYou()) it.waitText() else it.statusText() }.orEmpty()
+                        if (stands.isNotEmpty()) Text("$stands · ", style = style, color = MakoColors.statusInk(session!!.statusColor()), maxLines = 1)
+                        Text(
+                            if (session == null) mesh.nodeName(node) else placeOf(project, session, mesh.nodeName(node)),
+                            style = style, color = MakoColors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Icon(MakoIcons.Down, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MakoColors.faint)
+        }
+        CircleIconButton(MakoIcons.More, stringResource(R.string.session_actions), { open = true })
+    }
+    if (open) Sheet({ open = false }) {
+        if (session != null) Row(Modifier.fillMaxWidth().padding(horizontal = MakoSpace.Gutter), verticalAlignment = Alignment.CenterVertically) {
+            SessionAvatar(session, nodes)
+            Spacer(Modifier.width(MakoSpace.RowGap))
+            Column(Modifier.weight(1f)) {
+                Text(session.label(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (terminal && text.shown > 0) stringResource(R.string.terminal_text_size, text.shown)
-                    else dotted(project?.label, session?.let { project?.tags?.get(it.id) }, mesh.nodeName(node), session?.branch),
-                    style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = MakoColors.faint,
+                    placeOf(project, session, mesh.nodeName(node)), style = MaterialTheme.typography.bodySmall, color = MakoColors.faint,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.padding(start = 2.dp).size(16.dp), tint = MakoColors.faint)
+            Text(
+                if (session.needsYou()) session.waitText() else session.statusText(), Modifier.padding(start = 12.dp), maxLines = 1,
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MakoColors.statusInk(session.statusColor()),
+            )
         }
-        if (canSwitch) SessionViewSwitch(terminal, onSwitch)
-        Box {
-            IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.session_actions)) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                if (terminal) Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.text_size), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    TextSizeSteps(text)
-                }
-                menu.items(this) { open = false }
-            }
+        if (terminal) Row(Modifier.fillMaxWidth().padding(start = MakoSpace.Gutter, end = MakoSpace.Gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.text_size), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextSizeSteps(text)
         }
+        menu.items(this) { open = false }
     }
 }
 

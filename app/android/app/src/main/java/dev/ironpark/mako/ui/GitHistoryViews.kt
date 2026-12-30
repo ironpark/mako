@@ -2,29 +2,54 @@ package dev.ironpark.mako.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Commit
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Difference
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,12 +58,16 @@ import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.ProjectFiles
 import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.GitChanges
 import dev.ironpark.mako.v2.GitCommit
 import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.GitRun
 import dev.ironpark.mako.v2.GitWorktreeListEntry
 import dev.ironpark.mako.v2.Worktree
+import dev.ironpark.mako.workspace.Folder
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.launch
 
 /** Formats a git commit hash cleanly for UI chips. */
@@ -156,7 +185,7 @@ internal fun GitCommitRow(commit: GitCommit, onClick: () -> Unit) {
                 Text(
                     shortCommitHash(commit.hash),
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MonoFamily,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -217,7 +246,7 @@ internal fun CommitDetailDialog(
                 ) {
                     IconButton(onClick = { if (activeFile != null) selectedFile = null else onDismiss() }) {
                         Icon(
-                            if (activeFile != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Close,
+                            if (activeFile != null) MakoIcons.Back else MakoIcons.Close,
                             stringResource(if (activeFile != null) R.string.back else R.string.close),
                         )
                     }
@@ -232,7 +261,7 @@ internal fun CommitDetailDialog(
                             Text(
                                 shortCommitHash(hash),
                                 style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFamily,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -299,7 +328,7 @@ internal fun CommitDetailDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Outlined.Difference, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Icon(MakoIcons.Diff, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(f.path, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         Text("+${f.added} −${f.removed}", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -381,7 +410,7 @@ internal fun GitBranchesDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        icon = { Icon(Icons.Outlined.AccountTree, null) },
+        icon = { Icon(MakoIcons.Worktree, null) },
         title = { Text(stringResource(R.string.git_branches_title)) },
         text = {
             Column(
@@ -445,14 +474,14 @@ internal fun GitBranchesDialog(
                                     Text(
                                         b,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = MonoFamily,
                                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (current) {
-                                        Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Icon(MakoIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                             }
@@ -481,7 +510,7 @@ internal fun GitBranchesDialog(
                                 Text(
                                     rb,
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = MonoFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -520,7 +549,7 @@ internal fun GitWorktreesDialog(
 
     AlertDialog(
         onDismissRequest = { if (busyPath == null) onDismiss() },
-        icon = { Icon(Icons.Outlined.AccountTree, null) },
+        icon = { Icon(MakoIcons.Worktree, null) },
         title = { Text(stringResource(R.string.git_worktrees_title)) },
         text = {
             Column(
@@ -561,7 +590,7 @@ internal fun GitWorktreesDialog(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(
-                                        Icons.Outlined.FolderOpen,
+                                        MakoIcons.Folder,
                                         null,
                                         Modifier.size(18.dp),
                                         tint = if (isCurrent) MaterialTheme.colorScheme.primary
@@ -584,13 +613,13 @@ internal fun GitWorktreesDialog(
                                                 if (wt.prunable) stringResource(R.string.git_worktree_prunable) else null,
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = MonoFamily,
                                             color = if (wt.dirty) StatusColors.Needs else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
                                             wt.path,
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = MonoFamily,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -605,7 +634,7 @@ internal fun GitWorktreesDialog(
                                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                             } else {
                                                 Icon(
-                                                    Icons.Outlined.Delete,
+                                                    MakoIcons.Trash,
                                                     stringResource(R.string.git_worktree_remove),
                                                     tint = MaterialTheme.colorScheme.error,
                                                     modifier = Modifier.size(18.dp),

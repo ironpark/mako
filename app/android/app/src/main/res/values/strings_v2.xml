@@ -34,7 +34,6 @@
     <string name="prompt_suggestion">Prompt suggestion</string>
 
     <!-- Session host prompt queue (rev 54) -->
-    <string name="queue_prompt">Queue prompt</string>
     <string name="queued_prompts_header">Queued (%1$d)</string>
     <string name="queued_prompt_cancel">Cancel queued prompt</string>
 
@@ -111,7 +110,7 @@
 
     <!-- Appearance & 5-level Tool Activity -->
     <string name="settings_theme">Theme</string>
-    <string name="theme_system">System default</string>
+    <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="settings_tool_activity">Tool activity</string>
@@ -129,7 +128,7 @@
     <string name="chat_thought_process">Thought process</string>
 
     <!-- Switch Agent Handoff & Resume Session (rev 60-61) -->
-    <string name="switch_agent_menu">Switch agent…</string>
+    <string name="switch_agent_menu">Switch agent</string>
     <string name="switch_agent_title">Switch agent (Handoff)</string>
     <string name="switch_agent_body">Hand off this session’s conversation context to another agent or profile on this computer.</string>
     <string name="switch_agent_target">Target agent</string>
@@ -169,7 +168,6 @@
     <string name="meta_prompt_running">Running //%1$s…</string>
     <string name="meta_prompt_done">Finished //%1$s</string>
     <string name="mentions_empty">No matching files</string>
-    <string name="steer_prompt">Steer active turn</string>
     <string name="block_browser_title">Browser preview</string>
     <string name="block_browser_empty">No URL specified</string>
     <string name="block_browser_open">Open</string>
@@ -208,7 +206,7 @@
     <string name="git_changed_files">Changed files (%1$d)</string>
 
     <!-- Promote to Worktree (rev 64) -->
-    <string name="promote_worktree_menu">Move to worktree…</string>
+    <string name="promote_worktree_menu">Move to worktree</string>
     <string name="promote_worktree_title">Move to git worktree</string>
     <string name="promote_worktree_body">Create an isolated git worktree for this session so it can edit code without affecting the main checkout.</string>
     <string name="promote_worktree_branch">Branch name (optional)</string>
@@ -284,8 +282,7 @@
 
     <!-- Quick Search -->
     <string name="devices">Devices</string>
-    <string name="search_scope_all">All</string>
-    <string name="search_scope_sessions">Sessions</string>
-    <string name="search_scope_projects">Projects</string>
     <string name="search_scope_actions">Actions</string>
+    <string name="queue_prompt">Queue prompt</string>
+    <string name="steer_prompt">Steer active turn</string>
 </resources>

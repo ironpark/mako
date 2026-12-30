@@ -9,7 +9,6 @@ import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.GoalStatus
 import dev.ironpark.mako.v2.LiveBlock
 import dev.ironpark.mako.v2.Node
-import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -135,19 +134,7 @@ class SessionFeaturesTest {
     }
 
     @Test
-    fun routineTriggerSummaryAndGoalStatus() {
-        val cron = Routine.newBuilder().setTrigger("cron").setSchedule("0 9 * * *").build()
-        assertEquals("0 9 * * *", routineTriggerSummary(cron, "Cron", "PR opened", "CI failed"))
-
-        val cronBlank = Routine.newBuilder().setTrigger("cron").build()
-        assertEquals("Cron", routineTriggerSummary(cronBlank, "Cron", "PR opened", "CI failed"))
-
-        val pr = Routine.newBuilder().setTrigger("forge_pr_opened").build()
-        assertEquals("PR opened", routineTriggerSummary(pr, "Cron", "PR opened", "CI failed"))
-
-        val ci = Routine.newBuilder().setTrigger("forge_ci_failed").build()
-        assertEquals("CI failed", routineTriggerSummary(ci, "Cron", "PR opened", "CI failed"))
-
+    fun goalStatus() {
         val activeGoal = GoalStatus.newBuilder().setStatus(GOAL_STATUS_ACTIVE).setText("Ship v1").build()
         assertTrue(activeGoal.isActiveGoal())
         assertFalse(GoalStatus.newBuilder().setStatus("cleared").setText("Ship v1").build().isActiveGoal())

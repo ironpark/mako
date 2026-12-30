@@ -20,14 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,19 +72,6 @@ import dev.ironpark.mako.v2.Routines
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.view
 import kotlinx.coroutines.CancellationException
-
-/** Formats a routine's trigger summary string (cron schedule or forge trigger). */
-internal fun routineTriggerSummary(
-    routine: Routine,
-    cronFallback: String,
-    prLabel: String,
-    ciLabel: String,
-): String = when (routine.trigger) {
-    "cron" -> routine.schedule.ifEmpty { cronFallback }
-    "forge_pr_opened" -> prLabel
-    "forge_ci_failed" -> ciLabel
-    else -> routine.trigger
-}
 
 internal val ROUTINE_TRIGGERS = listOf("cron", "forge_pr_opened", "forge_ci_failed")
 internal val ROUTINE_CRON_PRESETS = listOf("@hourly", "@daily", "@weekly", "@every 30m")
@@ -252,16 +234,16 @@ internal fun RoutinesScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                        Icon(MakoIcons.Back, stringResource(R.string.back))
                     }
                 },
                 actions = {
                     if (node != null) {
                         IconButton(enabled = !busy, onClick = { creating = true }) {
-                            Icon(Icons.Filled.Add, stringResource(R.string.routine_create))
+                            Icon(MakoIcons.Plus, stringResource(R.string.routine_create))
                         }
                         IconButton(enabled = !loading && !busy, onClick = { refreshNonce++ }) {
-                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh))
                         }
                     }
                 },
@@ -273,7 +255,7 @@ internal fun RoutinesScreen(
                 node == null -> Message(
                     stringResource(R.string.routines),
                     stringResource(R.string.routines_unsupported),
-                    icon = Icons.Outlined.Schedule,
+                    icon = MakoIcons.Clock,
                 )
                 data == null && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -283,7 +265,7 @@ internal fun RoutinesScreen(
                     error,
                     action = stringResource(R.string.retry),
                     onAction = { refreshNonce++ },
-                    icon = Icons.Outlined.CloudOff,
+                    icon = MakoIcons.Cloud,
                 )
                 else -> PullToRefreshBox(
                     isRefreshing = loading,
@@ -323,7 +305,7 @@ internal fun RoutinesScreen(
                                 EmptyState(
                                     stringResource(R.string.routines_empty),
                                     stringResource(R.string.routines_empty_body),
-                                    icon = Icons.Outlined.Schedule,
+                                    icon = MakoIcons.Clock,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                                 )
                             }
@@ -419,7 +401,7 @@ internal fun RoutinesScreen(
     if (pendingDelete != null) {
         AlertDialog(
             onDismissRequest = { if (!busy) deleting = null },
-            icon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            icon = { Icon(MakoIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
             title = { Text(stringResource(R.string.routine_delete_title)) },
             text = {
                 Text(stringResource(R.string.routine_delete_body, pendingDelete.name.ifEmpty { pendingDelete.id }))
@@ -461,12 +443,7 @@ private fun RoutineCard(
     onRunNow: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val triggerText = routineTriggerSummary(
-        routine = routine,
-        cronFallback = stringResource(R.string.routine_trigger_cron),
-        prLabel = stringResource(R.string.routine_trigger_pr),
-        ciLabel = stringResource(R.string.routine_trigger_ci),
-    )
+    val triggerText = routineTrigger(routine)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -514,7 +491,7 @@ private fun RoutineCard(
             ) {
                 IconButton(enabled = !busy, onClick = onDelete) {
                     Icon(
-                        Icons.Outlined.Delete,
+                        MakoIcons.Trash,
                         contentDescription = stringResource(R.string.routine_delete_title),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -524,7 +501,7 @@ private fun RoutineCard(
                     enabled = !busy,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(16.dp))
+                    Icon(MakoIcons.Play, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.routine_run_now))
                 }
@@ -571,7 +548,7 @@ private fun RoutineRunRow(
             Text(
                 dotted(run.status, run.trigger, run.sessionId.take(8).takeIf { it.isNotEmpty() }),
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MonoFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -621,7 +598,7 @@ private fun CreateRoutineDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Schedule, null) },
+        icon = { Icon(MakoIcons.Clock, null) },
         title = { Text(stringResource(R.string.routine_create)) },
         text = {
             Column(
@@ -680,7 +657,7 @@ private fun CreateRoutineDialog(
                             FilterChip(
                                 selected = schedule.trim() == preset,
                                 onClick = { if (!busy) schedule = preset },
-                                label = { Text(preset, fontFamily = FontFamily.Monospace) },
+                                label = { Text(preset, fontFamily = MonoFamily) },
                             )
                         }
                     }

@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Analytics
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -39,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,9 +56,10 @@ import dev.ironpark.mako.v2.AccountLimit
 import dev.ironpark.mako.v2.AccountUsage
 import dev.ironpark.mako.v2.AgentAccountUsage
 import dev.ironpark.mako.v2.Node
+import dev.ironpark.mako.v2.Usage
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 /**
  * Returns the effective used fraction in `[0f, 1f]` for [limit] at [nowMs],
@@ -160,13 +159,13 @@ internal fun AccountUsageScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                        Icon(MakoIcons.Back, stringResource(R.string.back))
                     }
                 },
                 actions = {
                     if (node != null) {
                         IconButton(enabled = !loading, onClick = { refreshNonce++ }) {
-                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                            Icon(MakoIcons.Refresh, stringResource(R.string.refresh))
                         }
                     }
                 },
@@ -178,7 +177,7 @@ internal fun AccountUsageScreen(
                 node == null -> Message(
                     stringResource(R.string.account_usage),
                     stringResource(R.string.account_usage_unsupported),
-                    icon = Icons.Outlined.Analytics,
+                    icon = MakoIcons.Usage,
                 )
                 data == null && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -188,7 +187,7 @@ internal fun AccountUsageScreen(
                     error,
                     action = stringResource(R.string.retry),
                     onAction = { refreshNonce++ },
-                    icon = Icons.Outlined.CloudOff,
+                    icon = MakoIcons.Cloud,
                 )
                 else -> PullToRefreshBox(
                     isRefreshing = loading,
@@ -227,7 +226,7 @@ internal fun AccountUsageScreen(
                                 EmptyState(
                                     stringResource(R.string.account_usage_empty),
                                     stringResource(R.string.account_usage_empty_body),
-                                    icon = Icons.Outlined.Analytics,
+                                    icon = MakoIcons.Usage,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                                 )
                             }

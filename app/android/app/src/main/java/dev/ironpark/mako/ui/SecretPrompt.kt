@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ironpark.mako.net.SecretSeal
@@ -125,14 +124,14 @@ internal fun secretRequest(a: Approval, session: SessionInfo? = null, nodeName: 
  * its way, and why the last one was refused. It lives in memory alone.
  */
 internal class SecretDraft {
-    var text by mutableStateOf(TextFieldValue(""))
+    var text by mutableStateOf("")
     var multiline by mutableStateOf(false)
     var sending by mutableStateOf(false)
     var error by mutableStateOf("")
 
     /** Forgets what was typed. */
     fun clear() {
-        text = TextFieldValue("")
+        text = ""
         sending = false
         error = ""
     }
@@ -173,7 +172,7 @@ internal class SecretDrafts : ViewModel() {
     fun submit(session: SessionInfo, tooLong: String, send: suspend (ByteArray) -> Unit) {
         val k = key(session.nodeId, session.id, session.approval.id)
         val draft = of(k)
-        if (draft.sending || draft.text.text.isEmpty()) return
+        if (draft.sending || draft.text.isEmpty()) return
         viewModelScope.launch {
             val sent = sendSecret(draft, tooLong, send)
             if (sent) drop(k)
@@ -188,7 +187,7 @@ internal class SecretDrafts : ViewModel() {
         val k = key(session.nodeId, session.id, session.approval.id)
         val draft = of(k)
         if (draft.sending) return
-        draft.text = TextFieldValue("")
+        draft.text = ""
         draft.error = ""
         draft.sending = true
         viewModelScope.launch {
@@ -314,8 +313,8 @@ internal fun noPersonalizedLearning(imeOptions: Int): Int = imeOptions or Editor
  * node took it, when the caller drops the draft.
  */
 internal suspend fun sendSecret(draft: SecretDraft, tooLong: String, send: suspend (ByteArray) -> Unit): Boolean {
-    if (draft.sending || draft.text.text.isEmpty()) return false
-    val bytes = draft.text.text.toByteArray(Charsets.UTF_8)
+    if (draft.sending || draft.text.isEmpty()) return false
+    val bytes = draft.text.toByteArray(Charsets.UTF_8)
     try {
         if (bytes.size > SecretSeal.MAX_SECRET) {
             draft.error = tooLong
