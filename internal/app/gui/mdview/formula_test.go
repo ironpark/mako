@@ -1,27 +1,28 @@
 package mdview
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/ggstaxx/ggtex/ratex"
+	"github.com/ggstaxx/ggtex/texview"
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/surface"
-	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
 // mathHost lays formulas out at once.
 type mathHost struct{ Base }
 
-func (mathHost) Math(src string, display bool) *ggui.StateValue[Formula] {
-	l, err := texmath.Layout(src, display)
-	if err != nil {
-		return ggui.State(Formula{Err: err.Error()})
-	}
-	return ggui.State(Formula{List: l})
+func (mathHost) Math(src string, display bool) *ggui.StateValue[texview.Result] {
+	f, err := typesetter.Typeset(context.Background(), src, display)
+	return ggui.State(texview.Result{Formula: f, Err: err})
 }
+
+var typesetter = ratex.New(ratex.Options{})
 
 // placed records where it is painted.
 type placed struct {
@@ -85,7 +86,7 @@ type asked struct {
 	n *int
 }
 
-func (a asked) Math(src string, display bool) *ggui.StateValue[Formula] {
+func (a asked) Math(src string, display bool) *ggui.StateValue[texview.Result] {
 	*a.n++
 	return a.mathHost.Math(src, display)
 }

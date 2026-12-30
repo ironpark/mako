@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ggstaxx/ggtex/texview"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/lookup"
 
@@ -190,8 +191,9 @@ type model struct {
 	// alone, as a page's diagrams: not every setting the theme is read from.
 	dark *ggui.DerivedValue[bool]
 
-	// formulas are the mathematics pages show, laid out (math.go).
-	formulas formulaCache
+	// formulas are the mathematics pages show, laid out (math.go): made
+	// for the first.
+	formulas *texview.Cache
 	// openChat says the settings open an agent's tab in its chat.
 	openChat ggui.Readable[bool]
 	// botAvatar follows Prefs.BotAvatar so sidebar avatars ignore unrelated

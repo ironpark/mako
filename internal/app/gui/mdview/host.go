@@ -3,6 +3,7 @@ package mdview
 import (
 	"strings"
 
+	"github.com/ggstaxx/ggtex/texview"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
@@ -78,8 +79,9 @@ func (Base) Code(_ int, src, _ string) ggui.Widget {
 // page writes in TeX; a page whose host has none shows it as written.
 type MathHost interface {
 	// Math is the formula the TeX src lays out, once and kept: display for
-	// one on lines of its own. One that is not TeX comes with why.
-	Math(src string, display bool) *ggui.StateValue[Formula]
+	// one on lines of its own. One that is not TeX comes with why; nil
+	// shows the formula as written.
+	Math(src string, display bool) *ggui.StateValue[texview.Result]
 }
 
 // ThemeHost is an optional Host capability reporting whether the Markdown page

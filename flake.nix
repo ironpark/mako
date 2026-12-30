@@ -68,7 +68,7 @@
             ];
           };
 
-          vendorHash = "sha256-b7maPD6cadmR0BDTmltSNEZzSSJ7IOR77CXHDmYLBpw=";
+          vendorHash = "sha256-OX1MIAD9YDbyAyyHkbIN63eU4NVkOqASCqDo9Z4bWu4=";
 
           subPackages = [
             "cmd/mako"
@@ -133,11 +133,6 @@
             # `make proto`.
             buf
             protoc-gen-go
-            # `make ratex`: nixpkgs' rustc has the wasm32 target, and links
-            # it with lld.
-            cargo
-            rustc
-            lld
           ];
 
           env.CGO_ENABLED = 0;
