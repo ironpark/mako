@@ -410,10 +410,10 @@ func (m *model) stopDaemonOnShutdown() {
 // beside the tray's icon on macOS and in its tooltip on Windows.
 func (m *model) setTrayTitle(label string) { m.chrome.setBadge(label) }
 
-// trayIcon is the tray's icon, a terminal, as a template macOS draws in
+// trayIcon is the tray's icon, Mako's mark, as a template macOS draws in
 // the menu bar's color.
 func trayIcon() image.Image {
-	svg, err := iconset.Load("square-terminal")
+	svg, err := iconset.Load("mako")
 	if err != nil {
 		return nil
 	}
