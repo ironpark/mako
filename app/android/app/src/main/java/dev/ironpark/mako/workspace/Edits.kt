@@ -1,7 +1,10 @@
 package dev.ironpark.mako.workspace
 
+import dev.ironpark.mako.v2.BoolReg
 import dev.ironpark.mako.v2.ElementMeta
 import dev.ironpark.mako.v2.HLC
+import dev.ironpark.mako.v2.ProjectEntry
+import dev.ironpark.mako.v2.ProjectRootEntry
 import dev.ironpark.mako.v2.WorkspaceState
 
 // Editing the workspace: the app gives its node a delta, a WorkspaceState
@@ -136,4 +139,39 @@ fun pinScopeDelta(st: WorkspaceState, scope: Scope, pin: Boolean): WorkspaceStat
     val now = shownPins(st)
     val key = scope.section + "\u0000" + scope.root
     return WorkspaceState.newBuilder().putAllPinnedProjects(toggleDelta(st.pinnedProjectsMap, key, pin, now)).build()
+}
+
+/** The delta that edits project id alone, by what of its entry is written. */
+private fun projectDelta(id: String, edit: ProjectEntry.Builder.() -> Unit): WorkspaceState =
+    WorkspaceState.newBuilder().putProjects(id, ProjectEntry.newBuilder().apply(edit).build()).build()
+
+/** The delta that has an agent started in one of a project's folders given the others, or not. */
+fun giveDirsDelta(st: WorkspaceState, id: String, on: Boolean): WorkspaceState {
+    val project = visibleProjects(st).firstOrNull { it.id == id } ?: return WorkspaceState.getDefaultInstance()
+    if (project.giveDirs.value == on) return WorkspaceState.getDefaultInstance()
+    return projectDelta(id) { giveDirs = BoolReg.newBuilder().setValue(on).build() }
+}
+
+/**
+ * The delta that takes a root out of a project of several, whose folders go
+ * back to being grouped by themselves. The last is not taken out: a project
+ * without folders is none, and ending one is not this edit.
+ */
+fun takeOutDelta(st: WorkspaceState, id: String, root: String): WorkspaceState {
+    val roots = visibleProjects(st).firstOrNull { it.id == id }?.let(::visibleRoots).orEmpty()
+    if (roots.size < 2 || roots.none { it.id == root }) return WorkspaceState.getDefaultInstance()
+    return projectDelta(id) { putRoots(root, ProjectRootEntry.newBuilder().setDeletedAt(MARK).build()) }
+}
+
+/**
+ * The delta that puts back a root taken out: its entry is kept as it was
+ * under its deletion, so creating it again is all there is to it. Nothing
+ * where another project has a folder of it by now.
+ */
+fun putBackDelta(st: WorkspaceState, id: String, root: String): WorkspaceState {
+    val project = visibleProjects(st).firstOrNull { it.id == id } ?: return WorkspaceState.getDefaultInstance()
+    val gone = project.rootsMap[root] ?: return WorkspaceState.getDefaultInstance()
+    val taken = visibleProjects(st).flatMap(::visibleRoots).flatMap { members(it.locationsMap) }.toSet()
+    if (visibleRoots(project).any { it.id == root } || members(gone.locationsMap).any { it in taken }) return WorkspaceState.getDefaultInstance()
+    return projectDelta(id) { putRoots(root, ProjectRootEntry.newBuilder().setCreatedAt(MARK).build()) }
 }

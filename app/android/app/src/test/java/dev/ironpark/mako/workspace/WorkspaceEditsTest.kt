@@ -53,7 +53,24 @@ class WorkspaceEditsTest {
         assertEquals(fixture("unpin-project.pb"), pinScopeDelta(st, Scope("repo:github.com/me/web"), false))
     }
 
+    @Test fun aProjectsFoldersAreGivenAndTakenOutAsTheDesktopDoes() {
+        assertEquals(fixture("give-dirs-off.pb"), giveDirsDelta(st, "pApi", false))
+        assertEquals(fixture("take-out.pb"), takeOutDelta(st, "pApi", "github.com/acme/web"))
+        assertEquals(fixture("put-back.pb"), putBackDelta(fixture("workspace-taken-out.pb"), "pApi", "github.com/acme/web"))
+    }
+
+    @Test fun aProjectKeepsItsLastFolderAndTakesNoOthersBack() {
+        val out = fixture("workspace-taken-out.pb")
+        assertEquals(WorkspaceState.getDefaultInstance(), takeOutDelta(out, "pApi", "github.com/acme/server"))
+        // By now another project has the folder that was taken out.
+        val taken = out.toBuilder().putProjects("other", project("other", roots = listOf(folderRoot("r", "n1\u0000/w/web"))).build()).build()
+        assertEquals(WorkspaceState.getDefaultInstance(), putBackDelta(taken, "pApi", "github.com/acme/web"))
+    }
+
     @Test fun whatIsSoAlreadyIsNoEdit() {
+        assertEquals(WorkspaceState.getDefaultInstance(), giveDirsDelta(st, "pApi", true))
+        assertEquals(WorkspaceState.getDefaultInstance(), takeOutDelta(st, "pApi", "n1\u0000/w/gone"))
+        assertEquals(WorkspaceState.getDefaultInstance(), putBackDelta(st, "pApi", "github.com/acme/web"))
         assertEquals(WorkspaceState.getDefaultInstance(), pinSessionDelta(st, "s1", true))
         assertEquals(WorkspaceState.getDefaultInstance(), pinSessionDelta(st, "s3", false))
         assertEquals(WorkspaceState.getDefaultInstance(), pinScopeDelta(st, Scope("pApi", "github.com/acme/web"), true))

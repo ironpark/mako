@@ -273,6 +273,40 @@ func TestAndroidFixtures(t *testing.T) {
 	write("unpin-session.pb", androidEdit(st, unpinSession("s1")))
 	write("pin-project.pb", androidEdit(st, pinScope("pNotes", "")))
 	write("unpin-project.pb", androidEdit(st, unpinScope("repo:github.com/me/web", "")))
+	// A project of several folders: whether its agents are given them all, and one taken out.
+	section := func(doc map[string]any, id string) map[string]any {
+		for _, p := range fxList(doc, "projects") {
+			if m := p.(map[string]any); m["id"] == id {
+				return m
+			}
+		}
+		t.Fatalf("no project %s", id)
+		return nil
+	}
+	write("give-dirs-off.pb", androidEdit(st, func(doc map[string]any) { delete(section(doc, "pApi"), "give_dirs") }))
+	takeOut := androidEdit(st, func(doc map[string]any) {
+		p := section(doc, "pApi")
+		p["roots"] = fxWithout(fxList(p, "roots"), func(v any) bool { return v.(map[string]any)["id"] == "github.com/acme/web" })
+	})
+	write("take-out.pb", takeOut)
+	// Put back, it is all it was: the app writes no more than that it is there again.
+	clock := crdt.NewClock("phone", true)
+	out := proto.Clone(st).(*protocol.WorkspaceState)
+	merge := func(d *protocol.WorkspaceState) {
+		d = proto.Clone(d).(*protocol.WorkspaceState)
+		Stamp(d, clock, fxT+1000)
+		Merge(out, d, clock, fxT+1000)
+	}
+	merge(takeOut)
+	write("workspace-taken-out.pb", out)
+	putBack := &protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{"pApi": {
+		Roots: map[string]*protocol.ProjectRootEntry{"github.com/acme/web": {CreatedAt: mark()}},
+	}}}
+	write("put-back.pb", putBack)
+	merge(putBack)
+	if got, want := View(out), View(st); !bytes.Equal(got, want) {
+		t.Errorf("a folder put back leaves\n%s\nwant\n%s", got, want)
+	}
 	// An empty set, whose first pin is ranked from nothing.
 	empty := &protocol.WorkspaceState{}
 	write("pin-session-first.pb", androidEdit(empty, pinSession("only")))
