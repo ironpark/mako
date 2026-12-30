@@ -1,0 +1,190 @@
+/*
+ * Mako Mobile v2 — design tokens.
+ *
+ * This file is the porting contract: every value a native port needs
+ * (colour roles, type scale, spacing, radii, motion) is named here and
+ * nowhere else. Components in app.css read tokens only.
+ *
+ * Compose mapping, in short:
+ *   --c-*      → MakoColors / ColorScheme roles
+ *   --t-*      → MakoTypography styles
+ *   --r-*      → MakoShapes
+ *   --d-*, --e-*, --spring-* → MakoMotion (tween durations, easings, spring specs)
+ */
+
+:root {
+  /* The brand gradient belongs to the mark alone (see index.html). The interface
+   * itself has no brand colour: ink says "act", colour says "status". */
+
+  /* ── Type ── */
+  --font-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+  --font-mono: "JetBrains Mono", "D2Coding", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* size / line-height / weight / tracking. Nothing is set below 12px. */
+  --t-display: 700 25px/32px var(--font-ui);
+  --t-title: 700 18px/24px var(--font-ui);
+  --t-question: 600 16px/22px var(--font-ui);
+  --t-headline: 600 15px/20px var(--font-ui);
+  --t-body: 400 15px/22px var(--font-ui);
+  --t-row: 600 14.5px/20px var(--font-ui);
+  --t-callout: 400 13.5px/19px var(--font-ui);
+  --t-caption: 400 12.5px/17px var(--font-ui);
+  --t-label: 600 13px/17px var(--font-ui);
+  --t-micro: 500 12px/15px var(--font-ui);
+  --t-mono: 400 12.5px/18px var(--font-mono);
+  --track-display: -0.03em;
+  --track-tight: -0.02em;
+
+  /* ── Space: a 4-pt grid ── */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --gutter: 16px; /* screen edge to content */
+  --avatar: 36px; /* what leads a row */
+  --row-gap: 11px; /* from it to the text; dividers start there too */
+  --touch: 44px; /* least touch target: a control may be drawn smaller, never reached smaller */
+
+  /* ── Shape: controls are round, containers are soft ── */
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+
+  /* ── Motion ──
+   * Durations are for tweens. Springs are written as linear() curves so the
+   * web shows what Compose's spring(dampingRatio, stiffness) will do; the
+   * spec each stands for is beside it.
+   */
+  --d-instant: 90ms;
+  --d-fast: 150ms;
+  --d-base: 240ms;
+  --d-slow: 360ms;
+  --d-page: 420ms;
+  --e-standard: cubic-bezier(0.2, 0, 0, 1); /* emphasized */
+  --e-out: cubic-bezier(0.05, 0.7, 0.1, 1); /* emphasized decelerate: things arriving */
+  --e-in: cubic-bezier(0.3, 0, 0.8, 0.15); /* emphasized accelerate: things leaving */
+  /* spring(stiffness=400, dampingRatio=0.8) ≈ 420ms: presses, toggles, chips */
+  --spring-snappy: linear(0, 0.038, 0.131, 0.25, 0.377, 0.5, 0.611, 0.708, 0.788, 0.853, 0.904, 0.942, 0.97, 0.989, 1.002, 1.009, 1.013, 1.015, 1.015, 1.014, 1.012, 1.01, 1.008, 1.007, 1.005, 1.004, 1.003, 1.002, 1);
+  /* spring(stiffness=200, dampingRatio=0.9) ≈ 430ms: layout, list reflow */
+  --spring-gentle: linear(0, 0.021, 0.073, 0.144, 0.226, 0.311, 0.395, 0.476, 0.551, 0.619, 0.68, 0.734, 0.78, 0.82, 0.854, 0.883, 0.907, 0.927, 0.943, 0.956, 0.967, 0.976, 0.982, 0.987, 0.991, 0.994, 0.997, 0.998, 1);
+  /* spring(stiffness=300, dampingRatio=0.6) ≈ 590ms: arrivals that ask for attention */
+  --spring-bouncy: linear(0, 0.057, 0.194, 0.368, 0.547, 0.711, 0.848, 0.952, 1.025, 1.069, 1.09, 1.095, 1.087, 1.073, 1.056, 1.04, 1.025, 1.012, 1.003, 0.997, 0.993, 0.991, 0.991, 0.992, 0.993, 0.995, 0.997, 0.998, 1);
+  /* spring(stiffness=260, dampingRatio=0.86) ≈ 520ms: sheets, pages */
+  --spring-sheet: linear(0, 0.037, 0.126, 0.239, 0.359, 0.475, 0.58, 0.673, 0.75, 0.814, 0.865, 0.905, 0.935, 0.958, 0.975, 0.986, 0.994, 0.999, 1.002, 1.004, 1.005, 1.005, 1.005, 1.004, 1.004, 1.003, 1.002, 1.002, 1);
+
+  /* ── Layout ── */
+  --nav-h: 54px;
+  --topbar-h: 48px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ── Dark: a true neutral. Depth is a step in tone, never an outline or a glow. ── */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #0b0b0c;
+  --c-surface-1: #151517;
+  --c-surface-2: #1c1c1f;
+  --c-surface-3: #29292d;
+  --c-surface-4: #3a3a40;
+  --c-sheet: #161618;
+  --c-line: rgba(255, 255, 255, 0.08);
+  --c-text: #f5f5f6;
+  --c-text-2: #adadb5;
+  --c-text-3: #83838c;
+  --c-ink: #f5f5f6; /* the one filled action on a screen */
+  --c-on-ink: #0b0b0c;
+  --c-scrim: rgba(0, 0, 0, 0.6);
+  --c-float: #232326; /* what floats: navigation, toasts, heads-up */
+  --c-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+  /* status: one colour, one meaning, the desktop's reading of each */
+  --st-working: #4cc38a; /* a turn runs */
+  --st-needs: #ffb224; /* waits for you: approval, question, dialog */
+  --st-needs-fill: #ffb224; /* the same, as a dot or a badge */
+  --st-error: #ff6b6e; /* failed, or the provider refused */
+  --st-unread: #5eb0ff; /* a turn ended that you have not seen */
+  --st-compact: #a698ff; /* compacting its context */
+  --st-idle: #83838c; /* at rest, asleep, ended */
+  --st-error-soft: rgba(255, 107, 110, 0.16);
+
+  --diff-add: #4cc38a;
+  --diff-add-bg: rgba(76, 195, 138, 0.13);
+  --diff-del: #ff8589;
+  --diff-del-bg: rgba(255, 107, 110, 0.13);
+
+  --syn-key: #a698ff;
+  --syn-str: #8bd9b1;
+  --syn-fn: #7fbdff;
+  --syn-com: #7a7a83;
+  --syn-num: #ffc65c;
+}
+
+/* A sheet is lighter than the page, so what sits on it steps up with it. */
+[data-theme="dark"] .sheet {
+  --c-surface-2: #232327;
+  --c-surface-3: #303035;
+  --c-surface-4: #45454c;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --c-bg: #ffffff;
+  --c-surface-1: #f5f5f6;
+  --c-surface-2: #f1f1f3;
+  --c-surface-3: #e5e5e8;
+  --c-surface-4: #d2d2d7;
+  --c-sheet: #ffffff;
+  --c-line: rgba(0, 0, 0, 0.09);
+  --c-text: #101012;
+  --c-text-2: #55555d;
+  --c-text-3: #65656d;
+  --c-ink: #101012;
+  --c-on-ink: #ffffff;
+  --c-scrim: rgba(0, 0, 0, 0.36);
+  --c-float: #ffffff;
+  --c-shadow: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 12px 32px rgba(0, 0, 0, 0.14);
+
+  --st-working: #18794e;
+  --st-needs: #a35200;
+  --st-needs-fill: #f59300; /* text needs the darker one on white; a dot does not */
+  --st-error: #cd2b31;
+  --st-unread: #0b68cb;
+  --st-compact: #5b48c2;
+  --st-idle: #65656d;
+  --st-error-soft: rgba(205, 43, 49, 0.1);
+
+  --diff-add: #18794e;
+  --diff-add-bg: rgba(24, 121, 78, 0.1);
+  --diff-del: #cd2b31;
+  --diff-del-bg: rgba(205, 43, 49, 0.08);
+
+  --syn-key: #5b48c2;
+  --syn-str: #18794e;
+  --syn-fn: #0b68cb;
+  --syn-com: #65656d;
+  --syn-num: #a35200;
+}
+
+/* A person who asks for less motion gets fades in place of travel. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --d-fast: 1ms;
+    --d-base: 1ms;
+    --d-slow: 1ms;
+    --d-page: 1ms;
+  }
+}
+
+/* A person who asks for more contrast gets it in the quiet text and the lines. */
+@media (prefers-contrast: more) {
+  :root, [data-theme="dark"] { --c-text-2: #d6d6dc; --c-text-3: #b4b4bd; --c-line: rgba(255, 255, 255, 0.28); }
+  [data-theme="light"] { --c-text-2: #2c2c32; --c-text-3: #494951; --c-line: rgba(0, 0, 0, 0.35); }
+}

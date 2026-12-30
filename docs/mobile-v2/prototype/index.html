@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Mako Mobile v2 — Prototype</title>
+<meta name="claude:search" content="An interactive web prototype of a redesigned phone app for supervising AI coding agents that run on several computers. It shows an attention inbox with approval cards, live agent progress, a chat and terminal view of a session, a fleet of computers and settings, in a neutral near-black style where colour appears only as status, with a light theme. A clickable mobile app mock-up with animations, in Korean.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- The mark's gradient, defined once: a gradient inside a hidden tab would not paint the others. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="mk" gradientUnits="userSpaceOnUse" x1="33.39" y1="69.91" x2="73.67" y2="33.84"><stop offset="0" stop-color="#64E7C6"/><stop offset=".52" stop-color="#6BA9F8"/><stop offset="1" stop-color="#B095FF"/></linearGradient></defs></svg>
+<div class="stage">
+  <!-- The phone. On a real phone it fills the screen; on a desk it is framed. -->
+  <div class="device" id="device">
+    <div class="statusbar" aria-hidden="true">
+      <span class="sb-time" id="sbTime">9:41</span>
+      <span class="sb-island"></span>
+      <span class="sb-icons">
+        <svg viewBox="0 0 18 12" width="18" height="12"><path fill="currentColor" d="M1 9h2.4v2.5H1zM5.2 6.6h2.4v4.9H5.2zM9.4 4h2.4v7.5H9.4zM13.6 1h2.4v10.5h-2.4z"/></svg>
+        <svg viewBox="0 0 16 12" width="16" height="12"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M1.5 4.2a9.4 9.4 0 0 1 13 0M3.9 6.8a6 6 0 0 1 8.2 0M6.2 9.3a2.7 2.7 0 0 1 3.6 0"/></svg>
+        <svg viewBox="0 0 26 12" width="26" height="12"><rect x=".6" y=".6" width="21.8" height="10.8" rx="3.2" fill="none" stroke="currentColor" opacity=".45"/><rect x="2.1" y="2.1" width="15.5" height="7.8" rx="1.9" fill="currentColor"/><path d="M24 4v4c.8-.3 1.4-1.1 1.4-2S24.8 4.3 24 4Z" fill="currentColor" opacity=".5"/></svg>
+      </span>
+    </div>
+    <div class="app" id="app">
+      <div class="tabs-layer" id="tabsLayer"></div>
+      <nav class="navbar" id="navbar" aria-label="주요 화면"></nav>
+      <div class="stack-layer" id="stackLayer"></div>
+      <div class="sheet-layer" id="sheetLayer"></div>
+      <div class="overlay-layer" id="overlayLayer"></div>
+    </div>
+    <div class="gesture-pill" aria-hidden="true"></div>
+  </div>
+
+  <!-- Beside the phone, on a desk: what this is, and switches to stage its states. -->
+  <aside class="guide" id="guide"></aside>
+</div>
+
+<script src="js/icons.js"></script>
+<script src="js/data.js"></script>
+<script src="js/core.js"></script>
+<script src="js/places.js"></script>
+<script src="js/approval.js"></script>
+<script src="js/outcome.js"></script>
+<script src="js/chat.js"></script>
+<script src="js/screens-home.js"></script>
+<script src="js/screens-session.js"></script>
+<script src="js/screens-more.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
