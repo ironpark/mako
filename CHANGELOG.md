@@ -2,6 +2,22 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.37.0] — 2026-12-30
+
+### Branding and icons
+
+- Refreshed desktop, system tray, Android adaptive/monochrome launcher, and Android notification icons with the new optically centered Mako twin-tail mark in the aurora gradient on dark slate (`#0B1120`).
+
+### GUI and mathematics
+
+- Moved TeX mathematics typesetting from the embedded `texmath` crate/package to `ggstaxx/ggtex`, removing the bundled `ratex.wasm`, KaTeX fonts, and Rust toolchain requirement (`#369`).
+- Added accessible names to custom icon/spinner buttons to satisfy `ggui vet` `missingname` checks.
+
+### Dependencies and CI
+
+- Updated `ggui` to v0.46.0 (bringing `svgx` v0.6.0 adaptive SVG media queries, reactive helpers, and broad rendering/UI performance and safety improvements) and `cmd/ggui` to v0.27.1.
+- Migrated GitHub Actions workflows and test tooling to `ggstaxx/tools@v0.3.0` with unified `.github/testtools.yaml` (`#371`).
+
 ## [v0.36.0] — 2026-12-30
 
 ### Agent instructions
@@ -331,7 +347,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.37.0...HEAD
+[v0.37.0]: https://github.com/ironpark/mako/releases/tag/v0.37.0
 [v0.36.0]: https://github.com/ironpark/mako/releases/tag/v0.36.0
 [v0.35.0]: https://github.com/ironpark/mako/releases/tag/v0.35.0
 [v0.34.0]: https://github.com/ironpark/mako/releases/tag/v0.34.0
