@@ -189,6 +189,47 @@ public  final class WatchChat extends
 
   }
 
+  public static final int PACK_STREAM_FIELD_NUMBER = 4;
+  private boolean packStream_;
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: each tells all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+   * @return The packStream.
+   */
+  @java.lang.Override
+  public boolean getPackStream() {
+    return packStream_;
+  }
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: each tells all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+   * @param value The packStream to set.
+   */
+  private void setPackStream(boolean value) {
+    
+    packStream_ = value;
+  }
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: each tells all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+   */
+  private void clearPackStream() {
+
+    packStream_ = false;
+  }
+
   public static dev.ironpark.mako.v2.WatchChat parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -462,6 +503,49 @@ public  final class WatchChat extends
       return this;
     }
 
+    /**
+     * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: each tells all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+     * @return The packStream.
+     */
+    @java.lang.Override
+    public boolean getPackStream() {
+      return instance.getPackStream();
+    }
+    /**
+     * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: each tells all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+     * @param value The packStream to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPackStream(boolean value) {
+      copyOnWrite();
+      instance.setPackStream(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: each tells all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPackStream() {
+      copyOnWrite();
+      instance.clearPackStream();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.WatchChat)
   }
   @java.lang.Override
@@ -481,10 +565,11 @@ public  final class WatchChat extends
             "nodeId_",
             "sessionId_",
             "agent_",
+            "packStream_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

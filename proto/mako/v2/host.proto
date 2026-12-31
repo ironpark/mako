@@ -49,6 +49,9 @@ message SubscribeSession {
   // state for front-ends of its own (AHP) follows so while none of them
   // is on the session (revision 76).
   bool observer = 9;
+  // pack_stream asks for the stream's frames packed as one zstd stream, as
+  // Attach's does: its live events tell all that has streamed so far.
+  bool pack_stream = 10;
 }
 
 // HostSubscribed is the first frame of a subscription: the host's whole

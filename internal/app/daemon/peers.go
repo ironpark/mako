@@ -142,6 +142,10 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		openCancel()
 		return err
 	}
+	unpacks := isFramedRelay(typ) && !client.Packs()
+	if unpacks {
+		protocol.AskPackedStream(req)
+	}
 	wireReq := req
 	isTunnel := d.ssh != nil && d.ssh.isDaemonTunnel(node.GetId())
 	if isTunnel {
@@ -184,7 +188,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return nil
 	}
 	splice := transport.Splice
-	if isFramedRelay(typ) && !client.Packs() {
+	if unpacks {
 		// The socket carries frames plain. Framed streams (attach, block,
 		// chat, session host, file watches) may carry zstd-packed or streamed
 		// frames from peers; a tunnel's and a device's bytes are raw and are

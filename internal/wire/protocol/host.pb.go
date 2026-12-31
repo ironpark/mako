@@ -56,7 +56,10 @@ type SubscribeSession struct {
 	// approvals, whatever approvals says. A bridge that keeps a session's
 	// state for front-ends of its own (AHP) follows so while none of them
 	// is on the session (revision 76).
-	Observer      bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
+	Observer bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
+	// pack_stream asks for the stream's frames packed as one zstd stream, as
+	// Attach's does: its live events tell all that has streamed so far.
+	PackStream    bool `protobuf:"varint,10,opt,name=pack_stream,json=packStream,proto3" json:"pack_stream,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -150,6 +153,13 @@ func (x *SubscribeSession) GetSecrets() bool {
 func (x *SubscribeSession) GetObserver() bool {
 	if x != nil {
 		return x.Observer
+	}
+	return false
+}
+
+func (x *SubscribeSession) GetPackStream() bool {
+	if x != nil {
+		return x.PackStream
 	}
 	return false
 }
@@ -1475,7 +1485,7 @@ var File_mako_v2_host_proto protoreflect.FileDescriptor
 
 const file_mako_v2_host_proto_rawDesc = "" +
 	"\n" +
-	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\x9c\x02\n" +
+	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\xbd\x02\n" +
 	"\x10SubscribeSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1487,7 +1497,10 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"\tapprovals\x18\x06 \x01(\bR\tapprovals\x12\x1a\n" +
 	"\bexternal\x18\a \x01(\bR\bexternal\x12\x18\n" +
 	"\asecrets\x18\b \x01(\bR\asecrets\x12\x1a\n" +
-	"\bobserver\x18\t \x01(\bR\bobserver\"|\n" +
+	"\bobserver\x18\t \x01(\bR\bobserver\x12\x1f\n" +
+	"\vpack_stream\x18\n" +
+	" \x01(\bR\n" +
+	"packStream\"|\n" +
 	"\x0eHostSubscribed\x12(\n" +
 	"\x05state\x18\x01 \x01(\v2\x12.mako.v2.HostStateR\x05state\x12*\n" +
 	"\x06replay\x18\x02 \x03(\v2\x12.mako.v2.HostEventR\x06replay\x12\x14\n" +

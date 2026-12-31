@@ -1103,11 +1103,6 @@ func (d *Daemon) handleAttach(ctx context.Context, stream *transport.Stream, env
 		return err
 	}
 	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
-		if !stream.Packs() {
-			// The relay unpacks the peer's frames for the front-end, so
-			// the peer may pack them as one stream.
-			req.PackStream = true
-		}
 		return d.relayToPeer(ctx, protocol.TypeAttach, req, stream)
 	}
 	return d.attachLocal(ctx, req, attachWire{stream: stream, id: env.GetId(), sessionID: req.GetSessionId()})
