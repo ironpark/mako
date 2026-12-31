@@ -296,6 +296,7 @@ internal fun SessionScreen(
                         .setClientId(clientId)
                         .setClientName(clientName)
                         .setLastSeenSeq(lastSeq)
+                        .setGlance(lastSeq == 0L)
                         .setApprovals(false)
                         .build()
                     mesh.daemon.subscribeSession(req).collect { frame ->

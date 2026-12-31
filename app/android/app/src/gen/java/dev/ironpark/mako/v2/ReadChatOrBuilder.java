@@ -110,4 +110,17 @@ public interface ReadChatOrBuilder extends
    * @return The patch.
    */
   boolean getPatch();
+
+  /**
+   * <pre>
+   * glance says the reader has nothing of the conversation yet, and would
+   * show the last of it before the rest is here: a long one comes as its
+   * last few messages, a partial Chat, and the reader reads again for the
+   * whole. It is of the latest messages alone, with no before or after.
+   * </pre>
+   *
+   * <code>bool glance = 9 [json_name = "glance"];</code>
+   * @return The glance.
+   */
+  boolean getGlance();
 }

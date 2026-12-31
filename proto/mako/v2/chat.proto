@@ -29,6 +29,11 @@ message ReadChat {
   // patches the one seen names: see Chat's base. A daemon that does not
   // know the field, or no longer has that Chat, sends the whole of it.
   bool patch = 8;
+  // glance says the reader has nothing of the conversation yet, and would
+  // show the last of it before the rest is here: a long one comes as its
+  // last few messages, a partial Chat, and the reader reads again for the
+  // whole. It is of the latest messages alone, with no before or after.
+  bool glance = 9;
 }
 
 // ChatMessage is one turn of a conversation.
@@ -120,6 +125,13 @@ message Chat {
   uint64 base = 10;
   int32 drop = 11;
   int32 keep = 12;
+  // partial says these are only the last of the latest messages, as a read
+  // with glance asked. start is still the latest messages', so no page is
+  // read from it until the whole is here.
+  bool partial = 13;
+  // lead is how many of a patch's messages go before those kept of its
+  // base, the rest after them. Only a patch of a partial Chat has any.
+  int32 lead = 14;
 }
 
 // SubAgent is an agent a call of the conversation's started, such as

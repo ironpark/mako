@@ -140,4 +140,27 @@ public interface ChatOrBuilder extends
    * @return The keep.
    */
   int getKeep();
+
+  /**
+   * <pre>
+   * partial says these are only the last of the latest messages, as a read
+   * with glance asked. start is still the latest messages', so no page is
+   * read from it until the whole is here.
+   * </pre>
+   *
+   * <code>bool partial = 13 [json_name = "partial"];</code>
+   * @return The partial.
+   */
+  boolean getPartial();
+
+  /**
+   * <pre>
+   * lead is how many of a patch's messages go before those kept of its
+   * base, the rest after them. Only a patch of a partial Chat has any.
+   * </pre>
+   *
+   * <code>int32 lead = 14 [json_name = "lead"];</code>
+   * @return The lead.
+   */
+  int getLead();
 }

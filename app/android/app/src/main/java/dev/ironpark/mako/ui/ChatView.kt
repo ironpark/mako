@@ -246,14 +246,16 @@ internal fun ChatView(
      * Reads the messages before the offset [before], or with 0 the latest;
      * [seen] is the digest of the chat on show, which comes back unchanged
      * when the conversation is, or as a compact patch when [patch] is set.
+     * With [glance] a long one comes as its last few messages, a partial chat.
      */
-    suspend fun fetch(before: Long = 0, seen: Long = 0, patch: Boolean = false): Chat? = try {
+    suspend fun fetch(before: Long = 0, seen: Long = 0, patch: Boolean = false, glance: Boolean = false): Chat? = try {
         val req = ReadChat.newBuilder()
             .setNodeId(session.nodeId)
             .setSessionId(session.id)
             .setAgent(agent)
             .setBefore(before)
             .setSeen(seen)
+            .setGlance(glance)
             .apply { if (patch && before == 0L && seen != 0L) setPatch(true) }
             .build()
         mesh.daemon.chat(req).also { error = null }
@@ -278,17 +280,20 @@ internal fun ChatView(
     }
 
     suspend fun read() = readMutex.withLock {
-        val previous = chat
-        val seen = previous?.digest ?: 0L
-        val reply = fetch(before = 0L, seen = seen, patch = seen != 0L) ?: return@withLock
-        if (reply.unchanged) return@withLock
-        val merged = if (reply.base != 0L && (previous == null || previous.digest != reply.base)) {
-            // Base digest drifted: request a full latest snapshot.
-            fetch(before = 0L, seen = 0L, patch = false) ?: return@withLock
-        } else {
-            applyChatPatch(previous, reply)
-        }
-        show(merged)
+        // The last few messages of one not seen yet show while the rest is on its way.
+        do {
+            val previous = chat
+            val seen = previous?.digest ?: 0L
+            val reply = fetch(before = 0L, seen = seen, patch = seen != 0L, glance = previous == null) ?: return@withLock
+            if (reply.unchanged) return@withLock
+            val merged = if (reply.base != 0L && (previous == null || previous.digest != reply.base)) {
+                // Base digest drifted: request a full latest snapshot.
+                fetch(before = 0L, seen = 0L, patch = false) ?: return@withLock
+            } else {
+                applyChatPatch(previous, reply)
+            }
+            show(merged)
+        } while (merged.partial)
     }
 
     // Read immediately on lifecycle resume and state/status/approval changes.
@@ -398,13 +403,15 @@ internal fun ChatView(
     val messages = remember(older, latest) { joinMessages(older, latest) }
     val turns = remember(messages) { chatTurns(messages) }
     val userTurnIndices = remember(messages) { computeUserTurnIndices(messages) }
-    val fullHistory = chat != null && start == 0L
+    val partial = chat?.partial == true
+    val fullHistory = chat != null && start == 0L && !partial
     val outerTruncated = olderTruncated || (chat?.truncated == true)
     val currentConvId = chat?.conversation?.ifEmpty { session.conversationId } ?: session.conversationId
     val turnSegmentMeta = remember(messages, fullHistory, outerTruncated, currentConvId) {
         computeTurnSegmentMeta(messages, fullHistory, outerTruncated, currentConvId)
     }
-    LaunchedEffect(messages) { messagesChanged(messages) }
+    // The rest of a partial chat, when it comes, is not what was said since.
+    LaunchedEffect(messages, partial) { if (!partial) messagesChanged(messages) }
 
     val activeLiveBlocks = if (session.state != "running") emptyList() else if (direct) watched else hosted
     val promptSuggestion = remember(activeLiveBlocks) { extractPromptSuggestion(activeLiveBlocks) }
@@ -469,7 +476,7 @@ internal fun ChatView(
      */
     val shownTurns by rememberUpdatedState(turns)
     fun loadOlder() {
-        if (paging || start <= 0) return
+        if (paging || start <= 0 || chat?.partial == true) return
         paging = true
         scope.launch {
             val anchor = if (state.searching) null else list.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("m:") == true }
@@ -585,10 +592,10 @@ internal fun ChatView(
                         contentPadding = PaddingValues(horizontal = MakoSpace.Gutter, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (start > 0) {
+                        if (start > 0 || partial) {
                             item(key = "older") {
                                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                                    if (paging) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    if (paging || partial) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                     else TextButton(onClick = ::loadOlder) { Text(stringResource(R.string.load_earlier)) }
                                 }
                             }

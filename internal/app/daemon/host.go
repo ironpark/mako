@@ -1586,7 +1586,20 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	defer func() {
 		err = hang.finish(ctx, env.GetId(), err)
 	}()
-	if err := stream.Send(protocol.TypeHostSubscribed, env.GetId(), first); err != nil {
+	subscribed := func(sent *protocol.HostSubscribed) error {
+		if req.GetNoChat() {
+			sent = withoutChat(sent)
+		}
+		return stream.Send(protocol.TypeHostSubscribed, env.GetId(), sent)
+	}
+	if req.GetGlance() && !req.GetNoChat() {
+		if part := glanceState(first); part != nil {
+			if err := subscribed(part); err != nil {
+				return err
+			}
+		}
+	}
+	if err := subscribed(first); err != nil {
 		return err
 	}
 	for {
@@ -1594,11 +1607,14 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 		case <-sub.wake:
 			events, again := h.pending(sub)
 			if again != nil {
-				if err := stream.Send(protocol.TypeHostSubscribed, env.GetId(), again); err != nil {
+				if err := subscribed(again); err != nil {
 					return err
 				}
 			}
 			for _, ev := range events {
+				if req.GetNoChat() && ofChat(ev) {
+					continue
+				}
 				if err := stream.Send(protocol.TypeHostEvent, env.GetId(), ev); err != nil {
 					return err
 				}
@@ -1612,6 +1628,37 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 		}
 	}
 }
+
+// glanceState is first with a glance at its conversation, nil when that
+// is short enough to come whole. Its state is of seq 0: a front-end that
+// loses the stream before the whole comes has nothing to have replayed.
+func glanceState(first *protocol.HostSubscribed) *protocol.HostSubscribed {
+	part := glance(first.GetState().GetChat())
+	if part == nil {
+		return nil
+	}
+	st := shallow(first.GetState())
+	st.Seq, st.Chat = 0, part
+	return &protocol.HostSubscribed{State: st, Epoch: first.GetEpoch()}
+}
+
+// withoutChat is sent without the conversation, nor what streams of it.
+func withoutChat(sent *protocol.HostSubscribed) *protocol.HostSubscribed {
+	out := &protocol.HostSubscribed{Epoch: sent.GetEpoch()}
+	if sent.GetState() != nil {
+		out.State = shallow(sent.GetState())
+		out.State.Chat, out.State.Live = nil, nil
+	}
+	for _, ev := range sent.GetReplay() {
+		if !ofChat(ev) {
+			out.Replay = append(out.Replay, ev)
+		}
+	}
+	return out
+}
+
+// ofChat reports whether ev is of the conversation or what streams of it.
+func ofChat(ev *protocol.HostEvent) bool { return ev.GetChat() != nil || ev.GetLive() != nil }
 
 // handleSessionAction takes a front-end's action on a session's host. What
 // the host refuses is said so (protocol.CodeNotTaken), for the front-end to

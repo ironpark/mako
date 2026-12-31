@@ -61,7 +61,7 @@ type chatPages struct {
 // (with zero unloaded gap between older.End and chat.Start), along with
 // whether any loaded page reported truncation.
 func chatHistoryContiguous(chat *protocol.Chat, older chatPages) (fullHistory, outerTruncated bool) {
-	if chat == nil {
+	if chat == nil || chat.GetPartial() {
 		return false, false
 	}
 	if older.End > 0 {
@@ -325,6 +325,9 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 	if state.whole {
 		req.Seen, state.whole = 0, false
 	}
+	// Of another node's conversation not seen yet, the last few messages
+	// show while the rest is on its way.
+	req.Glance = shown.Chat == nil && req.GetNodeId() != ""
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
 		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
@@ -378,6 +381,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 		}
 		settlePending(state)
 		if err == nil {
+			state.reread = state.reread || chat.GetPartial()
 			m.joinOlder(id, state)
 		}
 	})
@@ -388,8 +392,9 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 // each read of either that lands, and of a chat unchanged since, for a
 // read of the older that failed or was out meanwhile.
 func (m *model) joinOlder(id string, state *chatState) {
-	start := signal.Peek(state.result).Chat.GetStart()
-	if older := signal.Peek(state.older); older.End > 0 && start > older.End {
+	chat := signal.Peek(state.result).Chat
+	start := chat.GetStart()
+	if older := signal.Peek(state.older); older.End > 0 && start > older.End && !chat.GetPartial() {
 		m.readOlder(id, state, transcript.Span{After: older.End, Before: start})
 	}
 }
@@ -402,23 +407,24 @@ func patched(shown, chat *protocol.Chat) (*protocol.Chat, bool) {
 		return chat, true
 	}
 	old := shown.GetMessages()
-	drop, keep := int(chat.GetDrop()), int(chat.GetKeep())
-	if chat.GetBase() != shown.GetDigest() || drop < 0 || keep < 0 || drop+keep > len(old) {
+	drop, keep, lead := int(chat.GetDrop()), int(chat.GetKeep()), int(chat.GetLead())
+	if chat.GetBase() != shown.GetDigest() || drop < 0 || keep < 0 || drop+keep > len(old) || lead < 0 || lead > len(chat.GetMessages()) {
 		return nil, false
 	}
-	chat.Messages = slices.Concat(old[drop:drop+keep], chat.GetMessages())
-	chat.Base, chat.Drop, chat.Keep = 0, 0, 0
+	chat.Messages = slices.Concat(chat.GetMessages()[:lead], old[drop:drop+keep], chat.GetMessages()[lead:])
+	chat.Base, chat.Drop, chat.Keep, chat.Lead = 0, 0, 0, 0
 	return chat, true
 }
 
 // loadOlder reads the page before what is loaded, for a reader near the
 // top, keeping what is in view in place.
 func (m *model) loadOlder(id string, state *chatState) {
-	before := signal.Peek(state.result).Chat.GetStart()
+	chat := signal.Peek(state.result).Chat
+	before := chat.GetStart()
 	if older := signal.Peek(state.older); older.End > 0 {
 		before = older.Start
 	}
-	if before <= 0 || state.paging {
+	if before <= 0 || state.paging || chat.GetPartial() {
 		return
 	}
 	m.readOlder(id, state, transcript.Span{Before: before})
@@ -926,7 +932,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		case len(signal.Get(loaded)) == 0:
 			rows = append(rows, muted(widget.Text(T("No messages yet. The conversation updates as the agent saves it."))))
 		}
-		if start > 0 {
+		if start > 0 || v.Chat.GetPartial() {
 			// More is further back. A feed too short to scroll reads it at
 			// once, once it is laid out and its extent known.
 			rows = append(rows, surface.Widget(&onPaint{child: widget.Center(ui.Spinner().Size(14)), fn: func(*ggui.Canvas, ggui.Rect) {

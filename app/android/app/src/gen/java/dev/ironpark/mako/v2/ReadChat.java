@@ -393,6 +393,53 @@ public  final class ReadChat extends
     patch_ = false;
   }
 
+  public static final int GLANCE_FIELD_NUMBER = 9;
+  private boolean glance_;
+  /**
+   * <pre>
+   * glance says the reader has nothing of the conversation yet, and would
+   * show the last of it before the rest is here: a long one comes as its
+   * last few messages, a partial Chat, and the reader reads again for the
+   * whole. It is of the latest messages alone, with no before or after.
+   * </pre>
+   *
+   * <code>bool glance = 9 [json_name = "glance"];</code>
+   * @return The glance.
+   */
+  @java.lang.Override
+  public boolean getGlance() {
+    return glance_;
+  }
+  /**
+   * <pre>
+   * glance says the reader has nothing of the conversation yet, and would
+   * show the last of it before the rest is here: a long one comes as its
+   * last few messages, a partial Chat, and the reader reads again for the
+   * whole. It is of the latest messages alone, with no before or after.
+   * </pre>
+   *
+   * <code>bool glance = 9 [json_name = "glance"];</code>
+   * @param value The glance to set.
+   */
+  private void setGlance(boolean value) {
+    
+    glance_ = value;
+  }
+  /**
+   * <pre>
+   * glance says the reader has nothing of the conversation yet, and would
+   * show the last of it before the rest is here: a long one comes as its
+   * last few messages, a partial Chat, and the reader reads again for the
+   * whole. It is of the latest messages alone, with no before or after.
+   * </pre>
+   *
+   * <code>bool glance = 9 [json_name = "glance"];</code>
+   */
+  private void clearGlance() {
+
+    glance_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ReadChat parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -880,6 +927,55 @@ public  final class ReadChat extends
       return this;
     }
 
+    /**
+     * <pre>
+     * glance says the reader has nothing of the conversation yet, and would
+     * show the last of it before the rest is here: a long one comes as its
+     * last few messages, a partial Chat, and the reader reads again for the
+     * whole. It is of the latest messages alone, with no before or after.
+     * </pre>
+     *
+     * <code>bool glance = 9 [json_name = "glance"];</code>
+     * @return The glance.
+     */
+    @java.lang.Override
+    public boolean getGlance() {
+      return instance.getGlance();
+    }
+    /**
+     * <pre>
+     * glance says the reader has nothing of the conversation yet, and would
+     * show the last of it before the rest is here: a long one comes as its
+     * last few messages, a partial Chat, and the reader reads again for the
+     * whole. It is of the latest messages alone, with no before or after.
+     * </pre>
+     *
+     * <code>bool glance = 9 [json_name = "glance"];</code>
+     * @param value The glance to set.
+     * @return This builder for chaining.
+     */
+    public Builder setGlance(boolean value) {
+      copyOnWrite();
+      instance.setGlance(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * glance says the reader has nothing of the conversation yet, and would
+     * show the last of it before the rest is here: a long one comes as its
+     * last few messages, a partial Chat, and the reader reads again for the
+     * whole. It is of the latest messages alone, with no before or after.
+     * </pre>
+     *
+     * <code>bool glance = 9 [json_name = "glance"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearGlance() {
+      copyOnWrite();
+      instance.clearGlance();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ReadChat)
   }
   @java.lang.Override
@@ -904,10 +1000,11 @@ public  final class ReadChat extends
             "seen_",
             "agent_",
             "patch_",
+            "glance_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0007" +
-              "\u0004\u0002\u0005\u0002\u0006\u0003\u0007\u0208\b\u0007";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0007" +
+              "\u0004\u0002\u0005\u0002\u0006\u0003\u0007\u0208\b\u0007\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

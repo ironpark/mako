@@ -19,7 +19,8 @@ internal fun partitionSubagents(session: SessionInfo, agents: List<SubAgent>): P
  * - If [reply.unchanged] is set, returns [previous] (or [reply] when null).
  * - If [reply.base] is 0, [reply] is already a full snapshot.
  * - If [previous] matches [reply.base], combines
- *   `previous.messagesList.drop(drop).take(keep) + reply.messagesList` with bounds
+ *   the first `lead` of `reply.messagesList`, `previous.messagesList.drop(drop).take(keep)`
+ *   and the rest of `reply.messagesList`, with bounds
  *   clamping while keeping all other fields from [reply] and clearing patch metadata.
  * - If [previous] is null or its digest mismatches [reply.base], falls back to [reply]
  *   with patch metadata cleared.
@@ -32,20 +33,24 @@ internal fun applyChatPatch(previous: Chat?, reply: Chat): Chat {
             .clearBase()
             .clearDrop()
             .clearKeep()
+            .clearLead()
             .build()
     }
     val old = previous.messagesList
     val drop = reply.drop.coerceIn(0, old.size)
     val keep = reply.keep.coerceIn(0, (old.size - drop).coerceAtLeast(0))
+    val lead = reply.lead.coerceIn(0, reply.messagesCount)
     val merged = ArrayList<ChatMessage>(keep + reply.messagesCount)
+    merged.addAll(reply.messagesList.subList(0, lead))
     for (i in drop until drop + keep) merged += old[i]
-    merged.addAll(reply.messagesList)
+    merged.addAll(reply.messagesList.subList(lead, reply.messagesCount))
     return reply.toBuilder()
         .clearMessages()
         .addAllMessages(merged)
         .clearBase()
         .clearDrop()
         .clearKeep()
+        .clearLead()
         .build()
 }
 
