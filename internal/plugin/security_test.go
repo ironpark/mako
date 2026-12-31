@@ -105,17 +105,12 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 	})
 	healthy(t, r)
 	// Going over the memory or the stack, with time enough that a slow
-	// machine cannot stop them for their time first.
+	// machine cannot stop them for their time first. One that tries to catch
+	// running out of memory cannot: QuickJS-NG stops it at once.
 	r = newRig(t, testLimits, nil)
 	run(r, map[string]runaway{
-		"memory":    {`const a = []; for (;;) a.push("x".repeat(1 << 20))`, `ui.text("x")`, "more memory"},
-		"recursion": {`const f = (n) => f(n + 1) + 1; f(0)`, `ui.text("x")`, "went deeper"},
-	})
-	healthy(t, r)
-	// A bomb that tries to catch out-of-memory errors cannot escape the
-	// memory limit: QuickJS-NG makes OOM uncatchable, stopping it at once.
-	r = newRig(t, runawayLimits, nil)
-	run(r, map[string]runaway{
+		"memory":       {`const a = []; for (;;) a.push("x".repeat(1 << 20))`, `ui.text("x")`, "more memory"},
+		"recursion":    {`const f = (n) => f(n + 1) + 1; f(0)`, `ui.text("x")`, "went deeper"},
 		"memory-catch": {`const a = []; for (;;) { try { a.push("x".repeat(1 << 20)) } catch (e) {} }`, `ui.text("x")`, "more memory"},
 	})
 	healthy(t, r)
