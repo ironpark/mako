@@ -559,4 +559,70 @@ dev.ironpark.mako.v2.ElementMeta defaultValue);
 
   dev.ironpark.mako.v2.ElementMeta getArchivedSessionsOrThrow(
       java.lang.String key);
+
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  int getAgentLinksCount();
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  boolean containsAgentLinks(
+      java.lang.String key);
+  /**
+   * Use {@link #getAgentLinksMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getAgentLinks();
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+  java.util.Map<java.lang.String, dev.ironpark.mako.v2.ElementMeta>
+  getAgentLinksMap();
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+
+  /* nullable */
+dev.ironpark.mako.v2.ElementMeta getAgentLinksOrDefault(
+      java.lang.String key,
+      /* nullable */
+dev.ironpark.mako.v2.ElementMeta defaultValue);
+  /**
+   * <pre>
+   * The pairs of projects whose agents the user lets message each other for
+   * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
+   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * </pre>
+   *
+   * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
+   */
+
+  dev.ironpark.mako.v2.ElementMeta getAgentLinksOrThrow(
+      java.lang.String key);
 }

@@ -109,4 +109,8 @@ message WorkspaceState {
   map<string, LayoutEntry> window_layouts = 11; // name -> window layout document
   map<string, ElementMeta> archived_projects = 12; // "section\x00root" -> set
   map<string, ElementMeta> archived_sessions = 13; // sessionID -> set
+  // The pairs of projects whose agents the user lets message each other for
+  // good, "message\x00a\x00b" -> set. Written by a daemon as the user answers
+  // it, or takes the pair back; an edit of the workspace leaves it alone.
+  map<string, ElementMeta> agent_links = 14;
 }

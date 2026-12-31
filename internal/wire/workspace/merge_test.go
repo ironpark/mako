@@ -47,7 +47,7 @@ func randomElement(r *rand.Rand) *protocol.ElementMeta {
 func randomDelta(r *rand.Rand) *protocol.WorkspaceState {
 	d := &protocol.WorkspaceState{}
 	for range 1 + r.IntN(3) {
-		switch r.IntN(14) {
+		switch r.IntN(15) {
 		case 0:
 			sp := space(d, pick(r, spacePool))
 			sp.CreatedAt, sp.Name, sp.Rank = mark(), sreg(pick(r, words)), sreg(crdt.Initial(r.IntN(8), 8))
@@ -137,6 +137,8 @@ func randomDelta(r *rand.Rand) *protocol.WorkspaceState {
 				TabNodes: map[string]string{pick(r, sessionIDs): pick(r, []string{"n0", "n1"})},
 				Deleted:  r.IntN(5) == 0,
 			}
+		case 13:
+			element(&d.AgentLinks, MessageLink(pick(r, sections), pick(r, sections)), randomElement(r))
 		default:
 			switch r.IntN(3) {
 			case 0:

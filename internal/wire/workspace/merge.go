@@ -58,6 +58,7 @@ func Merge(dst, src *protocol.WorkspaceState, clock *crdt.Clock, physNow int64) 
 	changed = m.set(&dst.PinnedSessions, src.GetPinnedSessions()) || changed
 	changed = m.set(&dst.ArchivedProjects, src.GetArchivedProjects()) || changed
 	changed = m.set(&dst.ArchivedSessions, src.GetArchivedSessions()) || changed
+	changed = m.set(&dst.AgentLinks, src.GetAgentLinks()) || changed
 	changed = mergeMap(&dst.Layouts, src.GetLayouts(), func(d **protocol.LayoutEntry, s *protocol.LayoutEntry, k string) bool {
 		return m.layout(d, s, "layout\x00"+k)
 	}) || changed

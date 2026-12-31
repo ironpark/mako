@@ -78,6 +78,7 @@ func Compact(st *protocol.WorkspaceState, physNow int64) (changed bool) {
 	changed = c.set(st.GetPinnedSessions(), nil) || changed
 	changed = c.set(st.GetArchivedProjects(), gone(scopeSection(st))) || changed
 	changed = c.set(st.GetArchivedSessions(), nil) || changed
+	changed = c.set(st.GetAgentLinks(), nil) || changed
 	for key, l := range st.GetLayouts() {
 		space, _, scoped := strings.Cut(key, "|")
 		if (l.GetDeleted() || scoped && deletedSpace(st, space)) && crdt.Expired(hlc(l.GetClock()), physNow) {
