@@ -56,7 +56,14 @@ type SubscribeSession struct {
 	// approvals, whatever approvals says. A bridge that keeps a session's
 	// state for front-ends of its own (AHP) follows so while none of them
 	// is on the session (revision 76).
-	Observer      bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
+	Observer bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
+	// glance says the front-end would show the last of the conversation
+	// before the rest is here: a state with a long one comes twice, first of
+	// seq 0 with a partial chat, then whole.
+	Glance bool `protobuf:"varint,11,opt,name=glance,proto3" json:"glance,omitempty"`
+	// no_chat leaves the conversation and what streams of it out of the
+	// states and events, for a front-end that reads them otherwise.
+	NoChat        bool `protobuf:"varint,12,opt,name=no_chat,json=noChat,proto3" json:"no_chat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -150,6 +157,20 @@ func (x *SubscribeSession) GetSecrets() bool {
 func (x *SubscribeSession) GetObserver() bool {
 	if x != nil {
 		return x.Observer
+	}
+	return false
+}
+
+func (x *SubscribeSession) GetGlance() bool {
+	if x != nil {
+		return x.Glance
+	}
+	return false
+}
+
+func (x *SubscribeSession) GetNoChat() bool {
+	if x != nil {
+		return x.NoChat
 	}
 	return false
 }
@@ -1475,7 +1496,7 @@ var File_mako_v2_host_proto protoreflect.FileDescriptor
 
 const file_mako_v2_host_proto_rawDesc = "" +
 	"\n" +
-	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\x9c\x02\n" +
+	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\xcd\x02\n" +
 	"\x10SubscribeSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1487,7 +1508,9 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"\tapprovals\x18\x06 \x01(\bR\tapprovals\x12\x1a\n" +
 	"\bexternal\x18\a \x01(\bR\bexternal\x12\x18\n" +
 	"\asecrets\x18\b \x01(\bR\asecrets\x12\x1a\n" +
-	"\bobserver\x18\t \x01(\bR\bobserver\"|\n" +
+	"\bobserver\x18\t \x01(\bR\bobserver\x12\x16\n" +
+	"\x06glance\x18\v \x01(\bR\x06glance\x12\x17\n" +
+	"\ano_chat\x18\f \x01(\bR\x06noChat\"|\n" +
 	"\x0eHostSubscribed\x12(\n" +
 	"\x05state\x18\x01 \x01(\v2\x12.mako.v2.HostStateR\x05state\x12*\n" +
 	"\x06replay\x18\x02 \x03(\v2\x12.mako.v2.HostEventR\x06replay\x12\x14\n" +

@@ -39,9 +39,10 @@ type sentWindow struct {
 	Texts        []string // what each says
 }
 
-// windowOf is the window r read, nil for a read that has none.
+// windowOf is the window r read, nil for a read that has none, or only the
+// last of it: the rest, when it comes, is not what the log gained.
 func windowOf(r chatResult) *sentWindow {
-	if !r.Loaded || r.Chat == nil {
+	if !r.Loaded || r.Chat == nil || r.Chat.GetPartial() {
 		return nil
 	}
 	w := &sentWindow{Conversation: r.Chat.GetConversation(), Start: r.Chat.GetStart()}

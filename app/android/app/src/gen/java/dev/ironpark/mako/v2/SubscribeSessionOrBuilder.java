@@ -139,4 +139,27 @@ public interface SubscribeSessionOrBuilder extends
    * @return The observer.
    */
   boolean getObserver();
+
+  /**
+   * <pre>
+   * glance says the front-end would show the last of the conversation
+   * before the rest is here: a state with a long one comes twice, first of
+   * seq 0 with a partial chat, then whole.
+   * </pre>
+   *
+   * <code>bool glance = 11 [json_name = "glance"];</code>
+   * @return The glance.
+   */
+  boolean getGlance();
+
+  /**
+   * <pre>
+   * no_chat leaves the conversation and what streams of it out of the
+   * states and events, for a front-end that reads them otherwise.
+   * </pre>
+   *
+   * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+   * @return The noChat.
+   */
+  boolean getNoChat();
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -104,7 +105,7 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 			if r.GetSeen() == reply.GetDigest() {
 				return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
 			}
-			return reply, nil
+			return cmp.Or(glanced(r, reply), reply), nil
 		}
 		chat, err := d.chatForSaved(ctx, info, saved, span)
 		if err != nil {
@@ -116,7 +117,7 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 		if r.GetSeen() == reply.GetDigest() {
 			return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
 		}
-		return reply, nil
+		return cmp.Or(glanced(r, reply), reply), nil
 	}
 	if err := d.denyPeerSession(ctx, r.GetNodeId(), r.GetSessionId(), s.Info()); err != nil {
 		return nil, err
@@ -162,7 +163,14 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 	}
 	// The latest messages move on a few at a time: a reader that can
 	// is sent what changed of the chat it has.
-	if sent := d.conversations.sentChats(s); sent != nil && span == (transcript.Span{}) {
+	sent := d.conversations.sentChats(s)
+	if part := glanced(r, reply); part != nil {
+		if sent != nil {
+			sent.add(r.GetAgent(), part.GetDigest(), part)
+		}
+		return part, nil
+	}
+	if sent != nil && span == (transcript.Span{}) {
 		if r.GetPatch() {
 			if base := sent.find(r.GetAgent(), r.GetSeen()); base != nil {
 				patch(reply, base, r.GetSeen())
@@ -226,25 +234,68 @@ func (c *sentChats) add(agent string, digest uint64, chat *protocol.Chat) {
 	c.last[agent] = [2]sentChat{{digest, chat}, last[0]}
 }
 
-// patch cuts reply's messages to those that follow what it repeats of
-// base's, which was sent under baseDigest: base's from drop on, keep of
-// them. Messages are compared by their contents, as each read makes its
-// own, so what a reader puts back together is reply's whole.
+// glanceText is the text of a glance at a conversation: a second or less
+// of a slow link. A conversation of up to twice that comes whole at once,
+// as a second trip for so little would only be slower.
+const glanceText = 32 << 10
+
+// glanced is the glance at reply r asks for, nil when it asks for none or
+// reply is short enough to come whole.
+func glanced(r *protocol.ReadChat, reply *protocol.Chat) *protocol.Chat {
+	if !r.GetGlance() || r.GetSeen() != 0 || r.GetBefore() > 0 || r.GetAfter() > 0 {
+		return nil
+	}
+	part := glance(reply)
+	if part != nil {
+		part.Digest = combine(reply.GetDigest(), glanceText) // not the whole's
+	}
+	return part
+}
+
+// glance is the last few messages of chat, as many as glanceText holds and
+// one at least, nil for one short enough to be sent whole.
+func glance(chat *protocol.Chat) *protocol.Chat {
+	msgs := chat.GetMessages()
+	total, from := 0, len(msgs)
+	for i, m := range slices.Backward(msgs) {
+		total += len(m.GetText()) + len(m.GetResult())
+		if total <= glanceText || i == len(msgs)-1 {
+			from = i
+		}
+	}
+	if total <= 2*glanceText || from == 0 {
+		return nil
+	}
+	part := shallow(chat)
+	part.Messages, part.Partial = msgs[from:], true
+	return part
+}
+
+// patch cuts reply's messages to those around what it repeats of base's,
+// which was sent under baseDigest: base's from drop on, keep of them, with
+// lead of reply's before them when base is a glance. Messages are compared
+// by their contents, as each read makes its own, so what a reader puts back
+// together is reply's whole.
 func patch(reply, base *protocol.Chat, baseDigest uint64) {
 	msgs, old := reply.GetMessages(), base.GetMessages()
-	if len(msgs) == 0 {
+	if len(msgs) == 0 || len(old) == 0 {
 		return
 	}
-	drop := slices.IndexFunc(old, func(m *protocol.ChatMessage) bool { return sameMessage(m, msgs[0]) })
-	if drop < 0 {
+	drop, lead := 0, 0
+	if base.GetPartial() {
+		lead = slices.IndexFunc(msgs, func(m *protocol.ChatMessage) bool { return sameMessage(m, old[0]) })
+	} else {
+		drop = slices.IndexFunc(old, func(m *protocol.ChatMessage) bool { return sameMessage(m, msgs[0]) })
+	}
+	if drop < 0 || lead < 0 {
 		return // nothing of base's is left: the whole is as short
 	}
 	keep := 0
-	for drop+keep < len(old) && keep < len(msgs) && sameMessage(old[drop+keep], msgs[keep]) {
+	for drop+keep < len(old) && lead+keep < len(msgs) && sameMessage(old[drop+keep], msgs[lead+keep]) {
 		keep++
 	}
-	reply.Messages = msgs[keep:]
-	reply.Base, reply.Drop, reply.Keep = baseDigest, int32(drop), int32(keep)
+	reply.Messages = slices.Concat(msgs[:lead], msgs[lead+keep:])
+	reply.Base, reply.Drop, reply.Keep, reply.Lead = baseDigest, int32(drop), int32(keep), int32(lead)
 }
 
 func sameMessage(a, b *protocol.ChatMessage) bool { return a == b || proto.Equal(a, b) }

@@ -44,7 +44,12 @@ type ReadChat struct {
 	// patch says the reader takes, for the latest messages, a Chat that
 	// patches the one seen names: see Chat's base. A daemon that does not
 	// know the field, or no longer has that Chat, sends the whole of it.
-	Patch         bool `protobuf:"varint,8,opt,name=patch,proto3" json:"patch,omitempty"`
+	Patch bool `protobuf:"varint,8,opt,name=patch,proto3" json:"patch,omitempty"`
+	// glance says the reader has nothing of the conversation yet, and would
+	// show the last of it before the rest is here: a long one comes as its
+	// last few messages, a partial Chat, and the reader reads again for the
+	// whole. It is of the latest messages alone, with no before or after.
+	Glance        bool `protobuf:"varint,9,opt,name=glance,proto3" json:"glance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -131,6 +136,13 @@ func (x *ReadChat) GetAgent() string {
 func (x *ReadChat) GetPatch() bool {
 	if x != nil {
 		return x.Patch
+	}
+	return false
+}
+
+func (x *ReadChat) GetGlance() bool {
+	if x != nil {
+		return x.Glance
 	}
 	return false
 }
@@ -519,9 +531,16 @@ type Chat struct {
 	// one the read named seen, to the Chat digest names: its messages are
 	// base's, drop of them left out from the front and the keep after them
 	// kept, followed by messages. Every other field is whole.
-	Base          uint64 `protobuf:"varint,10,opt,name=base,proto3" json:"base,omitempty"`
-	Drop          int32  `protobuf:"varint,11,opt,name=drop,proto3" json:"drop,omitempty"`
-	Keep          int32  `protobuf:"varint,12,opt,name=keep,proto3" json:"keep,omitempty"`
+	Base uint64 `protobuf:"varint,10,opt,name=base,proto3" json:"base,omitempty"`
+	Drop int32  `protobuf:"varint,11,opt,name=drop,proto3" json:"drop,omitempty"`
+	Keep int32  `protobuf:"varint,12,opt,name=keep,proto3" json:"keep,omitempty"`
+	// partial says these are only the last of the latest messages, as a read
+	// with glance asked. start is still the latest messages', so no page is
+	// read from it until the whole is here.
+	Partial bool `protobuf:"varint,13,opt,name=partial,proto3" json:"partial,omitempty"`
+	// lead is how many of a patch's messages go before those kept of its
+	// base, the rest after them. Only a patch of a partial Chat has any.
+	Lead          int32 `protobuf:"varint,14,opt,name=lead,proto3" json:"lead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -636,6 +655,20 @@ func (x *Chat) GetDrop() int32 {
 func (x *Chat) GetKeep() int32 {
 	if x != nil {
 		return x.Keep
+	}
+	return 0
+}
+
+func (x *Chat) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
+func (x *Chat) GetLead() int32 {
+	if x != nil {
+		return x.Lead
 	}
 	return 0
 }
@@ -1973,7 +2006,7 @@ var File_mako_v2_chat_proto protoreflect.FileDescriptor
 
 const file_mako_v2_chat_proto_rawDesc = "" +
 	"\n" +
-	"\x12mako/v2/chat.proto\x12\amako.v2\x1a\x15mako/v2/session.proto\"\xcf\x01\n" +
+	"\x12mako/v2/chat.proto\x12\amako.v2\x1a\x15mako/v2/session.proto\"\xe7\x01\n" +
 	"\bReadChat\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1984,7 +2017,8 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x05after\x18\x05 \x01(\x03R\x05after\x12\x12\n" +
 	"\x04seen\x18\x06 \x01(\x04R\x04seen\x12\x14\n" +
 	"\x05agent\x18\a \x01(\tR\x05agent\x12\x14\n" +
-	"\x05patch\x18\b \x01(\bR\x05patch\"\x82\x03\n" +
+	"\x05patch\x18\b \x01(\bR\x05patch\x12\x16\n" +
+	"\x06glance\x18\t \x01(\bR\x06glance\"\x82\x03\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x0e\n" +
@@ -2016,7 +2050,7 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x12\n" +
-	"\x04tool\x18\x04 \x01(\tR\x04tool\"\xf1\x02\n" +
+	"\x04tool\x18\x04 \x01(\tR\x04tool\"\x9f\x03\n" +
 	"\x04Chat\x12\x1c\n" +
 	"\tsupported\x18\x01 \x01(\bR\tsupported\x12\"\n" +
 	"\fconversation\x18\x02 \x01(\tR\fconversation\x120\n" +
@@ -2030,7 +2064,9 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x04base\x18\n" +
 	" \x01(\x04R\x04base\x12\x12\n" +
 	"\x04drop\x18\v \x01(\x05R\x04drop\x12\x12\n" +
-	"\x04keep\x18\f \x01(\x05R\x04keep\"\xb1\x02\n" +
+	"\x04keep\x18\f \x01(\x05R\x04keep\x12\x18\n" +
+	"\apartial\x18\r \x01(\bR\apartial\x12\x12\n" +
+	"\x04lead\x18\x0e \x01(\x05R\x04lead\"\xb1\x02\n" +
 	"\bSubAgent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\acall_id\x18\x02 \x01(\tR\x06callId\x12\x12\n" +

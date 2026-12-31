@@ -819,6 +819,15 @@ Every other field is whole, and `digest` is the patched chat's. A daemon
 that no longer has the chat `seen` names, or predates `patch`, sends the
 whole chat with `base` 0. Pages read with `before` or `after` are always
 whole.
+A reader that has nothing of the conversation yet may set `glance`, to show
+the end of it while the rest is on its way. When the latest messages hold
+more than 64 KiB of text, it is sent only the last of them, up to 32 KiB and
+at least one, with `partial` set and every other field as the whole's:
+`start` is not where these messages begin, so no page is read from it. The
+reader then reads again, naming that chat in `seen` with `patch`, for the
+whole. Such a patch has a `lead`: that many of its `messages` go before those
+kept of the base, and the rest after them. A shorter conversation, and any
+from a daemon that predates `glance`, comes whole at once, not `partial`.
 `usage` is the whole conversation's tokens:
 
 | `Usage` field | |
@@ -1298,6 +1307,14 @@ front-end:
   its own, as the AHP bridge does, subscribes so while none of them is on
   the session. A host of an older revision ignores the field, treats the
   observer as a regular front-end, and lists it in `clients`.
+- With `glance`, a first `state` with a long conversation comes twice: at
+  once with only the end of its `chat`, `partial` as a `read_chat` with
+  `glance` answers, then whole. The first has `seq` 0, so a front-end that
+  loses the stream between them subscribes from nothing.
+- With `no_chat`, states come without `chat` and `live`, and the events of
+  both are left out, for a front-end that reads the conversation with
+  `read_chat` and `watch_chat`. Seqs then have gaps, as they do between
+  hosts.
 
 The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
 holds every event after `last_seen_seq`, it carries those events in

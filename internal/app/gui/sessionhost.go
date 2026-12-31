@@ -129,6 +129,7 @@ func (m *model) hostRequest(id string) *protocol.SubscribeSession {
 		NodeId: m.remoteID(info.GetNodeId()), SessionId: id,
 		ClientId: hostClient.id, ClientName: hostClient.name,
 		Approvals: approvals, Secrets: approvals,
+		NoChat: true, // read and watched apart, by readChat and followChat
 	}
 }
 

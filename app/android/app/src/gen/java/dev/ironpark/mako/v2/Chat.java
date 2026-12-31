@@ -618,6 +618,91 @@ public  final class Chat extends
     keep_ = 0;
   }
 
+  public static final int PARTIAL_FIELD_NUMBER = 13;
+  private boolean partial_;
+  /**
+   * <pre>
+   * partial says these are only the last of the latest messages, as a read
+   * with glance asked. start is still the latest messages', so no page is
+   * read from it until the whole is here.
+   * </pre>
+   *
+   * <code>bool partial = 13 [json_name = "partial"];</code>
+   * @return The partial.
+   */
+  @java.lang.Override
+  public boolean getPartial() {
+    return partial_;
+  }
+  /**
+   * <pre>
+   * partial says these are only the last of the latest messages, as a read
+   * with glance asked. start is still the latest messages', so no page is
+   * read from it until the whole is here.
+   * </pre>
+   *
+   * <code>bool partial = 13 [json_name = "partial"];</code>
+   * @param value The partial to set.
+   */
+  private void setPartial(boolean value) {
+    
+    partial_ = value;
+  }
+  /**
+   * <pre>
+   * partial says these are only the last of the latest messages, as a read
+   * with glance asked. start is still the latest messages', so no page is
+   * read from it until the whole is here.
+   * </pre>
+   *
+   * <code>bool partial = 13 [json_name = "partial"];</code>
+   */
+  private void clearPartial() {
+
+    partial_ = false;
+  }
+
+  public static final int LEAD_FIELD_NUMBER = 14;
+  private int lead_;
+  /**
+   * <pre>
+   * lead is how many of a patch's messages go before those kept of its
+   * base, the rest after them. Only a patch of a partial Chat has any.
+   * </pre>
+   *
+   * <code>int32 lead = 14 [json_name = "lead"];</code>
+   * @return The lead.
+   */
+  @java.lang.Override
+  public int getLead() {
+    return lead_;
+  }
+  /**
+   * <pre>
+   * lead is how many of a patch's messages go before those kept of its
+   * base, the rest after them. Only a patch of a partial Chat has any.
+   * </pre>
+   *
+   * <code>int32 lead = 14 [json_name = "lead"];</code>
+   * @param value The lead to set.
+   */
+  private void setLead(int value) {
+    
+    lead_ = value;
+  }
+  /**
+   * <pre>
+   * lead is how many of a patch's messages go before those kept of its
+   * base, the rest after them. Only a patch of a partial Chat has any.
+   * </pre>
+   *
+   * <code>int32 lead = 14 [json_name = "lead"];</code>
+   */
+  private void clearLead() {
+
+    lead_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.Chat parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1351,6 +1436,95 @@ public  final class Chat extends
       return this;
     }
 
+    /**
+     * <pre>
+     * partial says these are only the last of the latest messages, as a read
+     * with glance asked. start is still the latest messages', so no page is
+     * read from it until the whole is here.
+     * </pre>
+     *
+     * <code>bool partial = 13 [json_name = "partial"];</code>
+     * @return The partial.
+     */
+    @java.lang.Override
+    public boolean getPartial() {
+      return instance.getPartial();
+    }
+    /**
+     * <pre>
+     * partial says these are only the last of the latest messages, as a read
+     * with glance asked. start is still the latest messages', so no page is
+     * read from it until the whole is here.
+     * </pre>
+     *
+     * <code>bool partial = 13 [json_name = "partial"];</code>
+     * @param value The partial to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPartial(boolean value) {
+      copyOnWrite();
+      instance.setPartial(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * partial says these are only the last of the latest messages, as a read
+     * with glance asked. start is still the latest messages', so no page is
+     * read from it until the whole is here.
+     * </pre>
+     *
+     * <code>bool partial = 13 [json_name = "partial"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPartial() {
+      copyOnWrite();
+      instance.clearPartial();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * lead is how many of a patch's messages go before those kept of its
+     * base, the rest after them. Only a patch of a partial Chat has any.
+     * </pre>
+     *
+     * <code>int32 lead = 14 [json_name = "lead"];</code>
+     * @return The lead.
+     */
+    @java.lang.Override
+    public int getLead() {
+      return instance.getLead();
+    }
+    /**
+     * <pre>
+     * lead is how many of a patch's messages go before those kept of its
+     * base, the rest after them. Only a patch of a partial Chat has any.
+     * </pre>
+     *
+     * <code>int32 lead = 14 [json_name = "lead"];</code>
+     * @param value The lead to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLead(int value) {
+      copyOnWrite();
+      instance.setLead(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * lead is how many of a patch's messages go before those kept of its
+     * base, the rest after them. Only a patch of a partial Chat has any.
+     * </pre>
+     *
+     * <code>int32 lead = 14 [json_name = "lead"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLead() {
+      copyOnWrite();
+      instance.clearLead();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Chat)
   }
   @java.lang.Override
@@ -1382,11 +1556,13 @@ public  final class Chat extends
             "base_",
             "drop_",
             "keep_",
+            "partial_",
+            "lead_",
           };
           java.lang.String info =
-              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0002\u0000\u0001\u0007\u0002\u0208\u0003\u001b" +
-              "\u0004\u0007\u0005\u1009\u0000\u0006\u001b\u0007\u0002\b\u0003\t\u0007\n\u0003\u000b" +
-              "\u0004\f\u0004";
+              "\u0000\u000e\u0000\u0001\u0001\u000e\u000e\u0000\u0002\u0000\u0001\u0007\u0002\u0208" +
+              "\u0003\u001b\u0004\u0007\u0005\u1009\u0000\u0006\u001b\u0007\u0002\b\u0003\t\u0007" +
+              "\n\u0003\u000b\u0004\f\u0004\r\u0007\u000e\u0004";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

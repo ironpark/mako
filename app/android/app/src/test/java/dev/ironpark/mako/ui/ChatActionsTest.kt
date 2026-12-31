@@ -73,6 +73,17 @@ class ChatActionsTest {
         assertNull(agentDrawable("custom"))
     }
 
+    @Test fun theRestOfAPartialChatGoesAroundWhatIsShown() {
+        val (a, b, c, d) = listOf(userMsg("a", "1"), assistantMsg("b", "2"), userMsg("c", "3"), assistantMsg("d", "4"))
+        val glance = Chat.newBuilder().setDigest(7L).setPartial(true).setTruncated(true).addMessages(c).build()
+        val rest = Chat.newBuilder().setDigest(8L).setBase(7L).setKeep(1).setLead(2).addAllMessages(listOf(a, b, d)).build()
+        val whole = applyChatPatch(glance, rest)
+        assertEquals(listOf(a, b, c, d), whole.messagesList)
+        assertEquals(false, whole.partial)
+        assertEquals(0, whole.lead)
+        assertEquals(listOf(a, b, d, c), applyChatPatch(glance, rest.toBuilder().setLead(9).build()).messagesList)
+    }
+
     @Test fun applyChatPatchHandlesNormalDropKeepMismatchUnchangedAndClamp() {
         val a = userMsg("a", "1")
         val b = assistantMsg("b", "2")

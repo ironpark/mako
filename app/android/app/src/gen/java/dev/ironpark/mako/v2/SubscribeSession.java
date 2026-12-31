@@ -490,6 +490,91 @@ public  final class SubscribeSession extends
     observer_ = false;
   }
 
+  public static final int GLANCE_FIELD_NUMBER = 11;
+  private boolean glance_;
+  /**
+   * <pre>
+   * glance says the front-end would show the last of the conversation
+   * before the rest is here: a state with a long one comes twice, first of
+   * seq 0 with a partial chat, then whole.
+   * </pre>
+   *
+   * <code>bool glance = 11 [json_name = "glance"];</code>
+   * @return The glance.
+   */
+  @java.lang.Override
+  public boolean getGlance() {
+    return glance_;
+  }
+  /**
+   * <pre>
+   * glance says the front-end would show the last of the conversation
+   * before the rest is here: a state with a long one comes twice, first of
+   * seq 0 with a partial chat, then whole.
+   * </pre>
+   *
+   * <code>bool glance = 11 [json_name = "glance"];</code>
+   * @param value The glance to set.
+   */
+  private void setGlance(boolean value) {
+    
+    glance_ = value;
+  }
+  /**
+   * <pre>
+   * glance says the front-end would show the last of the conversation
+   * before the rest is here: a state with a long one comes twice, first of
+   * seq 0 with a partial chat, then whole.
+   * </pre>
+   *
+   * <code>bool glance = 11 [json_name = "glance"];</code>
+   */
+  private void clearGlance() {
+
+    glance_ = false;
+  }
+
+  public static final int NO_CHAT_FIELD_NUMBER = 12;
+  private boolean noChat_;
+  /**
+   * <pre>
+   * no_chat leaves the conversation and what streams of it out of the
+   * states and events, for a front-end that reads them otherwise.
+   * </pre>
+   *
+   * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+   * @return The noChat.
+   */
+  @java.lang.Override
+  public boolean getNoChat() {
+    return noChat_;
+  }
+  /**
+   * <pre>
+   * no_chat leaves the conversation and what streams of it out of the
+   * states and events, for a front-end that reads them otherwise.
+   * </pre>
+   *
+   * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+   * @param value The noChat to set.
+   */
+  private void setNoChat(boolean value) {
+    
+    noChat_ = value;
+  }
+  /**
+   * <pre>
+   * no_chat leaves the conversation and what streams of it out of the
+   * states and events, for a front-end that reads them otherwise.
+   * </pre>
+   *
+   * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+   */
+  private void clearNoChat() {
+
+    noChat_ = false;
+  }
+
   public static dev.ironpark.mako.v2.SubscribeSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1075,6 +1160,95 @@ public  final class SubscribeSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * glance says the front-end would show the last of the conversation
+     * before the rest is here: a state with a long one comes twice, first of
+     * seq 0 with a partial chat, then whole.
+     * </pre>
+     *
+     * <code>bool glance = 11 [json_name = "glance"];</code>
+     * @return The glance.
+     */
+    @java.lang.Override
+    public boolean getGlance() {
+      return instance.getGlance();
+    }
+    /**
+     * <pre>
+     * glance says the front-end would show the last of the conversation
+     * before the rest is here: a state with a long one comes twice, first of
+     * seq 0 with a partial chat, then whole.
+     * </pre>
+     *
+     * <code>bool glance = 11 [json_name = "glance"];</code>
+     * @param value The glance to set.
+     * @return This builder for chaining.
+     */
+    public Builder setGlance(boolean value) {
+      copyOnWrite();
+      instance.setGlance(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * glance says the front-end would show the last of the conversation
+     * before the rest is here: a state with a long one comes twice, first of
+     * seq 0 with a partial chat, then whole.
+     * </pre>
+     *
+     * <code>bool glance = 11 [json_name = "glance"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearGlance() {
+      copyOnWrite();
+      instance.clearGlance();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * no_chat leaves the conversation and what streams of it out of the
+     * states and events, for a front-end that reads them otherwise.
+     * </pre>
+     *
+     * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+     * @return The noChat.
+     */
+    @java.lang.Override
+    public boolean getNoChat() {
+      return instance.getNoChat();
+    }
+    /**
+     * <pre>
+     * no_chat leaves the conversation and what streams of it out of the
+     * states and events, for a front-end that reads them otherwise.
+     * </pre>
+     *
+     * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+     * @param value The noChat to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNoChat(boolean value) {
+      copyOnWrite();
+      instance.setNoChat(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * no_chat leaves the conversation and what streams of it out of the
+     * states and events, for a front-end that reads them otherwise.
+     * </pre>
+     *
+     * <code>bool no_chat = 12 [json_name = "noChat"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNoChat() {
+      copyOnWrite();
+      instance.clearNoChat();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SubscribeSession)
   }
   @java.lang.Override
@@ -1100,10 +1274,13 @@ public  final class SubscribeSession extends
             "external_",
             "secrets_",
             "observer_",
+            "glance_",
+            "noChat_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007\t\u0007";
+              "\u0000\u000b\u0000\u0000\u0001\f\u000b\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007\t\u0007\u000b" +
+              "\u0007\f\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
