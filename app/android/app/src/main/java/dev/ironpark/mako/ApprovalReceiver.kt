@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import dev.ironpark.mako.ui.KIND_PROJECT_MESSAGE
 import dev.ironpark.mako.ui.KIND_SECRET
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +57,10 @@ class ApprovalReceiver : BroadcastReceiver() {
          * secret, as the notice's kind or the approval's held kind says.
          */
         internal fun answersFromNotice(decision: String, kind: String, heldKind: String): Boolean =
-            decision != "allow" || (kind != KIND_SECRET && heldKind != KIND_SECRET)
+            decision != "allow" || (kind !in READ_FIRST && heldKind !in READ_FIRST)
+
+        /** The kinds allowed in the app alone, where what is allowed can be read or typed. */
+        private val READ_FIRST = setOf(KIND_SECRET, KIND_PROJECT_MESSAGE)
 
         fun intent(context: Context, s: SessionInfo, decision: String): PendingIntent =
             PendingIntent.getBroadcast(

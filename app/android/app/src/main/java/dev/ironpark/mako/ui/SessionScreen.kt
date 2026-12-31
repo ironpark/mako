@@ -678,6 +678,9 @@ internal fun SessionScreen(
                             onApprove = { option -> if (showApproval) mesh.give(session, true, option) },
                             onTerminal = { decide("terminal") },
                         )
+                        active.writesElsewhere() -> ProjectMessageCard(active) { decision, option, message ->
+                            if (showApproval) mesh.give(session, decision == "allow", option, message)
+                        }
                         else -> ApprovalCard(
                             active,
                             approvalExpanded,

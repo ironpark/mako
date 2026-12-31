@@ -233,6 +233,7 @@
     <string name="mako_note_about">Nota de Mako sobre %1$s</string>
     <string name="message_pending">Aún no recibido</string>
     <string name="message_removed">Destinatario eliminado</string>
+    <string name="message_withdrawn">Retirado</string>
     <string name="pending_messages">%1$d pendientes</string>
     <string name="this_session">Esta sesión</string>
     <string name="new_file">Nuevo archivo</string>
@@ -267,6 +268,10 @@
     <string name="keep_planning">Seguir planificando</string>
     <string name="plan_change_hint">Dile al agente qué cambiar</string>
     <string name="deny_reason_hint">Dile al agente qué hacer en su lugar</string>
+    <string name="project_message_title">¿Permitir que este agente escriba al proyecto %1$s?</string>
+    <string name="project_message_to">Para %1$s</string>
+    <string name="project_message_note">Los agentes de allí pueden responderle. No puede leerlos, observarlos ni detenerlos. «Siempre» permite que todos los agentes de los dos proyectos se escriban, en todos tus ordenadores.</string>
+    <string name="allow_session">Esta sesión</string>
     <string name="always_allow">Permitir siempre %1$s</string>
     <string name="allow_accept_edits">Permitir y aceptar ediciones desde ahora</string>
     <string name="allow_auto">Permitir y pasar al modo automático</string>

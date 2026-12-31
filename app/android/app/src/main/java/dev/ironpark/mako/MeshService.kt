@@ -19,6 +19,7 @@ import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.ui.label
 import dev.ironpark.mako.ui.plans
 import dev.ironpark.mako.ui.wantsSecret
+import dev.ironpark.mako.ui.writesElsewhere
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -316,7 +317,7 @@ class MeshService : Service() {
          */
         internal fun noticeDecisions(s: SessionInfo): List<String> = when {
             !s.hasApproval() || s.approval.questionsCount > 0 || s.plans() -> emptyList()
-            s.wantsSecret() || s.approval.risk() != null -> listOf("deny")
+            s.wantsSecret() || s.writesElsewhere() || s.approval.risk() != null -> listOf("deny")
             else -> listOf("allow", "deny")
         }
 

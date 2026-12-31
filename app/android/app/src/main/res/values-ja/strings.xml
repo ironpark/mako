@@ -229,6 +229,7 @@
     <string name="mako_note_about">%1$sに関するMakoからのお知らせ</string>
     <string name="message_pending">未受信</string>
     <string name="message_removed">受信者は削除されました</string>
+    <string name="message_withdrawn">取り消し済み</string>
     <string name="pending_messages">未受信%1$d件</string>
     <string name="this_session">このセッション</string>
     <string name="new_file">新しいファイル</string>
@@ -261,6 +262,10 @@
     <string name="keep_planning">プランを続ける</string>
     <string name="plan_change_hint">変更してほしい点をエージェントに伝える</string>
     <string name="deny_reason_hint">代わりにすることをエージェントに伝える</string>
+    <string name="project_message_title">このエージェントにプロジェクト %1$s へのメッセージ送信を許可しますか？</string>
+    <string name="project_message_to">宛先: %1$s</string>
+    <string name="project_message_note">相手のエージェントは返信できます。相手を読み取ったり、監視したり、停止したりはできません。「常に」を選ぶと、すべてのコンピューターで両プロジェクトの全エージェントが互いに送信できます。</string>
+    <string name="allow_session">このセッション</string>
     <string name="always_allow">%1$sを常に許可</string>
     <string name="allow_accept_edits">許可し、以後の編集を自動許可</string>
     <string name="allow_auto">許可し、自動モードに切り替え</string>

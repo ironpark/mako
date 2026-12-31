@@ -96,8 +96,8 @@ internal fun Mesh.pick(s: SessionInfo, index: Int) = answers.give(
     ),
 )
 
-/** Whether what s waits on is a tool's call, allowed or denied: not a question, a plan or a secret. */
-internal fun SessionInfo.asksToRun(): Boolean = hasApproval() && !asks() && !plans() && !wantsSecret()
+/** Whether what s waits on is a tool's call, allowed or denied: not a question, a plan, a secret or a message to another project. */
+internal fun SessionInfo.asksToRun(): Boolean = hasApproval() && !asks() && !plans() && !wantsSecret() && !writesElsewhere()
 
 @Composable
 internal fun riskText(risk: Risk): String = stringResource(
@@ -227,7 +227,7 @@ internal fun AskCard(mesh: Mesh, nodes: List<Node>, s: SessionInfo, project: Pro
                     quick.optionsList.forEachIndexed { i, o -> Choice(o.label, o.description) { mesh.pick(s, i) } }
                 }
                 else -> MakoButton(
-                    stringResource(if (s.plans()) R.string.review else if (s.asks() || s.hasDialog() || s.status == "waiting") R.string.answer else R.string.open),
+                    stringResource(if (s.plans() || s.writesElsewhere()) R.string.review else if (s.asks() || s.hasDialog() || s.status == "waiting") R.string.answer else R.string.open),
                     onOpen, Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
             }
@@ -298,6 +298,7 @@ private fun AskWords(mesh: Mesh, s: SessionInfo, modifier: Modifier = Modifier) 
         s.hasAuthError() && !s.ended() -> s.authError.summary.ifEmpty { stringResource(R.string.auth_error_title) }
         s.wantsSecret() -> stringResource(R.string.secret_wanted, a.detail)
         s.plans() -> stringResource(R.string.plan_ready)
+        s.writesElsewhere() -> stringResource(R.string.project_message_title, a.detail)
         s.asks() -> a.getQuestions(0).question
         s.hasApproval() -> a.said().ifEmpty { stringResource(R.string.approval_title, a.tool) }
         s.hasDialog() -> stringResource(R.string.dialog_title)
@@ -306,7 +307,7 @@ private fun AskWords(mesh: Mesh, s: SessionInfo, modifier: Modifier = Modifier) 
     }
     val body = when {
         s.hasAuthError() && !s.ended() -> s.authError.guidance
-        s.asksToRun() || s.asks() || s.wantsSecret() -> ""
+        s.asksToRun() || s.asks() || s.wantsSecret() || s.writesElsewhere() -> ""
         else -> said.text
     }
     val steps = if (s.plans()) remember(a.input) { planSteps(a.plan()) } else emptyList()
