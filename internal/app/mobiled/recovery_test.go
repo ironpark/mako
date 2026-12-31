@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -318,7 +319,7 @@ func TestOnDropIsolatedFromSiblingDialsAndGuardsReplacement(t *testing.T) {
 	workerCtxCanceled := make(chan struct{}, 1)
 	workerRelease := make(chan struct{})
 	connA.Store(true)
-	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peerA, Trusts: true, TrustedBy: true}, []byte("state"), func(sctx context.Context, _ p2p.Peer, _ []byte) {
+	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peerA, Trusts: true, TrustedBy: true}, meshstate.New([]byte("state")), func(sctx context.Context, _ p2p.Peer, _ *meshstate.State) {
 		workerStarted <- struct{}{}
 		select {
 		case <-sctx.Done():
@@ -1203,7 +1204,7 @@ func TestOnDropRechecksLinkBeforeDroppingState(t *testing.T) {
 	d.remote.put("node-r", []*protocol.SessionInfo{{Id: "s-r", NodeId: "node-r"}}, nil)
 	release := make(chan struct{})
 	started := make(chan struct{})
-	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peer, Trusts: true, TrustedBy: true}, []byte("state"), func(sctx context.Context, _ p2p.Peer, _ []byte) {
+	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peer, Trusts: true, TrustedBy: true}, meshstate.New([]byte("state")), func(sctx context.Context, _ p2p.Peer, _ *meshstate.State) {
 		close(started)
 		select {
 		case <-sctx.Done():
@@ -1276,7 +1277,7 @@ func TestPeerTableSanitizesHintsAndTakeStateKeepsThem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return protocol.Compress(data)
+		return data
 	}
 	from := p2p.Peer{ID: peer, Node: "desk", Addr: "203.0.113.7:4243"}
 	d.takeState(from, state())

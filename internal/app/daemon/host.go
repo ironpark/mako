@@ -1579,6 +1579,9 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if release != nil {
 		defer h.handOff(sub, release)
 	}
+	if req.GetPackStream() {
+		stream.PackStream()
+	}
 	hang := watchStreamHangup(stream, nil)
 	defer func() {
 		err = hang.finish(ctx, env.GetId(), err)

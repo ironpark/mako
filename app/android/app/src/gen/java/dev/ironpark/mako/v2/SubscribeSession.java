@@ -490,6 +490,47 @@ public  final class SubscribeSession extends
     observer_ = false;
   }
 
+  public static final int PACK_STREAM_FIELD_NUMBER = 10;
+  private boolean packStream_;
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: its live events tell all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+   * @return The packStream.
+   */
+  @java.lang.Override
+  public boolean getPackStream() {
+    return packStream_;
+  }
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: its live events tell all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+   * @param value The packStream to set.
+   */
+  private void setPackStream(boolean value) {
+    
+    packStream_ = value;
+  }
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: its live events tell all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+   */
+  private void clearPackStream() {
+
+    packStream_ = false;
+  }
+
   public static final int GLANCE_FIELD_NUMBER = 11;
   private boolean glance_;
   /**
@@ -1162,6 +1203,49 @@ public  final class SubscribeSession extends
 
     /**
      * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: its live events tell all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+     * @return The packStream.
+     */
+    @java.lang.Override
+    public boolean getPackStream() {
+      return instance.getPackStream();
+    }
+    /**
+     * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: its live events tell all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+     * @param value The packStream to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPackStream(boolean value) {
+      copyOnWrite();
+      instance.setPackStream(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * pack_stream asks for the stream's frames packed as one zstd stream, as
+     * Attach's does: its live events tell all that has streamed so far.
+     * </pre>
+     *
+     * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPackStream() {
+      copyOnWrite();
+      instance.clearPackStream();
+      return this;
+    }
+
+    /**
+     * <pre>
      * glance says the front-end would show the last of the conversation
      * before the rest is here: a state with a long one comes twice, first of
      * seq 0 with a partial chat, then whole.
@@ -1274,13 +1358,14 @@ public  final class SubscribeSession extends
             "external_",
             "secrets_",
             "observer_",
+            "packStream_",
             "glance_",
             "noChat_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0000\u0001\f\u000b\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007\t\u0007\u000b" +
-              "\u0007\f\u0007";
+              "\u0000\f\u0000\u0000\u0001\f\f\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007\t\u0007\n\u0007\u000b\u0007" +
+              "\f\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -27,6 +27,7 @@ type outbox struct {
 	queued int // bytes in input
 	size   *[4]uint16
 	colors *protocol.TerminalColors
+	paused *bool // whether the output is to wait
 	// given counts what was handed in, done what of it went or was
 	// superseded, for flush.
 	given, done uint64
@@ -98,6 +99,18 @@ func (o *outbox) sendColors(c *protocol.TerminalColors) {
 	o.givenLocked()
 }
 
+// sendPaused queues whether the session's output is to wait, in place of
+// what was not yet sent.
+func (o *outbox) sendPaused(paused bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err != nil {
+		return
+	}
+	o.paused = &paused
+	o.givenLocked()
+}
+
 func (o *outbox) givenLocked() {
 	o.given++
 	o.wake.Broadcast()
@@ -126,7 +139,7 @@ func (o *outbox) stopLocked(err error) {
 		return
 	}
 	o.err = err
-	o.input, o.queued, o.size, o.colors = nil, 0, nil, nil
+	o.input, o.queued, o.size, o.colors, o.paused = nil, 0, nil, nil, nil
 	o.wake.Broadcast()
 }
 
@@ -143,10 +156,10 @@ func (o *outbox) run() {
 		if o.err != nil {
 			return
 		}
-		colors, size, input, upto := o.colors, o.size, o.input, o.given
-		o.colors, o.size, o.input, o.queued = nil, nil, nil, 0
+		colors, size, paused, input, upto := o.colors, o.size, o.paused, o.input, o.given
+		o.colors, o.size, o.paused, o.input, o.queued = nil, nil, nil, nil, 0
 		o.mu.Unlock()
-		err := o.send(colors, size, input)
+		err := o.send(colors, size, paused, input)
 		o.mu.Lock()
 		o.done = upto
 		if err != nil && o.err == nil {
@@ -159,7 +172,7 @@ func (o *outbox) run() {
 	}
 }
 
-func (o *outbox) send(colors *protocol.TerminalColors, size *[4]uint16, input [][]byte) error {
+func (o *outbox) send(colors *protocol.TerminalColors, size *[4]uint16, paused *bool, input [][]byte) error {
 	if colors != nil {
 		// Colours the session's terminal cannot take are not the stream's
 		// fault: it answers with the ones it had.
@@ -167,6 +180,9 @@ func (o *outbox) send(colors *protocol.TerminalColors, size *[4]uint16, input []
 	}
 	if size != nil {
 		_ = o.link.Resize(size[0], size[1], size[2], size[3])
+	}
+	if paused != nil {
+		_ = o.link.PauseOutput(*paused)
 	}
 	for _, p := range input {
 		if err := o.link.Input(p); err != nil {

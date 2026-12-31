@@ -57,6 +57,9 @@ type SubscribeSession struct {
 	// state for front-ends of its own (AHP) follows so while none of them
 	// is on the session (revision 76).
 	Observer bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
+	// pack_stream asks for the stream's frames packed as one zstd stream, as
+	// Attach's does: its live events tell all that has streamed so far.
+	PackStream bool `protobuf:"varint,10,opt,name=pack_stream,json=packStream,proto3" json:"pack_stream,omitempty"`
 	// glance says the front-end would show the last of the conversation
 	// before the rest is here: a state with a long one comes twice, first of
 	// seq 0 with a partial chat, then whole.
@@ -157,6 +160,13 @@ func (x *SubscribeSession) GetSecrets() bool {
 func (x *SubscribeSession) GetObserver() bool {
 	if x != nil {
 		return x.Observer
+	}
+	return false
+}
+
+func (x *SubscribeSession) GetPackStream() bool {
+	if x != nil {
+		return x.PackStream
 	}
 	return false
 }
@@ -1496,7 +1506,7 @@ var File_mako_v2_host_proto protoreflect.FileDescriptor
 
 const file_mako_v2_host_proto_rawDesc = "" +
 	"\n" +
-	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\xcd\x02\n" +
+	"\x12mako/v2/host.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x12mako/v2/chat.proto\x1a\x15mako/v2/session.proto\"\xee\x02\n" +
 	"\x10SubscribeSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1508,7 +1518,10 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"\tapprovals\x18\x06 \x01(\bR\tapprovals\x12\x1a\n" +
 	"\bexternal\x18\a \x01(\bR\bexternal\x12\x18\n" +
 	"\asecrets\x18\b \x01(\bR\asecrets\x12\x1a\n" +
-	"\bobserver\x18\t \x01(\bR\bobserver\x12\x16\n" +
+	"\bobserver\x18\t \x01(\bR\bobserver\x12\x1f\n" +
+	"\vpack_stream\x18\n" +
+	" \x01(\bR\n" +
+	"packStream\x12\x16\n" +
 	"\x06glance\x18\v \x01(\bR\x06glance\x12\x17\n" +
 	"\ano_chat\x18\f \x01(\bR\x06noChat\"|\n" +
 	"\x0eHostSubscribed\x12(\n" +

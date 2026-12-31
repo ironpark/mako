@@ -687,7 +687,7 @@ func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
 	peerBCanceled := make(chan struct{})
 
 	var s stateSenders
-	s.sendFn = func(ctx context.Context, p p2p.Peer, data []byte) {
+	s.sendFn = func(ctx context.Context, p p2p.Peer, data *meshstate.State) {
 		cur := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for {
@@ -697,7 +697,7 @@ func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
 			}
 		}
 		if p.ID == pidA {
-			val := string(data)
+			val := string(data.Data())
 			mu.Lock()
 			gotA = append(gotA, val)
 			isFirst := len(gotA) == 1
@@ -720,11 +720,11 @@ func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
 	defer cancel()
 
 	// 1. Coalescing & ordered delivery: v1 runs, v2/v3 are overwritten by v4.
-	s.enqueue(ctx, pA, []byte("v1"), nil)
+	s.enqueue(ctx, pA, meshstate.New([]byte("v1")), nil)
 	<-firstStarted
-	s.enqueue(ctx, pA, []byte("v2"), nil)
-	s.enqueue(ctx, pA, []byte("v3"), nil)
-	s.enqueue(ctx, pA, []byte("v4"), nil)
+	s.enqueue(ctx, pA, meshstate.New([]byte("v2")), nil)
+	s.enqueue(ctx, pA, meshstate.New([]byte("v3")), nil)
+	s.enqueue(ctx, pA, meshstate.New([]byte("v4")), nil)
 	close(releaseFirst)
 
 	waitForWithin(t, 2*time.Second, "coalesced v4 not delivered", func() bool {
@@ -742,7 +742,7 @@ func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
 	}
 
 	// 2. Peer drop cancels stalled in-flight send immediately.
-	s.enqueue(ctx, pB, []byte("b1"), nil)
+	s.enqueue(ctx, pB, meshstate.New([]byte("b1")), nil)
 	time.Sleep(30 * time.Millisecond)
 	s.drop(pidB.String())
 	select {
@@ -753,7 +753,7 @@ func TestStateSendersCoalesceDropAndShutdown(t *testing.T) {
 
 	// 3. closeAndWait drains all workers cleanly and makes subsequent enqueues no-ops.
 	s.closeAndWait()
-	s.enqueue(ctx, pA, []byte("after-close"), nil)
+	s.enqueue(ctx, pA, meshstate.New([]byte("after-close")), nil)
 	mu.Lock()
 	if len(gotA) != 2 {
 		t.Fatalf("enqueue after closeAndWait delivered %v", gotA)
@@ -1026,7 +1026,7 @@ func TestEvictedPeerCleansStateWorkerAndMeshRecord(t *testing.T) {
 	pid := p2p.PeerID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.b32.i2p")
 	workerStarted := make(chan struct{})
 	workerCanceled := make(chan struct{})
-	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ []byte) {
+	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ *meshstate.State) {
 		close(workerStarted)
 		<-sctx.Done()
 		close(workerCanceled)
@@ -1060,8 +1060,8 @@ func TestEvictedPeerCleansStateWorkerAndMeshRecord(t *testing.T) {
 
 	// Defense-in-depth: stateSenders.prune removes workers absent from active set.
 	otherPID := p2p.PeerID("cccccccccccccccccccccccccccccccccccccccccccccccccccc.b32.i2p")
-	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ []byte) { <-sctx.Done() }
-	d.stateSenders.enqueue(ctx, p2p.Peer{ID: otherPID, Trusts: true}, []byte("x"), nil)
+	d.stateSenders.sendFn = func(sctx context.Context, _ p2p.Peer, _ *meshstate.State) { <-sctx.Done() }
+	d.stateSenders.enqueue(ctx, p2p.Peer{ID: otherPID, Trusts: true}, meshstate.New([]byte("x")), nil)
 	d.stateSenders.prune(map[string]bool{})
 	d.stateSenders.mu.Lock()
 	remaining := len(d.stateSenders.workers)
@@ -1093,17 +1093,17 @@ func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
 		nextPayloads := make(chan []byte, 4)
 		var calls atomic.Int32
 
-		d.stateSenders.sendFn = func(sctx context.Context, p p2p.Peer, data []byte) {
+		d.stateSenders.sendFn = func(sctx context.Context, p p2p.Peer, data *meshstate.State) {
 			if calls.Add(1) == 1 {
 				close(firstStarted)
 				<-sctx.Done()
 				close(firstCanceled)
 				return
 			}
-			nextPayloads <- slices.Clone(data)
+			nextPayloads <- slices.Clone(data.Data())
 		}
 
-		d.stateSenders.enqueue(ctx, trustedPeer, []byte("private-payload"), nil)
+		d.stateSenders.enqueue(ctx, trustedPeer, meshstate.New([]byte("private-payload")), nil)
 		<-firstStarted
 
 		// Revoking Trusts while TrustedBy stays true must cancel the in-flight
@@ -1122,12 +1122,8 @@ func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("expected downgraded public state payload after demotion")
 		}
-		raw, err := protocol.Decompress(got)
-		if err != nil {
-			t.Fatalf("decompress downgraded state: %v", err)
-		}
 		st := &protocol.NodeState{}
-		if err := proto.Unmarshal(raw, st); err != nil {
+		if err := proto.Unmarshal(got, st); err != nil {
 			t.Fatalf("unmarshal downgraded state: %v", err)
 		}
 		if len(st.GetSessions()) != 0 || st.GetWorkspace() != nil {

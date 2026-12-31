@@ -49,6 +49,9 @@ message SubscribeSession {
   // state for front-ends of its own (AHP) follows so while none of them
   // is on the session (revision 76).
   bool observer = 9;
+  // pack_stream asks for the stream's frames packed as one zstd stream, as
+  // Attach's does: its live events tell all that has streamed so far.
+  bool pack_stream = 10;
   // glance says the front-end would show the last of the conversation
   // before the rest is here: a state with a long one comes twice, first of
   // seq 0 with a partial chat, then whole.

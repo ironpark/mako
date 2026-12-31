@@ -38,12 +38,19 @@ func termStyleOf(p prefs, font *ggui.Font) termview.Style {
 	}
 }
 
-func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, tap *streamTap, wake func(), titleChanged func(), copied func(text string)) (*termConn, error) {
+// dialTerm attaches to a session. One of another node, remote, rests while
+// nothing shows it: every tab opened once stays attached, and each would
+// have its program's output sent over the network for no one to see.
+func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo, goos string, remote bool, tap *streamTap, wake func(), titleChanged func(), copied func(text string)) (*termConn, error) {
 	var tapIf termview.StreamTap
 	if tap != nil {
 		tapIf = tap
 	}
-	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged, copied)
+	conn, err := termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged, copied)
+	if err == nil && remote {
+		conn.RestUnshown()
+	}
+	return conn, err
 }
 
 // clipboardWriter puts text a session's program copies on the clipboard,

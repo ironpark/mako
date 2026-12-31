@@ -142,6 +142,17 @@ public interface SubscribeSessionOrBuilder extends
 
   /**
    * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: its live events tell all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 10 [json_name = "packStream"];</code>
+   * @return The packStream.
+   */
+  boolean getPackStream();
+
+  /**
+   * <pre>
    * glance says the front-end would show the last of the conversation
    * before the rest is here: a state with a long one comes twice, first of
    * seq 0 with a partial chat, then whole.

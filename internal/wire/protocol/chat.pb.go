@@ -322,10 +322,13 @@ func (x *ChatMessage) GetTook() int64 {
 // An Error ends it as the session closes, sleeps or changes its agent; a
 // reader still there asks again.
 type WatchChat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Agent         string                 `protobuf:"bytes,3,opt,name=agent,proto3" json:"agent,omitempty"` // a subagent of the session's, "" for its own
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Agent     string                 `protobuf:"bytes,3,opt,name=agent,proto3" json:"agent,omitempty"` // a subagent of the session's, "" for its own
+	// pack_stream asks for the stream's frames packed as one zstd stream, as
+	// Attach's does: each tells all that has streamed so far.
+	PackStream    bool `protobuf:"varint,4,opt,name=pack_stream,json=packStream,proto3" json:"pack_stream,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -379,6 +382,13 @@ func (x *WatchChat) GetAgent() string {
 		return x.Agent
 	}
 	return ""
+}
+
+func (x *WatchChat) GetPackStream() bool {
+	if x != nil {
+		return x.PackStream
+	}
+	return false
 }
 
 // ChatLive answers WatchChat, as often as the conversation moves.
@@ -2037,12 +2047,14 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x02at\x18\x0e \x01(\x03R\x02at\x12\x12\n" +
 	"\x04took\x18\x0f \x01(\x03R\x04tookB\f\n" +
 	"\n" +
-	"_exit_code\"Y\n" +
+	"_exit_code\"z\n" +
 	"\tWatchChat\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x14\n" +
-	"\x05agent\x18\x03 \x01(\tR\x05agent\"N\n" +
+	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x1f\n" +
+	"\vpack_stream\x18\x04 \x01(\bR\n" +
+	"packStream\"N\n" +
 	"\bChatLive\x12\x16\n" +
 	"\x06logged\x18\x01 \x01(\bR\x06logged\x12*\n" +
 	"\x06blocks\x18\x02 \x03(\v2\x12.mako.v2.LiveBlockR\x06blocks\"]\n" +

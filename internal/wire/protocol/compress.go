@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
+	"google.golang.org/protobuf/proto"
 )
 
 // A frame between daemons is compressed with zstd when that makes it
@@ -27,6 +28,9 @@ const (
 	// read some conversations, and at 1 MiB still 5 MB. A conversation's
 	// or a file's repeats lie close together: 256 KiB finds most of them.
 	packWindow = 256 << 10
+	// baseID is the ID zstd has a frame name its dictionary by. A base is
+	// told apart by those who agree on it, so all have one.
+	baseID = 1
 	// packers is how many frames are packed at once; more wait.
 	packers = 4
 )
@@ -53,8 +57,53 @@ func Decompress(b []byte) ([]byte, error) {
 	return decoder().DecodeAll(b, nil)
 }
 
+// CompressFrom is b compressed as what it adds to base, which its reader has
+// too: a state sent again with little of it changed costs that little. It is
+// checked as it is read, so one read from another base is refused.
+func CompressFrom(base, b []byte) ([]byte, error) {
+	// The window takes in all of base wherever in b it is referred to from.
+	window := zstd.MinWindowSize
+	for window < len(base)+len(b) && window < MaxFrameSize {
+		window <<= 1
+	}
+	e, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderCRC(true), zstd.WithLowerEncoderMem(true),
+		zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(window), zstd.WithEncoderDictRaw(baseID, base))
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	return e.EncodeAll(b, nil), nil
+}
+
+// DecompressFrom is what CompressFrom compressed from the same base, refused
+// past MaxFrameSize.
+func DecompressFrom(base, b []byte) ([]byte, error) {
+	d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(MaxFrameSize),
+		zstd.WithDecoderDictRaw(baseID, base))
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return d.DecodeAll(b, nil)
+}
+
 func decompressTo(dst, b []byte) ([]byte, error) {
 	return decoder().DecodeAll(b, dst)
+}
+
+// AskPackedStream has req ask for its stream's frames packed as one, when
+// it is of a stream whose frames repeat what came before. Only a relay that
+// unpacks them for its front-end asks. A daemon that does not know a
+// request's pack_stream sends its frames as before.
+func AskPackedStream(req proto.Message) {
+	switch r := req.(type) {
+	case *Attach:
+		r.PackStream = true
+	case *WatchChat:
+		r.PackStream = true
+	case *SubscribeSession:
+		r.PackStream = true
+	}
 }
 
 // packed is b compressed, or false when that does not save an eighth of it.
@@ -70,13 +119,15 @@ func packed(b []byte) ([]byte, bool) {
 }
 
 // An attached session's output repeats itself: a spinner redrawn, a status
-// line, the same colours and cursor moves. Each of those frames is too
-// small to pack alone, but packed as pieces of one zstd stream, each
-// costs only what is new since the frames before it. A frame so packed
+// line, the same colours and cursor moves. So does a conversation followed:
+// a reply being written is told whole, ten times a second. Each of those
+// frames is too small to pack alone, or tells again what the last did, but
+// packed as pieces of one zstd stream, each costs only what is new since
+// the frames before it. A frame so packed
 // has streamedBit set in its length, and starts with its envelope's size
 // as a uvarint; the rest is the stream's next piece, flushed so it can be
 // read as it comes. Only a reader that asked for it gets one: see
-// Attach.pack_stream.
+// AskPackedStream.
 const (
 	streamedBit = 1 << 30
 	// streamWindow is how far back a streamed frame may refer: a few

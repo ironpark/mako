@@ -265,26 +265,37 @@ func (h *Host) acceptStateLoop() {
 }
 
 func (h *Host) handleStateConn(conn net.Conn) {
+	defer conn.Close()
+	// The answer is written with the bounds on states let go, so that a peer
+	// slow to take it holds up no state.
+	if answer, ok := h.takeStateConn(conn); ok {
+		answerState(conn, answer)
+	}
+}
+
+// takeStateConn takes in the state conn carries, and returns the answer to
+// it, false when there is none.
+func (h *Host) takeStateConn(conn net.Conn) (answer uint64, taken bool) {
 	resetAndClose := func() { resetConn(conn) }
 	info, ok := ivnp.ConnInfo(conn)
 	if !ok {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
 	if err != nil {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	remote, err := ParsePeerID(host)
 	if err != nil {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	sess := h.getControl(remote)
 	if sess == nil || sess.isClosed() {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	// Bound concurrent inbound state streams per peer session separately from
 	// handlerSem so portState traffic cannot starve frameAccessReq.
@@ -293,19 +304,16 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		defer func() { <-sess.stateSem }()
 	default:
 		resetAndClose()
-		return
+		return 0, false
 	}
 	if !h.registerStateConn(remote, sess, false, conn) {
 		resetAndClose()
-		return
+		return 0, false
 	}
-	defer func() {
-		h.unregisterStateConn(remote, conn)
-		_ = conn.Close()
-	}()
+	defer h.unregisterStateConn(remote, conn)
 	if h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	p, ok := h.trust.getForSession(remote, sess)
 	if !ok {
@@ -342,16 +350,16 @@ func (h *Host) handleStateConn(conn net.Conn) {
 	}
 	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	if p.Trusts {
 		if !h.markStateConnTrusted(remote, sess, conn) {
 			resetAndClose()
-			return
+			return 0, false
 		}
 		if cur, ok := h.trust.getForSession(remote, sess); !ok || !cur.Trusts || h.getControl(remote) != sess || sess.isClosed() {
 			resetAndClose()
-			return
+			return 0, false
 		}
 	}
 	// Acquire the global state stream semaphore AFTER trust settles, isolating
@@ -367,7 +375,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 			defer func() { <-globalSem }()
 		default:
 			resetAndClose()
-			return
+			return 0, false
 		}
 	}
 	limit := uint32(maxStateBytes)
@@ -377,15 +385,22 @@ func (h *Host) handleStateConn(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(trustTimeout))
 	var hdr [12]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
-		return
+		return 0, false
 	}
-	seq := binary.BigEndian.Uint64(hdr[0:8])
 	size := binary.BigEndian.Uint32(hdr[8:12])
+	in := packedState{seq: binary.BigEndian.Uint64(hdr[0:8]), patch: size&statePatch != 0}
+	size &^= statePatch
 	if size > limit {
 		resetAndClose()
-		return
+		return 0, false
 	}
-	var payload []byte
+	if in.patch {
+		var base [8]byte
+		if _, err := io.ReadFull(conn, base[:]); err != nil {
+			return 0, false
+		}
+		in.base = binary.BigEndian.Uint64(base[:])
+	}
 	if size > 0 {
 		if p.Trusts {
 			_ = conn.SetReadDeadline(time.Now().Add(trustedStateReadTimeout))
@@ -394,27 +409,27 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		// header cannot trigger an 8 MiB pre-allocation DoS.
 		var buf bytes.Buffer
 		if _, err := io.Copy(&buf, io.LimitReader(conn, int64(size))); err != nil {
-			return
+			return 0, false
 		}
 		if uint64(buf.Len()) != uint64(size) {
-			return
+			return 0, false
 		}
-		payload = buf.Bytes()
+		in.packed = buf.Bytes()
 	}
 	if h.getControl(remote) != sess || sess.isClosed() {
 		resetAndClose()
-		return
+		return 0, false
 	}
 	p, ok = h.trust.getForSession(remote, sess)
 	if !ok || !(p.Trusts || p.TrustedBy) {
 		resetAndClose()
-		return
+		return 0, false
 	}
-	if !p.Trusts && uint64(len(payload)) > maxUntrustedStateBytes {
+	if !p.Trusts && uint64(len(in.packed)) > maxUntrustedStateBytes {
 		resetAndClose()
-		return
+		return 0, false
 	}
-	sess.enqueueState(stateEnvelope{seq: seq, data: payload})
+	return sess.takeState(in), true
 }
 
 func (h *Host) acceptMakoLoop() {

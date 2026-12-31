@@ -20,7 +20,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 	types := []Type{
 		TypeHello, TypeWelcome, TypeError, TypeListNodes, TypeNodes, TypeWatch, TypeChanged, TypeAccess, TypeAccessInfo, TypeGetWorkspace, TypeWorkspace, TypeLayoutDecision,
 		TypeListSess, TypeSessions, TypeOpenSession, TypeSessionInfo, TypeCloseSess, TypeRenameSess, TypeAnswerApproval, TypeSend, TypeAnswerQuestion, TypeAnswerDialog, TypeConfigureAgent, TypeSleepSession, TypeResumeSession, TypeSeeSession, TypeListCommands, TypeCommands,
-		TypeAttach, TypeInput, TypeOutput, TypeResize, TypeSnapshot, TypeExited,
+		TypeAttach, TypeInput, TypeOutput, TypeResize, TypePauseOutput, TypeSnapshot, TypeExited,
 		TypeListDir, TypeDir, TypeWatchFiles, TypeFilesChanged, TypeReadFile, TypeFile, TypeWriteFile, TypeFileOp, TypeSearch, TypeSearchResult, TypeStageFile, TypeStaged, TypeTunnel, TypeTunneled,
 		TypeGitStatus, TypeGitChanges, TypeGitDiff, TypeDiff, TypeGitLog, TypeGitHistory, TypeGitShow,
 		TypeGitCommitInfo, TypeGitRun, TypeGitResult, TypeReadChat, TypeChat,

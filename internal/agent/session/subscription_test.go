@@ -153,3 +153,65 @@ func TestSubscribeSnapshotSplitsTheOutputOnce(t *testing.T) {
 		}
 	}
 }
+
+// A front-end that rests is kept what it can go on from, and past that is
+// told to start over; its session is watched all the while, and its exit
+// ends the rest.
+func TestSubscriptionRests(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		chunks int // of a quarter of what is kept
+		exits  bool
+		behind bool
+		next   int // bytes Next then has
+	}{
+		{name: "a little", chunks: 4, next: restPending},
+		{name: "too much", chunks: 9, behind: true},
+		{name: "a little, then the exit", chunks: 1, exits: true, next: restPending / 4},
+		{name: "too much, then the exit", chunks: 9, exits: true, behind: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, sub := newTestSubscription()
+			paused, rested := make(chan bool, 1), make(chan bool, 1)
+			paused <- true // said again, it goes on resting
+			sub.mu.Lock()
+			sub.resting = true // as Rest sets first, before any output here
+			sub.mu.Unlock()
+			go func() { rested <- sub.Rest(t.Context(), paused) }()
+			for range c.chunks {
+				if !sub.push(make([]byte, restPending/4)) {
+					t.Fatal("a front-end at rest was dropped")
+				}
+			}
+			if !s.Watched() {
+				t.Fatal("a session with a front-end at rest is not watched")
+			}
+			select {
+			case <-rested:
+				t.Fatal("output ended the rest")
+			case <-time.After(20 * time.Millisecond):
+			}
+			if c.exits {
+				sub.closeLocked()
+			} else {
+				paused <- false
+			}
+			select {
+			case behind := <-rested:
+				if behind != c.behind {
+					t.Fatalf("behind %v, want %v", behind, c.behind)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the rest did not end")
+			}
+			if c.behind {
+				return
+			}
+			if got, ok := sub.Next(t.Context()); !ok || len(got) != c.next {
+				t.Fatalf("Next has %d bytes, %v; want %d", len(got), ok, c.next)
+			}
+		})
+	}
+}

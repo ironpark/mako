@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -66,7 +67,7 @@ func mutePeer(ctx context.Context, t *testing.T, a *Daemon, name string, answer 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := host.SendState(ctx, a.p2p.ID(), protocol.Compress(state)); err != nil {
+	if err := host.SendState(ctx, a.p2p.ID(), meshstate.New(state)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "a's record of "+name, func() bool {

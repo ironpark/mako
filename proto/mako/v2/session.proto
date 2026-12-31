@@ -743,6 +743,15 @@ message Resize {
   TerminalColors colors = 6;
 }
 
+// PauseOutput, on an attach's stream, holds the session's output back
+// while the front-end shows none of it, and with paused false sends it on:
+// what came meanwhile, or the screen as it is now in a new Snapshot when
+// that is more than is kept. Input is taken all the while.
+message PauseOutput {
+  string session_id = 1;
+  bool paused = 2;
+}
+
 // TerminalColors are a front-end's terminal colours, each 0xRRGGBB.
 message TerminalColors {
   uint32 foreground = 1;
