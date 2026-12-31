@@ -281,6 +281,13 @@ func (w *workspaces) noteReopened(id string) {
 	delete(w.deleted, id)
 }
 
+// now is a stamp of this node's later than any the state holds.
+func (w *workspaces) now() crdt.HLC {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.clock.Now(physNow())
+}
+
 // unarchiveDeleted takes the sessions deleted here out of st's archive, and
 // reports whether there were any.
 func (w *workspaces) unarchiveDeleted(st *protocol.WorkspaceState, now int64) (changed bool) {
@@ -372,6 +379,7 @@ func (d *Daemon) syncsWorkspace() bool {
 func (d *Daemon) workspaceChanged() {
 	d.changes.fireWorkspace()
 	d.syncWorkspaceProjects()
+	d.settleLinks()
 }
 
 // syncWorkspaceProjects keeps as this node's projects those the workspace
@@ -494,6 +502,7 @@ func (d *Daemon) handleWorkspace(ctx context.Context, stream *transport.Stream, 
 	changed := false
 	switch {
 	case ws.GetState() != nil:
+		onlyUnlinks(ws.GetState())
 		changed, err = d.editWorkspace(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()), true)
 	case len(ws.GetDoc()) > 0:
 		changed, err = d.workspace.takeLegacy(ws.GetDoc())

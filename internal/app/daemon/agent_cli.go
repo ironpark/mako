@@ -185,6 +185,9 @@ type agentCLIRequest struct {
 	State          string   `json:"state,omitempty"`
 	IncludeSent    bool     `json:"include_sent,omitempty"`
 
+	// list options:
+	OtherProjects bool `json:"other_projects,omitempty"`
+
 	// send options:
 	To   string `json:"to,omitempty"`
 	Text string `json:"text,omitempty"`
@@ -351,7 +354,7 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 		writeResp(agentCLIResponse{OK: true, Sent: &msg})
 
 	case "list":
-		out, err := d.listProjectAgents(peer)
+		out, err := d.listProjectAgents(peer, listAgentsArgs{OtherProjects: req.OtherProjects})
 		if err != nil {
 			writeResp(agentCLIResponse{Error: err.Error()})
 			return

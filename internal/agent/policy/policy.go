@@ -490,7 +490,7 @@ func EvaluateRules(rules []Rule, call Call) Decision {
 // answers for them.
 func interactive(kind string) bool {
 	switch kind {
-	case protocol.ToolQuestion, protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt:
+	case protocol.ToolQuestion, protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage:
 		return true
 	}
 	return false

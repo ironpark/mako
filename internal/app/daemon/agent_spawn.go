@@ -339,7 +339,7 @@ func (d *Daemon) listAgentProfiles(peer *agentPeer, in listAgentProfilesArgs) (l
 	}, nil
 }
 
-func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
+func (d *Daemon) listProjectAgents(peer *agentPeer, in listAgentsArgs) (listAgentsResult, error) {
 	s, err := d.projectCaller(peer)
 	if err != nil {
 		return listAgentsResult{}, err
@@ -372,6 +372,9 @@ func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
 		out.Agents = append(out.Agents, d.remoteSummary(other))
 	}
 	out.Available = append(out.Available, d.availableAgents()...)
+	if in.OtherProjects {
+		out.Others = d.otherProjects(peer, self)
+	}
 	return out, nil
 }
 

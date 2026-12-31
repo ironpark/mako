@@ -220,7 +220,7 @@ func TestEndpointACPAgentIsSpawnable(t *testing.T) {
 				t.Fatal(err)
 			}
 			peer := d.projectAgents.peer(parent.ID())
-			listed, err := d.listProjectAgents(peer)
+			listed, err := d.listProjectAgents(peer, listAgentsArgs{})
 			if err != nil {
 				t.Fatal(err)
 			}

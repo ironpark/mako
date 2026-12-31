@@ -740,7 +740,7 @@ type WorkspaceState struct {
 	ArchivedSessions map[string]*ElementMeta  `protobuf:"bytes,13,rep,name=archived_sessions,json=archivedSessions,proto3" json:"archived_sessions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // sessionID -> set
 	// The pairs of projects whose agents the user lets message each other for
 	// good, "message\x00a\x00b" -> set. Written by a daemon as the user answers
-	// it, or takes the pair back; an edit of the workspace leaves it alone.
+	// it. A front-end's edit takes a pair back, by its removed_at, and adds none.
 	AgentLinks    map[string]*ElementMeta `protobuf:"bytes,14,rep,name=agent_links,json=agentLinks,proto3" json:"agent_links,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

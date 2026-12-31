@@ -369,8 +369,8 @@ func atWork(info *protocol.SessionInfo) bool {
 
 // mirrorableApproval reports whether a can be answered with AHP's binary
 // tool-call confirmation (allow/deny). Layout changes are local-window-only,
-// meta prompt saves require Mako's dedicated approval flow, questions need
-// structured answers, and a secret is sealed in a Mako window to the
+// meta prompt saves and messages to another project require Mako's dedicated
+// approval flow, questions need structured answers, and a secret is sealed in a Mako window to the
 // request's key.
 func mirrorableApproval(a *protocol.Approval) bool {
 	if a == nil || a.GetId() == "" {
@@ -380,7 +380,7 @@ func mirrorableApproval(a *protocol.Approval) bool {
 		return false
 	}
 	switch a.GetKind() {
-	case protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolQuestion:
+	case protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolProjectMessage, protocol.ToolQuestion:
 		return false
 	}
 	return true

@@ -138,6 +138,9 @@ type Request struct {
 	State          string   `json:"state,omitempty"`
 	IncludeSent    bool     `json:"include_sent,omitempty"`
 
+	// list options:
+	OtherProjects bool `json:"other_projects,omitempty"`
+
 	// send options:
 	To   string `json:"to,omitempty"`
 	Text string `json:"text,omitempty"`
@@ -204,6 +207,11 @@ type Message struct {
 	Note    bool      `json:"note,omitempty"`
 	Event   bool      `json:"event,omitempty"`
 	State   string    `json:"state,omitempty"`
+	// FromProject names the sender's project when it is not the recipient's.
+	FromProject string `json:"from_project,omitempty"`
+	// ApprovalID is the card a message to another project waits on, held in
+	// State "pending_approval".
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // AgentSummary summarizes a session in ListAgentsResult.
@@ -294,6 +302,23 @@ type ListAgentsResult struct {
 	Agents      []AgentSummary   `json:"agents"`
 	Nodes       []ProjectNode    `json:"nodes,omitempty"`
 	Available   []AvailableAgent `json:"available"`
+	Others      []OtherProject   `json:"other_projects,omitempty"`
+}
+
+// OtherProject is a project other than the caller's, in ListAgentsResult when
+// asked for.
+type OtherProject struct {
+	Name    string       `json:"name"`
+	Allowed bool         `json:"allowed"`
+	Agents  []OtherAgent `json:"agents"`
+}
+
+// OtherAgent is what an agent is told of one in another project.
+type OtherAgent struct {
+	ID        string `json:"id"`
+	Agent     string `json:"agent"`
+	Name      string `json:"name,omitempty"`
+	Messaging bool   `json:"messaging"`
 }
 
 // AgentProjectSummary describes a workspace project returned by mako-project list.

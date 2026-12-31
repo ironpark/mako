@@ -111,6 +111,6 @@ message WorkspaceState {
   map<string, ElementMeta> archived_sessions = 13; // sessionID -> set
   // The pairs of projects whose agents the user lets message each other for
   // good, "message\x00a\x00b" -> set. Written by a daemon as the user answers
-  // it, or takes the pair back; an edit of the workspace leaves it alone.
+  // it. A front-end's edit takes a pair back, by its removed_at, and adds none.
   map<string, ElementMeta> agent_links = 14;
 }

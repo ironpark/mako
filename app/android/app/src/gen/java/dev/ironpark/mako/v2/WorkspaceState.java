@@ -1190,7 +1190,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
    * <pre>
    * The pairs of projects whose agents the user lets message each other for
    * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
    * </pre>
    *
    * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -1214,7 +1214,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
    * <pre>
    * The pairs of projects whose agents the user lets message each other for
    * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
    * </pre>
    *
    * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -1229,7 +1229,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
    * <pre>
    * The pairs of projects whose agents the user lets message each other for
    * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
    * </pre>
    *
    * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -1251,7 +1251,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
    * <pre>
    * The pairs of projects whose agents the user lets message each other for
    * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
    * </pre>
    *
    * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -1273,7 +1273,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
    * <pre>
    * The pairs of projects whose agents the user lets message each other for
    * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-   * it, or takes the pair back; an edit of the workspace leaves it alone.
+   * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
    * </pre>
    *
    * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2736,7 +2736,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2758,7 +2758,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2783,7 +2783,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2797,7 +2797,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2818,7 +2818,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2839,7 +2839,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>
@@ -2857,7 +2857,7 @@ dev.ironpark.mako.v2.ElementMeta defaultValue) {
      * <pre>
      * The pairs of projects whose agents the user lets message each other for
      * good, "message&#92;x00a&#92;x00b" -&gt; set. Written by a daemon as the user answers
-     * it, or takes the pair back; an edit of the workspace leaves it alone.
+     * it. A front-end's edit takes a pair back, by its removed_at, and adds none.
      * </pre>
      *
      * <code>map&lt;string, .mako.v2.ElementMeta&gt; agent_links = 14 [json_name = "agentLinks"];</code>

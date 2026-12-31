@@ -326,13 +326,16 @@ func TestGitRemoteSpoofingCannotJoinAnotherRepoScope(t *testing.T) {
 			}
 			for _, call := range []sdk.CallToolParams{
 				{Name: "read_agent", Arguments: readAgentArgs{SessionID: victim.ID()}},
-				{Name: "send_message", Arguments: sendMessageArgs{To: victim.ID(), Text: "spoofed"}},
 				{Name: "spawn_agent", Arguments: spawnAgentArgs{Folder: victimDir, Prompt: "escape"}},
 			} {
 				res, err := tc.cs.CallTool(t.Context(), &call)
 				if err == nil && !res.IsError {
 					t.Fatalf("spoofed session succeeded with %+v", call)
 				}
+			}
+			// To write there it needs the user, as from any other project.
+			if msg := callProjectTool[agentMessage](t, tc.cs, "send_message", sendMessageArgs{To: victim.ID(), Text: "spoofed"}); msg.State != messageHeld {
+				t.Fatalf("spoofed session wrote to the victim: %+v", msg)
 			}
 			// Spawning a child in its own folder inherits the pinned scope and still cannot read victim.
 			childSum := callProjectTool[agentSummary](t, tc.cs, "spawn_agent", spawnAgentArgs{Prompt: "try reading victim"})

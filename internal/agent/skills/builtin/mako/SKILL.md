@@ -37,7 +37,7 @@ mako-plugin help <plugin-id> [tool-id]
 mako-plugin call <plugin-id> <tool-id> [--param value | --json '<json>']
 
 # Inter-agent messaging and event-driven waiting
-mako-msg list
+mako-msg list [--other-projects]
 mako-msg profiles [--node <id>]
 mako-msg send <session-id> <message...>
 mako-msg wait [--all-children | --session <ids>] [--from <id>] [--timeout <sec>]

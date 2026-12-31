@@ -1390,6 +1390,7 @@ func (d *Daemon) closeSessionIf(id string, reopenable bool, allow func(sessionst
 	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)
 	d.forgetHost(id)
+	d.links.forget(id)
 	if err := d.projectAgents.messages.remove(id); err != nil {
 		d.log.Warn("agent inbox could not be removed", "session", id, "err", err)
 	}

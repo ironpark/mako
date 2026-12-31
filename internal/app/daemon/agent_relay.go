@@ -114,19 +114,23 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 			return agentMessage{}, errNotInProject
 		}
 		info := sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)
-		if !d.reachable(scope, from, info) || !d.canReceiveAgentMessage(info) {
+		if !d.mayMessage(scope, from, info) || !d.canReceiveAgentMessage(info) {
 			return agentMessage{}, errNotInProject
 		}
 		if _, err := d.resumeSessionWithLease(ctx, lease); err != nil {
 			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
 		}
 	}
+	// Until the message is in the inbox, no permission it goes by is taken back.
+	d.links.passing.RLock()
+	defer d.links.passing.RUnlock()
 	target, err := d.projectTarget(scope, from, to)
 	if err != nil {
 		return agentMessage{}, err
 	}
 	ends := messageEnds{from: scope, to: d.projectScope(target.Info())}
 	if ends.from != ends.to {
+		ends.linked = !d.reachable(scope, from, target.Info())
 		if sender, ok := d.storeSessions().Info(from, nil); ok {
 			ends.fromName = d.projectName(sender)
 		}
@@ -193,13 +197,18 @@ func (d *Daemon) remoteSummary(info *protocol.SessionInfo) agentSummary {
 
 // sendAgentMessage sends text from peer's agent to the agent of session
 // to: into its inbox when it is this daemon's, else to the daemon of the
-// node it is on, when it is in peer's project there.
+// node it is on, when it is in peer's project there. One for an agent of
+// another project is held until the user allows it, and then has the state
+// messageHeld and no ID.
 func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text string) (agentMessage, error) {
 	if err := d.sandboxReach(peer.id, to, true); err != nil {
 		return agentMessage{}, err
 	}
 	text = trimSenderOpener(text, d.sessionNames(peer))
 	scope := d.projectScope(peer.session.Info())
+	if info, ok := d.storeSessions().Info(to, nil); ok && !d.mayMessage(scope, peer.id, info) {
+		return d.askToMessage(peer, info, text)
+	}
 	if d.projectAgents.peer(to) != nil || d.storeSessions().HasRecord(to) {
 		return d.sendLocalAgentMessage(ctx, scope, peer.id, to, text)
 	}

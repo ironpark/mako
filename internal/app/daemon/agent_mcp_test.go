@@ -202,8 +202,9 @@ func TestProjectMCPScopeAndOwnership(t *testing.T) {
 		t.Fatal("another project's session was listed")
 	}
 	for _, req := range []sdk.CallToolParams{
-		{Name: "send_message", Arguments: sendMessageArgs{To: other.ID(), Text: "foreign"}},
 		{Name: "stop_agent", Arguments: stopAgentArgs{SessionID: sibling.ID()}},
+		{Name: "watch_agent", Arguments: watchAgentArgs{SessionID: other.ID()}},
+		{Name: "read_agent", Arguments: readAgentArgs{SessionID: other.ID()}},
 		{Name: "send_message", Arguments: map[string]any{"to": sibling.ID(), "text": "forged", "from": other.ID()}},
 		{Name: "spawn_agent", Arguments: map[string]any{"prompt": "escape", "project": other.Info().GetProject()}},
 	} {
@@ -211,6 +212,12 @@ func TestProjectMCPScopeAndOwnership(t *testing.T) {
 		if err == nil && !result.IsError {
 			t.Fatalf("accepted out-of-scope request: %+v", req)
 		}
+	}
+	if msg := callProjectTool[agentMessage](t, client, "send_message", sendMessageArgs{To: other.ID(), Text: "foreign"}); msg.State != messageHeld || msg.ApprovalID == "" {
+		t.Fatalf("a message to another project was not held for the user: %+v", msg)
+	}
+	if inbox, _ := d.projectAgents.messages.pending(other.ID()); len(inbox) != 0 {
+		t.Fatalf("another project's agent was given %+v", inbox)
 	}
 	callProjectTool[agentMessage](t, client, "send_message", sendMessageArgs{To: sibling.ID(), Text: "same project"})
 }

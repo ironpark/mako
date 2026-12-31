@@ -1483,6 +1483,22 @@ func (s *Session) HoldDetachedApproval(a *protocol.Approval) (DetachedApproval, 
 	return DetachedApproval{Shown: ask.shown, Done: ask.done}, nil
 }
 
+// ReplaceDetachedApproval has a stand in the place of the detached approval
+// called id, which says something else by now, and reports whether it did. An
+// answer to the one replaced finds none by its ID, so that the user never
+// answers what they did not see.
+func (s *Session) ReplaceDetachedApproval(id string, a *protocol.Approval) bool {
+	s.mu.Lock()
+	defer s.unlockLifecycle(nil)
+	i := slices.IndexFunc(s.detachedAsks, func(ask detachedAsk) bool { return ask.approval.GetId() == id })
+	if i < 0 || a == nil {
+		return false
+	}
+	s.detachedAsks[i].approval = a
+	s.recomputeLocked(time.Now())
+	return true
+}
+
 // ClearDetachedApproval withdraws the detached approval of the ID, shown or
 // waiting its turn, without altering the session's current agent status.
 func (s *Session) ClearDetachedApproval(id string) {

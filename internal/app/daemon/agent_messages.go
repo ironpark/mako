@@ -43,6 +43,9 @@ type agentMessageRecord struct {
 	// an agent's that the recipient had neither started nor written to, so
 	// that the user is not waiting on it through the recipient.
 	Unasked bool `json:"unasked,omitempty"`
+	// Linked says it went to another project by the user's permission
+	// (project_links.go), and is withdrawn with it.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // in reports whether either end of the message is in project.
@@ -62,6 +65,7 @@ func (r agentMessageRecord) projectOf(id string) string {
 type messageEnds struct {
 	from, to string
 	fromName string // the sender's as the user knows it
+	linked   bool   // only the user's permission lets it through
 }
 
 type agentMessage struct {
@@ -81,6 +85,8 @@ type agentMessage struct {
 	// State is the delivery state ("pending", "delivered", "uncertain",
 	// "acknowledged", "relayed", "removed") populated on history queries.
 	State string `json:"state,omitempty"`
+	// ApprovalID is the card a message held for the user's answer waits on.
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // windowSender is who an event on an agent's block is from.
@@ -792,6 +798,7 @@ func (m *agentMessages) addLocked(msg agentMessage, ends messageEnds) (agentMess
 			State:     "pending",
 			LocalOnly: localOnly,
 			Stamped:   true,
+			Linked:    ends.linked,
 			Unasked:   unasked && !slices.Contains(next.Contacts[to], msg.From),
 		}
 		if ends.to != ends.from {
@@ -828,6 +835,31 @@ func (m *agentMessages) remove(id string) error {
 		next.History = trimAgentHistory(next.History)
 		return next, true, nil
 	})
+}
+
+// takeBack withdraws the messages no agent was given yet that gone names,
+// and reports how many there were. A message a hook replied with may be the
+// agent's already, and stays.
+func (m *agentMessages) takeBack(gone func(agentMessageRecord) bool) (n int, err error) {
+	err = m.mutate(func() (messageFile, bool, error) {
+		n = 0
+		next := m.copyLocked()
+		for i, r := range next.History {
+			offer, offered := next.Offers[r.Message.To]
+			if r.State != "pending" || offered && r.Message.ID <= offer.Through || !gone(r) {
+				continue
+			}
+			to := r.Message.To
+			inbox := slices.DeleteFunc(slices.Clone(next.Inboxes[to]), func(msg agentMessage) bool { return msg.ID == r.Message.ID })
+			if next.Inboxes[to] = inbox; len(inbox) == 0 {
+				delete(next.Inboxes, to)
+			}
+			next.History[i].State = "withdrawn"
+			n++
+		}
+		return next, n > 0, nil
+	})
+	return n, err
 }
 
 func (m *agentMessages) ackMessages(id string, ack uint64) error {
@@ -920,6 +952,7 @@ var validMessageStates = map[string]bool{
 	"acknowledged": true,
 	"relayed":      true,
 	"removed":      true,
+	"withdrawn":    true,
 }
 
 // parseMessageStateFilter parses a comma-separated state filter for

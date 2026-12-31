@@ -75,13 +75,12 @@ func TestTheLeadWorksWithAnAgentTheUserPutInItsTeam(t *testing.T) {
 	callProjectTool[agentMessage](t, projectMCPClient(t, d, other), "send_message", sendMessageArgs{To: lead.ID(), Text: "hi"})
 
 	setParent(t, d, other.ID(), "")
-	for _, req := range []sdk.CallToolParams{
-		{Name: "send_message", Arguments: sendMessageArgs{To: other.ID(), Text: "still there?"}},
-		{Name: "stop_agent", Arguments: stopAgentArgs{SessionID: other.ID()}},
-	} {
-		if result, err := leads.CallTool(t.Context(), &req); err == nil && !result.IsError {
-			t.Fatalf("%s reached an agent taken out of the team", req.Name)
-		}
+	if msg := callProjectTool[agentMessage](t, leads, "send_message", sendMessageArgs{To: other.ID(), Text: "still there?"}); msg.State != messageHeld {
+		t.Fatalf("send_message reached an agent taken out of the team: %+v", msg)
+	}
+	stop := sdk.CallToolParams{Name: "stop_agent", Arguments: stopAgentArgs{SessionID: other.ID()}}
+	if result, err := leads.CallTool(t.Context(), &stop); err == nil && !result.IsError {
+		t.Fatal("stop_agent reached an agent taken out of the team")
 	}
 	setParent(t, d, other.ID(), lead.ID())
 	if got := callProjectTool[stopAgentResult](t, leads, "stop_agent", stopAgentArgs{SessionID: other.ID()}); !got.Stopped {
