@@ -121,10 +121,17 @@ func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, tex
 			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
 		}
 	}
-	if _, err := d.projectTarget(scope, from, to); err != nil {
+	target, err := d.projectTarget(scope, from, to)
+	if err != nil {
 		return agentMessage{}, err
 	}
-	return d.projectAgents.messages.send(from, to, text, scope)
+	ends := messageEnds{from: scope, to: d.projectScope(target.Info())}
+	if ends.from != ends.to {
+		if sender, ok := d.storeSessions().Info(from, nil); ok {
+			ends.fromName = d.projectName(sender)
+		}
+	}
+	return d.projectAgents.messages.sendBetween(from, to, text, ends)
 }
 
 // remoteAgents are the sessions on other nodes whose agents are in scope,

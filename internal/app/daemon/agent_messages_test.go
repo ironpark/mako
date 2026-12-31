@@ -590,7 +590,7 @@ func FuzzAgentMessagesCachedMarshal(f *testing.F) {
 		}
 		var store agentMessages
 		for i, op := range ops {
-			switch op % 6 {
+			switch op % 7 {
 			case 0:
 				_, err := store.send("s1", "s2", fmt.Sprintf("%d:%s", i, sampleText), "/proj")
 				if err != nil {
@@ -627,6 +627,10 @@ func FuzzAgentMessagesCachedMarshal(f *testing.F) {
 				}
 			case 5:
 				if err := store.settleOffer("s2", "delivered"); err != nil {
+					t.Fatal(err)
+				}
+			case 6:
+				if _, err := store.sendBetween("s1", "s2", sampleText, messageEnds{from: "/proj", to: "/other", fromName: sampleText}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -364,6 +364,64 @@ func TestHistoryHasTheMessagesOfALeadOfAnotherProject(t *testing.T) {
 	}
 }
 
+// A message between two projects is in the panel of both, and in the history
+// of each agent once it is in no team, as its own end is of its project. The
+// recipient is told whose project it comes from.
+func TestAMessageBetweenProjectsIsOfBoth(t *testing.T) {
+	d, lead := projectMCPDaemon(t)
+	folder := t.TempDir()
+	other := openClaude(t, d, folder)
+	setParent(t, d, other.ID(), lead.ID())
+	leads, joins := d.projectAgents.peer(lead.ID()), d.projectAgents.peer(other.ID())
+	if _, err := d.sendAgentMessage(t.Context(), joins, lead.ID(), "from the team"); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := d.sendAgentMessage(t.Context(), leads, other.ID(), "from the lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt := d.agentPrompt([]agentMessage{sent}); !strings.Contains(prompt, " of project "+d.projectName(lead.Info())+". ") {
+		t.Errorf("the recipient is not told of the sender's project: %s", prompt)
+	}
+	for _, path := range []string{lead.Info().GetProject(), folder} {
+		got, err := d.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var texts []string
+		for _, m := range got.GetMessages() {
+			if !m.GetNote() {
+				texts = append(texts, m.GetText())
+			}
+		}
+		if !slices.Equal(texts, []string{"from the team", "from the lead"}) {
+			t.Errorf("the panel of %s has %q", path, texts)
+		}
+	}
+	setParent(t, d, other.ID(), "")
+	for _, peer := range []*agentPeer{leads, joins} {
+		got, err := d.readAgentMessages(t.Context(), peer, readMessagesArgs{IncludeSent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range got.Messages {
+			if !m.Note {
+				n++
+			}
+		}
+		if n != 2 {
+			t.Errorf("%s finds %d of its 2 messages", peer.id, n)
+		}
+	}
+	// One within a project is headed as before.
+	near := openClaude(t, d, folder)
+	msg, err := d.sendAgentMessage(t.Context(), joins, near.ID(), "hello")
+	if err != nil || msg.FromProject != "" {
+		t.Errorf("a message within a project: %+v, %v", msg, err)
+	}
+}
+
 // The user put an agent in a sandbox in the team of one outside it: that lead
 // did not start it, so what the agent writes would have it act out there.
 func TestJoiningATeamReachesNoFurtherOutOfTheSandbox(t *testing.T) {
