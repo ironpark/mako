@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -421,6 +422,65 @@ func TestCodexAbortResumeFailureFallsBackCleanly(t *testing.T) {
 	}
 	if s.Info().GetState() != protocol.StateRunning || s.Info().GetStatus() != protocol.AgentIdle {
 		t.Fatalf("post-fallback state=%q status=%q", s.Info().GetState(), s.Info().GetStatus())
+	}
+}
+
+// slowEnd is a live reply stream slow to take the end of a turn, which comes
+// before the session shows it.
+type slowEnd struct{ bridgehost.LiveSink }
+
+func (slowEnd) TakeLive(p bridgehost.LivePost) bool {
+	if p.End {
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
+// However Codex says that a turn is over, a stop returns once the session
+// shows it, so that the session can be moved then.
+func TestAStopReturnsWithTheSessionAtRest(t *testing.T) {
+	for name, end := range map[string]appserver.Notification{
+		"idle":        {Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"th","status":{"type":"idle"}}`)},
+		"failed":      {Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"th","status":{"type":"systemError"}}`)},
+		"interrupted": {Method: "turn/completed", Params: json.RawMessage(`{"threadId":"th","turn":{"id":"turn","status":"interrupted"}}`)},
+		"completed":   {Method: "turn/completed", Params: json.RawMessage(`{"threadId":"th","turn":{"id":"turn","status":"completed"}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestManager()
+			m.hooks.Live = slowEnd{}
+			s, err := session.Start(session.Spec{
+				ID: "stop-" + name, NodeID: "test-node", Agent: "codex", Project: t.TempDir(),
+				Command: testSleepCommand(), Cols: 80, Rows: 24,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			b := NewBridge(t.Context(), s.ID(), nil, nil, nil, nil)
+			defer b.Close()
+			b.mu.Lock()
+			b.tid, b.bound, b.subscribed = "th", true, true
+			epoch := b.epoch
+			b.mu.Unlock()
+			m.HandleNotification(s, b, appserver.Notification{Method: "turn/started", Params: json.RawMessage(`{"threadId":"th","turn":{"id":"turn"}}`)}, epoch)
+			if s.Info().GetStatus() != protocol.AgentWorking {
+				t.Fatalf("on a turn the session is %q", s.Info().GetStatus())
+			}
+
+			stopped := make(chan AbortResult, 1)
+			go func() { stopped <- m.AbortTurn(t.Context(), s, b, AbortOptions{GracePeriod: 10 * time.Second}) }()
+			waitFor(t, "the stop under way", func() bool {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				return b.aborting != nil
+			})
+			go m.HandleNotification(s, b, end, epoch)
+			res := <-stopped
+			if status := s.Info().GetStatus(); !res.Aborted || res.ForcedRestart || protocol.AtWork(status) {
+				t.Fatalf("stopped (%+v), the session is %q", res, status)
+			}
+		})
 	}
 }
 

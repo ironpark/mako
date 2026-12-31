@@ -1236,6 +1236,10 @@ func (m *Manager) AbortTurn(ctx context.Context, s *session.Session, b *Bridge, 
 		b.mu.Unlock()
 		return AbortResult{HadActiveTurn: false}
 	}
+	if b.turnDone == nil {
+		b.turnDone = make(chan struct{})
+	}
+	turnDone := b.turnDone
 	inFlight := &inFlightAbort{done: make(chan struct{})}
 	b.aborting = inFlight
 	b.mu.Unlock()
@@ -1243,7 +1247,7 @@ func (m *Manager) AbortTurn(ctx context.Context, s *session.Session, b *Bridge, 
 	// Execute on a goroutine tied to b.ctx so an RPC caller cancelling mid-abort
 	// cannot leave a force-restart halfway completed.
 	go func() {
-		res := m.executeAbort(s, b, grace, forceRestart)
+		res := m.executeAbort(s, b, turnDone, grace, forceRestart)
 		b.mu.Lock()
 		inFlight.result = res
 		if b.aborting == inFlight {
@@ -1263,7 +1267,7 @@ func (m *Manager) AbortTurn(ctx context.Context, s *session.Session, b *Bridge, 
 	}
 }
 
-func (m *Manager) executeAbort(s *session.Session, b *Bridge, grace time.Duration, forceRestart bool) AbortResult {
+func (m *Manager) executeAbort(s *session.Session, b *Bridge, turnDone chan struct{}, grace time.Duration, forceRestart bool) AbortResult {
 	// Resolve any pending PermissionRequest approvals first so a blocked tool
 	// prompt does not wedge turn cancellation.
 	if s != nil {
@@ -1332,7 +1336,7 @@ func (m *Manager) executeAbort(s *session.Session, b *Bridge, grace time.Duratio
 		_, _ = s.Write([]byte("\x1b"))
 	}
 
-	if b.waitTurnSettled(s, grace) {
+	if b.waitTurnSettled(s, turnDone, grace) {
 		return AbortResult{HadActiveTurn: true, Aborted: true}
 	}
 	if !forceRestart {
@@ -1351,18 +1355,16 @@ func (m *Manager) executeAbort(s *session.Session, b *Bridge, grace time.Duratio
 	}
 }
 
-func (b *Bridge) waitTurnSettled(s *session.Session, timeout time.Duration) bool {
+// waitTurnSettled waits until the turn of done is over and s shows it, and
+// reports whether it is over within timeout.
+func (b *Bridge) waitTurnSettled(s *session.Session, done chan struct{}, timeout time.Duration) bool {
 	deadline := time.NewTimer(max(timeout, time.Millisecond))
 	defer deadline.Stop()
 	for {
 		b.mu.Lock()
-		active := b.turnActive
-		done := b.turnDone
-		noServerTurnID := b.activeTurnID == ""
+		on := b.turnDone == done
+		noServerTurnID := on && b.activeTurnID == ""
 		b.mu.Unlock()
-		if !active || done == nil {
-			return true
-		}
 		var sessChanged <-chan struct{}
 		if s != nil {
 			sessChanged = s.Changed()
@@ -1372,7 +1374,7 @@ func (b *Bridge) waitTurnSettled(s *session.Session, timeout time.Duration) bool
 			}
 			if noServerTurnID && (info.GetStatus() == protocol.AgentIdle || info.GetStatus() == protocol.AgentDone) {
 				b.mu.Lock()
-				if b.activeTurnID == "" {
+				if b.turnDone == done && b.activeTurnID == "" {
 					b.settleTurnLocked()
 				}
 				b.mu.Unlock()
@@ -1387,7 +1389,9 @@ func (b *Bridge) waitTurnSettled(s *session.Session, timeout time.Duration) bool
 		case <-b.ctx.Done():
 			return true
 		case <-deadline.C:
-			return false
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return b.turnDone != done
 		}
 	}
 }

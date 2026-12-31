@@ -275,13 +275,14 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			aborting := b.aborting != nil
 			wasActive := b.turnActive
 			step := cmp.Or(b.activeTurn, "turn")
+			told := func() {}
 			if b.epoch == epoch {
 				// Idle can release the abort waiter before turn/completed.
 				if aborting && wasActive {
 					b.interrupts++
 					b.holdQueueLocked()
 				}
-				b.settleTurnLocked()
+				told = b.endTurnLocked()
 			}
 			b.mu.Unlock()
 			if aborting && wasActive {
@@ -291,12 +292,14 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 				// Clear AgentWaiting once approval/input resolves without clobbering AgentDone.
 				s.ReportStatus(protocol.AgentIdle, seq)
 			}
+			told()
 		case "systemError":
 			b.mu.Lock()
 			wasActive := b.turnActive
 			step := cmp.Or(b.activeTurn, "turn")
+			told := func() {}
 			if b.epoch == epoch {
-				b.settleTurnLocked()
+				told = b.endTurnLocked()
 			}
 			b.mu.Unlock()
 			if wasActive {
@@ -305,6 +308,7 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			if s.Info().GetStatus() != protocol.AgentDone {
 				s.ReportStatus(protocol.AgentIdle, seq)
 			}
+			told()
 		}
 
 	case "turn/started":
@@ -780,7 +784,7 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 		b.interrupts++
 		b.holdQueueLocked()
 	}
-	b.settleTurnLocked()
+	defer b.endTurnLocked()()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()

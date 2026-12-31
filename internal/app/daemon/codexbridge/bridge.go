@@ -344,7 +344,7 @@ type Bridge struct {
 	interrupts                int    // how many turns were interrupted
 	begun                     map[string]*begunWait
 	turnActive                bool            // true while a turn is in flight
-	turnDone                  chan struct{}   // closed when active turn settles
+	turnDone                  chan struct{}   // closed once the active turn is over and its session shows it
 	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
 	aborting                  *inFlightAbort  // non-nil while an abort is in progress
 	itemIndices               map[string]int32
@@ -896,12 +896,20 @@ func (b *Bridge) noteTurnStartedLocked(turnID string) {
 // interrupted, or resumed without a turn on, starts a turn itself.
 func (b *Bridge) holdQueueLocked() { b.heldQueueThread = b.tid }
 
-func (b *Bridge) settleTurnLocked() {
-	b.turnActive = false
-	b.activeTurnID = ""
-	if b.turnDone != nil {
-		close(b.turnDone)
-		b.turnDone = nil
+// settleTurnLocked ends the turn b is on, if any, of which the session has
+// nothing to show.
+func (b *Bridge) settleTurnLocked() { b.endTurnLocked()() }
+
+// endTurnLocked ends the turn b is on, if any. told is to be called once the
+// session shows that: only then does a stop return that waits for it, or what
+// its caller does next, as moving the session, would find it at work still.
+func (b *Bridge) endTurnLocked() (told func()) {
+	done := b.turnDone
+	b.turnActive, b.activeTurnID, b.turnDone = false, "", nil
+	return func() {
+		if done != nil {
+			close(done)
+		}
 	}
 }
 
