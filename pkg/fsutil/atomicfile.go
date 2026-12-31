@@ -18,8 +18,10 @@ var syncOff atomic.Bool
 // whole machine tells the difference, and on macOS each takes milliseconds.
 func DisableSync() { syncOff.Store(true) }
 
-// Sync has what was written to f outlive a crash of the machine.
-func Sync(f *os.File) error {
+// Sync has what was written to f outlive a crash of the machine. f is an
+// *os.File, also of a package that keeps the real os where this one is given a
+// simulated disk (make test-homun-inject).
+func Sync(f interface{ Sync() error }) error {
 	if syncOff.Load() {
 		return nil
 	}
