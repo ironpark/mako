@@ -74,7 +74,7 @@ type ctrlSession struct {
 	probeStartedAt    time.Time
 	lastTrafficNano   atomic.Int64
 	handlerSem        chan struct{}
-	stateSem          chan struct{}
+	stateSlots        stateSlots
 
 	closed    chan struct{}
 	closeOnce sync.Once

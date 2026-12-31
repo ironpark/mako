@@ -484,7 +484,6 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		pongCh:        make(chan struct{}, 1),
 		stateNotify:   make(chan struct{}, 1),
 		handlerSem:    make(chan struct{}, maxControlHandlersPerSession),
-		stateSem:      make(chan struct{}, maxStateHandlersPerSession),
 		closed:        make(chan struct{}),
 	}
 	sess.lastTrafficNano.Store(created.UnixNano())

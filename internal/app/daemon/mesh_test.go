@@ -1074,6 +1074,45 @@ func TestEvictedPeerCleansStateWorkerAndMeshRecord(t *testing.T) {
 	}
 }
 
+// Hosts introduce themselves more than once as they link. Each time says how
+// the two stand, mostly as before, and what is on its way must go on: started
+// over, it leaves the peer waiting on the stream given up.
+func TestStandingSaidAgainKeepsStateOnItsWay(t *testing.T) {
+	cfg := config.Default()
+	cfg.NodeID, cfg.Name = "local-node", "local"
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = t.Context()
+	defer d.stateSenders.closeAndWait()
+
+	started, release := make(chan struct{}), make(chan struct{})
+	sent := make(chan error, 8)
+	first := true // sends to one peer go one at a time
+	d.stateSenders.sendFn = func(ctx context.Context, _ p2p.Peer, _ *meshstate.State) {
+		if first {
+			first = false
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		sent <- ctx.Err()
+	}
+
+	peer := p2p.Peer{ID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p", Node: "remote-node", Name: "remote", TrustedBy: true}
+	d.onPeer(peer)
+	<-started
+	d.onPeer(peer)
+	peer.Trusts = true // and one let in meanwhile is sent more after
+	d.onPeer(peer)
+	close(release)
+	for range 2 {
+		if err := <-sent; err != nil {
+			t.Fatalf("a state on its way was given up: %v", err)
+		}
+	}
+}
+
 func TestTrustDemotionCancelsAndBlocksStalePrivateState(t *testing.T) {
 	t.Run("onPeer cancels in-flight private worker on Trusts revocation", func(t *testing.T) {
 		cfg := config.Default()

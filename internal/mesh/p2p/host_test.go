@@ -1548,7 +1548,7 @@ func TestOutboundControlSurvivesPastTrustTimeoutAndUnsettledDrops(t *testing.T) 
 
 // P0-2: portState must cap untrusted (!Trusts && TrustedBy) payloads at
 // maxUntrustedStateBytes, avoid eager make([]byte, size) pre-allocation from a
-// 12-byte header, and isolate stateSem from handlerSem so stalled 4245 streams
+// 12-byte header, and isolate stateSlots from handlerSem so stalled 4245 streams
 // never starve frameAccessReq.
 func TestStateStreamDosBoundedAndDoesNotStarveAccess(t *testing.T) {
 	t.Run("untrusted_cap_and_no_eager_alloc", func(t *testing.T) {
@@ -1643,31 +1643,37 @@ func TestStateStreamDosBoundedAndDoesNotStarveAccess(t *testing.T) {
 				t.Fatalf("dial stalled portState %d: %v", i, err)
 			}
 			stalled = append(stalled, c)
-			// Send partial 4-byte header so handleStateConn holds stateSem waiting in io.ReadFull.
+			// Send partial 4-byte header so handleStateConn holds a slot waiting in io.ReadFull.
 			if _, err := c.Write([]byte{0, 0, 0, 1}); err != nil {
 				t.Fatalf("write partial hdr %d: %v", i, err)
 			}
 		}
-		waitFor(t, "a to hold both stateSem slots", func() bool {
+		waitFor(t, "a to hold both state slots", func() bool {
 			a.inboundMu.Lock()
 			n := len(a.stateConns[b.ID()])
 			a.inboundMu.Unlock()
 			return n == maxStateHandlersPerSession
 		})
 
-		// A 3rd concurrent portState stream must be rejected immediately.
+		// A 3rd takes the slot of the oldest, which is reset: no more are held.
 		extra, err := b.dest.DialStream(ctx, net.JoinHostPort(a.ID().String(), strconv.Itoa(portState)))
-		if err == nil {
-			_ = extra.SetReadDeadline(time.Now().Add(3 * time.Second))
-			var tmp [8]byte
-			if _, err := extra.Read(tmp[:]); err == nil {
-				_ = extra.Close()
-				t.Fatal("3rd concurrent portState stream was not rejected")
-			}
-			_ = extra.Close()
+		if err != nil {
+			t.Fatalf("dial 3rd portState: %v", err)
 		}
+		stalled = append(stalled, extra)
+		_ = stalled[0].SetReadDeadline(time.Now().Add(3 * time.Second))
+		var tmp [8]byte
+		var timeout net.Error
+		if _, err := stalled[0].Read(tmp[:]); err == nil || errors.As(err, &timeout) && timeout.Timeout() {
+			t.Fatalf("the oldest stalled portState stream was not reset: %v", err)
+		}
+		waitFor(t, "a to hold no more than its slots", func() bool {
+			a.inboundMu.Lock()
+			defer a.inboundMu.Unlock()
+			return len(a.stateConns[b.ID()]) == maxStateHandlersPerSession
+		})
 
-		// frameAccessReq uses handlerSem (separate from stateSem) and must succeed immediately.
+		// frameAccessReq uses handlerSem (separate from stateSlots) and must succeed immediately.
 		reqCtx, reqCancel := context.WithTimeout(ctx, 3*time.Second)
 		defer reqCancel()
 		if _, err := b.RequestAccess(reqCtx, a.ID().String(), a.Addrs(), "unstarved", "tok"); err != nil {

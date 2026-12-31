@@ -676,7 +676,6 @@ func TestClockSkewWakeAndRevalidateLinks(t *testing.T) {
 			pongCh:      make(chan struct{}, 1),
 			stateNotify: make(chan struct{}, 1),
 			handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
-			stateSem:    make(chan struct{}, maxStateHandlersPerSession),
 			closed:      make(chan struct{}),
 		}
 		h.ctrlMu.Lock()
@@ -1470,7 +1469,6 @@ func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
 		pongCh:      make(chan struct{}, 1),
 		stateNotify: make(chan struct{}, 1),
 		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
-		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
 		closed:      make(chan struct{}),
 	}
 	h.ctrlMu.Lock()
@@ -1497,7 +1495,6 @@ func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
 		pongCh:      make(chan struct{}, 1),
 		stateNotify: make(chan struct{}, 1),
 		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
-		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
 		closed:      make(chan struct{}),
 	}
 	h.ctrlMu.Lock()
@@ -1645,7 +1642,6 @@ func TestClosePeerSessionAtomicDetachmentAndRetireSuperseded(t *testing.T) {
 		pongCh:      make(chan struct{}, 1),
 		stateNotify: make(chan struct{}, 1),
 		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
-		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
 		closed:      make(chan struct{}),
 	}
 	h.sessionWG.Add(2)
