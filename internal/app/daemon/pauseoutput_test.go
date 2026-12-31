@@ -21,10 +21,11 @@ func TestOutputWaitsWhileNothingShowsIt(t *testing.T) {
 	b := meshDaemon(t, "pause-b", p2pAddr(a))
 	letIn(t, b, a)
 	letIn(t, a, b)
-	// It prints as many lines as it is told, then says so.
+	// It prints as many lines as it is told, then says so; told 1, it only
+	// says so, for its output to be one piece.
 	s, err := session.Start(session.Spec{
 		ID: "lines", NodeID: b.config().NodeID, Agent: "shell", Project: t.TempDir(), Cols: 80, Rows: 6,
-		Command: []string{"sh", "-c", `stty -echo; echo ready; while read n; do [ "$n" = end ] && exit 3; i=0; while [ $i -lt $n ]; do echo "line $i of $n ........................................"; i=$((i+1)); done; echo "did $n"; done`},
+		Command: []string{"sh", "-c", `stty -echo; echo ready; while read n; do [ "$n" = end ] && exit 3; [ "$n" = 1 ] && echo "did 1" && continue; i=0; while [ $i -lt $n ]; do echo "line $i of $n ........................................"; i=$((i+1)); done; echo "did $n"; done`},
 	})
 	if err != nil {
 		t.Fatal(err)
