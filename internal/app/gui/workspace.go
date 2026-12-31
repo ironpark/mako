@@ -714,6 +714,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 		m.ws.state = &protocol.WorkspaceState{}
 	}
 	changed := shared.Merge(m.ws.state, st, nil, math.MaxInt64)
+	m.showAgentLinks(m.ws.state)
 	m.importLayoutFile(m.ws.state)
 	if m.ws.old == nil && shared.Empty(st) && !bytes.Equal(m.ws.base, emptyDoc) {
 		// A daemon that holds nothing has lost what the window has, or
@@ -769,6 +770,7 @@ func (m *model) leaveWorkspace() {
 	m.ws.giving = false
 	m.layout.clearStage() // the daemon left holds it
 	m.ws.state, m.ws.applied = nil, nil
+	m.showAgentLinks(nil)
 	m.ws.base = m.docNow()
 	m.link.wsStale.Store(true)
 }

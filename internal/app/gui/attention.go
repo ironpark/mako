@@ -568,5 +568,9 @@ func (m *model) answerSelected(decision string) {
 		}
 		return
 	}
+	if a.GetKind() == protocol.ToolProjectMessage && decision == protocol.DecisionAllow && !signal.Untrack(func() bool { return m.chatOn(id) }) {
+		m.reviewProjectMessage(id) // the bar over a terminal does not say what goes
+		return
+	}
 	m.decide(id, a, decision)()
 }

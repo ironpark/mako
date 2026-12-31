@@ -1540,6 +1540,20 @@ var catalogKo = gguii18n.Catalog{
 		"It is saved in your user meta prompts folder (~/.mako/meta-prompts), and called in Chat as // and its name.":               "사용자 메타 프롬프트 폴더(~/.mako/meta-prompts)에 저장되며, 챗에서 //와 이름으로 호출합니다.",
 		"It is saved in this project's .mako/meta-prompts folder and trusted automatically, and called in Chat as // and its name.": "이 프로젝트의 .mako/meta-prompts 폴더에 저장되고 자동으로 신뢰되며, 챗에서 //와 이름으로 호출합니다.",
 		"Save a meta prompt?": "메타 프롬프트를 저장할까요?",
+
+		// An agent that writes to one of another project.
+		"Message another project?":           "다른 프로젝트에 메시지를 보낼까요?",
+		"Let this agent message project %s?": "이 에이전트가 %s 프로젝트에 메시지를 보내게 할까요?",
+		"To %s":                              "받는 에이전트: %s",
+		"Review":                             "검토",
+		"Allow for this session":             "이 세션만 허용",
+		"The agents there can answer it. It cannot read, watch or stop them.":                                                     "그쪽 에이전트가 답장할 수 있습니다. 이 에이전트가 그들을 읽거나 지켜보거나 멈출 수는 없습니다.",
+		"Every agent of %s and %s can message the other, on all your computers":                                                   "%s 및 %s의 모든 에이전트가 모든 컴퓨터에서 서로 메시지를 보낼 수 있습니다",
+		"Projects that message each other":                                                                                        "서로 메시지를 보내는 프로젝트",
+		"Their agents write to each other without asking. Removing a pair also ends what you allowed single sessions of the two.": "이 프로젝트들의 에이전트는 묻지 않고 서로 메시지를 보냅니다. 쌍을 제거하면 두 프로젝트의 개별 세션에 허용한 것도 끝납니다.",
+		"Stop messages between %s and %s":                                                                                         "%s 및 %s 사이의 메시지 중지",
+		"Withdrawn":                                                                                                               "취소됨",
+
 		// A node's file browser: its places, sorting and filter.
 		"Places":                     "위치",
 		"Sort by %s":                 "%s 순으로 정렬",
