@@ -509,4 +509,16 @@ java.lang.String defaultValue);
 
   java.lang.String getAgentSyncConflictsOrThrow(
       java.lang.String key);
+
+  /**
+   * <pre>
+   * sessions_left_out, in the peers of a daemon's state, says the daemon
+   * reaches the node and leaves its sessions out of the state, since the
+   * receiver is the node or said it reaches it another way (revision 112).
+   * </pre>
+   *
+   * <code>bool sessions_left_out = 27 [json_name = "sessionsLeftOut"];</code>
+   * @return The sessionsLeftOut.
+   */
+  boolean getSessionsLeftOut();
 }

@@ -165,15 +165,15 @@ func (d *Daemon) remoteAgent(scope, id string) *protocol.SessionInfo {
 }
 
 // hearsOf reports whether the state that tells of the node's sessions is
-// here: the node's own, or that of the peer it is reached through. A peer is
-// linked before its first state comes.
+// here: the node's own, or that of the peer it is reached through, unless
+// that one left them out. A peer is linked before its first state comes.
 func (d *Daemon) hearsOf(nodeID string) bool {
 	r, ok := d.routing()[nodeID]
 	if !ok || r.hops == 0 {
 		return false
 	}
-	_, ok = d.remote.fresh(d.liveReport)[cmp.Or(r.via, nodeID)]
-	return ok
+	said, ok := d.remote.fresh(d.liveReport)[cmp.Or(r.via, nodeID)]
+	return ok && !said.LeftOut[nodeID]
 }
 
 // remoteSummary is a session on another node as list_agents lists it.

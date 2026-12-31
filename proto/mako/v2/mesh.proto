@@ -90,6 +90,10 @@ message Node {
   // (revision 81). Only populated for local front-ends; never sent to peers
   // or plugins, and never carries raw endpoints, paths, or secrets.
   map<string, string> agent_sync_conflicts = 26;
+  // sessions_left_out, in the peers of a daemon's state, says the daemon
+  // reaches the node and leaves its sessions out of the state, since the
+  // receiver is the node or said it reaches it another way (revision 112).
+  bool sessions_left_out = 27;
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -333,7 +334,7 @@ func TestOnDropIsolatedFromSiblingDialsAndGuardsReplacement(t *testing.T) {
 		t.Fatal("stateSender worker did not start")
 	}
 
-	d.remote.put("node-a", []*protocol.SessionInfo{{Id: "s-a", NodeId: "node-a"}}, map[string]uint32{"node-behind-a": 1})
+	d.remote.put("node-a", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-a", NodeId: "node-a"}}, Hops: map[string]uint32{"node-behind-a": 1}})
 	d.onDrop(idA)
 	select {
 	case <-workerCtxCanceled:
@@ -534,19 +535,16 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 	d.remote.mu.Lock()
 	d.remote.from = map[string]peerReport{
 		"node-live": {
-			sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}},
-			hops:     map[string]uint32{"node-behind": 1},
-			at:       staleAt,
+			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}},
+			at:         staleAt,
 		},
 		"node-untrusted": {
-			sessions: []*protocol.SessionInfo{{Id: "s-untrusted", NodeId: "node-untrusted"}},
-			hops:     map[string]uint32{"node-x": 2},
-			at:       staleAt,
+			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-untrusted", NodeId: "node-untrusted"}}, Hops: map[string]uint32{"node-x": 2}},
+			at:         staleAt,
 		},
 		"node-gone": {
-			sessions: []*protocol.SessionInfo{{Id: "s-gone", NodeId: "node-gone"}},
-			hops:     map[string]uint32{"node-y": 2},
-			at:       staleAt,
+			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-gone", NodeId: "node-gone"}}, Hops: map[string]uint32{"node-y": 2}},
+			at:         staleAt,
 		},
 	}
 	d.remote.mu.Unlock()
@@ -588,9 +586,8 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 	standingsMu.Unlock()
 	d.remote.mu.Lock()
 	d.remote.from["node-live"] = peerReport{
-		sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}},
-		hops:     map[string]uint32{"node-behind": 1},
-		at:       time.Now().Add(-maxLiveReportAge - time.Second),
+		PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}},
+		at:         time.Now().Add(-maxLiveReportAge - time.Second),
 	}
 	d.remote.mu.Unlock()
 	if got := d.meshSessions(d.routing()); len(got) != 0 {
@@ -1201,7 +1198,7 @@ func TestOnDropRechecksLinkBeforeDroppingState(t *testing.T) {
 		connected: func(string) bool { return checks.Add(1) > 1 },
 		ensure:    func(context.Context, string, []string) error { return nil },
 	}
-	d.remote.put("node-r", []*protocol.SessionInfo{{Id: "s-r", NodeId: "node-r"}}, nil)
+	d.remote.put("node-r", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-r", NodeId: "node-r"}}, Hops: nil})
 	release := make(chan struct{})
 	started := make(chan struct{})
 	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peer, Trusts: true, TrustedBy: true}, meshstate.New([]byte("state")), func(sctx context.Context, _ p2p.Peer, _ *meshstate.State) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -15,12 +16,12 @@ func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) 
 	if g := r.gen(); g != 0 {
 		t.Fatalf("initial gen = %d, want 0", g)
 	}
-	r.put("peer-a", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"node-a": 1})
+	r.put("peer-a", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s1"}}, Hops: map[string]uint32{"node-a": 1}})
 	if g := r.gen(); g != 1 {
 		t.Fatalf("gen after first put = %d, want 1", g)
 	}
 	// Identical heartbeat must not bump gen so expiry notifications aren't suppressed.
-	r.put("peer-a", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"node-a": 1})
+	r.put("peer-a", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s1"}}, Hops: map[string]uint32{"node-a": 1}})
 	if g := r.gen(); g != 1 {
 		t.Fatalf("gen after unchanged heartbeat = %d, want 1", g)
 	}
@@ -41,7 +42,7 @@ func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) 
 	if sessExp2, routeExp2 := r.pruneExpired(func(string) bool { return false }); sessExp2 || routeExp2 {
 		t.Fatalf("second pruneExpired() = (%v, %v), want (false, false)", sessExp2, routeExp2)
 	}
-	r.put("peer-b", nil, map[string]uint32{"node-b": 1})
+	r.put("peer-b", meshroute.PeerReport{Sessions: nil, Hops: map[string]uint32{"node-b": 1}})
 	if g := r.gen(); g != 2 {
 		t.Fatalf("gen after new peer put = %d, want 2", g)
 	}
@@ -73,7 +74,7 @@ func TestPeerReportsLiveExemptionIsBounded(t *testing.T) {
 	// A sender still linked whose state stalled past the bound loses its
 	// sessions and routes all the same.
 	var r peerReports
-	r.put("stalled", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"behind": 1})
+	r.put("stalled", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s1"}}, Hops: map[string]uint32{"behind": 1}})
 	r.mu.Lock()
 	rep := r.from["stalled"]
 	rep.at = time.Now().Add(-maxLiveReportAge - time.Second)

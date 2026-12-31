@@ -33,7 +33,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionInstructions
+const Revision = RevisionSessionsLeftOut
+
+// RevisionSessionsLeftOut adds Node.sessions_left_out: a peer's state may be
+// without the sessions of nodes this one reaches another way, which are kept
+// as they last were while a route changes. A node on an older revision is
+// sent them all.
+const RevisionSessionsLeftOut = 112
 
 // RevisionInstructions adds AgentSyncState.instructions (field 6) and the
 // ListInstructions, SaveInstruction, DeleteInstruction, and PreviewInstructions

@@ -39,6 +39,7 @@ import (
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
@@ -169,6 +170,7 @@ type Daemon struct {
 	heads                heads                     // the projects' branches
 	snapCache            snapshotTreeCache         // on-demand temp-index snapshot cache for latest_turn diffs
 	remote               peerReports               // what peers say of their sessions and routes; see routes.go
+	held                 meshroute.Held            // the mesh\'s sessions as last read; see routes.go
 	changes              notifier                  // tells watching front-ends what changed
 	statusPoke           chan struct{}             // a session's status changed; see watchState
 	workspace            workspaces                // the spaces, projects and layouts; see workspace.go

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -317,7 +318,7 @@ func (d *Daemon) listNodes(forPeer bool) []*protocol.Node {
 		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy && p.Claims == ""
 		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
 		r := routes[node.GetId()]
-		node.Hops, node.Via = r.hops, r.via
+		node.Hops, node.Via, node.SessionsLeftOut = r.hops, r.via, false
 		d.linkState(node)
 		out = append(out, node)
 	}
@@ -394,8 +395,7 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	routes := d.routing()
 	// A peer just linked is sent the workspace whole: it is likely to hold
 	// another.
-	shared, full, public := d.encodeState(d.state(), routes, d.meshSessions(routes), true)
-	d.enqueueState(d.ctx, p, shared, full, public)
+	d.enqueueState(d.ctx, p, d.encodeState(d.state(), routes, true), d.partFor(d.relay(routes, d.meshSessions(routes)), p))
 }
 
 // A failed link to a peer is tried again after relinkFirst, then after
@@ -638,6 +638,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 	// is sent the workspace whole when it changes, and its digest alone
 	// otherwise; one that holds another asks for it.
 	var sentDigest []byte
+	var sentParts map[string]meshroute.Part // by peer ID
 	for {
 		_ = d.followed()
 		if d.syncsAgents() {
@@ -655,9 +656,8 @@ func (d *Daemon) watchState(ctx context.Context) {
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
 			d.followRemoteChildren(relayed)
-			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
+			routesChanged := !maps.Equal(routes, lastRoutes)
 			relayedChanged := !sameSessions(relayed, lastRelayed)
-			routesChanged := routesOnlyChanged || relayedChanged
 			remoteChangedLocally := remGen == lastRemGen
 			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
@@ -667,7 +667,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 					d.changes.fire(true, true)
 				}
 			} else {
-				fireNodes := nodesChanged || expiredRoutes || (routesOnlyChanged && remoteChangedLocally)
+				fireNodes := nodesChanged || expiredRoutes || (routesChanged && remoteChangedLocally)
 				fireSessions := sessionsChanged || expiredSessions || (relayedChanged && remoteChangedLocally)
 				if fireNodes || fireSessions {
 					d.changes.fire(fireNodes, fireSessions)
@@ -679,17 +679,13 @@ func (d *Daemon) watchState(ctx context.Context) {
 				!bytes.Equal(st.GetPluginSyncDigest(), last.GetPluginSyncDigest()) ||
 				!bytes.Equal(st.GetPluginConfigSyncDigest(), last.GetPluginConfigSyncDigest()) ||
 				!bytes.Equal(st.GetAgentSyncDigest(), last.GetAgentSyncDigest())
-			if d.p2p != nil && (changed || time.Since(sent) >= stateEvery) {
+			if d.p2p != nil {
+				all := changed || time.Since(sent) >= stateEvery
 				digest := st.GetWorkspace().GetDigest()
-				whole := !bytes.Equal(digest, sentDigest)
-				shared, full, public := d.encodeState(st, routes, relayed, whole)
-				if whole {
-					sentDigest = digest
+				sentParts = d.sendState(ctx, st, routes, relayed, all, !bytes.Equal(digest, sentDigest), sentParts)
+				if all {
+					sentDigest, sent = digest, time.Now()
 				}
-				for _, p := range d.p2p.Peers() {
-					d.enqueueState(ctx, p, shared, full, public)
-				}
-				sent = time.Now()
 			}
 			last = st
 		} else {
@@ -732,30 +728,28 @@ func (d *Daemon) pokeStatus() {
 // that lets it in too, whole or, unless wholeWorkspace, its digest alone;
 // and as sent to one that only lets it in, without.
 // A peer this daemon lets in may route through it, so it has routes, how
-// this daemon reaches each node, and relayed, the sessions of those nodes.
-func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public *meshstate.State) {
+// this daemon reaches each node, and what it needs of those nodes' sessions
+// is added for each.
+func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, wholeWorkspace bool) *meshstate.Round {
 	node := proto.CloneOf(st.GetNode())
 	node.LastSeen = timestamppb.Now()
-	sessions := append(slices.Clip(st.GetSessions()), relayed...)
-	out := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
-	out.Peers = d.known.Tell(d.peers.list())
-	for _, n := range out.Peers {
+	peers := d.known.Tell(d.peers.list())
+	for _, n := range peers {
 		r := routes[n.GetId()]
 		n.Hops, n.Via = r.hops, r.via
 	}
-	full = d.stateEncoder.Encode(meshstate.Full, out)
-	out.Workspace = st.GetWorkspace()
-	if ws := out.GetWorkspace(); ws != nil && !wholeWorkspace {
-		out.Workspace = &protocol.Workspace{Digest: ws.GetDigest()}
+	full := &protocol.NodeState{Node: node, Sessions: st.GetSessions(), Peers: peers, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
+	shared := &protocol.NodeState{
+		Node: node, Sessions: st.GetSessions(), Peers: peers, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets(),
+		Workspace: st.GetWorkspace(), PluginSyncDigest: st.GetPluginSyncDigest(), PluginConfigSyncDigest: st.GetPluginConfigSyncDigest(), AgentSyncDigest: st.GetAgentSyncDigest(),
 	}
-	out.PluginSyncDigest = st.GetPluginSyncDigest()
-	out.PluginConfigSyncDigest = st.GetPluginConfigSyncDigest()
-	out.AgentSyncDigest = st.GetAgentSyncDigest()
-	shared = d.stateEncoder.Encode(meshstate.Shared, out)
-	node = d.publicSelf()
-	node.LastSeen = out.Node.LastSeen
-	public = d.stateEncoder.Encode(meshstate.Public, &protocol.NodeState{Node: node, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()})
-	return shared, full, public
+	if ws := shared.GetWorkspace(); ws != nil && !wholeWorkspace {
+		shared.Workspace = &protocol.Workspace{Digest: ws.GetDigest()}
+	}
+	self := d.publicSelf()
+	self.LastSeen = node.LastSeen
+	public := &protocol.NodeState{Node: self, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
+	return d.stateEncoder.Round(shared, full, public)
 }
 
 type peerStateItem struct {
@@ -778,14 +772,15 @@ type stateSenders struct {
 	sendFn  func(context.Context, p2p.Peer, *meshstate.State)
 }
 
-func statePayload(p p2p.Peer, shared, full, public *meshstate.State) *meshstate.State {
+// statePayload is what of round the peer p is sent, nil for nothing.
+func statePayload(p p2p.Peer, round *meshstate.Round, part meshroute.Part) *meshstate.State {
 	switch {
 	case p.Trusts && p.TrustedBy:
-		return shared
+		return round.State(meshstate.Shared, part)
 	case p.Trusts:
-		return full
+		return round.State(meshstate.Full, part)
 	case p.TrustedBy:
-		return public
+		return round.State(meshstate.Public, part)
 	default:
 		return nil
 	}
@@ -902,8 +897,35 @@ func (s *stateSenders) closeAndWait() {
 	s.wg.Wait()
 }
 
-func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public *meshstate.State) {
-	d.stateSenders.enqueue(ctx, p, statePayload(p, shared, full, public), d.sendStatePayload)
+func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, round *meshstate.Round, part meshroute.Part) {
+	d.stateSenders.enqueue(ctx, p, statePayload(p, round, part), d.sendStatePayload)
+}
+
+// sendState sends its state to every peer or, unless all, to those whose part
+// of what is relayed is not the one in sent, which has each peer's last by
+// its ID. It returns sent as it then is.
+func (d *Daemon) sendState(ctx context.Context, st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, all, wholeWorkspace bool, sent map[string]meshroute.Part) map[string]meshroute.Part {
+	relay := d.relay(routes, relayed)
+	next := map[string]meshroute.Part{}
+	var round *meshstate.Round
+	for _, p := range d.p2p.Peers() {
+		var part meshroute.Part
+		if p.Trusts {
+			part = d.partFor(relay, p)
+		}
+		id := p.ID.String()
+		last, ok := sent[id]
+		next[id] = part
+		if !all && ok && last.Key == part.Key && sameSessions(last.Sessions, part.Sessions) {
+			next[id] = last
+			continue
+		}
+		if round == nil {
+			round = d.encodeState(st, routes, wholeWorkspace)
+		}
+		d.enqueueState(ctx, p, round, part)
+	}
+	return next
 }
 
 // sendStatePayload sends p the preselected state payload after re-verifying
@@ -998,7 +1020,7 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		}
 		// Its sessions, its own and those of the nodes it reaches, which
 		// are read as this daemon routes.
-		sessionsChanged, routesChanged := d.remote.put(node.GetId(), st.GetSessions(), reach(st.GetPeers(), nodeID))
+		sessionsChanged, routesChanged := d.remote.put(node.GetId(), meshroute.Report(st, nodeID))
 		if !d.known.Holds(from.ID.String(), node.GetId()) {
 			sessionsChanged = d.remote.drop(node.GetId()) // the ID passed to another meanwhile
 		}

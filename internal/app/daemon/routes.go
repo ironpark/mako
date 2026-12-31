@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/meshroute"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -18,7 +19,7 @@ import (
 // nodes each letting in the one before, through the first of them, which
 // could ask as much of the rest itself. Each daemon says in the state it
 // sends the peers it lets in how it reaches each node it knows, in
-// Node.hops and Node.via, and the sessions of those nodes; a peer that
+// Node.hops and Node.via, and the sessions of those it needs; a peer that
 // cannot reach a node as well itself routes its requests through it.
 
 // maxHops is as far as a request goes: the most daemons it goes through
@@ -35,9 +36,8 @@ type peerReports struct {
 }
 
 type peerReport struct {
-	sessions []*protocol.SessionInfo
-	hops     map[string]uint32 // by node ID
-	at       time.Time
+	meshroute.PeerReport
+	at time.Time
 }
 
 // maxLiveReportAge bounds how long a report outlives stateFresh because its
@@ -55,17 +55,17 @@ func (p peerReport) current(now time.Time, live bool) bool {
 
 // put keeps what the peer said, and reports whether its sessions, or how
 // far it reaches each node, changed.
-func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops map[string]uint32) (sessionsChanged, hopsChanged bool) {
+func (r *peerReports) put(peer string, said meshroute.PeerReport) (sessionsChanged, hopsChanged bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.from == nil {
 		r.from = map[string]peerReport{}
 	}
 	prev, ok := r.from[peer]
-	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
+	r.from[peer] = peerReport{PeerReport: said, at: time.Now()}
 	fresh := ok && time.Since(prev.at) <= stateFresh
-	sessionsChanged = !fresh || !sameSessions(prev.sessions, sessions)
-	hopsChanged = !fresh || !maps.Equal(prev.hops, hops)
+	sessionsChanged = !fresh || !sameSessions(prev.Sessions, said.Sessions)
+	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops)
 	if sessionsChanged || hopsChanged {
 		r.putGen++
 	}
@@ -86,10 +86,10 @@ func (r *peerReports) pruneExpired(isLive func(string) bool) (sessionsExpired, r
 	now := time.Now()
 	for peer, p := range r.from {
 		if !p.current(now, isLive(peer)) {
-			if len(p.sessions) > 0 {
+			if len(p.Sessions) > 0 {
 				sessionsExpired = true
 			}
-			if len(p.hops) > 0 {
+			if len(p.Hops) > 0 {
 				routesExpired = true
 			}
 			delete(r.from, peer)
@@ -132,22 +132,20 @@ func (d *Daemon) liveReport(nodeID string) bool {
 	return ok && p.TrustedBy && p.Node == nodeID
 }
 
-func (d *Daemon) freshMesh() map[string]meshroute.PeerReport {
+// saidMesh is what each peer said lately, by its node ID, as it said it.
+func (d *Daemon) saidMesh() map[string]meshroute.PeerReport {
 	fresh := d.remote.fresh(d.liveReport)
 	out := make(map[string]meshroute.PeerReport, len(fresh))
 	for peer, p := range fresh {
-		out[peer] = meshroute.PeerReport{
-			Hops:     p.hops,
-			Sessions: p.sessions,
-		}
+		out[peer] = p.PeerReport
 	}
-	return d.known.Carried(out)
+	return out
 }
 
-// reach is how far a peer's state says it reaches each node, but those it
-// reaches through self, which would come back here.
-func reach(peers []*protocol.Node, self string) map[string]uint32 {
-	return meshroute.Reach(peers, self)
+// freshMesh is saidMesh without the nodes each peer may not carry requests
+// to.
+func (d *Daemon) freshMesh() map[string]meshroute.PeerReport {
+	return d.known.Carried(d.saidMesh())
 }
 
 // route is how this daemon reaches a node: how many daemons a request
@@ -182,11 +180,30 @@ func (d *Daemon) routing() map[string]route {
 // meshSessions are the sessions peers sent of the nodes routes reach
 // through them: each peer's own, and those of the nodes it is the way to.
 func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
-	meshRoutes := make(map[string]meshroute.Route, len(routes))
+	return d.held.Sessions(meshRoutes(routes), d.freshMesh(), time.Now(), stateFresh)
+}
+
+func meshRoutes(routes map[string]route) map[string]meshroute.Route {
+	out := make(map[string]meshroute.Route, len(routes))
 	for id, r := range routes {
-		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
+		out[id] = meshroute.Route{Hops: r.hops, Via: r.via}
 	}
-	return meshroute.Sessions(meshRoutes, d.freshMesh())
+	return out
+}
+
+// relay is what this daemon has to pass on: relayed, the sessions of the
+// nodes routes reach. What each peer needs of it goes by what it says it
+// reaches, whether or not it may carry requests there.
+func (d *Daemon) relay(routes map[string]route, relayed []*protocol.SessionInfo) *meshroute.Relay {
+	return meshroute.NewRelay(meshRoutes(routes), relayed, d.saidMesh())
+}
+
+// partFor is what of relay the peer p is sent.
+func (d *Daemon) partFor(relay *meshroute.Relay, p p2p.Peer) meshroute.Part {
+	if node, ok := d.peers.get(p.Node); !ok || node.GetRevision() < protocol.RevisionSessionsLeftOut {
+		return relay.All()
+	}
+	return relay.To(p.Node)
 }
 
 type hopsKey struct{}
