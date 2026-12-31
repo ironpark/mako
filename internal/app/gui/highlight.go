@@ -97,9 +97,14 @@ func builtinLanguages() []language {
 	return out
 }
 
-func gguiBuiltinEngine() *ggcodets.Engine {
-	return ggcodets.Registry().(*ggcodets.Engine)
-}
+// gguiBuiltinEngine highlights the open files. The shared ggcodets.Registry
+// gives a parse up after half a second, which a large file takes on a slow or
+// busy machine, and a file given up stays without colours. A file is parsed
+// on its own worker, where nothing waits for it, so what bounds a parse here
+// is its steps alone, the same on every machine.
+var gguiBuiltinEngine = sync.OnceValue(func() *ggcodets.Engine {
+	return ggcodets.NewEngine(ggcodets.WithTimeout(0), ggcodets.WithWorkers(2))
+})
 
 // gguiTokenNames maps each ggcode/syntax.Token index to the capture name
 // expected by Mako's One Dark / One Light syntaxColors table.
