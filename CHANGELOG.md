@@ -2,6 +2,21 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.39.0] — 2026-12-31
+
+### Several computers: less sent between them
+
+- A computer tells the others what changed since they last heard from it, rather than its whole state each time. With 100 sessions, a fifth of them working, that is 0.6 KB instead of 12 KB (`#373`).
+- Sessions of a computer the others reach themselves are no longer passed on to them. Eight computers linked to one another sent a third as many updates and a fifth as much data; the more computers, the more it saves. When a direct link goes, the sessions stay listed while another computer takes over (`#376`).
+- A reply being written on another computer is sent as what is new of it. An 8 KB reply took 17 KB instead of 688 KB (`#372`).
+
+### Conversations and terminals of other computers
+
+- A long conversation opens with its last messages at once, on the desktop and on Android, and the rest follows (`#374`).
+- A terminal tab of another computer that has been out of sight for 30 seconds stops receiving what its program draws. Opened again it shows at once and catches up. What a program copies meanwhile reaches the clipboard when the tab shows again, unless much was printed since (`#375`).
+
+Update every computer to get all of this. Those still on an older version keep working with the new one, and are sent what they were before.
+
 ## [v0.38.0] — 2026-12-31
 
 ### Android: a new design
@@ -366,7 +381,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.39.0...HEAD
+[v0.39.0]: https://github.com/ironpark/mako/releases/tag/v0.39.0
 [v0.38.0]: https://github.com/ironpark/mako/releases/tag/v0.38.0
 [v0.37.0]: https://github.com/ironpark/mako/releases/tag/v0.37.0
 [v0.36.0]: https://github.com/ironpark/mako/releases/tag/v0.36.0
