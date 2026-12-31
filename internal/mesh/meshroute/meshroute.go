@@ -5,6 +5,7 @@ package meshroute
 import (
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -31,6 +32,7 @@ type PeerReport struct {
 	// LeftOut is the nodes it reaches whose sessions it did not send, for
 	// this daemon said it reaches them another way.
 	LeftOut map[string]bool
+	At      time.Time // when it was taken in
 }
 
 // Report is what the state st says of its sender's routes and sessions to

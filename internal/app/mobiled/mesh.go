@@ -1031,6 +1031,11 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		return
 	}
 	node.Source = "mesh"
+	if meshstate.IsPublic(st) {
+		// It no longer lets this daemon in, and word of that is on its way:
+		// what it said while it did holds until then.
+		from.TrustedBy = false
+	}
 	var digest []byte
 	if prev, ok := d.peers.get(node.GetId()); ok {
 		digest = prev.GetWorkspaceDigest()
@@ -1075,13 +1080,8 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 
 type peerReports struct {
 	mu     sync.Mutex
-	from   map[string]peerReport
+	from   map[string]meshroute.PeerReport
 	putGen uint64
-}
-
-type peerReport struct {
-	meshroute.PeerReport
-	at time.Time
 }
 
 // maxLiveReportAge bounds how long a report outlives stateFresh because its
@@ -1089,11 +1089,11 @@ type peerReport struct {
 // keep its sessions and routes forever.
 const maxLiveReportAge = 60 * time.Second
 
-// current reports whether the report is still taken for what its sender
+// current reports whether the report p is still taken for what its sender
 // says: fresh, or, while its sender still lets this node in, not older than
 // maxLiveReportAge.
-func (p peerReport) current(now time.Time, live bool) bool {
-	age := now.Sub(p.at)
+func current(p meshroute.PeerReport, now time.Time, live bool) bool {
+	age := now.Sub(p.At)
 	return age <= stateFresh || (live && age <= maxLiveReportAge)
 }
 
@@ -1101,11 +1101,12 @@ func (r *peerReports) put(peer string, said meshroute.PeerReport) (sessionsChang
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.from == nil {
-		r.from = map[string]peerReport{}
+		r.from = map[string]meshroute.PeerReport{}
 	}
 	prev, ok := r.from[peer]
-	r.from[peer] = peerReport{PeerReport: said, at: time.Now()}
-	fresh := ok && time.Since(prev.at) <= stateFresh
+	said.At = time.Now()
+	r.from[peer] = said
+	fresh := ok && time.Since(prev.At) <= stateFresh
 	sessionsChanged = !fresh || !sameSessions(prev.Sessions, said.Sessions)
 	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops) || !maps.Equal(prev.Seqs, said.Seqs)
 	if sessionsChanged || hopsChanged {
@@ -1125,7 +1126,7 @@ func (r *peerReports) pruneExpired(live map[string]bool) (sessionsExpired, route
 	defer r.mu.Unlock()
 	now := time.Now()
 	for peer, p := range r.from {
-		if !p.current(now, live[peer]) {
+		if !current(p, now, live[peer]) {
 			if len(p.Sessions) > 0 {
 				sessionsExpired = true
 			}
@@ -1152,8 +1153,8 @@ func (r *peerReports) freshMesh(live map[string]bool) map[string]meshroute.PeerR
 	out := make(map[string]meshroute.PeerReport, len(r.from))
 	now := time.Now()
 	for peer, p := range r.from {
-		if p.current(now, live[peer]) {
-			out[peer] = p.PeerReport
+		if current(p, now, live[peer]) {
+			out[peer] = p
 		}
 	}
 	return out

@@ -92,7 +92,9 @@ func (m *simMesh) tell(id string) {
 			peers = append(peers, &protocol.Node{Id: node, Hops: r.Hops, Via: r.Via, SessionsLeftOut: part.LeftOut(node)})
 		}
 		m.sent += len(n.sessions) + len(part.Sessions)
-		m.nodes[to].reports[id] = Report(&protocol.NodeState{Sessions: append(slices.Clip(n.sessions), part.Sessions...), Peers: peers}, to)
+		said := Report(&protocol.NodeState{Sessions: append(slices.Clip(n.sessions), part.Sessions...), Peers: peers}, to)
+		said.At = m.now
+		m.nodes[to].reports[id] = said
 	}
 }
 
@@ -214,7 +216,7 @@ func TestSessionsLeftOutAreKeptForAWhile(t *testing.T) {
 	const keep = 20 * time.Second
 	now := time.Unix(100, 0)
 	direct := map[string]Route{"far": {Hops: 1}}
-	own := map[string]PeerReport{"far": {Sessions: []*protocol.SessionInfo{{Id: "s", NodeId: "far"}}}}
+	own := map[string]PeerReport{"far": {At: now, Sessions: []*protocol.SessionInfo{{Id: "s", NodeId: "far"}}}}
 	through := map[string]Route{"near": {Hops: 1}, "far": {Hops: 2, Via: "near"}}
 	left := map[string]PeerReport{"near": {Hops: map[string]uint32{"far": 1}, LeftOut: map[string]bool{"far": true}}}
 	none := map[string]PeerReport{"near": {Hops: map[string]uint32{"far": 1}}}
@@ -228,6 +230,7 @@ func TestSessionsLeftOutAreKeptForAWhile(t *testing.T) {
 		{"left out for as long as they are kept", left, keep, 1},
 		{"left out for longer", left, keep + time.Second, 0},
 		{"gone", none, time.Second, 0},
+		{"nothing said yet", nil, time.Second, 1},
 	} {
 		var h Held
 		h.Sessions(direct, own, now, keep)

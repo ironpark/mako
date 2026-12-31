@@ -1592,7 +1592,10 @@ message RouteWanted {
 What a peer is sent depends on how the two stand. A peer the daemon lets in
 gets it all; a peer that lets the daemon in gets the node, without its
 agents, `watching_approvals`, and `routes_wanted`, without the workspace; a
-peer with neither gets nothing. A state
+peer with neither gets nothing. The node's `route_seq` tells the first from
+the second, which lacks it (from revision 113 on): one without says nothing
+of sessions and other nodes, not that there are none, so a peer that just lost
+its leave keeps what it was told until it hears of that itself. A state
 is taken only as its own node's: its record must name the peer that sent
 it. A peer's workspace is taken only when the two let each other in; see
 [Workspaces](#workspaces). A daemon keeps each peer's latest sessions, and answers a front-end's

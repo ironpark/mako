@@ -89,8 +89,9 @@ func LeftOut(peers []*protocol.Node) map[string]bool {
 
 // Held reads the sessions of the mesh as Sessions does, and keeps those of
 // each node for when the way to it changes: the peer it is then reached
-// through has left them out until it hears of that, a second or two later,
-// and meanwhile they are as they last were. The zero Held is ready to use.
+// through has left them out until it hears of that, a second or two later, or
+// has said nothing yet, and meanwhile they are as they last were. The zero
+// Held is ready to use.
 type Held struct {
 	mu   sync.Mutex
 	last map[string]heldSessions // by node ID
@@ -98,11 +99,11 @@ type Held struct {
 
 type heldSessions struct {
 	sessions []*protocol.SessionInfo
-	at       time.Time
+	at       time.Time // when the peer that said so did
 }
 
-// Sessions is Sessions(routes, reports) as of now, with the sessions left
-// out of the nodes whose were read no longer than keep ago.
+// Sessions is Sessions(routes, reports) as of now, with the sessions no one
+// said of the nodes whose were said no longer than keep ago.
 func (h *Held) Sessions(routes map[string]Route, reports map[string]PeerReport, now time.Time, keep time.Duration) []*protocol.SessionInfo {
 	out := Sessions(routes, reports)
 	read := map[string][]*protocol.SessionInfo{}
@@ -116,10 +117,14 @@ func (h *Held) Sessions(routes map[string]Route, reports map[string]PeerReport, 
 	}
 	maps.DeleteFunc(h.last, func(_ string, l heldSessions) bool { return now.Sub(l.at) > keep })
 	for _, id := range slices.Sorted(maps.Keys(routes)) {
-		if via := routes[id].Via; via != "" && reports[via].LeftOut[id] {
+		by := routes[id].Via
+		if by == "" {
+			by = id
+		}
+		if said, ok := reports[by]; !ok || said.LeftOut[id] {
 			out = append(out, h.last[id].sessions...)
 		} else {
-			h.last[id] = heldSessions{sessions: read[id], at: now}
+			h.last[id] = heldSessions{sessions: read[id], at: said.At}
 		}
 	}
 	return out

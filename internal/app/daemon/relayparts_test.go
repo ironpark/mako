@@ -9,7 +9,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshroute"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -36,9 +38,10 @@ func TestSessionsAreRelayedToThoseThatNeedThem(t *testing.T) {
 	listed := func() bool {
 		return slices.ContainsFunc(laptop.meshSessions(laptop.routing()), func(s *protocol.SessionInfo) bool { return s.GetId() == "agent" })
 	}
+	// There is another way once the relay said it reaches the server.
 	waitFor(t, "the relay to leave the server's session out", func() bool {
 		sent, left := said()
-		return !sent && left && listed() && laptop.routing()[node] == meshroute.Route{Hops: 1}
+		return !sent && left && laptop.saidMesh()[via].Hops[node] == 1 && listed() && laptop.routing()[node] == meshroute.Route{Hops: 1}
 	})
 
 	// The server no longer lets the laptop in itself.
@@ -62,6 +65,28 @@ func TestSessionsAreRelayedToThoseThatNeedThem(t *testing.T) {
 			t.Fatalf("the session was never relayed; routes %v", laptop.routing())
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// What a node sends one it no longer lets in says nothing of its sessions, not
+// that it has none: those it said before are kept until word of that comes.
+func TestAStateToOneNotLetInKeepsWhatWasSaid(t *testing.T) {
+	d, peer := meshDaemon(t, "kept-here"), meshDaemon(t, "kept-peer")
+	addSessionOf(t, peer, "agent", "claude")
+	from := p2p.Peer{ID: peer.p2p.ID(), Node: peer.config().NodeID, Trusts: true, TrustedBy: true}
+	d.known.Introduce(knownnodes.Peer{ID: from.ID.String(), Node: from.Node, LetsUsIn: true}, func(string) bool { return true })
+	for _, letIn := range []bool{true, false} {
+		_, told := peer.tellRoutes()
+		to := p2p.Peer{Trusts: letIn, TrustedBy: true}
+		b, err := meshstate.Unpack(nil, statePayload(to, peer.encodeState(peer.state(), told, false), meshroute.Part{}).Whole())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.takeState(from, b)
+		said := d.remote.fresh(func(string) bool { return true })[from.Node]
+		if len(said.Sessions) != 1 || said.Seqs[from.Node] == 0 {
+			t.Errorf("after a state to one let in: %v, the peer is taken to have said %+v", letIn, said)
+		}
 	}
 }
 

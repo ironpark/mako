@@ -533,19 +533,10 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 
 	staleAt := time.Now().Add(-stateFresh - 5*time.Second)
 	d.remote.mu.Lock()
-	d.remote.from = map[string]peerReport{
-		"node-live": {
-			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}},
-			at:         staleAt,
-		},
-		"node-untrusted": {
-			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-untrusted", NodeId: "node-untrusted"}}, Hops: map[string]uint32{"node-x": 2}},
-			at:         staleAt,
-		},
-		"node-gone": {
-			PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-gone", NodeId: "node-gone"}}, Hops: map[string]uint32{"node-y": 2}},
-			at:         staleAt,
-		},
+	d.remote.from = map[string]meshroute.PeerReport{
+		"node-live":      {Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}, At: staleAt},
+		"node-untrusted": {Sessions: []*protocol.SessionInfo{{Id: "s-untrusted", NodeId: "node-untrusted"}}, Hops: map[string]uint32{"node-x": 2}, At: staleAt},
+		"node-gone":      {Sessions: []*protocol.SessionInfo{{Id: "s-gone", NodeId: "node-gone"}}, Hops: map[string]uint32{"node-y": 2}, At: staleAt},
 	}
 	d.remote.mu.Unlock()
 
@@ -585,10 +576,7 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 	curStandings = []p2p.Peer{{ID: livePeerID, Node: "node-live", Name: "live", TrustedBy: true}}
 	standingsMu.Unlock()
 	d.remote.mu.Lock()
-	d.remote.from["node-live"] = peerReport{
-		PeerReport: meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}},
-		at:         time.Now().Add(-maxLiveReportAge - time.Second),
-	}
+	d.remote.from["node-live"] = meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}}, Hops: map[string]uint32{"node-behind": 1}, At: time.Now().Add(-maxLiveReportAge - time.Second)}
 	d.remote.mu.Unlock()
 	if got := d.meshSessions(d.routing()); len(got) != 0 {
 		t.Fatalf("stalled live sender's sessions = %+v, want empty", got)

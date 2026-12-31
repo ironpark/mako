@@ -989,6 +989,11 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		return
 	}
 	node.Source = "mesh"
+	if meshstate.IsPublic(st) {
+		// It no longer lets this daemon in, and word of that is on its way:
+		// what it said while it did holds until then.
+		from.TrustedBy = false
+	}
 	var digest []byte
 	if prev, ok := d.peers.get(node.GetId()); ok {
 		digest = prev.GetWorkspaceDigest()

@@ -25,6 +25,15 @@ const (
 	Public             // to a peer that only lets the daemon in
 )
 
+// IsPublic reports whether st is as sent to a peer not let in: it says
+// nothing of sessions and of other nodes, not that there are none. One let in
+// is told the sender's route number, which a daemon of a build before those
+// tells no one: of its states it is not known.
+func IsPublic(st *protocol.NodeState) bool {
+	n := st.GetNode()
+	return n.GetRouteSeq() == 0 && n.GetRevision() >= protocol.RevisionRouteSeq
+}
+
 // Encoder encodes a daemon's state. Text that is not UTF-8, which protobuf
 // refuses, is replaced in the one session, node or space it is in, so that
 // nothing else goes unsent for it; it is logged when it is first met.

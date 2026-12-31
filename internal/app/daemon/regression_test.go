@@ -28,7 +28,7 @@ func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) 
 	// Expire peer-a and verify pruneExpired surfaces both session and route expiry.
 	r.mu.Lock()
 	rep := r.from["peer-a"]
-	rep.at = time.Now().Add(-stateFresh - time.Second)
+	rep.At = time.Now().Add(-stateFresh - time.Second)
 	r.from["peer-a"] = rep
 	r.mu.Unlock()
 	live := func(id string) bool { return id == "peer-a" }
@@ -66,7 +66,7 @@ func TestPeerReportsLiveExemptionIsBounded(t *testing.T) {
 		{"live at bound", maxLiveReportAge, true, true},
 		{"live past bound", maxLiveReportAge + time.Second, true, false},
 	} {
-		if got := (peerReport{at: now.Add(-tc.age)}).current(now, tc.live); got != tc.want {
+		if got := current(meshroute.PeerReport{At: now.Add(-tc.age)}, now, tc.live); got != tc.want {
 			t.Errorf("%s: current = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -77,7 +77,7 @@ func TestPeerReportsLiveExemptionIsBounded(t *testing.T) {
 	r.put("stalled", meshroute.PeerReport{Sessions: []*protocol.SessionInfo{{Id: "s1"}}, Hops: map[string]uint32{"behind": 1}})
 	r.mu.Lock()
 	rep := r.from["stalled"]
-	rep.at = time.Now().Add(-maxLiveReportAge - time.Second)
+	rep.At = time.Now().Add(-maxLiveReportAge - time.Second)
 	r.from["stalled"] = rep
 	r.mu.Unlock()
 	live := func(string) bool { return true }
