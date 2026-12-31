@@ -23,6 +23,7 @@ var meshSimNodes = []sim.NodeID{"n0", "n1", "n2", "n3"}
 const (
 	meshSimTickStep  = 100 * time.Millisecond
 	meshSimReportTTL = 600 * time.Millisecond
+	meshSimMaxDelay  = 4 * meshSimTickStep // the longest a message is on its way
 )
 
 // meshSimMsg is the state snapshot gossiped between simulated mesh daemons.
@@ -547,12 +548,13 @@ func (c *meshSimCluster) checkStepInvariants() error {
 }
 
 // stabilize advances virtual time and delivers all due gossip messages for enough
-// rounds to expire crashed/isolated peers (> meshSimReportTTL) and for what then
-// changed to cross the mesh once. A route to a node that went that counted up to
-// MaxHops from daemon to daemon would still be there.
+// rounds to expire crashed/isolated peers (> meshSimReportTTL), from when the last
+// message they sent has come (<= meshSimMaxDelay), and for what then changed to
+// cross the mesh once. That a node that went is gone at once, and is not told
+// round the mesh, is for TestRouteToANodeThatWent.
 func (c *meshSimCluster) stabilize() {
 	// Each 160ms advance fires every live node's gossip ticker (100..151ms) at least once.
-	const rounds = int(meshSimReportTTL/(160*time.Millisecond)) + 1 + 3
+	const rounds = int((meshSimMaxDelay+meshSimReportTTL)/(160*time.Millisecond)) + 1 + 3
 	c.deliverAllDue()
 	for range rounds {
 		c.net.Advance(160 * time.Millisecond)
@@ -747,6 +749,7 @@ func TestMeshRouteDeterministicSimHomun(t *testing.T) {
 
 	faultCfg := sim.DefaultFaultConfig(meshSimNodes, meshSimTickStep)
 	faultCfg.MaxCrashed = 2
+	faultCfg.MaxDelayTicks = int(meshSimMaxDelay / meshSimTickStep)
 	faultCfg.CrashNodeWeight = 2
 	faultCfg.RestartNodeWeight = 2
 
