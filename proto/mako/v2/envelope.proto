@@ -409,6 +409,9 @@ message Envelope {
     InstructionDeleted instruction_deleted = 312;
     PreviewInstructions preview_instructions = 313;
     InstructionPreview instruction_preview = 314;
+
+    // An attached session's stream, besides those from 40 on.
+    PauseOutput pause_output = 315;
   }
 }
 

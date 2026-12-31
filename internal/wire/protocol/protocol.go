@@ -69,6 +69,7 @@ const (
 	TypeInput                   Type = "input"
 	TypeOutput                  Type = "output"
 	TypeResize                  Type = "resize"
+	TypePauseOutput             Type = "pause_output"
 	TypeSnapshot                Type = "snapshot"
 	TypeExited                  Type = "exited"
 	TypeListDir                 Type = "list_dir"

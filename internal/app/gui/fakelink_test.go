@@ -20,6 +20,7 @@ type fakeLink struct {
 	input   bytes.Buffer
 	resizes [][4]uint16 // cols, rows, and a cell in pixels
 	colors  []*protocol.TerminalColors
+	pauses  []bool    // whether the output was to wait, each time it was said
 	conn    *termConn // the terminal on it, whose sends typed waits for
 }
 
@@ -62,6 +63,13 @@ func (f *fakeLink) Colors(c *protocol.TerminalColors) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.colors = append(f.colors, c)
+	return nil
+}
+
+func (f *fakeLink) PauseOutput(paused bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pauses = append(f.pauses, paused)
 	return nil
 }
 

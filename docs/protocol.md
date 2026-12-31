@@ -1204,9 +1204,22 @@ If the front-end reads too slowly and the session drops it, the daemon
 subscribes again and sends a fresh snapshot rather than an exit. A front-end
 must accept a snapshot at any point and reset its screen to it.
 
+A front-end that shows none of a session for now sends **`pause_output`**
+(`PauseOutput`) with `paused`, and one without it once it shows the session
+again. Meanwhile the session's node sends no output, but for a piece that was
+already on its way, and still sends `exited`. It keeps up to 256 KiB of what
+the program prints, and sends that when the output goes on; when more came,
+it sends a fresh snapshot instead. `input` and `resize` are taken as ever,
+and the session counts as watched. A daemon that predates it ignores it, and
+sends the output all along. The desktop pauses a tab of another node's
+session that has been out of sight for 30 seconds, or whose chat shows in
+place of its terminal; what the program copies with OSC 52 meanwhile reaches
+the clipboard only if it is among what was kept.
+
 From the front-end: **`input`** (bytes for the PTY) and **`resize`** (columns
 and rows, and a cell's size in pixels where the front-end draws images,
-zero to keep the last), each naming the `session_id`. Anything else is
+zero to keep the last), each naming the `session_id`, and `pause_output`.
+Anything else is
 ignored. The pixel size is what the PTY reports to programs that ask for
 the window's size in pixels and what the daemon's terminal sizes Kitty
 images placed in cells by; a styled snapshot ends with the Kitty images on

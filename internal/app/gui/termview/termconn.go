@@ -71,6 +71,14 @@ type Conn struct {
 	// unpainted lets go of cells and clusters once no view painted the
 	// terminal for shownFor (see frame).
 	unpainted *time.Timer
+	// rest pauses the output once no view showed the terminal for
+	// restAfter, nil for a session whose output costs nothing to follow.
+	// showing is that a view does, and resting that the output is paused, so
+	// that the title, the progress and the modes held here may be behind the
+	// session's.
+	rest             *time.Timer
+	restAfter        time.Duration
+	showing, resting bool
 	// compressTimer runs the compression of the scrollback (see
 	// termcompress.go). It is made, stopped, before the terminal is shared
 	// and never replaced, as compressPass resets it without the lock.
@@ -150,6 +158,50 @@ type Conn struct {
 	placements []gostty.RenderImagePlacement
 	images     []placedImage
 	textures   map[uint32]*imageTexture
+}
+
+// restAfter is how long a terminal is shown nowhere before its output is
+// paused: longer than going through a few tabs and back takes.
+const restAfter = 30 * time.Second
+
+// RestUnshown has the session's output paused while no view shows the
+// terminal: for one of another node, whose output crosses the network. A
+// terminal dialed and never shown rests too, as behind its session's chat.
+func (t *Conn) RestUnshown() { t.restUnshown(restAfter) }
+
+func (t *Conn) restUnshown(after time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.rest == nil && !t.closed {
+		t.rest = time.AfterFunc(after, t.restNow)
+		t.restAfter = after
+	}
+}
+
+// restNow pauses the output, unless a view shows the terminal by now.
+func (t *Conn) restNow() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.exited || t.err != nil || t.resting || t.showing {
+		return
+	}
+	t.resting = true
+	t.out.sendPaused(true)
+}
+
+// shown has the output go on, as a view paints the terminal.
+func (t *Conn) shown() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.rest == nil || t.closed {
+		return
+	}
+	t.showing = true
+	t.rest.Stop()
+	if t.resting {
+		t.resting = false
+		t.out.sendPaused(false)
+	}
 }
 
 // Dial attaches to a session and starts reading its stream.
@@ -847,6 +899,10 @@ func (t *Conn) setPaintedRows(v *View, top, height float64, known bool) {
 func (t *Conn) forgetView(v *View) {
 	t.setPaintedAt(v, nil, ggui.Rect{}, false)
 	t.mu.Lock()
+	if t.rest != nil && !t.closed && len(t.placesNow()) == 0 {
+		t.showing = false
+		t.rest.Reset(t.restAfter)
+	}
 	released := t.sizer == v
 	if released {
 		t.sizer = nil
@@ -1185,7 +1241,7 @@ func (t *Conn) Enter() []byte {
 	var buf frameBuffer
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || input.EncodeKey(&buf, t.vt.Terminal(), input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter}, "") != nil {
+	if t.closed || t.resting || input.EncodeKey(&buf, t.vt.Terminal(), input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter}, "") != nil {
 		return nil
 	}
 	t.vt.Terminal().ScrollViewport(gostty.ScrollViewportBottom())
@@ -1642,7 +1698,7 @@ func (t *Conn) BusyState() (bool, bool) {
 	if t.exited {
 		return false, true
 	}
-	if t.closed || t.err != nil {
+	if t.closed || t.err != nil || t.resting {
 		return false, false
 	}
 	return t.progress.Busy(time.Now()), t.progress.Known()
@@ -1659,7 +1715,7 @@ func (t *Conn) Failed() bool {
 func (t *Conn) WindowTitle() (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.title, t.titleKnown
+	return t.title, t.titleKnown && !t.resting
 }
 
 // close detaches and releases the terminal. The session keeps running.
@@ -1693,6 +1749,9 @@ func (t *Conn) Close() {
 	if t.unpainted != nil {
 		t.unpainted.Stop()
 	}
+	if t.rest != nil {
+		t.rest.Stop()
+	}
 	t.compressTimer.Stop()
 	liveTerms.Delete(t)
 	t.endFindLocked()
@@ -1709,6 +1768,8 @@ type SessionLink interface {
 	Resize(cols, rows, cellW, cellH uint16) error
 	// Colors tells the session's terminal the window's colours.
 	Colors(c *protocol.TerminalColors) error
+	// PauseOutput has the session's output wait, or sends it on.
+	PauseOutput(paused bool) error
 	Close() error
 }
 

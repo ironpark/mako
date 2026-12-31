@@ -3197,5 +3197,24 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.InstructionPreview getInstructionPreview();
 
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   * @return Whether the pauseOutput field is set.
+   */
+  boolean hasPauseOutput();
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   * @return The pauseOutput.
+   */
+  dev.ironpark.mako.v2.PauseOutput getPauseOutput();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }
