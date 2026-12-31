@@ -53,4 +53,15 @@ public interface WatchChatOrBuilder extends
    */
   com.google.protobuf.ByteString
       getAgentBytes();
+
+  /**
+   * <pre>
+   * pack_stream asks for the stream's frames packed as one zstd stream, as
+   * Attach's does: each tells all that has streamed so far.
+   * </pre>
+   *
+   * <code>bool pack_stream = 4 [json_name = "packStream"];</code>
+   * @return The packStream.
+   */
+  boolean getPackStream();
 }

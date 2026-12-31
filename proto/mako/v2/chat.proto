@@ -71,6 +71,9 @@ message WatchChat {
   string node_id = 1;
   string session_id = 2;
   string agent = 3; // a subagent of the session's, "" for its own
+  // pack_stream asks for the stream's frames packed as one zstd stream, as
+  // Attach's does: each tells all that has streamed so far.
+  bool pack_stream = 4;
 }
 
 // ChatLive answers WatchChat, as often as the conversation moves.

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
+	"google.golang.org/protobuf/proto"
 )
 
 // A frame between daemons is compressed with zstd when that makes it
@@ -90,6 +91,21 @@ func decompressTo(dst, b []byte) ([]byte, error) {
 	return decoder().DecodeAll(b, dst)
 }
 
+// AskPackedStream has req ask for its stream's frames packed as one, when
+// it is of a stream whose frames repeat what came before. Only a relay that
+// unpacks them for its front-end asks. A daemon that does not know a
+// request's pack_stream sends its frames as before.
+func AskPackedStream(req proto.Message) {
+	switch r := req.(type) {
+	case *Attach:
+		r.PackStream = true
+	case *WatchChat:
+		r.PackStream = true
+	case *SubscribeSession:
+		r.PackStream = true
+	}
+}
+
 // packed is b compressed, or false when that does not save an eighth of it.
 func packed(b []byte) ([]byte, bool) {
 	if len(b) < packMin {
@@ -103,13 +119,15 @@ func packed(b []byte) ([]byte, bool) {
 }
 
 // An attached session's output repeats itself: a spinner redrawn, a status
-// line, the same colours and cursor moves. Each of those frames is too
-// small to pack alone, but packed as pieces of one zstd stream, each
-// costs only what is new since the frames before it. A frame so packed
+// line, the same colours and cursor moves. So does a conversation followed:
+// a reply being written is told whole, ten times a second. Each of those
+// frames is too small to pack alone, or tells again what the last did, but
+// packed as pieces of one zstd stream, each costs only what is new since
+// the frames before it. A frame so packed
 // has streamedBit set in its length, and starts with its envelope's size
 // as a uvarint; the rest is the stream's next piece, flushed so it can be
 // read as it comes. Only a reader that asked for it gets one: see
-// Attach.pack_stream.
+// AskPackedStream.
 const (
 	streamedBit = 1 << 30
 	// streamWindow is how far back a streamed frame may refer: a few

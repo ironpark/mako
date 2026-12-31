@@ -135,6 +135,10 @@ daemon that asked reads these, as it unpacks every frame for its socket;
 a daemon relaying the attach between two others passes them on as they
 came, and a daemon that does not know `pack_stream` sends frames as before.
 
+`watch_chat` and `subscribe_session` have a `pack_stream` too, set and
+answered alike. A reply being written is told whole, up to ten times a
+second, so each of its frames repeats all but the last few words.
+
 The `Envelope` is an `id`, a `within_ms`, and a `body` oneof, one field for
 each message type:
 

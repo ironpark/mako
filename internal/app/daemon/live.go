@@ -874,6 +874,9 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 			return ctx.Err()
 		}
 	}
+	if req.GetPackStream() {
+		stream.PackStream()
+	}
 	key := liveKey(id, subagent)
 	size := func() int64 {
 		fi, err := homefs.Stat(d.liveLog(s, subagent))

@@ -353,9 +353,6 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if d.local(req.GetNodeId()) {
 			return d.unsupportedLocal(env.Type())
 		}
-		if !stream.Packs() {
-			req.PackStream = true
-		}
 		return d.relayToPeer(ctx, protocol.TypeAttach, req, stream)
 
 	case protocol.TypeTunnel:
@@ -651,6 +648,10 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		openCancel()
 		return err
 	}
+	unpacks := isFramedRelay(typ) && !client.Packs()
+	if unpacks {
+		protocol.AskPackedStream(req)
+	}
 	stopOpen := context.AfterFunc(openCtx, func() { _ = peer.Close() })
 	handshakeErr := func() error {
 		if err := peer.Send(typ, "", req); err != nil {
@@ -673,7 +674,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 		return handshakeErr
 	}
 	splice := transport.Splice
-	if isFramedRelay(typ) && !client.Packs() {
+	if unpacks {
 		splice = transport.SpliceUnpacking
 	}
 	if err := splice(ctx, client, peer); err != nil && !isClosed(err) {
