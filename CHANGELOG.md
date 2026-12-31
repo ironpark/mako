@@ -17,6 +17,10 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 
 Update every computer to get all of this. Those still on an older version keep working with the new one, and are sent what they were before.
 
+### Files
+
+- A large file no longer loses its syntax colours on a slow or busy computer (`#377`).
+
 ## [v0.38.0] — 2026-12-31
 
 ### Android: a new design
