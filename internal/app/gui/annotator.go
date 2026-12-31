@@ -797,13 +797,9 @@ func annotateComments(a *annotator) ggui.Widget {
 type markedThumb struct {
 	child ggui.Widget
 	image *markedImage
-	tag   ggui.Widget // in its bottom-left corner
-
-	tagSize ggui.Size
 }
 
 func (t *markedThumb) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t.tagSize = ggui.MeasureWidget(t.tag, c.Loosen(), env)
 	return ggui.MeasureWidget(t.child, c, env)
 }
 
@@ -812,6 +808,21 @@ func (t *markedThumb) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if items := signal.Get(t.image.history).Items(); len(items) > 0 && t.image.size.W > 0 {
 		annotate.Paint(dst.Clip(r), items, annotate.View{Size: t.image.size, Origin: r.Origin, Scale: r.Size.W / t.image.size.W}, 0, nil)
 	}
+}
+
+// taggedCell places tag in the bottom-left corner of child when it fits.
+type taggedCell struct {
+	child, tag ggui.Widget
+	tagSize    ggui.Size
+}
+
+func (t *taggedCell) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	t.tagSize = ggui.MeasureWidget(t.tag, c.Loosen(), env)
+	return ggui.MeasureWidget(t.child, c, env)
+}
+
+func (t *taggedCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(t.child, r)
 	if t.tagSize.W+8 <= r.Size.W && t.tagSize.H+8 <= r.Size.H {
 		dst.Paint(t.tag, ggui.Rct(ggui.Pt(r.Origin.X+4, r.Origin.Y+r.Size.H-t.tagSize.H-4), t.tagSize))
 	}

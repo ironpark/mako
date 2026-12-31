@@ -86,8 +86,12 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 type thumbLook struct {
 	named bool // shows nothing when it cannot be read
 	show  func(mdview.Image)
-	// over, when not nil, puts something on the picture.
+	// over, when not nil, puts something on the picture itself.
 	over func(mdview.Image, ggui.Widget) ggui.Widget
+	// tag, when not nil, sits in the bottom-left corner of the padded cell.
+	tag func(mdview.Image) ggui.Widget
+	// wrap, when not nil, wraps the interactive thumbnail (e.g. for a tooltip).
+	wrap func(mdview.Image, ggui.Widget) ggui.Widget
 	// marked, when not nil, is what is drawn on the image, which a copy of
 	// it has too.
 	marked *markedImage
@@ -128,7 +132,7 @@ func chatThumb(m *model, node, path string, look thumbLook) ggui.Widget {
 		case !v.Ready() && look.named:
 			return widget.EmptyBox()
 		case !v.Ready():
-			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
+			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(look.box.W)
 		default:
 			// Size, not the pixels: an SVG's are drawn at twice it.
 			shown := thumbSize(v.Size, look.box)
@@ -137,14 +141,22 @@ func chatThumb(m *model, node, path string, look thumbLook) ggui.Widget {
 				w = look.over(v, w)
 			}
 			w = look.cell(w, shown)
+			if look.tag != nil {
+				if tag := look.tag(v); tag != nil {
+					w = surface.Widget(&taggedCell{child: w, tag: tag})
+				}
+			}
 		}
-		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
-		if m == nil || path == "" {
-			return thumb
+		var thumb ggui.Widget = widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
+		if m != nil && path != "" {
+			thumb = ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
+				return m.imageMenu(node, path, open, look.marked)
+			})
 		}
-		return ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
-			return m.imageMenu(node, path, open, look.marked)
-		})
+		if look.wrap != nil {
+			thumb = look.wrap(v, thumb)
+		}
+		return thumb
 	})
 }
 
@@ -283,11 +295,11 @@ func chatImages(m *model, node string, held, named []string) ggui.Widget {
 // They are one row however many they are, which scrolls sideways past the
 // width there is, and to the files just attached.
 func attachmentStrip(m *model, a attachments) ggui.Widget {
-	var strip *widget.ScrollWidget
+	ctrl := &widget.ScrollController{}
 	shown := signal.Peek(a.paths)
-	strip = skin.Scroll(ggui.View(a.paths, func(paths []string) ggui.Widget {
-		if slices.ContainsFunc(paths, func(p string) bool { return !slices.Contains(shown, p) }) {
-			strip.Offset(math.Inf(1)) // the end, once the row is laid out
+	return skin.Scroll(ggui.View(a.paths, func(paths []string) ggui.Widget {
+		if n := len(paths); n > 0 && !slices.Contains(shown, paths[n-1]) {
+			ctrl.JumpTo(math.Inf(1)) // the end, once the row is laid out
 		}
 		shown = paths
 		if len(paths) == 0 {
@@ -301,17 +313,28 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) || isSVG(p) {
+				img := a.marks.of(p)
 				item = chatThumb(m, node, p, thumbLook{
 					show: func(v mdview.Image) { a.annotate(m, node, p, v) },
 					over: func(v mdview.Image, w ggui.Widget) ggui.Widget {
 						if !v.Ready() || !canAnnotate(p, v) {
 							return w
 						}
-						img := a.marks.of(p)
-						return ui.TooltipText(surface.Widget(&markedThumb{child: w, image: img, tag: markTag(img)}),
-							func() string { return markSummary(signal.Peek(img.history)) })
+						return surface.Widget(&markedThumb{child: w, image: img})
 					},
-					marked: a.marks.of(p),
+					tag: func(v mdview.Image) ggui.Widget {
+						if !v.Ready() || !canAnnotate(p, v) {
+							return nil
+						}
+						return markTag(img)
+					},
+					wrap: func(v mdview.Image, w ggui.Widget) ggui.Widget {
+						if !v.Ready() || !canAnnotate(p, v) {
+							return w
+						}
+						return ui.TooltipText(w, func() string { return markSummary(signal.Peek(img.history)) }).Key(chatImageKey(node, p))
+					},
+					marked: img,
 					size:   sizes[p],
 					box:    ggui.Sz(draftThumbW, draftThumbH),
 					min:    draftThumbMin,
@@ -325,10 +348,9 @@ func attachmentStrip(m *model, a attachments) ggui.Widget {
 			}
 			items[i] = surface.Widget(&cornered{child: item, corner: widget.Box(remove).Fill(skin.Surface1).Radius(5)})
 		}
-		// The scrollbar has the room under the row to itself.
-		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(0, 0, 10, 0)
-	})).Horizontal().FadeEdges(12).FollowEnd()
-	return strip
+		// Leave room around the row for the focus ring and the scrollbar lane below.
+		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(3, 3, 10, 3)
+	})).Controller(ctrl).Horizontal().FadeEdges(12).FollowEnd()
 }
 
 // cornered is its child, as large as the child is, with corner over its

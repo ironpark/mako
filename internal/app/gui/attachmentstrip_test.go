@@ -68,12 +68,21 @@ func TestAttachmentsStayOneRow(t *testing.T) {
 		probeUntil(t, p, "the start of the row", func() bool { return inStrip(p, "shot0.png") })
 	}
 	back()
-	signal.Set(state.attached, slices.Delete(slices.Clone(shots[:13]), 5, 6))
+	withoutFirst := slices.Clone(shots[1:13])
+	signal.Set(state.attached, withoutFirst)
+	for range 5 {
+		p.Frame()
+	}
+	if !inStrip(p, "shot1.png") {
+		t.Fatal("the row moved as an image was taken off")
+	}
+	// Restoring an image at its earlier index (e.g. Undo) keeps the row where it is.
+	signal.Set(state.attached, shots[:13])
 	for range 5 {
 		p.Frame()
 	}
 	if !inStrip(p, "shot0.png") {
-		t.Fatal("the row moved as an image was taken off")
+		t.Fatal("restoring the first image jumped away from it")
 	}
 	signal.Set(state.attached, shots)
 	probeUntil(t, p, "the image attached last", func() bool { return inStrip(p, "shot13.png") })
