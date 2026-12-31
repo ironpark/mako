@@ -733,7 +733,7 @@ func (d *Daemon) pokeStatus() {
 // and as sent to one that only lets it in, without.
 // A peer this daemon lets in may route through it, so it has routes, how
 // this daemon reaches each node, and relayed, the sessions of those nodes.
-func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public []byte) {
+func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public *meshstate.State) {
 	node := proto.CloneOf(st.GetNode())
 	node.LastSeen = timestamppb.Now()
 	sessions := append(slices.Clip(st.GetSessions()), relayed...)
@@ -760,7 +760,7 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 
 type peerStateItem struct {
 	peer p2p.Peer
-	data []byte
+	st   *meshstate.State
 }
 
 type peerStateWorker struct {
@@ -775,10 +775,10 @@ type stateSenders struct {
 	closed  bool
 	workers map[string]*peerStateWorker
 	wg      sync.WaitGroup
-	sendFn  func(context.Context, p2p.Peer, []byte)
+	sendFn  func(context.Context, p2p.Peer, *meshstate.State)
 }
 
-func statePayload(p p2p.Peer, shared, full, public []byte) []byte {
+func statePayload(p p2p.Peer, shared, full, public *meshstate.State) *meshstate.State {
 	switch {
 	case p.Trusts && p.TrustedBy:
 		return shared
@@ -791,9 +791,9 @@ func statePayload(p p2p.Peer, shared, full, public []byte) []byte {
 	}
 }
 
-func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, defaultSend func(context.Context, p2p.Peer, []byte)) {
+func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, st *meshstate.State, defaultSend func(context.Context, p2p.Peer, *meshstate.State)) {
 	id := p.ID.String()
-	if data == nil {
+	if st == nil {
 		s.drop(id)
 		return
 	}
@@ -824,7 +824,7 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, def
 		go s.runWorker(wctx, w, sendFn)
 	}
 	w.mu.Lock()
-	w.pending = &peerStateItem{peer: p, data: data}
+	w.pending = &peerStateItem{peer: p, st: st}
 	w.mu.Unlock()
 	s.mu.Unlock()
 	select {
@@ -833,7 +833,7 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, def
 	}
 }
 
-func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn func(context.Context, p2p.Peer, []byte)) {
+func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn func(context.Context, p2p.Peer, *meshstate.State)) {
 	defer s.wg.Done()
 	for {
 		select {
@@ -853,7 +853,7 @@ func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn
 				break
 			}
 			sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			sendFn(sendCtx, item.peer, item.data)
+			sendFn(sendCtx, item.peer, item.st)
 			cancel()
 		}
 	}
@@ -902,13 +902,13 @@ func (s *stateSenders) closeAndWait() {
 	s.wg.Wait()
 }
 
-func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public []byte) {
+func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public *meshstate.State) {
 	d.stateSenders.enqueue(ctx, p, statePayload(p, shared, full, public), d.sendStatePayload)
 }
 
 // sendStatePayload sends p the preselected state payload after re-verifying
 // that the peer's live trust state has not been demoted since enqueue.
-func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) {
+func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, st *meshstate.State) {
 	if d.p2p == nil {
 		return
 	}
@@ -916,7 +916,7 @@ func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) 
 	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
 		return
 	}
-	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, data); err != nil && ctx.Err() == nil {
+	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, st); err != nil && ctx.Err() == nil {
 		d.log.Debug("state send failed", "node", p.Name, "err", err)
 	}
 }
@@ -949,10 +949,6 @@ func sameSessions(a, b []*protocol.SessionInfo) bool {
 // nodes it knows of; and from one this daemon lets in, whether a window
 // of its answers approvals.
 func (d *Daemon) takeState(from p2p.Peer, data []byte) {
-	data, err := protocol.Decompress(data)
-	if err != nil {
-		return
-	}
 	st := &protocol.NodeState{}
 	if proto.Unmarshal(data, st) != nil {
 		return

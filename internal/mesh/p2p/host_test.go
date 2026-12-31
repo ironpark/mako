@@ -27,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
 
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -327,7 +328,7 @@ func TestStatesTravelWhereTrustRuns(t *testing.T) {
 	if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SendState(ctx, a.ID(), []byte("b's")); err != nil {
+	if err := b.SendState(ctx, a.ID(), meshstate.New([]byte("b's"))); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -341,7 +342,7 @@ func TestStatesTravelWhereTrustRuns(t *testing.T) {
 	if err := stranger.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 		t.Fatal(err)
 	}
-	_ = stranger.SendState(ctx, a.ID(), []byte("stranger's"))
+	_ = stranger.SendState(ctx, a.ID(), meshstate.New([]byte("stranger's")))
 	select {
 	case s := <-got:
 		t.Fatalf("a took a stranger's state %q", s)
@@ -1414,7 +1415,7 @@ func TestLargeStatePushDoesNotDropControlLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	large := bytes.Repeat([]byte("S"), (1<<20)+(256<<10))
-	if err := b.SendState(ctx, a.ID(), large); err != nil {
+	if err := b.SendState(ctx, a.ID(), meshstate.New(large)); err != nil {
 		t.Fatalf("SendState(1.25 MiB): %v", err)
 	}
 	select {
@@ -1800,7 +1801,7 @@ func TestStateStreamLifecycleRevocationAndOrdering(t *testing.T) {
 		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.SendState(ctx, a.ID(), []byte("s1")); err != nil {
+		if err := b.SendState(ctx, a.ID(), meshstate.New([]byte("s1"))); err != nil {
 			t.Fatalf("SendState s1: %v", err)
 		}
 		select {
@@ -1824,7 +1825,7 @@ func TestStateStreamLifecycleRevocationAndOrdering(t *testing.T) {
 		if err := b.Ensure(ctx, a.ID().String(), a.Addrs()); err != nil {
 			t.Fatalf("reconnect Ensure: %v", err)
 		}
-		if err := b.SendState(ctx, a.ID(), []byte("s2")); err != nil {
+		if err := b.SendState(ctx, a.ID(), meshstate.New([]byte("s2"))); err != nil {
 			t.Fatalf("SendState s2: %v", err)
 		}
 		select {
@@ -2095,7 +2096,7 @@ func TestRound3Hardening(t *testing.T) {
 		}()
 
 		// Trusted peer's state delivery uses the dedicated trusted stateSem and must succeed.
-		if err := trusted.SendStateFor(ctx, server.ID(), true, []byte("trusted-state")); err != nil {
+		if err := trusted.SendStateFor(ctx, server.ID(), true, meshstate.New([]byte("trusted-state"))); err != nil {
 			t.Fatalf("trusted SendStateFor blocked by saturated untrustedStateSem: %v", err)
 		}
 		select {
@@ -2127,10 +2128,10 @@ func TestRound3Hardening(t *testing.T) {
 			return ok && !p.Trusts && p.TrustedBy
 		})
 
-		if err := server.SendStateFor(ctx, client.ID(), true, []byte("private-only")); !errors.Is(err, ErrNotTrusted) {
+		if err := server.SendStateFor(ctx, client.ID(), true, meshstate.New([]byte("private-only"))); !errors.Is(err, ErrNotTrusted) {
 			t.Fatalf("SendStateFor(requireTrust=true) = %v, want ErrNotTrusted", err)
 		}
-		if err := server.SendStateFor(ctx, client.ID(), false, []byte("public-ok")); err != nil {
+		if err := server.SendStateFor(ctx, client.ID(), false, meshstate.New([]byte("public-ok"))); err != nil {
 			t.Fatalf("SendStateFor(requireTrust=false) = %v, want nil", err)
 		}
 		select {

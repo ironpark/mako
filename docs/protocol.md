@@ -14,7 +14,7 @@ and this document describes how the messages are used.
 | Stream | a connection to a request | IVNP destination port `4243` (`/mako/3`), one stream per request |
 | Access | the socket's file mode: this user alone | keys, one way: framed control stream on IVNP destination port `4244` |
 | Frames | length-prefixed protobuf `Envelope`s | the same, the larger compressed |
-| Pushed state | `watch` → `changed` | `NodeState` compressed with zstd on dedicated state streams on port `4245` |
+| Pushed state | `watch` → `changed` | `NodeState`, as a patch from the last the peer has, on dedicated state streams on port `4245` |
 
 ## Contents
 
@@ -1459,7 +1459,7 @@ A daemon multiplexes three virtual IVNP destination ports:
 |---|---|
 | `4243` (`/mako/3`) | Request streams, one IVNP stream per request, framed identically to the Unix socket. Open only to peers with an active control session that the daemon lets in; streams from untrusted or revoked peers are immediately reset (`FlagReset` / `ErrStreamReset`). |
 | `4244` (control) | Single persistent bidirectional control stream per peer carrying bounded framed trust introductions, access requests, and 15 s keepalive pings/pongs (with a 10 s initial handshake deadline and 45 s rolling read deadline). Simultaneous outbound dials are resolved deterministically by comparing `.b32.i2p` peer IDs. |
-| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB when the receiver trusts the sender, 1 MiB when only the sender trusts the receiver), and zstd-compressed protobuf payload, accepted only from peers where at least one direction of trust holds. |
+| `4245` (state) | Dedicated per-push `NodeState` streams carrying an 8-byte monotonic host-level sequence number, 4-byte length (up to 8 MiB when the receiver trusts the sender, 1 MiB when only the sender trusts the receiver), and zstd-compressed protobuf payload, whole or as a patch, answered with the number of the state the receiver has (see [State patches](#state-patches)); accepted only from peers where at least one direction of trust holds. |
 
 Each control frame on destination port `4244` is a 1-byte type tag followed
 by a 4-byte big-endian length (at most 16 KiB) and payload: JSON for trust
@@ -1521,6 +1521,33 @@ approval waits for an answer in a window on any node that may answer it;
 its `watching_secrets` counts so for the [secrets](#secrets) agents ask for. A
 change to sessions' `last_output` alone does not send at once; the next
 regular state carries it.
+
+<a id="state-patches"></a>
+**State patches.** Little of a state changes from one to the next, so a peer
+that has one is sent the next as what it adds to that. The receiver answers
+each state on the stream it came on with 8 bytes, big-endian: the sequence
+number of the state it now has and can take a patch from, 0 for none. The
+sender keeps the state so answered, and sends the next with the top bit of
+its length set, `0x80000000`, and the number of the state it is from after
+the header:
+
+```
+┌───────────┬──────────────────────────┬───────────┬──────────────────────────────┐
+│ seq: 8, BE│ 1 | length: 31 bits, BE  │ base: 8,BE│ zstd frame, base its history │
+└───────────┴──────────────────────────┴───────────┴──────────────────────────────┘
+```
+
+The zstd frame is of the whole encoded `NodeState`, compressed with the
+encoded base as a raw dictionary (ID 1) and with a checksum. What comes out
+is the state as if sent whole, so a field added to `NodeState` needs nothing
+here. A receiver that has another state than `base` takes nothing and answers
+with what it has, and the sender sends the same state whole at once, under
+the same number. Both keep only the last state agreed on, for as long as
+their control session lasts, and none over 1 MiB, which always goes whole.
+
+A daemon of a build before patches closes the stream without an answer. It is
+sent every state whole, as it always was, and an answer to it goes unread, so
+neither end asks the other's revision.
 
 A daemon tells its watching front-ends (`watch`) when a peer's state
 changes its nodes or sessions, so a window hears of a session started on

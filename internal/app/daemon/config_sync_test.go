@@ -29,6 +29,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	pluginregistry "github.com/ironpark/mako/internal/plugin/registry"
@@ -739,7 +740,7 @@ func TestAgentConfigSyncMixedRevisionPeer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := peerHost.SendState(ctx, a.p2p.ID(), protocol.Compress(rawState)); err != nil {
+		if err := peerHost.SendState(ctx, a.p2p.ID(), meshstate.New(rawState)); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "rev79 learns peer revision", func() bool {

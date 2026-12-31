@@ -13,7 +13,6 @@ package p2p
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +34,7 @@ import (
 	"gosuda.org/ivnp"
 
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 )
 
 const (
@@ -1078,20 +1078,19 @@ func (h *Host) EnsureAddr(ctx context.Context, addr string) error {
 
 func (h *Host) nextStateSeq() uint64 { return h.stateSeq.Add(1) }
 
-// SendState sends data, a compressed NodeState snapshot, to peer id over a
-// dedicated portState stream stamped with a monotonic Host-level sequence
-// number so oversized or timed-out snapshots never disrupt portControl.
-func (h *Host) SendState(ctx context.Context, id PeerID, data []byte) error {
-	return h.SendStateFor(ctx, id, false, data)
+// SendState sends st to peer id over a dedicated portState stream stamped
+// with a monotonic Host-level sequence number so oversized or timed-out
+// snapshots never disrupt portControl. It goes as a patch from the last state
+// the peer said it has, whole when there is none, and SendState returns once
+// the peer has answered, or gives no answer.
+func (h *Host) SendState(ctx context.Context, id PeerID, st *meshstate.State) error {
+	return h.SendStateFor(ctx, id, false, st)
 }
 
-// SendStateFor sends data over portState, additionally enforcing that local
+// SendStateFor sends st over portState, additionally enforcing that local
 // trust (Trusts) still holds across dial, registration, write, and retry when
 // requireTrust is true (private workspace/session snapshots).
-func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, data []byte) error {
-	if len(data) > maxStateBytes {
-		return fmt.Errorf("p2p: state payload of %d bytes exceeds limit %d", len(data), maxStateBytes)
-	}
+func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, st *meshstate.State) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -1114,15 +1113,18 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 	}
 	seq := h.nextStateSeq()
 
-	sendOnce := func() error {
+	sendOnce := func(base uint64, packed []byte) (uint64, error) {
+		if len(packed) > maxStateBytes {
+			return 0, fmt.Errorf("p2p: state payload of %d bytes exceeds limit %d", len(packed), maxStateBytes)
+		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 		if h.getControl(id) != sess || sess.isClosed() {
-			return errGone
+			return 0, errGone
 		}
 		if !stateAllowed() {
-			return ErrNotTrusted
+			return 0, ErrNotTrusted
 		}
 		dialCtx, dialCancel := context.WithCancel(ctx)
 		stopHost := context.AfterFunc(h.ctx, dialCancel)
@@ -1140,13 +1142,13 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 		dialCancel()
 		if err != nil {
 			if sess.isClosed() {
-				return errGone
+				return 0, errGone
 			}
-			return err
+			return 0, err
 		}
 		if !h.registerStateConn(id, sess, requireTrust, conn) {
 			resetConn(conn)
-			return errGone
+			return 0, errGone
 		}
 		stopCtx := context.AfterFunc(ctx, func() { resetConn(conn) })
 		defer func() {
@@ -1156,62 +1158,72 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 		}()
 		if ctx.Err() != nil {
 			resetConn(conn)
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 		if h.getControl(id) != sess || sess.isClosed() {
 			resetConn(conn)
-			return errGone
+			return 0, errGone
 		}
 		if !stateAllowed() {
 			resetConn(conn)
-			return ErrNotTrusted
+			return 0, ErrNotTrusted
 		}
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetWriteDeadline(deadline)
 		} else {
 			_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
 		}
-		var hdr [12]byte
-		binary.BigEndian.PutUint64(hdr[0:8], seq)
-		binary.BigEndian.PutUint32(hdr[8:12], uint32(len(data)))
-		if _, err := conn.Write(hdr[:]); err != nil {
-			return err
-		}
-		if len(data) > 0 {
-			if _, err := conn.Write(data); err != nil {
-				return err
-			}
+		if err := writeState(conn, seq, base, packed); err != nil {
+			return 0, err
 		}
 		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
-		return nil
+		return readStateAnswer(ctx, conn)
 	}
 
-	err := sendOnce()
-	// Immediately after initial handshake settle or a mid-session Reconsider()
-	// trust grant, the peer may not have processed the trust update yet and may
-	// reset the first portState stream. Retry briefly while ctx, control session,
-	// and required trust remain live.
-	for _, wait := range []time.Duration{50 * time.Millisecond, 150 * time.Millisecond, 300 * time.Millisecond} {
-		if err == nil || !errors.Is(err, ErrReset) {
-			break
+	send := func(base uint64, packed []byte) (uint64, error) {
+		answer, err := sendOnce(base, packed)
+		// Immediately after initial handshake settle or a mid-session Reconsider()
+		// trust grant, the peer may not have processed the trust update yet and may
+		// reset the first portState stream. Retry briefly while ctx, control session,
+		// and required trust remain live.
+		for _, wait := range []time.Duration{50 * time.Millisecond, 150 * time.Millisecond, 300 * time.Millisecond} {
+			if err == nil || !errors.Is(err, ErrReset) {
+				break
+			}
+			if ctx.Err() != nil || h.getControl(id) != sess || sess.isClosed() || !stateAllowed() {
+				break
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+				answer, err = sendOnce(base, packed)
+			case <-sess.closed:
+				timer.Stop()
+				return answer, errGone
+			case <-ctx.Done():
+				timer.Stop()
+				return 0, ctx.Err()
+			}
 		}
-		if ctx.Err() != nil || h.getControl(id) != sess || sess.isClosed() || !stateAllowed() {
-			break
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-			err = sendOnce()
-		case <-sess.closed:
-			timer.Stop()
-			return errGone
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		}
+		return answer, err
 	}
+
+	var answer uint64
+	var err error
+	last := sess.sentLast()
+	patch := st.Patch(last.state)
+	if patch != nil {
+		answer, err = send(last.seq, patch)
+	}
+	if patch == nil || err == nil && answer < seq { // it has not the state the patch is from
+		answer, err = send(0, st.Whole())
+	}
+	if err != nil {
+		answer = 0
+	}
+	sess.answered(seq, st, answer)
 	return err
 }
 

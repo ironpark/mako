@@ -1,4 +1,5 @@
-// Package meshstate encodes the state a daemon sends its peers.
+// Package meshstate encodes the state a daemon sends its peers, whole or as
+// what it adds to the one they have.
 package meshstate
 
 import (
@@ -30,19 +31,19 @@ type Encoder struct {
 	marshal func(proto.Message) ([]byte, error)
 
 	mu     sync.Mutex
-	last   map[Kind][]byte
+	last   map[Kind]*State
 	marred map[string]bool // what was last found to hold such text
 }
 
 // NewEncoder is an encoder that reports to log what it could not encode.
 func NewEncoder(log *slog.Logger) *Encoder {
-	return &Encoder{log: log, marshal: proto.Marshal, last: map[Kind][]byte{}, marred: map[string]bool{}}
+	// Deterministic, so that a state differs from the last by what changed.
+	return &Encoder{log: log, marshal: proto.MarshalOptions{Deterministic: true}.Marshal, last: map[Kind]*State{}, marred: map[string]bool{}}
 }
 
-// Encode is st as sent, compressed: a state goes to every peer every few
-// seconds. One that cannot be encoded at all is given up for the last of its
-// kind that could, nil if none was.
-func (e *Encoder) Encode(kind Kind, st *protocol.NodeState) []byte {
+// Encode is st as its peers are to have it. One that cannot be encoded at
+// all is given up for the last of its kind that could, nil if none was.
+func (e *Encoder) Encode(kind Kind, st *protocol.NodeState) *State {
 	b, err := e.marshal(st)
 	if err != nil {
 		b, err = e.marshal(e.mend(st))
@@ -53,7 +54,7 @@ func (e *Encoder) Encode(kind Kind, st *protocol.NodeState) []byte {
 		e.log.Error("this node's state cannot be encoded; its peers are sent the last that could", "err", err)
 		return e.last[kind]
 	}
-	e.last[kind] = protocol.Compress(b)
+	e.last[kind] = New(b)
 	return e.last[kind]
 }
 
