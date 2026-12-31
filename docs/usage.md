@@ -468,7 +468,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   anywhere on a chat, or on a new session's tab, are attached to its
   message; a folder dropped on a new session's tab is where the session
   works instead, when that is on this machine. A file dropped anywhere
-  else opens in a tab.
+  else opens in a tab. What is attached shows in one row over the message,
+  which scrolls sideways when it is longer than the window has room for.
 - **PDFs.** A PDF opens in a tab as its pages, from this machine or another,
   up to 64 MB and 20,000 pages. It opens fitted to the width of the pane; zoom with the
   buttons above it, or the wheel with Ctrl held (⌘ on a Mac), and **Fit

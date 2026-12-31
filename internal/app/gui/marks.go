@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -455,22 +456,30 @@ func placeOf(it annotate.Item, size ggui.Size) string {
 	return fmt.Sprintf("(%.0f, %.0f)", min(p.X, size.W-1), min(p.Y, size.H-1))
 }
 
-// markTag says over a thumbnail what is drawn on its image, or that it can
-// be drawn on.
+// markSummary says what is drawn on an image, or that it can be drawn on.
+func markSummary(h *annotate.History) string {
+	comments := len(annotate.Comments(h.Items()))
+	drawn := len(h.Items()) - comments
+	var said []string
+	if comments > 0 {
+		said = append(said, Tf("Comments %d", comments))
+	}
+	if drawn > 0 {
+		said = append(said, Tf("Marks %d", drawn))
+	}
+	return cmp.Or(strings.Join(said, " · "), T("Mark up"))
+}
+
+// markTag shows over a thumbnail that its image can be drawn on, and how
+// much is; markSummary says it in words.
 func markTag(img *markedImage) ggui.Widget {
 	return ggui.View(img.history, func(h *annotate.History) ggui.Widget {
-		comments := len(annotate.Comments(h.Items()))
-		drawn := len(h.Items()) - comments
-		var said []string
-		if comments > 0 {
-			said = append(said, Tf("Comments %d", comments))
+		items := h.Items()
+		glyph := pick(len(annotate.Comments(items)) > 0, "message-square", "pencil")
+		row := []ggui.Widget{icon(glyph).Size(11).Color(color.White)}
+		if len(items) > 0 {
+			row = append(row, widget.Text(strconv.Itoa(len(items))).Size(11).Color(color.White).NoWrap())
 		}
-		if drawn > 0 {
-			said = append(said, Tf("Marks %d", drawn))
-		}
-		return widget.Box(widget.Row(
-			icon(pick(comments > 0, "message-square", "pencil")).Size(11).Color(color.White),
-			widget.Text(cmp.Or(strings.Join(said, " · "), T("Mark up"))).Size(11).Color(color.White).NoWrap(),
-		).Gap(4).Align(widget.AlignCenter)).Fill(color.NRGBA{0x14, 0x17, 0x16, 0xE0}).Radius(5).Pad(2, 6)
+		return widget.Box(widget.Row(row...).Gap(3).Align(widget.AlignCenter)).Fill(color.NRGBA{0x14, 0x17, 0x16, 0xE0}).Radius(5).Pad(2, 4)
 	})
 }
