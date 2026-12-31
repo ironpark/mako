@@ -69,6 +69,14 @@ func (a *Attachment) Colors(c *protocol.TerminalColors) error {
 	return a.s.Send(protocol.TypeResize, "", &protocol.Resize{SessionId: a.sessionID, Colors: c})
 }
 
+// PauseOutput has the session's output wait while nothing shows it, or
+// sends it on. A daemon that does not know of it sends it all the same.
+func (a *Attachment) PauseOutput(paused bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.s.Send(protocol.TypePauseOutput, "", &protocol.PauseOutput{SessionId: a.sessionID, Paused: paused})
+}
+
 // Close detaches; the session keeps running.
 func (a *Attachment) Close() error {
 	return a.s.Hangup()

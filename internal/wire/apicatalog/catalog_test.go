@@ -24,6 +24,7 @@ func TestEveryEnvelopeBodyFieldIsCovered(t *testing.T) {
 		string(protocol.TypeWelcome):           true,
 		string(protocol.TypeError):             true,
 		string(protocol.TypeClientActionReply): true,
+		string(protocol.TypePauseOutput):       true, // said on an attach's stream alone
 	}
 
 	covered := map[string]bool{}

@@ -9,6 +9,11 @@ import (
 // resynced from a snapshot rather than stalling the PTY.
 const maxPending = 8 << 20
 
+// restPending is how much output a front-end that rests is kept: enough for
+// one shown again soon to go on where it was, and past it the screen as it
+// then is costs less to send.
+const restPending = 256 << 10
+
 // Subscription is one front-end's view of a session's live output. Chunks
 // queue up while the reader is busy, and Next coalesces whatever is ready
 // into one slice, so a burst becomes one frame instead of many. A reader
@@ -23,7 +28,10 @@ type Subscription struct {
 	bytes  int
 	read   []byte // coalescing buffer reused by Next
 	closed bool
-	signal chan struct{}
+	// resting is set in Rest, and behind once more came than is kept
+	// meanwhile: the rest is let go of, as the front-end is sent the screen.
+	resting, behind bool
+	signal          chan struct{}
 }
 
 // Next waits for output and returns everything queued, coalesced into one
@@ -65,6 +73,40 @@ func (sub *Subscription) Next(ctx context.Context) ([]byte, bool) {
 	}
 }
 
+// Rest lets output wait while the front-end shows none of it, until paused
+// says false, the session exits or ctx ends. It reports whether more came
+// than is kept: Next would then leave a gap, and the reader starts over from
+// a snapshot. The subscription stays the session's, which is watched as
+// before. The goroutine that calls Next calls it.
+func (sub *Subscription) Rest(ctx context.Context, paused <-chan bool) (behind bool) {
+	sub.mu.Lock()
+	sub.resting = true
+	sub.mu.Unlock()
+	defer func() {
+		sub.mu.Lock()
+		sub.resting = false
+		behind = sub.behind
+		sub.mu.Unlock()
+	}()
+	for {
+		sub.mu.Lock()
+		closed := sub.closed
+		sub.mu.Unlock()
+		if closed {
+			return
+		}
+		select {
+		case p := <-paused:
+			if !p {
+				return
+			}
+		case <-sub.signal:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // Close detaches the subscription. The session keeps running.
 func (sub *Subscription) Close() {
 	sub.s.mu.Lock()
@@ -90,6 +132,12 @@ func (sub *Subscription) push(p []byte) bool {
 	if sub.closed {
 		sub.mu.Unlock()
 		return false
+	}
+	if sub.behind || sub.resting && sub.bytes+len(p) > restPending {
+		sub.behind = true
+		sub.chunks, sub.bytes = nil, 0
+		sub.mu.Unlock()
+		return true
 	}
 	if sub.bytes+len(p) > maxPending {
 		sub.closed = true

@@ -372,6 +372,7 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// drawn does; one into no image, as a test's probe paints, may not know.
 	// The copy is the terminal's latest, whichever view made it, so a view
 	// never paints from cells another's paint has since rewritten.
+	t.conn.shown()
 	f, ok := t.conn.lastFrame()
 	if !ok || dst.Image == nil || dst.Shows(r) {
 		var err error

@@ -1145,16 +1145,18 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Inbound frames on an attached stream are input and resize only.
+	// Inbound frames on an attached stream are input, resize and
+	// pause_output only.
 	// readInput is the stream's one reader until the front-end hangs up,
 	// so the attach waits for it: serveStream reads the stream next. An
 	// error is told the front-end first, as it hangs up once it hears of
 	// the attach's end; a daemon stopping hangs up itself.
 	input := make(chan struct{})
+	paused := make(chan bool, 1) // the last the front-end said, until taken
 	go func() {
 		defer close(input)
 		defer cancel()
-		w.readInput(s)
+		w.readInput(s, paused)
 	}()
 	defer func() {
 		hadErr := err != nil
@@ -1190,6 +1192,17 @@ func (d *Daemon) attachLocal(ctx context.Context, req *protocol.Attach, w attach
 	}()
 
 	for {
+		select {
+		case p := <-paused:
+			if p && sub.Rest(ctx, paused) {
+				sub.Close()
+				if err := resync(); err != nil {
+					return err
+				}
+			}
+			continue
+		default:
+		}
 		chunk, ok := sub.Next(ctx)
 		if !ok {
 			if ctx.Err() != nil {
@@ -1262,9 +1275,9 @@ func (w attachWire) exited(ex *protocol.Exited) error {
 	return w.stream.Send(protocol.TypeExited, w.id, ex)
 }
 
-// readInput feeds the front-end's input and resizes to s until the stream
-// ends.
-func (w attachWire) readInput(s *session.Session) {
+// readInput feeds the front-end's input and resizes to s, and to paused
+// whether it wants the output, until the stream ends.
+func (w attachWire) readInput(s *session.Session, paused chan bool) {
 	for {
 		in, err := w.stream.Recv()
 		if err != nil {
@@ -1275,6 +1288,12 @@ func (w attachWire) readInput(s *session.Session) {
 			_, _ = s.Write(in.GetInput().GetData())
 		case protocol.TypeResize:
 			_ = resize(s, in.GetResize())
+		case protocol.TypePauseOutput:
+			select {
+			case <-paused: // moot: only the last counts
+			default:
+			}
+			paused <- in.GetPauseOutput().GetPaused()
 		}
 	}
 }

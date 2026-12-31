@@ -92,6 +92,8 @@ func (s *stalledLink) Colors(c *protocol.TerminalColors) error {
 	return nil
 }
 
+func (s *stalledLink) PauseOutput(bool) error { return s.wait() }
+
 func (s *stalledLink) Close() error {
 	s.once.Do(func() { close(s.closed) })
 	return nil

@@ -275,6 +275,7 @@ public  final class Envelope extends
     INSTRUCTION_DELETED(312),
     PREVIEW_INSTRUCTIONS(313),
     INSTRUCTION_PREVIEW(314),
+    PAUSE_OUTPUT(315),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -539,6 +540,7 @@ public  final class Envelope extends
         case 312: return INSTRUCTION_DELETED;
         case 313: return PREVIEW_INSTRUCTIONS;
         case 314: return INSTRUCTION_PREVIEW;
+        case 315: return PAUSE_OUTPUT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -14162,6 +14164,76 @@ public  final class Envelope extends
     }
   }
 
+  public static final int PAUSE_OUTPUT_FIELD_NUMBER = 315;
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPauseOutput() {
+    return bodyCase_ == 315;
+  }
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PauseOutput getPauseOutput() {
+    if (bodyCase_ == 315) {
+       return (dev.ironpark.mako.v2.PauseOutput) body_;
+    }
+    return dev.ironpark.mako.v2.PauseOutput.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   */
+  private void setPauseOutput(dev.ironpark.mako.v2.PauseOutput value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 315;
+  }
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   */
+  private void mergePauseOutput(dev.ironpark.mako.v2.PauseOutput value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 315 &&
+        body_ != dev.ironpark.mako.v2.PauseOutput.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.PauseOutput.newBuilder((dev.ironpark.mako.v2.PauseOutput) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 315;
+  }
+  /**
+   * <pre>
+   * An attached session's stream, besides those from 40 on.
+   * </pre>
+   *
+   * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+   */
+  private void clearPauseOutput() {
+    if (bodyCase_ == 315) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -27591,6 +27663,78 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPauseOutput() {
+      return instance.hasPauseOutput();
+    }
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PauseOutput getPauseOutput() {
+      return instance.getPauseOutput();
+    }
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    public Builder setPauseOutput(dev.ironpark.mako.v2.PauseOutput value) {
+      copyOnWrite();
+      instance.setPauseOutput(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    public Builder setPauseOutput(
+        dev.ironpark.mako.v2.PauseOutput.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPauseOutput(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    public Builder mergePauseOutput(dev.ironpark.mako.v2.PauseOutput value) {
+      copyOnWrite();
+      instance.mergePauseOutput(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * An attached session's stream, besides those from 40 on.
+     * </pre>
+     *
+     * <code>.mako.v2.PauseOutput pause_output = 315 [json_name = "pauseOutput"];</code>
+     */
+    public Builder clearPauseOutput() {
+      copyOnWrite();
+      instance.clearPauseOutput();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -27860,9 +28004,10 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.InstructionDeleted.class,
             dev.ironpark.mako.v2.PreviewInstructions.class,
             dev.ironpark.mako.v2.InstructionPreview.class,
+            dev.ironpark.mako.v2.PauseOutput.class,
           };
           java.lang.String info =
-              "\u0000\u00fb\u0001\u0000\u0001\u013a\u00fb\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00fc\u0001\u0000\u0001\u013b\u00fc\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -27897,7 +28042,7 @@ public  final class Envelope extends
               "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
               "<\u0000\u012d<\u0000\u012e<\u0000\u012f<\u0000\u0130<\u0000\u0131<\u0000\u0132<\u0000" +
               "\u0133<\u0000\u0134<\u0000\u0135<\u0000\u0136<\u0000\u0137<\u0000\u0138<\u0000\u0139" +
-              "<\u0000\u013a<\u0000";
+              "<\u0000\u013a<\u0000\u013b<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

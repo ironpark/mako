@@ -513,7 +513,7 @@ func (m *model) attach(id string) {
 	m.sessions.setDialing(id, true)
 	post, wake := m.post, m.wake
 	n, _ := m.nodeInfo(info.GetNodeId())
-	goos := n.GetOs()
+	goos, remote := n.GetOs(), m.remoteID(info.GetNodeId()) != ""
 	tap := m.recorder.tap(id, info.GetAgent(), goos)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -521,7 +521,7 @@ func (m *model) attach(id string) {
 		c, err := m.link.client(ctx)
 		var conn *termConn
 		if err == nil {
-			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) }, clipboardWriter(post))
+			conn, err = dialTerm(context.Background(), c, info, goos, remote, tap, wake, func() { post(m.syncTitles) }, clipboardWriter(post))
 		}
 		post(func() {
 			m.sessions.setDialing(id, false)
