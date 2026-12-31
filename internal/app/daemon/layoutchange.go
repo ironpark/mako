@@ -99,7 +99,7 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 	}
 
 	now, after := d.layouts.clock()
-	var replaced <-chan struct{}
+	var withdrawn <-chan struct{}
 	if !allowed {
 		d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
 		input := ""
@@ -107,7 +107,7 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 			input = indentInput(c.doc)
 		}
 		var ok bool
-		replaced, ok = s.HoldDetachedApproval(&protocol.Approval{
+		withdrawn, ok = s.HoldDetachedApproval(&protocol.Approval{
 			Id:      id,
 			Tool:    c.tool,
 			Detail:  c.summary,
@@ -175,7 +175,7 @@ func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutCha
 				case <-give:
 					tick.Stop()
 					return
-				case <-replaced:
+				case <-withdrawn:
 					tick.Stop()
 					return
 				case <-s.Done():

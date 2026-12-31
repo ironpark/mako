@@ -213,7 +213,7 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 	if u := mp.Usage(); u != "" {
 		call += " " + u
 	}
-	replaced, ok := s.HoldDetachedApproval(&protocol.Approval{
+	withdrawn, ok := s.HoldDetachedApproval(&protocol.Approval{
 		Id:     id,
 		Tool:   toolSaveMetaPrompt,
 		Detail: call,
@@ -259,7 +259,7 @@ func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in sav
 				}
 			case <-give:
 				return
-			case <-replaced:
+			case <-withdrawn:
 				return
 			case <-s.Done():
 				return

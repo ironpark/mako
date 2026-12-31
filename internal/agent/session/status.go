@@ -128,7 +128,7 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	}
 	turned := s.turnLocked(now)
 	status, at := s.deriveLocked(now, true)
-	approval := s.approval.GetId()
+	approval := s.shownApprovalLocked().GetId()
 	authErr := s.authError
 	progStatus := s.progStatus
 	if s.state == protocol.StateExited {
@@ -304,7 +304,7 @@ func (s *Session) deriveLocked(now time.Time, subagents bool) (protocol.AgentSta
 	switch {
 	case s.state == protocol.StateExited:
 		return "", s.statusAt
-	case s.approval != nil && !s.approvalDetached:
+	case s.approval != nil:
 		return protocol.AgentWaiting, s.statusAt
 	}
 	if status, at, ok := s.screenStatusLocked(now); ok {

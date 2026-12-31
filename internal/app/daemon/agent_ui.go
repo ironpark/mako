@@ -214,7 +214,7 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 		return "", err
 	}
 	d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
-	replaced, ok := s.HoldDetachedApproval(&protocol.Approval{
+	withdrawn, ok := s.HoldDetachedApproval(&protocol.Approval{
 		Id:      stageID,
 		Tool:    toolShowUI,
 		Detail:  summary,
@@ -262,7 +262,7 @@ func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id strin
 				}
 			case <-give:
 				return
-			case <-replaced:
+			case <-withdrawn:
 				return
 			case <-s.Done():
 				return
