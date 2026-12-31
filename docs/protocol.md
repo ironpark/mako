@@ -339,8 +339,18 @@ fills with the whole mesh.
 with its own sessions and those every peer that lets it in
 [sent](#the-mesh-over-ivnp) in the last 20 seconds; it asks no one. A
 daemon asked by a peer answers with its own sessions only. A peer's state
-carries the sessions of the nodes it reaches too, which a daemon that
-reaches those nodes through it keeps; it drops the rest.
+carries the sessions of the nodes it reaches too, for a daemon that reaches
+those nodes through it; one takes no others.
+
+So a daemon leaves out of a peer's state the sessions of that peer itself and
+of the nodes it said, in its own `peers`, it reaches by a way that is not
+through this daemon, and marks those nodes `sessions_left_out` (revision
+112). Where every node is linked to every other nothing is relayed. When a
+route changes, the peer newly on the way has left the sessions out until it
+hears of that, within a second or two; the receiver lists them as it last had
+them meanwhile, for at most 20 seconds. A peer that does not let the daemon
+in, or is of an older revision, is sent them all. A change to what is relayed
+is sent at once to the peers that are sent it, and to no others.
 
 `list_nodes`, `watch` and `access` are answered by the daemon itself.
 
@@ -381,6 +391,7 @@ message Node {
   string owner = 17;   // the fingerprint of the SSH key vouching for it
   uint32 hops = 18;    // daemons a request goes through to it: 1 when it lets the daemon in, 0 for unreachable
   string via = 19;     // the peer a request to it goes to first, when hops is more than 1
+  bool sessions_left_out = 27; // in a state's peers: it is reached, and its sessions are not in the state
   string link = 20;    // the daemon's own IVNP link to it: up, linking, down; "" for itself or none
   string link_error = 21; // why the last try at a link down failed
   google.protobuf.Timestamp relink_at = 22; // when a link down is tried again
@@ -1499,7 +1510,7 @@ themselves:
 ```proto
 message NodeState {
   Node node = 1;                     // the daemon itself
-  repeated SessionInfo sessions = 2; // its own, and those of the nodes it reaches
+  repeated SessionInfo sessions = 2; // its own, and those of the nodes the peer reaches through it
   bool watching_approvals = 3;       // a front-end of its answers approvals
   repeated Node peers = 4;           // the other nodes it knows of, with how it reaches them
   Workspace workspace = 5;           // its state, or its digest; see Workspaces
