@@ -194,8 +194,12 @@ type Node struct {
 	// (revision 81). Only populated for local front-ends; never sent to peers
 	// or plugins, and never carries raw endpoints, paths, or secrets.
 	AgentSyncConflicts map[string]string `protobuf:"bytes,26,rep,name=agent_sync_conflicts,json=agentSyncConflicts,proto3" json:"agent_sync_conflicts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// sessions_left_out, in the peers of a daemon's state, says the daemon
+	// reaches the node and leaves its sessions out of the state, since the
+	// receiver is the node or said it reaches it another way (revision 112).
+	SessionsLeftOut bool `protobuf:"varint,27,opt,name=sessions_left_out,json=sessionsLeftOut,proto3" json:"sessions_left_out,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Node) Reset() {
@@ -408,6 +412,13 @@ func (x *Node) GetAgentSyncConflicts() map[string]string {
 		return x.AgentSyncConflicts
 	}
 	return nil
+}
+
+func (x *Node) GetSessionsLeftOut() bool {
+	if x != nil {
+		return x.SessionsLeftOut
+	}
+	return false
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -3093,7 +3104,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
 	"\x04hops\x18\x06 \x01(\rR\x04hopsJ\x04\b\x01\x10\x02J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\anode_idR\ais_peerR\bauth_tagR\x05token\",\n" +
 	"\aWelcome\x12!\n" +
-	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xf6\x06\n" +
+	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xa2\a\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3124,7 +3135,8 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x10workspace_digest\x18\x17 \x01(\fR\x0fworkspaceDigest\x121\n" +
 	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\x12\x1b\n" +
 	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\x12W\n" +
-	"\x14agent_sync_conflicts\x18\x1a \x03(\v2%.mako.v2.Node.AgentSyncConflictsEntryR\x12agentSyncConflicts\x1aE\n" +
+	"\x14agent_sync_conflicts\x18\x1a \x03(\v2%.mako.v2.Node.AgentSyncConflictsEntryR\x12agentSyncConflicts\x12*\n" +
+	"\x11sessions_left_out\x18\x1b \x01(\bR\x0fsessionsLeftOut\x1aE\n" +
 	"\x17AgentSyncConflictsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc9\x04\n" +

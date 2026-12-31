@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -122,7 +123,7 @@ func TestPeerReportsFreshnessHomunSyncTest(t *testing.T) {
 				case reportOpPut:
 					sess := makeTestSessions(op.SessTag)
 					hops := makeTestHops(op.HopsTag)
-					gotSessChg, gotHopsChg := sut.put(op.Peer, sess, hops)
+					gotSessChg, gotHopsChg := sut.put(op.Peer, meshroute.PeerReport{Sessions: sess, Hops: hops})
 
 					prev, ok := modelFrom[op.Peer]
 					wasFresh := ok && now.Sub(prev.at) <= stateFresh
@@ -216,10 +217,10 @@ func TestPeerReportsFreshnessHomunSyncTest(t *testing.T) {
 					for _, p := range wantPeers {
 						e := modelFrom[p]
 						wantHops := makeTestHops(e.hopsTag)
-						if !maps.Equal(got[p].hops, wantHops) {
-							t.Fatalf("step %d fresh[%s].hops=%v, want %v", i, p, got[p].hops, wantHops)
+						if !maps.Equal(got[p].Hops, wantHops) {
+							t.Fatalf("step %d fresh[%s].hops=%v, want %v", i, p, got[p].Hops, wantHops)
 						}
-						if !sameSessions(got[p].sessions, makeTestSessions(e.sessTag)) {
+						if !sameSessions(got[p].Sessions, makeTestSessions(e.sessTag)) {
 							t.Fatalf("step %d fresh[%s].sessions mismatch", i, p)
 						}
 					}

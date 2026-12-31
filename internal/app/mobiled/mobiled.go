@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/mesh/knownnodes"
 	"github.com/ironpark/mako/internal/mesh/meshreach"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/sys/accept"
@@ -64,6 +65,7 @@ type Daemon struct {
 	peers        *peerTable
 	known        *knownnodes.Book // which peer is which node
 	remote       peerReports
+	held         meshroute.Held
 	changes      notifier
 	stateSenders stateSenders
 	stateEncoder *meshstate.Encoder

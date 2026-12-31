@@ -25,6 +25,15 @@ type Route struct {
 type PeerReport struct {
 	Hops     map[string]uint32
 	Sessions []*protocol.SessionInfo
+	// LeftOut is the nodes it reaches whose sessions it did not send, for
+	// this daemon said it reaches them another way.
+	LeftOut map[string]bool
+}
+
+// Report is what the state st says of its sender's routes and sessions to
+// the daemon self.
+func Report(st *protocol.NodeState, self string) PeerReport {
+	return PeerReport{Hops: Reach(st.GetPeers(), self), Sessions: st.GetSessions(), LeftOut: LeftOut(st.GetPeers())}
 }
 
 // Reach extracts how far a peer's state says it reaches each node,
