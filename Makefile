@@ -53,14 +53,14 @@ test:
 # out by how long each took the last time. ARGS takes its flags and packages:
 # make test-fast ARGS="-race ./internal/app/daemon".
 # Override TESTFAST=testfast when testfast is already on PATH.
-TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.3.0
+TESTFAST ?= go run github.com/ggstaxx/tools/cmd/testfast@v0.4.0
 
 test-fast:
 	$(TESTFAST) $(ARGS)
 
-# test-homun-inject runs homun v0.11.0 overlay-injected crash-consistency DST suites.
-# Override HOMUN_CLI=homun when homun v0.11.0+ is already on PATH.
-HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.11.0
+# test-homun-inject runs homun overlay-injected crash-consistency DST suites.
+# Override HOMUN_CLI=homun when homun v0.16.2+ is already on PATH.
+HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.16.2
 
 homun-gen-check:
 	$(HOMUN_CLI) gen -check -dir=./internal/wire/uiblock
