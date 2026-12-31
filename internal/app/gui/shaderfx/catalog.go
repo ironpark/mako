@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // CustomPrefix prefixes custom WGSL shader IDs loaded from ~/.mako/shaders/.

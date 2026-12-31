@@ -450,7 +450,7 @@ jobs:
           test -x /usr/bin/makod
           test -x /usr/bin/mako-core
           /usr/bin/mako-core -version
-          test -f /usr/lib/mako/libggfx_driver.so
+          test -f /usr/lib/mako/libzzfx_driver.so
           test -f /usr/share/applications/dev.ironpark.mako.desktop
           dpkg -s mako | grep -E '^(Version|Maintainer|Homepage)'
       - name: Upload Linux artifacts

@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggwd"
 )
 
 // webSwipe is the gesture over a web view, as AppKit tells of it.

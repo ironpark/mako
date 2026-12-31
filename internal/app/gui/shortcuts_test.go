@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"

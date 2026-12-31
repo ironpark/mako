@@ -9,9 +9,11 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
-	github.com/ggstaxx/ggcode v0.1.1
+	github.com/ggstaxx/ggcode v0.3.0
+	github.com/ggstaxx/ggfx v0.24.0
 	github.com/ggstaxx/ggpdf v0.0.0-20261228142356-5f3f9b8b45b2
 	github.com/ggstaxx/ggtex v0.0.0-20261229181551-753eb6f20ff6
+	github.com/ggstaxx/ggwd v0.12.2
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
@@ -22,19 +24,17 @@ require (
 	github.com/ironpark/acp-go v0.10.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.22.0
 	github.com/ironpark/ggrep v0.10.0
-	github.com/ironpark/ggui v0.46.0
-	github.com/ironpark/ggwd v0.11.1
+	github.com/ironpark/ggui v0.47.0
 	github.com/ironpark/gostty v0.2.0
-	github.com/ironpark/homun v0.16.1
+	github.com/ironpark/homun v0.16.2
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
 	github.com/ironpark/svgx v0.6.0
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.21.0
-	github.com/kolesa-team/go-webp/v2 v2.1.0
+	github.com/kolesa-team/go-webp/v2 v2.2.0
 	github.com/microsoft/agent-host-protocol/clients/go v1.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/sergi/go-diff v1.4.5

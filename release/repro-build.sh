@@ -396,7 +396,7 @@ package)
 		exe="$outdir_abs/$app_name.exe"
 		makod_exe="$outdir_abs/makod.exe"
 		mako_core_exe="$outdir_abs/mako-core.exe"
-		dll="$outdir_abs/ggfx_driver.dll"
+		dll="$outdir_abs/zzfx_driver.dll"
 		setup_raw="$outdir_abs/$app_name-Setup.exe"
 		if [ ! -f "$makod_exe" ]; then
 			echo "repro-build: expected $makod_exe beside $exe from [[build.binaries]]" >&2
@@ -406,8 +406,8 @@ package)
 			echo "repro-build: expected $mako_core_exe beside $exe from [[build.binaries]]" >&2
 			exit 1
 		fi
-		if [ ! -f "$dll" ] && [ "$build_renderer" = zig ]; then
-			echo "repro-build: expected $dll beside $exe for renderer=zig" >&2
+		if [ ! -f "$dll" ] && [ "$build_renderer" = zzfx ]; then
+			echo "repro-build: expected $dll beside $exe for renderer=zzfx" >&2
 			exit 1
 		fi
 		if [ ! -f "$setup_raw" ]; then
@@ -424,7 +424,7 @@ package)
 		cp -f "$makod_exe" "$zip_stage/makod.exe"
 		cp -f "$mako_core_exe" "$zip_stage/mako-core.exe"
 		if [ -f "$dll" ]; then
-			cp -f "$dll" "$zip_stage/ggfx_driver.dll"
+			cp -f "$dll" "$zip_stage/zzfx_driver.dll"
 		fi
 		cp -f "$repo_root/README.md" "$zip_stage/README.md"
 		zip="$outdir_abs/mako-${ver_plain}-windows-${arch}.zip"
@@ -437,8 +437,8 @@ package)
 			run_ggui build --target linux --format deb,rpm --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
 		)
 		tree="$outdir_abs/mako-linux-$arch"
-		if [ "$build_renderer" = zig ] && [ ! -f "$tree/usr/lib/mako/libggfx_driver.so" ]; then
-			echo "repro-build: expected $tree/usr/lib/mako/libggfx_driver.so for renderer=zig" >&2
+		if [ "$build_renderer" = zzfx ] && [ ! -f "$tree/usr/lib/mako/libzzfx_driver.so" ]; then
+			echo "repro-build: expected $tree/usr/lib/mako/libzzfx_driver.so for renderer=zzfx" >&2
 			exit 1
 		fi
 		verify_binary "$tree/usr/bin/mako" linux "$arch"

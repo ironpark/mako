@@ -10,7 +10,7 @@ package = "./cmd/mako-gui"
 icon = "app/icon.png"
 
 [build]
-renderer = "zig"
+renderer = "zzfx"
 output = "bin"
 
 [[build.binaries]]

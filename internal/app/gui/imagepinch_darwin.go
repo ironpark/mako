@@ -4,7 +4,7 @@ package gui
 
 import (
 	"github.com/ebitengine/purego/objc"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 )

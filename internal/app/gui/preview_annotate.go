@@ -3,7 +3,7 @@ package gui
 import (
 	"path/filepath"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 

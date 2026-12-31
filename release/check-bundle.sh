@@ -59,8 +59,8 @@ for lib in libgostty_zigo.dylib libwasmtime.dylib; do
 	[ -f "$app/Contents/Frameworks/$lib" ] || fail "missing Contents/Frameworks/$lib"
 done
 
-if [ "$renderer" = "zig" ]; then
-	[ -f "$app/Contents/Frameworks/libggfx_driver.dylib" ] || fail "the bundle has no Contents/Frameworks/libggfx_driver.dylib"
+if [ "$renderer" = "zzfx" ]; then
+	[ -f "$app/Contents/Frameworks/libzzfx_driver.dylib" ] || fail "the bundle has no Contents/Frameworks/libzzfx_driver.dylib"
 fi
 
 if command -v codesign >/dev/null 2>&1; then

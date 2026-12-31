@@ -76,7 +76,7 @@ nothing needs installing. To use an installed ggui instead, pass
 are in `ggui.toml`; `make app` sets the version from the latest tag.
 
 The UI comes from [ggui](https://github.com/ironpark/ggui) and
-[ggfx](https://github.com/ironpark/ggfx), and the terminal from
+[ggfx](https://github.com/ggstaxx/ggfx), and the terminal from
 [gostty](https://github.com/ironpark/gostty). To work on one of them alongside
 mako, point `go.mod` at a local checkout with a `replace` directive, and
 take it out before you commit.

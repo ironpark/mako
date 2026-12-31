@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/mako/internal/app/gui"
 	"github.com/ironpark/mako/internal/wire/config"

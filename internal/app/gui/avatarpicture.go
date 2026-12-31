@@ -11,7 +11,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"

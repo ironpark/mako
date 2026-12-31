@@ -4,8 +4,8 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggwd"
 	"github.com/ironpark/gostty/input"
 )
 

@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/fonts/gofont"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggui/widget"
-	"github.com/ironpark/ggwd"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"

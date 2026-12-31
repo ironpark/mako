@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // The OS keeps a pool of GPU memory for a process, some 270 MB on an

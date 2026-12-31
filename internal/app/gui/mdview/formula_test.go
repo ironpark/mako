@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ggstaxx/ggfx"
 	"github.com/ggstaxx/ggtex/ratex"
 	"github.com/ggstaxx/ggtex/texview"
-	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
