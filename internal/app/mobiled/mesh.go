@@ -797,7 +797,7 @@ func (d *Daemon) pokeStatus() {
 	}
 }
 
-func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public []byte) {
+func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, wholeWorkspace bool) (shared, full, public *meshstate.State) {
 	node := proto.CloneOf(st.GetNode())
 	node.LastSeen = timestamppb.Now()
 	out := &protocol.NodeState{
@@ -829,7 +829,7 @@ func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, re
 
 type peerStateItem struct {
 	peer p2p.Peer
-	data []byte
+	st   *meshstate.State
 }
 
 type peerStateWorker struct {
@@ -846,7 +846,7 @@ type stateSenders struct {
 	wg      sync.WaitGroup
 }
 
-func statePayload(p p2p.Peer, shared, full, public []byte) []byte {
+func statePayload(p p2p.Peer, shared, full, public *meshstate.State) *meshstate.State {
 	switch {
 	case p.Trusts && p.TrustedBy:
 		return shared
@@ -859,9 +859,9 @@ func statePayload(p p2p.Peer, shared, full, public []byte) []byte {
 	}
 }
 
-func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, sendFn func(context.Context, p2p.Peer, []byte)) {
+func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, st *meshstate.State, sendFn func(context.Context, p2p.Peer, *meshstate.State)) {
 	id := p.ID.String()
-	if data == nil {
+	if st == nil {
 		s.drop(id)
 		return
 	}
@@ -888,7 +888,7 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, sen
 		go s.runWorker(wctx, w, sendFn)
 	}
 	w.mu.Lock()
-	w.pending = &peerStateItem{peer: p, data: data}
+	w.pending = &peerStateItem{peer: p, st: st}
 	w.mu.Unlock()
 	s.mu.Unlock()
 	select {
@@ -897,7 +897,7 @@ func (s *stateSenders) enqueue(ctx context.Context, p p2p.Peer, data []byte, sen
 	}
 }
 
-func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn func(context.Context, p2p.Peer, []byte)) {
+func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn func(context.Context, p2p.Peer, *meshstate.State)) {
 	defer s.wg.Done()
 	for {
 		select {
@@ -917,7 +917,7 @@ func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn
 				break
 			}
 			sendCtx, cancel := context.WithTimeout(ctx, stateSendTimeout)
-			sendFn(sendCtx, item.peer, item.data)
+			sendFn(sendCtx, item.peer, item.st)
 			cancel()
 		}
 	}
@@ -965,11 +965,11 @@ func (s *stateSenders) closeAndWait() {
 	s.wg.Wait()
 }
 
-func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public []byte) {
+func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, shared, full, public *meshstate.State) {
 	d.stateSenders.enqueue(ctx, p, statePayload(p, shared, full, public), d.sendStatePayload)
 }
 
-func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) {
+func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, st *meshstate.State) {
 	if d.p2p == nil {
 		return
 	}
@@ -977,7 +977,7 @@ func (d *Daemon) sendStatePayload(ctx context.Context, p p2p.Peer, data []byte) 
 	if !ok || (p.Trusts && !cur.Trusts) || (p.TrustedBy && !cur.TrustedBy) {
 		return
 	}
-	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, data); err != nil && ctx.Err() == nil {
+	if err := d.p2p.SendStateFor(ctx, p.ID, p.Trusts, st); err != nil && ctx.Err() == nil {
 		d.log.Debug("state send failed", "node", p.Name, "err", err)
 	}
 }
@@ -1001,10 +1001,6 @@ func sameSessions(a, b []*protocol.SessionInfo) bool {
 }
 
 func (d *Daemon) takeState(from p2p.Peer, data []byte) {
-	data, err := protocol.Decompress(data)
-	if err != nil {
-		return
-	}
 	st := &protocol.NodeState{}
 	if proto.Unmarshal(data, st) != nil {
 		return

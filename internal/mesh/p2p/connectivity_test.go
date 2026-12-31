@@ -22,6 +22,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
 	"gosuda.org/ivnp/foundation"
+
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 )
 
 type testRouterAddrSpec struct {
@@ -391,7 +393,8 @@ func TestHandleStateConnDeadlines(t *testing.T) {
 		received <- append([]byte(nil), data...)
 	})
 
-	sendSlowState := func(delay time.Duration, payload []byte) error {
+	sendSlowState := func(delay time.Duration, state []byte) error {
+		payload := meshstate.New(state).Whole()
 		conn, err := peer.dest.DialStream(ctx, net.JoinHostPort(server.ID().String(), "4245"))
 		if err != nil {
 			return err
@@ -1509,7 +1512,7 @@ func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
 	go h.runControlSession(winner)
 
 	// 1. Direct delayed state delivery from loser must be rejected despite winner having Trusts=true.
-	h.dispatchState(loser, []byte("stale-state"))
+	h.dispatchState(loser, stateEnvelope{data: []byte("stale-state")})
 	// 2. Delayed frameAccessReq sent over loser's still-open control pipe must be rejected.
 	reqBody, err := json.Marshal(accessReqMsg{Seq: 1, Note: "stale"})
 	if err != nil {
@@ -1537,7 +1540,7 @@ func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
 	}
 
 	// 3. Winner's own state and accessReq must succeed normally.
-	h.dispatchState(winner, []byte("winner-state"))
+	h.dispatchState(winner, stateEnvelope{data: []byte("winner-state")})
 	select {
 	case p := <-stateCh:
 		if p.Node != "winner" || !p.Trusts {

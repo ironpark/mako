@@ -13,9 +13,9 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func decode(t *testing.T, data []byte) *protocol.NodeState {
+func decode(t *testing.T, sent *State) *protocol.NodeState {
 	t.Helper()
-	b, err := protocol.Decompress(data)
+	b, err := Unpack(nil, sent.Whole())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,11 +67,11 @@ func TestTheLastGoodStateIsKept(t *testing.T) {
 	st := &protocol.NodeState{Node: &protocol.Node{Id: "n", Name: "before"}}
 	good := e.Encode(Shared, st)
 	e.marshal = func(proto.Message) ([]byte, error) { return nil, errors.New("no") }
-	if got := e.Encode(Shared, st); !bytes.Equal(got, good) {
-		t.Fatalf("sent %d bytes, want the last good state", len(got))
+	if got := e.Encode(Shared, st); got != good {
+		t.Fatalf("sent %q, want the last good state", got.Data())
 	}
 	if got := e.Encode(Public, st); got != nil {
-		t.Fatalf("sent %q as a kind never encoded", got)
+		t.Fatalf("sent %q as a kind never encoded", got.Data())
 	}
 	if !strings.Contains(logged.String(), "level=ERROR") {
 		t.Fatal("the failure was not logged")

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/meshstate"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -102,7 +103,7 @@ func TestAStrangerDoesNotTakeTheDesktopsPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stranger.SendState(ctx, p2p.PeerID(code.ID), protocol.Compress(state)); err != nil {
+	if err := stranger.SendState(ctx, p2p.PeerID(code.ID), meshstate.New(state)); err != nil {
 		t.Fatal(err)
 	}
 

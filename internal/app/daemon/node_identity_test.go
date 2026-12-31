@@ -55,7 +55,7 @@ func takesState(t *testing.T, a *Daemon, id string, st *protocol.NodeState) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.takeState(from, protocol.Compress(data))
+	a.takeState(from, data)
 }
 
 func running(id, node string) *protocol.SessionInfo {

@@ -32,6 +32,7 @@ type accessRespMsg struct {
 type stateEnvelope struct {
 	seq  uint64
 	data []byte
+	wire int // the bytes it came in
 }
 
 type ctrlSession struct {
@@ -58,6 +59,11 @@ type ctrlSession struct {
 	stateMu      sync.Mutex
 	pendingState *stateEnvelope
 	stateNotify  chan struct{}
+
+	heldMu sync.Mutex
+	held   heldState
+	sentMu sync.Mutex
+	sent   sentState
 
 	pingCh            chan struct{}
 	pongCh            chan struct{}
@@ -454,7 +460,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				if env.seq > lastSeq {
 					lastSeq = env.seq
 				}
-				h.dispatchState(sess, env.data)
+				h.dispatchState(sess, env)
 			}
 		}
 	}()
@@ -612,7 +618,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	}
 }
 
-func (h *Host) dispatchState(sess *ctrlSession, data []byte) {
+func (h *Host) dispatchState(sess *ctrlSession, env stateEnvelope) {
 	if sess == nil {
 		return
 	}
@@ -626,10 +632,10 @@ func (h *Host) dispatchState(sess *ctrlSession, data []byte) {
 	if !ok || !(p.Trusts || p.TrustedBy) {
 		return
 	}
-	if !p.Trusts && len(data) > maxUntrustedStateBytes {
+	if !p.Trusts && env.wire > maxUntrustedStateBytes {
 		return
 	}
-	fn(p, data)
+	fn(p, env.data)
 }
 
 func (h *Host) dispatchAccess(sess *ctrlSession, from Peer, msg accessReqMsg) {
