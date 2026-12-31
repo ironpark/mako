@@ -343,11 +343,14 @@ func TestAStaleRouteEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.p2p.Reconsider()
-	waitFor(t, "b to lose c", func() bool { return b.routing()[c.config().NodeID].hops == 0 })
+	waitFor(t, "b to lose c", func() bool { return b.routing()[c.config().NodeID].Hops == 0 })
 	if _, err := fromA.ListDir(ctx, &protocol.ListDir{NodeId: c.config().NodeID, Path: t.TempDir()}); err == nil {
 		t.Fatal("a reached c through the ring")
 	}
-	waitForWithin(t, stateFresh+maxHops*2*time.Second, "a to lose c", func() bool { return a.routing()[c.config().NodeID].hops == 0 })
+	// It is not passed round it a hop longer each time.
+	waitForWithin(t, 3*time.Second, "a and d to lose c", func() bool {
+		return a.routing()[c.config().NodeID].Hops == 0 && d.routing()[c.config().NodeID].Hops == 0
+	})
 }
 
 // A node that is not let in asks to be; the other's front-end sees the

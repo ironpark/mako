@@ -54,7 +54,7 @@ func (m *simMesh) routes(n *simNode) map[string]Route {
 			trusted = append(trusted, id)
 		}
 	}
-	return Compute(n.id, trusted, n.reports)
+	return new(Router).Routes(n.id, trusted, n.reports)
 }
 
 func (m *simMesh) cut(a, b string) {

@@ -19,6 +19,7 @@ type Round struct {
 type roundKey struct {
 	kind Kind
 	part string // meshroute.Part.Key
+	asks string // the key of meshroute.Part.Wanted
 }
 
 // Round starts a round of states, the state of each kind without what is
@@ -32,17 +33,23 @@ func (e *Encoder) Round(shared, full, public *protocol.NodeState) *Round {
 	}
 }
 
-// State is the state of kind with part of what the daemon relays, which a
-// Public one has none of. The parts given are of one meshroute.Relay.
+// State is the state of kind with part: what the daemon relays, which a
+// Public one has none of, and asks, which a Full one has none of. The parts given are of one meshroute.Relay.
 func (r *Round) State(kind Kind, part meshroute.Part) *State {
-	key := roundKey{kind: kind, part: part.Key}
+	wanted, asks := part.Wanted()
+	key := roundKey{kind: kind, part: part.Key, asks: asks}
 	if kind == Public {
 		key.part = ""
+	}
+	if kind == Full {
+		// A peer that does not let the daemon in is no way to any node.
+		wanted, key.asks = nil, ""
 	}
 	if s, ok := r.made[key]; ok {
 		return s
 	}
 	st := r.states[kind]
+	st.RoutesWanted = wanted
 	if kind != Public {
 		st.Sessions = append(slices.Clip(r.own), part.Sessions...)
 		for _, n := range st.GetPeers() {

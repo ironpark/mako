@@ -198,8 +198,13 @@ type Node struct {
 	// reaches the node and leaves its sessions out of the state, since the
 	// receiver is the node or said it reaches it another way (revision 112).
 	SessionsLeftOut bool `protobuf:"varint,27,opt,name=sessions_left_out,json=sessionsLeftOut,proto3" json:"sessions_left_out,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// route_seq, in a daemon's state, is the number of what it says of the
+	// node: of its own record its own, which it raises when asked, and of its
+	// peers the one the route it tells of came with. A route is trusted by it;
+	// see RouteWanted. 0 from an older daemon (revision 113).
+	RouteSeq      uint64 `protobuf:"varint,28,opt,name=route_seq,json=routeSeq,proto3" json:"route_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Node) Reset() {
@@ -419,6 +424,13 @@ func (x *Node) GetSessionsLeftOut() bool {
 		return x.SessionsLeftOut
 	}
 	return false
+}
+
+func (x *Node) GetRouteSeq() uint64 {
+	if x != nil {
+		return x.RouteSeq
+	}
+	return 0
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -826,8 +838,11 @@ type NodeState struct {
 	// the node's that takes the secrets agents ask for is watching
 	// (revision 62).
 	WatchingSecrets bool `protobuf:"varint,9,opt,name=watching_secrets,json=watchingSecrets,proto3" json:"watching_secrets,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// routes_wanted are the numbers the daemon asks for of nodes it would reach
+	// through the receiver, for the peers that let it in (revision 113).
+	RoutesWanted  []*RouteWanted `protobuf:"bytes,10,rep,name=routes_wanted,json=routesWanted,proto3" json:"routes_wanted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NodeState) Reset() {
@@ -923,6 +938,70 @@ func (x *NodeState) GetWatchingSecrets() bool {
 	return false
 }
 
+func (x *NodeState) GetRoutesWanted() []*RouteWanted {
+	if x != nil {
+		return x.RoutesWanted
+	}
+	return nil
+}
+
+// RouteWanted asks for a route to a node with the number seq or higher. The
+// sender told of the node by the one before, so it cannot tell a route with
+// that from its own come round. The receiver passes it on along its route to
+// the node, which raises its number to seq, and each answers with a state
+// that has it.
+type RouteWanted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteWanted) Reset() {
+	*x = RouteWanted{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteWanted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteWanted) ProtoMessage() {}
+
+func (x *RouteWanted) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteWanted.ProtoReflect.Descriptor instead.
+func (*RouteWanted) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RouteWanted) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *RouteWanted) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
 // Workspace is what a window shows: its tabs and panes, in each of its
 // spaces, as the front-end writes them down. The daemon keeps the latest
 // a front-end gave it or a peer it trusts both ways sent, and shares it
@@ -956,7 +1035,7 @@ type Workspace struct {
 
 func (x *Workspace) Reset() {
 	*x = Workspace{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[8]
+	mi := &file_mako_v2_mesh_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -968,7 +1047,7 @@ func (x *Workspace) String() string {
 func (*Workspace) ProtoMessage() {}
 
 func (x *Workspace) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[8]
+	mi := &file_mako_v2_mesh_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -981,7 +1060,7 @@ func (x *Workspace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Workspace.ProtoReflect.Descriptor instead.
 func (*Workspace) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{8}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Workspace) GetDoc() []byte {
@@ -1061,7 +1140,7 @@ type LayoutStage struct {
 
 func (x *LayoutStage) Reset() {
 	*x = LayoutStage{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[9]
+	mi := &file_mako_v2_mesh_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1073,7 +1152,7 @@ func (x *LayoutStage) String() string {
 func (*LayoutStage) ProtoMessage() {}
 
 func (x *LayoutStage) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[9]
+	mi := &file_mako_v2_mesh_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1086,7 +1165,7 @@ func (x *LayoutStage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayoutStage.ProtoReflect.Descriptor instead.
 func (*LayoutStage) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{9}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LayoutStage) GetId() string {
@@ -1180,7 +1259,7 @@ type LayoutDecision struct {
 
 func (x *LayoutDecision) Reset() {
 	*x = LayoutDecision{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[10]
+	mi := &file_mako_v2_mesh_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1271,7 @@ func (x *LayoutDecision) String() string {
 func (*LayoutDecision) ProtoMessage() {}
 
 func (x *LayoutDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[10]
+	mi := &file_mako_v2_mesh_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1284,7 @@ func (x *LayoutDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayoutDecision.ProtoReflect.Descriptor instead.
 func (*LayoutDecision) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{10}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *LayoutDecision) GetStageId() string {
@@ -1250,7 +1329,7 @@ type GetWorkspace struct {
 
 func (x *GetWorkspace) Reset() {
 	*x = GetWorkspace{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[11]
+	mi := &file_mako_v2_mesh_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1262,7 +1341,7 @@ func (x *GetWorkspace) String() string {
 func (*GetWorkspace) ProtoMessage() {}
 
 func (x *GetWorkspace) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[11]
+	mi := &file_mako_v2_mesh_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1275,7 +1354,7 @@ func (x *GetWorkspace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkspace.ProtoReflect.Descriptor instead.
 func (*GetWorkspace) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{11}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetWorkspace) GetNodeId() string {
@@ -1306,7 +1385,7 @@ type Watch struct {
 
 func (x *Watch) Reset() {
 	*x = Watch{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[12]
+	mi := &file_mako_v2_mesh_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1318,7 +1397,7 @@ func (x *Watch) String() string {
 func (*Watch) ProtoMessage() {}
 
 func (x *Watch) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[12]
+	mi := &file_mako_v2_mesh_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1331,7 +1410,7 @@ func (x *Watch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Watch.ProtoReflect.Descriptor instead.
 func (*Watch) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{12}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Watch) GetApprovals() bool {
@@ -1372,7 +1451,7 @@ type Changed struct {
 
 func (x *Changed) Reset() {
 	*x = Changed{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[13]
+	mi := &file_mako_v2_mesh_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1463,7 @@ func (x *Changed) String() string {
 func (*Changed) ProtoMessage() {}
 
 func (x *Changed) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[13]
+	mi := &file_mako_v2_mesh_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1476,7 @@ func (x *Changed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Changed.ProtoReflect.Descriptor instead.
 func (*Changed) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{13}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Changed) GetNodes() bool {
@@ -1477,7 +1556,7 @@ type Access struct {
 
 func (x *Access) Reset() {
 	*x = Access{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[14]
+	mi := &file_mako_v2_mesh_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1489,7 +1568,7 @@ func (x *Access) String() string {
 func (*Access) ProtoMessage() {}
 
 func (x *Access) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[14]
+	mi := &file_mako_v2_mesh_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1502,7 +1581,7 @@ func (x *Access) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Access.ProtoReflect.Descriptor instead.
 func (*Access) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{14}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Access) GetOp() string {
@@ -1559,7 +1638,7 @@ type AccessInfo struct {
 
 func (x *AccessInfo) Reset() {
 	*x = AccessInfo{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[15]
+	mi := &file_mako_v2_mesh_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1571,7 +1650,7 @@ func (x *AccessInfo) String() string {
 func (*AccessInfo) ProtoMessage() {}
 
 func (x *AccessInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[15]
+	mi := &file_mako_v2_mesh_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1584,7 +1663,7 @@ func (x *AccessInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessInfo.ProtoReflect.Descriptor instead.
 func (*AccessInfo) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{15}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AccessInfo) GetKey() *AccessKey {
@@ -1642,7 +1721,7 @@ type Pairing struct {
 
 func (x *Pairing) Reset() {
 	*x = Pairing{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[16]
+	mi := &file_mako_v2_mesh_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1654,7 +1733,7 @@ func (x *Pairing) String() string {
 func (*Pairing) ProtoMessage() {}
 
 func (x *Pairing) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[16]
+	mi := &file_mako_v2_mesh_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1667,7 +1746,7 @@ func (x *Pairing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pairing.ProtoReflect.Descriptor instead.
 func (*Pairing) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{16}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Pairing) GetLink() string {
@@ -1701,7 +1780,7 @@ type AccessKey struct {
 
 func (x *AccessKey) Reset() {
 	*x = AccessKey{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[17]
+	mi := &file_mako_v2_mesh_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1713,7 +1792,7 @@ func (x *AccessKey) String() string {
 func (*AccessKey) ProtoMessage() {}
 
 func (x *AccessKey) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[17]
+	mi := &file_mako_v2_mesh_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1726,7 +1805,7 @@ func (x *AccessKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessKey.ProtoReflect.Descriptor instead.
 func (*AccessKey) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{17}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AccessKey) GetFingerprint() string {
@@ -1778,7 +1857,7 @@ type AccessRequest struct {
 
 func (x *AccessRequest) Reset() {
 	*x = AccessRequest{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[18]
+	mi := &file_mako_v2_mesh_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1790,7 +1869,7 @@ func (x *AccessRequest) String() string {
 func (*AccessRequest) ProtoMessage() {}
 
 func (x *AccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[18]
+	mi := &file_mako_v2_mesh_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1803,7 +1882,7 @@ func (x *AccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessRequest.ProtoReflect.Descriptor instead.
 func (*AccessRequest) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{18}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AccessRequest) GetNode() *Node {
@@ -1865,7 +1944,7 @@ type SSHHostSpec struct {
 
 func (x *SSHHostSpec) Reset() {
 	*x = SSHHostSpec{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[19]
+	mi := &file_mako_v2_mesh_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1877,7 +1956,7 @@ func (x *SSHHostSpec) String() string {
 func (*SSHHostSpec) ProtoMessage() {}
 
 func (x *SSHHostSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[19]
+	mi := &file_mako_v2_mesh_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1890,7 +1969,7 @@ func (x *SSHHostSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSHHostSpec.ProtoReflect.Descriptor instead.
 func (*SSHHostSpec) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{19}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SSHHostSpec) GetId() string {
@@ -1981,7 +2060,7 @@ type TestSSHHost struct {
 
 func (x *TestSSHHost) Reset() {
 	*x = TestSSHHost{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[20]
+	mi := &file_mako_v2_mesh_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1993,7 +2072,7 @@ func (x *TestSSHHost) String() string {
 func (*TestSSHHost) ProtoMessage() {}
 
 func (x *TestSSHHost) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[20]
+	mi := &file_mako_v2_mesh_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2006,7 +2085,7 @@ func (x *TestSSHHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestSSHHost.ProtoReflect.Descriptor instead.
 func (*TestSSHHost) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{20}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *TestSSHHost) GetHost() *SSHHostSpec {
@@ -2033,7 +2112,7 @@ type SSHHostTestResult struct {
 
 func (x *SSHHostTestResult) Reset() {
 	*x = SSHHostTestResult{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[21]
+	mi := &file_mako_v2_mesh_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2045,7 +2124,7 @@ func (x *SSHHostTestResult) String() string {
 func (*SSHHostTestResult) ProtoMessage() {}
 
 func (x *SSHHostTestResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[21]
+	mi := &file_mako_v2_mesh_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2058,7 +2137,7 @@ func (x *SSHHostTestResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSHHostTestResult.ProtoReflect.Descriptor instead.
 func (*SSHHostTestResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{21}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SSHHostTestResult) GetOs() string {
@@ -2129,7 +2208,7 @@ type InstallSSHHost struct {
 
 func (x *InstallSSHHost) Reset() {
 	*x = InstallSSHHost{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[22]
+	mi := &file_mako_v2_mesh_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2141,7 +2220,7 @@ func (x *InstallSSHHost) String() string {
 func (*InstallSSHHost) ProtoMessage() {}
 
 func (x *InstallSSHHost) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[22]
+	mi := &file_mako_v2_mesh_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2154,7 +2233,7 @@ func (x *InstallSSHHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallSSHHost.ProtoReflect.Descriptor instead.
 func (*InstallSSHHost) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{22}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *InstallSSHHost) GetHost() *SSHHostSpec {
@@ -2186,7 +2265,7 @@ type SSHHostInstallEvent struct {
 
 func (x *SSHHostInstallEvent) Reset() {
 	*x = SSHHostInstallEvent{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[23]
+	mi := &file_mako_v2_mesh_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2198,7 +2277,7 @@ func (x *SSHHostInstallEvent) String() string {
 func (*SSHHostInstallEvent) ProtoMessage() {}
 
 func (x *SSHHostInstallEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[23]
+	mi := &file_mako_v2_mesh_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2211,7 +2290,7 @@ func (x *SSHHostInstallEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSHHostInstallEvent.ProtoReflect.Descriptor instead.
 func (*SSHHostInstallEvent) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{23}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SSHHostInstallEvent) GetStep() string {
@@ -2261,7 +2340,7 @@ type ShutdownDaemon struct {
 
 func (x *ShutdownDaemon) Reset() {
 	*x = ShutdownDaemon{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[24]
+	mi := &file_mako_v2_mesh_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2273,7 +2352,7 @@ func (x *ShutdownDaemon) String() string {
 func (*ShutdownDaemon) ProtoMessage() {}
 
 func (x *ShutdownDaemon) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[24]
+	mi := &file_mako_v2_mesh_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2286,7 +2365,7 @@ func (x *ShutdownDaemon) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownDaemon.ProtoReflect.Descriptor instead.
 func (*ShutdownDaemon) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{24}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ShutdownDaemon) GetKillSessions() bool {
@@ -2315,7 +2394,7 @@ type ShutdownDaemonResult struct {
 
 func (x *ShutdownDaemonResult) Reset() {
 	*x = ShutdownDaemonResult{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[25]
+	mi := &file_mako_v2_mesh_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2327,7 +2406,7 @@ func (x *ShutdownDaemonResult) String() string {
 func (*ShutdownDaemonResult) ProtoMessage() {}
 
 func (x *ShutdownDaemonResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[25]
+	mi := &file_mako_v2_mesh_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2340,7 +2419,7 @@ func (x *ShutdownDaemonResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownDaemonResult.ProtoReflect.Descriptor instead.
 func (*ShutdownDaemonResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{25}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ShutdownDaemonResult) GetClosedSessions() uint32 {
@@ -2381,7 +2460,7 @@ type ListCoreProcesses struct {
 
 func (x *ListCoreProcesses) Reset() {
 	*x = ListCoreProcesses{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[26]
+	mi := &file_mako_v2_mesh_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2393,7 +2472,7 @@ func (x *ListCoreProcesses) String() string {
 func (*ListCoreProcesses) ProtoMessage() {}
 
 func (x *ListCoreProcesses) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[26]
+	mi := &file_mako_v2_mesh_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2406,7 +2485,7 @@ func (x *ListCoreProcesses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCoreProcesses.ProtoReflect.Descriptor instead.
 func (*ListCoreProcesses) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{26}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListCoreProcesses) GetNodeId() string {
@@ -2437,7 +2516,7 @@ type CoreProcessInfo struct {
 
 func (x *CoreProcessInfo) Reset() {
 	*x = CoreProcessInfo{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[27]
+	mi := &file_mako_v2_mesh_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2449,7 +2528,7 @@ func (x *CoreProcessInfo) String() string {
 func (*CoreProcessInfo) ProtoMessage() {}
 
 func (x *CoreProcessInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[27]
+	mi := &file_mako_v2_mesh_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2462,7 +2541,7 @@ func (x *CoreProcessInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreProcessInfo.ProtoReflect.Descriptor instead.
 func (*CoreProcessInfo) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{27}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CoreProcessInfo) GetPid() int32 {
@@ -2565,7 +2644,7 @@ type CoreProcesses struct {
 
 func (x *CoreProcesses) Reset() {
 	*x = CoreProcesses{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[28]
+	mi := &file_mako_v2_mesh_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2577,7 +2656,7 @@ func (x *CoreProcesses) String() string {
 func (*CoreProcesses) ProtoMessage() {}
 
 func (x *CoreProcesses) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[28]
+	mi := &file_mako_v2_mesh_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2590,7 +2669,7 @@ func (x *CoreProcesses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreProcesses.ProtoReflect.Descriptor instead.
 func (*CoreProcesses) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{28}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CoreProcesses) GetProcesses() []*CoreProcessInfo {
@@ -2613,7 +2692,7 @@ type KillCoreProcess struct {
 
 func (x *KillCoreProcess) Reset() {
 	*x = KillCoreProcess{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[29]
+	mi := &file_mako_v2_mesh_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2625,7 +2704,7 @@ func (x *KillCoreProcess) String() string {
 func (*KillCoreProcess) ProtoMessage() {}
 
 func (x *KillCoreProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[29]
+	mi := &file_mako_v2_mesh_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2638,7 +2717,7 @@ func (x *KillCoreProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillCoreProcess.ProtoReflect.Descriptor instead.
 func (*KillCoreProcess) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{29}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *KillCoreProcess) GetNodeId() string {
@@ -2678,7 +2757,7 @@ type KillCoreProcessResult struct {
 
 func (x *KillCoreProcessResult) Reset() {
 	*x = KillCoreProcessResult{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[30]
+	mi := &file_mako_v2_mesh_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2690,7 +2769,7 @@ func (x *KillCoreProcessResult) String() string {
 func (*KillCoreProcessResult) ProtoMessage() {}
 
 func (x *KillCoreProcessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[30]
+	mi := &file_mako_v2_mesh_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2703,7 +2782,7 @@ func (x *KillCoreProcessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillCoreProcessResult.ProtoReflect.Descriptor instead.
 func (*KillCoreProcessResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{30}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *KillCoreProcessResult) GetKilled() bool {
@@ -2728,7 +2807,7 @@ type ListSessionProcesses struct {
 
 func (x *ListSessionProcesses) Reset() {
 	*x = ListSessionProcesses{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[31]
+	mi := &file_mako_v2_mesh_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2740,7 +2819,7 @@ func (x *ListSessionProcesses) String() string {
 func (*ListSessionProcesses) ProtoMessage() {}
 
 func (x *ListSessionProcesses) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[31]
+	mi := &file_mako_v2_mesh_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2753,7 +2832,7 @@ func (x *ListSessionProcesses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionProcesses.ProtoReflect.Descriptor instead.
 func (*ListSessionProcesses) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{31}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListSessionProcesses) GetNodeId() string {
@@ -2794,7 +2873,7 @@ type SessionProcess struct {
 
 func (x *SessionProcess) Reset() {
 	*x = SessionProcess{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[32]
+	mi := &file_mako_v2_mesh_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2806,7 +2885,7 @@ func (x *SessionProcess) String() string {
 func (*SessionProcess) ProtoMessage() {}
 
 func (x *SessionProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[32]
+	mi := &file_mako_v2_mesh_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2819,7 +2898,7 @@ func (x *SessionProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionProcess.ProtoReflect.Descriptor instead.
 func (*SessionProcess) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{32}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SessionProcess) GetPid() int32 {
@@ -2889,7 +2968,7 @@ type SessionProcessList struct {
 
 func (x *SessionProcessList) Reset() {
 	*x = SessionProcessList{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[33]
+	mi := &file_mako_v2_mesh_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2901,7 +2980,7 @@ func (x *SessionProcessList) String() string {
 func (*SessionProcessList) ProtoMessage() {}
 
 func (x *SessionProcessList) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[33]
+	mi := &file_mako_v2_mesh_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2914,7 +2993,7 @@ func (x *SessionProcessList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionProcessList.ProtoReflect.Descriptor instead.
 func (*SessionProcessList) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{33}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SessionProcessList) GetSessionId() string {
@@ -2943,7 +3022,7 @@ type SessionProcesses struct {
 
 func (x *SessionProcesses) Reset() {
 	*x = SessionProcesses{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[34]
+	mi := &file_mako_v2_mesh_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2955,7 +3034,7 @@ func (x *SessionProcesses) String() string {
 func (*SessionProcesses) ProtoMessage() {}
 
 func (x *SessionProcesses) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[34]
+	mi := &file_mako_v2_mesh_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2968,7 +3047,7 @@ func (x *SessionProcesses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionProcesses.ProtoReflect.Descriptor instead.
 func (*SessionProcesses) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{34}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SessionProcesses) GetSessions() []*SessionProcessList {
@@ -3000,7 +3079,7 @@ type KillSessionProcess struct {
 
 func (x *KillSessionProcess) Reset() {
 	*x = KillSessionProcess{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[35]
+	mi := &file_mako_v2_mesh_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3012,7 +3091,7 @@ func (x *KillSessionProcess) String() string {
 func (*KillSessionProcess) ProtoMessage() {}
 
 func (x *KillSessionProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[35]
+	mi := &file_mako_v2_mesh_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3025,7 +3104,7 @@ func (x *KillSessionProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillSessionProcess.ProtoReflect.Descriptor instead.
 func (*KillSessionProcess) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{35}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *KillSessionProcess) GetNodeId() string {
@@ -3059,7 +3138,7 @@ type KillSessionProcessResult struct {
 
 func (x *KillSessionProcessResult) Reset() {
 	*x = KillSessionProcessResult{}
-	mi := &file_mako_v2_mesh_proto_msgTypes[36]
+	mi := &file_mako_v2_mesh_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3071,7 +3150,7 @@ func (x *KillSessionProcessResult) String() string {
 func (*KillSessionProcessResult) ProtoMessage() {}
 
 func (x *KillSessionProcessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_mesh_proto_msgTypes[36]
+	mi := &file_mako_v2_mesh_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3084,7 +3163,7 @@ func (x *KillSessionProcessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillSessionProcessResult.ProtoReflect.Descriptor instead.
 func (*KillSessionProcessResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{36}
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *KillSessionProcessResult) GetPids() []int32 {
@@ -3104,7 +3183,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
 	"\x04hops\x18\x06 \x01(\rR\x04hopsJ\x04\b\x01\x10\x02J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\anode_idR\ais_peerR\bauth_tagR\x05token\",\n" +
 	"\aWelcome\x12!\n" +
-	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xa2\a\n" +
+	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xbf\a\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3136,7 +3215,8 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\x12\x1b\n" +
 	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\x12W\n" +
 	"\x14agent_sync_conflicts\x18\x1a \x03(\v2%.mako.v2.Node.AgentSyncConflictsEntryR\x12agentSyncConflicts\x12*\n" +
-	"\x11sessions_left_out\x18\x1b \x01(\bR\x0fsessionsLeftOut\x1aE\n" +
+	"\x11sessions_left_out\x18\x1b \x01(\bR\x0fsessionsLeftOut\x12\x1b\n" +
+	"\troute_seq\x18\x1c \x01(\x04R\brouteSeq\x1aE\n" +
 	"\x17AgentSyncConflictsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc9\x04\n" +
@@ -3179,7 +3259,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x12_allow_meta_prompt\"\v\n" +
 	"\tListNodes\",\n" +
 	"\x05Nodes\x12#\n" +
-	"\x05nodes\x18\x01 \x03(\v2\r.mako.v2.NodeR\x05nodes\"\xa6\x03\n" +
+	"\x05nodes\x18\x01 \x03(\v2\r.mako.v2.NodeR\x05nodes\"\xe1\x03\n" +
 	"\tNodeState\x12!\n" +
 	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\x120\n" +
 	"\bsessions\x18\x02 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\x12-\n" +
@@ -3189,7 +3269,12 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x12plugin_sync_digest\x18\x06 \x01(\fR\x10pluginSyncDigest\x129\n" +
 	"\x19plugin_config_sync_digest\x18\a \x01(\fR\x16pluginConfigSyncDigest\x12*\n" +
 	"\x11agent_sync_digest\x18\b \x01(\fR\x0fagentSyncDigest\x12)\n" +
-	"\x10watching_secrets\x18\t \x01(\bR\x0fwatchingSecrets\"\xdc\x01\n" +
+	"\x10watching_secrets\x18\t \x01(\bR\x0fwatchingSecrets\x129\n" +
+	"\rroutes_wanted\x18\n" +
+	" \x03(\v2\x14.mako.v2.RouteWantedR\froutesWanted\"8\n" +
+	"\vRouteWanted\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xdc\x01\n" +
 	"\tWorkspace\x12\x10\n" +
 	"\x03doc\x18\x01 \x01(\fR\x03doc\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x17\n" +
@@ -3380,7 +3465,7 @@ func file_mako_v2_mesh_proto_rawDescGZIP() []byte {
 	return file_mako_v2_mesh_proto_rawDescData
 }
 
-var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_mako_v2_mesh_proto_goTypes = []any{
 	(*Hello)(nil),                    // 0: mako.v2.Hello
 	(*Welcome)(nil),                  // 1: mako.v2.Welcome
@@ -3390,76 +3475,78 @@ var file_mako_v2_mesh_proto_goTypes = []any{
 	(*ListNodes)(nil),                // 5: mako.v2.ListNodes
 	(*Nodes)(nil),                    // 6: mako.v2.Nodes
 	(*NodeState)(nil),                // 7: mako.v2.NodeState
-	(*Workspace)(nil),                // 8: mako.v2.Workspace
-	(*LayoutStage)(nil),              // 9: mako.v2.LayoutStage
-	(*LayoutDecision)(nil),           // 10: mako.v2.LayoutDecision
-	(*GetWorkspace)(nil),             // 11: mako.v2.GetWorkspace
-	(*Watch)(nil),                    // 12: mako.v2.Watch
-	(*Changed)(nil),                  // 13: mako.v2.Changed
-	(*Access)(nil),                   // 14: mako.v2.Access
-	(*AccessInfo)(nil),               // 15: mako.v2.AccessInfo
-	(*Pairing)(nil),                  // 16: mako.v2.Pairing
-	(*AccessKey)(nil),                // 17: mako.v2.AccessKey
-	(*AccessRequest)(nil),            // 18: mako.v2.AccessRequest
-	(*SSHHostSpec)(nil),              // 19: mako.v2.SSHHostSpec
-	(*TestSSHHost)(nil),              // 20: mako.v2.TestSSHHost
-	(*SSHHostTestResult)(nil),        // 21: mako.v2.SSHHostTestResult
-	(*InstallSSHHost)(nil),           // 22: mako.v2.InstallSSHHost
-	(*SSHHostInstallEvent)(nil),      // 23: mako.v2.SSHHostInstallEvent
-	(*ShutdownDaemon)(nil),           // 24: mako.v2.ShutdownDaemon
-	(*ShutdownDaemonResult)(nil),     // 25: mako.v2.ShutdownDaemonResult
-	(*ListCoreProcesses)(nil),        // 26: mako.v2.ListCoreProcesses
-	(*CoreProcessInfo)(nil),          // 27: mako.v2.CoreProcessInfo
-	(*CoreProcesses)(nil),            // 28: mako.v2.CoreProcesses
-	(*KillCoreProcess)(nil),          // 29: mako.v2.KillCoreProcess
-	(*KillCoreProcessResult)(nil),    // 30: mako.v2.KillCoreProcessResult
-	(*ListSessionProcesses)(nil),     // 31: mako.v2.ListSessionProcesses
-	(*SessionProcess)(nil),           // 32: mako.v2.SessionProcess
-	(*SessionProcessList)(nil),       // 33: mako.v2.SessionProcessList
-	(*SessionProcesses)(nil),         // 34: mako.v2.SessionProcesses
-	(*KillSessionProcess)(nil),       // 35: mako.v2.KillSessionProcess
-	(*KillSessionProcessResult)(nil), // 36: mako.v2.KillSessionProcessResult
-	nil,                              // 37: mako.v2.Node.AgentSyncConflictsEntry
-	(*timestamppb.Timestamp)(nil),    // 38: google.protobuf.Timestamp
-	(*ProjectScope)(nil),             // 39: mako.v2.ProjectScope
-	(*SessionInfo)(nil),              // 40: mako.v2.SessionInfo
-	(*WorkspaceState)(nil),           // 41: mako.v2.WorkspaceState
+	(*RouteWanted)(nil),              // 8: mako.v2.RouteWanted
+	(*Workspace)(nil),                // 9: mako.v2.Workspace
+	(*LayoutStage)(nil),              // 10: mako.v2.LayoutStage
+	(*LayoutDecision)(nil),           // 11: mako.v2.LayoutDecision
+	(*GetWorkspace)(nil),             // 12: mako.v2.GetWorkspace
+	(*Watch)(nil),                    // 13: mako.v2.Watch
+	(*Changed)(nil),                  // 14: mako.v2.Changed
+	(*Access)(nil),                   // 15: mako.v2.Access
+	(*AccessInfo)(nil),               // 16: mako.v2.AccessInfo
+	(*Pairing)(nil),                  // 17: mako.v2.Pairing
+	(*AccessKey)(nil),                // 18: mako.v2.AccessKey
+	(*AccessRequest)(nil),            // 19: mako.v2.AccessRequest
+	(*SSHHostSpec)(nil),              // 20: mako.v2.SSHHostSpec
+	(*TestSSHHost)(nil),              // 21: mako.v2.TestSSHHost
+	(*SSHHostTestResult)(nil),        // 22: mako.v2.SSHHostTestResult
+	(*InstallSSHHost)(nil),           // 23: mako.v2.InstallSSHHost
+	(*SSHHostInstallEvent)(nil),      // 24: mako.v2.SSHHostInstallEvent
+	(*ShutdownDaemon)(nil),           // 25: mako.v2.ShutdownDaemon
+	(*ShutdownDaemonResult)(nil),     // 26: mako.v2.ShutdownDaemonResult
+	(*ListCoreProcesses)(nil),        // 27: mako.v2.ListCoreProcesses
+	(*CoreProcessInfo)(nil),          // 28: mako.v2.CoreProcessInfo
+	(*CoreProcesses)(nil),            // 29: mako.v2.CoreProcesses
+	(*KillCoreProcess)(nil),          // 30: mako.v2.KillCoreProcess
+	(*KillCoreProcessResult)(nil),    // 31: mako.v2.KillCoreProcessResult
+	(*ListSessionProcesses)(nil),     // 32: mako.v2.ListSessionProcesses
+	(*SessionProcess)(nil),           // 33: mako.v2.SessionProcess
+	(*SessionProcessList)(nil),       // 34: mako.v2.SessionProcessList
+	(*SessionProcesses)(nil),         // 35: mako.v2.SessionProcesses
+	(*KillSessionProcess)(nil),       // 36: mako.v2.KillSessionProcess
+	(*KillSessionProcessResult)(nil), // 37: mako.v2.KillSessionProcessResult
+	nil,                              // 38: mako.v2.Node.AgentSyncConflictsEntry
+	(*timestamppb.Timestamp)(nil),    // 39: google.protobuf.Timestamp
+	(*ProjectScope)(nil),             // 40: mako.v2.ProjectScope
+	(*SessionInfo)(nil),              // 41: mako.v2.SessionInfo
+	(*WorkspaceState)(nil),           // 42: mako.v2.WorkspaceState
 }
 var file_mako_v2_mesh_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Welcome.node:type_name -> mako.v2.Node
-	38, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
+	39, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
 	3,  // 2: mako.v2.Node.agents:type_name -> mako.v2.AgentInfo
-	38, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
-	39, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
-	37, // 5: mako.v2.Node.agent_sync_conflicts:type_name -> mako.v2.Node.AgentSyncConflictsEntry
+	39, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
+	40, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
+	38, // 5: mako.v2.Node.agent_sync_conflicts:type_name -> mako.v2.Node.AgentSyncConflictsEntry
 	4,  // 6: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
 	2,  // 7: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
 	2,  // 8: mako.v2.NodeState.node:type_name -> mako.v2.Node
-	40, // 9: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
+	41, // 9: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
 	2,  // 10: mako.v2.NodeState.peers:type_name -> mako.v2.Node
-	8,  // 11: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
-	41, // 12: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
-	9,  // 13: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
-	17, // 14: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
-	17, // 15: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
-	18, // 16: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
-	17, // 17: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
-	16, // 18: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
-	38, // 19: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
-	2,  // 20: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
-	17, // 21: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
-	17, // 22: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
-	38, // 23: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
-	19, // 24: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
-	19, // 25: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
-	27, // 26: mako.v2.CoreProcesses.processes:type_name -> mako.v2.CoreProcessInfo
-	32, // 27: mako.v2.SessionProcessList.processes:type_name -> mako.v2.SessionProcess
-	33, // 28: mako.v2.SessionProcesses.sessions:type_name -> mako.v2.SessionProcessList
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	9,  // 11: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
+	8,  // 12: mako.v2.NodeState.routes_wanted:type_name -> mako.v2.RouteWanted
+	42, // 13: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
+	10, // 14: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
+	18, // 15: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
+	18, // 16: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
+	19, // 17: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
+	18, // 18: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
+	17, // 19: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
+	39, // 20: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
+	2,  // 21: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
+	18, // 22: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
+	18, // 23: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
+	39, // 24: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
+	20, // 25: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	20, // 26: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	28, // 27: mako.v2.CoreProcesses.processes:type_name -> mako.v2.CoreProcessInfo
+	33, // 28: mako.v2.SessionProcessList.processes:type_name -> mako.v2.SessionProcess
+	34, // 29: mako.v2.SessionProcesses.sessions:type_name -> mako.v2.SessionProcessList
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_mesh_proto_init() }
@@ -3478,7 +3565,7 @@ func file_mako_v2_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_mesh_proto_rawDesc), len(file_mako_v2_mesh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   38,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -27,6 +27,7 @@ public  final class NodeState extends
     pluginSyncDigest_ = com.google.protobuf.ByteString.EMPTY;
     pluginConfigSyncDigest_ = com.google.protobuf.ByteString.EMPTY;
     agentSyncDigest_ = com.google.protobuf.ByteString.EMPTY;
+    routesWanted_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int NODE_FIELD_NUMBER = 1;
@@ -539,6 +540,155 @@ public  final class NodeState extends
   private void clearWatchingSecrets() {
 
     watchingSecrets_ = false;
+  }
+
+  public static final int ROUTES_WANTED_FIELD_NUMBER = 10;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.RouteWanted> routesWanted_;
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.RouteWanted> getRoutesWantedList() {
+    return routesWanted_;
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.RouteWantedOrBuilder> 
+      getRoutesWantedOrBuilderList() {
+    return routesWanted_;
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  @java.lang.Override
+  public int getRoutesWantedCount() {
+    return routesWanted_.size();
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RouteWanted getRoutesWanted(int index) {
+    return routesWanted_.get(index);
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  public dev.ironpark.mako.v2.RouteWantedOrBuilder getRoutesWantedOrBuilder(
+      int index) {
+    return routesWanted_.get(index);
+  }
+  private void ensureRoutesWantedIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.RouteWanted> tmp = routesWanted_;
+    if (!tmp.isModifiable()) {
+      routesWanted_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void setRoutesWanted(
+      int index, dev.ironpark.mako.v2.RouteWanted value) {
+    java.util.Objects.requireNonNull(value);
+    ensureRoutesWantedIsMutable();
+    routesWanted_.set(index, value);
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void addRoutesWanted(dev.ironpark.mako.v2.RouteWanted value) {
+    java.util.Objects.requireNonNull(value);
+    ensureRoutesWantedIsMutable();
+    routesWanted_.add(value);
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void addRoutesWanted(
+      int index, dev.ironpark.mako.v2.RouteWanted value) {
+    java.util.Objects.requireNonNull(value);
+    ensureRoutesWantedIsMutable();
+    routesWanted_.add(index, value);
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void addAllRoutesWanted(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.RouteWanted> values) {
+    ensureRoutesWantedIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, routesWanted_);
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void clearRoutesWanted() {
+    routesWanted_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  private void removeRoutesWanted(int index) {
+    ensureRoutesWantedIsMutable();
+    routesWanted_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.NodeState parseFrom(
@@ -1185,6 +1335,168 @@ public  final class NodeState extends
       return this;
     }
 
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.RouteWanted> getRoutesWantedList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getRoutesWantedList());
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    @java.lang.Override
+    public int getRoutesWantedCount() {
+      return instance.getRoutesWantedCount();
+    }/**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RouteWanted getRoutesWanted(int index) {
+      return instance.getRoutesWanted(index);
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder setRoutesWanted(
+        int index, dev.ironpark.mako.v2.RouteWanted value) {
+      copyOnWrite();
+      instance.setRoutesWanted(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder setRoutesWanted(
+        int index, dev.ironpark.mako.v2.RouteWanted.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRoutesWanted(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder addRoutesWanted(dev.ironpark.mako.v2.RouteWanted value) {
+      copyOnWrite();
+      instance.addRoutesWanted(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder addRoutesWanted(
+        int index, dev.ironpark.mako.v2.RouteWanted value) {
+      copyOnWrite();
+      instance.addRoutesWanted(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder addRoutesWanted(
+        dev.ironpark.mako.v2.RouteWanted.Builder builderForValue) {
+      copyOnWrite();
+      instance.addRoutesWanted(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder addRoutesWanted(
+        int index, dev.ironpark.mako.v2.RouteWanted.Builder builderForValue) {
+      copyOnWrite();
+      instance.addRoutesWanted(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder addAllRoutesWanted(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.RouteWanted> values) {
+      copyOnWrite();
+      instance.addAllRoutesWanted(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder clearRoutesWanted() {
+      copyOnWrite();
+      instance.clearRoutesWanted();
+      return this;
+    }
+    /**
+     * <pre>
+     * routes_wanted are the numbers the daemon asks for of nodes it would reach
+     * through the receiver, for the peers that let it in (revision 113).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+     */
+    public Builder removeRoutesWanted(int index) {
+      copyOnWrite();
+      instance.removeRoutesWanted(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.NodeState)
   }
   @java.lang.Override
@@ -1213,10 +1525,12 @@ public  final class NodeState extends
             "pluginConfigSyncDigest_",
             "agentSyncDigest_",
             "watchingSecrets_",
+            "routesWanted_",
+            dev.ironpark.mako.v2.RouteWanted.class,
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0002\u0000\u0001\u1009\u0000\u0002\u001b\u0003" +
-              "\u0007\u0004\u001b\u0005\u1009\u0001\u0006\n\u0007\n\b\n\t\u0007";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0003\u0000\u0001\u1009\u0000\u0002\u001b\u0003" +
+              "\u0007\u0004\u001b\u0005\u1009\u0001\u0006\n\u0007\n\b\n\t\u0007\n\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

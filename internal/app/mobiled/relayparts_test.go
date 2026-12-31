@@ -51,7 +51,7 @@ func TestThePhoneRelaysWhatIsNeeded(t *testing.T) {
 
 	linked = linked[:1]
 	d.remote.drop("b")
-	if r := d.routing()["b"]; r != (route{hops: 2, via: "a"}) {
+	if r := d.routing()["b"]; r != (meshroute.Route{Hops: 2, Via: "a"}) {
 		t.Fatalf("b is reached by %+v", r)
 	}
 	if got := d.meshSessions(d.routing()); len(got) != 2 {

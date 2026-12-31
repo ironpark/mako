@@ -19,6 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/meshroute"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -388,7 +389,7 @@ func TestSessionHostFollowsAFrontEndsRoute(t *testing.T) {
 	}
 	addSessionOf(t, server, "agent", "claude")
 	node := server.config().NodeID
-	waitFor(t, "the laptop to reach the server directly", func() bool { return laptop.routing()[node] == route{hops: 1} })
+	waitFor(t, "the laptop to reach the server directly", func() bool { return laptop.routing()[node] == meshroute.Route{Hops: 1} })
 
 	fromLaptop := dialDaemon(t, laptop)
 	draft := func(seq uint64, text string) *protocol.SessionActionResult {
@@ -403,7 +404,7 @@ func TestSessionHostFollowsAFrontEndsRoute(t *testing.T) {
 	}
 	server.p2p.Reconsider()
 	waitFor(t, "the laptop to reach the server through the relay", func() bool {
-		return laptop.routing()[node] == route{hops: 2, via: relay.config().NodeID}
+		return laptop.routing()[node] == meshroute.Route{Hops: 2, Via: relay.config().NodeID}
 	})
 
 	if res := draft(2, "relayed"); res.GetDuplicate() {

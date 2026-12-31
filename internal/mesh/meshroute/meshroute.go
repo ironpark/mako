@@ -23,7 +23,10 @@ type Route struct {
 
 // PeerReport is the routing and session snapshot reported by a single peer.
 type PeerReport struct {
-	Hops     map[string]uint32
+	Hops map[string]uint32
+	// Seqs is the number each of those goes with, and the peer's own; see
+	// Router. None of a daemon that knows of no numbers.
+	Seqs     map[string]uint64
 	Sessions []*protocol.SessionInfo
 	// LeftOut is the nodes it reaches whose sessions it did not send, for
 	// this daemon said it reaches them another way.
@@ -33,7 +36,16 @@ type PeerReport struct {
 // Report is what the state st says of its sender's routes and sessions to
 // the daemon self.
 func Report(st *protocol.NodeState, self string) PeerReport {
-	return PeerReport{Hops: Reach(st.GetPeers(), self), Sessions: st.GetSessions(), LeftOut: LeftOut(st.GetPeers())}
+	r := PeerReport{Hops: Reach(st.GetPeers(), self), Sessions: st.GetSessions(), LeftOut: LeftOut(st.GetPeers())}
+	if own := st.GetNode().GetRouteSeq(); own > 0 {
+		r.Seqs = map[string]uint64{st.GetNode().GetId(): own}
+		for _, n := range st.GetPeers() {
+			if r.Hops[n.GetId()] > 0 && n.GetRouteSeq() > 0 {
+				r.Seqs[n.GetId()] = n.GetRouteSeq()
+			}
+		}
+	}
+	return r
 }
 
 // Reach extracts how far a peer's state says it reaches each node,
@@ -46,35 +58,6 @@ func Reach(peers []*protocol.Node, self string) map[string]uint32 {
 		}
 	}
 	return hops
-}
-
-// Compute returns how localNodeID reaches each node it can, by node ID:
-// the peers in trustedPeers directly (Hops=1, Via=""), and the nodes those
-// trusted peers report reaching through the fewest hops up to MaxHops.
-// Equal-hop ties are broken deterministically in favor of the
-// lexicographically first reporting peer ID.
-func Compute(localNodeID string, trustedPeers []string, reports map[string]PeerReport) map[string]Route {
-	out := map[string]Route{}
-	for _, node := range trustedPeers {
-		if node == "" || node == localNodeID {
-			continue
-		}
-		out[node] = Route{Hops: 1}
-	}
-	for _, peer := range slices.Sorted(maps.Keys(reports)) {
-		if out[peer] != (Route{Hops: 1}) {
-			continue // a peer that no longer lets this daemon in
-		}
-		for id, h := range reports[peer].Hops {
-			if h == 0 || h >= MaxHops || id == "" || id == localNodeID {
-				continue
-			}
-			if r, ok := out[id]; !ok || h+1 < r.Hops {
-				out[id] = Route{Hops: h + 1, Via: peer}
-			}
-		}
-	}
-	return out
 }
 
 // Sessions filters peer-reported sessions to those belonging to nodes that

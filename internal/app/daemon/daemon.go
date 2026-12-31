@@ -171,6 +171,7 @@ type Daemon struct {
 	snapCache            snapshotTreeCache         // on-demand temp-index snapshot cache for latest_turn diffs
 	remote               peerReports               // what peers say of their sessions and routes; see routes.go
 	held                 meshroute.Held            // the mesh\'s sessions as last read; see routes.go
+	router               meshroute.Router          // how it reaches the nodes; see routing
 	changes              notifier                  // tells watching front-ends what changed
 	statusPoke           chan struct{}             // a session's status changed; see watchState
 	workspace            workspaces                // the spaces, projects and layouts; see workspace.go

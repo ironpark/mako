@@ -123,4 +123,33 @@ public interface NodeStateOrBuilder extends
    * @return The watchingSecrets.
    */
   boolean getWatchingSecrets();
+
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.RouteWanted> 
+      getRoutesWantedList();
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  dev.ironpark.mako.v2.RouteWanted getRoutesWanted(int index);
+  /**
+   * <pre>
+   * routes_wanted are the numbers the daemon asks for of nodes it would reach
+   * through the receiver, for the peers that let it in (revision 113).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.RouteWanted routes_wanted = 10 [json_name = "routesWanted"];</code>
+   */
+  int getRoutesWantedCount();
 }

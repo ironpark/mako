@@ -339,6 +339,34 @@ send one round. Other nodes fail with "has not let this node in". Each
 node's state tells the nodes it lets in of the nodes it knows, so the table
 fills with the whole mesh.
 
+<a id="route-numbers"></a>
+**Route numbers** (revision 113). Hops alone do not say whether a route is
+still so. When a node went, three others linked to one another each took its
+way there from the next, a hop longer each time, until 8. So each node has a
+number, its own record's `route_seq` in its state, and each of the state's
+`peers` has the `route_seq` its route came with. As in Babel (RFC 8966), a
+daemon keeps for each node the best it told: the highest number, and with it
+the fewest hops. A route a peer tells is *sure* when its number is higher
+than that, or the same and its hops, as the peer tells them, fewer: it cannot
+come from what the daemon told. A daemon
+
+- prefers a sure route, and of those the one of fewest hops;
+- uses one that is not sure when it has no other, but tells its peers it does
+  not reach the node, and asks for a number one higher than it told;
+- tells of a peer that lets it in only once that has sent a state.
+
+It asks in its state's `routes_wanted`, sent to the peer the route goes
+through. That peer asks on along its own route, and the node itself raises
+its number to the one asked for. A state that asks for a new number, or that
+has one a peer waits for, goes to that peer at once; no other state is sent
+for a number alone. A node's number starts at the time in milliseconds when
+its daemon started, so it is above any it had. What a daemon told of a node
+counts until a minute after it last did. A route without a number is by an
+older daemon, and is always sure.
+
+A daemon told of another route, or whose link to a peer drops, looks at its
+routes in a tenth of a second and tells its peers when they changed.
+
 `list_sessions` is not routed by node. A daemon asked by a front-end answers
 with its own sessions and those every peer that lets it in
 [sent](#the-mesh-over-ivnp) in the last 20 seconds; it asks no one. A
@@ -396,6 +424,7 @@ message Node {
   uint32 hops = 18;    // daemons a request goes through to it: 1 when it lets the daemon in, 0 for unreachable
   string via = 19;     // the peer a request to it goes to first, when hops is more than 1
   bool sessions_left_out = 27; // in a state's peers: it is reached, and its sessions are not in the state
+  uint64 route_seq = 28;       // in a state: the number of its route; see Route numbers
   string link = 20;    // the daemon's own IVNP link to it: up, linking, down; "" for itself or none
   string link_error = 21; // why the last try at a link down failed
   google.protobuf.Timestamp relink_at = 22; // when a link down is tried again
@@ -1550,13 +1579,19 @@ message NodeState {
   Workspace workspace = 5;           // its state, or its digest; see Workspaces
   // ...
   bool watching_secrets = 9;         // one of them also takes secrets (revision 62)
+  repeated RouteWanted routes_wanted = 10; // the route numbers it asks the peer for (revision 113)
+}
+
+message RouteWanted {
+  string node_id = 1;
+  uint64 seq = 2; // this or higher
 }
 ```
 
 What a peer is sent depends on how the two stand. A peer the daemon lets in
 gets it all; a peer that lets the daemon in gets the node, without its
-agents, and `watching_approvals`, without the workspace; a peer with
-neither gets nothing. A state
+agents, `watching_approvals`, and `routes_wanted`, without the workspace; a
+peer with neither gets nothing. A state
 is taken only as its own node's: its record must name the peer that sent
 it. A peer's workspace is taken only when the two let each other in; see
 [Workspaces](#workspaces). A daemon keeps each peer's latest sessions, and answers a front-end's

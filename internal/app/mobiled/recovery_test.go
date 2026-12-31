@@ -558,7 +558,7 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 	if _, ok := routes["node-live"]; !ok {
 		t.Fatalf("live direct peer missing from routing: %+v", routes)
 	}
-	if r, ok := routes["node-behind"]; !ok || r.via != "node-live" || r.hops != 2 {
+	if r, ok := routes["node-behind"]; !ok || r.Via != "node-live" || r.Hops != 2 {
 		t.Fatalf("stale-timestamp route via live direct peer lost: %+v", routes)
 	}
 	sessions := d.meshSessions(routes)

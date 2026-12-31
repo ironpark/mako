@@ -38,7 +38,7 @@ func TestSessionsAreRelayedToThoseThatNeedThem(t *testing.T) {
 	}
 	waitFor(t, "the relay to leave the server's session out", func() bool {
 		sent, left := said()
-		return !sent && left && listed() && laptop.routing()[node] == route{hops: 1}
+		return !sent && left && listed() && laptop.routing()[node] == meshroute.Route{Hops: 1}
 	})
 
 	// The server no longer lets the laptop in itself.
@@ -51,7 +51,7 @@ func TestSessionsAreRelayedToThoseThatNeedThem(t *testing.T) {
 		if !listed() {
 			t.Fatalf("the session was not listed %v after its node let go; routes %v", time.Since(start), laptop.routing())
 		}
-		if through.IsZero() && laptop.routing()[node] == (route{hops: 2, via: via}) {
+		if through.IsZero() && laptop.routing()[node] == (meshroute.Route{Hops: 2, Via: via}) {
 			through = time.Now()
 		}
 		if sent, left := said(); sent && !left && !through.IsZero() {

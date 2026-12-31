@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionsLeftOut
+const Revision = RevisionRouteSeq
+
+// RevisionRouteSeq adds Node.route_seq and NodeState.routes_wanted: a route
+// goes with a number that tells whether it is still so, and one to a node that
+// went is not passed round. Through a node on an older revision it still is.
+const RevisionRouteSeq = 113
 
 // RevisionSessionsLeftOut adds Node.sessions_left_out: a peer's state may be
 // without the sessions of nodes this one reaches another way, which are kept

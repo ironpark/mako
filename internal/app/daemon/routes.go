@@ -21,6 +21,7 @@ import (
 // sends the peers it lets in how it reaches each node it knows, in
 // Node.hops and Node.via, and the sessions of those it needs; a peer that
 // cannot reach a node as well itself routes its requests through it.
+// meshroute.Router chooses the routes.
 
 // maxHops is as far as a request goes: the most daemons it goes through
 // to the node it is for.
@@ -65,7 +66,7 @@ func (r *peerReports) put(peer string, said meshroute.PeerReport) (sessionsChang
 	r.from[peer] = peerReport{PeerReport: said, at: time.Now()}
 	fresh := ok && time.Since(prev.at) <= stateFresh
 	sessionsChanged = !fresh || !sameSessions(prev.Sessions, said.Sessions)
-	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops)
+	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops) || !maps.Equal(prev.Seqs, said.Seqs)
 	if sessionsChanged || hopsChanged {
 		r.putGen++
 	}
@@ -148,22 +149,26 @@ func (d *Daemon) freshMesh() map[string]meshroute.PeerReport {
 	return d.known.Carried(d.saidMesh())
 }
 
-// route is how this daemon reaches a node: how many daemons a request
-// goes through to it, and the node ID of the peer it goes to first, ""
-// when it goes to the node itself.
-type route struct {
-	hops uint32
-	via  string
-}
-
 // routing is how this daemon reaches each node it can, by node ID: the
 // peers that let it in directly, and the nodes they reach through the
 // fewest hops.
-func (d *Daemon) routing() map[string]route {
-	out := map[string]route{}
+func (d *Daemon) routing() map[string]meshroute.Route {
 	if d.p2p == nil {
-		return out
+		return map[string]meshroute.Route{}
 	}
+	return d.router.Routes(d.config().NodeID, d.trustedBy(), d.freshMesh())
+}
+
+// tellRoutes is routing, and what this daemon is to tell its peers of it.
+func (d *Daemon) tellRoutes() (map[string]meshroute.Route, meshroute.Told) {
+	if d.p2p == nil {
+		return map[string]meshroute.Route{}, meshroute.Told{}
+	}
+	return d.router.Tell(d.config().NodeID, d.trustedBy(), d.freshMesh(), time.Now())
+}
+
+// trustedBy is the peers that let this daemon in, by node ID.
+func (d *Daemon) trustedBy() []string {
 	peers := d.p2p.Standings()
 	trusted := make([]string, 0, len(peers))
 	for _, p := range peers {
@@ -171,31 +176,20 @@ func (d *Daemon) routing() map[string]route {
 			trusted = append(trusted, p.Node)
 		}
 	}
-	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.freshMesh()) {
-		out[id] = route{hops: r.Hops, via: r.Via}
-	}
-	return out
+	return trusted
 }
 
 // meshSessions are the sessions peers sent of the nodes routes reach
 // through them: each peer's own, and those of the nodes it is the way to.
-func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
-	return d.held.Sessions(meshRoutes(routes), d.freshMesh(), time.Now(), stateFresh)
-}
-
-func meshRoutes(routes map[string]route) map[string]meshroute.Route {
-	out := make(map[string]meshroute.Route, len(routes))
-	for id, r := range routes {
-		out[id] = meshroute.Route{Hops: r.hops, Via: r.via}
-	}
-	return out
+func (d *Daemon) meshSessions(routes map[string]meshroute.Route) []*protocol.SessionInfo {
+	return d.held.Sessions(routes, d.freshMesh(), time.Now(), stateFresh)
 }
 
 // relay is what this daemon has to pass on: relayed, the sessions of the
 // nodes routes reach. What each peer needs of it goes by what it says it
 // reaches, whether or not it may carry requests there.
-func (d *Daemon) relay(routes map[string]route, relayed []*protocol.SessionInfo) *meshroute.Relay {
-	return meshroute.NewRelay(meshRoutes(routes), relayed, d.saidMesh())
+func (d *Daemon) relay(routes map[string]meshroute.Route, relayed []*protocol.SessionInfo) *meshroute.Relay {
+	return meshroute.NewRelay(routes, relayed, d.saidMesh())
 }
 
 // partFor is what of relay the peer p is sent.

@@ -481,7 +481,7 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 	defer stop()
 
 	isTunnel := d.ssh != nil && d.ssh.isDaemonTunnel(key.nodeID)
-	if isTunnel || d.routing()[key.nodeID].via == "" {
+	if isTunnel || d.routing()[key.nodeID].Via == "" {
 		wNode, werr := peer.Welcomed()
 		if werr != nil {
 			return werr
@@ -559,7 +559,7 @@ func (d *Daemon) validatePeerOpenOrigin(ctx context.Context, rawOrigin string, h
 	}
 	// Never allow a peer to spoof a node that this daemon reaches directly or via another peer.
 	if r, ok := d.routing()[origin]; ok {
-		if r.via != senderNodeID {
+		if r.Via != senderNodeID {
 			return "", fmt.Errorf("open target: peer %s is not the route for origin %s", senderNodeID, origin)
 		}
 		return origin, nil
@@ -607,7 +607,7 @@ func (d *Daemon) deliverOpenTarget(ctx context.Context, ev *protocol.OpenTargetE
 			if n, err := d.node(peerNodeID); err != nil || (n.GetRevision() > 0 && n.GetRevision() < protocol.RevisionOpenAndAtomicCopy) {
 				continue
 			}
-			cands = append(cands, pushCandidate{nodeID: peerNodeID, hops: r.hops})
+			cands = append(cands, pushCandidate{nodeID: peerNodeID, hops: r.Hops})
 		}
 		slices.SortFunc(cands, func(a, b pushCandidate) int {
 			return cmp.Or(cmp.Compare(a.hops, b.hops), strings.Compare(a.nodeID, b.nodeID))
@@ -880,7 +880,7 @@ func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchO
 			} else {
 				origin := d.remoteOpenOrigin(ev.GetOriginNodeId(), node.GetId())
 				if origin != node.GetId() {
-					if r, ok := d.routing()[origin]; ok && r.via != node.GetId() {
+					if r, ok := d.routing()[origin]; ok && r.Via != node.GetId() {
 						origin = node.GetId()
 					} else if _, direct := d.peers.get(origin); direct {
 						origin = node.GetId()

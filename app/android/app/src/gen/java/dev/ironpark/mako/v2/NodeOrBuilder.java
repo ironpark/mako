@@ -521,4 +521,17 @@ java.lang.String defaultValue);
    * @return The sessionsLeftOut.
    */
   boolean getSessionsLeftOut();
+
+  /**
+   * <pre>
+   * route_seq, in a daemon's state, is the number of what it says of the
+   * node: of its own record its own, which it raises when asked, and of its
+   * peers the one the route it tells of came with. A route is trusted by it;
+   * see RouteWanted. 0 from an older daemon (revision 113).
+   * </pre>
+   *
+   * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+   * @return The routeSeq.
+   */
+  long getRouteSeq();
 }

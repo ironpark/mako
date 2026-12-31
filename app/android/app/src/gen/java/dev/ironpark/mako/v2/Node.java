@@ -1827,6 +1827,53 @@ java.lang.String defaultValue) {
     sessionsLeftOut_ = false;
   }
 
+  public static final int ROUTE_SEQ_FIELD_NUMBER = 28;
+  private long routeSeq_;
+  /**
+   * <pre>
+   * route_seq, in a daemon's state, is the number of what it says of the
+   * node: of its own record its own, which it raises when asked, and of its
+   * peers the one the route it tells of came with. A route is trusted by it;
+   * see RouteWanted. 0 from an older daemon (revision 113).
+   * </pre>
+   *
+   * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+   * @return The routeSeq.
+   */
+  @java.lang.Override
+  public long getRouteSeq() {
+    return routeSeq_;
+  }
+  /**
+   * <pre>
+   * route_seq, in a daemon's state, is the number of what it says of the
+   * node: of its own record its own, which it raises when asked, and of its
+   * peers the one the route it tells of came with. A route is trusted by it;
+   * see RouteWanted. 0 from an older daemon (revision 113).
+   * </pre>
+   *
+   * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+   * @param value The routeSeq to set.
+   */
+  private void setRouteSeq(long value) {
+    
+    routeSeq_ = value;
+  }
+  /**
+   * <pre>
+   * route_seq, in a daemon's state, is the number of what it says of the
+   * node: of its own record its own, which it raises when asked, and of its
+   * peers the one the route it tells of came with. A route is trusted by it;
+   * see RouteWanted. 0 from an older daemon (revision 113).
+   * </pre>
+   *
+   * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+   */
+  private void clearRouteSeq() {
+
+    routeSeq_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.Node parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3807,6 +3854,55 @@ java.lang.String defaultValue) {
       return this;
     }
 
+    /**
+     * <pre>
+     * route_seq, in a daemon's state, is the number of what it says of the
+     * node: of its own record its own, which it raises when asked, and of its
+     * peers the one the route it tells of came with. A route is trusted by it;
+     * see RouteWanted. 0 from an older daemon (revision 113).
+     * </pre>
+     *
+     * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+     * @return The routeSeq.
+     */
+    @java.lang.Override
+    public long getRouteSeq() {
+      return instance.getRouteSeq();
+    }
+    /**
+     * <pre>
+     * route_seq, in a daemon's state, is the number of what it says of the
+     * node: of its own record its own, which it raises when asked, and of its
+     * peers the one the route it tells of came with. A route is trusted by it;
+     * see RouteWanted. 0 from an older daemon (revision 113).
+     * </pre>
+     *
+     * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+     * @param value The routeSeq to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRouteSeq(long value) {
+      copyOnWrite();
+      instance.setRouteSeq(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * route_seq, in a daemon's state, is the number of what it says of the
+     * node: of its own record its own, which it raises when asked, and of its
+     * peers the one the route it tells of came with. A route is trusted by it;
+     * see RouteWanted. 0 from an older daemon (revision 113).
+     * </pre>
+     *
+     * <code>uint64 route_seq = 28 [json_name = "routeSeq"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRouteSeq() {
+      copyOnWrite();
+      instance.clearRouteSeq();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Node)
   }
   @java.lang.Override
@@ -3859,13 +3955,14 @@ java.lang.String defaultValue) {
                 com.google.protobuf.WireFormat.FieldType.STRING,
                 ""),
             "sessionsLeftOut_",
+            "routeSeq_",
           };
           java.lang.String info =
-              "\u0000\u001b\u0000\u0001\u0001\u001b\u001b\u0001\u0004\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001c\u0000\u0001\u0001\u001c\u001c\u0001\u0004\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u1009\u0000\t\u021a" +
               "\n\u001b\u000b\u0002\f\u0208\r\u021a\u000e\u0007\u000f\u0007\u0010\u0208\u0011\u0208" +
               "\u0012\u000b\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u1009\u0001\u0017\n\u0018" +
-              "\u001b\u0019\u0208\u001a2\u001b\u0007";
+              "\u001b\u0019\u0208\u001a2\u001b\u0007\u001c\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

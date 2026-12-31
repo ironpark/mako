@@ -27,13 +27,17 @@ func NewRelay(routes map[string]Route, sessions []*protocol.SessionInfo, reports
 	return &Relay{nodes: slices.Sorted(maps.Keys(routes)), sessions: sessions, reports: reports}
 }
 
-// Part is what of a Relay one peer is sent.
+// Part is what one peer alone is sent: its part of a Relay, and the numbers
+// of routes asked of it.
 type Part struct {
 	Sessions []*protocol.SessionInfo
 	// Key names the nodes left out: parts of one relay with the same key are
 	// the same, and "" is all of it.
 	Key  string
 	left map[string]bool
+	// asks and answers are the numbers asked of the peer and those it asked
+	// for, by node ID; see Told.To.
+	asks, answers map[string]uint64
 }
 
 // LeftOut reports whether node is reached and its sessions left out.

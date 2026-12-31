@@ -85,7 +85,7 @@ func (d *Daemon) peerStreamHop(ctx context.Context, node *protocol.Node) (*trans
 // hopTo is the node a request for node is sent to: node itself, or the
 // peer this daemon reaches it through.
 func (d *Daemon) hopTo(node *protocol.Node) (*protocol.Node, error) {
-	if via := d.routing()[node.GetId()].via; via != "" {
+	if via := d.routing()[node.GetId()].Via; via != "" {
 		return d.node(via)
 	}
 	return node, nil

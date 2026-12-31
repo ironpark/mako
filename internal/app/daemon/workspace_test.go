@@ -644,7 +644,7 @@ func TestAnEditIsRoutedAlongAChain(t *testing.T) {
 	defer cancel()
 	waitFor(t, "a route to the box", func() bool {
 		n, ok := phone.peers.get(box.config().NodeID)
-		return ok && phone.routing()[n.GetId()].via == server.config().NodeID
+		return ok && phone.routing()[n.GetId()].Via == server.config().NodeID
 	})
 	got, err := c.SetWorkspace(ctx, &protocol.Workspace{State: newSpace("p", "Phone's"), ToNode: box.config().NodeID})
 	if err != nil || !slices.Equal(spaceNames(box.workspace.get(false).GetState()), []string{"Phone's"}) || !proto.Equal(got.GetState(), box.workspace.get(false).GetState()) {

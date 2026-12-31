@@ -359,7 +359,7 @@ func (d *Daemon) nodes() []*protocol.Node {
 		node.Trusted, node.TrustsUs = p.Trusts, p.TrustedBy && p.Claims == ""
 		node.Key, node.Owner = fingerprint(p.Key), fingerprint(p.Owner)
 		r := routes[node.GetId()]
-		node.Hops, node.Via, node.SessionsLeftOut = r.hops, r.via, false
+		node.Hops, node.Via, node.SessionsLeftOut, node.RouteSeq = r.Hops, r.Via, false, 0
 		d.linkState(node)
 		out = append(out, node)
 	}
@@ -493,8 +493,9 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 		dropped = true
 	}
 	d.changes.fire(true, dropped)
-	routes := d.routing()
-	d.enqueueState(d.ctx, p, d.encodeState(d.state(), routes, true), d.partFor(d.relay(routes, d.meshSessions(routes)), p))
+	routes, told := d.tellRoutes()
+	d.enqueueState(d.ctx, p, d.encodeState(d.state(), told, true), told.To(p.Node, d.partFor(d.relay(routes, d.meshSessions(routes)), p)))
+	d.pokeStatus() // the others are told of it
 }
 
 type linkTry struct {
@@ -634,6 +635,7 @@ func (d *Daemon) onDrop(id string) {
 	if droppedReport {
 		d.changes.fire(true, true)
 	}
+	d.pokeStatus() // its peers are told at once that it reaches the node no more
 	if d.ctx.Err() != nil {
 		return
 	}
@@ -730,7 +732,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 	settle := time.NewTimer(0)
 	<-settle.C
 	var last *protocol.NodeState
-	var lastRoutes map[string]route
+	var lastRoutes, lastTold map[string]meshroute.Route
 	var lastRelayed []*protocol.SessionInfo
 	var lastRemGen uint64
 	var sent time.Time
@@ -741,12 +743,13 @@ func (d *Daemon) watchState(ctx context.Context) {
 			st := d.state()
 			expiredSessions, expiredRoutes := d.remote.pruneExpired(d.liveDirectNodes())
 			remGen := d.remote.gen()
-			routes := d.routing()
+			routes, told := d.tellRoutes()
 			relayed := d.meshSessions(routes)
 			routesChanged := !maps.Equal(routes, lastRoutes)
 			relayedChanged := !sameSessions(relayed, lastRelayed)
 			remoteChangedLocally := remGen == lastRemGen
-			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
+			toldChanged := !maps.Equal(told.Routes, lastTold)
+			lastRoutes, lastTold, lastRelayed, lastRemGen = routes, told.Routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
 			if last != nil {
 				fireNodes := nodesChanged || expiredRoutes || (routesChanged && remoteChangedLocally)
@@ -755,14 +758,14 @@ func (d *Daemon) watchState(ctx context.Context) {
 					d.changes.fire(fireNodes, fireSessions)
 				}
 			}
-			changed := last == nil || nodesChanged || routesChanged ||
+			changed := last == nil || nodesChanged || toldChanged ||
 				st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
 				st.GetWatchingSecrets() != last.GetWatchingSecrets() ||
 				!bytes.Equal(st.GetWorkspace().GetDigest(), last.GetWorkspace().GetDigest())
 			if d.p2p != nil {
 				all := changed || time.Since(sent) >= stateEvery
 				digest := st.GetWorkspace().GetDigest()
-				sentParts = d.sendState(ctx, st, routes, relayed, all, !bytes.Equal(digest, sentDigest), sentParts)
+				sentParts = d.sendState(ctx, st, routes, told, relayed, all, !bytes.Equal(digest, sentDigest), sentParts)
 				if all {
 					sentDigest, sent = digest, time.Now()
 				}
@@ -792,13 +795,13 @@ func (d *Daemon) pokeStatus() {
 	}
 }
 
-func (d *Daemon) encodeState(st *protocol.NodeState, routes map[string]route, wholeWorkspace bool) *meshstate.Round {
+func (d *Daemon) encodeState(st *protocol.NodeState, told meshroute.Told, wholeWorkspace bool) *meshstate.Round {
 	node := proto.CloneOf(st.GetNode())
 	node.LastSeen = timestamppb.Now()
+	told.Self(node)
 	peers := d.known.Tell(d.peers.list())
 	for _, n := range peers {
-		r := routes[n.GetId()]
-		n.Hops, n.Via = r.hops, r.via
+		told.Peer(n)
 	}
 	full := &protocol.NodeState{Node: node, Peers: peers, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets()}
 	shared := &protocol.NodeState{Node: node, Peers: peers, WatchingApprovals: st.GetWatchingApprovals(), WatchingSecrets: st.GetWatchingSecrets(), Workspace: st.GetWorkspace()}
@@ -955,9 +958,9 @@ func (d *Daemon) enqueueState(ctx context.Context, p p2p.Peer, round *meshstate.
 }
 
 // sendState sends its state to every peer or, unless all, to those whose part
-// of what is relayed is not the one in sent, which has each peer's last by
-// its ID. It returns sent as it then is.
-func (d *Daemon) sendState(ctx context.Context, st *protocol.NodeState, routes map[string]route, relayed []*protocol.SessionInfo, all, wholeWorkspace bool, sent map[string]meshroute.Part) map[string]meshroute.Part {
+// is not the one in sent, which has each peer's last by its ID: what is
+// relayed changed, or a number of a route is waited for. It returns sent as it then is.
+func (d *Daemon) sendState(ctx context.Context, st *protocol.NodeState, routes map[string]meshroute.Route, told meshroute.Told, relayed []*protocol.SessionInfo, all, wholeWorkspace bool, sent map[string]meshroute.Part) map[string]meshroute.Part {
 	relay := d.relay(routes, relayed)
 	next := map[string]meshroute.Part{}
 	var round *meshstate.Round
@@ -966,15 +969,16 @@ func (d *Daemon) sendState(ctx context.Context, st *protocol.NodeState, routes m
 		if p.Trusts {
 			part = d.partFor(relay, p)
 		}
+		part = told.To(p.Node, part)
 		id := p.ID.String()
 		last, ok := sent[id]
 		next[id] = part
-		if !all && ok && last.Key == part.Key && sameSessions(last.Sessions, part.Sessions) {
+		if !all && ok && last.Key == part.Key && !part.Asks(last) && sameSessions(last.Sessions, part.Sessions) {
 			next[id] = last
 			continue
 		}
 		if round == nil {
-			round = d.encodeState(st, routes, wholeWorkspace)
+			round = d.encodeState(st, told, wholeWorkspace)
 		}
 		d.enqueueState(ctx, p, round, part)
 	}
@@ -1056,12 +1060,13 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 		if sessionsChanged || routesChanged {
 			d.changes.fire(routesChanged, sessionsChanged)
 		}
+		if routesChanged {
+			d.pokeStatus() // goes on at once
+		}
 	}
-}
-
-type route struct {
-	hops uint32
-	via  string
+	if from.Trusts && d.router.Ask(node.GetId(), st.GetRoutesWanted(), time.Now()) {
+		d.pokeStatus()
+	}
 }
 
 type peerReports struct {
@@ -1098,7 +1103,7 @@ func (r *peerReports) put(peer string, said meshroute.PeerReport) (sessionsChang
 	r.from[peer] = peerReport{PeerReport: said, at: time.Now()}
 	fresh := ok && time.Since(prev.at) <= stateFresh
 	sessionsChanged = !fresh || !sameSessions(prev.Sessions, said.Sessions)
-	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops)
+	hopsChanged = !fresh || !maps.Equal(prev.Hops, said.Hops) || !maps.Equal(prev.Seqs, said.Seqs)
 	if sessionsChanged || hopsChanged {
 		r.putGen++
 	}
@@ -1170,47 +1175,33 @@ func (d *Daemon) liveDirectNodes() map[string]bool {
 	return live
 }
 
-func (d *Daemon) routing() map[string]route {
-	out := map[string]route{}
-	h := d.p2pPtr.Load()
-	if h == nil {
-		h = d.p2p
-	}
-	if h == nil {
-		return out
-	}
-	peers := d.hostStandings(h)
-	trusted := make([]string, 0, len(peers))
-	live := make(map[string]bool, len(peers))
-	for _, p := range peers {
-		if p.TrustedBy && p.Node != "" {
-			trusted = append(trusted, p.Node)
-			live[p.Node] = true
-		}
-	}
-	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.known.Carried(d.remote.freshMesh(live))) {
-		out[id] = route{hops: r.Hops, via: r.Via}
-	}
-	return out
+func (d *Daemon) routing() map[string]meshroute.Route {
+	trusted, reports := d.routesSaid()
+	return d.router.Routes(d.config().NodeID, trusted, reports)
 }
 
-func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
-	return d.held.Sessions(meshRoutes(routes), d.known.Carried(d.remote.freshMesh(d.liveDirectNodes())), time.Now(), stateFresh)
+// tellRoutes is routing, and what this daemon is to tell its peers of it.
+func (d *Daemon) tellRoutes() (map[string]meshroute.Route, meshroute.Told) {
+	trusted, reports := d.routesSaid()
+	return d.router.Tell(d.config().NodeID, trusted, reports, time.Now())
 }
 
-func meshRoutes(routes map[string]route) map[string]meshroute.Route {
-	out := make(map[string]meshroute.Route, len(routes))
-	for id, r := range routes {
-		out[id] = meshroute.Route{Hops: r.hops, Via: r.via}
-	}
-	return out
+// routesSaid is the peers that let this daemon in, by node ID, and what they
+// say of how they reach others.
+func (d *Daemon) routesSaid() (trusted []string, reports map[string]meshroute.PeerReport) {
+	live := d.liveDirectNodes()
+	return slices.Collect(maps.Keys(live)), d.known.Carried(d.remote.freshMesh(live))
+}
+
+func (d *Daemon) meshSessions(routes map[string]meshroute.Route) []*protocol.SessionInfo {
+	return d.held.Sessions(routes, d.known.Carried(d.remote.freshMesh(d.liveDirectNodes())), time.Now(), stateFresh)
 }
 
 // relay is what this daemon has to pass on: relayed, the sessions of the
 // nodes routes reach. What each peer needs of it goes by what it says it
 // reaches, whether or not it may carry requests there.
-func (d *Daemon) relay(routes map[string]route, relayed []*protocol.SessionInfo) *meshroute.Relay {
-	return meshroute.NewRelay(meshRoutes(routes), relayed, d.remote.freshMesh(d.liveDirectNodes()))
+func (d *Daemon) relay(routes map[string]meshroute.Route, relayed []*protocol.SessionInfo) *meshroute.Relay {
+	return meshroute.NewRelay(routes, relayed, d.remote.freshMesh(d.liveDirectNodes()))
 }
 
 // partFor is what of relay the peer p is sent.

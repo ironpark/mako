@@ -10,13 +10,13 @@ import (
 )
 
 func TestComputeDirectPeers(t *testing.T) {
-	got := Compute("local", []string{"peer-a", "", "peer-b", "local"}, nil)
+	got := new(Router).Routes("local", []string{"peer-a", "", "peer-b", "local"}, nil)
 	want := map[string]Route{
 		"peer-a": {Hops: 1, Via: ""},
 		"peer-b": {Hops: 1, Via: ""},
 	}
 	if !maps.Equal(got, want) {
-		t.Fatalf("Compute() = %v, want %v", got, want)
+		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 }
 
@@ -37,7 +37,7 @@ func TestComputeMultiHopShortestPath(t *testing.T) {
 		},
 	}
 
-	got := Compute("local", []string{"peer-a", "peer-b"}, reports)
+	got := new(Router).Routes("local", []string{"peer-a", "peer-b"}, reports)
 	want := map[string]Route{
 		"peer-a": {Hops: 1, Via: ""},
 		"peer-b": {Hops: 1, Via: ""},
@@ -45,7 +45,7 @@ func TestComputeMultiHopShortestPath(t *testing.T) {
 		"node-d": {Hops: 2, Via: "peer-a"},
 	}
 	if !maps.Equal(got, want) {
-		t.Fatalf("Compute() = %v, want %v", got, want)
+		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 }
 
@@ -61,13 +61,13 @@ func TestComputeMaxHopsBoundary(t *testing.T) {
 		},
 	}
 
-	got := Compute("local", []string{"peer-a"}, reports)
+	got := new(Router).Routes("local", []string{"peer-a"}, reports)
 	want := map[string]Route{
 		"peer-a":   {Hops: 1, Via: ""},
 		"hop-7-ok": {Hops: MaxHops, Via: "peer-a"},
 	}
 	if !maps.Equal(got, want) {
-		t.Fatalf("Compute() = %v, want %v", got, want)
+		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 	if _, ok := got["hop-8-reject"]; ok {
 		t.Fatalf("9-hop route should have been rejected: %v", got["hop-8-reject"])
@@ -91,13 +91,13 @@ func TestComputeRejectsSelfLoopsAndEmptyIDs(t *testing.T) {
 		},
 	}
 
-	got := Compute("local", []string{"peer-a"}, reports)
+	got := new(Router).Routes("local", []string{"peer-a"}, reports)
 	want := map[string]Route{
 		"peer-a": {Hops: 1, Via: ""},
 		"remote": {Hops: 2, Via: "peer-a"},
 	}
 	if !maps.Equal(got, want) {
-		t.Fatalf("Compute() = %v, want %v", got, want)
+		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 }
 
@@ -122,13 +122,13 @@ func TestComputeIgnoresUntrustedPeerReports(t *testing.T) {
 		},
 	}
 
-	got := Compute("local", []string{"trusted"}, reports)
+	got := new(Router).Routes("local", []string{"trusted"}, reports)
 	want := map[string]Route{
 		"trusted":    {Hops: 1, Via: ""},
 		"transitive": {Hops: 2, Via: "trusted"},
 	}
 	if !maps.Equal(got, want) {
-		t.Fatalf("Compute() = %v, want %v", got, want)
+		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestComputeDeterministicTieBreaking(t *testing.T) {
 	}
 
 	for i := range 50 {
-		got := Compute("local", trusted, reports)
+		got := new(Router).Routes("local", trusted, reports)
 		if got["target"] != (Route{Hops: 3, Via: "peer-a"}) {
 			t.Fatalf("iter %d: target route = %v, want {Hops:3 Via:peer-a}", i, got["target"])
 		}

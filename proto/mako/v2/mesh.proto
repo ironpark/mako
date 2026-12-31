@@ -94,6 +94,11 @@ message Node {
   // reaches the node and leaves its sessions out of the state, since the
   // receiver is the node or said it reaches it another way (revision 112).
   bool sessions_left_out = 27;
+  // route_seq, in a daemon's state, is the number of what it says of the
+  // node: of its own record its own, which it raises when asked, and of its
+  // peers the one the route it tells of came with. A route is trusted by it;
+  // see RouteWanted. 0 from an older daemon (revision 113).
+  uint64 route_seq = 28;
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -178,6 +183,19 @@ message NodeState {
   // the node's that takes the secrets agents ask for is watching
   // (revision 62).
   bool watching_secrets = 9;
+  // routes_wanted are the numbers the daemon asks for of nodes it would reach
+  // through the receiver, for the peers that let it in (revision 113).
+  repeated RouteWanted routes_wanted = 10;
+}
+
+// RouteWanted asks for a route to a node with the number seq or higher. The
+// sender told of the node by the one before, so it cannot tell a route with
+// that from its own come round. The receiver passes it on along its route to
+// the node, which raises its number to seq, and each answers with a state
+// that has it.
+message RouteWanted {
+  string node_id = 1;
+  uint64 seq = 2;
 }
 
 // Workspace is what a window shows: its tabs and panes, in each of its

@@ -27,12 +27,14 @@ const (
 
 // meshSimMsg is the state snapshot gossiped between simulated mesh daemons.
 type meshSimMsg struct {
+	Seq      uint64 // the sender's own number
 	Peers    []*protocol.Node
 	Sessions []*protocol.SessionInfo
+	Wanted   []*protocol.RouteWanted
 }
 
 func cloneMeshSimMsg(m meshSimMsg) meshSimMsg {
-	out := meshSimMsg{}
+	out := meshSimMsg{Seq: m.Seq, Wanted: m.Wanted} // Wanted is never changed
 	if len(m.Peers) > 0 {
 		out.Peers = make([]*protocol.Node, len(m.Peers))
 		for i, p := range m.Peers {
@@ -49,8 +51,7 @@ func cloneMeshSimMsg(m meshSimMsg) meshSimMsg {
 }
 
 type meshSimStoredReport struct {
-	hops       map[string]uint32
-	sessions   []*protocol.SessionInfo
+	PeerReport
 	receivedAt time.Time
 }
 
@@ -68,6 +69,7 @@ type meshSimNode struct {
 
 	// Volatile state (cleared on Crash):
 	reports map[sim.NodeID]meshSimStoredReport
+	router  *Router
 
 	// Incarnation lifecycle:
 	ep      *sim.Endpoint[meshSimMsg]
@@ -137,6 +139,7 @@ func newMeshSimCluster() *meshSimCluster {
 			},
 			nextSessSeq: 1,
 			reports:     make(map[sim.NodeID]meshSimStoredReport),
+			router:      new(Router),
 		}
 	}
 
@@ -179,6 +182,7 @@ func (n *meshSimNode) start() {
 	n.stop = stop
 	n.done = done
 	n.reports = make(map[sim.NodeID]meshSimStoredReport)
+	n.router = new(Router)
 	n.mu.Unlock()
 
 	go n.loop(ep, inbox, trigger, stop, done)
@@ -194,6 +198,7 @@ func (n *meshSimNode) crash() {
 	n.trigger = nil
 	n.ep = nil
 	n.reports = make(map[sim.NodeID]meshSimStoredReport)
+	n.router = new(Router)
 	n.mu.Unlock()
 
 	if stop != nil {
@@ -242,21 +247,19 @@ func (n *meshSimNode) loop(
 
 func (n *meshSimNode) handleReport(env sim.Envelope[meshSimMsg]) {
 	now := time.Now()
-	hops := Reach(env.Payload.Peers, string(n.id))
-	var sessions []*protocol.SessionInfo
-	if len(env.Payload.Sessions) > 0 {
-		sessions = make([]*protocol.SessionInfo, len(env.Payload.Sessions))
-		for i, s := range env.Payload.Sessions {
-			sessions[i] = proto.CloneOf(s)
-		}
-	}
+	msg := cloneMeshSimMsg(env.Payload)
+	said := Report(&protocol.NodeState{
+		Node: &protocol.Node{Id: string(env.From), RouteSeq: msg.Seq}, Peers: msg.Peers, Sessions: msg.Sessions,
+	}, string(n.id))
 	n.mu.Lock()
-	n.reports[env.From] = meshSimStoredReport{
-		hops:       hops,
-		sessions:   sessions,
-		receivedAt: now,
-	}
+	last := n.reports[env.From]
+	n.reports[env.From] = meshSimStoredReport{PeerReport: said, receivedAt: now}
+	asks := n.trusted[env.From] && n.router.Ask(string(env.From), msg.Wanted, now)
 	n.mu.Unlock()
+	// As the daemon does, what changed how it reaches others goes on at once.
+	if asks || !maps.Equal(last.Hops, said.Hops) || !maps.Equal(last.Seqs, said.Seqs) {
+		n.signalGossip()
+	}
 }
 
 // freshReportsLocked returns all non-expired reports (including any stale reports
@@ -267,8 +270,9 @@ func (n *meshSimNode) freshReportsLocked(now time.Time) map[string]PeerReport {
 	for peer, rep := range n.reports {
 		if now.Sub(rep.receivedAt) <= meshSimReportTTL {
 			out[string(peer)] = PeerReport{
-				Hops:     maps.Clone(rep.hops),
-				Sessions: slices.Clone(rep.sessions),
+				Hops:     maps.Clone(rep.Hops),
+				Seqs:     maps.Clone(rep.Seqs),
+				Sessions: slices.Clone(rep.Sessions),
 			}
 		}
 	}
@@ -294,7 +298,7 @@ func (n *meshSimNode) snapshotRouting(now time.Time) (trusted []string, reports 
 	defer n.mu.Unlock()
 	trusted = n.liveTrustedLocked(now)
 	reports = n.freshReportsLocked(now)
-	routes = Compute(string(n.id), trusted, reports)
+	routes = n.router.Routes(string(n.id), trusted, reports)
 	return trusted, reports, routes
 }
 
@@ -309,18 +313,8 @@ func (n *meshSimNode) gossip(ep *sim.Endpoint[meshSimMsg]) {
 	}
 	liveTrusted := n.liveTrustedLocked(now)
 	reports := n.freshReportsLocked(now)
-	routes := Compute(string(n.id), liveTrusted, reports)
-
-	// Encode Peers in deterministic sorted node ID order (mirrors daemon encodeState).
-	peers := make([]*protocol.Node, 0, len(routes))
-	for _, id := range slices.Sorted(maps.Keys(routes)) {
-		r := routes[id]
-		peers = append(peers, &protocol.Node{
-			Id:   id,
-			Hops: r.Hops,
-			Via:  r.Via,
-		})
-	}
+	routes, told := n.router.Tell(string(n.id), liveTrusted, reports, now)
+	peers, seq := toldPeers(routes, told)
 
 	// Encode local sessions + relayed mesh sessions (mirrors daemon encodeState).
 	localKeys := slices.Sorted(maps.Keys(n.localSessions))
@@ -333,10 +327,24 @@ func (n *meshSimNode) gossip(ep *sim.Endpoint[meshSimMsg]) {
 	}
 	n.mu.Unlock()
 
-	msg := meshSimMsg{Peers: peers, Sessions: sessions}
 	for _, target := range trustedTargets {
-		ep.Send(target, msg)
+		wanted, _ := told.To(string(target), Part{}).Wanted()
+		ep.Send(target, meshSimMsg{Seq: seq, Peers: peers, Sessions: sessions, Wanted: wanted})
 	}
+}
+
+// toldPeers is what a state says of the nodes in routes, in the order of
+// their IDs, and the number of its sender.
+func toldPeers(routes map[string]Route, told Told) ([]*protocol.Node, uint64) {
+	peers := make([]*protocol.Node, 0, len(routes))
+	for _, id := range slices.Sorted(maps.Keys(routes)) {
+		n := &protocol.Node{Id: id}
+		told.Peer(n)
+		peers = append(peers, n)
+	}
+	self := &protocol.Node{}
+	told.Self(self)
+	return peers, self.GetRouteSeq()
 }
 
 func (c *meshSimCluster) setTrustEdge(a, b sim.NodeID, trusted bool) bool {
@@ -415,12 +423,8 @@ func (c *meshSimCluster) injectSpoofReport(sender, receiver, targetNode sim.Node
 	n.mu.Lock()
 	liveTrusted := n.liveTrustedLocked(now)
 	reports := n.freshReportsLocked(now)
-	routes := Compute(string(n.id), liveTrusted, reports)
-	peers := make([]*protocol.Node, 0, len(routes))
-	for _, id := range slices.Sorted(maps.Keys(routes)) {
-		r := routes[id]
-		peers = append(peers, &protocol.Node{Id: id, Hops: r.Hops, Via: r.Via})
-	}
+	routes, told := n.router.Tell(string(n.id), liveTrusted, reports, now)
+	peers, seq := toldPeers(routes, told)
 	var sessions []*protocol.SessionInfo
 	for _, k := range slices.Sorted(maps.Keys(n.localSessions)) {
 		sessions = append(sessions, proto.CloneOf(n.localSessions[k]))
@@ -437,7 +441,7 @@ func (c *meshSimCluster) injectSpoofReport(sender, receiver, targetNode sim.Node
 	)
 
 	// Send while bubble is settled on the driver goroutine.
-	sent := c.net.Send(sender, receiver, meshSimMsg{Peers: peers, Sessions: sessions})
+	sent := c.net.Send(sender, receiver, meshSimMsg{Seq: seq, Peers: peers, Sessions: sessions})
 	c.net.Settle()
 	if !sent {
 		return "dropped"
@@ -543,11 +547,12 @@ func (c *meshSimCluster) checkStepInvariants() error {
 }
 
 // stabilize advances virtual time and delivers all due gossip messages for enough
-// rounds to expire crashed/isolated peers (> meshSimReportTTL) and drain worst-case
-// count-to-infinity transients (> MaxHops rounds).
+// rounds to expire crashed/isolated peers (> meshSimReportTTL) and for what then
+// changed to cross the mesh once. A route to a node that went that counted up to
+// MaxHops from daemon to daemon would still be there.
 func (c *meshSimCluster) stabilize() {
 	// Each 160ms advance fires every live node's gossip ticker (100..151ms) at least once.
-	const rounds = MaxHops + 4
+	const rounds = int(meshSimReportTTL/(160*time.Millisecond)) + 1 + 3
 	c.deliverAllDue()
 	for range rounds {
 		c.net.Advance(160 * time.Millisecond)

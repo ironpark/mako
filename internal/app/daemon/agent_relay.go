@@ -147,7 +147,7 @@ func (d *Daemon) remoteAgents(scope string) []*protocol.SessionInfo {
 		}
 	}
 	for _, info := range d.projectAgents.remoteChildrenForScope(scope) {
-		if !inMesh[info.GetId()] && info.GetNodeId() != nodeID && routes[info.GetNodeId()].hops > 0 {
+		if !inMesh[info.GetId()] && info.GetNodeId() != nodeID && routes[info.GetNodeId()].Hops > 0 {
 			out = append(out, info)
 		}
 	}
@@ -169,10 +169,10 @@ func (d *Daemon) remoteAgent(scope, id string) *protocol.SessionInfo {
 // that one left them out. A peer is linked before its first state comes.
 func (d *Daemon) hearsOf(nodeID string) bool {
 	r, ok := d.routing()[nodeID]
-	if !ok || r.hops == 0 {
+	if !ok || r.Hops == 0 {
 		return false
 	}
-	said, ok := d.remote.fresh(d.liveReport)[cmp.Or(r.via, nodeID)]
+	said, ok := d.remote.fresh(d.liveReport)[cmp.Or(r.Via, nodeID)]
 	return ok && !said.LeftOut[nodeID]
 }
 
@@ -380,7 +380,7 @@ func (d *Daemon) projectNodes(scope, localFolder string) []projectNode {
 	remotes := make([]projectNode, 0, len(foldersByNode))
 	for nid, folders := range foldersByNode {
 		n := nodesByID[nid]
-		reachable := routes[nid].hops > 0
+		reachable := routes[nid].Hops > 0
 		revOK := n != nil && n.GetRevision() >= protocol.RevisionRemoteAgentSpawn
 		avail := remoteAvailableAgents(n)
 		presets := remoteSpawnablePresets(n)
